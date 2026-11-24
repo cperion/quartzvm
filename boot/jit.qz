@@ -2046,7 +2046,7 @@ c.unit jit = do
   -- Calls, Inlining, Register Windows, and Metamethod Hooks
   -- ==========================================================================
   static fun can_inline(js: ptr JitState, q: ptr Proto): int =
-    if jit_nofacts != 0 or q.cfunc != null or q.is_micro != 0 or q.vararg != 0 or
+    if jit_nofacts != 0 or q.cfunc != null or q.vararg != 0 or
        js.idepth >= MAX_INLINE_DEPTH or q.ncode > MAX_INLINE_WORDS then return 0 end
     var int self_n = int (js.proto == q)
     for i in range(0, int (js.idepth)) do self_n = self_n + int (js.istack[i].proto == q) end
@@ -2428,7 +2428,7 @@ c.unit jit = do
 
     clear_vrets js
     if const_clo == null and q.nupv == 0 then const_clo = q.closure; pop_slot js; cr = -1 end
-    let direct_boxed = int (q.cfunc != null or q.is_micro != 0)
+    let direct_boxed = int (q.cfunc != null)
     prep_call_regs(js, int (q.nargs), direct_boxed)
 
     var int use_vclo_call = 0
@@ -3115,7 +3115,7 @@ c.unit jit = do
       if int (q.nargs) == nargs and q.vararg == 0 then
         if is_p == 0 and slot_tag f != TG_CLOSURE then t0 (U1(UOP_GUARD_CLOSURE, r)); bind_stub(H_BAIL, bail_stub c) end
         tK(U1(select(is_p != 0, UOP_GUARD_PROTO_P, UOP_GUARD_PROTO), r), uintptr q); bind_stub(H_BAIL, bail_stub c)
-        if q.cfunc != null or q.is_micro != 0 then pop_slot js; call_known(c, clo, q, -1, next, is_tail); return end
+        if q.cfunc != null then pop_slot js; call_known(c, clo, q, -1, next, is_tail); return end
         js.s[r] = mk(K_CLOSURE, TG_CLOSURE, u32 (q.id), 0); js.s[r].rep = select(is_p != 0, u8 REP_PTR, u8 REP_BOX)
         note_loc_fact(js, r); call_known(c, null, q, top, next, is_tail); return
       end
@@ -3157,7 +3157,7 @@ c.unit jit = do
       if f.kind == K_CONST and val_tag (f.u.val) == TG_CLOSURE then
         let q = (ptr Proto) ((as_ptr(ObjClosure, f.u.val)).proto)
         if q.cfunc == gb_push_fn and nargs == 2 then ct_emit_guard(js, 0, 1); ct_emit_guard(js, 1, 0)
-        else if q.is_micro != 0 or (q.cfunc != null and ct_cfunc_ok q == 0) then ct_emit_abandon (); c.ended = 1; return
+        else if q.cfunc != null and ct_cfunc_ok q == 0 then ct_emit_abandon (); c.ended = 1; return
         else if q.cfunc != null then
           for i in range(0, nargs) do if i < 8 then ct_emit_guard(js, i, 0) end end
         end end end
@@ -3380,7 +3380,7 @@ c.unit jit = do
           let q = (ptr Proto) (clo.proto)
           if jit_ct_mode != 0 then
             ct_emit_tick ()
-            if q.is_micro != 0 or (q.cfunc != null and ct_cfunc_ok q == 0) then ct_emit_abandon (); c.ended = 1; break () end
+            if q.cfunc != null and ct_cfunc_ok q == 0 then ct_emit_abandon (); c.ended = 1; break () end
             if q.cfunc != null then
               for i in range(0, int (q.nargs)) do if i < 8 then ct_emit_guard(js, i, 0) end end
             end
@@ -3684,19 +3684,6 @@ c.unit jit = do
     end
     p
   end
-  export fun jit_patch_raw(s: ptr (const Site), target: ptr (const void)): void = if s.p != null then patch_site(s, target) end
-  export fun jit_code_cur(force_interp: int): ptr u8 =
-    if force_interp != 0 or jit_tier != 0 or jit_ready == 0 or g_oracle_mode != 0 then ensure_micro_int (); return micro_int_cur end
-    ubuf_flush (); code_cur
-  end
-  export fun jit_micro_type_err(force_interp: int): ptr u8 =
-    if force_interp != 0 or jit_tier != 0 or jit_ready == 0 or g_oracle_mode != 0 then ensure_micro_int (); return error_type_int end
-    error_type_code
-  end
-  export fun jit_micro_bounds_err(force_interp: int): ptr u8 =
-    if force_interp != 0 or jit_tier != 0 or jit_ready == 0 or g_oracle_mode != 0 then ensure_micro_int (); return error_bounds_int end
-    error_bounds_code
-  end
 
   export fun jit_init(): void =
     if jit_ready != 0 then return end
@@ -3845,7 +3832,6 @@ c.unit jit = do
     g_ct_fuel = g_ct_fuel - 1
     if g_ct_fuel < 0 then vm_ct_abandon () end
     let q = (ptr Proto) (clo.proto)
-    if q.is_micro != 0 then vm_ct_abandon () end
     if q.cfunc != null then
       if strcmp(q.name, "union") == 0 then
         if nargs != 1 or ct_deep_ok(args[0], 0) == 0 then vm_ct_abandon () end
@@ -3882,7 +3868,7 @@ c.unit jit = do
 
     for i in range(0, g_prog.nprotos) do
       let q = g_prog.protos[i]
-      if q.is_micro != 0 or q.cfunc != null or q.code == null then continue () end
+      if q.cfunc != null or q.code == null then continue () end
       if q.nver != null then memset(q.nver, 0, usize (q.ncode)) end
       var JitState k = undef; entry_key(ref k, q, null)
       let si = new_stub(SK_ENTRY, ref k); si.entry_proto = q; q.entry = si.code
@@ -3931,7 +3917,7 @@ c.unit jit = do
 
     for i in range(0, g_prog.nprotos) do
       let q = g_prog.protos[i]
-      if q.is_micro != 0 or q.cfunc != null or q.code == null then continue () end
+      if q.cfunc != null or q.code == null then continue () end
       q.entry = null
       if q.nver != null then memset(q.nver, 0, usize (q.ncode)) end
     end

@@ -3171,7 +3171,9 @@ Proto *asm_register_proto(Proto *p) {
     P.upv_immutable = 0;
   }
   p->shape_pure = 0;
-  p->closure = closure_new(p);
+  if (p->closure == NULL) {
+    p->closure = closure_new(p);
+  }
   jit_attach_proto(p);
   return p;
 }

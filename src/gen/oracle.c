@@ -47,13 +47,6 @@ static Val eval(ObjClosure *clo, Val *args, int nargs) {
     g_vm.cf = prev_cf;
     return p->cfunc(r, nargs, NULL);
   }
-  if (p->is_micro != 0) {
-    g_vm.nrets = 1;
-    o_lsp = base_lsp;
-    o_depth = o_depth - 1;
-    g_vm.cf = prev_cf;
-    return micro_run_interp(p, r);
-  }
   if ((base_lsp + (uint32_t)p->nlocals) > ORACLE_LOCALS) {
     vm_error("stack overflow");
   }

@@ -417,10 +417,6 @@ static uint8_t *resolve_shared(JitState *key);
 void *jit_resolve(void *stub, Val *regs, Val *fp);
 static void ensure_micro_int(void);
 uint8_t *jit_emit_raw(int force_interp, int id, const uint64_t *hv, Site *target_site, Site *bail_site);
-void jit_patch_raw(const Site *s, const void *target);
-uint8_t *jit_code_cur(int force_interp);
-uint8_t *jit_micro_type_err(int force_interp);
-uint8_t *jit_micro_bounds_err(int force_interp);
 void jit_init(void);
 void jit_load(Program *p);
 void jit_attach_proto(Proto *q);
@@ -4286,7 +4282,7 @@ static void compare_branch(Ctx *c, int p, int jt, uint32_t target, uint32_t fall
 }
 
 static int can_inline(JitState *js, Proto *q) {
-  if ((jit_nofacts != 0) || (q->cfunc != NULL) || (q->is_micro != 0) || (q->vararg != 0) || (js->idepth >= MAX_INLINE_DEPTH) || (q->ncode > MAX_INLINE_WORDS)) {
+  if ((jit_nofacts != 0) || (q->cfunc != NULL) || (q->vararg != 0) || (js->idepth >= MAX_INLINE_DEPTH) || (q->ncode > MAX_INLINE_WORDS)) {
     return 0;
   }
   int self_n = (int)(js->proto == q);
@@ -4933,7 +4929,7 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
     pop_slot(js);
     cr = -1;
   }
-  int direct_boxed = (int)((q->cfunc != NULL) || (q->is_micro != 0));
+  int direct_boxed = (int)(q->cfunc != NULL);
   prep_call_regs(js, (int)q->nargs, direct_boxed);
   int use_vclo_call = 0;
   if ((direct_boxed == 0) && (cr >= 0) && (js->s[cr].kind == K_VCLO) && (q->nupv > 0) && (q->nupv <= MAX_VCLO_UPVS) && (((int)q->nargs + (int)q->nupv) <= 8)) {
@@ -6293,7 +6289,7 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
       }
       tile(((is_p != 0) ? UOP_GUARD_PROTO_P : UOP_GUARD_PROTO) + r, 0, 0, 0, (uint64_t)(uintptr_t)q, 0);
       bind_stub(H_BAIL, bail_stub(c));
-      if ((q->cfunc != NULL) || (q->is_micro != 0)) {
+      if (q->cfunc != NULL) {
         pop_slot(js);
         call_known(c, clo, q, -1, next, is_tail);
         return;
@@ -6374,7 +6370,7 @@ static void compile_call_s(Ctx *c, int nargs, uint32_t next, int is_tail) {
         ct_emit_guard(js, 0, 1);
         ct_emit_guard(js, 1, 0);
       } else {
-        if ((q->is_micro != 0) || ((q->cfunc != NULL) && (ct_cfunc_ok(q) == 0))) {
+        if ((q->cfunc != NULL) && (ct_cfunc_ok(q) == 0)) {
           ct_emit_abandon();
           c->ended = 1;
           return;
@@ -6825,7 +6821,7 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         Proto *q = (Proto *)clo->proto;
         if (jit_ct_mode != 0) {
           ct_emit_tick();
-          if ((q->is_micro != 0) || ((q->cfunc != NULL) && (ct_cfunc_ok(q) == 0))) {
+          if ((q->cfunc != NULL) && (ct_cfunc_ok(q) == 0)) {
             ct_emit_abandon();
             c->ended = 1;
             break;
@@ -7454,37 +7450,6 @@ uint8_t *jit_emit_raw(int force_interp, int id, const uint64_t *hv, Site *target
   return p;
 }
 
-void jit_patch_raw(const Site *s, const void *target) {
-  if (s->p != NULL) {
-    patch_site(s, target);
-  }
-}
-
-uint8_t *jit_code_cur(int force_interp) {
-  if ((force_interp != 0) || (jit_tier != 0) || (jit_ready == 0) || (g_oracle_mode != 0)) {
-    ensure_micro_int();
-    return micro_int_cur;
-  }
-  ubuf_flush();
-  return code_cur;
-}
-
-uint8_t *jit_micro_type_err(int force_interp) {
-  if ((force_interp != 0) || (jit_tier != 0) || (jit_ready == 0) || (g_oracle_mode != 0)) {
-    ensure_micro_int();
-    return error_type_int;
-  }
-  return error_type_code;
-}
-
-uint8_t *jit_micro_bounds_err(int force_interp) {
-  if ((force_interp != 0) || (jit_tier != 0) || (jit_ready == 0) || (g_oracle_mode != 0)) {
-    ensure_micro_int();
-    return error_bounds_int;
-  }
-  return error_bounds_code;
-}
-
 void jit_init(void) {
   if (jit_ready != 0) {
     return;
@@ -7678,9 +7643,6 @@ static Val jit_ct_hook_call(ObjClosure *clo, const Val *args, int nargs, Val *fp
     vm_ct_abandon();
   }
   Proto *q = (Proto *)clo->proto;
-  if (q->is_micro != 0) {
-    vm_ct_abandon();
-  }
   if (q->cfunc != NULL) {
     if (strcmp(q->name, "union") == 0) {
       if ((nargs != 1) || (ct_deep_ok(args[0], 0) == 0)) {
@@ -7755,7 +7717,7 @@ int jit_comptime(ObjClosure *thunk, long fuel, Val *out, uint8_t *fresh_mask) {
   micro_load_builtins_ct(&ct_abandon_word);
   for (int i = 0; i < g_prog->nprotos; i++) {
     Proto *q = g_prog->protos[i];
-    if ((q->is_micro != 0) || (q->cfunc != NULL) || (q->code == NULL)) {
+    if ((q->cfunc != NULL) || (q->code == NULL)) {
       continue;
     }
     if (q->nver != NULL) {
@@ -7835,7 +7797,7 @@ int jit_comptime(ObjClosure *thunk, long fuel, Val *out, uint8_t *fresh_mask) {
   }
   for (int i = 0; i < g_prog->nprotos; i++) {
     Proto *q = g_prog->protos[i];
-    if ((q->is_micro != 0) || (q->cfunc != NULL) || (q->code == NULL)) {
+    if ((q->cfunc != NULL) || (q->code == NULL)) {
       continue;
     }
     q->entry = NULL;

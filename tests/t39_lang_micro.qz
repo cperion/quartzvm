@@ -1,167 +1,19 @@
--- @micro + @ meta layer: building a typed, staged `micro` DSL in pure .qz!
-let M = @micro
-var CUR_B = 0
-var NEXT_I = 0
-var NEXT_D = 0
-var TMP_I = 8
+-- t39: unified `lib/micro.qz` staged runtime JIT kernels (ordinary Quartz -> unified LBBV!)
+import lib.micro
 
-fun alloc_i() =
-  let r = NEXT_I; NEXT_I = NEXT_I + 1; r
-end
-fun alloc_d() =
-  let r = NEXT_D; NEXT_D = NEXT_D + 1; r
-end
-fun tmp_reg ty =
-  if ty == M.DBL then
-    -- alternate t0 (8) and t1 (9) -> f3 and f4
-    let r = TMP_I
-    TMP_I = if TMP_I == 8 then 9 else 8 end
-    r
-  else
-    let r = TMP_I
-    TMP_I = if TMP_I == 8 then 9 else 8 end
-    r
-  end
-end
-
-let Reg = []
-fun mk_reg(r, ty) = [r = r, ty = ty, @meta = Reg]
-
-fun bin_emit(op, a, b) =
-  let a_is_r = a@meta == Reg
-  let b_is_r = b@meta == Reg
-  if a_is_r then
-    let dst = tmp_reg a.ty
-    if b_is_r then M.op(CUR_B, op, dst, a.r, b.r)
-    else M.opi(CUR_B, op, dst, a.r, b) end
-    mk_reg(dst, a.ty)
-  else
-    -- scalar op reg (commutative for + and *, else materialize scalar into temp)
-    let dst = tmp_reg b.ty
-    if op == M.ADD then M.opi(CUR_B, op, dst, b.r, a)
-    else if op == M.MUL then M.opi(CUR_B, op, dst, b.r, a)
-    else
-      let s = tmp_reg b.ty
-      if b.ty == M.DBL then M.set_d(CUR_B, s, a) else M.set_i(CUR_B, s, a) end
-      M.op(CUR_B, op, dst, s, b.r)
-    end end
-    mk_reg(dst, b.ty)
-  end
-end
-
-fun neg_cc cc =
-  if cc == M.LT then M.GE
-  else if cc == M.LE then M.GT
-  else if cc == M.GT then M.LE
-  else if cc == M.GE then M.LT
-  else if cc == M.EQ then M.NE
-  else M.EQ end end end end end
-end
-
-let Cond = []
-fun mk_cond(cc, a, b, is_imm) = [cc = cc, a = a, b = b, imm = is_imm, @meta = Cond]
-
-fun cmp_emit(cc, a, b) =
-  if b@meta == Reg then mk_cond(cc, a.r, b.r, false)
-  else mk_cond(cc, a.r, b, true) end
-end
-
-Reg@add = fun (a, b) do bin_emit(M.ADD, a, b) end
-Reg@sub = fun (a, b) do bin_emit(M.SUB, a, b) end
-Reg@mul = fun (a, b) do bin_emit(M.MUL, a, b) end
-Reg@div = fun (a, b) do bin_emit(M.DIV, a, b) end
-Reg@neg = fun a do
-  let dst = tmp_reg a.ty
-  M.op(CUR_B, M.NEG, dst, a.r, a.r)
-  mk_reg(dst, a.ty)
-end
-Reg@lt = fun (a, b) do cmp_emit(M.LT, a, b) end
-Reg@le = fun (a, b) do cmp_emit(M.LE, a, b) end
-Reg@gt = fun (a, b) do cmp_emit(M.GT, a, b) end
-Reg@ge = fun (a, b) do cmp_emit(M.GE, a, b) end
-Reg@eq = fun (a, b) do cmp_emit(M.EQ, a, b) end
-Reg@ne = fun (a, b) do cmp_emit(M.NE, a, b) end
-Reg@get = fun (self, sym) do
-  -- Shape field read -> fixed-offset GET_FIELD, zero guards!
-  let dst = tmp_reg M.DBL
-  M.getf(CUR_B, dst, self.r, sym)
-  mk_reg(dst, M.DBL)
-end
-
-fun m_int_var init =
-  let r = alloc_i ()
-  M.set_i(CUR_B, r, init)
-  mk_reg(r, M.INT)
-end
-fun m_dbl_var init =
-  let r = alloc_d ()
-  M.set_d(CUR_B, r, init)
-  mk_reg(r, M.DBL)
-end
-fun m_set(dst, val) =
-  if val@meta == Reg then M.mov(CUR_B, dst.r, val.r)
-  else if dst.ty == M.DBL then M.set_d(CUR_B, dst.r, val)
-  else M.set_i(CUR_B, dst.r, val) end end
-end
-let MICRO = [
-  int_var = m_int_var,
-  dbl_var = m_dbl_var,
-  set     = m_set
-]
-
-fun m_while cond body =
-  let l_top = M.label CUR_B
-  let l_end = M.label CUR_B
-  M.bind(CUR_B, l_top)
-  let ncc = neg_cc cond.cc
-  if cond.imm then M.bri(CUR_B, ncc, cond.a, cond.b, l_end)
-  else M.br(CUR_B, ncc, cond.a, cond.b, l_end) end
-  body MICRO
-  M.jmp(CUR_B, l_top)
-  M.bind(CUR_B, l_end)
-end
-
-MICRO.while = m_while
-
-fun micro1 t0 f =
-  CUR_B = M.begin 1
-  M.param(CUR_B, 0, t0)
-  NEXT_I = 1; NEXT_D = 1; TMP_I = 8
-  let res = f(mk_reg(0, t0), MICRO)
-  M.ret(CUR_B, res.r)
-  M.finish CUR_B
-end
-
-fun micro2 t0 t1 f =
-  CUR_B = M.begin 2
-  M.param(CUR_B, 0, t0)
-  M.param(CUR_B, 1, t1)
-  NEXT_I = 2; NEXT_D = 2; TMP_I = 8
-  let res = f(mk_reg(0, t0), mk_reg(1, t1), MICRO)
-  M.ret(CUR_B, res.r)
-  M.finish CUR_B
-end
-
--- ---- Test 1: Staged unrolled power generator ----
+-- ---- Test 1: Staged unrolled binary exponentiation (ordinary Quartz `for` unrolls at gen time) ----
 fun make_pow exp =
-  micro1 dbl (fun (x, m) do
-    let acc = m.dbl_var 1.0
-    let base = m.dbl_var 0.0
-    m.set(base, x)
+  micro.fn([dbl], dbl, "pow") fun (x) do
+    var acc = 1.0
+    var base = x
     var e = exp
-    for e > 0:
-      let q = e / 2
-      -- integer parity check via loop-free comparison
-      var k = e
-      var odd = false
-      var half = 0
-      for k >= 2 do k = k - 2; half = half + 1 end
-      if k == 1 then m.set(acc, acc * base) end
-      m.set(base, base * base)
-      e = half
+    for e > 0 do
+      if (e & 1) == 1 then acc = acc * base end
+      base = base * base
+      e = e >> 1
     end
     acc
-  end)
+  end
 end
 
 let pow5 = make_pow 5
@@ -172,31 +24,31 @@ print pow5 3.0                            -- 243.0
 
 -- ---- Test 2: Staged Horner polynomial evaluator ----
 fun make_poly(c0, c1, c2, c3) =
-  micro1 dbl (fun (x, m) do ((c3 * x + c2) * x + c1) * x + c0 end)
+  micro.fn([dbl], dbl, "poly") fun (x) do ((c3 * x + c2) * x + c1) * x + c0 end
 end
 let p = make_poly(1.0, -2.0, 3.0, 0.5)
 print p 4.0                               -- 0.5*64 + 3*16 - 2*4 + 1 = 73.0
 print p -2.0                              -- 0.5*(-8) + 3*4 - 2*(-2) + 1 = 13.0
 
--- ---- Test 3: Runtime-looping native wrapping int32 sum ----
-let fast_sum = micro1 int (fun (n, m) do
-  let i = m.int_var 0
-  let acc = m.int_var 0
-  m.while (i < n):
-    set(acc, acc + i)
-    set(i, i + 1)
-  end
-  acc
-end)
-print fast_sum 100                        -- 4950
-print fast_sum 10000                      -- 49995000
-
--- ---- Test 4: Shape-typed struct kernel (fixed-offset GET_FIELD, zero guards!) ----
+-- ---- Test 3: Runtime-looping native sum via `micro.unit` Activity ----
 let Point = [ x = dbl, y = dbl ]
 
-let dot2 = micro2 Point Point (fun (a, b, m) do
-  let p = m.dbl_var 0.0
-  m.set(p, a.x * b.x)
-  p + (a.y * b.y)
-end)
-print dot2([x = 3.0, y = 4.0], [x = 5.0, y = 6.0])    -- 39.0
+let K = micro.unit:
+  export fun fast_sum(n: int): int =
+    var int acc = 0
+    for i in range(0, n) do
+      acc = acc + i
+    end
+    acc
+  end
+
+  -- ---- Test 4: Shape-typed struct kernel (zero guards inside body; inlines into callers!) ----
+  let Pt = ty Point
+  export fun dot2(a: Pt, b: Pt): dbl =
+    a.x * b.x + a.y * b.y
+  end
+end
+
+print K.fast_sum 100                      -- 4950
+print K.fast_sum 10000                    -- 49995000
+print K.dot2([x = 3.0, y = 4.0], [x = 5.0, y = 6.0])    -- 39.0

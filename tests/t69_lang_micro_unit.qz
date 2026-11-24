@@ -1,0 +1,135 @@
+-- t69: comprehensive test of unified `lib/micro.qz` + `@micro` binary Proto builder
+-- Tests: micro.unit Activity, standalone micro.fn, mutual recursion, tailcall, if/else values,
+-- early return, while/forever/range/down + break/continue, short-circuit and/or/not,
+-- bitwise + mod ops, deep expression spilling (depth > 3), new_table/grow/push,
+-- lifted closures & extern C FFI, struct types, and caller-loop inlining.
+
+import lib.micro
+
+extern libm "libm.so.6" = def
+  hypot = fun (dbl, dbl): dbl
+end
+
+-- 1. Standalone `micro.fn fun` decorator (no unit needed!)
+micro.fn fun clamp_i(x: micro.int, lo: micro.int, hi: micro.int): micro.int =
+  if x < lo then return lo end
+  if x > hi then return hi end
+  x
+end
+print clamp_i(-5, 0, 10)
+print clamp_i(42, 0, 10)
+print clamp_i(7, 0, 10)
+
+-- 2. Deep expression tree (scratch depth > 3 -> automatic spilling at depth 0)
+let deep_expr = micro.fn([int, int, int, int], int, "deep") fun (a, b, c, d) do
+  ((a + b) * (c + d)) + ((a - c) * (b - d)) + (((a + 1) * (b + 2)) - ((c + 3) * (d + 4)))
+end
+-- a=3,b=5,c=2,d=4: (8*6) + (1*1) + ((4*7) - (5*8)) = 48 + 1 + (28 - 40) = 37
+print deep_expr(3, 5, 2, 4)
+
+-- 3. Runtime lifted closure (with captured upvalue!)
+fun make_adder k = fun x do x + k end
+let add100 = make_adder 100
+
+-- 4. Full `micro.unit` Activity
+let U = micro.unit:
+  struct Vec2 = [ x = dbl, y = dbl ]
+
+  -- Generation-time helper
+  fun twice f x = f (f x)
+
+  -- `if/else` as value + `and`/`or`/`not` + bitwise/mod
+  export fun classify(n: int): int =
+    let sgn = if n < 0 then -1 else if n == 0 then 0 else 1 end end
+    let even = (n & 1) == 0
+    if sgn > 0 and even then (n >> 1) | 16
+    else if sgn < 0 or not even then (n * 3 + 1) % 97
+    else 0 end end
+  end
+
+  -- `for` loops: `range` with step, `down`, `while`, `forever` + `break` + `continue`
+  export fun loop_mix(n: int): int =
+    var int s = 0
+    for i in range(0, n, 2) do
+      if i == 4 then continue () end
+      s = s + i
+    end
+    for j in down(5, 0) do
+      s = s + j
+    end
+    var int k = 0
+    for forever do
+      if k >= 3 then break () end
+      s = s + k
+      k = k + 1
+    end
+    var int m = 1
+    for m < 16 do
+      m = m << 1
+    end
+    s + m
+  end
+
+  -- Dynamic allocation inside a runtime kernel: `new_table`, `grow_i32`, `push`
+  export fun build_squares(n: int): grow =
+    let g = grow_i32 ()
+    for i in range(0, n) do
+      push(g, i * i)
+    end
+    g
+  end
+
+  export fun mk_vec(x: dbl, y: dbl): Vec2 =
+    let v = new_table ()
+    v.x = x; v.y = y
+    v
+  end
+
+  -- Mutual recursion & O(1)-stack tailcall
+  static fun acc_loop(n: int, acc: int): int =
+    if n <= 0 then return acc end
+    return tailcall(acc_loop, n - 1, acc + n)
+  end
+  export fun sum_tail(n: int): int = acc_loop(n, 0)
+
+  export fun is_even(n: int): bool =
+    if n == 0 then return true end
+    is_odd(n - 1)
+  end
+  export fun is_odd(n: int): bool =
+    if n == 0 then return false end
+    is_even(n - 1)
+  end
+
+  -- Lifted runtime closure (with upvalue) + lifted `extern` C FFI (`libm.hypot`)
+  let c_add100 = lift add100
+  let c_hypot  = lift (libm.hypot)
+  export fun call_lifted(a: dbl, b: dbl, n: int): dbl =
+    c_hypot(a, b) + dbl (twice c_add100 n)
+  end
+end
+
+print U.classify 10                       -- (5 | 16) = 21
+print U.classify 7                        -- (22 % 97) = 22
+print U.classify 0                        -- 0
+-- loop_mix(10): range(0,10,2) skip 4 -> 0+2+6+8=16; down(5,0)->4+3+2+1+0=10; forever->0+1+2=3; m=16 -> 45
+print U.loop_mix 10
+let sq = U.build_squares 6
+print (sq.len .. ":" .. sq[0] .. "," .. sq[3] .. "," .. sq[5])
+let v = U.mk_vec(3.0, 4.0)
+print (v is [x = dbl, y = dbl])
+print (v.x + v.y)
+print U.sum_tail 5000                     -- 12502500 (O(1) stack via TAILCALL_STATIC!)
+print U.is_even 20
+print U.is_odd 20
+print U.call_lifted(3.0, 4.0, 7)          -- 5.0 + 207.0 = 212.0
+
+-- 5. Calling a runtime-compiled micro kernel inside a hot caller loop (inlines into caller!)
+let scale_add = micro.fn([dbl, dbl], dbl, "scale_add") fun (x, y) do x * 2.5 + y end
+var tot = 0.0
+var idx = 0
+for idx < 1000 do
+  tot = tot + scale_add(dbl idx, 1.0)
+  idx = idx + 1
+end
+print tot                                 -- 2.5 * 499500 + 1000 = 1249750.0

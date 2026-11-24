@@ -51,20 +51,11 @@ let p: Positive = 7
 print (p is Positive)
 print (-3 is Positive)
 
--- 5. First-class type values in `@micro`
-fun make_vec_len2() =
-    let m = @micro
-    let b = m.begin 1
-    m.param(b, 0, Vec2)
-    m.getf(b, 1, 0, "x")
-    m.getf(b, 2, 0, "y")
-    m.op(b, m.MUL, 1, 1, 1)
-    m.op(b, m.MUL, 2, 2, 2)
-    m.op(b, m.ADD, 1, 1, 2)
-    m.ret(b, 1)
-    m.finish b
+-- 5. First-class type values in unified `lib/micro.qz`
+import lib.micro
+let vec_len2 = micro.fn([Vec2], dbl, "vec_len2") fun (v) do
+    v.x * v.x + v.y * v.y
 end
-let vec_len2 = make_vec_len2 ()
 print (vec_len2 v1)
 
 -- 6. Function signatures via `fun (T1, T2): Ret`, type combinators, and clean `extern`!

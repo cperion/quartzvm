@@ -44,7 +44,6 @@ typedef struct Proto {
     Val*      consts; uint32_t nconsts;   /* per-proto constant pool (SPEC §2) */
     ObjClosure* closure;
     BuiltinFn cfunc;         /* non-NULL: built-in C function */
-    uint8_t   is_micro;      /* 1: runtime-generated micro-op function */
     uint8_t   vararg;        /* 1: the last parameter receives the extra arguments as a list (SPEC §17.1) */
     uint8_t   over;          /* > 0: this many parameters past the 7th arrive as a list in the 8th (SPEC §17.5.1) */
     const char* src_file;    /* source filename (if known) */
@@ -224,10 +223,6 @@ void jit_print_profile(FILE* f);
 void jit_dump(const char* path);
 typedef struct { uint8_t* p; uint8_t kind, sym, is_jmp; int32_t add; uint8_t* insn; uint8_t* insn_end; } Site;
 uint8_t* jit_emit_raw(int force_interp, int id, const uint64_t hv[8], Site* target_site, Site* bail_site);
-void     jit_patch_raw(const Site* s, const void* target);
-uint8_t* jit_code_cur(int force_interp);
-uint8_t* jit_micro_type_err(int force_interp);
-uint8_t* jit_micro_bounds_err(int force_interp);
 int      jit_inline_frames(const void* sp, const Proto** out, int max);
 
 /* micro.c */
@@ -236,7 +231,6 @@ void      micro_load_builtins(void);
 void      micro_load_builtins_ct(void* abandon_entry);
 ObjClosure* vm_mk_builtin(const char* name, int nargs, BuiltinFn fn);
 void        vm_set_field(ObjTable* t, const char* name, Val v);
-Val       micro_run_interp(Proto* p, const Val* args);
 uint32_t  asm_intern_sym(const char* s);
 Val       asm_sym_str(uint32_t sym);
 

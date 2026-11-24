@@ -345,7 +345,7 @@ end
 ## 10. Meta Layer (`@`), `@micro`, `actor` & `extern`
 
 - **Meta hooks (`@`):** `@meta`, `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`. `@get(self, key)` and `@set(self, key, val)` unify both `.field` (passing the field name string) and `[key]` indexing on tables. Constant hooks on constant metatables inline directly into the caller in QuartzVM.
-- **`@micro`:** verified runtime micro-op emitter exposing QuartzVM's 3-address tiles to user-written staged DSLs (see [examples/micro_dsl.qz](file:///home/cedric/dev/tilevm/examples/micro_dsl.qz)).
+- **`@micro` & `lib/micro.qz`:** unified GC-safe binary `Proto` builder (`@micro`) plus staged runtime JIT kernels (`lib/micro.qz` — the live twin of `lib/c.qz`), feeding QuartzVM's verifier, LBBV compiler, superinstruction fuser, and inliner across all tiers (see [examples/micro_dsl.qz](file:///home/cedric/dev/tilevm/examples/micro_dsl.qz)).
 - **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and zero-copy `grow` slabs, unified with declarative C FFI (`extern "libm.so.6" libm = def fun hypot(dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_FFI_*` machine calls (see [examples/actors.qz](file:///home/cedric/dev/tilevm/examples/actors.qz)).
 
 ---

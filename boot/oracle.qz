@@ -85,10 +85,6 @@ c.unit oracle = do
       g_vm.nrets = 1
       leave_frame (p.cfunc(r, nargs, null))
     end
-    if p.is_micro != 0 then
-      g_vm.nrets = 1
-      leave_frame (micro_run_interp(p, r))
-    end
     if base_lsp + u32 (p.nlocals) > ORACLE_LOCALS then vm_error "stack overflow" end
     let loc = ref (o_locals[base_lsp])
     o_lsp = base_lsp + u32 (p.nlocals)

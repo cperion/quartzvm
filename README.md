@@ -83,7 +83,7 @@ Each of these is an ordinary Quartz library or program built from the features a
 - **[examples/autodiff.qz](examples/autodiff.qz)** — one formula, evaluated on doubles or on dual numbers for exact
   derivatives, through operator metamethods.
 - **[examples/qasm_dsl.qz](examples/qasm_dsl.qz)**, **[examples/micro_dsl.qz](examples/micro_dsl.qz)** — the VM's own
-  assembly and micro-ops, written as Quartz.
+  assembly and live runtime JIT kernels (`lib/micro.qz`), written as staged Quartz.
 
 ---
 
@@ -231,7 +231,7 @@ Measured with `luajit bench/awfy/run.lua` (best of 3 full process runs, ms; high
 ./quartz examples/raymarch.qz      # 3D SDF CSG & raymarcher DSL
 ./quartz examples/pipeline.qz      # push-based stream / query transducers
 ./quartz examples/autodiff.qz      # @-meta dual-number AD & optimizer
-./quartz examples/micro_dsl.qz     # staged micro-op compiler DSL (@micro)
+./quartz examples/micro_dsl.qz     # live runtime JIT kernels as staged Quartz (lib/micro.qz)
 ./quartz examples/qasm_dsl.qz      # zero-string Quartz-DSL .qasm metaprogramming emitter
 ./quartz examples/c_vm.qz          # a bytecode VM in C generated from one opcode table (lib/c.qz)
 ./quartz examples/markup.qz        # opened-block HTML / Markdown builder
@@ -260,6 +260,7 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 | `src/objs.h`, `src/vm.h`, `src/tilevm_actor.h` | Hand-written headers: the value ABI (`NFREGS = 8`, tags, `i2d`, `val_todbl`), the VM interface, the actor C API |
 | `gen/semantics.qz` | Pure-Quartz staging host (imports `lib/c.qz`): primitives, bytecode table, 293 templates → 94,182 Tier-0 stencils + Tier-1 handlers, semantic tables, ELF64 stencil extractor (`TPOFF32` TLS) |
 | `lib/c.qz` | The C DSL: C as staged Quartz (`c.unit` / `c.header`, types, declarations, decorators, statements, `raw.*`) |
+| `lib/micro.qz` | Live runtime JIT kernels as staged Quartz (`micro.unit`, `micro.fn`, staging hooks -> unified LBBV) |
 | `boot/quartz_main.qz`, `boot/qvm_main.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check`, tier & PE/JIT options, embedded QuartzVM) and the standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |
 | `boot/lang.qz` | Quartz front end: lexer, parser, Transition-1 unified PE (`Fact` lattice: `F_VAL`, `F_FN`, `F_VOBJ`, `F_CLO`; known calls beta-reduced or lambda-lifted), embedded `jit_comptime()`, inner-to-outer register homes, residual wordcode emitter |
 | `boot/jit.qz` | Transition-2 LBBV compiler over unified `Slot` lattice, `KShape`, shape-epoch preservation, `F2I`/`I2F` constructor tiling, `BINOP+POP_R` 3-address fusion, `jit_comptime()`, Tier-0 & Tier-1 emitters |
@@ -267,6 +268,6 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 | `boot/oracle.qz` | Pure independent reference bytecode interpreter (`--tier=oracle`, tests only) |
 | `boot/grow.qz` | Auto-specializing `grow` buffer + JIT-inlined `@iter`, first-class types, `union`, `string`, root `__meta` |
 | `boot/actor.qz` | Concurrent OS-thread VM actors, zero-copy `grow` slabs, declarative `extern` + JIT-erased C FFI |
-| `boot/micro.qz` | Verified runtime `@micro` micro-op emitter (both tiers, `r0..r4` / `t0..t2` float homes) |
+| `boot/micro.qz` | Unified GC-safe binary `Proto` builder (`@micro`) feeding `asm_register_proto` -> LBBV / Tier 0 / Tier 1 / oracle |
 | `boot/gc.qz` | Non-moving per-actor Immix collector + transactional `OF_CT_FRESH` immortal allocation |
 | `boot/shape.qz`, `boot/value.qz`, `boot/runtime.qz` | Lock-free cached hidden classes, `vm_dispatch`, resolver trampoline, pure-C Tier-1 comptime/profiling prefix handlers |

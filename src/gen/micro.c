@@ -17,108 +17,54 @@ typedef enum {
   H_K64B = 7,
 } HoleIdx;
 
-typedef enum {
-  MT_DEAD = 0,
-  MT_INT = 1,
-  MT_DBL = 2,
-  MT_PTR = 3,
-  MT_VAL = 4,
-  MT_GROW = 5,
-  MT_SHAPE_BASE = 16,
-} MicroTy;
-
-typedef enum {
-  MO_ADD = 0,
-  MO_SUB = 1,
-  MO_MUL = 2,
-  MO_DIV = 3,
-  MO_LT = 4,
-  MO_LE = 5,
-  MO_GT = 6,
-  MO_GE = 7,
-  MO_EQ = 8,
-  MO_NE = 9,
-  MO_NEG = 10,
-} MicroOp;
-
-typedef struct MOp {
-  int uop_id;
-  uint64_t hv[8];
-  int target_lbl;
-  int is_type_bail;
-} MOp;
+typedef struct MItem {
+  int op;
+  int32_t a;
+  int kind;
+  int lbl;
+  int is_long;
+  uint32_t pos;
+} MItem;
 
 typedef struct MBuilder {
-  int nargs;
-  uint8_t rty[NREGS];
-  MOp *ops;
-  int nops;
-  int capops;
-  int lbl_pc[256];
+  Proto *p;
+  uint32_t root_idx;
+  MItem *items;
+  int nitems;
+  int capitems;
+  int *lbl_item;
   int nlbl;
-  int has_ret;
+  int caplbl;
   int finished;
 } MBuilder;
 
 static int req_int(Val v, const char *what);
-static uint32_t req_sym(Val v, const char *what);
-static int as_micro_type(Val v);
+static void req_str_buf(Val v, char *dst, size_t cap, const char *what);
 static MBuilder *get_b(Val v);
-static int chk_reg(int r);
-static int chk_freg(int r);
-static MOp *emit_raw(MBuilder *b, int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K);
-static void emit_op(MBuilder *b, int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, int lbl);
-static void emit_b(MBuilder *b, int id, uint64_t A, int bail);
-static uint32_t m_livemask(MBuilder *b);
-static uint32_t m_rawmask(MBuilder *b);
-static Val mb_begin(Val *a, int n, GcRoots *r);
-static Val mb_param(Val *a, int n, GcRoots *roots);
-static Val mb_set_i(Val *a, int n, GcRoots *roots);
-static Val mb_set_d(Val *a, int n, GcRoots *roots);
-static Val mb_mov(Val *a, int n, GcRoots *roots);
-static Val mb_op(Val *a, int n, GcRoots *roots);
-static Val mb_opi(Val *a, int n, GcRoots *roots);
-static Val mb_shape(Val *a, int n, GcRoots *roots);
-static Val mb_alloc(Val *a, int n, GcRoots *roots);
-static Val mb_getf(Val *a, int n, GcRoots *roots);
-static Val mb_setf(Val *a, int n, GcRoots *roots);
-static Val mb_grow_len(Val *a, int n, GcRoots *roots);
-static Val mb_grow_get_u8(Val *a, int n, GcRoots *r);
-static Val mb_grow_set_u8(Val *a, int n, GcRoots *r);
-static Val mb_grow_get_i32(Val *a, int n, GcRoots *r);
-static Val mb_grow_set_i32(Val *a, int n, GcRoots *r);
-static Val mb_grow_get_f64(Val *a, int n, GcRoots *r);
-static Val mb_grow_set_f64(Val *a, int n, GcRoots *r);
-static Val mb_grow_get_val(Val *a, int n, GcRoots *r);
-static Val mb_grow_set_val(Val *a, int n, GcRoots *r);
+static void add_item(MBuilder *b, int op, int32_t a, int kind, int lbl);
+static Val mb_begin(Val *a, int n, GcRoots *roots);
+static Val mb_proto(Val *a, int n, GcRoots *roots);
+static Val mb_nlocals(Val *a, int n, GcRoots *roots);
+static Val mb_const(Val *a, int n, GcRoots *roots);
+static Val mb_sym(Val *a, int n, GcRoots *roots);
 static Val mb_label(Val *a, int n, GcRoots *roots);
 static Val mb_bind(Val *a, int n, GcRoots *roots);
+static Val mb_op(Val *a, int n, GcRoots *roots);
+static Val mb_opr(Val *a, int n, GcRoots *roots);
 static Val mb_jmp(Val *a, int n, GcRoots *roots);
-static Val mb_br(Val *a, int n, GcRoots *roots);
-static Val mb_bri(Val *a, int n, GcRoots *roots);
-static Val mb_ret(Val *a, int n, GcRoots *roots);
 static Val mb_finish(Val *a, int n, GcRoots *roots);
-Val micro_run_interp(Proto *p, const Val *args);
 ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn);
 void vm_set_field(ObjTable *t, const char *name, Val v);
 ObjTable *micro_init(void);
 void micro_load_builtins(void);
 void micro_load_builtins_ct(void *abandon_entry);
 
-static const int8_t FHOME[NREGS] = { 0, 1, 2, 3, 4, -1, -1, -1, 5, 6, 7 };
 static MBuilder *builders = NULL;
 static int nbuilders = 0;
 static int capbuilders = 0;
+static ObjGrow *g_micro_roots = NULL;
 static Proto *builtin_protos[128] = {0};
 static int nbuiltins = 0;
-static const int IOPS_RR[10] = { UOP_WADD_RR, UOP_WSUB_RR, UOP_WMUL_RR, -1, UOP_LT_RR, UOP_LE_RR, UOP_GT_RR, UOP_GE_RR, UOP_EQ_RR, UOP_NE_RR };
-static const int IOPS_RI[10] = { UOP_WADD_RI, UOP_WSUB_RI, UOP_WMUL_RI, -1, UOP_LT_RI, UOP_LE_RI, UOP_GT_RI, UOP_GE_RI, UOP_EQ_RI, UOP_NE_RI };
-static const int FOPS_FF[4] = { UOP_XADD_FFF, UOP_XSUB_FFF, UOP_XMUL_FFF, UOP_XDIV_FFF };
-static const int FOPS_FK[4] = { UOP_XADD_FFK, UOP_XSUB_FFK, UOP_XMUL_FFK, UOP_XDIV_FFK };
-static const int FCMP_FF[6] = { UOP_XLT_GFF, UOP_XLE_GFF, UOP_XGT_GFF, UOP_XGE_GFF, UOP_XEQ_GFF, UOP_XNE_GFF };
-static const int BOPS_RR[6] = { UOP_BLT_RR, UOP_BLE_RR, UOP_BGT_RR, UOP_BGE_RR, UOP_BEQ_RR, UOP_BNE_RR };
-static const int BOPS_RI[6] = { UOP_BLT_RI, UOP_BLE_RI, UOP_BGT_RI, UOP_BGE_RI, UOP_BEQ_RI, UOP_BNE_RI };
-static const int FBOPS[6] = { UOP_XBLT_FF, UOP_XBLE_FF, UOP_XBGT_FF, UOP_XBGE_FF, UOP_XBEQ_FF, UOP_XBNE_FF };
 static int req_int(Val v, const char *what) {
   if (!IS_INT(v)) {
     vm_error("micro: expected int for %s", what);
@@ -126,55 +72,19 @@ static int req_int(Val v, const char *what) {
   return (int)AS_INT(v);
 }
 
-static uint32_t req_sym(Val v, const char *what) {
-  if (IS_INT(v)) {
-    return (uint32_t)AS_INT(v);
+static void req_str_buf(Val v, char *dst, size_t cap, const char *what) {
+  if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8))) {
+    vm_error("micro: expected string for %s", what);
   }
-  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8)) {
-    ObjGrow *g = (ObjGrow *)AS_PTR(v);
-    char buf[256];
-    char *p = (g->len < 256) ? buf : (char *)malloc((size_t)g->len + 1);
-    if (g->len > 0) {
-      memcpy(p, g->data, (size_t)g->len);
-    }
-    p[g->len] = 0;
-    uint32_t id = asm_intern_sym(p);
-    if (g->len >= 256) {
-      free(p);
-    }
-    return id;
+  ObjGrow *g = (ObjGrow *)AS_PTR(v);
+  size_t n = (size_t)g->len;
+  if (n >= cap) {
+    n = cap - 1;
   }
-  vm_error("micro: expected symbol id or string for %s", what);
-  return 0;
-}
-
-static int as_micro_type(Val v) {
-  if (IS_INT(v)) {
-    return (int)AS_INT(v);
+  if (n > 0) {
+    memcpy(dst, g->data, n);
   }
-  int tid = type_prim_id(v);
-  switch (tid) {
-    case TY_INT: {
-      return MT_INT;
-    }
-    case TY_DBL: {
-      return MT_DBL;
-    }
-    case TY_TABLE: {
-      return MT_PTR;
-    }
-    case TY_VAL: {
-      return MT_VAL;
-    }
-    case TY_GROW: case TY_STR: {
-      return MT_GROW;
-    }
-  }
-  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) {
-    return MT_SHAPE_BASE + (int)type_table_to_shape((ObjTable *)AS_PTR(v));
-  }
-  vm_error("micro: expected type value or int");
-  return 0;
+  dst[n] = 0;
 }
 
 static MBuilder *get_b(Val v) {
@@ -185,685 +95,292 @@ static MBuilder *get_b(Val v) {
   return &builders[id];
 }
 
-static int chk_reg(int r) {
-  if ((r < 0) || (r >= (int)NREGS)) {
-    vm_error("micro: register %d out of range (0..10)", r);
-  }
-  return r;
-}
-
-static int chk_freg(int r) {
-  chk_reg(r);
-  if (FHOME[r] < 0) {
-    vm_error("micro: r%d has no double home (use r0..r4 or t0..t2)", r);
-  }
-  return (int)FHOME[r];
-}
-
-static MOp *emit_raw(MBuilder *b, int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K) {
-  if (b->nops == b->capops) {
-    b->capops = (b->capops != 0) ? b->capops * 2 : 64;
-    b->ops = (MOp *)realloc(b->ops, sizeof(MOp) * (size_t)b->capops);
-  }
-  MOp *o = &b->ops[b->nops];
-  b->nops = b->nops + 1;
-  memset(o, 0, sizeof(MOp));
-  o->uop_id = id;
-  o->hv[H_A] = A;
-  o->hv[H_B] = B;
-  o->hv[H_C] = C;
-  o->hv[H_K64] = K;
-  o->target_lbl = -1;
-  return o;
-}
-
-static void emit_op(MBuilder *b, int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, int lbl) {
-  MOp *o = emit_raw(b, id, A, B, C, K);
-  o->target_lbl = lbl;
-}
-
-static void emit_b(MBuilder *b, int id, uint64_t A, int bail) {
-  MOp *o = emit_raw(b, id, A, 0, 0, 0);
-  o->is_type_bail = bail;
-}
-
-static uint32_t m_livemask(MBuilder *b) {
-  uint32_t m = 0;
-  for (int i = 0; i < (int)NREGS; i++) {
-    if (b->rty[i] == (uint8_t)MT_VAL) {
-      m = m | ((uint32_t)1 << i);
+static void add_item(MBuilder *b, int op, int32_t a, int kind, int lbl) {
+  if (b->nitems == b->capitems) {
+    b->capitems = (b->capitems != 0) ? b->capitems * 2 : 64;
+    b->items = (MItem *)realloc(b->items, sizeof(MItem) * (size_t)b->capitems);
+    if (b->items == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
     }
   }
-  return m;
-}
-
-static uint32_t m_rawmask(MBuilder *b) {
-  uint32_t m = 0;
-  for (int i = 0; i < (int)NREGS; i++) {
-    uint8_t t = b->rty[i];
-    if ((t == (uint8_t)MT_PTR) || (t == (uint8_t)MT_GROW) || (t >= (uint8_t)MT_SHAPE_BASE)) {
-      m = m | ((uint32_t)1 << i);
+  MItem *it = &b->items[b->nitems];
+  b->nitems = b->nitems + 1;
+  it->op = op;
+  it->a = a;
+  it->kind = kind;
+  it->lbl = lbl;
+  it->is_long = 0;
+  it->pos = 0;
+  if ((kind == ARG_I) && ((a < -128) || (a > 127))) {
+    if ((a < -32768) || (a > 32767)) {
+      vm_error("micro: immediate %d out of range (use const)", (int)a);
     }
+    it->is_long = 1;
   }
-  return m;
+  if ((kind == ARG_U) && ((a < 0) || (a > 255))) {
+    if ((a < 0) || (a > 65535)) {
+      vm_error("micro: operand %d out of range", (int)a);
+    }
+    it->is_long = 1;
+  }
 }
 
-static Val mb_begin(Val *a, int n, GcRoots *r) {
-  int nargs = req_int(a[0], "nargs");
+static Val mb_begin(Val *a, int n, GcRoots *roots) {
+  char nm[40] = {0};
+  req_str_buf(a[0], nm, sizeof(nm), "name");
+  int nargs = req_int(a[1], "nargs");
   if ((nargs < 0) || (nargs > 8)) {
     vm_error("micro: nargs %d out of range (0..8)", nargs);
+  }
+  Proto *p = (Proto *)calloc(1, sizeof(Proto));
+  if (p == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  memcpy(p->name, nm, sizeof(p->name));
+  p->nargs = (uint8_t)nargs;
+  p->closure = closure_new(p);
+  ObjGrow *cg = grow_new((uint8_t)GK_VAL, 16, NULL, roots);
+  Val cgv = MKPTR(cg);
+  GcRoots rcg = { .regs = &cgv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+  if (roots != NULL) {
+    gc_push_roots(&rcg);
+  }
+  uint32_t ridx = g_micro_roots->len;
+  grow_push_raw(MKPTR(g_micro_roots), cgv, roots);
+  grow_push_raw(MKPTR(g_micro_roots), MKPTR(p->closure), roots);
+  if (roots != NULL) {
+    gc_pop_roots();
   }
   if (nbuilders == capbuilders) {
     capbuilders = (capbuilders != 0) ? capbuilders * 2 : 16;
     builders = (MBuilder *)realloc(builders, sizeof(MBuilder) * (size_t)capbuilders);
+    if (builders == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
   }
   int id = nbuilders;
   nbuilders = nbuilders + 1;
   MBuilder *b = &builders[id];
   memset(b, 0, sizeof(MBuilder));
-  b->nargs = nargs;
-  for (int i = 0; i < nargs; i++) {
-    b->rty[i] = (uint8_t)MT_VAL;
-  }
+  b->p = p;
+  b->root_idx = ridx;
   return MKINT((int32_t)id);
 }
 
-static Val mb_param(Val *a, int n, GcRoots *roots) {
+static Val mb_proto(Val *a, int n, GcRoots *roots) {
   MBuilder *b = get_b(a[0]);
-  int r = req_int(a[1], "reg");
-  int ty = as_micro_type(a[2]);
-  if ((r < 0) || (r >= b->nargs)) {
-    vm_error("micro: param r%d out of range (nargs=%d)", r, b->nargs);
+  return MKPTR(b->p->closure);
+}
+
+static Val mb_nlocals(Val *a, int n, GcRoots *roots) {
+  MBuilder *b = get_b(a[0]);
+  int nl = req_int(a[1], "nlocals");
+  if ((nl < 0) || (nl > 255)) {
+    vm_error("micro: nlocals %d out of range (0..255)", nl);
   }
-  if (ty == MT_INT) {
-    emit_b(b, UOP_GUARD_INT + r, 0, 1);
-  } else {
-    if (ty == MT_DBL) {
-      int fr = chk_freg(r);
-      emit_b(b, UOP_GUARD_DBL + r, 0, 1);
-      emit_op(b, UOP_G2F + fr * (int)NREGS + r, 0, 0, 0, 0, -1);
-    } else {
-      if (ty == MT_PTR) {
-        emit_b(b, UOP_GUARD_TABLE + r, 0, 1);
-        emit_op(b, UOP_UNBOX_PTR + r, 0, 0, 0, 0, -1);
-      } else {
-        if (ty == MT_GROW) {
-          emit_b(b, UOP_GUARD_GROW + r, 0, 1);
-          emit_op(b, UOP_UNBOX_PTR + r, 0, 0, 0, 0, -1);
-        } else {
-          if (ty >= MT_SHAPE_BASE) {
-            uint32_t sh = (uint32_t)(ty - MT_SHAPE_BASE);
-            emit_b(b, UOP_GUARD_TABLE + r, 0, 1);
-            emit_b(b, UOP_GUARD_SHAPE + r, (uint64_t)sh, 1);
-            emit_op(b, UOP_UNBOX_PTR + r, 0, 0, 0, 0, -1);
-          } else {
-            if (ty != MT_VAL) {
-              vm_error("micro: unknown param type %d", ty);
-            }
-          }
-        }
-      }
+  b->p->nlocals = (uint8_t)nl;
+  return V_NIL;
+}
+
+static Val mb_const(Val *a, int n, GcRoots *roots) {
+  MBuilder *b = get_b(a[0]);
+  Val cgv = ((Val *)g_micro_roots->data)[b->root_idx];
+  ObjGrow *cg = (ObjGrow *)AS_PTR(cgv);
+  Val *vals = (Val *)cg->data;
+  for (uint32_t i = (uint32_t)0; i < cg->len; i++) {
+    if (vals[i] == a[1]) {
+      return MKINT((int32_t)(int32_t)i);
     }
   }
-  b->rty[r] = (uint8_t)ty;
-  return V_NIL;
+  if (cg->len >= 65535) {
+    vm_error("micro: constant pool overflow");
+  }
+  uint32_t idx = cg->len;
+  grow_push_raw(cgv, a[1], roots);
+  return MKINT((int32_t)(int32_t)idx);
 }
 
-static Val mb_set_i(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int r = chk_reg(req_int(a[1], "reg"));
-  int v = req_int(a[2], "int");
-  emit_op(b, UOP_MOV_IMM + r, 0, 0, 0, (uint64_t)(uint32_t)v, -1);
-  b->rty[r] = (uint8_t)MT_INT;
-  return V_NIL;
-}
-
-static Val mb_set_d(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int r = req_int(a[1], "reg");
-  int fr = chk_freg(r);
-  if (!IS_INT(a[2]) && !IS_DBL(a[2])) {
-    vm_error("micro: set_d expects a number");
+static Val mb_sym(Val *a, int n, GcRoots *roots) {
+  if (IS_INT(a[0])) {
+    return a[0];
   }
-  emit_op(b, UOP_FMOV_IMM + fr, 0, 0, 0, val_mkdbl(val_todbl(a[2])), -1);
-  b->rty[r] = (uint8_t)MT_DBL;
-  return V_NIL;
-}
-
-static Val mb_mov(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int d = chk_reg(req_int(a[1], "dst"));
-  int s = chk_reg(req_int(a[2], "src"));
-  uint8_t ty = b->rty[s];
-  if (ty == (uint8_t)MT_DEAD) {
-    vm_error("micro: mov from dead register r%d", s);
+  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[0]))->h.aux == GK_U8))) {
+    vm_error("micro: sym expects string or int");
   }
-  if (d != s) {
-    if (ty == (uint8_t)MT_DBL) {
-      emit_op(b, UOP_FMOV + chk_freg(d) * (int)NFREGS + chk_freg(s), 0, 0, 0, 0, -1);
-    } else {
-      emit_op(b, UOP_MOV_RR + d * (int)NREGS + s, 0, 0, 0, 0, -1);
-    }
+  ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
+  char buf[256];
+  char *p = (g->len < 256) ? buf : (char *)malloc((size_t)g->len + 1);
+  if (g->len > 0) {
+    memcpy(p, g->data, (size_t)g->len);
   }
-  b->rty[d] = ty;
-  return V_NIL;
-}
-
-static Val mb_op(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int op = req_int(a[1], "op");
-  int d = chk_reg(req_int(a[2], "dst"));
-  int ra = chk_reg(req_int(a[3], "a"));
-  int rb = chk_reg(req_int(a[4], "b"));
-  uint8_t ta = b->rty[ra];
-  if (op == MO_NEG) {
-    if (ta == (uint8_t)MT_INT) {
-      emit_op(b, UOP_WNEG_R + d * (int)NREGS + ra, 0, 0, 0, 0, -1);
-      b->rty[d] = (uint8_t)MT_INT;
-    } else {
-      if (ta == (uint8_t)MT_DBL) {
-        emit_op(b, UOP_XNEG_FF + chk_freg(d) * (int)NFREGS + chk_freg(ra), 0, 0, 0, 0, -1);
-        b->rty[d] = (uint8_t)MT_DBL;
-      } else {
-        vm_error("micro: neg expects int or dbl");
-      }
-    }
-    return V_NIL;
+  p[g->len] = 0;
+  uint32_t id = asm_intern_sym(p);
+  if (g->len >= 256) {
+    free(p);
   }
-  uint8_t tb = b->rty[rb];
-  if ((ta != tb) || ((ta != (uint8_t)MT_INT) && (ta != (uint8_t)MT_DBL))) {
-    vm_error("micro: op %d requires matching int or dbl operands (got %d, %d)", op, (int)ta, (int)tb);
-  }
-  if (ta == (uint8_t)MT_INT) {
-    if ((op < 0) || (op > MO_NE) || (IOPS_RR[op] < 0)) {
-      vm_error("micro: int does not support op %d", op);
-    }
-    emit_op(b, IOPS_RR[op] + (d * (int)NREGS + ra) * (int)NREGS + rb, 0, 0, 0, 0, -1);
-    b->rty[d] = (uint8_t)((op <= MO_MUL) ? MT_INT : MT_VAL);
-  } else {
-    int fa = chk_freg(ra);
-    int fb = chk_freg(rb);
-    if (op <= MO_DIV) {
-      emit_op(b, FOPS_FF[op] + (chk_freg(d) * (int)NFREGS + fa) * (int)NFREGS + fb, 0, 0, 0, 0, -1);
-      b->rty[d] = (uint8_t)MT_DBL;
-    } else {
-      if (op <= MO_NE) {
-        emit_op(b, FCMP_FF[op - MO_LT] + (d * (int)NFREGS + fa) * (int)NFREGS + fb, 0, 0, 0, 0, -1);
-        b->rty[d] = (uint8_t)MT_VAL;
-      } else {
-        vm_error("micro: bad op %d", op);
-      }
-    }
-  }
-  return V_NIL;
-}
-
-static Val mb_opi(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int op = req_int(a[1], "op");
-  int d = chk_reg(req_int(a[2], "dst"));
-  int ra = chk_reg(req_int(a[3], "a"));
-  uint8_t ta = b->rty[ra];
-  if (ta == (uint8_t)MT_INT) {
-    int imm = req_int(a[4], "imm");
-    if ((op < 0) || (op > MO_NE) || (IOPS_RI[op] < 0)) {
-      vm_error("micro: int imm does not support op %d", op);
-    }
-    emit_op(b, IOPS_RI[op] + d * (int)NREGS + ra, (uint64_t)(int64_t)imm, 0, 0, 0, -1);
-    b->rty[d] = (uint8_t)((op <= MO_MUL) ? MT_INT : MT_VAL);
-  } else {
-    if (ta == (uint8_t)MT_DBL) {
-      if (!IS_INT(a[4]) && !IS_DBL(a[4])) {
-        vm_error("micro: dbl imm expects a number");
-      }
-      if ((op < 0) || (op > MO_DIV)) {
-        vm_error("micro: dbl imm supports +,-,*,/ only");
-      }
-      emit_op(b, FOPS_FK[op] + chk_freg(d) * (int)NFREGS + chk_freg(ra), 0, 0, 0, val_mkdbl(val_todbl(a[4])), -1);
-      b->rty[d] = (uint8_t)MT_DBL;
-    } else {
-      vm_error("micro: opi expects int or dbl register");
-    }
-  }
-  return V_NIL;
-}
-
-static Val mb_shape(Val *a, int n, GcRoots *roots) {
-  int s = req_int(a[0], "shape");
-  uint32_t sym = req_sym(a[1], "field");
-  int ty = as_micro_type(a[2]);
-  int tg = (ty == MT_INT) ? TG_INT : (ty == MT_DBL) ? TG_DBL : (ty == MT_GROW) ? TG_GROW : ((ty == MT_PTR) || (ty >= MT_SHAPE_BASE)) ? TG_TABLE : FT_ANY;
-  return MKINT((int32_t)(int32_t)shape_child((uint32_t)s, sym, tg));
-}
-
-static Val mb_alloc(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int d = chk_reg(req_int(a[1], "dst"));
-  int sh = req_int(a[2], "shape");
-  b->rty[d] = (uint8_t)MT_DEAD;
-  emit_op(b, UOP_ALLOC_TABLE + d, 0, (uint64_t)m_livemask(b), (uint64_t)m_rawmask(b), 0, -1);
-  if (sh > 0) {
-    emit_op(b, UOP_SET_SHAPE + d, (uint64_t)(uint32_t)sh, 0, 0, 0, -1);
-  }
-  b->rty[d] = (uint8_t)(MT_SHAPE_BASE + sh);
-  return V_NIL;
-}
-
-static Val mb_getf(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int d = chk_reg(req_int(a[1], "dst"));
-  int o = chk_reg(req_int(a[2], "obj"));
-  uint32_t sym = req_sym(a[3], "field");
-  if (b->rty[o] < (uint8_t)MT_SHAPE_BASE) {
-    vm_error("micro: getf requires a shape-typed register");
-  }
-  uint32_t sh = (uint32_t)((int)b->rty[o] - MT_SHAPE_BASE);
-  int idx = shape_find(sh, sym);
-  if (idx < 0) {
-    vm_error("micro: field symbol %u not in shape %u", sym, sh);
-  }
-  if (idx < (int)TABLE_INLINE) {
-    emit_op(b, UOP_GET_FIELD + d * (int)NREGS + o, (uint64_t)(offsetof(ObjTable, slot) + 8 * (size_t)idx), 0, 0, 0, -1);
-  } else {
-    emit_op(b, UOP_GET_FIELD_EXT + d * (int)NREGS + o, (uint64_t)(offsetof(ObjArray, v) + 8 * (size_t)(idx - (int)TABLE_INLINE)), 0, 0, 0, -1);
-  }
-  int ft = shape_field_tag(sh, idx);
-  if (ft == TG_INT) {
-    b->rty[d] = (uint8_t)MT_INT;
-  } else {
-    if ((ft == TG_DBL) && (FHOME[d] >= 0)) {
-      emit_op(b, UOP_G2F + (int)FHOME[d] * (int)NREGS + d, 0, 0, 0, 0, -1);
-      b->rty[d] = (uint8_t)MT_DBL;
-    } else {
-      if (ft == TG_TABLE) {
-        emit_op(b, UOP_UNBOX_PTR + d, 0, 0, 0, 0, -1);
-        b->rty[d] = (uint8_t)MT_PTR;
-      } else {
-        if (ft == TG_GROW) {
-          emit_op(b, UOP_UNBOX_PTR + d, 0, 0, 0, 0, -1);
-          b->rty[d] = (uint8_t)MT_GROW;
-        } else {
-          b->rty[d] = (uint8_t)MT_VAL;
-        }
-      }
-    }
-  }
-  return V_NIL;
-}
-
-static Val mb_setf(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int o = chk_reg(req_int(a[1], "obj"));
-  uint32_t sym = req_sym(a[2], "field");
-  int v = chk_reg(req_int(a[3], "val"));
-  if (b->rty[o] < (uint8_t)MT_SHAPE_BASE) {
-    vm_error("micro: setf requires a shape-typed register");
-  }
-  uint32_t sh = (uint32_t)((int)b->rty[o] - MT_SHAPE_BASE);
-  int idx = shape_find(sh, sym);
-  if (idx < 0) {
-    vm_error("micro: field symbol %u not in shape %u", sym, sh);
-  }
-  int ft = shape_field_tag(sh, idx);
-  uint8_t vt = b->rty[v];
-  if ((ft == TG_INT) && (vt != (uint8_t)MT_INT)) {
-    vm_error("micro: setf type mismatch (expected int)");
-  }
-  if ((ft == TG_DBL) && (vt != (uint8_t)MT_DBL)) {
-    vm_error("micro: setf type mismatch (expected dbl)");
-  }
-  if ((ft == TG_TABLE) && (vt != (uint8_t)MT_PTR) && (vt < (uint8_t)MT_SHAPE_BASE)) {
-    vm_error("micro: setf type mismatch (expected ptr/shape)");
-  }
-  if ((ft == TG_GROW) && (vt != (uint8_t)MT_GROW)) {
-    vm_error("micro: setf type mismatch (expected grow)");
-  }
-  int sr = v;
-  if (vt != (uint8_t)MT_VAL) {
-    sr = 10;
-    if (vt == (uint8_t)MT_INT) {
-      if (sr != v) {
-        emit_op(b, UOP_MOV_RR + sr * (int)NREGS + v, 0, 0, 0, 0, -1);
-      }
-      emit_op(b, UOP_BOX_INT + sr, 0, 0, 0, 0, -1);
-    } else {
-      if (vt == (uint8_t)MT_DBL) {
-        emit_op(b, UOP_F2G + sr * (int)NFREGS + chk_freg(v), 0, 0, 0, 0, -1);
-      } else {
-        if (sr != v) {
-          emit_op(b, UOP_MOV_RR + sr * (int)NREGS + v, 0, 0, 0, 0, -1);
-        }
-        emit_op(b, UOP_BOX_PTR + sr, 0, 0, 0, 0, -1);
-      }
-    }
-  }
-  if (idx < (int)TABLE_INLINE) {
-    emit_op(b, UOP_SET_FIELD + o * (int)NREGS + sr, (uint64_t)(offsetof(ObjTable, slot) + 8 * (size_t)idx), 0, 0, 0, -1);
-  } else {
-    emit_op(b, UOP_SET_FIELD_EXT + o * (int)NREGS + sr, (uint64_t)(offsetof(ObjArray, v) + 8 * (size_t)(idx - (int)TABLE_INLINE)), 0, 0, 0, -1);
-  }
-  return V_NIL;
-}
-
-static Val mb_grow_len(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int d = chk_reg(req_int(a[1], "dst"));
-  int g = chk_reg(req_int(a[2], "grow"));
-  if (b->rty[g] != (uint8_t)MT_GROW) {
-    vm_error("micro: grow_len requires a grow register");
-  }
-  emit_op(b, UOP_GROW_LEN + d * (int)NREGS + g, 0, 0, 0, 0, -1);
-  b->rty[d] = (uint8_t)MT_INT;
-  return V_NIL;
-}
-
-static Val mb_grow_get_u8(Val *a, int n, GcRoots *r) {
-  Val *a_1 = a;
-  MBuilder *b = get_b(a_1[0]);
-  int d = chk_reg(req_int(a_1[1], "dst"));
-  int g = chk_reg(req_int(a_1[2], "grow"));
-  int ix = chk_reg(req_int(a_1[3], "idx"));
-  if ((b->rty[g] != (uint8_t)MT_GROW) || (b->rty[ix] != (uint8_t)MT_INT)) {
-    vm_error("micro: grow_get_u8 requires (grow, int)");
-  }
-  int uid = UOP_GROW_GET_U8 + (d * (int)NREGS + g) * (int)NREGS + ix;
-  emit_b(b, uid, 0, 2);
-  b->rty[d] = (uint8_t)MT_INT;
-  return V_NIL;
-}
-
-static Val mb_grow_set_u8(Val *a, int n, GcRoots *r) {
-  Val *a_1 = a;
-  MBuilder *b = get_b(a_1[0]);
-  int g = chk_reg(req_int(a_1[1], "grow"));
-  int ix = chk_reg(req_int(a_1[2], "idx"));
-  int v = chk_reg(req_int(a_1[3], "val"));
-  if ((b->rty[g] != (uint8_t)MT_GROW) || (b->rty[ix] != (uint8_t)MT_INT) || (b->rty[v] != (uint8_t)MT_INT)) {
-    vm_error("micro: grow_set_u8 requires (grow, int, int)");
-  }
-  int uid = UOP_GROW_SET_U8 + (g * (int)NREGS + ix) * (int)NREGS + v;
-  emit_b(b, uid, 0, 2);
-  return V_NIL;
-}
-
-static Val mb_grow_get_i32(Val *a, int n, GcRoots *r) {
-  Val *a_1 = a;
-  MBuilder *b = get_b(a_1[0]);
-  int d = chk_reg(req_int(a_1[1], "dst"));
-  int g = chk_reg(req_int(a_1[2], "grow"));
-  int ix = chk_reg(req_int(a_1[3], "idx"));
-  if ((b->rty[g] != (uint8_t)MT_GROW) || (b->rty[ix] != (uint8_t)MT_INT)) {
-    vm_error("micro: grow_get_i32 requires (grow, int)");
-  }
-  int uid = UOP_GROW_GET_I32 + (d * (int)NREGS + g) * (int)NREGS + ix;
-  emit_b(b, uid, 0, 2);
-  b->rty[d] = (uint8_t)MT_INT;
-  return V_NIL;
-}
-
-static Val mb_grow_set_i32(Val *a, int n, GcRoots *r) {
-  Val *a_1 = a;
-  MBuilder *b = get_b(a_1[0]);
-  int g = chk_reg(req_int(a_1[1], "grow"));
-  int ix = chk_reg(req_int(a_1[2], "idx"));
-  int v = chk_reg(req_int(a_1[3], "val"));
-  if ((b->rty[g] != (uint8_t)MT_GROW) || (b->rty[ix] != (uint8_t)MT_INT) || (b->rty[v] != (uint8_t)MT_INT)) {
-    vm_error("micro: grow_set_i32 requires (grow, int, int)");
-  }
-  int uid = UOP_GROW_SET_I32 + (g * (int)NREGS + ix) * (int)NREGS + v;
-  emit_b(b, uid, 0, 2);
-  return V_NIL;
-}
-
-static Val mb_grow_get_f64(Val *a, int n, GcRoots *r) {
-  Val *a_1 = a;
-  MBuilder *b = get_b(a_1[0]);
-  int d = chk_reg(req_int(a_1[1], "dst"));
-  int g = chk_reg(req_int(a_1[2], "grow"));
-  int ix = chk_reg(req_int(a_1[3], "idx"));
-  if ((b->rty[g] != (uint8_t)MT_GROW) || (b->rty[ix] != (uint8_t)MT_INT)) {
-    vm_error("micro: grow_get_f64 requires (grow, int)");
-  }
-  int uid = UOP_GROW_GET_F64 + (chk_freg(d) * (int)NREGS + g) * (int)NREGS + ix;
-  emit_b(b, uid, 0, 2);
-  b->rty[d] = (uint8_t)MT_DBL;
-  return V_NIL;
-}
-
-static Val mb_grow_set_f64(Val *a, int n, GcRoots *r) {
-  Val *a_1 = a;
-  MBuilder *b = get_b(a_1[0]);
-  int g = chk_reg(req_int(a_1[1], "grow"));
-  int ix = chk_reg(req_int(a_1[2], "idx"));
-  int v = chk_reg(req_int(a_1[3], "val"));
-  if ((b->rty[g] != (uint8_t)MT_GROW) || (b->rty[ix] != (uint8_t)MT_INT) || (b->rty[v] != (uint8_t)MT_DBL)) {
-    vm_error("micro: grow_set_f64 requires (grow, int, dbl)");
-  }
-  int uid = UOP_GROW_SET_F64 + (g * (int)NREGS + ix) * (int)NFREGS + chk_freg(v);
-  emit_b(b, uid, 0, 2);
-  return V_NIL;
-}
-
-static Val mb_grow_get_val(Val *a, int n, GcRoots *r) {
-  Val *a_1 = a;
-  MBuilder *b = get_b(a_1[0]);
-  int d = chk_reg(req_int(a_1[1], "dst"));
-  int g = chk_reg(req_int(a_1[2], "grow"));
-  int ix = chk_reg(req_int(a_1[3], "idx"));
-  if ((b->rty[g] != (uint8_t)MT_GROW) || (b->rty[ix] != (uint8_t)MT_INT)) {
-    vm_error("micro: grow_get_val requires (grow, int)");
-  }
-  int uid = UOP_GROW_GET_VAL + (d * (int)NREGS + g) * (int)NREGS + ix;
-  emit_b(b, uid, 0, 2);
-  b->rty[d] = (uint8_t)MT_VAL;
-  return V_NIL;
-}
-
-static Val mb_grow_set_val(Val *a, int n, GcRoots *r) {
-  Val *a_1 = a;
-  MBuilder *b = get_b(a_1[0]);
-  int g = chk_reg(req_int(a_1[1], "grow"));
-  int ix = chk_reg(req_int(a_1[2], "idx"));
-  int v = chk_reg(req_int(a_1[3], "val"));
-  if ((b->rty[g] != (uint8_t)MT_GROW) || (b->rty[ix] != (uint8_t)MT_INT)) {
-    vm_error("micro: grow_set_val requires (grow, int, val)");
-  }
-  uint8_t vt = b->rty[v];
-  if (vt == (uint8_t)MT_DEAD) {
-    vm_error("micro: grow_set_val from dead register");
-  }
-  int sr = v;
-  if (vt != (uint8_t)MT_VAL) {
-    sr = 10;
-    if (vt == (uint8_t)MT_INT) {
-      if (sr != v) {
-        emit_op(b, UOP_MOV_RR + sr * (int)NREGS + v, 0, 0, 0, 0, -1);
-      }
-      emit_op(b, UOP_BOX_INT + sr, 0, 0, 0, 0, -1);
-    } else {
-      if (vt == (uint8_t)MT_DBL) {
-        emit_op(b, UOP_F2G + sr * (int)NFREGS + chk_freg(v), 0, 0, 0, 0, -1);
-      } else {
-        if (sr != v) {
-          emit_op(b, UOP_MOV_RR + sr * (int)NREGS + v, 0, 0, 0, 0, -1);
-        }
-        emit_op(b, UOP_BOX_PTR + sr, 0, 0, 0, 0, -1);
-      }
-    }
-  }
-  emit_b(b, UOP_GROW_SET_VAL + (g * (int)NREGS + ix) * (int)NREGS + sr, 0, 2);
-  return V_NIL;
+  return MKINT((int32_t)(int32_t)id);
 }
 
 static Val mb_label(Val *a, int n, GcRoots *roots) {
   MBuilder *b = get_b(a[0]);
-  if (b->nlbl >= 256) {
-    vm_error("micro: too many labels");
+  if (b->nlbl == b->caplbl) {
+    b->caplbl = (b->caplbl != 0) ? b->caplbl * 2 : 32;
+    b->lbl_item = (int *)realloc(b->lbl_item, sizeof(int) * (size_t)b->caplbl);
+    if (b->lbl_item == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
   }
   int id = b->nlbl;
   b->nlbl = b->nlbl + 1;
-  b->lbl_pc[id] = -1;
+  b->lbl_item[id] = -1;
   return MKINT((int32_t)id);
 }
 
 static Val mb_bind(Val *a, int n, GcRoots *roots) {
   MBuilder *b = get_b(a[0]);
   int l = req_int(a[1], "label");
-  if ((l < 0) || (l >= b->nlbl) || (b->lbl_pc[l] >= 0)) {
+  if ((l < 0) || (l >= b->nlbl) || (b->lbl_item[l] >= 0)) {
     vm_error("micro: invalid or duplicate label %d", l);
   }
-  b->lbl_pc[l] = b->nops;
+  b->lbl_item[l] = b->nitems;
+  return V_NIL;
+}
+
+static Val mb_op(Val *a, int n, GcRoots *roots) {
+  MBuilder *b = get_b(a[0]);
+  int opc = req_int(a[1], "opcode");
+  int arg = req_int(a[2], "arg");
+  if ((opc < 0) || (opc >= BC__COUNT) || ((int)bc_base[opc] != opc)) {
+    vm_error("micro: bad opcode %d", opc);
+  }
+  const BcInfo *bi = &bc_info[opc];
+  if (bi->banked != 0) {
+    vm_error("micro: opcode %s is banked (use opr)", bi->name);
+  }
+  if ((int)bi->kind == ARG_J) {
+    vm_error("micro: opcode %s is a jump (use jmp)", bi->name);
+  }
+  add_item(b, opc, (int32_t)arg, (int)bi->kind, -1);
+  return V_NIL;
+}
+
+static Val mb_opr(Val *a, int n, GcRoots *roots) {
+  MBuilder *b = get_b(a[0]);
+  int opc = req_int(a[1], "opcode");
+  int reg = req_int(a[2], "reg");
+  int arg = req_int(a[3], "arg");
+  if ((opc < 0) || (opc >= BC__COUNT) || ((int)bc_base[opc] != opc)) {
+    vm_error("micro: bad opcode %d", opc);
+  }
+  const BcInfo *bi = &bc_info[opc];
+  if (bi->banked == 0) {
+    vm_error("micro: opcode %s is not banked (use op)", bi->name);
+  }
+  if ((reg < 0) || (reg >= 8)) {
+    vm_error("micro: register r%d out of range (0..7)", reg);
+  }
+  add_item(b, opc + reg, (int32_t)arg, (int)bi->kind, -1);
   return V_NIL;
 }
 
 static Val mb_jmp(Val *a, int n, GcRoots *roots) {
   MBuilder *b = get_b(a[0]);
-  int l = req_int(a[1], "label");
+  int opc = req_int(a[1], "opcode");
+  int l = req_int(a[2], "label");
+  if ((opc != BC_JMP) && (opc != BC_JF) && (opc != BC_JT)) {
+    vm_error("micro: bad jump opcode %d", opc);
+  }
   if ((l < 0) || (l >= b->nlbl)) {
     vm_error("micro: bad label %d", l);
   }
-  emit_op(b, UOP_JMP, 0, 0, 0, 0, l);
-  return V_NIL;
-}
-
-static Val mb_br(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int cc = req_int(a[1], "cc");
-  int ra = chk_reg(req_int(a[2], "a"));
-  int rb = chk_reg(req_int(a[3], "b"));
-  int l = req_int(a[4], "label");
-  if ((l < 0) || (l >= b->nlbl)) {
-    vm_error("micro: bad label %d", l);
-  }
-  if ((cc < MO_LT) || (cc > MO_NE)) {
-    vm_error("micro: bad comparison %d", cc);
-  }
-  uint8_t ta = b->rty[ra];
-  uint8_t tb = b->rty[rb];
-  if ((ta != tb) || ((ta != (uint8_t)MT_INT) && (ta != (uint8_t)MT_DBL))) {
-    vm_error("micro: br requires matching int or dbl operands");
-  }
-  if (ta == (uint8_t)MT_INT) {
-    emit_op(b, BOPS_RR[cc - MO_LT] + ra * (int)NREGS + rb, 0, 0, 0, 0, l);
-  } else {
-    emit_op(b, FBOPS[cc - MO_LT] + chk_freg(ra) * (int)NFREGS + chk_freg(rb), 0, 0, 0, 0, l);
-  }
-  return V_NIL;
-}
-
-static Val mb_bri(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int cc = req_int(a[1], "cc");
-  int ra = chk_reg(req_int(a[2], "a"));
-  int imm = req_int(a[3], "imm");
-  int l = req_int(a[4], "label");
-  if ((l < 0) || (l >= b->nlbl)) {
-    vm_error("micro: bad label %d", l);
-  }
-  if ((cc < MO_LT) || (cc > MO_NE) || (b->rty[ra] != (uint8_t)MT_INT)) {
-    vm_error("micro: bri requires int register and cmp");
-  }
-  emit_op(b, BOPS_RI[cc - MO_LT] + ra, (uint64_t)(int64_t)imm, 0, 0, 0, l);
-  return V_NIL;
-}
-
-static Val mb_ret(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int r = chk_reg(req_int(a[1], "reg"));
-  uint8_t ty = b->rty[r];
-  if (ty == (uint8_t)MT_DEAD) {
-    vm_error("micro: ret of dead register r%d", r);
-  }
-  if (ty != (uint8_t)MT_VAL) {
-    if (ty == (uint8_t)MT_INT) {
-      if (0 != r) {
-        emit_op(b, UOP_MOV_RR + 0 * (int)NREGS + r, 0, 0, 0, 0, -1);
-      }
-      emit_op(b, UOP_BOX_INT + 0, 0, 0, 0, 0, -1);
-    } else {
-      if (ty == (uint8_t)MT_DBL) {
-        emit_op(b, UOP_F2G + 0 * (int)NFREGS + chk_freg(r), 0, 0, 0, 0, -1);
-      } else {
-        if (0 != r) {
-          emit_op(b, UOP_MOV_RR + 0 * (int)NREGS + r, 0, 0, 0, 0, -1);
-        }
-        emit_op(b, UOP_BOX_PTR + 0, 0, 0, 0, 0, -1);
-      }
-    }
-  } else {
-    if (r != 0) {
-      emit_op(b, UOP_MOV_RR + 0 * (int)NREGS + r, 0, 0, 0, 0, -1);
-    }
-  }
-  emit_op(b, UOP_RET, 0, 0, 0, 0, -1);
-  b->has_ret = 1;
+  add_item(b, opc, 0, ARG_J, l);
   return V_NIL;
 }
 
 static Val mb_finish(Val *a, int n, GcRoots *roots) {
   MBuilder *b = get_b(a[0]);
-  if ((b->has_ret == 0) || (b->nops == 0)) {
-    vm_error("micro: function has no ret");
+  if (b->nitems == 0) {
+    vm_error("micro: empty function");
   }
   for (int i = 0; i < b->nlbl; i++) {
-    if (b->lbl_pc[i] < 0) {
+    if (b->lbl_item[i] < 0) {
       vm_error("micro: unbound label %d", i);
     }
   }
-  b->finished = 1;
-  int force_int = (int)(jit_ready == 0);
-  uint8_t **addr = (uint8_t **)malloc(sizeof(uint8_t *) * (size_t)(b->nops + 1));
-  Site *ts = (Site *)calloc((size_t)b->nops, sizeof(Site));
-  uint8_t *err_t = jit_micro_type_err(force_int);
-  uint8_t *err_b = jit_micro_bounds_err(force_int);
-  for (int i = 0; i < b->nops; i++) {
-    Site bs = {0};
-    addr[i] = jit_emit_raw(force_int, b->ops[i].uop_id, b->ops[i].hv, &ts[i], &bs);
-    if (b->ops[i].is_type_bail == 1) {
-      jit_patch_raw(&bs, err_t);
-    } else {
-      if (b->ops[i].is_type_bail == 2) {
-        jit_patch_raw(&bs, err_b);
+  uint16_t *code = NULL;
+  uint32_t ncode = 0;
+  for (;;) {
+    uint32_t pos = 0;
+    for (int i = 0; i < b->nitems; i++) {
+      b->items[i].pos = pos;
+      pos = pos + ((b->items[i].is_long != 0) ? (uint32_t)2 : (uint32_t)1);
+    }
+    int changed = 0;
+    for (int i = 0; i < b->nitems; i++) {
+      MItem *it = &b->items[i];
+      if (it->kind != ARG_J) {
+        continue;
+      }
+      int li = b->lbl_item[it->lbl];
+      uint32_t tpos = (li < b->nitems) ? b->items[li].pos : pos;
+      int32_t off = (int32_t)tpos - (int32_t)(it->pos + ((it->is_long != 0) ? (uint32_t)2 : (uint32_t)1));
+      if ((off < -32768) || (off > 32767)) {
+        vm_error("micro: jump offset out of range");
+      }
+      it->a = off;
+      if ((it->is_long == 0) && ((off < -128) || (off > 127))) {
+        it->is_long = 1;
+        changed = 1;
       }
     }
-  }
-  addr[b->nops] = jit_code_cur(force_int);
-  for (int i = 0; i < b->nops; i++) {
-    int l = b->ops[i].target_lbl;
-    if (l >= 0) {
-      jit_patch_raw(&ts[i], addr[b->lbl_pc[l]]);
+    if (changed == 0) {
+      code = (uint16_t *)calloc((size_t)(pos + 1), 2);
+      if (code == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      uint32_t wn = 0;
+      for (int i = 0; i < b->nitems; i++) {
+        MItem *it = &b->items[i];
+        uint32_t v = (uint32_t)it->a;
+        if (it->is_long != 0) {
+          code[wn] = (uint16_t)((BC_EXT << 8) | (int)((v >> 8) & 255));
+          wn = wn + 1;
+        }
+        code[wn] = (uint16_t)((it->op << 8) | (int)(v & 255));
+        wn = wn + 1;
+      }
+      ncode = wn;
+      break;
     }
   }
-  Proto *p = (Proto *)calloc(1, sizeof(Proto));
-  snprintf(p->name, sizeof(p->name), "micro_%d", (int)(b - builders));
-  p->entry = addr[0];
-  p->nargs = (uint8_t)b->nargs;
-  p->is_micro = 1;
-  p->closure = closure_new(p);
-  free(addr);
-  free(ts);
-  free(b->ops);
-  b->ops = NULL;
-  return MKPTR(p->closure);
-}
-
-Val micro_run_interp(Proto *p, const Val *args) {
-  CallFrame *prev = g_vm.cf;
-  CallFrame *base = (prev != NULL) ? (prev + 1) : &call_stack[1];
-  base->fp = data_stack;
-  base->closure = p->closure;
-  g_vm.cf = base;
-  g_vm.cf_limit = &call_stack[CALL_STACK_DEPTH - 1];
-  g_vm.stack_limit = data_stack + DATA_STACK_SLOTS - 1024;
-  Val av[8];
-  for (int i = 0; i < 8; i++) {
-    av[i] = (i < (int)p->nargs) ? args[i] : V_NIL;
+  Proto *p = b->p;
+  p->code = code;
+  p->ncode = ncode;
+  Val cgv = ((Val *)g_micro_roots->data)[b->root_idx];
+  ObjGrow *cg = (ObjGrow *)AS_PTR(cgv);
+  if (cg->len > 0) {
+    p->consts = (Val *)calloc((size_t)cg->len, sizeof(Val));
+    if (p->consts == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    memcpy(p->consts, cg->data, (size_t)cg->len * sizeof(Val));
+    p->nconsts = cg->len;
   }
-  g_r7 = av[7];
-  Val dcall = ((IFunc)vm_dispatch)(data_stack + 16, (const uint64_t *)p->entry, av[0], av[1], av[2], av[3], av[4], av[5], av[6], V_NIL, V_NIL, V_NIL, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-  Val res = dcall;
-  g_vm.cf = prev;
-  return res;
+  asm_register_proto(p);
+  ((Val *)g_micro_roots->data)[b->root_idx] = V_NIL;
+  ((Val *)g_micro_roots->data)[b->root_idx + 1] = V_NIL;
+  free(b->items);
+  b->items = NULL;
+  free(b->lbl_item);
+  b->lbl_item = NULL;
+  b->finished = 1;
+  return MKPTR(p->closure);
 }
 
 ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn) {
@@ -888,50 +405,95 @@ void vm_set_field(ObjTable *t, const char *name, Val v) {
 ObjTable *micro_init(void) {
   ObjTable *t = table_new_unrooted();
   nbuiltins = 0;
-  vm_set_field(t, "INT", MKINT((int32_t)MT_INT));
-  vm_set_field(t, "DBL", MKINT((int32_t)MT_DBL));
-  vm_set_field(t, "PTR", MKINT((int32_t)MT_PTR));
-  vm_set_field(t, "VAL", MKINT((int32_t)MT_VAL));
-  vm_set_field(t, "GROW", MKINT((int32_t)MT_GROW));
-  vm_set_field(t, "SHAPE_BASE", MKINT((int32_t)MT_SHAPE_BASE));
-  vm_set_field(t, "ADD", MKINT((int32_t)MO_ADD));
-  vm_set_field(t, "SUB", MKINT((int32_t)MO_SUB));
-  vm_set_field(t, "MUL", MKINT((int32_t)MO_MUL));
-  vm_set_field(t, "DIV", MKINT((int32_t)MO_DIV));
-  vm_set_field(t, "LT", MKINT((int32_t)MO_LT));
-  vm_set_field(t, "LE", MKINT((int32_t)MO_LE));
-  vm_set_field(t, "GT", MKINT((int32_t)MO_GT));
-  vm_set_field(t, "GE", MKINT((int32_t)MO_GE));
-  vm_set_field(t, "EQ", MKINT((int32_t)MO_EQ));
-  vm_set_field(t, "NE", MKINT((int32_t)MO_NE));
-  vm_set_field(t, "NEG", MKINT((int32_t)MO_NEG));
-  vm_set_field(t, "begin", MKPTR(vm_mk_builtin("@micro.begin", 1, (BuiltinFn)mb_begin)));
-  vm_set_field(t, "param", MKPTR(vm_mk_builtin("@micro.param", 3, (BuiltinFn)mb_param)));
-  vm_set_field(t, "set_i", MKPTR(vm_mk_builtin("@micro.set_i", 3, (BuiltinFn)mb_set_i)));
-  vm_set_field(t, "set_d", MKPTR(vm_mk_builtin("@micro.set_d", 3, (BuiltinFn)mb_set_d)));
-  vm_set_field(t, "mov", MKPTR(vm_mk_builtin("@micro.mov", 3, (BuiltinFn)mb_mov)));
-  vm_set_field(t, "op", MKPTR(vm_mk_builtin("@micro.op", 5, (BuiltinFn)mb_op)));
-  vm_set_field(t, "opi", MKPTR(vm_mk_builtin("@micro.opi", 5, (BuiltinFn)mb_opi)));
-  vm_set_field(t, "shape", MKPTR(vm_mk_builtin("@micro.shape", 3, (BuiltinFn)mb_shape)));
-  vm_set_field(t, "alloc", MKPTR(vm_mk_builtin("@micro.alloc", 3, (BuiltinFn)mb_alloc)));
-  vm_set_field(t, "getf", MKPTR(vm_mk_builtin("@micro.getf", 4, (BuiltinFn)mb_getf)));
-  vm_set_field(t, "setf", MKPTR(vm_mk_builtin("@micro.setf", 4, (BuiltinFn)mb_setf)));
-  vm_set_field(t, "grow_len", MKPTR(vm_mk_builtin("@micro.grow_len", 3, (BuiltinFn)mb_grow_len)));
+  g_micro_roots = grow_new((uint8_t)GK_VAL, 32, NULL, NULL);
+  vm_set_field(t, "_roots", MKPTR(g_micro_roots));
+  vm_set_field(t, "NOP", MKINT((int32_t)BC_NOP));
+  vm_set_field(t, "PUSH_R", MKINT((int32_t)BC_PUSH_R));
+  vm_set_field(t, "POP_R", MKINT((int32_t)BC_POP_R));
+  vm_set_field(t, "INC_R", MKINT((int32_t)BC_INC_R));
+  vm_set_field(t, "DEC_R", MKINT((int32_t)BC_DEC_R));
+  vm_set_field(t, "ADD_RI", MKINT((int32_t)BC_ADD_RI));
+  vm_set_field(t, "MOVI_R", MKINT((int32_t)BC_MOVI_R));
+  vm_set_field(t, "MOVK_R", MKINT((int32_t)BC_MOVK_R));
+  vm_set_field(t, "LDL_R", MKINT((int32_t)BC_LDL_R));
+  vm_set_field(t, "STL_R", MKINT((int32_t)BC_STL_R));
+  vm_set_field(t, "PUSH_L", MKINT((int32_t)BC_PUSH_L));
+  vm_set_field(t, "POP_L", MKINT((int32_t)BC_POP_L));
+  vm_set_field(t, "PUSH_I", MKINT((int32_t)BC_PUSH_I));
+  vm_set_field(t, "PUSH_K", MKINT((int32_t)BC_PUSH_K));
+  vm_set_field(t, "PUSH_NIL", MKINT((int32_t)BC_PUSH_NIL));
+  vm_set_field(t, "PUSH_TRUE", MKINT((int32_t)BC_PUSH_TRUE));
+  vm_set_field(t, "PUSH_FALSE", MKINT((int32_t)BC_PUSH_FALSE));
+  vm_set_field(t, "DUP", MKINT((int32_t)BC_DUP));
+  vm_set_field(t, "DROP", MKINT((int32_t)BC_DROP));
+  vm_set_field(t, "SWAP", MKINT((int32_t)BC_SWAP));
+  vm_set_field(t, "ADD_S", MKINT((int32_t)BC_ADD_S));
+  vm_set_field(t, "SUB_S", MKINT((int32_t)BC_SUB_S));
+  vm_set_field(t, "MUL_S", MKINT((int32_t)BC_MUL_S));
+  vm_set_field(t, "DIV_S", MKINT((int32_t)BC_DIV_S));
+  vm_set_field(t, "LT_S", MKINT((int32_t)BC_LT_S));
+  vm_set_field(t, "LE_S", MKINT((int32_t)BC_LE_S));
+  vm_set_field(t, "GT_S", MKINT((int32_t)BC_GT_S));
+  vm_set_field(t, "GE_S", MKINT((int32_t)BC_GE_S));
+  vm_set_field(t, "EQ_S", MKINT((int32_t)BC_EQ_S));
+  vm_set_field(t, "NE_S", MKINT((int32_t)BC_NE_S));
+  vm_set_field(t, "CONCAT_S", MKINT((int32_t)BC_CONCAT_S));
+  vm_set_field(t, "MOD_S", MKINT((int32_t)BC_MOD_S));
+  vm_set_field(t, "BAND_S", MKINT((int32_t)BC_BAND_S));
+  vm_set_field(t, "BOR_S", MKINT((int32_t)BC_BOR_S));
+  vm_set_field(t, "BXOR_S", MKINT((int32_t)BC_BXOR_S));
+  vm_set_field(t, "SHL_S", MKINT((int32_t)BC_SHL_S));
+  vm_set_field(t, "SHR_S", MKINT((int32_t)BC_SHR_S));
+  vm_set_field(t, "ADD_SI", MKINT((int32_t)BC_ADD_SI));
+  vm_set_field(t, "SUB_SI", MKINT((int32_t)BC_SUB_SI));
+  vm_set_field(t, "MUL_SI", MKINT((int32_t)BC_MUL_SI));
+  vm_set_field(t, "NEG_S", MKINT((int32_t)BC_NEG_S));
+  vm_set_field(t, "NOT_S", MKINT((int32_t)BC_NOT_S));
+  vm_set_field(t, "BNOT_S", MKINT((int32_t)BC_BNOT_S));
+  vm_set_field(t, "JMP", MKINT((int32_t)BC_JMP));
+  vm_set_field(t, "JF", MKINT((int32_t)BC_JF));
+  vm_set_field(t, "JT", MKINT((int32_t)BC_JT));
+  vm_set_field(t, "CALL_STATIC", MKINT((int32_t)BC_CALL_STATIC));
+  vm_set_field(t, "CALL_S", MKINT((int32_t)BC_CALL_S));
+  vm_set_field(t, "TAILCALL_STATIC", MKINT((int32_t)BC_TAILCALL_STATIC));
+  vm_set_field(t, "TAILCALL_S", MKINT((int32_t)BC_TAILCALL_S));
+  vm_set_field(t, "RET", MKINT((int32_t)BC_RET));
+  vm_set_field(t, "RET_N", MKINT((int32_t)BC_RET_N));
+  vm_set_field(t, "RET_PASS", MKINT((int32_t)BC_RET_PASS));
+  vm_set_field(t, "GET_RET", MKINT((int32_t)BC_GET_RET));
+  vm_set_field(t, "PUSH_NRETS", MKINT((int32_t)BC_PUSH_NRETS));
+  vm_set_field(t, "ITER", MKINT((int32_t)BC_ITER));
+  vm_set_field(t, "GETG", MKINT((int32_t)BC_GETG));
+  vm_set_field(t, "SETG", MKINT((int32_t)BC_SETG));
+  vm_set_field(t, "NEWOBJ", MKINT((int32_t)BC_NEWOBJ));
+  vm_set_field(t, "GETF", MKINT((int32_t)BC_GETF));
+  vm_set_field(t, "SETF", MKINT((int32_t)BC_SETF));
+  vm_set_field(t, "NEWGROW", MKINT((int32_t)BC_NEWGROW));
+  vm_set_field(t, "GETI", MKINT((int32_t)BC_GETI));
+  vm_set_field(t, "SETI", MKINT((int32_t)BC_SETI));
+  vm_set_field(t, "PUSH", MKINT((int32_t)BC_PUSH));
+  vm_set_field(t, "CHECK", MKINT((int32_t)BC_CHECK));
+  vm_set_field(t, "IS", MKINT((int32_t)BC_IS));
+  vm_set_field(t, "NEWCLO", MKINT((int32_t)BC_NEWCLO));
+  vm_set_field(t, "SETU", MKINT((int32_t)BC_SETU));
+  vm_set_field(t, "GETU", MKINT((int32_t)BC_GETU));
+  vm_set_field(t, "PRINT", MKINT((int32_t)BC_PRINT));
+  vm_set_field(t, "GK_EMPTY", MKINT((int32_t)GK_EMPTY));
+  vm_set_field(t, "GK_U8", MKINT((int32_t)GK_U8));
+  vm_set_field(t, "GK_I32", MKINT((int32_t)GK_I32));
+  vm_set_field(t, "GK_F64", MKINT((int32_t)GK_F64));
+  vm_set_field(t, "GK_VAL", MKINT((int32_t)GK_VAL));
+  vm_set_field(t, "begin", MKPTR(vm_mk_builtin("@micro.begin", 2, (BuiltinFn)mb_begin)));
+  vm_set_field(t, "proto", MKPTR(vm_mk_builtin("@micro.proto", 1, (BuiltinFn)mb_proto)));
+  vm_set_field(t, "nlocals", MKPTR(vm_mk_builtin("@micro.nlocals", 2, (BuiltinFn)mb_nlocals)));
+  vm_set_field(t, "const", MKPTR(vm_mk_builtin("@micro.const", 2, (BuiltinFn)mb_const)));
+  vm_set_field(t, "sym", MKPTR(vm_mk_builtin("@micro.sym", 1, (BuiltinFn)mb_sym)));
   vm_set_field(t, "label", MKPTR(vm_mk_builtin("@micro.label", 1, (BuiltinFn)mb_label)));
   vm_set_field(t, "bind", MKPTR(vm_mk_builtin("@micro.bind", 2, (BuiltinFn)mb_bind)));
-  vm_set_field(t, "jmp", MKPTR(vm_mk_builtin("@micro.jmp", 2, (BuiltinFn)mb_jmp)));
-  vm_set_field(t, "br", MKPTR(vm_mk_builtin("@micro.br", 5, (BuiltinFn)mb_br)));
-  vm_set_field(t, "bri", MKPTR(vm_mk_builtin("@micro.bri", 5, (BuiltinFn)mb_bri)));
-  vm_set_field(t, "ret", MKPTR(vm_mk_builtin("@micro.ret", 2, (BuiltinFn)mb_ret)));
+  vm_set_field(t, "op", MKPTR(vm_mk_builtin("@micro.op", 3, (BuiltinFn)mb_op)));
+  vm_set_field(t, "opr", MKPTR(vm_mk_builtin("@micro.opr", 4, (BuiltinFn)mb_opr)));
+  vm_set_field(t, "jmp", MKPTR(vm_mk_builtin("@micro.jmp", 3, (BuiltinFn)mb_jmp)));
   vm_set_field(t, "finish", MKPTR(vm_mk_builtin("@micro.finish", 1, (BuiltinFn)mb_finish)));
-  vm_set_field(t, "grow_get_u8", MKPTR(vm_mk_builtin("@micro.grow_get_u8", 4, (BuiltinFn)mb_grow_get_u8)));
-  vm_set_field(t, "grow_set_u8", MKPTR(vm_mk_builtin("@micro.grow_set_u8", 4, (BuiltinFn)mb_grow_set_u8)));
-  vm_set_field(t, "grow_get_i32", MKPTR(vm_mk_builtin("@micro.grow_get_i32", 4, (BuiltinFn)mb_grow_get_i32)));
-  vm_set_field(t, "grow_set_i32", MKPTR(vm_mk_builtin("@micro.grow_set_i32", 4, (BuiltinFn)mb_grow_set_i32)));
-  vm_set_field(t, "grow_get_f64", MKPTR(vm_mk_builtin("@micro.grow_get_f64", 4, (BuiltinFn)mb_grow_get_f64)));
-  vm_set_field(t, "grow_set_f64", MKPTR(vm_mk_builtin("@micro.grow_set_f64", 4, (BuiltinFn)mb_grow_set_f64)));
-  vm_set_field(t, "grow_get_val", MKPTR(vm_mk_builtin("@micro.grow_get_val", 4, (BuiltinFn)mb_grow_get_val)));
-  vm_set_field(t, "grow_set_val", MKPTR(vm_mk_builtin("@micro.grow_set_val", 4, (BuiltinFn)mb_grow_set_val)));
   return t;
 }
 

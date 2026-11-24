@@ -1449,7 +1449,7 @@ c.unit asm_mod = do
     verify p
     if p.mutates_upv != 0 then P.upv_immutable = 0 end
     p.shape_pure = 0
-    p.closure = closure_new p
+    if p.closure == null then p.closure = closure_new p end
     jit_attach_proto p
     p
   end

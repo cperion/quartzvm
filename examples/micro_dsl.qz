@@ -1,218 +1,111 @@
--- micro_dsl.qz — A Staged `micro` DSL Built in Pure .qz on `@micro` + the `@` Meta Layer
+-- micro_dsl.qz — Live Runtime JIT Kernels as Staged Quartz (`lib/micro.qz`)
 --
--- Ordinary .qz IS the staging (`const`) layer: `if`, `loop`, tables, and closures run at
--- generation time. Inside a `micro` block, `Reg` handles use `@add`/`@sub`/`@mul`/`@div`/
--- `@lt`..`@ne`/`@get` hooks to emit verified 3-address micro-ops directly into JIT stencils
--- (tier 0) or threaded interpreter handlers (tier 1).
+-- The live twin of `lib/c.qz`: ordinary Quartz (`if`, `for`, `let`, `var`, `return`, `a[i]`,
+-- `p.x`, operators) run at generation time over symbolic values emits verified QuartzVM wordcode
+-- straight into the unified LBBV JIT, 8-op superinstruction fuser, and inliner (Tier 0 x86-64
+-- stencils, Tier 1 threaded interpreter, and `--oracle`). Known values compute and unroll.
 --
 -- Try:
---   ./tilevm examples/micro_dsl.qz
---   ./tilevm --time --stats examples/micro_dsl.qz
---   ./tilevm --interp --time examples/micro_dsl.qz
+--   ./quartz examples/micro_dsl.qz
+--   ./quartz --uops --stats --time examples/micro_dsl.qz
+--   ./quartz --interp --time examples/micro_dsl.qz
 
-let M = @micro
-var CUR_B = 0
-var NEXT_I = 0
-var NEXT_D = 0
-var TMP_R = 8
-
-fun alloc_i() =
-  let r = NEXT_I; NEXT_I = NEXT_I + 1; r
-end
-fun alloc_d() =
-  let r = NEXT_D; NEXT_D = NEXT_D + 1; r
-end
-fun next_tmp() =
-  let r = TMP_R
-  TMP_R = if TMP_R == 8 then 9 else 8 end
-  r
-end
-
-let Reg = []
-fun mk_reg(r, ty) = [r = r, ty = ty, @meta = Reg]
-
-fun bin_emit(op, a, b) =
-  if a@meta == Reg then
-    let dst = next_tmp ()
-    if b@meta == Reg then M.op(CUR_B, op, dst, a.r, b.r)
-    else M.opi(CUR_B, op, dst, a.r, b) end
-    mk_reg(dst, a.ty)
-  else
-    let dst = next_tmp ()
-    if op == M.ADD then M.opi(CUR_B, op, dst, b.r, a)
-    else if op == M.MUL then M.opi(CUR_B, op, dst, b.r, a)
-    else
-      let s = next_tmp ()
-      if b.ty == M.DBL then M.set_d(CUR_B, s, a) else M.set_i(CUR_B, s, a) end
-      M.op(CUR_B, op, dst, s, b.r)
-    end end
-    mk_reg(dst, b.ty)
-  end
-end
-
-fun neg_cc cc =
-  if cc == M.LT then M.GE
-  else if cc == M.LE then M.GT
-  else if cc == M.GT then M.LE
-  else if cc == M.GE then M.LT
-  else if cc == M.EQ then M.NE
-  else M.EQ end end end end end
-end
-
-let Cond = []
-fun cmp_emit(cc, a, b) =
-  if b@meta == Reg then [cc = cc, a = a.r, b = b.r, imm = false, @meta = Cond]
-  else [cc = cc, a = a.r, b = b, imm = true, @meta = Cond] end
-end
-
-Reg@add = fun (a, b) do bin_emit(M.ADD, a, b) end
-Reg@sub = fun (a, b) do bin_emit(M.SUB, a, b) end
-Reg@mul = fun (a, b) do bin_emit(M.MUL, a, b) end
-Reg@div = fun (a, b) do bin_emit(M.DIV, a, b) end
-Reg@neg = fun a do let d = next_tmp (); M.op(CUR_B, M.NEG, d, a.r, a.r); mk_reg(d, a.ty) end
-Reg@lt  = fun (a, b) do cmp_emit(M.LT, a, b) end
-Reg@le  = fun (a, b) do cmp_emit(M.LE, a, b) end
-Reg@gt  = fun (a, b) do cmp_emit(M.GT, a, b) end
-Reg@ge  = fun (a, b) do cmp_emit(M.GE, a, b) end
-Reg@eq  = fun (a, b) do cmp_emit(M.EQ, a, b) end
-Reg@ne  = fun (a, b) do cmp_emit(M.NE, a, b) end
-Reg@get = fun (self, sym) do
-  let d = next_tmp ()
-  M.getf(CUR_B, d, self.r, sym)
-  mk_reg(d, M.DBL)
-end
-
-fun m_int_var init =
-  let r = alloc_i (); M.set_i(CUR_B, r, init); mk_reg(r, M.INT)
-end
-fun m_dbl_var init =
-  let r = alloc_d (); M.set_d(CUR_B, r, init); mk_reg(r, M.DBL)
-end
-fun m_set(dst, val) =
-  if val@meta == Reg then M.mov(CUR_B, dst.r, val.r)
-  else if dst.ty == M.DBL then M.set_d(CUR_B, dst.r, val)
-  else M.set_i(CUR_B, dst.r, val) end end
-end
-
-let MICRO = [ int_var = m_int_var, dbl_var = m_dbl_var, set = m_set ]
-
-fun m_while cond body =
-  let l_top = M.label CUR_B
-  let l_end = M.label CUR_B
-  M.bind(CUR_B, l_top)
-  let ncc = neg_cc cond.cc
-  if cond.imm then M.bri(CUR_B, ncc, cond.a, cond.b, l_end)
-  else M.br(CUR_B, ncc, cond.a, cond.b, l_end) end
-  body MICRO
-  M.jmp(CUR_B, l_top)
-  M.bind(CUR_B, l_end)
-end
-
-fun m_when(cond, body) =
-  let l_skip = M.label CUR_B
-  let ncc = neg_cc cond.cc
-  if cond.imm then M.bri(CUR_B, ncc, cond.a, cond.b, l_skip)
-  else M.br(CUR_B, ncc, cond.a, cond.b, l_skip) end
-  body MICRO
-  M.bind(CUR_B, l_skip)
-end
-
-MICRO.while = m_while
-MICRO.when  = m_when
-
-fun micro1 t0 f =
-  CUR_B = M.begin 1
-  M.param(CUR_B, 0, t0)
-  NEXT_I = 1; NEXT_D = 1; TMP_R = 8
-  let res = f(mk_reg(0, t0), MICRO)
-  M.ret(CUR_B, res.r)
-  M.finish CUR_B
-end
-
-fun micro2 t0 t1 f =
-  CUR_B = M.begin 2
-  M.param(CUR_B, 0, t0)
-  M.param(CUR_B, 1, t1)
-  NEXT_I = 2; NEXT_D = 2; TMP_R = 8
-  let res = f(mk_reg(0, t0), mk_reg(1, t1), MICRO)
-  M.ret(CUR_B, res.r)
-  M.finish CUR_B
-end
+import lib.micro
 
 -- ============================================================================
--- 1. Staged unrolled binary exponentiation (ordinary .qz `loop` unrolls at gen time)
+-- 1. Staged unrolled binary exponentiation (ordinary Quartz `for` unrolls at gen time)
 -- ============================================================================
 fun make_pow exp =
-  micro1 dbl (fun (x, m) do
-    let acc = m.dbl_var 1.0
-    let base = m.dbl_var 0.0
-    m.set(base, x)
+  micro.fn([dbl], dbl, "pow") fun (x) do
+    var acc = 1.0
+    var base = x
     var e = exp
-    for e > 0:
-      var k = e
-      var half = 0
-      for k >= 2 do k = k - 2; half = half + 1 end
-      if k == 1 then m.set(acc, acc * base) end
-      m.set(base, base * base)
-      e = half
+    for e > 0 do
+      if (e & 1) == 1 then acc = acc * base end
+      base = base * base
+      e = e >> 1
     end
     acc
-  end)
+  end
 end
 
 -- ============================================================================
--- 2. Staged Horner polynomial compiler (from a runtime coefficient list!)
+-- 2. Staged Horner polynomial compiler (from a runtime coefficient array!)
 -- ============================================================================
 fun make_poly coeffs =
-  micro1 dbl (fun (x, m) do
-    let acc = m.dbl_var coeffs.c
-    var cur = coeffs.next
-    for cur != nil:
-      m.set(acc, acc * x + cur.c)
-      cur = cur.next
+  micro.fn([dbl], dbl, "poly") fun (x) do
+    var acc = coeffs[0]
+    var i = 1
+    for i < coeffs.len do
+      acc = acc * x + coeffs[i]
+      i = i + 1
     end
     acc
-  end)
+  end
 end
 
 -- ============================================================================
--- 3. Runtime-looping native wrapping int32 kernel (`while` emits BGE_RR + WADD_RR/RI)
--- ============================================================================
-let fast_sum = micro1 int (fun (n, m) do
-  let i = m.int_var 0
-  let acc = m.int_var 0
-  m.while (i < n):
-    set(acc, acc + i)
-    set(i, i + 1)
-  end
-  acc
-end)
-
--- ============================================================================
--- 4. Shape-typed 2D geometry kernel (fixed-offset GET_FIELD, zero runtime guards!)
+-- 3. `micro.unit` Activity: typed kernels, generation-time helpers & mutual recursion
 -- ============================================================================
 let Point = [ x = dbl, y = dbl ]
 
-let dist2 = micro2 Point Point (fun (a, b, m) do
-  let dx = m.dbl_var 0.0
-  m.set(dx, a.x - b.x)
-  let dy = a.y - b.y
-  dx * dx + dy * dy
-end)
+extern libm "libm.so.6" = def
+  hypot = fun (dbl, dbl): dbl
+end
+
+let K = micro.unit:
+  -- Plain `fun` is a generation-time helper (inlined into every kernel that calls it!)
+  fun sq v = v * v
+
+  -- Native runtime loop (exact Quartz semantics: auto-promotes int32 -> dbl on overflow!)
+  export fun fast_sum(n: int): val =
+    var val acc = 0
+    for i in range(0, n) do
+      acc = acc + i
+    end
+    acc
+  end
+
+  -- Shape-typed 2D geometry kernel (zero guards inside body; inlines into callers!)
+  let Pt = ty Point
+  export fun dist2(a: Pt, b: Pt): dbl =
+    sq(a.x - b.x) + sq(a.y - b.y)
+  end
+
+  -- Runtime-baked `extern` C FFI (`libm.hypot` erases to direct `CALL_FFI_DD_D`!)
+  let c_hypot = lift (libm.hypot)
+  export fun dist(a: Pt, b: Pt): dbl =
+    c_hypot(a.x - b.x, a.y - b.y)
+  end
+
+  -- Mutually recursive kernels (forward closure shells resolved via CALL_STATIC!)
+  export fun is_even(n: int): bool =
+    if n == 0 then return true end
+    is_odd(n - 1)
+  end
+  export fun is_odd(n: int): bool =
+    if n == 0 then return false end
+    is_even(n - 1)
+  end
+end
 
 -- ---- Run & verify ----
 let pow13 = make_pow 13
 print pow13 2.0                           -- 8192.0
 print pow13 1.5                           -- 194.61950683594
 
--- 0.5*x^3 + 3*x^2 - 2*x + 1 (highest degree first)
-let coeffs = [c = 0.5, next = [c = 3.0, next = [c = -2.0, next = [c = 1.0, next = nil]]]]
-let poly = make_poly coeffs
+-- 0.5*x^3 + 3*x^2 - 2*x + 1
+let poly = make_poly [0.5, 3.0, -2.0, 1.0]
 print poly 4.0                            -- 73.0
 print poly -2.0                           -- 13.0
 
--- 10,000,000-iteration wrapping int32 loop (wrapping mod 2^32)
-print fast_sum 10000000                   -- -2014260032 (exact int32 wrap of 49,999,995,000,000)
+-- 10,000,000-iteration loop (exact sum 49,999,995,000,000.0 via Quartz int->dbl promotion!)
+print K.fast_sum 10000000
 
--- Shape-typed distance squared between (1, 2) and (4, 6) = 9 + 16 = 25.0
-print dist2([x = 1.0, y = 2.0], [x = 4.0, y = 6.0])
+-- Shape-typed distance squared & JIT-erased C libm.hypot between (1, 2) and (4, 6)
+let p1 = [x = 1.0, y = 2.0]
+let p2 = [x = 4.0, y = 6.0]
+print K.dist2(p1, p2)                     -- 25.0
+print K.dist(p1, p2)                      -- 5.0
+print K.is_even 42                        -- true
+print K.is_odd 42                         -- false
