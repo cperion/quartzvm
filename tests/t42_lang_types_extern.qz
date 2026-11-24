@@ -51,9 +51,9 @@ let p: Positive = 7
 print (p is Positive)
 print (-3 is Positive)
 
--- 5. First-class type values in unified `lib/micro.qz`
-import lib.micro
-let vec_len2 = micro.fn([Vec2], dbl, "vec_len2") fun (v) do
+-- 5. First-class type values in `lib/staged.qz`
+import lib.staged
+let vec_len2 = staged.fn([Vec2], dbl, "vec_len2") fun (v) do
     v.x * v.x + v.y * v.y
 end
 print (vec_len2 v1)

@@ -1,0 +1,118 @@
+-- t74: dual-backend `lib/staged.qz` (`staged fun`, `staged.jit`, `staged.text`, `staged.file`)
+-- One staged Quartz block runs through BOTH `staged.jit` (live native LBBV closures) AND
+-- `staged.text` (clean, hygienic, runnable `.qz` source code — macros in the same language!).
+import lib.staged
+
+extern libm "libm.so.6" = def
+  hypot = fun (dbl, dbl): dbl
+end
+
+-- Untyped top-level `staged fun` (defaults to live JIT)
+staged fun poly3 x = ((0.5 * x + 3.0) * x - 2.0) * x + 1.0
+print poly3 4.0                           -- 73.0
+
+-- Reusable staged block: ordinary `fun` expands at Stage 0; `staged fun` emits Stage 1
+let coeffs = [0.5, 3.0, -2.0, 1.0]
+
+let prog = do
+  struct Vec2 = [ x = dbl, y = dbl ]
+
+  -- Stage-0 macro helpers (expand inline in BOTH JIT and `.qz` text!)
+  fun sq v = v * v
+  fun pow_n(x, exp) =
+    var acc = 1.0
+    var base = x
+    var e = exp
+    for e > 0 do
+      if (e & 1) == 1 then acc = acc * base end
+      base = base * base
+      e = e >> 1
+    end
+    acc
+  end
+  fun horner(x, cs) =
+    var acc = cs[0]
+    var i = 1
+    for i < cs.len do
+      acc = acc * x + cs[i]
+      i = i + 1
+    end
+    acc
+  end
+
+  -- Stage-1 functions
+  staged fun pow5(x: dbl): dbl = pow_n(x, 5)
+  staged fun eval_poly(x: dbl): dbl = horner(x, coeffs)
+  staged fun dist2(a: Vec2, b: Vec2): dbl = sq(a.x - b.x) + sq(a.y - b.y)
+
+  staged fun classify(n: int): int =
+    let sgn = if n < 0 then -1 else if n == 0 then 0 else 1 end end
+    if sgn > 0 and (n & 1) == 0 then (n >> 1) | 16
+    else if sgn < 0 or (n & 1) != 0 then (n * 3 + 1) % 97
+    else 0 end end
+  end
+
+  staged fun sum_mix(n: int): int =
+    var int s = 0
+    for i in range(0, n, 2) do
+      s = s + i
+    end
+    for j in down(5, 0) do
+      s = s + j
+    end
+    s
+  end
+
+  staged fun build_sq(n: int): grow =
+    let g = grow_i32 ()
+    for i in range(0, n) do
+      push(g, i * i)
+    end
+    g
+  end
+
+  static fun acc_loop(n: int, acc: int): int =
+    if n <= 0 then return acc end
+    return tailcall(acc_loop, n - 1, acc + n)
+  end
+  staged fun sum_tail(n: int): int = acc_loop(n, 0)
+
+  staged fun is_even(n: int): bool =
+    if n == 0 then return true end
+    is_odd(n - 1)
+  end
+  staged fun is_odd(n: int): bool =
+    if n == 0 then return false end
+    is_even(n - 1)
+  end
+
+  let c_hypot = lift(libm.hypot, "libm.hypot")
+  staged fun dist(a: Vec2, b: Vec2): dbl = c_hypot(a.x - b.x, a.y - b.y)
+end
+
+-- Backend 1: Live JIT execution
+let K = staged.jit prog
+print K.pow5 2.0                          -- 32.0
+print K.eval_poly 4.0                     -- 73.0
+let p1 = [ x = 1.0, y = 2.0 ]
+let p2 = [ x = 4.0, y = 6.0 ]
+print K.dist2(p1, p2)                     -- 25.0
+print K.dist(p1, p2)                      -- 5.0
+print K.classify 10                       -- 21
+print K.classify 7                        -- 22
+print K.sum_mix 10                        -- (0+2+4+6+8)=20 + (4+3+2+1+0)=10 = 30
+let g = K.build_sq 5
+print (g.len .. ":" .. g[0] .. "," .. g[4])
+print K.sum_tail 100                      -- 5050
+print K.is_even 12                        -- true
+print K.is_odd 12                         -- false
+
+-- Backend 2: Clean, hygienic, runnable `.qz` source code from the EXACT same block!
+let src = staged.text prog
+print (@.io.str_find(src, "let Vec2 = [x = dbl, y = dbl]", 0) >= 0)
+print (@.io.str_find(src, "fun pow5(x: dbl): dbl =", 0) >= 0)
+print (@.io.str_find(src, "fun dist2(a: Vec2, b: Vec2): dbl =", 0) >= 0)
+print (@.io.str_find(src, "libm.hypot(a.x - b.x, a.y - b.y)", 0) >= 0)
+print (@.io.str_find(src, "return acc_loop(n - 1, acc + n)", 0) >= 0)
+print (@.io.str_find(src, "var i_1 = 5", 0) >= 0)
+print (@.io.str_find(src, "g:push(i * i)", 0) >= 0)

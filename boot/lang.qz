@@ -33,6 +33,11 @@ c.unit lang = do
   -- ==========================================================================
   var cstr L_path = null
   var int  L_lexing = 0
+  var int  L_compiling = 0
+  var int  L_runtime = 0
+  var int  L_load_id = 0
+  var int  L_saved_gc = 0
+  var (ptr char) L_chunk_buf = null
   var (arr (ptr char) 256) file_pool = zero
   var int nfile_pool = 0
 
@@ -53,6 +58,15 @@ c.unit lang = do
   noreturn attr("format(printf, 2, 3)") variadic static fun lerr(line: int, fmt: cstr): void =
     var va_list ap = undef
     raw.stmt "va_start(ap, fmt);"
+    if L_runtime != 0 then
+      var (arr char 512) msg = zero
+      raw.stmt "vsnprintf(msg, sizeof(msg), fmt, ap);"
+      raw.stmt "va_end(ap);"
+      let fnm = lerr_file_for line
+      if L_chunk_buf != null then free L_chunk_buf; L_chunk_buf = null end
+      L_compiling = 0; L_runtime = 0; gc_enabled = L_saved_gc
+      vm_error("%s:%d: %s", fnm, line, msg)
+    end
     fprintf(stderr, "%s:%d: ", lerr_file_for line, line)
     vfprintf(stderr, fmt, ap)
     fputc(10, stderr)
@@ -620,11 +634,20 @@ c.unit lang = do
     end
     var (arr char 32) base = zero
     snprintf(base, 32, "%s", select(hint != null, hint, "fun"))
-    snprintf(f.name, 40, "%s", base)
-    var int k = 2
-    for name_taken (f.name) != 0 do
-      snprintf(f.name, 40, "%s_%d", base, k)
-      k = k + 1
+    if L_runtime != 0 then
+      snprintf(f.name, 40, "L%d_%s", L_load_id, base)
+      var int k = 2
+      for name_taken (f.name) != 0 do
+        snprintf(f.name, 40, "L%d_%s_%d", L_load_id, base, k)
+        k = k + 1
+      end
+    else
+      snprintf(f.name, 40, "%s", base)
+      var int k = 2
+      for name_taken (f.name) != 0 do
+        snprintf(f.name, 40, "%s_%d", base, k)
+        k = k + 1
+      end
     end
     fns = (ptr (ptr Fn)) (realloc(fns, sizeof (ptr Fn) * usize (nfns + 1)))
     fns[nfns] = f; nfns = nfns + 1
@@ -1125,6 +1148,28 @@ c.unit lang = do
     null
   end
 
+  static fun build_env_obj(line: int): ptr Node =
+    let o = mk(N_OBJ, line)
+    var (ptr Var) v = scope
+    for v != null do
+      if u8 (v.name[0]) >= u8 32 then
+        var int dup = 0
+        for i in range(0, o.n) do
+          if strcmp(o.names[i].s, v.name) == 0 then dup = 1; break () end
+        end
+        if dup == 0 then
+          o.v = (ptr (ptr Node)) (realloc(o.v, sizeof (ptr Node) * usize (o.n + 1)))
+          o.names = (ptr NameBuf) (realloc(o.names, sizeof NameBuf * usize (o.n + 1)))
+          snprintf(o.names[o.n].s, 48, "%s", v.name)
+          let vn = mk(N_VAR, line); vn.vr = v
+          o.v[o.n] = vn; o.n = o.n + 1
+        end
+      end
+      v = v.next
+    end
+    o
+  end
+
   static fun parse_primary(): ptr Node =
     let t = peek ()
     let line = t.line
@@ -1146,6 +1191,7 @@ c.unit lang = do
     end
     if t.k == TK_META then
       pos = pos + 1
+      if strcmp(t.s, "@env") == 0 then return build_env_obj line end
       let g = mk(N_GETF, line); g.a = mk(N_META_ROOT, line)
       snprintf(g.name, 48, "%s", t.s + 1)
       return g
@@ -1384,6 +1430,11 @@ c.unit lang = do
         if peek().k != TK_ID and peek().k != TK_META and peek().k != TK_KW then
           lerr(peek().line, "expected a field name after '.'")
         end
+      end
+      if e.k == N_META_ROOT and strcmp(peek().s, "env") == 0 then
+        let eline = peek().line
+        pos = pos + 1; e = build_env_obj eline
+        continue ()
       end
       let g = mk(N_GETF, peek().line); g.a = e
       snprintf(g.name, 48, "%s", peek().s)
@@ -4710,6 +4761,10 @@ c.unit lang = do
     end
     for i in range(0, nreach) do
       finish_fn (reach[i])
+      if L_runtime != 0 then
+        reach[i].proto.shape_pure = 0
+        jit_attach_proto (reach[i].proto)
+      end
     end
     nreach = 0
   end
@@ -4762,7 +4817,7 @@ c.unit lang = do
   end
 
   static fun attempt(F: ptr Fn, n: ptr Node, once: int): ptr Node =
-    if lang_nope != 0 then return n end
+    if lang_nope != 0 or L_runtime != 0 then return n end
     if candidate n == 0 or has_return n != 0 then return n end
     if child_failed n != 0 then n.ct_fail = 1; return n end
     if closed n == 0 then return n end
@@ -5462,9 +5517,195 @@ c.unit lang = do
   end
 
   -- ==========================================================================
+  -- Runtime Compiler Builtins: `@loadstring`, `@loadfile`, `@load`
+  -- ==========================================================================
+  static fun reset_compiler(path: cstr): void =
+    L_path = intern_file path
+    L_lexing = 0
+    tk = null; ntk = 0; pos = 0
+    HK_IF = 0; HK_WHILE = 0; HK_FOR = 0; HK_NOT = 0; HK_LET = 0
+    HK_ASSIGN = 0; HK_DISCARD = 0; HK_AND = 0; HK_OR = 0; HK_ANY = 0; HK_SIG = 0
+    nimported = 0; endall_seen = 0
+    fns = null; nfns = 0
+    scope = null; cur = null; lines_depth = 0; nlabels = 0
+    nbound = 0; def_body = 0; in_loop_cond = 0; deco_fn = null
+    ready_gen = 0; nrvisit = 0; ncb = 0; nreach = 0; inline_depth = 0
+    main_fn = null
+  end
+
+  fun slot_of(t, i) = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
+
+  static fun bind_env(env: Val): void =
+    if env == V_NIL then return end
+    let t = as_ptr(ObjTable, env)
+    let sh = t.h.aux
+    let nf = shape_nfields sh
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(sh, int i)
+      let sname = select(g_prog != null and sym < g_prog.nsyms, cstr (g_prog.syms[sym]), cstr "")
+      if sname[0] != char 0 then
+        let v = bind(sname, V_NONE)
+        v.fact.k = F_VAL
+        v.fact.lit = null
+        v.fact.val = slot_of(t, i)
+      end
+    end
+  end
+
+  static fun lang_compile_chunk(src: ptr char, chunk_name: cstr, env: Val): ptr ObjClosure =
+    if L_compiling != 0 then
+      free src
+      vm_error "@loadstring cannot run during compilation/comptime"
+    end
+    if env != V_NIL and not (is_obj(env, OBJ_TABLE)) then
+      free src
+      vm_error "@load: env must be a table"
+    end
+    L_compiling = 1
+    L_runtime = 1
+    L_chunk_buf = src
+    L_load_id = L_load_id + 1
+    L_saved_gc = gc_enabled
+    gc_enabled = 0
+    reset_compiler chunk_name
+    lex(src, L_path)
+    scan_hooks ()
+    let m = (ptr Fn) (calloc(1, sizeof Fn))
+    snprintf(m.name, 40, "L%d_chunk", L_load_id)
+    m.is_main = 0
+    m.file = L_path; m.line = 1
+    cur = m; lines_depth = 0
+    bind_env env
+    prescan ()
+    m.body = parse_lines(null, null)
+    if peek().k != TK_EOF then lerr(peek().line, "unexpected '%s'", peek().s) end
+    for i in range(0, nfns) do
+      if fns[i].done == 0 then lerr(0, "internal: function '%s' never defined", fns[i].name) end
+    end
+    main_fn = m
+    for i in range(0, nfns) do snap_fn (fns[i]) end
+    var int fv_changed = 1
+    for fv_changed != 0 do
+      fv_changed = 0
+      for i in range(0, nfns) do
+        let before = fns[i].nfv
+        fv_scan_fn(fns[i], fns[i])
+        if fns[i].nfv != before then fv_changed = 1 end
+      end
+    end
+    for i in range(0, nfns) do
+      if fns[i].nfv + nlogical (fns[i]) > 255 then fns[i].fv_bad = 1 end
+    end
+    scan_uses(m.body, 0, 0)
+    pe_fn m
+    nreach = 0
+    for i in range(0, nfns) do
+      if fns[i].state == 2 and fns[i].dead == 0 then reach_fn (fns[i]) end
+    end
+    reach_fn m
+    assemble_reach ()
+    let clo = m.proto.closure
+    free src; L_chunk_buf = null
+    L_compiling = 0; L_runtime = 0; gc_enabled = L_saved_gc
+    clo
+  end
+
+  static fun copy_str_arg(v: Val, what: cstr): ptr char =
+    if not (is_str v) then vm_error("%s expects a string", what) end
+    let g = as_ptr(ObjGrow, v)
+    let buf = (ptr char) (malloc (usize (g.len) + 1))
+    if buf == null then vm_error "out of memory" end
+    if g.len > 0 then memcpy(buf, g.data, usize (g.len)) end
+    buf[g.len] = char 0
+    buf
+  end
+
+  static fun opt_chunk_name(a: ptr Val, n: int, idx: int, fallback: cstr, out: ptr char, cap: usize): cstr =
+    if n > idx and is_str (a[idx]) then
+      let g = as_ptr(ObjGrow, a[idx])
+      let k = select(usize (g.len) < cap - 1, usize (g.len), cap - 1)
+      if k > 0 then memcpy(out, g.data, k) end
+      out[k] = char 0
+      return out
+    end
+    fallback
+  end
+
+  static fun lang_loadstring_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if n < 1 then vm_error "@loadstring expects (src[, name[, env]])" end
+    var (arr char 128) nm = zero
+    let cname = opt_chunk_name(a, n, 1, "<loadstring>", nm, sizeof nm)
+    let env = select(n >= 3, a[2], V_NIL)
+    let src = copy_str_arg(a[0], "@loadstring")
+    mk_ptr (lang_compile_chunk(src, cname, env))
+  end
+
+  static fun lang_loadfile_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if n < 1 then vm_error "@loadfile expects (path[, env])" end
+    let env = select(n >= 2, a[1], V_NIL)
+    let path = copy_str_arg(a[0], "@loadfile")
+    let fp = fopen(path, "rb")
+    if fp == null then
+      var (arr char 256) pcopy = zero
+      snprintf(pcopy, sizeof pcopy, "%s", path)
+      free path
+      vm_error("@loadfile: cannot open '%s'", pcopy)
+    end
+    fseek(fp, 0, SEEK_END)
+    let len = ftell fp
+    fseek(fp, 0, SEEK_SET)
+    let src = (ptr char) (malloc (usize len + 1))
+    if src == null then fclose fp; free path; vm_error "out of memory" end
+    if len > 0 and fread(src, 1, usize len, fp) != usize len then
+      free src; fclose fp; free path; vm_error "@loadfile: read error"
+    end
+    src[len] = char 0; fclose fp
+    var (arr char 256) nm = zero
+    snprintf(nm, sizeof nm, "%s", path)
+    free path
+    mk_ptr (lang_compile_chunk(src, nm, env))
+  end
+
+  static fun lang_load_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if n < 1 then vm_error "@load expects (reader_or_str[, name[, env]])" end
+    var (arr char 128) nm = zero
+    let cname = opt_chunk_name(a, n, 1, "<load>", nm, sizeof nm)
+    let env = select(n >= 3, a[2], V_NIL)
+    if is_str (a[0]) then
+      let src = copy_str_arg(a[0], "@load")
+      return mk_ptr (lang_compile_chunk(src, cname, env))
+    end
+    if not (is_obj(a[0], OBJ_CLOSURE)) then vm_error "@load expects a reader function or string" end
+    let reader = as_ptr(ObjClosure, a[0])
+    var usize cap = 256
+    var usize len = 0
+    var (ptr char) buf = (ptr char) (malloc cap)
+    if buf == null then vm_error "out of memory" end
+    for forever do
+      let chunk = if g_oracle_mode != 0 then oracle_call_closure(reader, null, 0)
+                  else jit_run_closure(reader, null, 0) end
+      if chunk == V_NIL then break () end
+      if not (is_str chunk) then free buf; vm_error "@load reader must return string or nil" end
+      let g = as_ptr(ObjGrow, chunk)
+      if g.len == 0 then break () end
+      if len + usize (g.len) + 1 > cap then
+        for len + usize (g.len) + 1 > cap do cap = cap * 2 end
+        let nb = (ptr char) (realloc(buf, cap))
+        if nb == null then free buf; vm_error "out of memory" end
+        buf = nb
+      end
+      memcpy(buf + len, g.data, usize (g.len))
+      len = len + usize (g.len)
+    end
+    buf[len] = char 0
+    mk_ptr (lang_compile_chunk(buf, cname, env))
+  end
+
+  -- ==========================================================================
   -- Entry Point: `lang_load`
   -- ==========================================================================
   export fun lang_load(path: cstr, qasm: ptr FILE): ptr Program =
+    L_compiling = 1; L_runtime = 0
     L_path = path
     let fp = fopen(path, "rb")
     if fp == null then perror path; exit 2 end
@@ -5475,6 +5716,10 @@ c.unit lang = do
     if fread(src, 1, usize len, fp) != usize len then perror path; exit 2 end
     src[len] = char 0; fclose fp
     asm_begin path
+    let meta_root = as_ptr(ObjTable, g_globals[0])
+    vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn)))
+    vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn)))
+    vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn)))
     lex(src, path)
     scan_hooks ()
     let m = (ptr Fn) (calloc(1, sizeof Fn))
@@ -5510,6 +5755,7 @@ c.unit lang = do
     reach_fn m
     assemble_reach ()
     let p = asm_finish "main"
+    L_compiling = 0
     if qasm != null then
       fprintf(qasm, "-- generated from %s\n", path)
       asm_dump(p, qasm)

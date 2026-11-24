@@ -1,0 +1,64 @@
+-- t75: Lua-style runtime compilation (`@loadstring`, `@load`, `@loadfile`)
+-- Tests: `@loadstring` (with and without `.` after `@`), chunk return values, closures & upvalues,
+-- mutual recursion, multiple sequential loads with colliding function names, `@load` with both
+-- reader function and string, and `@loadfile`.
+
+-- 1. `@loadstring` and `@.loadstring` return a 0-arg compiled closure
+let c1 = @loadstring "let x = 20; x + 22"
+print (c1 ())                             -- 42
+print ((@.loadstring("return 7 * 9", "mul_chunk")) ())  -- 63
+
+-- 2. Chunk returning a closure that captures chunk-local state + mutual recursion
+let mk_chunk = @loadstring (
+  "fun make_counter start =\n" ..
+  "  var n = start\n" ..
+  "  fun () do n = n + 1; n end\n" ..
+  "end\n" ..
+  "fun is_even k = if k == 0 then true else is_odd(k - 1) end\n" ..
+  "fun is_odd  k = if k == 0 then false else is_even(k - 1) end\n" ..
+  "[ counter = make_counter 10, even = is_even, odd = is_odd ]\n"
+)
+let mk = mk_chunk ()
+print (mk.counter ())                     -- 11
+print (mk.counter ())                     -- 12
+print (mk.even 16)                        -- true
+print (mk.odd 16)                         -- false
+
+-- 3. Multiple sequential loads with identical function names (`fun f`) never collide!
+let fa_chunk = @loadstring "fun f x = x + 1; f"
+let fb_chunk = @loadstring "fun f x = x * 10; f"
+let fa = fa_chunk ()
+let fb = fb_chunk ()
+print (fa 5)                              -- 6
+print (fb 5)                              -- 50
+
+-- 4. `@load` with a Lua-style streaming reader function (and with a direct string + env!)
+let parts = [ "fun sq(x: int): int = x * x\n", "var s = 0\n", "var i = 1\n", "for i <= 5 do s = s + sq i; i = i + 1 end\n", "s + offset\n" ]
+var idx = 0
+let streamed = @load(fun () do
+  if idx < parts.len then
+    let p = parts[idx]; idx = idx + 1; p
+  else nil end
+end, "stream_chunk", [ offset = 100 ])
+print (streamed ())                       -- 55 + 100 = 155
+let add_c = @load("a + b", "add_env", [ a = 100, b = 23 ])
+print (add_c ())                          -- 123
+
+-- 5. `@loadfile` reading and compiling a `.qz` file at runtime (with env!)
+let tmp = "/tmp/quartz_t75_loadfile.qz"
+@io.write(tmp, "fun fact(n: int): int = if n <= 1 then 1 else n * fact(n - 1) end\nfact k\n")
+let lf = @loadfile(tmp, [ k = 6 ])
+print (lf ())                             -- 720
+
+-- 6. `@env` / `@.env`: expose the current lexical environment as a table (zero invented semantics!)
+fun test_env(p: int): int =
+  let local_a = 10
+  var local_b = 20
+  local_b = local_b + p
+  let e1 = @env
+  let e2 = @.env
+  let eval_fn = @loadstring("local_a + local_b + p + @env.local_a", "env_eval", e1)
+  let r1 = eval_fn ()                     -- 10 + (20+5) + 5 + 10 = 50
+  r1 + e2.local_b                         -- 50 + 25 = 75
+end
+print (test_env 5)                        -- 75

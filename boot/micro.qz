@@ -4,8 +4,8 @@
 -- QuartzVM's unified verifier, liveness analyzer, LBBV compiler, 8-op superinstruction fuser,
 -- and inliner (Tier 0 JIT, Tier 1 threaded interpreter, and `--oracle`).
 --
--- High-level staged Quartz kernels (`micro.unit`, `micro.fn`, `@if`/`@while`/`@for`/`@let`/
--- `@assign`/`@sig`/`@named`) live in pure Quartz in `lib/micro.qz`.
+-- High-level staged Quartz (`staged fun`, `staged.jit`, `staged.text`, `@if`/`@while`/`@for`/
+-- `@let`/`@assign`/`@sig`/`@named`) lives in pure Quartz in `lib/staged.qz`.
 
 import lib.c
 import boot.spec.model
@@ -83,14 +83,15 @@ c.unit micro = do
     memcpy(p.name, nm, sizeof (p.name))
     p.nargs = u8 nargs
     p.closure = closure_new p
-    -- Root both the constant-pool grow and the forward closure shell in `g_micro_roots`
-    let cg = grow_new(u8 GK_VAL, 16, null, roots)
-    var Val cgv = mk_ptr cg
-    var GcRoots rcg = [ regs = ref cgv, mask = 1, fp = null, extent = 0, rawmask = 0, prev = null ]
+    -- Root both the forward closure shell and the constant-pool grow across allocations
+    var (arr Val 2) rv = [ mk_ptr (p.closure), V_NIL ]
+    var GcRoots rcg = [ regs = rv, mask = 3, fp = null, extent = 0, rawmask = 0, prev = null ]
     if roots != null then gc_push_roots (ref rcg) end
+    let cg = grow_new(u8 GK_VAL, 16, null, roots)
+    rv[1] = mk_ptr cg
     let ridx = g_micro_roots.len
-    grow_push_raw(mk_ptr g_micro_roots, cgv, roots)
-    grow_push_raw(mk_ptr g_micro_roots, mk_ptr (p.closure), roots)
+    grow_push_raw(mk_ptr g_micro_roots, rv[1], roots)
+    grow_push_raw(mk_ptr g_micro_roots, rv[0], roots)
     if roots != null then gc_pop_roots () end
 
     if nbuilders == capbuilders then

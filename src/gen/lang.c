@@ -351,6 +351,7 @@ static int is_def_table(int p);
 static int is_table_entry(int p);
 static int starts_atom(void);
 static Node *parse_primary_kw(Tok *t, int line);
+static Node *build_env_obj(int line);
 static Node *parse_primary(void);
 static Node *parse_table(int line);
 static void check_dup_field(Node *o, int line);
@@ -546,10 +547,23 @@ static void conv(Fn *F, Node *n);
 static void convert(Fn *F);
 static void self_fix(Fn *F);
 static void pe_fn(Fn *F);
+static void reset_compiler(const char *path);
+static void bind_env(Val env);
+static ObjClosure *lang_compile_chunk(char *src, const char *chunk_name, Val env);
+static char *copy_str_arg(Val v, const char *what);
+static const char *opt_chunk_name(Val *a, int n, int idx, const char *fallback, char *out, size_t cap);
+static Val lang_loadstring_fn(Val *a, int n, GcRoots *roots);
+static Val lang_loadfile_fn(Val *a, int n, GcRoots *roots);
+static Val lang_load_fn(Val *a, int n, GcRoots *roots);
 Program *lang_load(const char *path, FILE *qasm);
 
 static const char *L_path = NULL;
 static int L_lexing = 0;
+static int L_compiling = 0;
+static int L_runtime = 0;
+static int L_load_id = 0;
+static int L_saved_gc = 0;
+static char *L_chunk_buf = NULL;
 static char *file_pool[256] = {0};
 static int nfile_pool = 0;
 static uint8_t *arena_cur = NULL;
@@ -619,6 +633,20 @@ static const char *intern_file(const char *p) {
 __attribute__((format(printf, 2, 3))) __attribute__((noreturn)) static void lerr(int line, const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
+  if (L_runtime != 0) {
+    char msg[512] = {0};
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    const char *fnm = lerr_file_for(line);
+    if (L_chunk_buf != NULL) {
+      free(L_chunk_buf);
+      L_chunk_buf = NULL;
+    }
+    L_compiling = 0;
+    L_runtime = 0;
+    gc_enabled = L_saved_gc;
+    vm_error("%s:%d: %s", fnm, line, msg);
+  }
   fprintf(stderr, "%s:%d: ", lerr_file_for(line), line);
   vfprintf(stderr, fmt, ap);
   fputc(10, stderr);
@@ -1701,11 +1729,20 @@ static Fn *new_fn(const char *hint) {
   }
   char base[32] = {0};
   snprintf(base, 32, "%s", (hint != NULL) ? hint : "fun");
-  snprintf(f->name, 40, "%s", base);
-  int k = 2;
-  while (name_taken(f->name) != 0) {
-    snprintf(f->name, 40, "%s_%d", base, k);
-    k = k + 1;
+  if (L_runtime != 0) {
+    snprintf(f->name, 40, "L%d_%s", L_load_id, base);
+    int k = 2;
+    while (name_taken(f->name) != 0) {
+      snprintf(f->name, 40, "L%d_%s_%d", L_load_id, base, k);
+      k = k + 1;
+    }
+  } else {
+    snprintf(f->name, 40, "%s", base);
+    int k = 2;
+    while (name_taken(f->name) != 0) {
+      snprintf(f->name, 40, "%s_%d", base, k);
+      k = k + 1;
+    }
   }
   fns = (Fn **)realloc(fns, sizeof(Fn *) * (size_t)(nfns + 1));
   fns[nfns] = f;
@@ -2490,6 +2527,33 @@ static Node *parse_primary_kw(Tok *t, int line) {
   return NULL;
 }
 
+static Node *build_env_obj(int line) {
+  Node *o = mk(N_OBJ, line);
+  Var *v = scope;
+  while (v != NULL) {
+    if ((uint8_t)v->name[0] >= (uint8_t)32) {
+      int dup = 0;
+      for (int i = 0; i < o->n; i++) {
+        if (strcmp(o->names[i].s, v->name) == 0) {
+          dup = 1;
+          break;
+        }
+      }
+      if (dup == 0) {
+        o->v = (Node **)realloc(o->v, sizeof(Node *) * (size_t)(o->n + 1));
+        o->names = (NameBuf *)realloc(o->names, sizeof(NameBuf) * (size_t)(o->n + 1));
+        snprintf(o->names[o->n].s, 48, "%s", v->name);
+        Node *vn = mk(N_VAR, line);
+        vn->vr = v;
+        o->v[o->n] = vn;
+        o->n = o->n + 1;
+      }
+    }
+    v = v->next;
+  }
+  return o;
+}
+
 static Node *parse_primary(void) {
   Tok *t = peek();
   int line = t->line;
@@ -2532,6 +2596,9 @@ static Node *parse_primary(void) {
   }
   if (t->k == TK_META) {
     pos = pos + 1;
+    if (strcmp(t->s, "@env") == 0) {
+      return build_env_obj(line);
+    }
     Node *g = mk(N_GETF, line);
     g->a = mk(N_META_ROOT, line);
     snprintf(g->name, 48, "%s", t->s + 1);
@@ -2877,6 +2944,12 @@ static Node *parse_postfix_ex(int allow_colon) {
       if ((peek()->k != TK_ID) && (peek()->k != TK_META) && (peek()->k != TK_KW)) {
         lerr(peek()->line, "expected a field name after '.'");
       }
+    }
+    if ((e->k == N_META_ROOT) && (strcmp(peek()->s, "env") == 0)) {
+      int eline = peek()->line;
+      pos = pos + 1;
+      e = build_env_obj(eline);
+      continue;
     }
     Node *g = mk(N_GETF, peek()->line);
     g->a = e;
@@ -8828,6 +8901,10 @@ static void assemble_reach(void) {
   }
   for (int i = 0; i < nreach; i++) {
     finish_fn(reach[i]);
+    if (L_runtime != 0) {
+      reach[i]->proto->shape_pure = 0;
+      jit_attach_proto(reach[i]->proto);
+    }
   }
   nreach = 0;
 }
@@ -8907,7 +8984,7 @@ static int child_failed(Node *n) {
 }
 
 static Node *attempt(Fn *F, Node *n, int once) {
-  if (lang_nope != 0) {
+  if ((lang_nope != 0) || (L_runtime != 0)) {
     return n;
   }
   if ((candidate(n) == 0) || (has_return(n) != 0)) {
@@ -10038,7 +10115,274 @@ static void pe_fn(Fn *F) {
   F->state = 2;
 }
 
+static void reset_compiler(const char *path) {
+  L_path = intern_file(path);
+  L_lexing = 0;
+  tk = NULL;
+  ntk = 0;
+  pos = 0;
+  HK_IF = 0;
+  HK_WHILE = 0;
+  HK_FOR = 0;
+  HK_NOT = 0;
+  HK_LET = 0;
+  HK_ASSIGN = 0;
+  HK_DISCARD = 0;
+  HK_AND = 0;
+  HK_OR = 0;
+  HK_ANY = 0;
+  HK_SIG = 0;
+  nimported = 0;
+  endall_seen = 0;
+  fns = NULL;
+  nfns = 0;
+  scope = NULL;
+  cur = NULL;
+  lines_depth = 0;
+  nlabels = 0;
+  nbound = 0;
+  def_body = 0;
+  in_loop_cond = 0;
+  deco_fn = NULL;
+  ready_gen = 0;
+  nrvisit = 0;
+  ncb = 0;
+  nreach = 0;
+  inline_depth = 0;
+  main_fn = NULL;
+}
+
+static void bind_env(Val env) {
+  if (env == V_NIL) {
+    return;
+  }
+  ObjTable *t = (ObjTable *)AS_PTR(env);
+  uint32_t sh = t->h.aux;
+  uint32_t nf = shape_nfields(sh);
+  for (uint32_t i = (uint32_t)0; i < nf; i++) {
+    uint32_t sym = shape_field_sym(sh, (int)i);
+    const char *sname = ((g_prog != NULL) && (sym < g_prog->nsyms)) ? (const char *)g_prog->syms[sym] : (const char *)"";
+    if (sname[0] != (char)0) {
+      Var *v = bind(sname, V_NONE);
+      v->fact.k = F_VAL;
+      v->fact.lit = NULL;
+      v->fact.val = (i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE];
+    }
+  }
+}
+
+static ObjClosure *lang_compile_chunk(char *src, const char *chunk_name, Val env) {
+  if (L_compiling != 0) {
+    free(src);
+    vm_error("@loadstring cannot run during compilation/comptime");
+  }
+  if ((env != V_NIL) && !(IS_PTR(env) && (((ObjHeader *)AS_PTR(env))->type == OBJ_TABLE))) {
+    free(src);
+    vm_error("@load: env must be a table");
+  }
+  L_compiling = 1;
+  L_runtime = 1;
+  L_chunk_buf = src;
+  L_load_id = L_load_id + 1;
+  L_saved_gc = gc_enabled;
+  gc_enabled = 0;
+  reset_compiler(chunk_name);
+  lex(src, L_path);
+  scan_hooks();
+  Fn *m = (Fn *)calloc(1, sizeof(Fn));
+  snprintf(m->name, 40, "L%d_chunk", L_load_id);
+  m->is_main = 0;
+  m->file = L_path;
+  m->line = 1;
+  cur = m;
+  lines_depth = 0;
+  bind_env(env);
+  prescan();
+  m->body = parse_lines(NULL, NULL);
+  if (peek()->k != TK_EOF) {
+    lerr(peek()->line, "unexpected '%s'", peek()->s);
+  }
+  for (int i = 0; i < nfns; i++) {
+    if (fns[i]->done == 0) {
+      lerr(0, "internal: function '%s' never defined", fns[i]->name);
+    }
+  }
+  main_fn = m;
+  for (int i = 0; i < nfns; i++) {
+    snap_fn(fns[i]);
+  }
+  int fv_changed = 1;
+  while (fv_changed != 0) {
+    fv_changed = 0;
+    for (int i = 0; i < nfns; i++) {
+      int before = fns[i]->nfv;
+      fv_scan_fn(fns[i], fns[i]);
+      if (fns[i]->nfv != before) {
+        fv_changed = 1;
+      }
+    }
+  }
+  for (int i = 0; i < nfns; i++) {
+    if ((fns[i]->nfv + nlogical(fns[i])) > 255) {
+      fns[i]->fv_bad = 1;
+    }
+  }
+  scan_uses(m->body, 0, 0);
+  pe_fn(m);
+  nreach = 0;
+  for (int i = 0; i < nfns; i++) {
+    if ((fns[i]->state == 2) && (fns[i]->dead == 0)) {
+      reach_fn(fns[i]);
+    }
+  }
+  reach_fn(m);
+  assemble_reach();
+  ObjClosure *clo = m->proto->closure;
+  free(src);
+  L_chunk_buf = NULL;
+  L_compiling = 0;
+  L_runtime = 0;
+  gc_enabled = L_saved_gc;
+  return clo;
+}
+
+static char *copy_str_arg(Val v, const char *what) {
+  if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8))) {
+    vm_error("%s expects a string", what);
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(v);
+  char *buf = (char *)malloc((size_t)g->len + 1);
+  if (buf == NULL) {
+    vm_error("out of memory");
+  }
+  if (g->len > 0) {
+    memcpy(buf, g->data, (size_t)g->len);
+  }
+  buf[g->len] = (char)0;
+  return buf;
+}
+
+static const char *opt_chunk_name(Val *a, int n, int idx, const char *fallback, char *out, size_t cap) {
+  if ((n > idx) && IS_PTR(a[idx]) && (((ObjHeader *)AS_PTR(a[idx]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[idx]))->h.aux == GK_U8)) {
+    ObjGrow *g = (ObjGrow *)AS_PTR(a[idx]);
+    size_t k = ((size_t)g->len < (cap - 1)) ? (size_t)g->len : (cap - 1);
+    if (k > 0) {
+      memcpy(out, g->data, k);
+    }
+    out[k] = (char)0;
+    return out;
+  }
+  return fallback;
+}
+
+static Val lang_loadstring_fn(Val *a, int n, GcRoots *roots) {
+  if (n < 1) {
+    vm_error("@loadstring expects (src[, name[, env]])");
+  }
+  char nm[128] = {0};
+  const char *cname = opt_chunk_name(a, n, 1, "<loadstring>", nm, sizeof(nm));
+  Val env = (n >= 3) ? a[2] : V_NIL;
+  char *src = copy_str_arg(a[0], "@loadstring");
+  return MKPTR(lang_compile_chunk(src, cname, env));
+}
+
+static Val lang_loadfile_fn(Val *a, int n, GcRoots *roots) {
+  if (n < 1) {
+    vm_error("@loadfile expects (path[, env])");
+  }
+  Val env = (n >= 2) ? a[1] : V_NIL;
+  char *path = copy_str_arg(a[0], "@loadfile");
+  FILE *fp = fopen(path, "rb");
+  if (fp == NULL) {
+    char pcopy[256] = {0};
+    snprintf(pcopy, sizeof(pcopy), "%s", path);
+    free(path);
+    vm_error("@loadfile: cannot open '%s'", pcopy);
+  }
+  fseek(fp, 0, SEEK_END);
+  long len = ftell(fp);
+  fseek(fp, 0, SEEK_SET);
+  char *src = (char *)malloc((size_t)len + 1);
+  if (src == NULL) {
+    fclose(fp);
+    free(path);
+    vm_error("out of memory");
+  }
+  if ((len > 0) && (fread(src, 1, (size_t)len, fp) != (size_t)len)) {
+    free(src);
+    fclose(fp);
+    free(path);
+    vm_error("@loadfile: read error");
+  }
+  src[len] = (char)0;
+  fclose(fp);
+  char nm[256] = {0};
+  snprintf(nm, sizeof(nm), "%s", path);
+  free(path);
+  return MKPTR(lang_compile_chunk(src, nm, env));
+}
+
+static Val lang_load_fn(Val *a, int n, GcRoots *roots) {
+  if (n < 1) {
+    vm_error("@load expects (reader_or_str[, name[, env]])");
+  }
+  char nm[128] = {0};
+  const char *cname = opt_chunk_name(a, n, 1, "<load>", nm, sizeof(nm));
+  Val env = (n >= 3) ? a[2] : V_NIL;
+  if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[0]))->h.aux == GK_U8)) {
+    char *src = copy_str_arg(a[0], "@load");
+    return MKPTR(lang_compile_chunk(src, cname, env));
+  }
+  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_CLOSURE))) {
+    vm_error("@load expects a reader function or string");
+  }
+  ObjClosure *reader = (ObjClosure *)AS_PTR(a[0]);
+  size_t cap = 256;
+  size_t len = 0;
+  char *buf = (char *)malloc(cap);
+  if (buf == NULL) {
+    vm_error("out of memory");
+  }
+  for (;;) {
+    Val t;
+    if (g_oracle_mode != 0) {
+      t = oracle_call_closure(reader, NULL, 0);
+    } else {
+      t = jit_run_closure(reader, NULL, 0);
+    }
+    Val chunk = t;
+    if (chunk == V_NIL) {
+      break;
+    }
+    if (!(IS_PTR(chunk) && (((ObjHeader *)AS_PTR(chunk))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(chunk))->h.aux == GK_U8))) {
+      free(buf);
+      vm_error("@load reader must return string or nil");
+    }
+    ObjGrow *g = (ObjGrow *)AS_PTR(chunk);
+    if (g->len == 0) {
+      break;
+    }
+    if ((len + (size_t)g->len + 1) > cap) {
+      while ((len + (size_t)g->len + 1) > cap) {
+        cap = cap * 2;
+      }
+      char *nb = (char *)realloc(buf, cap);
+      if (nb == NULL) {
+        free(buf);
+        vm_error("out of memory");
+      }
+      buf = nb;
+    }
+    memcpy(buf + len, g->data, (size_t)g->len);
+    len = len + (size_t)g->len;
+  }
+  buf[len] = (char)0;
+  return MKPTR(lang_compile_chunk(buf, cname, env));
+}
+
 Program *lang_load(const char *path, FILE *qasm) {
+  L_compiling = 1;
+  L_runtime = 0;
   L_path = path;
   FILE *fp = fopen(path, "rb");
   if (fp == NULL) {
@@ -10056,6 +10400,10 @@ Program *lang_load(const char *path, FILE *qasm) {
   src[len] = (char)0;
   fclose(fp);
   asm_begin(path);
+  ObjTable *meta_root = (ObjTable *)AS_PTR(g_globals[0]);
+  vm_set_field(meta_root, "loadstring", MKPTR(vm_mk_builtin("@loadstring", 255, (BuiltinFn)lang_loadstring_fn)));
+  vm_set_field(meta_root, "loadfile", MKPTR(vm_mk_builtin("@loadfile", 255, (BuiltinFn)lang_loadfile_fn)));
+  vm_set_field(meta_root, "load", MKPTR(vm_mk_builtin("@load", 255, (BuiltinFn)lang_load_fn)));
   lex(src, path);
   scan_hooks();
   Fn *m = (Fn *)calloc(1, sizeof(Fn));
@@ -10106,6 +10454,7 @@ Program *lang_load(const char *path, FILE *qasm) {
   reach_fn(m);
   assemble_reach();
   Program *p = asm_finish("main");
+  L_compiling = 0;
   if (qasm != NULL) {
     fprintf(qasm, "-- generated from %s\n", path);
     asm_dump(p, qasm);

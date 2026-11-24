@@ -1,9 +1,9 @@
--- t39: unified `lib/micro.qz` staged runtime JIT kernels (ordinary Quartz -> unified LBBV!)
-import lib.micro
+-- t39: first-class `lib/staged.qz` staged runtime JIT kernels (ordinary Quartz -> unified LBBV!)
+import lib.staged
 
 -- ---- Test 1: Staged unrolled binary exponentiation (ordinary Quartz `for` unrolls at gen time) ----
 fun make_pow exp =
-  micro.fn([dbl], dbl, "pow") fun (x) do
+  staged.fn([dbl], dbl, "pow") fun (x) do
     var acc = 1.0
     var base = x
     var e = exp
@@ -24,17 +24,17 @@ print pow5 3.0                            -- 243.0
 
 -- ---- Test 2: Staged Horner polynomial evaluator ----
 fun make_poly(c0, c1, c2, c3) =
-  micro.fn([dbl], dbl, "poly") fun (x) do ((c3 * x + c2) * x + c1) * x + c0 end
+  staged.fn([dbl], dbl, "poly") fun (x) do ((c3 * x + c2) * x + c1) * x + c0 end
 end
 let p = make_poly(1.0, -2.0, 3.0, 0.5)
 print p 4.0                               -- 0.5*64 + 3*16 - 2*4 + 1 = 73.0
 print p -2.0                              -- 0.5*(-8) + 3*4 - 2*(-2) + 1 = 13.0
 
--- ---- Test 3: Runtime-looping native sum via `micro.unit` Activity ----
+-- ---- Test 3: Runtime-looping native sum via `staged.jit` Activity ----
 let Point = [ x = dbl, y = dbl ]
 
-let K = micro.unit:
-  export fun fast_sum(n: int): int =
+let K = staged.jit:
+  staged fun fast_sum(n: int): int =
     var int acc = 0
     for i in range(0, n) do
       acc = acc + i
@@ -44,7 +44,7 @@ let K = micro.unit:
 
   -- ---- Test 4: Shape-typed struct kernel (zero guards inside body; inlines into callers!) ----
   let Pt = ty Point
-  export fun dot2(a: Pt, b: Pt): dbl =
+  staged fun dot2(a: Pt, b: Pt): dbl =
     a.x * b.x + a.y * b.y
   end
 end

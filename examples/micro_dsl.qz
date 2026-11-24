@@ -1,22 +1,24 @@
--- micro_dsl.qz — Live Runtime JIT Kernels as Staged Quartz (`lib/micro.qz`)
+-- micro_dsl.qz — First-Class Staged Quartz (`lib/staged.qz`): `staged fun`, `staged.jit`, `staged.text`
 --
--- The live twin of `lib/c.qz`: ordinary Quartz (`if`, `for`, `let`, `var`, `return`, `a[i]`,
--- `p.x`, operators) run at generation time over symbolic values emits verified QuartzVM wordcode
--- straight into the unified LBBV JIT, 8-op superinstruction fuser, and inliner (Tier 0 x86-64
--- stencils, Tier 1 threaded interpreter, and `--oracle`). Known values compute and unroll.
+-- Staging is Quartz's macro system — without a separate macro syntax:
+--   - Plain `fun` runs at generation time (Stage 0) and expands inline.
+--   - `staged fun` runs over symbolic values and emits clean, hygienic `.qz` source code:
+--       * `staged.text` / `staged.file`: returns or writes the generated `.qz` source.
+--       * `staged.jit`  (and top-level `staged fun`): compiles the exact same generated `.qz`
+--         at runtime via `@loadstring` -> Transition-1 PE + Transition-2 LBBV JIT!
 --
 -- Try:
 --   ./quartz examples/micro_dsl.qz
 --   ./quartz --uops --stats --time examples/micro_dsl.qz
 --   ./quartz --interp --time examples/micro_dsl.qz
 
-import lib.micro
+import lib.staged
 
 -- ============================================================================
 -- 1. Staged unrolled binary exponentiation (ordinary Quartz `for` unrolls at gen time)
 -- ============================================================================
 fun make_pow exp =
-  micro.fn([dbl], dbl, "pow") fun (x) do
+  staged.fn([dbl], dbl, "pow") fun (x) do
     var acc = 1.0
     var base = x
     var e = exp
@@ -33,7 +35,7 @@ end
 -- 2. Staged Horner polynomial compiler (from a runtime coefficient array!)
 -- ============================================================================
 fun make_poly coeffs =
-  micro.fn([dbl], dbl, "poly") fun (x) do
+  staged.fn([dbl], dbl, "poly") fun (x) do
     var acc = coeffs[0]
     var i = 1
     for i < coeffs.len do
@@ -45,20 +47,20 @@ fun make_poly coeffs =
 end
 
 -- ============================================================================
--- 3. `micro.unit` Activity: typed kernels, generation-time helpers & mutual recursion
+-- 3. Dual-backend staged module: run ONE block via BOTH `staged.jit` AND `staged.text`!
 -- ============================================================================
-let Point = [ x = dbl, y = dbl ]
-
 extern libm "libm.so.6" = def
   hypot = fun (dbl, dbl): dbl
 end
 
-let K = micro.unit:
-  -- Plain `fun` is a generation-time helper (inlined into every kernel that calls it!)
+let kernels = do
+  struct Point = [ x = dbl, y = dbl ]
+
+  -- Plain `fun` is a Stage-0 macro helper (expands inline in BOTH JIT and `.qz` text!)
   fun sq v = v * v
 
   -- Native runtime loop (exact Quartz semantics: auto-promotes int32 -> dbl on overflow!)
-  export fun fast_sum(n: int): val =
+  staged fun fast_sum(n: int): val =
     var val acc = 0
     for i in range(0, n) do
       acc = acc + i
@@ -67,27 +69,28 @@ let K = micro.unit:
   end
 
   -- Shape-typed 2D geometry kernel (zero guards inside body; inlines into callers!)
-  let Pt = ty Point
-  export fun dist2(a: Pt, b: Pt): dbl =
+  staged fun dist2(a: Point, b: Point): dbl =
     sq(a.x - b.x) + sq(a.y - b.y)
   end
 
-  -- Runtime-baked `extern` C FFI (`libm.hypot` erases to direct `CALL_FFI_DD_D`!)
-  let c_hypot = lift (libm.hypot)
-  export fun dist(a: Pt, b: Pt): dbl =
+  -- Runtime-baked `extern` C FFI (`libm.hypot` erases to direct `CALL_FFI_DD_D` in JIT!)
+  let c_hypot = lift(libm.hypot, "libm.hypot")
+  staged fun dist(a: Point, b: Point): dbl =
     c_hypot(a.x - b.x, a.y - b.y)
   end
 
   -- Mutually recursive kernels (forward closure shells resolved via CALL_STATIC!)
-  export fun is_even(n: int): bool =
+  staged fun is_even(n: int): bool =
     if n == 0 then return true end
     is_odd(n - 1)
   end
-  export fun is_odd(n: int): bool =
+  staged fun is_odd(n: int): bool =
     if n == 0 then return false end
     is_even(n - 1)
   end
 end
+
+let K = staged.jit kernels
 
 -- ---- Run & verify ----
 let pow13 = make_pow 13
@@ -109,3 +112,7 @@ print K.dist2(p1, p2)                     -- 25.0
 print K.dist(p1, p2)                      -- 5.0
 print K.is_even 42                        -- true
 print K.is_odd 42                         -- false
+
+-- ---- Also inspect the exact same staged block expanded as clean `.qz` source! ----
+print "--- staged.text output ---"
+print (staged.text kernels)

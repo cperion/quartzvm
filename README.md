@@ -83,7 +83,7 @@ Each of these is an ordinary Quartz library or program built from the features a
 - **[examples/autodiff.qz](examples/autodiff.qz)** — one formula, evaluated on doubles or on dual numbers for exact
   derivatives, through operator metamethods.
 - **[examples/qasm_dsl.qz](examples/qasm_dsl.qz)**, **[examples/micro_dsl.qz](examples/micro_dsl.qz)** — the VM's own
-  assembly and live runtime JIT kernels (`lib/micro.qz`), written as staged Quartz.
+  assembly (`lib/qasm.qz`) and first-class staged Quartz (`lib/staged.qz`: `staged fun`, `staged.jit`, `staged.text`).
 
 ---
 
@@ -231,7 +231,7 @@ Measured with `luajit bench/awfy/run.lua` (best of 3 full process runs, ms; high
 ./quartz examples/raymarch.qz      # 3D SDF CSG & raymarcher DSL
 ./quartz examples/pipeline.qz      # push-based stream / query transducers
 ./quartz examples/autodiff.qz      # @-meta dual-number AD & optimizer
-./quartz examples/micro_dsl.qz     # live runtime JIT kernels as staged Quartz (lib/micro.qz)
+./quartz examples/micro_dsl.qz     # first-class staged Quartz: staged fun / staged.jit / staged.text (lib/staged.qz)
 ./quartz examples/qasm_dsl.qz      # zero-string Quartz-DSL .qasm metaprogramming emitter
 ./quartz examples/c_vm.qz          # a bytecode VM in C generated from one opcode table (lib/c.qz)
 ./quartz examples/markup.qz        # opened-block HTML / Markdown builder
@@ -260,7 +260,7 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 | `src/objs.h`, `src/vm.h`, `src/tilevm_actor.h` | Hand-written headers: the value ABI (`NFREGS = 8`, tags, `i2d`, `val_todbl`), the VM interface, the actor C API |
 | `gen/semantics.qz` | Pure-Quartz staging host (imports `lib/c.qz`): primitives, bytecode table, 293 templates → 94,182 Tier-0 stencils + Tier-1 handlers, semantic tables, ELF64 stencil extractor (`TPOFF32` TLS) |
 | `lib/c.qz` | The C DSL: C as staged Quartz (`c.unit` / `c.header`, types, declarations, decorators, statements, `raw.*`) |
-| `lib/micro.qz` | Live runtime JIT kernels as staged Quartz (`micro.unit`, `micro.fn`, staging hooks -> unified LBBV) |
+| `lib/staged.qz` | First-class staged Quartz (`staged fun`, `staged.text`/`staged.file` -> hygienic `.qz`, `staged.jit` -> `@loadstring` live LBBV JIT) |
 | `lib/qasm.qz` | Dual-backend zero-string `.qasm` DSL (`qasm.text` -> `.qasm` for `qvm`, `qasm.jit` -> live `@micro` closures) |
 | `boot/quartz_main.qz`, `boot/qvm_main.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check`, tier & PE/JIT options, embedded QuartzVM) and the standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |
 | `boot/lang.qz` | Quartz front end: lexer, parser, Transition-1 unified PE (`Fact` lattice: `F_VAL`, `F_FN`, `F_VOBJ`, `F_CLO`; known calls beta-reduced or lambda-lifted), embedded `jit_comptime()`, inner-to-outer register homes, residual wordcode emitter |

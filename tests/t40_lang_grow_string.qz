@@ -135,11 +135,11 @@ print arr3[4]
 print (grow.pop arr3)
 print arr3.len
 
--- 6. Unified `lib/micro.qz` element-indexed unboxed grow kernels
-import lib.micro
+-- 6. First-class `lib/staged.qz` element-indexed unboxed grow kernels
+import lib.staged
 
-let GK = micro.unit:
-    export fun count_u8(s: grow, ch: int): int =
+let GK = staged.jit:
+    staged fun count_u8(s: grow, ch: int): int =
         var int acc = 0
         for i in range(0, s.len) do
             if s[i] == ch then acc = acc + 1 end
@@ -147,7 +147,7 @@ let GK = micro.unit:
         acc
     end
 
-    export fun dot_f64(g: grow, n: int): dbl =
+    staged fun dot_f64(g: grow, n: int): dbl =
         var dbl acc = 0.0
         for i in range(0, n) do
             acc = acc + g[i]
@@ -155,7 +155,7 @@ let GK = micro.unit:
         acc
     end
 
-    export fun fill_sum_i32(g: grow, n: int): int =
+    staged fun fill_sum_i32(g: grow, n: int): int =
         for i in range(0, n) do
             g[i] = i * i
         end

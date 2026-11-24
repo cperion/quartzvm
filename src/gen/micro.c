@@ -132,15 +132,16 @@ static Val mb_begin(Val *a, int n, GcRoots *roots) {
   memcpy(p->name, nm, sizeof(p->name));
   p->nargs = (uint8_t)nargs;
   p->closure = closure_new(p);
-  ObjGrow *cg = grow_new((uint8_t)GK_VAL, 16, NULL, roots);
-  Val cgv = MKPTR(cg);
-  GcRoots rcg = { .regs = &cgv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+  Val rv[2] = { MKPTR(p->closure), V_NIL };
+  GcRoots rcg = { .regs = rv, .mask = 3, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
   if (roots != NULL) {
     gc_push_roots(&rcg);
   }
+  ObjGrow *cg = grow_new((uint8_t)GK_VAL, 16, NULL, roots);
+  rv[1] = MKPTR(cg);
   uint32_t ridx = g_micro_roots->len;
-  grow_push_raw(MKPTR(g_micro_roots), cgv, roots);
-  grow_push_raw(MKPTR(g_micro_roots), MKPTR(p->closure), roots);
+  grow_push_raw(MKPTR(g_micro_roots), rv[1], roots);
+  grow_push_raw(MKPTR(g_micro_roots), rv[0], roots);
   if (roots != NULL) {
     gc_pop_roots();
   }
