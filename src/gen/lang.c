@@ -11,12 +11,6 @@
 #include <stdint.h>
 #include <math.h>
 
-typedef struct Buf {
-  char *p;
-  size_t n;
-  size_t cap;
-} Buf;
-
 typedef enum {
   TK_EOF = 0,
   TK_NL = 1,
@@ -230,16 +224,12 @@ struct Fn {
   Var *self;
   Upv *upvs;
   int nupv;
-  Buf code;
+  int fid;
   int maxL;
   int ntemp;
   int maxtemp;
   int sd;
   int done;
-  int *lbls;
-  int nlbls;
-  int caplbls;
-  int has_top;
   int is_main;
   int is_thunk;
   int is_lambda;
@@ -295,8 +285,6 @@ typedef struct ICtx {
 
 static const char *intern_file(const char *p);
 __attribute__((format(printf, 2, 3))) __attribute__((noreturn)) static void lerr(int line, const char *fmt, ...);
-static void bput_bytes(Buf *b, const char *s, size_t len);
-__attribute__((format(printf, 2, 3))) static void bput(Buf *b, const char *fmt, ...);
 static void *arena_alloc(size_t sz);
 static int is_keyword(const char *s);
 static int already_imported(const char *p);
@@ -454,10 +442,7 @@ static int temp(Fn *f);
 static void untemp(Fn *f, int k);
 static void push(Fn *f);
 static void pop(Fn *f, int k);
-static void bput_str(Buf *b, const char *s, uint32_t len);
-static void lit_text(Node *n, char *out, size_t sz);
-static uint32_t konst(Val v);
-static Val konst_get(uint32_t k, int *ok);
+static Val lit_val(Node *n);
 static void load_cell(Fn *f, Var *v);
 static void load_var(Fn *f, Var *v);
 static void store_var(Fn *f, Var *v, Node *init);
@@ -518,9 +503,6 @@ static int cb_has(Var *v);
 static void collect_binders(Node *n);
 static int refs_closed(Node *n);
 static int closed(Node *n);
-static void fn_body_text(Buf *b, Fn *f);
-static void fn_attrs(Fn *f, char *out);
-static void fn_text(Buf *b, Fn *f, int as_define);
 static void reach_node(Node *n);
 static void reach_fn(Fn *f);
 static void assemble_reach(void);
@@ -589,22 +571,18 @@ static int HK_SIG = 0;
 static char *imported_files[128] = {0};
 static int nimported = 0;
 static int endall_seen = 0;
-static const char *const BOPNAME[17] = { "add", "sub", "mul", "div", "lt", "le", "gt", "ge", "eq", "ne", "concat", "mod", "band", "bor", "bxor", "shl", "shr" };
+static const int BOP_BC[17] = { BC_ADD_S, BC_SUB_S, BC_MUL_S, BC_DIV_S, BC_LT_S, BC_LE_S, BC_GT_S, BC_GE_S, BC_EQ_S, BC_NE_S, BC_CONCAT_S, BC_MOD_S, BC_BAND_S, BC_BOR_S, BC_BXOR_S, BC_SHL_S, BC_SHR_S };
 static Fn **fns = NULL;
 static int nfns = 0;
 static Var *scope = NULL;
 static Fn *cur = NULL;
 static int lines_depth = 0;
-static Buf globals_decl = {0};
 static int nlabels = 0;
 static int gcount = 0;
 static int nbound = 0;
 static int def_body = 0;
 static int in_loop_cond = 0;
 static Fn *deco_fn = NULL;
-static Val *konsts = NULL;
-static uint32_t nkonsts = 0;
-static uint32_t capkonsts = 0;
 int lang_nope = 0;
 long lang_fuel = 2000000;
 static const int BOP_PRIM_MAP[17] = { PRIM_ADD, PRIM_SUB, PRIM_MUL, PRIM_DIV, PRIM_LT, PRIM_LE, PRIM_GT, PRIM_GE, PRIM_EQ, PRIM_NE, PRIM_CONCAT, PRIM_MOD, PRIM_BAND, PRIM_BOR, PRIM_BXOR, PRIM_SHL, PRIM_SHR };
@@ -646,32 +624,6 @@ __attribute__((format(printf, 2, 3))) __attribute__((noreturn)) static void lerr
   fputc(10, stderr);
   va_end(ap);
   exit(2);
-}
-
-static void bput_bytes(Buf *b, const char *s, size_t len) {
-  if ((b->n + len + 1) > b->cap) {
-    b->cap = (b->n + len + 1) * 2;
-    b->p = (char *)realloc(b->p, b->cap);
-  }
-  memcpy(b->p + b->n, s, len);
-  b->n = b->n + len;
-  b->p[b->n] = (char)0;
-}
-
-__attribute__((format(printf, 2, 3))) static void bput(Buf *b, const char *fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  int k = vsnprintf(NULL, 0, fmt, ap);
-  va_end(ap);
-  size_t need_sz = b->n + (size_t)k + 1;
-  if (need_sz > b->cap) {
-    b->cap = need_sz * 2;
-    b->p = (char *)realloc(b->p, b->cap);
-  }
-  va_start(ap, fmt);
-  vsnprintf(b->p + b->n, (size_t)k + 1, fmt, ap);
-  va_end(ap);
-  b->n = b->n + (size_t)k;
 }
 
 static void *arena_alloc(size_t sz) {
@@ -5841,13 +5793,7 @@ static int label(void) {
 }
 
 static void put_label(Fn *f, int l) {
-  if (f->nlbls == f->caplbls) {
-    f->caplbls = (f->caplbls != 0) ? f->caplbls * 2 : 16;
-    f->lbls = (int *)realloc(f->lbls, sizeof(int) * (size_t)f->caplbls);
-  }
-  f->lbls[f->nlbls] = l;
-  f->nlbls = f->nlbls + 1;
-  bput(&f->code, "    bind L%d\n", l);
+  asm_fn_bind(f->fid, l + 1);
 }
 
 static int temp(Fn *f) {
@@ -5878,114 +5824,56 @@ static void pop(Fn *f, int k) {
   f->sd = f->sd - k;
 }
 
-static void bput_str(Buf *b, const char *s, uint32_t len) {
-  bput_bytes(b, "\"", (size_t)1);
-  for (uint32_t i = (uint32_t)0; i < len; i++) {
-    uint8_t ch = (uint8_t)s[i];
-    switch (ch) {
-      case (uint8_t)10: {
-        bput_bytes(b, "\\n", (size_t)2);
-        break;
-      }
-      case (uint8_t)9: {
-        bput_bytes(b, "\\t", (size_t)2);
-        break;
-      }
-      case (uint8_t)13: {
-        bput_bytes(b, "\\r", (size_t)2);
-        break;
-      }
-      case (uint8_t)0: {
-        bput_bytes(b, "\\0", (size_t)2);
-        break;
-      }
-      case (uint8_t)92: {
-        bput_bytes(b, "\\\\", (size_t)2);
-        break;
-      }
-      case (uint8_t)34: {
-        bput_bytes(b, "\\\"", (size_t)2);
-        break;
-      }
-      default: {
-        bput_bytes(b, s + i, 1);
-      }
-    }
-  }
-  bput_bytes(b, "\"", (size_t)1);
-}
-
-static void lit_text(Node *n, char *out, size_t sz) {
+static Val lit_val(Node *n) {
   switch (n->k) {
     case N_INT: {
-      snprintf(out, sz, "%lld", (long long)n->i);
-      break;
+      return ((n->i >= (int64_t)INT32_MIN) && (n->i <= (int64_t)INT32_MAX)) ? MKINT((int32_t)(int32_t)n->i) : val_mkdbl((double)n->i);
     }
     case N_NUM: {
-      snprintf(out, sz, "%.17g", n->d);
-      if (strpbrk(out, ".eni") == NULL) {
-        strncat(out, ".0", sz - strlen(out) - 1);
-      }
-      break;
+      return val_mkdbl(n->d);
     }
     case N_NIL: {
-      snprintf(out, sz, "nil");
-      break;
+      return V_NIL;
     }
     case N_TRUE: {
-      snprintf(out, sz, "true");
-      break;
+      return V_TRUE;
+    }
+    case N_FALSE: {
+      return V_FALSE;
+    }
+    case N_STR: {
+      return MKPTR(grow_from_str(n->str, n->slen, NULL));
     }
     default: {
-      snprintf(out, sz, "false");
+      return V_NIL;
     }
   }
-}
-
-static uint32_t konst(Val v) {
-  for (uint32_t i = (uint32_t)0; i < nkonsts; i++) {
-    if (konsts[i] == v) {
-      return i;
-    }
-  }
-  if (nkonsts == capkonsts) {
-    capkonsts = (capkonsts != 0) ? capkonsts * 2 : (uint32_t)16;
-    konsts = (Val *)realloc(konsts, sizeof(Val) * (size_t)capkonsts);
-  }
-  konsts[nkonsts] = v;
-  uint32_t idx = nkonsts;
-  nkonsts = nkonsts + 1;
-  return idx;
-}
-
-static Val konst_get(uint32_t k, int *ok) {
-  ok[0] = (int)(k < nkonsts);
-  return (ok[0] != 0) ? konsts[k] : V_NIL;
+  return V_NIL;
 }
 
 static void load_cell(Fn *f, Var *v) {
   switch (v->kind) {
     case V_LOCAL: {
       if (v->home == 0) {
-        bput(&f->code, "    push.r r%d\n", v->idx);
+        asm_fn_opr(f->fid, BC_PUSH_R, (int)v->idx, 0);
       } else {
-        bput(&f->code, "    push.l %d\n", v->idx);
+        asm_fn_op(f->fid, BC_PUSH_L, (int32_t)v->idx);
       }
       break;
     }
     case V_GLOBAL: {
-      bput(&f->code, "    global.get %s\n", v->gname);
+      asm_fn_op(f->fid, BC_GETG, (int32_t)asm_global(v->gname));
       break;
     }
     case V_NONE: {
       if (v->fact.k == F_FN) {
-        bput(&f->code, "    push.k %s\n", v->fact.fn->name);
+        asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_fn(f->fid, v->fact.fn->name));
       } else {
         if (v->fact.lit != NULL) {
           gen(f, v->fact.lit, 1);
           return;
         }
-        bput(&f->code, "    push.k (ct %u)\n", konst(v->fact.val));
+        asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_val(f->fid, v->fact.val));
       }
       break;
     }
@@ -5998,7 +5886,7 @@ static void load_cell(Fn *f, Var *v) {
 static void load_var(Fn *f, Var *v) {
   load_cell(f, v);
   if (v->boxed != 0) {
-    bput_bytes(&f->code, "    obj.get.s sym.v\n", (size_t)20);
+    asm_fn_op(f->fid, BC_GETF, (int32_t)asm_intern_sym("v"));
   }
 }
 
@@ -6007,18 +5895,18 @@ static void store_var(Fn *f, Var *v, Node *init) {
     return;
   }
   if ((v->boxed != 0) && (v->selfref != 0)) {
-    bput_bytes(&f->code, "    obj.new ()\n", (size_t)15);
+    asm_fn_op(f->fid, BC_NEWOBJ, 0);
     push(f);
     if (v->home == 0) {
-      bput(&f->code, "    pop.r r%d\n", v->idx);
+      asm_fn_opr(f->fid, BC_POP_R, (int)v->idx, 0);
     } else {
-      bput(&f->code, "    pop.l %d\n", v->idx);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)v->idx);
     }
     pop(f, 1);
     gen(f, init, 1);
     load_cell(f, v);
-    bput_bytes(&f->code, "    swap ()\n", (size_t)12);
-    bput_bytes(&f->code, "    obj.set.s sym.v\n", (size_t)20);
+    asm_fn_op(f->fid, BC_SWAP, 0);
+    asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym("v"));
     pop(f, 2);
     return;
   }
@@ -6026,30 +5914,30 @@ static void store_var(Fn *f, Var *v, Node *init) {
     if ((has_call(init) != 0) || (need(init) > 1)) {
       int t = temp(f);
       gen(f, init, 1);
-      bput(&f->code, "    pop.l %d\n", t);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
       pop(f, 1);
-      bput_bytes(&f->code, "    obj.new ()\n", (size_t)15);
+      asm_fn_op(f->fid, BC_NEWOBJ, 0);
       push(f);
-      bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+      asm_fn_op(f->fid, BC_DUP, 0);
       push(f);
-      bput(&f->code, "    push.l %d\n", t);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
       push(f);
-      bput_bytes(&f->code, "    obj.set.s sym.v\n", (size_t)20);
+      asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym("v"));
       pop(f, 2);
       untemp(f, 1);
     } else {
-      bput_bytes(&f->code, "    obj.new ()\n", (size_t)15);
+      asm_fn_op(f->fid, BC_NEWOBJ, 0);
       push(f);
-      bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+      asm_fn_op(f->fid, BC_DUP, 0);
       push(f);
       gen(f, init, 1);
-      bput_bytes(&f->code, "    obj.set.s sym.v\n", (size_t)20);
+      asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym("v"));
       pop(f, 2);
     }
     if (v->home == 0) {
-      bput(&f->code, "    pop.r r%d\n", v->idx);
+      asm_fn_opr(f->fid, BC_POP_R, (int)v->idx, 0);
     } else {
-      bput(&f->code, "    pop.l %d\n", v->idx);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)v->idx);
     }
     pop(f, 1);
     return;
@@ -6061,53 +5949,45 @@ static void store_var(Fn *f, Var *v, Node *init) {
         return;
       }
       if (ipk == 1) {
-        bput(&f->code, "    reg.inc r%d\n", v->idx);
+        asm_fn_opr(f->fid, BC_INC_R, (int)v->idx, 0);
         return;
       }
       if (ipk == -1) {
-        bput(&f->code, "    reg.dec r%d\n", v->idx);
+        asm_fn_opr(f->fid, BC_DEC_R, (int)v->idx, 0);
         return;
       }
-      bput(&f->code, "    reg.add r%d %d\n", v->idx, ipk);
+      asm_fn_opr(f->fid, BC_ADD_RI, (int)v->idx, (int32_t)ipk);
       return;
     }
     if (is_lit(init) != 0) {
       if (small(init) != 0) {
-        bput(&f->code, "    mov.i r%d %lld\n", v->idx, (long long)init->i);
+        asm_fn_opr(f->fid, BC_MOVI_R, (int)v->idx, (int32_t)(long long)init->i);
         return;
       }
-      if (init->k == N_STR) {
-        bput(&f->code, "    mov.k r%d ", v->idx);
-        bput_str(&f->code, init->str, init->slen);
-        bput_bytes(&f->code, "\n", (size_t)1);
-        return;
-      }
-      char t[64] = {0};
-      lit_text(init, t, 64);
-      bput(&f->code, "    mov.k r%d %s\n", v->idx, t);
+      asm_fn_opr(f->fid, BC_MOVK_R, v->idx, (int32_t)asm_fn_const_val(f->fid, lit_val(init)));
       return;
     }
     if (init->k == N_CONST) {
-      bput(&f->code, "    mov.k r%d (ct %u)\n", v->idx, konst(init->val));
+      asm_fn_opr(f->fid, BC_MOVK_R, v->idx, (int32_t)asm_fn_const_val(f->fid, init->val));
       return;
     }
     if ((init->k == N_VAR) && (init->vr->kind == V_LOCAL) && (init->vr->home == 1) && (init->vr->boxed == 0)) {
-      bput(&f->code, "    reg.load r%d %d\n", v->idx, init->vr->idx);
+      asm_fn_opr(f->fid, BC_LDL_R, (int)v->idx, (int32_t)init->vr->idx);
       return;
     }
   }
   if ((v->kind == V_LOCAL) && (v->home == 1) && (init->k == N_VAR) && (init->vr->kind == V_LOCAL) && (init->vr->home == 0) && (init->vr->boxed == 0)) {
-    bput(&f->code, "    stl r%d %d\n", init->vr->idx, v->idx);
+    asm_fn_opr(f->fid, BC_STL_R, (int)init->vr->idx, (int32_t)v->idx);
     return;
   }
   gen(f, init, 1);
   if (v->kind == V_GLOBAL) {
-    bput(&f->code, "    global.set.s %s\n", v->gname);
+    asm_fn_op(f->fid, BC_SETG, (int32_t)asm_global(v->gname));
   } else {
     if (v->home == 0) {
-      bput(&f->code, "    pop.r r%d\n", v->idx);
+      asm_fn_opr(f->fid, BC_POP_R, (int)v->idx, 0);
     } else {
-      bput(&f->code, "    pop.l %d\n", v->idx);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)v->idx);
     }
   }
   pop(f, 1);
@@ -6126,60 +6006,58 @@ static void gen_hook(Fn *f, int hv, const char *hook, int flags, long v1, const 
   while (i >= 0) {
     st[i] = temp(f);
     nt = nt + 1;
-    bput(&f->code, "    pop.l %d\n", st[i]);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)st[i]);
     i = i - 1;
   }
   f->sd = 0;
   for (int i_1 = 0; i_1 < 3; i_1++) {
     sv[i_1] = temp(f);
     nt = nt + 1;
-    bput(&f->code, "    stl r%d %d\n", i_1, sv[i_1]);
+    asm_fn_opr(f->fid, BC_STL_R, (int)i_1, (int32_t)sv[i_1]);
   }
   if (want != 0) {
     rt = temp(f);
     nt = nt + 1;
   }
-  bput(&f->code, "    reg.load r0 %d\n", hv);
+  asm_fn_opr(f->fid, BC_LDL_R, 0, (int32_t)hv);
   if (nargs >= 2) {
     if (k1 == HA_INT) {
-      bput(&f->code, "    mov.i r1 %ld\n", v1);
+      asm_fn_opr(f->fid, BC_MOVI_R, 1, (int32_t)v1);
     } else {
       if (k1 == HA_STR) {
-        bput_bytes(&f->code, "    mov.k r1 ", (size_t)13);
-        bput_str(&f->code, s1, (uint32_t)strlen(s1));
-        bput_bytes(&f->code, "\n", (size_t)1);
+        asm_fn_opr(f->fid, BC_MOVK_R, 1, (int32_t)asm_fn_const_val(f->fid, MKPTR(grow_from_str(s1, (uint32_t)strlen(s1), NULL))));
       } else {
         if (k1 == HA_TEMP) {
-          bput(&f->code, "    reg.load r1 %ld\n", v1);
+          asm_fn_opr(f->fid, BC_LDL_R, 1, (int32_t)v1);
         } else {
-          bput_bytes(&f->code, "    mov.k r1 nil\n", (size_t)17);
+          asm_fn_opr(f->fid, BC_MOVK_R, 1, (int32_t)asm_fn_const_val(f->fid, V_NIL));
         }
       }
     }
   }
   if (nargs >= 3) {
     if (t2 >= 0) {
-      bput(&f->code, "    reg.load r2 %d\n", t2);
+      asm_fn_opr(f->fid, BC_LDL_R, 2, (int32_t)t2);
     } else {
-      bput(&f->code, "    mov.k r2 %s\n", (t2 == -1) ? "nil" : (t2 == -3) ? "true" : "false");
+      asm_fn_opr(f->fid, BC_MOVK_R, 2, (int32_t)asm_fn_const_val(f->fid, (t2 == -1) ? V_NIL : (t2 == -3) ? V_TRUE : V_FALSE));
     }
   }
-  bput(&f->code, "    push.l %d\n", hv);
-  bput_bytes(&f->code, "    obj.get.s sym.@meta\n", (size_t)24);
-  bput(&f->code, "    obj.get.s sym.%s\n", hook);
-  bput(&f->code, "    call_s.s %d\n", nargs);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)hv);
+  asm_fn_op(f->fid, BC_GETF, (int32_t)SYM_META);
+  asm_fn_op(f->fid, BC_GETF, (int32_t)asm_intern_sym(hook));
+  asm_fn_op(f->fid, BC_CALL_S, (int32_t)nargs);
   if (want != 0) {
-    bput(&f->code, "    stl r0 %d\n", rt);
+    asm_fn_opr(f->fid, BC_STL_R, 0, (int32_t)rt);
   }
   for (int i_1 = 0; i_1 < 3; i_1++) {
-    bput(&f->code, "    reg.load r%d %d\n", i_1, sv[i_1]);
+    asm_fn_opr(f->fid, BC_LDL_R, (int)i_1, (int32_t)sv[i_1]);
   }
   for (int i_1 = 0; i_1 < sd; i_1++) {
-    bput(&f->code, "    push.l %d\n", st[i_1]);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)st[i_1]);
   }
   f->sd = sd;
   if (want != 0) {
-    bput(&f->code, "    push.l %d\n", rt);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)rt);
     push(f);
   }
   untemp(f, nt);
@@ -6192,15 +6070,15 @@ static void gen_hook_test(Fn *f, int t, const char *hook, int lstaged) {
   }
   int lp1 = label();
   int lp2 = label();
-  bput(&f->code, "    push.l %d\n", t);
-  bput_bytes(&f->code, "    obj.get.s sym.@meta\n", (size_t)24);
-  bput_bytes(&f->code, "    dup ()\n", (size_t)11);
-  bput(&f->code, "    jf L%d\n", lp1);
-  bput(&f->code, "    obj.get.s sym.%s\n", hook);
-  bput(&f->code, "    jt L%d\n", lstaged);
-  bput(&f->code, "    jmp L%d\n", lp2);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
+  asm_fn_op(f->fid, BC_GETF, (int32_t)SYM_META);
+  asm_fn_op(f->fid, BC_DUP, 0);
+  asm_fn_jmp(f->fid, BC_JF, (int)lp1 + 1);
+  asm_fn_op(f->fid, BC_GETF, (int32_t)asm_intern_sym(hook));
+  asm_fn_jmp(f->fid, BC_JT, (int)lstaged + 1);
+  asm_fn_jmp(f->fid, BC_JMP, (int)lp2 + 1);
   put_label(f, lp1);
-  bput_bytes(&f->code, "    drop ()\n", (size_t)12);
+  asm_fn_op(f->fid, BC_DROP, 0);
   put_label(f, lp2);
 }
 
@@ -6253,32 +6131,32 @@ static void store_let(Fn *f, Var *v, Node *init) {
   int lend = label();
   bool early = (v->boxed != 0) && (v->selfref != 0) && (v->kind == V_LOCAL);
   if (early) {
-    bput_bytes(&f->code, "    obj.new ()\n", (size_t)15);
+    asm_fn_op(f->fid, BC_NEWOBJ, 0);
     push(f);
     if (v->home == 0) {
-      bput(&f->code, "    pop.r r%d\n", v->idx);
+      asm_fn_opr(f->fid, BC_POP_R, (int)v->idx, 0);
     } else {
-      bput(&f->code, "    pop.l %d\n", v->idx);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)v->idx);
     }
     pop(f, 1);
   }
   gen(f, init, 1);
-  bput(&f->code, "    pop.l %d\n", t);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
   pop(f, 1);
   gen_hook_test(f, t, "@let", lst);
-  bput(&f->code, "    jmp L%d\n", lend);
+  asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
   put_label(f, lst);
   char nm[48] = {0};
   snprintf(nm, 48, "%s", v->name);
   gen_hook(f, t, "@let", 53, 0, nm, (v->is_var != 0) ? -3 : -2);
-  bput(&f->code, "    pop.l %d\n", t);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
   pop(f, 1);
   put_label(f, lend);
   if (early) {
     load_cell(f, v);
-    bput(&f->code, "    push.l %d\n", t);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
     push(f);
-    bput_bytes(&f->code, "    obj.set.s sym.v\n", (size_t)20);
+    asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym("v"));
     pop(f, 2);
     untemp(f, 1);
     return;
@@ -6299,7 +6177,7 @@ static void gen_pair(Fn *f, Node *l, Node *r) {
   if ((has_eff(l) == 0) && (has_eff(r) == 0) && (has_call(l) == 0) && (has_call(r) == 0) && ((f->sd + nr) <= 3) && ((f->sd + 1 + nl) <= 3)) {
     gen(f, r, 1);
     gen(f, l, 1);
-    bput_bytes(&f->code, "    swap ()\n", (size_t)12);
+    asm_fn_op(f->fid, BC_SWAP, 0);
     return;
   }
   if (((has_call(l) != 0) || (has_call(r) != 0)) && (f->sd != 0)) {
@@ -6308,23 +6186,23 @@ static void gen_pair(Fn *f, Node *l, Node *r) {
   }
   int t = temp(f);
   gen(f, l, 1);
-  bput(&f->code, "    pop.l %d\n", t);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
   pop(f, 1);
   gen(f, r, 1);
-  bput(&f->code, "    push.l %d\n", t);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
   push(f);
-  bput_bytes(&f->code, "    swap ()\n", (size_t)12);
+  asm_fn_op(f->fid, BC_SWAP, 0);
   untemp(f, 1);
 }
 
 static void store_dst(Fn *f, int d) {
   if (d == -9999) {
-    bput_bytes(&f->code, "    drop ()\n", (size_t)12);
+    asm_fn_op(f->fid, BC_DROP, 0);
   } else {
     if (d >= 0) {
-      bput(&f->code, "    pop.r r%d\n", d);
+      asm_fn_opr(f->fid, BC_POP_R, (int)d, 0);
     } else {
-      bput(&f->code, "    pop.l %d\n", -d - 1);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)(-d - 1));
     }
   }
   pop(f, 1);
@@ -6335,10 +6213,10 @@ static void store_nil_dst(Fn *f, int d) {
     return;
   }
   if (d >= 0) {
-    bput(&f->code, "    mov.k r%d nil\n", d);
+    asm_fn_opr(f->fid, BC_MOVK_R, (int)d, (int32_t)asm_fn_const_val(f->fid, V_NIL));
   } else {
-    bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-    bput(&f->code, "    pop.l %d\n", -d - 1);
+    asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)(-d - 1));
   }
 }
 
@@ -6387,12 +6265,12 @@ static void eval_into(Fn *f, Node **a, int n, const int *dst) {
   }
   for (int i = 0; i < nip; i++) {
     if (ipk[i] == 1) {
-      bput(&f->code, "    reg.inc r%d\n", ip[i]);
+      asm_fn_opr(f->fid, BC_INC_R, (int)ip[i], 0);
     } else {
       if (ipk[i] == -1) {
-        bput(&f->code, "    reg.dec r%d\n", ip[i]);
+        asm_fn_opr(f->fid, BC_DEC_R, (int)ip[i], 0);
       } else {
-        bput(&f->code, "    reg.add r%d %d\n", ip[i], ipk[i]);
+        asm_fn_opr(f->fid, BC_ADD_RI, (int)ip[i], (int32_t)ipk[i]);
       }
     }
   }
@@ -6591,7 +6469,7 @@ static void eval_into_all(Fn *f, Node **a, int n, const int *dst) {
   for (int i = 0; i < n - 1; i++) {
     int t = temp(f);
     gen(f, a[i], 1);
-    bput(&f->code, "    pop.l %d\n", t);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
     pop(f, 1);
   }
   gen(f, a[n - 1], 1);
@@ -6601,10 +6479,10 @@ static void eval_into_all(Fn *f, Node **a, int n, const int *dst) {
       continue;
     }
     if (dst[i] >= 0) {
-      bput(&f->code, "    reg.load r%d %d\n", dst[i], t0 + i);
+      asm_fn_opr(f->fid, BC_LDL_R, (int)dst[i], (int32_t)(t0 + i));
     } else {
-      bput(&f->code, "    push.l %d\n", t0 + i);
-      bput(&f->code, "    pop.l %d\n", -dst[i] - 1);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)(t0 + i));
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)(-dst[i] - 1));
     }
   }
   untemp(f, n - 1);
@@ -6638,27 +6516,27 @@ static void gen_call(Fn *f, Node *n, int is_tail) {
     eval_args(f, n->v, m);
     if (n->n <= m) {
       if (is_tail != 0) {
-        bput(&f->code, "    tailcall %s\n", n->proto->name);
+        asm_fn_op(f->fid, BC_TAILCALL_STATIC, (int32_t)asm_fn_const_fn(f->fid, n->proto->name));
       } else {
-        bput(&f->code, "    call %s\n", n->proto->name);
+        asm_fn_op(f->fid, BC_CALL_STATIC, (int32_t)asm_fn_const_fn(f->fid, n->proto->name));
       }
       return;
     }
-    bput(&f->code, "    call %s\n", n->proto->name);
+    asm_fn_op(f->fid, BC_CALL_STATIC, (int32_t)asm_fn_const_fn(f->fid, n->proto->name));
     int off = m;
     Fn *cp = n->proto->curry;
     while (off < n->n) {
       int take = (cp != NULL) ? cp->nparams : 1;
       bool last = (off + take) >= n->n;
       int t = temp(f);
-      bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
-      bput(&f->code, "    pop.l %d\n", t);
+      asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
       eval_args(f, n->v + off, take);
-      bput(&f->code, "    push.l %d\n", t);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
       if ((is_tail != 0) && last) {
-        bput(&f->code, "    tailcall_s.s %d\n", take);
+        asm_fn_op(f->fid, BC_TAILCALL_S, (int32_t)take);
       } else {
-        bput(&f->code, "    call_s.s %d\n", take);
+        asm_fn_op(f->fid, BC_CALL_S, (int32_t)take);
       }
       untemp(f, 1);
       off = off + take;
@@ -6674,14 +6552,14 @@ static void gen_call(Fn *f, Node *n, int is_tail) {
     for (int i = 1; i < n->n; i++) {
       bool last = (i + 1) == n->n;
       int t = temp(f);
-      bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
-      bput(&f->code, "    pop.l %d\n", t);
+      asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
       eval_args(f, n->v + i, 1);
-      bput(&f->code, "    push.l %d\n", t);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
       if ((is_tail != 0) && last) {
-        bput_bytes(&f->code, "    tailcall_s.s 1\n", (size_t)19);
+        asm_fn_op(f->fid, BC_TAILCALL_S, 1);
       } else {
-        bput_bytes(&f->code, "    call_s.s 1\n", (size_t)15);
+        asm_fn_op(f->fid, BC_CALL_S, 1);
       }
       untemp(f, 1);
     }
@@ -6691,22 +6569,22 @@ static void gen_call(Fn *f, Node *n, int is_tail) {
     eval_args(f, n->v, n->n);
     gen(f, n->a, 1);
     if (is_tail != 0) {
-      bput(&f->code, "    tailcall_s.s %d\n", n->n);
+      asm_fn_op(f->fid, BC_TAILCALL_S, (int32_t)n->n);
     } else {
-      bput(&f->code, "    call_s.s %d\n", n->n);
+      asm_fn_op(f->fid, BC_CALL_S, (int32_t)n->n);
     }
     pop(f, 1);
   } else {
     int t = temp(f);
     gen(f, n->a, 1);
-    bput(&f->code, "    pop.l %d\n", t);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
     pop(f, 1);
     eval_args(f, n->v, n->n);
-    bput(&f->code, "    push.l %d\n", t);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
     if (is_tail != 0) {
-      bput(&f->code, "    tailcall_s.s %d\n", n->n);
+      asm_fn_op(f->fid, BC_TAILCALL_S, (int32_t)n->n);
     } else {
-      bput(&f->code, "    call_s.s %d\n", n->n);
+      asm_fn_op(f->fid, BC_CALL_S, (int32_t)n->n);
     }
     untemp(f, 1);
   }
@@ -6718,18 +6596,18 @@ static void gen_check_top(Fn *f, Node *ty) {
   }
   if ((has_call(ty) != 0) || ((f->sd + need(ty)) > 3)) {
     int t = temp(f);
-    bput(&f->code, "    pop.l %d\n", t);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
     pop(f, 1);
     gen(f, ty, 1);
-    bput(&f->code, "    push.l %d\n", t);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
     push(f);
-    bput_bytes(&f->code, "    swap ()\n", (size_t)12);
-    bput_bytes(&f->code, "    type.check.s ()\n", (size_t)20);
+    asm_fn_op(f->fid, BC_SWAP, 0);
+    asm_fn_op(f->fid, BC_CHECK, 0);
     pop(f, 1);
     untemp(f, 1);
   } else {
     gen(f, ty, 1);
-    bput_bytes(&f->code, "    type.check.s ()\n", (size_t)20);
+    asm_fn_op(f->fid, BC_CHECK, 0);
     pop(f, 1);
   }
 }
@@ -6761,26 +6639,26 @@ static void gen_mlet(Fn *f, Node *n) {
       continue;
     }
     Var *v = n->vars[i];
-    bput(&f->code, "    push.l %d\n", tmp[i]);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)tmp[i]);
     push(f);
     gen_check_top(f, v->type);
     if (v->boxed != 0) {
       int t2 = temp(f);
-      bput(&f->code, "    pop.l %d\n", t2);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)t2);
       pop(f, 1);
-      bput_bytes(&f->code, "    obj.new ()\n", (size_t)15);
+      asm_fn_op(f->fid, BC_NEWOBJ, 0);
       push(f);
-      bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+      asm_fn_op(f->fid, BC_DUP, 0);
       push(f);
-      bput(&f->code, "    push.l %d\n", t2);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t2);
       push(f);
-      bput_bytes(&f->code, "    obj.set.s sym.v\n", (size_t)20);
+      asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym("v"));
       pop(f, 2);
       untemp(f, 1);
       store_dst(f, var_dst(v));
     } else {
       if (v->kind == V_GLOBAL) {
-        bput(&f->code, "    global.set.s %s\n", v->gname);
+        asm_fn_op(f->fid, BC_SETG, (int32_t)asm_global(v->gname));
         pop(f, 1);
       } else {
         store_dst(f, var_dst(v));
@@ -6813,22 +6691,22 @@ static void gen_massign(Fn *f, Node *n) {
     Node *lhs = n->v[i];
     if (lhs->k == N_VAR) {
       Var *v = lhs->vr;
-      bput(&f->code, "    push.l %d\n", tmp[i]);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)tmp[i]);
       push(f);
       gen_check_top(f, v->type);
       if (v->boxed != 0) {
         int t2 = temp(f);
-        bput(&f->code, "    pop.l %d\n", t2);
+        asm_fn_op(f->fid, BC_POP_L, (int32_t)t2);
         pop(f, 1);
         load_cell(f, v);
-        bput(&f->code, "    push.l %d\n", t2);
+        asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t2);
         push(f);
-        bput_bytes(&f->code, "    obj.set.s sym.v\n", (size_t)20);
+        asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym("v"));
         pop(f, 2);
         untemp(f, 1);
       } else {
         if (v->kind == V_GLOBAL) {
-          bput(&f->code, "    global.set.s %s\n", v->gname);
+          asm_fn_op(f->fid, BC_SETG, (int32_t)asm_global(v->gname));
           pop(f, 1);
         } else {
           store_dst(f, var_dst(v));
@@ -6837,27 +6715,27 @@ static void gen_massign(Fn *f, Node *n) {
       continue;
     }
     if (lhs->k == N_UPV) {
-      bput(&f->code, "    upv.get %d\n", (int)lhs->i);
+      asm_fn_op(f->fid, BC_GETU, (int32_t)(int)lhs->i);
       push(f);
-      bput(&f->code, "    push.l %d\n", tmp[i]);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)tmp[i]);
       push(f);
-      bput_bytes(&f->code, "    obj.set.s sym.v\n", (size_t)20);
+      asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym("v"));
       pop(f, 2);
       continue;
     }
     if (lhs->k == N_GETF) {
       gen(f, lhs->a, 1);
-      bput(&f->code, "    push.l %d\n", tmp[i]);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)tmp[i]);
       push(f);
-      bput(&f->code, "    obj.set.s sym.%s\n", lhs->name);
+      asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym(lhs->name));
       pop(f, 2);
       continue;
     }
     if (lhs->k == N_GETI) {
       gen_pair(f, lhs->a, lhs->b);
-      bput(&f->code, "    push.l %d\n", tmp[i]);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)tmp[i]);
       push(f);
-      bput_bytes(&f->code, "    grow.set.s ()\n", (size_t)18);
+      asm_fn_op(f->fid, BC_SETI, 0);
       pop(f, 3);
     }
   }
@@ -6883,7 +6761,7 @@ static void gen_loop_state_step(Fn *f, Node *n, int *sdsts, int le) {
   }
   gen_multi(f, n->b, tdst, n->nvars, le);
   for (int i = 0; i < n->nvars; i++) {
-    bput(&f->code, "    push.l %d\n", tmp[i]);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)tmp[i]);
     push(f);
     gen_check_top(f, n->vars[i]->type);
     store_dst(f, sdsts[i]);
@@ -6897,10 +6775,10 @@ static void gen_loop_exec(Fn *f, Node *n) {
     int le = label();
     put_label(f, lt);
     gen(f, n->a, 1);
-    bput(&f->code, "    jf L%d\n", le);
+    asm_fn_jmp(f->fid, BC_JF, (int)le + 1);
     pop(f, 1);
     gen(f, n->b, 0);
-    bput(&f->code, "    jmp L%d\n", lt);
+    asm_fn_jmp(f->fid, BC_JMP, (int)lt + 1);
     put_label(f, le);
     return;
   }
@@ -6912,30 +6790,30 @@ static void gen_loop_exec(Fn *f, Node *n) {
     int lbend = label();
     int lsend = label();
     int le = label();
-    bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-    bput(&f->code, "    pop.l %d\n", hv);
+    asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
     gen(f, n->a, 1);
-    bput(&f->code, "    pop.l %d\n", cv);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)cv);
     pop(f, 1);
-    bput(&f->code, "    push.l %d\n", cv);
-    bput(&f->code, "    jf L%d\n", le);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
+    asm_fn_jmp(f->fid, BC_JF, (int)le + 1);
     gen_hook_test(f, cv, "@while", lst);
-    bput(&f->code, "    jmp L%d\n", lbody);
+    asm_fn_jmp(f->fid, BC_JMP, (int)lbody + 1);
     put_label(f, lst);
-    bput(&f->code, "    push.l %d\n", cv);
-    bput(&f->code, "    pop.l %d\n", hv);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
     gen_hook(f, hv, "@while", 50, (long)0, NULL, -1);
     put_label(f, lbody);
     hk_enter(f, hv, "@while", lbend, 0);
     gen(f, n->b, 0);
     f->nhk = f->nhk - 1;
     put_label(f, lbend);
-    bput(&f->code, "    push.l %d\n", hv);
-    bput(&f->code, "    jt L%d\n", lsend);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)hv);
+    asm_fn_jmp(f->fid, BC_JT, (int)lsend + 1);
     gen(f, n->a, 1);
-    bput(&f->code, "    jf L%d\n", le);
+    asm_fn_jmp(f->fid, BC_JF, (int)le + 1);
     pop(f, 1);
-    bput(&f->code, "    jmp L%d\n", lbody);
+    asm_fn_jmp(f->fid, BC_JMP, (int)lbody + 1);
     put_label(f, lsend);
     gen_hook(f, hv, "@while", 50, (long)2, NULL, -1);
     put_label(f, le);
@@ -6954,7 +6832,7 @@ static void gen_loop_exec(Fn *f, Node *n) {
   if (n->op == 1) {
     put_label(f, lt);
     gen_loop_state_step(f, n, sdsts, le);
-    bput(&f->code, "    jmp L%d\n", lt);
+    asm_fn_jmp(f->fid, BC_JMP, (int)lt + 1);
     put_label(f, le);
     return;
   }
@@ -6969,8 +6847,8 @@ static void gen_loop_exec(Fn *f, Node *n) {
   if (stg) {
     cv = temp(f);
     hv = temp(f);
-    bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-    bput(&f->code, "    pop.l %d\n", hv);
+    asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
   }
   if (n->a->k == N_TUPLE) {
     int id[2] = { step_d, st_d };
@@ -6986,62 +6864,62 @@ static void gen_loop_exec(Fn *f, Node *n) {
     if (n->a->k == N_CALL) {
       gen_call(f, n->a, 0);
       if (stg) {
-        bput(&f->code, "    stl r0 %d\n", cv);
+        asm_fn_opr(f->fid, BC_STL_R, 0, (int32_t)cv);
         gen_hook_test(f, cv, "@for", lst);
       }
       int lhave2 = label();
-      bput_bytes(&f->code, "    ret.count ()\n", (size_t)17);
-      bput_bytes(&f->code, "    push.i 2\n", (size_t)13);
-      bput_bytes(&f->code, "    lt.s ()\n", (size_t)12);
-      bput(&f->code, "    jf L%d\n", lhave2);
-      bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
-      bput_bytes(&f->code, "    iter.s ()\n", (size_t)14);
-      bput_bytes(&f->code, "    pop.r r0\n", (size_t)13);
+      asm_fn_op(f->fid, BC_PUSH_NRETS, 0);
+      asm_fn_op(f->fid, BC_PUSH_I, 2);
+      asm_fn_op(f->fid, BC_LT_S, 0);
+      asm_fn_jmp(f->fid, BC_JF, (int)lhave2 + 1);
+      asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
+      asm_fn_op(f->fid, BC_ITER, 0);
+      asm_fn_opr(f->fid, BC_POP_R, 0, 0);
       put_label(f, lhave2);
-      bput_bytes(&f->code, "    ret.get 1\n", (size_t)14);
+      asm_fn_op(f->fid, BC_GET_RET, 1);
       push(f);
       store_dst(f, st_d);
-      bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
+      asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
       push(f);
       store_dst(f, step_d);
     } else {
       gen(f, n->a, 1);
       if (stg) {
-        bput(&f->code, "    pop.l %d\n", cv);
+        asm_fn_op(f->fid, BC_POP_L, (int32_t)cv);
         pop(f, 1);
         gen_hook_test(f, cv, "@for", lst);
-        bput(&f->code, "    push.l %d\n", cv);
+        asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
         push(f);
       }
-      bput_bytes(&f->code, "    iter.s ()\n", (size_t)14);
+      asm_fn_op(f->fid, BC_ITER, 0);
       store_dst(f, step_d);
-      bput_bytes(&f->code, "    ret.get 1\n", (size_t)14);
+      asm_fn_op(f->fid, BC_GET_RET, 1);
       push(f);
       store_dst(f, st_d);
     }
   }
   put_label(f, lt);
   load_var(f, n->st_var);
-  bput_bytes(&f->code, "    pop.r r0\n", (size_t)13);
+  asm_fn_opr(f->fid, BC_POP_R, 0, 0);
   pop(f, 1);
   load_var(f, n->step_var);
-  bput_bytes(&f->code, "    call_s.s 1\n", (size_t)15);
+  asm_fn_op(f->fid, BC_CALL_S, 1);
   pop(f, 1);
-  bput_bytes(&f->code, "    ret.count ()\n", (size_t)17);
-  bput_bytes(&f->code, "    push.i 0\n", (size_t)13);
-  bput_bytes(&f->code, "    eq.s ()\n", (size_t)12);
-  bput(&f->code, "    jt L%d\n", le);
+  asm_fn_op(f->fid, BC_PUSH_NRETS, 0);
+  asm_fn_op(f->fid, BC_PUSH_I, 0);
+  asm_fn_op(f->fid, BC_EQ_S, 0);
+  asm_fn_jmp(f->fid, BC_JT, (int)le + 1);
   for (int i = 0; i < n->nivars; i++) {
     Var *iv = n->ivars[i];
     if (iv == NULL) {
       continue;
     }
-    bput(&f->code, "    ret.get %d\n", i + 1);
+    asm_fn_op(f->fid, BC_GET_RET, (int32_t)(i + 1));
     push(f);
     gen_check_top(f, iv->type);
     store_dst(f, var_dst(iv));
   }
-  bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
+  asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
   push(f);
   store_dst(f, st_d);
   if (n->nvars == 0) {
@@ -7054,12 +6932,12 @@ static void gen_loop_exec(Fn *f, Node *n) {
     if (stg) {
       f->nhk = f->nhk - 1;
       put_label(f, lbend);
-      bput(&f->code, "    push.l %d\n", hv);
-      bput(&f->code, "    jt L%d\n", lsend);
-      bput(&f->code, "    jmp L%d\n", lt);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)hv);
+      asm_fn_jmp(f->fid, BC_JT, (int)lsend + 1);
+      asm_fn_jmp(f->fid, BC_JMP, (int)lt + 1);
       put_label(f, lst);
-      bput(&f->code, "    push.l %d\n", cv);
-      bput(&f->code, "    pop.l %d\n", hv);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
       store_nil_dst(f, step_d);
       store_nil_dst(f, st_d);
       gen_hook(f, hv, "@for", 51, (long)0, NULL, -1);
@@ -7067,25 +6945,25 @@ static void gen_loop_exec(Fn *f, Node *n) {
       if (iv0 != NULL) {
         store_dst(f, var_dst(iv0));
       } else {
-        bput_bytes(&f->code, "    drop ()\n", (size_t)12);
+        asm_fn_op(f->fid, BC_DROP, 0);
         pop(f, 1);
       }
       for (int i = 1; i < n->nivars; i++) {
         if (n->ivars[i] != NULL) {
-          bput(&f->code, "    ret.get %d\n", i);
+          asm_fn_op(f->fid, BC_GET_RET, (int32_t)i);
           push(f);
           store_dst(f, var_dst(n->ivars[i]));
         }
       }
-      bput(&f->code, "    jmp L%d\n", lbody);
+      asm_fn_jmp(f->fid, BC_JMP, (int)lbody + 1);
       put_label(f, lsend);
       gen_hook(f, hv, "@for", 50, (long)2, NULL, -1);
-      bput(&f->code, "    jmp L%d\n", le);
+      asm_fn_jmp(f->fid, BC_JMP, (int)le + 1);
     }
   } else {
     gen_loop_state_step(f, n, sdsts, le);
   }
-  bput(&f->code, "    jmp L%d\n", lt);
+  asm_fn_jmp(f->fid, BC_JMP, (int)lt + 1);
   put_label(f, le);
   if (stg) {
     untemp(f, 2);
@@ -7109,17 +6987,17 @@ static void gen_over_tail(Fn *f, Node *n) {
     Node *a = (i < 7) ? n->v[i] : l->v[i - 7];
     int t = temp(f);
     gen(f, a, 1);
-    bput(&f->code, "    pop.l %d\n", t);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
     pop(f, 1);
   }
   for (int i = 0; i < total; i++) {
     Var *v = (i < 7) ? f->params[i] : f->over[i - 7];
-    bput(&f->code, "    push.l %d\n", t0 + i);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)(t0 + i));
     push(f);
     store_dst(f, var_dst(v));
   }
   untemp(f, total);
-  bput(&f->code, "    jmp L%d\n", f->over_lbl - 1);
+  asm_fn_jmp(f->fid, BC_JMP, (int)(f->over_lbl - 1) + 1);
 }
 
 static void gen_multi(Fn *f, Node *n, const int *dsts, int want, int l_stop) {
@@ -7131,7 +7009,7 @@ static void gen_multi(Fn *f, Node *n, const int *dsts, int want, int l_stop) {
     case N_SEQ: {
       if (n->n == 0) {
         if (l_stop >= 0) {
-          bput(&f->code, "    jmp L%d\n", l_stop);
+          asm_fn_jmp(f->fid, BC_JMP, (int)l_stop + 1);
           return;
         }
         for (int i = 0; i < want; i++) {
@@ -7147,16 +7025,16 @@ static void gen_multi(Fn *f, Node *n, const int *dsts, int want, int l_stop) {
       int le = label();
       int lend = label();
       gen(f, n->a, 1);
-      bput(&f->code, "    jf L%d\n", le);
+      asm_fn_jmp(f->fid, BC_JF, (int)le + 1);
       pop(f, 1);
       gen_multi(f, n->b, dsts, want, l_stop);
-      bput(&f->code, "    jmp L%d\n", lend);
+      asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
       put_label(f, le);
       if (n->c != NULL) {
         gen_multi(f, n->c, dsts, want, l_stop);
       } else {
         if (l_stop >= 0) {
-          bput(&f->code, "    jmp L%d\n", l_stop);
+          asm_fn_jmp(f->fid, BC_JMP, (int)l_stop + 1);
         } else {
           for (int i = 0; i < want; i++) {
             store_nil_dst(f, dsts[i]);
@@ -7192,13 +7070,13 @@ static void gen_multi(Fn *f, Node *n, const int *dsts, int want, int l_stop) {
     case N_CALL: {
       gen_call(f, n, 0);
       if (l_stop >= 0) {
-        bput_bytes(&f->code, "    ret.count ()\n", (size_t)17);
-        bput_bytes(&f->code, "    push.i 0\n", (size_t)13);
-        bput_bytes(&f->code, "    eq.s ()\n", (size_t)12);
-        bput(&f->code, "    jt L%d\n", l_stop);
+        asm_fn_op(f->fid, BC_PUSH_NRETS, 0);
+        asm_fn_op(f->fid, BC_PUSH_I, 0);
+        asm_fn_op(f->fid, BC_EQ_S, 0);
+        asm_fn_jmp(f->fid, BC_JT, (int)l_stop + 1);
       }
       if ((want > 0) && (dsts[0] != -9999) && (dsts[0] != 0)) {
-        bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
+        asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
         push(f);
         store_dst(f, dsts[0]);
       }
@@ -7206,7 +7084,7 @@ static void gen_multi(Fn *f, Node *n, const int *dsts, int want, int l_stop) {
         if (dsts[i] == -9999) {
           continue;
         }
-        bput(&f->code, "    ret.get %d\n", i);
+        asm_fn_op(f->fid, BC_GET_RET, (int32_t)i);
         push(f);
         store_dst(f, dsts[i]);
       }
@@ -7252,11 +7130,11 @@ static void gen_and(Fn *f, Node *n) {
   if (HK_AND == 0) {
     int lend = label();
     gen(f, n->a, 1);
-    bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+    asm_fn_op(f->fid, BC_DUP, 0);
     push(f);
-    bput(&f->code, "    jf L%d\n", lend);
+    asm_fn_jmp(f->fid, BC_JF, (int)lend + 1);
     pop(f, 1);
-    bput_bytes(&f->code, "    drop ()\n", (size_t)12);
+    asm_fn_op(f->fid, BC_DROP, 0);
     pop(f, 1);
     gen(f, n->b, 1);
     put_label(f, lend);
@@ -7271,34 +7149,34 @@ static void gen_and(Fn *f, Node *n) {
   int lretb = label();
   int lend = label();
   gen(f, n->a, 1);
-  bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+  asm_fn_op(f->fid, BC_DUP, 0);
   push(f);
-  bput(&f->code, "    jf L%d\n", lend);
+  asm_fn_jmp(f->fid, BC_JF, (int)lend + 1);
   pop(f, 1);
-  bput(&f->code, "    pop.l %d\n", t);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
   pop(f, 1);
   gen(f, n->b, 1);
-  bput(&f->code, "    pop.l %d\n", tb);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)tb);
   pop(f, 1);
-  bput(&f->code, "    push.l %d\n", t);
-  bput_bytes(&f->code, "    obj.get.s sym.@meta\n", (size_t)24);
-  bput_bytes(&f->code, "    dup ()\n", (size_t)11);
-  bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-  bput_bytes(&f->code, "    eq.s ()\n", (size_t)12);
-  bput(&f->code, "    jt L%d\n", lretb);
-  bput_bytes(&f->code, "    obj.get.s sym.@and\n", (size_t)23);
-  bput_bytes(&f->code, "    dup ()\n", (size_t)11);
-  bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-  bput_bytes(&f->code, "    eq.s ()\n", (size_t)12);
-  bput(&f->code, "    jt L%d\n", lretb);
-  bput(&f->code, "    reg.load r0 %d\n", t);
-  bput(&f->code, "    reg.load r1 %d\n", tb);
-  bput_bytes(&f->code, "    call_s.s 2\n", (size_t)15);
-  bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
-  bput(&f->code, "    jmp L%d\n", lend);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
+  asm_fn_op(f->fid, BC_GETF, (int32_t)SYM_META);
+  asm_fn_op(f->fid, BC_DUP, 0);
+  asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+  asm_fn_op(f->fid, BC_EQ_S, 0);
+  asm_fn_jmp(f->fid, BC_JT, (int)lretb + 1);
+  asm_fn_op(f->fid, BC_GETF, (int32_t)SYM_AT_AND);
+  asm_fn_op(f->fid, BC_DUP, 0);
+  asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+  asm_fn_op(f->fid, BC_EQ_S, 0);
+  asm_fn_jmp(f->fid, BC_JT, (int)lretb + 1);
+  asm_fn_opr(f->fid, BC_LDL_R, 0, (int32_t)t);
+  asm_fn_opr(f->fid, BC_LDL_R, 1, (int32_t)tb);
+  asm_fn_op(f->fid, BC_CALL_S, 2);
+  asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
+  asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
   put_label(f, lretb);
-  bput_bytes(&f->code, "    drop ()\n", (size_t)12);
-  bput(&f->code, "    push.l %d\n", tb);
+  asm_fn_op(f->fid, BC_DROP, 0);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)tb);
   put_label(f, lend);
   f->sd = 1;
   untemp(f, 2);
@@ -7308,11 +7186,11 @@ static void gen_or(Fn *f, Node *n) {
   if (HK_OR == 0) {
     int lend = label();
     gen(f, n->a, 1);
-    bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+    asm_fn_op(f->fid, BC_DUP, 0);
     push(f);
-    bput(&f->code, "    jt L%d\n", lend);
+    asm_fn_jmp(f->fid, BC_JT, (int)lend + 1);
     pop(f, 1);
-    bput_bytes(&f->code, "    drop ()\n", (size_t)12);
+    asm_fn_op(f->fid, BC_DROP, 0);
     pop(f, 1);
     gen(f, n->b, 1);
     put_label(f, lend);
@@ -7329,42 +7207,42 @@ static void gen_or(Fn *f, Node *n) {
   int lrett = label();
   int lend = label();
   gen(f, n->a, 1);
-  bput(&f->code, "    pop.l %d\n", t);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
   pop(f, 1);
-  bput(&f->code, "    push.l %d\n", t);
-  bput(&f->code, "    jf L%d\n", lno);
-  bput(&f->code, "    push.l %d\n", t);
-  bput_bytes(&f->code, "    obj.get.s sym.@meta\n", (size_t)24);
-  bput_bytes(&f->code, "    dup ()\n", (size_t)11);
-  bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-  bput_bytes(&f->code, "    eq.s ()\n", (size_t)12);
-  bput(&f->code, "    jt L%d\n", lrett);
-  bput_bytes(&f->code, "    obj.get.s sym.@or\n", (size_t)22);
-  bput_bytes(&f->code, "    dup ()\n", (size_t)11);
-  bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-  bput_bytes(&f->code, "    eq.s ()\n", (size_t)12);
-  bput(&f->code, "    jt L%d\n", lrett);
-  bput(&f->code, "    pop.l %d\n", th);
-  bput(&f->code, "    jmp L%d\n", levalb);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
+  asm_fn_jmp(f->fid, BC_JF, (int)lno + 1);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
+  asm_fn_op(f->fid, BC_GETF, (int32_t)SYM_META);
+  asm_fn_op(f->fid, BC_DUP, 0);
+  asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+  asm_fn_op(f->fid, BC_EQ_S, 0);
+  asm_fn_jmp(f->fid, BC_JT, (int)lrett + 1);
+  asm_fn_op(f->fid, BC_GETF, (int32_t)SYM_AT_OR);
+  asm_fn_op(f->fid, BC_DUP, 0);
+  asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+  asm_fn_op(f->fid, BC_EQ_S, 0);
+  asm_fn_jmp(f->fid, BC_JT, (int)lrett + 1);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)th);
+  asm_fn_jmp(f->fid, BC_JMP, (int)levalb + 1);
   put_label(f, lno);
-  bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-  bput(&f->code, "    pop.l %d\n", th);
+  asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)th);
   put_label(f, levalb);
   f->sd = 0;
   gen(f, n->b, 1);
-  bput(&f->code, "    push.l %d\n", th);
-  bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-  bput_bytes(&f->code, "    eq.s ()\n", (size_t)12);
-  bput(&f->code, "    jt L%d\n", lend);
-  bput_bytes(&f->code, "    pop.r r1\n", (size_t)13);
-  bput(&f->code, "    reg.load r0 %d\n", t);
-  bput(&f->code, "    push.l %d\n", th);
-  bput_bytes(&f->code, "    call_s.s 2\n", (size_t)15);
-  bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
-  bput(&f->code, "    jmp L%d\n", lend);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)th);
+  asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+  asm_fn_op(f->fid, BC_EQ_S, 0);
+  asm_fn_jmp(f->fid, BC_JT, (int)lend + 1);
+  asm_fn_opr(f->fid, BC_POP_R, 1, 0);
+  asm_fn_opr(f->fid, BC_LDL_R, 0, (int32_t)t);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)th);
+  asm_fn_op(f->fid, BC_CALL_S, 2);
+  asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
+  asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
   put_label(f, lrett);
-  bput_bytes(&f->code, "    drop ()\n", (size_t)12);
-  bput(&f->code, "    push.l %d\n", t);
+  asm_fn_op(f->fid, BC_DROP, 0);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
   put_label(f, lend);
   f->sd = 1;
   untemp(f, 2);
@@ -7375,12 +7253,12 @@ static void gen_if(Fn *f, Node *n, int want) {
     int le = label();
     int lend = label();
     gen(f, n->a, 1);
-    bput(&f->code, "    jf L%d\n", le);
+    asm_fn_jmp(f->fid, BC_JF, (int)le + 1);
     pop(f, 1);
     int sd0 = f->sd;
     gen(f, n->b, want);
     if ((n->c != NULL) || (want != 0)) {
-      bput(&f->code, "    jmp L%d\n", lend);
+      asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
     }
     put_label(f, le);
     f->sd = sd0;
@@ -7388,7 +7266,7 @@ static void gen_if(Fn *f, Node *n, int want) {
       gen(f, n->c, want);
     } else {
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
     }
@@ -7409,39 +7287,39 @@ static void gen_if(Fn *f, Node *n, int want) {
   int lelse_x = label();
   int lend = label();
   gen(f, n->a, 1);
-  bput(&f->code, "    pop.l %d\n", cv);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)cv);
   pop(f, 1);
-  bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-  bput(&f->code, "    pop.l %d\n", hv);
-  bput(&f->code, "    push.l %d\n", cv);
-  bput(&f->code, "    jf L%d\n", lelse);
+  asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
+  asm_fn_jmp(f->fid, BC_JF, (int)lelse + 1);
   gen_hook_test(f, cv, "@if", lst);
-  bput(&f->code, "    jmp L%d\n", lthen);
+  asm_fn_jmp(f->fid, BC_JMP, (int)lthen + 1);
   put_label(f, lst);
-  bput(&f->code, "    push.l %d\n", cv);
-  bput(&f->code, "    pop.l %d\n", hv);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
+  asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
   gen_hook(f, hv, "@if", 50, (long)0, NULL, -1);
   put_label(f, lthen);
   hk_enter(f, hv, "@if", lthen_x, sd0 + want);
   gen(f, n->b, want);
   f->nhk = f->nhk - 1;
   put_label(f, lthen_x);
-  bput(&f->code, "    push.l %d\n", hv);
-  bput(&f->code, "    jf L%d\n", lthen_n);
+  asm_fn_op(f->fid, BC_PUSH_L, (int32_t)hv);
+  asm_fn_jmp(f->fid, BC_JF, (int)lthen_n + 1);
   if (want != 0) {
-    bput(&f->code, "    pop.l %d\n", vt);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)vt);
     pop(f, 1);
   }
   if (n->c != NULL) {
     gen_hook(f, hv, "@if", 50, (long)1, NULL, (want != 0) ? vt : -1);
-    bput(&f->code, "    jmp L%d\n", lelse);
+    asm_fn_jmp(f->fid, BC_JMP, (int)lelse + 1);
   } else {
     gen_hook(f, hv, "@if", 50 | want, (long)2, NULL, (want != 0) ? vt : -1);
-    bput(&f->code, "    jmp L%d\n", lend);
+    asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
   }
   put_label(f, lthen_n);
   f->sd = sd0 + want;
-  bput(&f->code, "    jmp L%d\n", lend);
+  asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
   put_label(f, lelse);
   f->sd = sd0;
   if (n->c != NULL) {
@@ -7449,16 +7327,16 @@ static void gen_if(Fn *f, Node *n, int want) {
     gen(f, n->c, want);
     f->nhk = f->nhk - 1;
     put_label(f, lelse_x);
-    bput(&f->code, "    push.l %d\n", hv);
-    bput(&f->code, "    jf L%d\n", lend);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)hv);
+    asm_fn_jmp(f->fid, BC_JF, (int)lend + 1);
     if (want != 0) {
-      bput(&f->code, "    pop.l %d\n", vt);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)vt);
       pop(f, 1);
     }
     gen_hook(f, hv, "@if", 50 | want, (long)2, NULL, (want != 0) ? vt : -1);
   } else {
     if (want != 0) {
-      bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+      asm_fn_op(f->fid, BC_PUSH_NIL, 0);
       push(f);
     }
   }
@@ -7480,12 +7358,11 @@ static void gen_arr(Fn *f, Node *n) {
       nt = nt + 1;
       temp(f);
       gen(f, n->v[i], 1);
-      bput(&f->code, "    pop.l %d\n", heavy[i]);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)heavy[i]);
       pop(f, 1);
       heavy[i] = heavy[i] + 1;
     }
   }
-  const char *const GK[4] = { "val", "u8", "i32", "f64" };
   int gk = 0;
   if ((n->n > 0) && (n->packed == 0)) {
     int all_i = 1;
@@ -7507,21 +7384,21 @@ static void gen_arr(Fn *f, Node *n) {
     }
   }
   if (n->packed != 0) {
-    bput_bytes(&f->code, "    grow.new boxed\n", (size_t)19);
+    asm_fn_op(f->fid, BC_NEWGROW, (int32_t)GK_VAL);
   } else {
-    bput(&f->code, "    grow.new %s\n", GK[gk]);
+    asm_fn_op(f->fid, BC_NEWGROW, (int32_t)gk);
   }
   push(f);
   for (int i = 0; i < n->n; i++) {
-    bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+    asm_fn_op(f->fid, BC_DUP, 0);
     push(f);
     if (heavy[i] != 0) {
-      bput(&f->code, "    push.l %d\n", heavy[i] - 1);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)(heavy[i] - 1));
       push(f);
     } else {
       gen(f, n->v[i], 1);
     }
-    bput_bytes(&f->code, "    grow.push.s ()\n", (size_t)19);
+    asm_fn_op(f->fid, BC_PUSH, 0);
     pop(f, 2);
   }
   untemp(f, nt);
@@ -7540,23 +7417,23 @@ static void gen_obj(Fn *f, Node *n) {
       nt = nt + 1;
       temp(f);
       gen(f, n->v[i], 1);
-      bput(&f->code, "    pop.l %d\n", heavy[i]);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)heavy[i]);
       pop(f, 1);
       heavy[i] = heavy[i] + 1;
     }
   }
-  bput_bytes(&f->code, "    obj.new ()\n", (size_t)15);
+  asm_fn_op(f->fid, BC_NEWOBJ, 0);
   push(f);
   for (int i = 0; i < n->n; i++) {
-    bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+    asm_fn_op(f->fid, BC_DUP, 0);
     push(f);
     if (heavy[i] != 0) {
-      bput(&f->code, "    push.l %d\n", heavy[i] - 1);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)(heavy[i] - 1));
       push(f);
     } else {
       gen(f, n->v[i], 1);
     }
-    bput(&f->code, "    obj.set.s sym.%s\n", n->names[i].s);
+    asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym(n->names[i].s));
     pop(f, 2);
   }
   untemp(f, nt);
@@ -7567,7 +7444,7 @@ static void gen_call_node(Fn *f, Node *n, int want) {
   int sv[8] = {0};
   for (int i = 0; i < np; i++) {
     sv[i] = temp(f);
-    bput(&f->code, "    stl r%d %d\n", i, sv[i]);
+    asm_fn_opr(f->fid, BC_STL_R, (int)i, (int32_t)sv[i]);
   }
   Fn *sp = n->proto;
   if ((n->tail != 0) && (f->nupv != 0)) {
@@ -7577,7 +7454,7 @@ static void gen_call_node(Fn *f, Node *n, int want) {
   n->proto = sp;
   if ((np == 0) && ((want != 0) || (HK_DISCARD == 0))) {
     if (want != 0) {
-      bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
+      asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
       push(f);
     }
     return;
@@ -7585,12 +7462,12 @@ static void gen_call_node(Fn *f, Node *n, int want) {
   int t = temp(f);
   int lst = label();
   int lend = label();
-  bput(&f->code, "    stl r0 %d\n", t);
+  asm_fn_opr(f->fid, BC_STL_R, 0, (int32_t)t);
   for (int i = 0; i < np; i++) {
-    bput(&f->code, "    reg.load r%d %d\n", i, sv[i]);
+    asm_fn_opr(f->fid, BC_LDL_R, (int)i, (int32_t)sv[i]);
   }
   if (want != 0) {
-    bput(&f->code, "    push.l %d\n", t);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
     push(f);
     untemp(f, np + 1);
     return;
@@ -7600,7 +7477,7 @@ static void gen_call_node(Fn *f, Node *n, int want) {
     return;
   }
   gen_hook_test(f, t, "@discard", lst);
-  bput(&f->code, "    jmp L%d\n", lend);
+  asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
   put_label(f, lst);
   gen_hook(f, t, "@discard", 16, 0, NULL, -1);
   put_label(f, lend);
@@ -7621,13 +7498,13 @@ static void gen_return_node(Fn *f, Node *n, int want) {
   int k = f->nhk - 1;
   while (k >= 0) {
     L[k] = label();
-    bput(&f->code, "    push.l %d\n", f->hk_hv[k]);
-    bput(&f->code, "    jt L%d\n", L[k]);
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)f->hk_hv[k]);
+    asm_fn_jmp(f->fid, BC_JT, (int)L[k] + 1);
     k = k - 1;
   }
   if (n->op == 1) {
     gen(f, n->c, 0);
-    bput_bytes(&f->code, "    ret.n 0\n", (size_t)12);
+    asm_fn_op(f->fid, BC_RET_N, 0);
   } else {
     gen_tail(f, (n->a != NULL) ? n->a : &empty);
   }
@@ -7638,23 +7515,23 @@ static void gen_return_node(Fn *f, Node *n, int want) {
     int te = temp(f);
     if (n->a != NULL) {
       gen(f, n->a, 1);
-      bput(&f->code, "    pop.l %d\n", te);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)te);
       pop(f, 1);
     } else {
-      bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
-      bput(&f->code, "    pop.l %d\n", te);
+      asm_fn_op(f->fid, BC_PUSH_NIL, 0);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)te);
     }
     gen_hook(f, f->hk_hv[k], f->hk_name[k], 50, (long)3, NULL, te);
     untemp(f, 1);
     for (int i = 0; i < f->hk_sd[k]; i++) {
-      bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+      asm_fn_op(f->fid, BC_PUSH_NIL, 0);
     }
-    bput(&f->code, "    jmp L%d\n", f->hk_exit[k]);
+    asm_fn_jmp(f->fid, BC_JMP, (int)f->hk_exit[k] + 1);
     k = k - 1;
   }
   f->sd = 0;
   if (want != 0) {
-    bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+    asm_fn_op(f->fid, BC_PUSH_NIL, 0);
     push(f);
   }
 }
@@ -7666,44 +7543,40 @@ static void gen(Fn *f, Node *n, int want) {
   switch (n->k) {
     case N_INT: case N_NUM: {
       if (small(n) != 0) {
-        bput(&f->code, "    push.i %lld\n", (long long)n->i);
+        asm_fn_op(f->fid, BC_PUSH_I, (int32_t)(long long)n->i);
       } else {
-        char t[64] = {0};
-        lit_text(n, t, 64);
-        bput(&f->code, "    push.k %s\n", t);
+        asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_val(f->fid, lit_val(n)));
       }
       push(f);
       return;
     }
     case N_NIL: {
-      bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+      asm_fn_op(f->fid, BC_PUSH_NIL, 0);
       push(f);
       return;
     }
     case N_TRUE: {
-      bput_bytes(&f->code, "    push.true ()\n", (size_t)17);
+      asm_fn_op(f->fid, BC_PUSH_TRUE, 0);
       push(f);
       return;
     }
     case N_FALSE: {
-      bput_bytes(&f->code, "    push.false ()\n", (size_t)18);
+      asm_fn_op(f->fid, BC_PUSH_FALSE, 0);
       push(f);
       return;
     }
     case N_STR: {
-      bput_bytes(&f->code, "    push.k ", (size_t)11);
-      bput_str(&f->code, n->str, n->slen);
-      bput_bytes(&f->code, "\n", (size_t)1);
+      asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_val(f->fid, MKPTR(grow_from_str(n->str, n->slen, NULL))));
       push(f);
       return;
     }
     case N_CONST: {
-      bput(&f->code, "    push.k (ct %u)\n", konst(n->val));
+      asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_val(f->fid, n->val));
       push(f);
       return;
     }
     case N_META_ROOT: {
-      bput_bytes(&f->code, "    global.get __meta\n", (size_t)22);
+      asm_fn_op(f->fid, BC_GETG, 0);
       push(f);
       return;
     }
@@ -7716,63 +7589,63 @@ static void gen(Fn *f, Node *n, int want) {
       return;
     }
     case N_UPV: {
-      bput(&f->code, "    upv.get %d\n", (int)n->i);
+      asm_fn_op(f->fid, BC_GETU, (int32_t)(int)n->i);
       push(f);
       if ((n->vr != NULL) && (n->vr->boxed != 0)) {
-        bput_bytes(&f->code, "    obj.get.s sym.v\n", (size_t)20);
+        asm_fn_op(f->fid, BC_GETF, (int32_t)asm_intern_sym("v"));
       }
       return;
     }
     case N_FN: {
       Fn *p = n->proto;
       if (p->nupv == 0) {
-        bput(&f->code, "    push.k %s\n", p->name);
+        asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_fn(f->fid, p->name));
         push(f);
         return;
       }
-      bput(&f->code, "    clo.alloc %s\n", p->name);
+      asm_fn_op(f->fid, BC_NEWCLO, (int32_t)asm_fn_const_fn(f->fid, p->name));
       push(f);
       for (int i = 0; i < p->nupv; i++) {
         Upv *u = &p->upvs[i];
-        bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+        asm_fn_op(f->fid, BC_DUP, 0);
         push(f);
         if (u->is_self != 0) {
-          bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+          asm_fn_op(f->fid, BC_DUP, 0);
           push(f);
         } else {
           if (u->in_local != 0) {
             load_cell(f, u->src_var);
           } else {
-            bput(&f->code, "    upv.get %d\n", u->src_idx);
+            asm_fn_op(f->fid, BC_GETU, (int32_t)u->src_idx);
             push(f);
           }
         }
-        bput(&f->code, "    upv.set.s %d\n", i);
+        asm_fn_op(f->fid, BC_SETU, (int32_t)i);
         pop(f, 2);
       }
       return;
     }
     case N_NEG: {
       gen(f, n->a, 1);
-      bput_bytes(&f->code, "    neg.s ()\n", (size_t)13);
+      asm_fn_op(f->fid, BC_NEG_S, 0);
       break;
     }
     case N_NOT: {
       if (HK_NOT == 0) {
         gen(f, n->a, 1);
-        bput_bytes(&f->code, "    not.s ()\n", (size_t)13);
+        asm_fn_op(f->fid, BC_NOT_S, 0);
       } else {
         int t = temp(f);
         int lst = label();
         int lend = label();
         int sd0 = f->sd;
         gen(f, n->a, 1);
-        bput(&f->code, "    pop.l %d\n", t);
+        asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
         pop(f, 1);
         gen_hook_test(f, t, "@not", lst);
-        bput(&f->code, "    push.l %d\n", t);
-        bput_bytes(&f->code, "    not.s ()\n", (size_t)13);
-        bput(&f->code, "    jmp L%d\n", lend);
+        asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
+        asm_fn_op(f->fid, BC_NOT_S, 0);
+        asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
         put_label(f, lst);
         gen_hook(f, t, "@not", 17, 0, NULL, -1);
         put_label(f, lend);
@@ -7783,7 +7656,7 @@ static void gen(Fn *f, Node *n, int want) {
     }
     case N_BNOT: {
       gen(f, n->a, 1);
-      bput_bytes(&f->code, "    bnot.s ()\n", (size_t)14);
+      asm_fn_op(f->fid, BC_BNOT_S, 0);
       break;
     }
     case N_AND: {
@@ -7796,16 +7669,17 @@ static void gen(Fn *f, Node *n, int want) {
     }
     case N_GETF: {
       gen(f, n->a, 1);
-      bput(&f->code, "    obj.get.s sym.%s\n", n->name);
+      asm_fn_op(f->fid, BC_GETF, (int32_t)asm_intern_sym(n->name));
       break;
     }
     case N_BIN: {
       if ((n->op <= B_MUL) && (n->op != B_DIV) && (small(n->b) != 0)) {
         gen(f, n->a, 1);
-        bput(&f->code, "    %s.si %lld\n", BOPNAME[n->op], (long long)n->b->i);
+        int si_op = (n->op == B_ADD) ? BC_ADD_SI : (n->op == B_SUB) ? BC_SUB_SI : BC_MUL_SI;
+        asm_fn_op(f->fid, si_op, (int32_t)n->b->i);
       } else {
         gen_pair(f, n->a, n->b);
-        bput(&f->code, "    %s.s ()\n", BOPNAME[n->op]);
+        asm_fn_op(f->fid, BOP_BC[n->op], 0);
         pop(f, 1);
       }
       break;
@@ -7816,17 +7690,17 @@ static void gen(Fn *f, Node *n, int want) {
     }
     case N_SETF: {
       gen_pair(f, n->a, n->b);
-      bput(&f->code, "    obj.set.s sym.%s\n", n->name);
+      asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym(n->name));
       pop(f, 2);
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
       return;
     }
     case N_GETI: {
       gen_pair(f, n->a, n->b);
-      bput_bytes(&f->code, "    grow.get.s ()\n", (size_t)18);
+      asm_fn_op(f->fid, BC_GETI, 0);
       pop(f, 1);
       break;
     }
@@ -7839,59 +7713,59 @@ static void gen(Fn *f, Node *n, int want) {
         int t1 = temp(f);
         int t2 = temp(f);
         gen(f, n->a, 1);
-        bput(&f->code, "    pop.l %d\n", t1);
+        asm_fn_op(f->fid, BC_POP_L, (int32_t)t1);
         pop(f, 1);
         gen(f, n->b, 1);
-        bput(&f->code, "    pop.l %d\n", t2);
+        asm_fn_op(f->fid, BC_POP_L, (int32_t)t2);
         pop(f, 1);
         if ((has_call(n->c) != 0) || (need(n->c) > 1)) {
           int t3 = temp(f);
           gen(f, n->c, 1);
-          bput(&f->code, "    pop.l %d\n", t3);
+          asm_fn_op(f->fid, BC_POP_L, (int32_t)t3);
           pop(f, 1);
-          bput(&f->code, "    push.l %d\n", t1);
+          asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t1);
           push(f);
-          bput(&f->code, "    push.l %d\n", t2);
+          asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t2);
           push(f);
-          bput(&f->code, "    push.l %d\n", t3);
+          asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t3);
           push(f);
           untemp(f, 1);
         } else {
-          bput(&f->code, "    push.l %d\n", t1);
+          asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t1);
           push(f);
-          bput(&f->code, "    push.l %d\n", t2);
+          asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t2);
           push(f);
           gen(f, n->c, 1);
         }
         untemp(f, 2);
       }
-      bput_bytes(&f->code, "    grow.set.s ()\n", (size_t)18);
+      asm_fn_op(f->fid, BC_SETI, 0);
       pop(f, 3);
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
       return;
     }
     case N_PUSH: {
       gen_pair(f, n->a, n->b);
-      bput_bytes(&f->code, "    grow.push.s ()\n", (size_t)19);
+      asm_fn_op(f->fid, BC_PUSH, 0);
       pop(f, 2);
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
       return;
     }
     case N_CHECK: {
       gen_pair(f, n->a, n->b);
-      bput_bytes(&f->code, "    type.check.s ()\n", (size_t)20);
+      asm_fn_op(f->fid, BC_CHECK, 0);
       pop(f, 1);
       break;
     }
     case N_IS: {
       gen_pair(f, n->a, n->b);
-      bput_bytes(&f->code, "    type.is.s ()\n", (size_t)17);
+      asm_fn_op(f->fid, BC_IS, 0);
       pop(f, 1);
       break;
     }
@@ -7913,7 +7787,7 @@ static void gen(Fn *f, Node *n, int want) {
         if (n->nvars > 0) {
           load_var(f, n->vars[0]);
         } else {
-          bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+          asm_fn_op(f->fid, BC_PUSH_NIL, 0);
           push(f);
         }
       }
@@ -7935,7 +7809,7 @@ static void gen(Fn *f, Node *n, int want) {
     case N_MLET: {
       gen_mlet(f, n);
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
       return;
@@ -7948,7 +7822,7 @@ static void gen(Fn *f, Node *n, int want) {
     case N_MASSIGN: {
       gen_massign(f, n);
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
       return;
@@ -7960,7 +7834,7 @@ static void gen(Fn *f, Node *n, int want) {
     case N_SEQ: {
       if (n->n == 0) {
         if (want != 0) {
-          bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+          asm_fn_op(f->fid, BC_PUSH_NIL, 0);
           push(f);
         }
         return;
@@ -7972,7 +7846,7 @@ static void gen(Fn *f, Node *n, int want) {
     case N_LET: {
       store_let(f, n->vr, n->a);
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
       return;
@@ -7983,7 +7857,7 @@ static void gen(Fn *f, Node *n, int want) {
       return;
     }
     case N_TEMP: {
-      bput(&f->code, "    push.l %d\n", (int)n->i);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)(int)n->i);
       push(f);
       return;
     }
@@ -7993,10 +7867,10 @@ static void gen(Fn *f, Node *n, int want) {
       int lst = label();
       int lend = label();
       gen(f, n->b, 1);
-      bput(&f->code, "    pop.l %d\n", te);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)te);
       pop(f, 1);
       gen(f, n->a, 1);
-      bput(&f->code, "    pop.l %d\n", tx);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)tx);
       pop(f, 1);
       gen_hook_test(f, tx, "@assign", lst);
       if (n->c != NULL) {
@@ -8005,21 +7879,19 @@ static void gen(Fn *f, Node *n, int want) {
       } else {
         char msg[128] = {0};
         snprintf(msg, 128, "'%s' is immutable (a `let` name: declare it with `var`)", n->vr->name);
-        bput_bytes(&f->code, "    push.k ", (size_t)11);
-        bput_str(&f->code, msg, (uint32_t)strlen(msg));
-        bput_bytes(&f->code, "\n", (size_t)1);
-        bput_bytes(&f->code, "    pop.r r0\n", (size_t)13);
-        bput_bytes(&f->code, "    global.get __meta\n", (size_t)22);
-        bput_bytes(&f->code, "    obj.get.s sym.error\n", (size_t)24);
-        bput_bytes(&f->code, "    call_s.s 1\n", (size_t)15);
+        asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_val(f->fid, MKPTR(grow_from_str(msg, (uint32_t)strlen(msg), NULL))));
+        asm_fn_opr(f->fid, BC_POP_R, 0, 0);
+        asm_fn_op(f->fid, BC_GETG, 0);
+        asm_fn_op(f->fid, BC_GETF, (int32_t)asm_intern_sym("error"));
+        asm_fn_op(f->fid, BC_CALL_S, 1);
       }
-      bput(&f->code, "    jmp L%d\n", lend);
+      asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
       put_label(f, lst);
       gen_hook(f, tx, "@assign", 38, (long)te, NULL, -1);
       put_label(f, lend);
       untemp(f, 2);
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
       return;
@@ -8033,45 +7905,45 @@ static void gen(Fn *f, Node *n, int want) {
         if ((has_call(n->a) != 0) || ((f->sd + 1 + need(n->a)) > 3)) {
           int t = temp(f);
           gen(f, n->a, 1);
-          bput(&f->code, "    pop.l %d\n", t);
+          asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
           pop(f, 1);
           if (n->op != 0) {
-            bput(&f->code, "    upv.get %d\n", (int)n->i);
+            asm_fn_op(f->fid, BC_GETU, (int32_t)(int)n->i);
             push(f);
           } else {
             load_cell(f, n->vr);
           }
-          bput(&f->code, "    push.l %d\n", t);
+          asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
           push(f);
-          bput_bytes(&f->code, "    obj.set.s sym.v\n", (size_t)20);
+          asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym("v"));
           pop(f, 2);
           untemp(f, 1);
         } else {
           if (n->op != 0) {
-            bput(&f->code, "    upv.get %d\n", (int)n->i);
+            asm_fn_op(f->fid, BC_GETU, (int32_t)(int)n->i);
             push(f);
           } else {
             load_cell(f, n->vr);
           }
           gen(f, n->a, 1);
-          bput_bytes(&f->code, "    obj.set.s sym.v\n", (size_t)20);
+          asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym("v"));
           pop(f, 2);
         }
       } else {
         store_var(f, n->vr, n->a);
       }
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
       return;
     }
     case N_PRINT: {
       gen(f, n->a, 1);
-      bput_bytes(&f->code, "    io.print.s ()\n", (size_t)18);
+      asm_fn_op(f->fid, BC_PRINT, 0);
       pop(f, 1);
       if (want != 0) {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
       }
       return;
@@ -8080,7 +7952,7 @@ static void gen(Fn *f, Node *n, int want) {
     }
   }
   if (want == 0) {
-    bput_bytes(&f->code, "    drop ()\n", (size_t)12);
+    asm_fn_op(f->fid, BC_DROP, 0);
     pop(f, 1);
   }
 }
@@ -8089,24 +7961,24 @@ static void ret_top(Fn *f) {
   if (f->ret_type != NULL) {
     if ((has_call(f->ret_type) != 0) || (need(f->ret_type) > 2)) {
       int t = temp(f);
-      bput(&f->code, "    pop.l %d\n", t);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
       pop(f, 1);
       gen(f, f->ret_type, 1);
-      bput(&f->code, "    push.l %d\n", t);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
       push(f);
-      bput_bytes(&f->code, "    swap ()\n", (size_t)12);
-      bput_bytes(&f->code, "    type.check.s ()\n", (size_t)20);
+      asm_fn_op(f->fid, BC_SWAP, 0);
+      asm_fn_op(f->fid, BC_CHECK, 0);
       pop(f, 1);
       untemp(f, 1);
     } else {
       gen(f, f->ret_type, 1);
-      bput_bytes(&f->code, "    type.check.s ()\n", (size_t)20);
+      asm_fn_op(f->fid, BC_CHECK, 0);
       pop(f, 1);
     }
   }
-  bput_bytes(&f->code, "    pop.r r0\n", (size_t)13);
+  asm_fn_opr(f->fid, BC_POP_R, 0, 0);
   pop(f, 1);
-  bput_bytes(&f->code, "    ret.s ()\n", (size_t)13);
+  asm_fn_op(f->fid, BC_RET, 0);
 }
 
 static void gen_tail(Fn *f, Node *n) {
@@ -8114,11 +7986,11 @@ static void gen_tail(Fn *f, Node *n) {
     case N_SEQ: {
       if (n->n == 0) {
         if (f->ret_type != NULL) {
-          bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+          asm_fn_op(f->fid, BC_PUSH_NIL, 0);
           push(f);
           ret_top(f);
         } else {
-          bput_bytes(&f->code, "    ret.n 0\n", (size_t)12);
+          asm_fn_op(f->fid, BC_RET_N, 0);
         }
         return;
       }
@@ -8130,7 +8002,7 @@ static void gen_tail(Fn *f, Node *n) {
       if (HK_IF == 0) {
         int le = label();
         gen(f, n->a, 1);
-        bput(&f->code, "    jf L%d\n", le);
+        asm_fn_jmp(f->fid, BC_JF, (int)le + 1);
         pop(f, 1);
         gen_tail(f, n->b);
         put_label(f, le);
@@ -8138,11 +8010,11 @@ static void gen_tail(Fn *f, Node *n) {
           gen_tail(f, n->c);
         } else {
           if (f->ret_type != NULL) {
-            bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+            asm_fn_op(f->fid, BC_PUSH_NIL, 0);
             push(f);
             ret_top(f);
           } else {
-            bput_bytes(&f->code, "    ret.n 0\n", (size_t)12);
+            asm_fn_op(f->fid, BC_RET_N, 0);
           }
         }
         return;
@@ -8155,10 +8027,10 @@ static void gen_tail(Fn *f, Node *n) {
       int lx1 = label();
       int lx2 = label();
       gen(f, n->a, 1);
-      bput(&f->code, "    pop.l %d\n", cv);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)cv);
       pop(f, 1);
-      bput(&f->code, "    push.l %d\n", cv);
-      bput(&f->code, "    jf L%d\n", le);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
+      asm_fn_jmp(f->fid, BC_JF, (int)le + 1);
       gen_hook_test(f, cv, "@if", lst);
       gen_tail(f, n->b);
       put_label(f, le);
@@ -8166,31 +8038,31 @@ static void gen_tail(Fn *f, Node *n) {
         gen_tail(f, n->c);
       } else {
         if (f->ret_type != NULL) {
-          bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+          asm_fn_op(f->fid, BC_PUSH_NIL, 0);
           push(f);
           ret_top(f);
         } else {
-          bput_bytes(&f->code, "    ret.n 0\n", (size_t)12);
+          asm_fn_op(f->fid, BC_RET_N, 0);
         }
       }
       put_label(f, lst);
       f->sd = 0;
-      bput(&f->code, "    push.l %d\n", cv);
-      bput(&f->code, "    pop.l %d\n", hv);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
       gen_hook(f, hv, "@if", 50, (long)0, NULL, -1);
       if (n->c != NULL) {
         hk_enter(f, hv, "@if", lx1, 1);
         gen(f, n->b, 1);
         f->nhk = f->nhk - 1;
         put_label(f, lx1);
-        bput(&f->code, "    pop.l %d\n", vt);
+        asm_fn_op(f->fid, BC_POP_L, (int32_t)vt);
         pop(f, 1);
         gen_hook(f, hv, "@if", 50, (long)1, NULL, vt);
         hk_enter(f, hv, "@if", lx2, 1);
         gen(f, n->c, 1);
         f->nhk = f->nhk - 1;
         put_label(f, lx2);
-        bput(&f->code, "    pop.l %d\n", vt);
+        asm_fn_op(f->fid, BC_POP_L, (int32_t)vt);
         pop(f, 1);
         gen_hook(f, hv, "@if", 51, (long)2, NULL, vt);
       } else {
@@ -8225,13 +8097,13 @@ static void gen_tail(Fn *f, Node *n) {
       }
       eval_into(f, n->v, n->n, d);
       if (f->ret_type != NULL) {
-        bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
+        asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
         push(f);
         gen_check_top(f, f->ret_type);
-        bput_bytes(&f->code, "    pop.r r0\n", (size_t)13);
+        asm_fn_opr(f->fid, BC_POP_R, 0, 0);
         pop(f, 1);
       }
-      bput(&f->code, "    ret.n %d\n", n->n);
+      asm_fn_op(f->fid, BC_RET_N, (int32_t)n->n);
       return;
     }
     case N_LOOP: {
@@ -8252,15 +8124,15 @@ static void gen_tail(Fn *f, Node *n) {
         }
         eval_into(f, vp, n->nvars, d);
         if (f->ret_type != NULL) {
-          bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
+          asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
           push(f);
           gen_check_top(f, f->ret_type);
-          bput_bytes(&f->code, "    pop.r r0\n", (size_t)13);
+          asm_fn_opr(f->fid, BC_POP_R, 0, 0);
           pop(f, 1);
         }
-        bput(&f->code, "    ret.n %d\n", n->nvars);
+        asm_fn_op(f->fid, BC_RET_N, (int32_t)n->nvars);
       } else {
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
         ret_top(f);
       }
@@ -8280,7 +8152,7 @@ static void gen_tail(Fn *f, Node *n) {
         if (n->n != 0) {
           eval_into(f, n->v, n->n, d);
         }
-        bput_bytes(&f->code, "    jmp TOP\n", (size_t)12);
+        asm_fn_jmp(f->fid, BC_JMP, 0);
         return;
       }
       if (f->ret_type == NULL) {
@@ -8288,7 +8160,7 @@ static void gen_tail(Fn *f, Node *n) {
         return;
       }
       gen_call(f, n, 0);
-      bput_bytes(&f->code, "    push.r r0\n", (size_t)14);
+      asm_fn_opr(f->fid, BC_PUSH_R, 0, 0);
       push(f);
       ret_top(f);
       return;
@@ -8305,6 +8177,7 @@ static void finish_fn(Fn *f) {
     return;
   }
   f->coded = 1;
+  f->fid = asm_fn_open(f->name, f->nparams, f->nupv, f->vararg, f->nover);
   mark_tail(f, f->body);
   mark_returns(f, f->body);
   if (f->over_last != NULL) {
@@ -8348,7 +8221,7 @@ static void finish_fn(Fn *f) {
   }
   if (HK_ANY != 0) {
     for (int i = f->nparams; i < 3; i++) {
-      bput(&f->code, "    mov.k r%d nil\n", i);
+      asm_fn_opr(f->fid, BC_MOVK_R, (int)i, (int32_t)asm_fn_const_val(f->fid, V_NIL));
     }
   }
   for (int i = 0; i < f->nparams; i++) {
@@ -8370,11 +8243,11 @@ static void finish_fn(Fn *f) {
     Var *p = f->params[i];
     if (p->home == 0) {
       if (p->idx != i) {
-        bput(&f->code, "    push.r r%d\n", i);
-        bput(&f->code, "    pop.r r%d\n", p->idx);
+        asm_fn_opr(f->fid, BC_PUSH_R, (int)i, 0);
+        asm_fn_opr(f->fid, BC_POP_R, (int)p->idx, 0);
       }
     } else {
-      bput(&f->code, "    stl r%d %d\n", i, p->idx);
+      asm_fn_opr(f->fid, BC_STL_R, (int)i, (int32_t)p->idx);
     }
   }
   for (int i = 0; i < f->nparams; i++) {
@@ -8385,23 +8258,22 @@ static void finish_fn(Fn *f) {
     if ((has_call(p->type) != 0) || (need(p->type) > 2)) {
       int t = temp(f);
       gen(f, p->type, 1);
-      bput(&f->code, "    pop.l %d\n", t);
+      asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
       pop(f, 1);
       load_var(f, p);
-      bput(&f->code, "    push.l %d\n", t);
+      asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
       push(f);
       untemp(f, 1);
     } else {
       load_var(f, p);
       gen(f, p->type, 1);
     }
-    bput_bytes(&f->code, "    type.check.s ()\n", (size_t)20);
+    asm_fn_op(f->fid, BC_CHECK, 0);
     pop(f, 1);
-    bput_bytes(&f->code, "    drop ()\n", (size_t)12);
+    asm_fn_op(f->fid, BC_DROP, 0);
     pop(f, 1);
   }
-  f->has_top = 1;
-  bput_bytes(&f->code, "    bind TOP\n", (size_t)13);
+  asm_fn_bind(f->fid, 0);
   if (f->is_main != 0) {
     Node *b = f->body;
     if (b->n != 0) {
@@ -8414,29 +8286,30 @@ static void finish_fn(Fn *f) {
         int lskip = label();
         int ldone = label();
         gen(f, last, 1);
-        bput_bytes(&f->code, "    dup ()\n", (size_t)11);
+        asm_fn_op(f->fid, BC_DUP, 0);
         push(f);
-        bput_bytes(&f->code, "    push.nil ()\n", (size_t)16);
+        asm_fn_op(f->fid, BC_PUSH_NIL, 0);
         push(f);
-        bput_bytes(&f->code, "    eq.s ()\n", (size_t)12);
+        asm_fn_op(f->fid, BC_EQ_S, 0);
         pop(f, 1);
-        bput(&f->code, "    jt L%d\n", lskip);
+        asm_fn_jmp(f->fid, BC_JT, (int)lskip + 1);
         pop(f, 1);
-        bput_bytes(&f->code, "    io.print.s ()\n", (size_t)18);
+        asm_fn_op(f->fid, BC_PRINT, 0);
         pop(f, 1);
-        bput(&f->code, "    jmp L%d\n", ldone);
+        asm_fn_jmp(f->fid, BC_JMP, (int)ldone + 1);
         put_label(f, lskip);
         f->sd = 1;
-        bput_bytes(&f->code, "    drop ()\n", (size_t)12);
+        asm_fn_op(f->fid, BC_DROP, 0);
         pop(f, 1);
         put_label(f, ldone);
       }
     }
-    bput_bytes(&f->code, "    mov.i r0 0\n", (size_t)15);
-    bput_bytes(&f->code, "    ret.s ()\n", (size_t)13);
+    asm_fn_opr(f->fid, BC_MOVI_R, 0, 0);
+    asm_fn_op(f->fid, BC_RET, 0);
   } else {
     gen_tail(f, f->body);
   }
+  f->proto = asm_fn_finish(f->fid, f->maxL + f->maxtemp);
 }
 
 static Fn *fn_of_proto(Proto *p) {
@@ -8473,7 +8346,6 @@ static void declare_global(Var *v) {
   }
   v->top = 2;
   asm_global(v->gname);
-  bput(&globals_decl, "  global %s = nil\n", v->gname);
 }
 
 static int is_scalar_lit(Node *n) {
@@ -8890,49 +8762,6 @@ static int closed(Node *n) {
   return (int)((refs_closed(n) != 0) && (node_ready(n) != 0));
 }
 
-static void fn_body_text(Buf *b, Fn *f) {
-  if (f->has_top != 0) {
-    bput_bytes(b, "    label TOP = ()\n", (size_t)19);
-  }
-  for (int i = 0; i < f->nlbls; i++) {
-    bput(b, "    label L%d = ()\n", f->lbls[i]);
-  }
-  if (f->code.p != NULL) {
-    bput_bytes(b, f->code.p, f->code.n);
-  }
-}
-
-static void fn_attrs(Fn *f, char *out) {
-  out[0] = (char)0;
-  int k = 0;
-  if (f->vararg != 0) {
-    k = snprintf(out, 48, ", vararg = 1");
-  }
-  if (f->nover != 0) {
-    snprintf(out + k, (size_t)(48 - k), ", over = %d", f->nover);
-  }
-}
-
-static void fn_text(Buf *b, Fn *f, int as_define) {
-  if (as_define != 0) {
-    if ((f->maxL + f->maxtemp) != 0) {
-      bput(b, "  define %s [locals = %d]:\n", f->name, f->maxL + f->maxtemp);
-    } else {
-      bput(b, "  define %s:\n", f->name);
-    }
-  } else {
-    char va[48] = {0};
-    fn_attrs(f, va);
-    if (f->nupv != 0) {
-      bput(b, "  func %s = [params = %d, locals = %d, upvs = %d%s]:\n", f->name, f->nparams, f->maxL + f->maxtemp, f->nupv, va);
-    } else {
-      bput(b, "  func %s = [params = %d, locals = %d%s]:\n", f->name, f->nparams, f->maxL + f->maxtemp, va);
-    }
-  }
-  fn_body_text(b, f);
-  bput_bytes(b, "  end\n", (size_t)6);
-}
-
 static void reach_node(Node *n) {
   if (n == NULL) {
     return;
@@ -8998,12 +8827,7 @@ static void assemble_reach(void) {
     reach[i]->proto->src_line = (uint32_t)reach[i]->line;
   }
   for (int i = 0; i < nreach; i++) {
-    Fn *f = reach[i];
-    finish_fn(f);
-    Buf b = {0};
-    fn_text(&b, f, 0);
-    asm_text(b.p);
-    free(b.p);
+    finish_fn(reach[i]);
   }
   nreach = 0;
 }
@@ -9034,20 +8858,14 @@ static int run_thunk(Fn *F, Node *n, Val *out, uint8_t *fresh_mask) {
   t->is_thunk = 1;
   t->state = 2;
   t->body = n;
-  finish_fn(t);
   nreach = 0;
   reach_node(n);
   assemble_reach();
   int mark = asm_mark();
-  Buf b = {0};
-  fn_text(&b, t, 0);
-  Proto *p = asm_text(b.p);
-  free(b.p);
+  finish_fn(t);
   memo_reset(n);
-  int k = jit_comptime(p->closure, lang_fuel, out, fresh_mask);
+  int k = jit_comptime(t->proto->closure, lang_fuel, out, fresh_mask);
   asm_pop_thunk(mark);
-  free(t->code.p);
-  free(t->lbls);
   free(t);
   return k;
 }
@@ -10238,7 +10056,6 @@ Program *lang_load(const char *path, FILE *qasm) {
   src[len] = (char)0;
   fclose(fp);
   asm_begin(path);
-  asm_set_consts(konst_get);
   lex(src, path);
   scan_hooks();
   Fn *m = (Fn *)calloc(1, sizeof(Fn));
@@ -10290,41 +10107,8 @@ Program *lang_load(const char *path, FILE *qasm) {
   assemble_reach();
   Program *p = asm_finish("main");
   if (qasm != NULL) {
-    Buf out = {0};
-    bput(&out, "-- generated from %s\n", path);
-    for (uint32_t i = (uint32_t)0; i < nkonsts; i++) {
-      char d[64] = {0};
-      vm_format(konsts[i], d, 64);
-      bput(&out, "-- ct %u = %s (computed at compile time)\n", i, d);
-    }
-    bput_bytes(&out, "module:\n", (size_t)8);
-    if (globals_decl.n != 0) {
-      bput_bytes(&out, globals_decl.p, globals_decl.n);
-    }
-    for (int i = 0; i < nfns; i++) {
-      if ((fns[i]->state == 2) && (fns[i]->dead == 0)) {
-        char va[48] = {0};
-        fn_attrs(fns[i], va);
-        if (fns[i]->nupv != 0) {
-          bput(&out, "  proto %s = [params = %d, upvs = %d%s]\n", fns[i]->name, fns[i]->nparams, fns[i]->nupv, va);
-        } else {
-          if (va[0] != (char)0) {
-            bput(&out, "  proto %s = [params = %d%s]\n", fns[i]->name, fns[i]->nparams, va);
-          } else {
-            bput(&out, "  proto %s = %d\n", fns[i]->name, fns[i]->nparams);
-          }
-        }
-      }
-    }
-    bput_bytes(&out, "  proto main = 0\n", (size_t)17);
-    for (int i = 0; i < nfns; i++) {
-      if ((fns[i]->state == 2) && (fns[i]->dead == 0)) {
-        fn_text(&out, fns[i], 1);
-      }
-    }
-    fn_text(&out, m, 1);
-    bput_bytes(&out, "  entry main\nend\n", (size_t)17);
-    fputs(out.p, qasm);
+    fprintf(qasm, "-- generated from %s\n", path);
+    asm_dump(p, qasm);
   }
   return p;
 }

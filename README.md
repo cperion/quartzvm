@@ -261,6 +261,7 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 | `gen/semantics.qz` | Pure-Quartz staging host (imports `lib/c.qz`): primitives, bytecode table, 293 templates → 94,182 Tier-0 stencils + Tier-1 handlers, semantic tables, ELF64 stencil extractor (`TPOFF32` TLS) |
 | `lib/c.qz` | The C DSL: C as staged Quartz (`c.unit` / `c.header`, types, declarations, decorators, statements, `raw.*`) |
 | `lib/micro.qz` | Live runtime JIT kernels as staged Quartz (`micro.unit`, `micro.fn`, staging hooks -> unified LBBV) |
+| `lib/qasm.qz` | Dual-backend zero-string `.qasm` DSL (`qasm.text` -> `.qasm` for `qvm`, `qasm.jit` -> live `@micro` closures) |
 | `boot/quartz_main.qz`, `boot/qvm_main.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check`, tier & PE/JIT options, embedded QuartzVM) and the standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |
 | `boot/lang.qz` | Quartz front end: lexer, parser, Transition-1 unified PE (`Fact` lattice: `F_VAL`, `F_FN`, `F_VOBJ`, `F_CLO`; known calls beta-reduced or lambda-lifted), embedded `jit_comptime()`, inner-to-outer register homes, residual wordcode emitter |
 | `boot/jit.qz` | Transition-2 LBBV compiler over unified `Slot` lattice, `KShape`, shape-epoch preservation, `F2I`/`I2F` constructor tiling, `BINOP+POP_R` 3-address fusion, `jit_comptime()`, Tier-0 & Tier-1 emitters |

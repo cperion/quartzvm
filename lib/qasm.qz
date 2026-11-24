@@ -1,0 +1,362 @@
+-- lib/qasm.qz — Dual-Backend Quartz-DSL `.qasm` Library (`qasm.text` + `qasm.jit`)
+--
+-- Write a zero-string `.qasm` module block ONCE (using ordinary Quartz `for`/`if`/`fun` as
+-- hygienic compile-time macros!) and run it against either vocabulary:
+--   - `qasm.text prog` -> emits valid standalone `.qasm` text for `./qvm`
+--   - `qasm.jit  prog` -> emits straight into `@micro`'s unified binary `Proto` builder
+--                         and returns a table of live, JIT-compiled Quartz closures!
+
+let M = @micro
+
+-- ============================================================================
+-- 1. Text Backend (`qasm.text`) — emits standalone `.qasm` text
+-- ============================================================================
+var T_OUT = ""
+var T_IND = "  "
+var T_NID = 0
+
+fun t_fresh pfx =
+  let id = T_NID; T_NID = T_NID + 1
+  pfx .. str id
+end
+fun t_emit line =
+  T_OUT = T_OUT .. T_IND .. line .. "\n"
+end
+
+let TExprM = []
+fun t_expr code = [ code = code, @meta = TExprM ]
+fun t_fmt v =
+  if v@meta == TExprM then v.code
+  else if v == nil then "nil"
+  else if v is str then "\"" .. v .. "\""
+  else str v end end end
+end
+fun t_spec s =
+  if s is int then str s
+  else
+    var parts = ""
+    if s.params != nil then parts = "params = " .. str s.params end
+    if s.locals != nil then
+      if parts != "" then parts = parts .. ", " end
+      parts = parts .. "locals = " .. str s.locals
+    end
+    if s.upvs != nil then
+      if parts != "" then parts = parts .. ", " end
+      parts = parts .. "upvs = " .. str s.upvs
+    end
+    "[" .. parts .. "]"
+  end
+end
+
+let T_QASM = []
+fun t_body blk =
+  let prev = T_IND; T_IND = T_IND .. "  "
+  blk T_QASM
+  T_IND = prev
+end
+
+fun t_binop name =
+  let m = [ @call = fun (self, a) do fun b do t_expr ("(" .. name .. " " .. t_fmt a .. " " .. t_fmt b .. ")") end end ]
+  [
+    i  = fun a k do t_expr ("(" .. name .. ".i " .. t_fmt a .. " " .. t_fmt k .. ")") end,
+    s  = fun () do t_emit (name .. ".s ()") end,
+    si = fun k do t_emit (name .. ".si " .. t_fmt k) end,
+    @meta = m
+  ]
+end
+fun t_unop name =
+  let m = [ @call = fun (self, a) do t_expr ("(" .. name .. " " .. t_fmt a .. ")") end ]
+  [ s = fun () do t_emit (name .. ".s ()") end, @meta = m ]
+end
+
+T_QASM.r0 = t_expr "r0"; T_QASM.r1 = t_expr "r1"; T_QASM.r2 = t_expr "r2"; T_QASM.r3 = t_expr "r3"
+T_QASM.r4 = t_expr "r4"; T_QASM.r5 = t_expr "r5"; T_QASM.r6 = t_expr "r6"; T_QASM.r7 = t_expr "r7"
+T_QASM.sym = [ @meta = [ @get = fun (self, name) do t_expr ("sym." .. name) end ] ]
+T_QASM.val = t_expr "val"; T_QASM.u8 = t_expr "u8"; T_QASM.i32 = t_expr "i32"; T_QASM.f64 = t_expr "f64"; T_QASM.boxed = t_expr "boxed"
+
+T_QASM.proto = [ @meta = [
+  @named = fun (self, name) do fun spec do t_emit ("proto " .. name .. " = " .. t_spec spec); t_expr name end end,
+  @call  = fun (self, spec) do let f = t_fresh "fn_"; t_emit ("proto " .. f .. " = " .. t_spec spec); t_expr f end
+] ]
+T_QASM.define = fun f blk do t_emit ("define " .. t_fmt f .. ":"); t_body blk; t_emit "end" end
+T_QASM.func = [ @meta = [
+  @named = fun (self, name) do
+    fun spec blk do t_emit ("func " .. name .. " = " .. t_spec spec .. ":"); t_body blk; t_emit "end"; t_expr name end
+  end,
+  @call = fun (self, spec) do
+    fun blk do let f = t_fresh "fn_"; t_emit ("func " .. f .. " = " .. t_spec spec .. ":"); t_body blk; t_emit "end"; t_expr f end
+  end
+] ]
+T_QASM.entry = fun f do t_emit ("entry " .. t_fmt f) end
+
+T_QASM.local = [
+  set = fun l v do t_emit ("local.set " .. t_fmt l .. " " .. t_fmt v) end,
+  get = fun l   do t_expr ("(local.get " .. t_fmt l .. ")") end,
+  @meta = [
+    @named = fun (self, name) do fun () do t_emit ("local " .. name .. " = ()"); t_expr name end end,
+    @call  = fun (self) do let l = t_fresh "l_"; t_emit ("local " .. l .. " = ()"); t_expr l end
+  ]
+]
+T_QASM.label = [ @meta = [
+  @named = fun (self, name) do fun () do t_emit ("label " .. name .. " = ()"); t_expr name end end,
+  @call  = fun (self) do let l = t_fresh "L_"; t_emit ("label " .. l .. " = ()"); t_expr l end
+] ]
+T_QASM.reg = [
+  set  = fun r v do t_emit ("reg.set " .. t_fmt r .. " " .. t_fmt v) end,
+  load = fun r l do t_emit ("reg.load " .. t_fmt r .. " " .. t_fmt l) end,
+  get  = fun r   do t_expr ("(reg.get " .. t_fmt r .. ")") end,
+  inc  = fun r   do t_emit ("reg.inc " .. t_fmt r) end,
+  dec  = fun r   do t_emit ("reg.dec " .. t_fmt r) end,
+  add  = fun r k do t_emit ("reg.add " .. t_fmt r .. " " .. t_fmt k) end
+]
+
+T_QASM.add = t_binop "add"; T_QASM.sub = t_binop "sub"; T_QASM.mul = t_binop "mul"; T_QASM.div = t_binop "div"
+T_QASM.mod = t_binop "mod"; T_QASM.band = t_binop "band"; T_QASM.bor = t_binop "bor"; T_QASM.bxor = t_binop "bxor"
+T_QASM.shl = t_binop "shl"; T_QASM.shr = t_binop "shr"; T_QASM.concat = t_binop "concat"
+T_QASM.lt  = t_binop "lt";  T_QASM.le  = t_binop "le";  T_QASM.gt  = t_binop "gt";  T_QASM.ge  = t_binop "ge"
+T_QASM.eq  = t_binop "eq";  T_QASM.ne  = t_binop "ne"
+T_QASM.neg = t_unop  "neg"; T_QASM.not = t_unop  "not"; T_QASM.bnot = t_unop "bnot"
+
+T_QASM.block  = fun lbl blk do t_emit ("block " .. t_fmt lbl .. ":"); t_body blk; t_emit "end" end
+T_QASM.loop   = fun lbl blk do t_emit ("loop "  .. t_fmt lbl .. ":"); t_body blk; t_emit "end" end
+T_QASM.when   = fun cond blk do t_emit ("when " .. t_fmt cond .. ":"); t_body blk; t_emit "end" end
+T_QASM.branch = fun cond th el do
+  t_emit ("branch " .. t_fmt cond .. " (do"); t_body th; t_emit "end) (do"; t_body el; t_emit "end)"
+end
+T_QASM.br        = fun lbl      do t_emit ("br " .. t_fmt lbl) end
+T_QASM.br_if     = fun lbl cond do t_emit ("br_if " .. t_fmt lbl .. " " .. t_fmt cond) end
+T_QASM.br_unless = fun lbl cond do t_emit ("br_unless " .. t_fmt lbl .. " " .. t_fmt cond) end
+T_QASM.bind      = fun lbl      do t_emit ("bind " .. t_fmt lbl) end
+T_QASM.jmp       = fun lbl      do t_emit ("jmp " .. t_fmt lbl) end
+
+T_QASM.call       = fun f      do t_emit ("call " .. t_fmt f) end
+T_QASM.tailcall   = fun f      do t_emit ("tailcall " .. t_fmt f) end
+T_QASM.call_s     = fun na cal do t_emit ("call_s " .. t_fmt na .. " " .. t_fmt cal) end
+T_QASM.tailcall_s = fun na cal do t_emit ("tailcall_s " .. t_fmt na .. " " .. t_fmt cal) end
+T_QASM.ret        = fun v      do t_emit ("ret " .. t_fmt v) end
+
+T_QASM.obj = [
+  new = fun ()    do t_expr "(obj.new ())" end,
+  get = fun o f   do t_expr ("(obj.get " .. t_fmt o .. " " .. t_fmt f .. ")") end,
+  set = fun o f v do t_emit ("obj.set " .. t_fmt o .. " " .. t_fmt f .. " " .. t_fmt v) end
+]
+T_QASM.grow = [
+  new  = fun k     do t_expr ("(grow.new " .. t_fmt k .. ")") end,
+  get  = fun g i   do t_expr ("(grow.get " .. t_fmt g .. " " .. t_fmt i .. ")") end,
+  set  = fun g i v do t_emit ("grow.set " .. t_fmt g .. " " .. t_fmt i .. " " .. t_fmt v) end,
+  push = fun g v   do t_emit ("grow.push " .. t_fmt g .. " " .. t_fmt v) end
+]
+T_QASM.io = []
+T_QASM.io.print = fun v do t_emit ("io.print " .. t_fmt v) end
+
+fun run_text blk =
+  let prev_o = T_OUT; let prev_i = T_IND; let prev_n = T_NID
+  defer do T_OUT = prev_o; T_IND = prev_i; T_NID = prev_n end
+  T_OUT = "module:\n"; T_IND = "  "; T_NID = 0
+  blk T_QASM
+  T_OUT .. "end"
+end
+
+-- ============================================================================
+-- 2. Live JIT Backend (`qasm.jit`) — compiles straight into `@micro` Protos!
+-- ============================================================================
+var J_MOD = nil               -- current module: [ exports = [], entry = nil, nid = 0 ]
+var J_FN  = nil               -- current builder: [ b = id, nloc = 0 ]
+
+let JExprM = []
+fun j_e(k, a, b, op) = [ k = k, a = a, b = b, op = op, @meta = JExprM ]
+fun j_small v = v is int and v >= -128 and v <= 127
+
+fun j_nargs spec =
+  if spec is int then spec
+  else if spec.params != nil then spec.params else 0 end end
+end
+
+fun j_push v =
+  if v@meta != JExprM then
+    if v == nil then M.op(J_FN.b, M.PUSH_NIL, 0)
+    else if v == true then M.op(J_FN.b, M.PUSH_TRUE, 0)
+    else if v == false then M.op(J_FN.b, M.PUSH_FALSE, 0)
+    else if j_small v then M.op(J_FN.b, M.PUSH_I, v)
+    else M.op(J_FN.b, M.PUSH_K, M.const(J_FN.b, v)) end end end end
+    return nil
+  end
+  let k = v.k
+  if k == "reg"       then M.opr(J_FN.b, M.PUSH_R, v.a, 0)
+  else if k == "loc"  then M.op(J_FN.b, M.PUSH_L, v.a)
+  else if k == "fn"   then M.op(J_FN.b, M.PUSH_K, M.const(J_FN.b, v.clo))
+  else if k == "bin"  then j_push (v.a); j_push (v.b); M.op(J_FN.b, v.op, 0)
+  else if k == "bini" then j_push (v.a); M.op(J_FN.b, v.op, v.b)
+  else if k == "un"   then j_push (v.a); M.op(J_FN.b, v.op, 0)
+  else if k == "newobj"  then M.op(J_FN.b, M.NEWOBJ, 0)
+  else if k == "getf"    then j_push (v.a); M.op(J_FN.b, M.GETF, v.b.a)
+  else if k == "newgrow" then M.op(J_FN.b, M.NEWGROW, v.a.a)
+  else if k == "geti"    then j_push (v.a); j_push (v.b); M.op(J_FN.b, M.GETI, 0)
+  else @.error ("qasm.jit: cannot push expr kind " .. k) end end end end end end end end end end
+  nil
+end
+
+fun j_reg_set(r, v) =
+  let ri = r.a
+  if v@meta != JExprM then
+    if j_small v then M.opr(J_FN.b, M.MOVI_R, ri, v)
+    else M.opr(J_FN.b, M.MOVK_R, ri, M.const(J_FN.b, v)) end
+    return nil
+  end
+  if v.k == "reg" then
+    if v.a != ri then M.opr(J_FN.b, M.PUSH_R, v.a, 0); M.opr(J_FN.b, M.POP_R, ri, 0) end
+  else if v.k == "loc" then M.opr(J_FN.b, M.LDL_R, ri, v.a)
+  else if v.k == "fn"  then M.opr(J_FN.b, M.MOVK_R, ri, M.const(J_FN.b, v.clo))
+  else j_push v; M.opr(J_FN.b, M.POP_R, ri, 0) end end end
+  nil
+end
+
+let J_QASM = []
+
+fun j_binop(bc, bci) =
+  let m = [ @call = fun (self, a) do fun b do j_e("bin", a, b, bc) end end ]
+  [
+    i  = fun a k do
+      if bci >= 0 then j_e("bini", a, k, bci) else j_e("bin", a, k, bc) end
+    end,
+    s  = fun () do M.op(J_FN.b, bc, 0) end,
+    si = fun k do
+      if bci >= 0 then M.op(J_FN.b, bci, k) else j_push k; M.op(J_FN.b, bc, 0) end
+    end,
+    @meta = m
+  ]
+end
+fun j_unop bc =
+  let m = [ @call = fun (self, a) do j_e("un", a, nil, bc) end ]
+  [ s = fun () do M.op(J_FN.b, bc, 0) end, @meta = m ]
+end
+
+fun j_begin_fn(name, spec) =
+  let b = M.begin(name, j_nargs spec)
+  [ k = "fn", name = name, b = b, clo = M.proto b, @meta = JExprM ]
+end
+fun j_define_fn(fn_h, blk) =
+  let prev = J_FN
+  defer do J_FN = prev end
+  J_FN = [ b = fn_h.b, nloc = 0 ]
+  blk J_QASM
+  M.nlocals(fn_h.b, J_FN.nloc)
+  let clo = M.finish (fn_h.b)
+  J_MOD.exports[fn_h.name] = clo
+  fn_h
+end
+
+J_QASM.r0 = j_e("reg", 0, nil, 0); J_QASM.r1 = j_e("reg", 1, nil, 0); J_QASM.r2 = j_e("reg", 2, nil, 0); J_QASM.r3 = j_e("reg", 3, nil, 0)
+J_QASM.r4 = j_e("reg", 4, nil, 0); J_QASM.r5 = j_e("reg", 5, nil, 0); J_QASM.r6 = j_e("reg", 6, nil, 0); J_QASM.r7 = j_e("reg", 7, nil, 0)
+J_QASM.sym = [ @meta = [ @get = fun (self, name) do j_e("sym", M.sym name, name, 0) end ] ]
+J_QASM.val = j_e("gk", M.GK_EMPTY, nil, 0); J_QASM.u8 = j_e("gk", M.GK_U8, nil, 0)
+J_QASM.i32 = j_e("gk", M.GK_I32, nil, 0);   J_QASM.f64 = j_e("gk", M.GK_F64, nil, 0)
+J_QASM.boxed = j_e("gk", M.GK_VAL, nil, 0)
+
+J_QASM.proto = [ @meta = [
+  @named = fun (self, name) do fun spec do j_begin_fn(name, spec) end end,
+  @call  = fun (self, spec) do
+    let nm = "qfn_" .. str (J_MOD.nid); J_MOD.nid = J_MOD.nid + 1
+    j_begin_fn(nm, spec)
+  end
+] ]
+J_QASM.define = fun f blk do j_define_fn(f, blk); nil end
+J_QASM.func = [ @meta = [
+  @named = fun (self, name) do fun spec blk do j_define_fn(j_begin_fn(name, spec), blk) end end,
+  @call  = fun (self, spec) do
+    fun blk do
+      let nm = "qfn_" .. str (J_MOD.nid); J_MOD.nid = J_MOD.nid + 1
+      j_define_fn(j_begin_fn(nm, spec), blk)
+    end
+  end
+] ]
+J_QASM.entry = fun f do J_MOD.entry = J_MOD.exports[f.name] end
+
+J_QASM.local = [
+  set = fun l v do
+    if v@meta == JExprM and v.k == "reg" then M.opr(J_FN.b, M.STL_R, v.a, l.a)
+    else j_push v; M.op(J_FN.b, M.POP_L, l.a) end
+  end,
+  get = fun l do l end,
+  @meta = [
+    @named = fun (self, name) do fun () do let s = J_FN.nloc; J_FN.nloc = s + 1; j_e("loc", s, name, 0) end end,
+    @call  = fun (self) do let s = J_FN.nloc; J_FN.nloc = s + 1; j_e("loc", s, nil, 0) end
+  ]
+]
+J_QASM.label = [ @meta = [
+  @named = fun (self, name) do fun () do j_e("lbl", M.label (J_FN.b), name, 0) end end,
+  @call  = fun (self) do j_e("lbl", M.label (J_FN.b), nil, 0) end
+] ]
+J_QASM.reg = [
+  set  = fun r v do j_reg_set(r, v) end,
+  load = fun r l do M.opr(J_FN.b, M.LDL_R, r.a, l.a) end,
+  get  = fun r do r end,
+  inc  = fun r do M.opr(J_FN.b, M.INC_R, r.a, 0) end,
+  dec  = fun r do M.opr(J_FN.b, M.DEC_R, r.a, 0) end,
+  add  = fun r k do M.opr(J_FN.b, M.ADD_RI, r.a, k) end
+]
+
+J_QASM.add = j_binop(M.ADD_S, M.ADD_SI); J_QASM.sub = j_binop(M.SUB_S, M.SUB_SI); J_QASM.mul = j_binop(M.MUL_S, M.MUL_SI)
+J_QASM.div = j_binop(M.DIV_S, -1); J_QASM.mod = j_binop(M.MOD_S, -1)
+J_QASM.band = j_binop(M.BAND_S, -1); J_QASM.bor = j_binop(M.BOR_S, -1); J_QASM.bxor = j_binop(M.BXOR_S, -1)
+J_QASM.shl = j_binop(M.SHL_S, -1); J_QASM.shr = j_binop(M.SHR_S, -1); J_QASM.concat = j_binop(M.CONCAT_S, -1)
+J_QASM.lt  = j_binop(M.LT_S, -1);  J_QASM.le  = j_binop(M.LE_S, -1);  J_QASM.gt = j_binop(M.GT_S, -1); J_QASM.ge = j_binop(M.GE_S, -1)
+J_QASM.eq  = j_binop(M.EQ_S, -1);  J_QASM.ne  = j_binop(M.NE_S, -1)
+J_QASM.neg = j_unop (M.NEG_S);     J_QASM.not = j_unop (M.NOT_S);     J_QASM.bnot = j_unop (M.BNOT_S)
+
+J_QASM.block  = fun lbl blk do blk J_QASM; M.bind(J_FN.b, lbl.a) end
+J_QASM.loop   = fun lbl blk do M.bind(J_FN.b, lbl.a); blk J_QASM end
+J_QASM.when   = fun cond blk do
+  let l_skip = M.label (J_FN.b)
+  j_push cond; M.jmp(J_FN.b, M.JF, l_skip)
+  blk J_QASM
+  M.bind(J_FN.b, l_skip)
+end
+J_QASM.branch = fun cond th el do
+  let l_else = M.label (J_FN.b)
+  let l_end  = M.label (J_FN.b)
+  j_push cond; M.jmp(J_FN.b, M.JF, l_else)
+  th J_QASM
+  M.jmp(J_FN.b, M.JMP, l_end)
+  M.bind(J_FN.b, l_else)
+  el J_QASM
+  M.bind(J_FN.b, l_end)
+end
+J_QASM.br        = fun lbl      do M.jmp(J_FN.b, M.JMP, lbl.a) end
+J_QASM.br_if     = fun lbl cond do j_push cond; M.jmp(J_FN.b, M.JT, lbl.a) end
+J_QASM.br_unless = fun lbl cond do j_push cond; M.jmp(J_FN.b, M.JF, lbl.a) end
+J_QASM.bind      = fun lbl      do M.bind(J_FN.b, lbl.a) end
+J_QASM.jmp       = fun lbl      do M.jmp(J_FN.b, M.JMP, lbl.a) end
+
+J_QASM.call       = fun f      do M.op(J_FN.b, M.CALL_STATIC, M.const(J_FN.b, f.clo)) end
+J_QASM.tailcall   = fun f      do M.op(J_FN.b, M.TAILCALL_STATIC, M.const(J_FN.b, f.clo)) end
+J_QASM.call_s     = fun na cal do j_push cal; M.op(J_FN.b, M.CALL_S, na) end
+J_QASM.tailcall_s = fun na cal do j_push cal; M.op(J_FN.b, M.TAILCALL_S, na) end
+J_QASM.ret        = fun v      do j_reg_set(J_QASM.r0, v); M.op(J_FN.b, M.RET, 0) end
+
+J_QASM.obj = [
+  new = fun ()    do j_e("newobj", nil, nil, 0) end,
+  get = fun o f   do j_e("getf", o, f, 0) end,
+  set = fun o f v do j_push o; j_push v; M.op(J_FN.b, M.SETF, f.a) end
+]
+J_QASM.grow = [
+  new  = fun k     do j_e("newgrow", k, nil, 0) end,
+  get  = fun g i   do j_e("geti", g, i, 0) end,
+  set  = fun g i v do j_push g; j_push i; j_push v; M.op(J_FN.b, M.SETI, 0) end,
+  push = fun g v   do j_push g; j_push v; M.op(J_FN.b, M.PUSH, 0) end
+]
+J_QASM.io = []
+J_QASM.io.print = fun v do j_push v; M.op(J_FN.b, M.PRINT, 0) end
+
+fun run_jit blk =
+  let prev_m = J_MOD; let prev_f = J_FN
+  defer do J_MOD = prev_m; J_FN = prev_f end
+  J_MOD = [ exports = [], entry = nil, nid = 0 ]
+  J_FN = nil
+  blk J_QASM
+  let out = J_MOD.exports
+  out.entry = J_MOD.entry
+  out
+end
+
+let qasm = [ text = run_text, jit = run_jit ]

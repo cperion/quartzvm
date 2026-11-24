@@ -1,0 +1,85 @@
+-- t70: dual-backend `lib/qasm.qz` (`qasm.jit` live execution + `qasm.text` emission)
+import lib.qasm
+
+let coeffs = [2, 3, 5, 7]
+
+let prog = do
+  proto fib = 1
+  define fib:
+    local n = ()
+    local a = ()
+    when (lt r0 2):
+      ret r0
+    end
+    local.set n r0
+    reg.set r0 (sub.i r0 1)
+    call fib
+    local.set a r0
+    reg.set r0 (sub.i n 2)
+    call fib
+    ret (add a r0)
+  end
+
+  func poly 1 = do
+    reg.set r1 0
+    for c in coeffs:
+      reg.set r1 (add (mul r1 r0) c)
+    end
+    ret r1
+  end
+
+  func sum_loop 1 = do
+    label L_top = ()
+    label L_done = ()
+    reg.set r1 0
+    reg.set r2 0
+    loop L_top:
+      br_if L_done (ge r1 r0)
+      reg.set r2 (add r2 r1)
+      reg.inc r1
+      br L_top
+    end
+    bind L_done
+    ret r2
+  end
+
+  func arr_sum 1 = do
+    local g = ()
+    local.set g (grow.new i32)
+    label L_a = ()
+    label L_b = ()
+    reg.set r1 0
+    loop L_a:
+      br_if L_b (ge r1 r0)
+      grow.push g (mul r1 r1)
+      reg.inc r1
+      br L_a
+    end
+    bind L_b
+    reg.set r1 0
+    reg.set r2 0
+    label L_c = ()
+    label L_d = ()
+    loop L_c:
+      br_if L_d (ge r1 r0)
+      reg.set r2 (add r2 (grow.get g r1))
+      reg.inc r1
+      br L_c
+    end
+    bind L_d
+    ret r2
+  end
+
+  entry fib
+end
+
+let live = qasm.jit prog
+print live.fib 10                         -- 55
+print live.poly 4                         -- 203
+print live.sum_loop 100                   -- 4950
+print live.arr_sum 6                      -- 0+1+4+9+16+25 = 55
+
+let txt = qasm.text prog
+print (txt.len > 200)
+print (@.io.str_find(txt, "proto fib = 1", 0) >= 0)
+print (@.io.str_find(txt, "func poly = 1:", 0) >= 0)

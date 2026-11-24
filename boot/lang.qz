@@ -29,14 +29,12 @@ c.unit lang = do
   fun hidden_name s = lit(cstr, "\"\\x01\" \"" .. s .. "\"")
 
   -- ==========================================================================
-  -- Core State, File Interning, Error Reporting & Fast Text Buffers
+  -- Core State, File Interning, Error Reporting & Direct Binary Emitter
   -- ==========================================================================
   var cstr L_path = null
   var int  L_lexing = 0
   var (arr (ptr char) 256) file_pool = zero
   var int nfile_pool = 0
-
-  struct Buf = [ p = ptr char, n = usize, cap = usize ]
 
   static fun intern_file(p: cstr): cstr =
     if p == null then return "<input>" end
@@ -62,42 +60,94 @@ c.unit lang = do
     exit 2
   end
 
-  static fun bput_bytes(b: ptr Buf, s: cstr, len: usize): void =
-    if b.n + len + 1 > b.cap then
-      b.cap = (b.n + len + 1) * 2
-      b.p = (ptr char) (realloc(b.p, b.cap))
-    end
-    memcpy(b.p + b.n, s, len)
-    b.n = b.n + len
-    b.p[b.n] = char 0
+  -- Staged binary emitter: compiles every E0/Ef call at generation time straight into
+  -- direct `asm_fn_op` / `asm_fn_opr` / `asm_fn_jmp` / `asm_fn_bind` C calls (zero text round-trip!).
+  fun E0(f, op) =
+    if op == "bind TOP"              then asm_fn_bind(f.fid, 0); return nil end
+    if op == "jmp TOP"               then asm_fn_jmp(f.fid, BC_JMP, 0); return nil end
+    if op == "bnot.s ()"             then asm_fn_op(f.fid, BC_BNOT_S, 0); return nil end
+    if op == "neg.s ()"              then asm_fn_op(f.fid, BC_NEG_S, 0); return nil end
+    if op == "not.s ()"              then asm_fn_op(f.fid, BC_NOT_S, 0); return nil end
+    if op == "eq.s ()"               then asm_fn_op(f.fid, BC_EQ_S, 0); return nil end
+    if op == "lt.s ()"               then asm_fn_op(f.fid, BC_LT_S, 0); return nil end
+    if op == "call_s.s 1"            then asm_fn_op(f.fid, BC_CALL_S, 1); return nil end
+    if op == "call_s.s 2"            then asm_fn_op(f.fid, BC_CALL_S, 2); return nil end
+    if op == "tailcall_s.s 1"        then asm_fn_op(f.fid, BC_TAILCALL_S, 1); return nil end
+    if op == "drop ()"               then asm_fn_op(f.fid, BC_DROP, 0); return nil end
+    if op == "dup ()"                then asm_fn_op(f.fid, BC_DUP, 0); return nil end
+    if op == "swap ()"               then asm_fn_op(f.fid, BC_SWAP, 0); return nil end
+    if op == "global.get __meta"     then asm_fn_op(f.fid, BC_GETG, 0); return nil end
+    if op == "grow.get.s ()"         then asm_fn_op(f.fid, BC_GETI, 0); return nil end
+    if op == "grow.set.s ()"         then asm_fn_op(f.fid, BC_SETI, 0); return nil end
+    if op == "grow.push.s ()"        then asm_fn_op(f.fid, BC_PUSH, 0); return nil end
+    if op == "grow.new boxed"        then asm_fn_op(f.fid, BC_NEWGROW, i32 GK_VAL); return nil end
+    if op == "io.print.s ()"         then asm_fn_op(f.fid, BC_PRINT, 0); return nil end
+    if op == "iter.s ()"             then asm_fn_op(f.fid, BC_ITER, 0); return nil end
+    if op == "mov.i r0 0"            then asm_fn_opr(f.fid, BC_MOVI_R, 0, 0); return nil end
+    if op == "mov.k r1 nil"          then asm_fn_opr(f.fid, BC_MOVK_R, 1, i32 (asm_fn_const_val(f.fid, V_NIL))); return nil end
+    if op == "obj.new ()"            then asm_fn_op(f.fid, BC_NEWOBJ, 0); return nil end
+    if op == "obj.get.s sym.@meta"   then asm_fn_op(f.fid, BC_GETF, i32 SYM_META); return nil end
+    if op == "obj.get.s sym.@and"    then asm_fn_op(f.fid, BC_GETF, i32 SYM_AT_AND); return nil end
+    if op == "obj.get.s sym.@or"     then asm_fn_op(f.fid, BC_GETF, i32 SYM_AT_OR); return nil end
+    if op == "obj.get.s sym.error"   then asm_fn_op(f.fid, BC_GETF, i32 (asm_intern_sym "error")); return nil end
+    if op == "obj.get.s sym.v"       then asm_fn_op(f.fid, BC_GETF, i32 (asm_intern_sym "v")); return nil end
+    if op == "obj.set.s sym.v"       then asm_fn_op(f.fid, BC_SETF, i32 (asm_intern_sym "v")); return nil end
+    if op == "pop.r r0"              then asm_fn_opr(f.fid, BC_POP_R, 0, 0); return nil end
+    if op == "pop.r r1"              then asm_fn_opr(f.fid, BC_POP_R, 1, 0); return nil end
+    if op == "push.r r0"             then asm_fn_opr(f.fid, BC_PUSH_R, 0, 0); return nil end
+    if op == "push.nil ()"           then asm_fn_op(f.fid, BC_PUSH_NIL, 0); return nil end
+    if op == "push.true ()"          then asm_fn_op(f.fid, BC_PUSH_TRUE, 0); return nil end
+    if op == "push.false ()"         then asm_fn_op(f.fid, BC_PUSH_FALSE, 0); return nil end
+    if op == "push.i 0"              then asm_fn_op(f.fid, BC_PUSH_I, 0); return nil end
+    if op == "push.i 2"              then asm_fn_op(f.fid, BC_PUSH_I, 2); return nil end
+    if op == "ret.count ()"          then asm_fn_op(f.fid, BC_PUSH_NRETS, 0); return nil end
+    if op == "ret.get 1"             then asm_fn_op(f.fid, BC_GET_RET, 1); return nil end
+    if op == "ret.n 0"               then asm_fn_op(f.fid, BC_RET_N, 0); return nil end
+    if op == "ret.s ()"              then asm_fn_op(f.fid, BC_RET, 0); return nil end
+    if op == "type.check.s ()"       then asm_fn_op(f.fid, BC_CHECK, 0); return nil end
+    if op == "type.is.s ()"          then asm_fn_op(f.fid, BC_IS, 0); return nil end
+    @.error ("lang: unknown E0 op: " .. op)
   end
 
-  attr("format(printf, 2, 3)") variadic static fun bput(b: ptr Buf, fmt: cstr): void =
-    var va_list ap = undef
-    raw.stmt "va_start(ap, fmt);"
-    let k = vsnprintf(null, 0, fmt, ap)
-    raw.stmt "va_end(ap);"
-    let need_sz = b.n + usize k + 1
-    if need_sz > b.cap then
-      b.cap = need_sz * 2
-      b.p = (ptr char) (realloc(b.p, b.cap))
-    end
-    raw.stmt "va_start(ap, fmt);"
-    vsnprintf(b.p + b.n, usize k + 1, fmt, ap)
-    raw.stmt "va_end(ap);"
-    b.n = b.n + usize k
-  end
-
-  fun E0(f, op) = LANG_SPEC.emit0(bput_bytes, f, op)
   fun Ef(f, fmt, args...) =
-    let full = "    " .. fmt .. "\n"
-    let call_args = grow ()
-    call_args:push (ref (f.code))
-    call_args:push full
-    for a in args do call_args:push a end
-    c.call_list(bput, call_args)
+    if fmt == "bind L%d"             then asm_fn_bind(f.fid, int (args[0]) + 1); return nil end
+    if fmt == "jmp L%d"              then asm_fn_jmp(f.fid, BC_JMP, int (args[0]) + 1); return nil end
+    if fmt == "jf L%d"               then asm_fn_jmp(f.fid, BC_JF,  int (args[0]) + 1); return nil end
+    if fmt == "jt L%d"               then asm_fn_jmp(f.fid, BC_JT,  int (args[0]) + 1); return nil end
+    if fmt == "call %s"              then asm_fn_op(f.fid, BC_CALL_STATIC, i32 (asm_fn_const_fn(f.fid, args[0]))); return nil end
+    if fmt == "tailcall %s"          then asm_fn_op(f.fid, BC_TAILCALL_STATIC, i32 (asm_fn_const_fn(f.fid, args[0]))); return nil end
+    if fmt == "clo.alloc %s"         then asm_fn_op(f.fid, BC_NEWCLO, i32 (asm_fn_const_fn(f.fid, args[0]))); return nil end
+    if fmt == "push.k %s"            then asm_fn_op(f.fid, BC_PUSH_K, i32 (asm_fn_const_fn(f.fid, args[0]))); return nil end
+    if fmt == "call_s.s %d"          then asm_fn_op(f.fid, BC_CALL_S, i32 (args[0])); return nil end
+    if fmt == "tailcall_s.s %d"      then asm_fn_op(f.fid, BC_TAILCALL_S, i32 (args[0])); return nil end
+    if fmt == "global.get %s"        then asm_fn_op(f.fid, BC_GETG, i32 (asm_global (args[0]))); return nil end
+    if fmt == "global.set.s %s"      then asm_fn_op(f.fid, BC_SETG, i32 (asm_global (args[0]))); return nil end
+    if fmt == "obj.get.s sym.%s"     then asm_fn_op(f.fid, BC_GETF, i32 (asm_intern_sym (args[0]))); return nil end
+    if fmt == "obj.set.s sym.%s"     then asm_fn_op(f.fid, BC_SETF, i32 (asm_intern_sym (args[0]))); return nil end
+    if fmt == "mov.i r%d %lld"       then asm_fn_opr(f.fid, BC_MOVI_R, int (args[0]), i32 (args[1])); return nil end
+    if fmt == "mov.i r1 %ld"         then asm_fn_opr(f.fid, BC_MOVI_R, 1, i32 (args[0])); return nil end
+    if fmt == "mov.k r%d nil"        then asm_fn_opr(f.fid, BC_MOVK_R, int (args[0]), i32 (asm_fn_const_val(f.fid, V_NIL))); return nil end
+    if fmt == "pop.l %d"             then asm_fn_op(f.fid, BC_POP_L, i32 (args[0])); return nil end
+    if fmt == "push.l %d"            then asm_fn_op(f.fid, BC_PUSH_L, i32 (args[0])); return nil end
+    if fmt == "push.i %lld"          then asm_fn_op(f.fid, BC_PUSH_I, i32 (args[0])); return nil end
+    if fmt == "pop.r r%d"            then asm_fn_opr(f.fid, BC_POP_R, int (args[0]), 0); return nil end
+    if fmt == "push.r r%d"           then asm_fn_opr(f.fid, BC_PUSH_R, int (args[0]), 0); return nil end
+    if fmt == "reg.inc r%d"          then asm_fn_opr(f.fid, BC_INC_R, int (args[0]), 0); return nil end
+    if fmt == "reg.dec r%d"          then asm_fn_opr(f.fid, BC_DEC_R, int (args[0]), 0); return nil end
+    if fmt == "reg.add r%d %d"       then asm_fn_opr(f.fid, BC_ADD_RI, int (args[0]), i32 (args[1])); return nil end
+    if fmt == "reg.load r%d %d"      then asm_fn_opr(f.fid, BC_LDL_R, int (args[0]), i32 (args[1])); return nil end
+    if fmt == "reg.load r0 %d"       then asm_fn_opr(f.fid, BC_LDL_R, 0, i32 (args[0])); return nil end
+    if fmt == "reg.load r1 %d"       then asm_fn_opr(f.fid, BC_LDL_R, 1, i32 (args[0])); return nil end
+    if fmt == "reg.load r1 %ld"      then asm_fn_opr(f.fid, BC_LDL_R, 1, i32 (args[0])); return nil end
+    if fmt == "reg.load r2 %d"       then asm_fn_opr(f.fid, BC_LDL_R, 2, i32 (args[0])); return nil end
+    if fmt == "stl r%d %d"           then asm_fn_opr(f.fid, BC_STL_R, int (args[0]), i32 (args[1])); return nil end
+    if fmt == "stl r0 %d"            then asm_fn_opr(f.fid, BC_STL_R, 0, i32 (args[0])); return nil end
+    if fmt == "ret.get %d"           then asm_fn_op(f.fid, BC_GET_RET, i32 (args[0])); return nil end
+    if fmt == "ret.n %d"             then asm_fn_op(f.fid, BC_RET_N, i32 (args[0])); return nil end
+    if fmt == "upv.get %d"           then asm_fn_op(f.fid, BC_GETU, i32 (args[0])); return nil end
+    if fmt == "upv.set.s %d"         then asm_fn_op(f.fid, BC_SETU, i32 (args[0])); return nil end
+    @.error ("lang: unknown Ef fmt: " .. fmt)
   end
-  fun BLIT(b, s) = LANG_SPEC.bput_lit(bput_bytes, b, s)
 
   -- ==========================================================================
   -- Bump Arena for AST Nodes & Vars (zero per-node malloc overhead)
@@ -433,9 +483,9 @@ c.unit lang = do
   end
   enum BinOp = bop_entries
 
-  let bop_names = grow ()
-  for b in LANG_SPEC.BINOPS do bop_names:push b.qasm end
-  let (arr cstr 17) BOPNAME = bop_names
+  let bop_bcs = grow ()
+  for b in LANG_SPEC.BINOPS do bop_bcs:push (lit(int, "BC_" .. @.io.to_upper (b.qasm) .. "_S")) end
+  let (arr int 17) BOP_BC = bop_bcs
 
   -- F_CLO: a closure whose code is known (its captures are in scope wherever the name is): calls specialize
   enum FactKind = [ F_DYN = 0, F_FN = 1, F_VAL = 2, F_VOBJ = 3, F_CLO = 4 ]
@@ -483,8 +533,7 @@ c.unit lang = do
     ret_type = ptr Node, openvar = ptr Var,
     parent = ptr Fn, curry = ptr Fn, self = ptr Var,
     upvs = ptr Upv, nupv = int,
-    code = Buf, maxL = int, ntemp = int, maxtemp = int, sd = int, done = int,
-    lbls = ptr int, nlbls = int, caplbls = int, has_top = int,
+    fid = int, maxL = int, ntemp = int, maxtemp = int, sd = int, done = int,
     is_main = int, is_thunk = int, is_lambda = int, vararg = int, is_defer = int,
     over = ptr (ptr Var), nover = int,     -- parameters past the 7th: they arrive as a list in params[7]
     over_last = ptr Node, over_lbl = int,  -- the prologue's last `let`; the label after it (+ 1) for self tail calls
@@ -506,7 +555,6 @@ c.unit lang = do
   var (ptr Var) scope = null
   var (ptr Fn) cur = null
   var int lines_depth = 0
-  var Buf globals_decl = zero
   var int nlabels = 0
   var int gcount = 0
 
@@ -2949,12 +2997,7 @@ c.unit lang = do
   end
 
   static fun put_label(f: ptr Fn, l: int): void =
-    if f.nlbls == f.caplbls then
-      f.caplbls = select(f.caplbls != 0, f.caplbls * 2, 16)
-      f.lbls = (ptr int) (realloc(f.lbls, sizeof int * usize (f.caplbls)))
-    end
-    f.lbls[f.nlbls] = l; f.nlbls = f.nlbls + 1
-    Ef(f, "bind L%d", l)
+    asm_fn_bind(f.fid, l + 1)
   end
 
   static fun temp(f: ptr Fn): int =
@@ -2975,57 +3018,17 @@ c.unit lang = do
     f.sd = f.sd - k
   end
 
-  static fun bput_str(b: ptr Buf, s: cstr, len: u32): void =
-    BLIT(b, "\"")
-    for i in range(u32 0, len) do
-      let ch = u8 (s[i])
-      switch (ch):
-        case(u8 10) do BLIT(b, "\\n") end
-        case(u8 9) do  BLIT(b, "\\t") end
-        case(u8 13) do BLIT(b, "\\r") end
-        case(u8 0) do  BLIT(b, "\\0") end
-        case(u8 92) do BLIT(b, "\\\\") end
-        case(u8 34) do BLIT(b, "\\\"") end
-        default do bput_bytes(b, s + i, 1) end
-      end
-    end
-    BLIT(b, "\"")
-  end
-
-  static fun lit_text(n: ptr Node, out: ptr char, sz: usize): void =
+  static fun lit_val(n: ptr Node): Val =
     switch (n.k):
-      case(N_INT) do snprintf(out, sz, "%lld", llong (n.i)) end
-      case(N_NUM):
-        snprintf(out, sz, "%.17g", n.d)
-        if strpbrk(out, ".eni") == null then strncat(out, ".0", sz - strlen out - 1) end
-      end
-      case(N_NIL) do snprintf(out, sz, "nil") end
-      case(N_TRUE) do snprintf(out, sz, "true") end
-      default do snprintf(out, sz, "false") end
+      case(N_INT)   do return select(n.i >= i64 INT32_MIN and n.i <= i64 INT32_MAX, mk_int (i32 (n.i)), val_mkdbl (f64 (n.i))) end
+      case(N_NUM)   do return val_mkdbl (n.d) end
+      case(N_NIL)   do return V_NIL end
+      case(N_TRUE)  do return V_TRUE end
+      case(N_FALSE) do return V_FALSE end
+      case(N_STR)   do return mk_ptr (grow_from_str(n.str, n.slen, null)) end
+      default       do return V_NIL end
     end
-  end
-
-  var (ptr Val) konsts = null
-  var u32 nkonsts = 0
-  var u32 capkonsts = 0
-
-  static fun konst(v: Val): u32 =
-    for i in range(u32 0, nkonsts) do
-      if konsts[i] == v then return i end
-    end
-    if nkonsts == capkonsts then
-      capkonsts = select(capkonsts != 0, capkonsts * 2, u32 16)
-      konsts = (ptr Val) (realloc(konsts, sizeof Val * usize capkonsts))
-    end
-    konsts[nkonsts] = v
-    let idx = nkonsts
-    nkonsts = nkonsts + 1
-    idx
-  end
-
-  static fun konst_get(k: u32, ok: ptr int): Val =
-    ok[0] = int (k < nkonsts)
-    select(ok[0] != 0, konsts[k], V_NIL)
+    V_NIL
   end
 
   static fun load_cell(f: ptr Fn, v: ptr Var): void =
@@ -3038,7 +3041,7 @@ c.unit lang = do
         if v.fact.k == F_FN then Ef(f, "push.k %s", v.fact.fn.name)
         else
           if v.fact.lit != null then gen(f, v.fact.lit, 1); return end
-          Ef(f, "push.k (ct %u)", konst (v.fact.val))
+          asm_fn_op(f.fid, BC_PUSH_K, i32 (asm_fn_const_val(f.fid, v.fact.val)))
         end
       end
       default do nil end
@@ -3084,16 +3087,10 @@ c.unit lang = do
       end
       if is_lit init != 0 then
         if small init != 0 then Ef(f, "mov.i r%d %lld", v.idx, llong (init.i)); return end
-        if init.k == N_STR then
-          bput(ref (f.code), "    mov.k r%d ", v.idx)
-          bput_str(ref (f.code), init.str, init.slen)
-          BLIT(ref (f.code), "\n")
-          return
-        end
-        var (arr char 64) t = zero; lit_text(init, t, 64)
-        Ef(f, "mov.k r%d %s", v.idx, t); return
+        asm_fn_opr(f.fid, BC_MOVK_R, v.idx, i32 (asm_fn_const_val(f.fid, lit_val init)))
+        return
       end
-      if init.k == N_CONST then Ef(f, "mov.k r%d (ct %u)", v.idx, konst (init.val)); return end
+      if init.k == N_CONST then asm_fn_opr(f.fid, BC_MOVK_R, v.idx, i32 (asm_fn_const_val(f.fid, init.val))); return end
       if init.k == N_VAR and init.vr.kind == V_LOCAL and init.vr.home == 1 and init.vr.boxed == 0 then
         Ef(f, "reg.load r%d %d", v.idx, init.vr.idx); return
       end
@@ -3128,15 +3125,13 @@ c.unit lang = do
     if nargs >= 2 then
       if k1 == HA_INT then Ef(f, "mov.i r1 %ld", v1)
       else if k1 == HA_STR then
-        BLIT(ref (f.code), "    mov.k r1 ")
-        bput_str(ref (f.code), s1, u32 (strlen s1))
-        BLIT(ref (f.code), "\n")
+        asm_fn_opr(f.fid, BC_MOVK_R, 1, i32 (asm_fn_const_val(f.fid, mk_ptr (grow_from_str(s1, u32 (strlen s1), null)))))
       else if k1 == HA_TEMP then Ef(f, "reg.load r1 %ld", v1)
       else E0(f, "mov.k r1 nil") end end end
     end
     if nargs >= 3 then
       if t2 >= 0 then Ef(f, "reg.load r2 %d", t2)
-      else Ef(f, "mov.k r2 %s", select(t2 == -1, "nil", select(t2 == -3, "true", "false"))) end
+      else asm_fn_opr(f.fid, BC_MOVK_R, 2, i32 (asm_fn_const_val(f.fid, select(t2 == -1, V_NIL, select(t2 == -3, V_TRUE, V_FALSE))))) end
     end
     Ef(f, "push.l %d", hv); E0(f, "obj.get.s sym.@meta"); Ef(f, "obj.get.s sym.%s", hook)
     Ef(f, "call_s.s %d", nargs)
@@ -3911,7 +3906,6 @@ c.unit lang = do
         heavy[i] = heavy[i] + 1
       end
     end
-    let (arr cstr 4) GK = [ "val", "u8", "i32", "f64" ]
     var int gk = 0
     if n.n > 0 and n.packed == 0 then
       var int all_i = 1; var int all_f = 1
@@ -3921,7 +3915,7 @@ c.unit lang = do
       end
       if all_i != 0 then gk = int GK_I32 else if all_f != 0 then gk = int GK_F64 end end
     end
-    if n.packed != 0 then E0(f, "grow.new boxed") else Ef(f, "grow.new %s", GK[gk]) end
+    if n.packed != 0 then E0(f, "grow.new boxed") else asm_fn_op(f.fid, BC_NEWGROW, i32 gk) end
     push f
     for i in range(0, n.n) do
       E0(f, "dup ()"); push f
@@ -4010,19 +4004,17 @@ c.unit lang = do
     switch (n.k):
       case(N_INT, N_NUM):
         if small n != 0 then Ef(f, "push.i %lld", llong (n.i))
-        else var (arr char 64) t = zero; lit_text(n, t, 64); Ef(f, "push.k %s", t) end
+        else asm_fn_op(f.fid, BC_PUSH_K, i32 (asm_fn_const_val(f.fid, lit_val n))) end
         push f; return
       end
       case(N_NIL) do E0(f, "push.nil ()"); push f; return end
       case(N_TRUE) do E0(f, "push.true ()"); push f; return end
       case(N_FALSE) do E0(f, "push.false ()"); push f; return end
       case(N_STR):
-        BLIT(ref (f.code), "    push.k ")
-        bput_str(ref (f.code), n.str, n.slen)
-        BLIT(ref (f.code), "\n")
+        asm_fn_op(f.fid, BC_PUSH_K, i32 (asm_fn_const_val(f.fid, mk_ptr (grow_from_str(n.str, n.slen, null)))))
         push f; return
       end
-      case(N_CONST) do Ef(f, "push.k (ct %u)", konst (n.val)); push f; return end
+      case(N_CONST) do asm_fn_op(f.fid, BC_PUSH_K, i32 (asm_fn_const_val(f.fid, n.val))); push f; return end
       case(N_META_ROOT) do E0(f, "global.get __meta"); push f; return end
       case(N_UNIT) do lerr(n.line, "() stands only for \"no arguments\"") end
       case(N_VAR) do load_var(f, n.vr); return end
@@ -4066,9 +4058,11 @@ c.unit lang = do
       case(N_GETF) do gen(f, n.a, 1); Ef(f, "obj.get.s sym.%s", n.name) end
       case(N_BIN):
         if n.op <= B_MUL and n.op != B_DIV and small (n.b) != 0 then
-          gen(f, n.a, 1); Ef(f, "%s.si %lld", BOPNAME[n.op], llong (n.b.i))
+          gen(f, n.a, 1)
+          let si_op = select(n.op == B_ADD, BC_ADD_SI, select(n.op == B_SUB, BC_SUB_SI, BC_MUL_SI))
+          asm_fn_op(f.fid, si_op, i32 (n.b.i))
         else
-          gen_pair(f, n.a, n.b); Ef(f, "%s.s ()", BOPNAME[n.op]); pop(f, 1)
+          gen_pair(f, n.a, n.b); asm_fn_op(f.fid, BOP_BC[n.op], 0); pop(f, 1)
         end
       end
       case(N_CALL) do gen_call_node(f, n, want); return end
@@ -4142,9 +4136,7 @@ c.unit lang = do
         else
           var (arr char 128) msg = zero
           snprintf(msg, 128, "'%s' is immutable (a `let` name: declare it with `var`)", n.vr.name)
-          BLIT(ref (f.code), "    push.k ")
-          bput_str(ref (f.code), msg, u32 (strlen msg))
-          BLIT(ref (f.code), "\n")
+          asm_fn_op(f.fid, BC_PUSH_K, i32 (asm_fn_const_val(f.fid, mk_ptr (grow_from_str(msg, u32 (strlen msg), null)))))
           E0(f, "pop.r r0"); E0(f, "global.get __meta"); E0(f, "obj.get.s sym.error"); E0(f, "call_s.s 1")
         end
         Ef(f, "jmp L%d", lend)
@@ -4303,6 +4295,7 @@ c.unit lang = do
   static fun finish_fn(f: ptr Fn): void =
     if f.coded != 0 then return end
     f.coded = 1
+    f.fid = asm_fn_open(f.name, f.nparams, f.nupv, f.vararg, f.nover)
     mark_tail(f, f.body)
     mark_returns(f, f.body)
     if f.over_last != null then f.over_lbl = label () + 1 end
@@ -4358,7 +4351,6 @@ c.unit lang = do
       E0(f, "type.check.s ()"); pop(f, 1)
       E0(f, "drop ()"); pop(f, 1)
     end
-    f.has_top = 1
     E0(f, "bind TOP")
     if f.is_main != 0 then
       let b = f.body
@@ -4384,6 +4376,7 @@ c.unit lang = do
     else
       gen_tail(f, f.body)
     end
+    f.proto = asm_fn_finish(f.fid, f.maxL + f.maxtemp)
   end
 
   -- ==========================================================================
@@ -4414,7 +4407,6 @@ c.unit lang = do
     if v.kind != V_GLOBAL or v.top == 2 then return end
     v.top = 2
     asm_global (v.gname)
-    bput(ref globals_decl, "  global %s = nil\n", v.gname)
   end
 
   static fun is_scalar_lit(n: ptr Node): int =
@@ -4678,37 +4670,7 @@ c.unit lang = do
     int (refs_closed n != 0 and node_ready n != 0)
   end
 
-  -- ---- Assembling Reachable Functions & Running Comptime Thunks ----
-  static fun fn_body_text(b: ptr Buf, f: ptr Fn): void =
-    if f.has_top != 0 then BLIT(b, "    label TOP = ()\n") end
-    for i in range(0, f.nlbls) do bput(b, "    label L%d = ()\n", f.lbls[i]) end
-    if f.code.p != null then bput_bytes(b, f.code.p, f.code.n) end
-  end
-
-  static fun fn_attrs(f: ptr Fn, out: ptr char): void =
-    out[0] = char 0
-    var int k = 0
-    if f.vararg != 0 then k = snprintf(out, 48, ", vararg = 1") end
-    if f.nover != 0 then snprintf(out + k, usize (48 - k), ", over = %d", f.nover) end
-  end
-
-  static fun fn_text(b: ptr Buf, f: ptr Fn, as_define: int): void =
-    if as_define != 0 then
-      if f.maxL + f.maxtemp != 0 then bput(b, "  define %s [locals = %d]:\n", f.name, f.maxL + f.maxtemp)
-      else bput(b, "  define %s:\n", f.name) end
-    else
-      var (arr char 48) va = zero
-      fn_attrs(f, va)
-      if f.nupv != 0 then
-        bput(b, "  func %s = [params = %d, locals = %d, upvs = %d%s]:\n", f.name, f.nparams, f.maxL + f.maxtemp, f.nupv, va)
-      else
-        bput(b, "  func %s = [params = %d, locals = %d%s]:\n", f.name, f.nparams, f.maxL + f.maxtemp, va)
-      end
-    end
-    fn_body_text(b, f)
-    BLIT(b, "  end\n")
-  end
-
+  -- ---- Assembling Reachable Functions & Running Comptime Thunks (Direct Binary) ----
   var (ptr (ptr Fn)) reach = null
   var int nreach = 0
   var int capreach = 0
@@ -4747,12 +4709,7 @@ c.unit lang = do
       reach[i].proto.src_line = u32 (reach[i].line)
     end
     for i in range(0, nreach) do
-      let f = reach[i]
-      finish_fn f
-      var Buf b = zero
-      fn_text(ref b, f, 0)
-      asm_text (b.p)
-      free (b.p)
+      finish_fn (reach[i])
     end
     nreach = 0
   end
@@ -4772,16 +4729,13 @@ c.unit lang = do
     let t = (ptr Fn) (calloc(1, sizeof Fn))
     snprintf(t.name, 40, "__ct_%d", nthunks); nthunks = nthunks + 1
     t.parent = F; t.is_thunk = 1; t.state = 2; t.body = n
-    finish_fn t
     nreach = 0; reach_node n; assemble_reach ()
     let mark = asm_mark ()
-    var Buf b = zero
-    fn_text(ref b, t, 0)
-    let p = asm_text (b.p); free (b.p)
+    finish_fn t
     memo_reset n
-    let k = jit_comptime(p.closure, lang_fuel, out, fresh_mask)
+    let k = jit_comptime(t.proto.closure, lang_fuel, out, fresh_mask)
     asm_pop_thunk mark
-    free (t.code.p); free (t.lbls); free t
+    free t
     k
   end
 
@@ -5520,7 +5474,7 @@ c.unit lang = do
     let src = (ptr char) (malloc (usize len + 1))
     if fread(src, 1, usize len, fp) != usize len then perror path; exit 2 end
     src[len] = char 0; fclose fp
-    asm_begin path; asm_set_consts konst_get
+    asm_begin path
     lex(src, path)
     scan_hooks ()
     let m = (ptr Fn) (calloc(1, sizeof Fn))
@@ -5557,35 +5511,8 @@ c.unit lang = do
     assemble_reach ()
     let p = asm_finish "main"
     if qasm != null then
-      var Buf out = zero
-      bput(ref out, "-- generated from %s\n", path)
-      for k in range(u32 0, nkonsts) do
-        var (arr char 64) d = zero
-        vm_format(konsts[k], d, 64)
-        bput(ref out, "-- ct %u = %s (computed at compile time)\n", k, d)
-      end
-      BLIT(ref out, "module:\n")
-      if globals_decl.n != 0 then bput_bytes(ref out, globals_decl.p, globals_decl.n) end
-      for i in range(0, nfns) do
-        if fns[i].state == 2 and fns[i].dead == 0 then
-          var (arr char 48) va = zero
-          fn_attrs(fns[i], va)
-          if fns[i].nupv != 0 then
-            bput(ref out, "  proto %s = [params = %d, upvs = %d%s]\n", fns[i].name, fns[i].nparams, fns[i].nupv, va)
-          else if va[0] != char 0 then
-            bput(ref out, "  proto %s = [params = %d%s]\n", fns[i].name, fns[i].nparams, va)
-          else
-            bput(ref out, "  proto %s = %d\n", fns[i].name, fns[i].nparams)
-          end end
-        end
-      end
-      BLIT(ref out, "  proto main = 0\n")
-      for i in range(0, nfns) do
-        if fns[i].state == 2 and fns[i].dead == 0 then fn_text(ref out, fns[i], 1) end
-      end
-      fn_text(ref out, m, 1)
-      BLIT(ref out, "  entry main\nend\n")
-      fputs(out.p, qasm)
+      fprintf(qasm, "-- generated from %s\n", path)
+      asm_dump(p, qasm)
     end
     p
   end

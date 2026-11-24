@@ -18,11 +18,10 @@ c.unit micro = do
 
   enum HoleIdx = [ H_NEXT = 0, H_TARGET = 1, H_BAIL = 2, H_A = 3, H_B = 4, H_C = 5, H_K64 = 6, H_K64B = 7 ]
 
-  struct MItem = [ op = int, a = i32, kind = int, lbl = int, is_long = int, pos = u32 ]
   struct MBuilder = [
     p = ptr Proto,
     root_idx = u32,
-    items = ptr MItem, nitems = int, capitems = int,
+    items = ptr PbItem, nitems = int, capitems = int,
     lbl_item = ptr int, nlbl = int, caplbl = int,
     finished = int
   ]
@@ -58,7 +57,7 @@ c.unit micro = do
   static fun add_item(b: ptr MBuilder, op: int, a: i32, kind: int, lbl: int): void =
     if b.nitems == b.capitems then
       b.capitems = select(b.capitems != 0, b.capitems * 2, 64)
-      b.items = (ptr MItem) (realloc(b.items, sizeof MItem * usize (b.capitems)))
+      b.items = (ptr PbItem) (realloc(b.items, sizeof PbItem * usize (b.capitems)))
       oom_check (b.items)
     end
     let it = ref (b.items[b.nitems]); b.nitems = b.nitems + 1
@@ -208,42 +207,10 @@ c.unit micro = do
       if b.lbl_item[j] < 0 then vm_error("micro: unbound label %d", j) end
     end
 
-    -- 2-pass jump layout with automatic BC_EXT widening (matches boot/asm.qz)
+    -- Shared 2-pass jump layout (`pb_layout` in boot/asm.qz)
     var (ptr u16) code = null
     var u32 ncode = 0
-    for forever do
-      var u32 pos = 0
-      for i in range(0, b.nitems) do
-        b.items[i].pos = pos
-        pos = pos + select(b.items[i].is_long != 0, u32 2, u32 1)
-      end
-      var int changed = 0
-      for i in range(0, b.nitems) do
-        let it = ref (b.items[i])
-        if it.kind != ARG_J then continue () end
-        let li = b.lbl_item[it.lbl]
-        let tpos = select(li < b.nitems, b.items[li].pos, pos)
-        let off = i32 tpos - i32 (it.pos + select(it.is_long != 0, u32 2, u32 1))
-        if off < -32768 or off > 32767 then vm_error "micro: jump offset out of range" end
-        it.a = off
-        if it.is_long == 0 and (off < -128 or off > 127) then it.is_long = 1; changed = 1 end
-      end
-      if changed == 0 then
-        code = (ptr u16) (calloc(usize (pos + 1), 2))
-        oom_check code
-        var u32 wn = 0
-        for i in range(0, b.nitems) do
-          let it = ref (b.items[i])
-          let v = u32 (it.a)
-          if it.is_long != 0 then
-            code[wn] = u16 ((BC_EXT << 8) | int ((v >> 8) & 255)); wn = wn + 1
-          end
-          code[wn] = u16 ((it.op << 8) | int (v & 255)); wn = wn + 1
-        end
-        ncode = wn
-        break ()
-      end
-    end
+    pb_layout(b.items, b.nitems, b.lbl_item, b.nlbl, ref code, ref ncode)
 
     let p = b.p
     p.code = code; p.ncode = ncode

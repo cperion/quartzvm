@@ -17,19 +17,10 @@ typedef struct Lit {
   char name[40];
 } Lit;
 
-typedef struct Item {
-  int op;
-  int32_t a;
-  int kind;
-  char label[40];
-  int line;
-  int is_long;
-  uint32_t pos;
-} Item;
-
 typedef struct Label {
   char name[40];
-  uint32_t item;
+  int item;
+  int id;
 } Label;
 
 typedef struct FnSrc {
@@ -39,12 +30,15 @@ typedef struct FnSrc {
   int nupv;
   char locnames[256][40];
   int nlocnames;
-  Item *items;
+  PbItem *items;
   int nitems;
   int capitems;
   Label *labels;
   int nlabels;
   int caplabels;
+  int *lbl_item;
+  int nlbl;
+  int caplbl;
   Lit *lits;
   uint32_t nlits;
   uint32_t caplits;
@@ -120,7 +114,12 @@ static Lit parse_lit_str(const char *s);
 static uint32_t add_const(FnSrc *f, Lit l);
 static int reg_of(const char *s);
 static long parse_int(const char *s);
+void pb_layout(PbItem *items, int nitems, const int *lbl_item, int nlbl, uint16_t **out, uint32_t *outn);
+static int ensure_lbl_slot(FnSrc *f);
+static int intern_lbl_name(FnSrc *f, const char *name);
+static int intern_lbl_num(FnSrc *f, int num);
 static void layout(FnSrc *f, uint16_t **out, uint32_t *outn);
+static void add_item_raw(FnSrc *f, int op, int32_t a, int kind, int lbl_slot);
 static void add_item(FnSrc *f, int op, int32_t a, int kind, const char *lbl);
 __attribute__((format(printf, 3, 4))) __attribute__((noreturn)) static void vfail_fn(Proto *p, uint32_t pc, const char *fmt, ...);
 static void verify(Proto *p);
@@ -164,6 +163,17 @@ Proto *asm_shell(const char *name, int nargs, int nupv);
 static void apply_fn_spec(QNode *spec, int *nargs, int *nlocals, int *nupv);
 static void parse_decl(QNode *st, int *first);
 static int parse_str(const char *src);
+int asm_fn_open(const char *name, int nargs, int nupv, int vararg, int over);
+void asm_fn_op(int fid, int op, int32_t a);
+void asm_fn_opr(int fid, int op, int reg, int32_t a);
+void asm_fn_jmp(int fid, int op, int lbl);
+void asm_fn_bind(int fid, int lbl);
+uint32_t asm_fn_const_val(int fid, Val v);
+uint32_t asm_fn_const_fn(int fid, const char *name);
+Proto *asm_fn_finish(int fid, int nlocals);
+static void dump_str_lit(FILE *out, const char *s, uint32_t len);
+static void dump_const(FILE *out, Val v);
+void asm_dump(Program *prog, FILE *out);
 Proto *asm_text(const char *text);
 int asm_mark(void);
 void asm_pop_thunk(int mark);
@@ -482,31 +492,28 @@ static long parse_int(const char *s) {
   return v;
 }
 
-static void layout(FnSrc *f, uint16_t **out, uint32_t *outn) {
+void pb_layout(PbItem *items, int nitems, const int *lbl_item, int nlbl, uint16_t **out, uint32_t *outn) {
   for (;;) {
     uint32_t pos = 0;
-    for (int i = 0; i < f->nitems; i++) {
-      f->items[i].pos = pos;
-      pos = pos + ((f->items[i].is_long != 0) ? (uint32_t)2 : (uint32_t)1);
+    for (int i = 0; i < nitems; i++) {
+      items[i].pos = pos;
+      pos = pos + ((items[i].is_long != 0) ? (uint32_t)2 : (uint32_t)1);
     }
     int changed = 0;
-    for (int i = 0; i < f->nitems; i++) {
-      Item *it = &f->items[i];
+    for (int i = 0; i < nitems; i++) {
+      PbItem *it = &items[i];
       if (it->kind != ARG_J) {
         continue;
       }
-      int li = -1;
-      for (int i_1 = 0; i_1 < f->nlabels; i_1++) {
-        if (strcmp(f->labels[i_1].name, it->label) == 0) {
-          li = i_1;
-        }
+      if ((it->lbl < 0) || (it->lbl >= nlbl) || (lbl_item[it->lbl] < 0)) {
+        die("undefined jump label");
       }
-      g_line = it->line;
-      if (li < 0) {
-        die("undefined label '%s'", it->label);
-      }
-      uint32_t tpos = (f->labels[li].item < (uint32_t)f->nitems) ? f->items[f->labels[li].item].pos : pos;
+      const int li = lbl_item[it->lbl];
+      uint32_t tpos = (li < nitems) ? items[li].pos : pos;
       int32_t off = (int32_t)tpos - (int32_t)(it->pos + ((it->is_long != 0) ? (uint32_t)2 : (uint32_t)1));
+      if ((off < -32768) || (off > 32767)) {
+        die("jump offset out of range");
+      }
       it->a = off;
       if ((it->is_long == 0) && ((off < -128) || (off > 127))) {
         it->is_long = 1;
@@ -515,9 +522,13 @@ static void layout(FnSrc *f, uint16_t **out, uint32_t *outn) {
     }
     if (changed == 0) {
       uint16_t *code = (uint16_t *)calloc((size_t)(pos + 1), 2);
+      if (code == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
       uint32_t n = 0;
-      for (int i = 0; i < f->nitems; i++) {
-        Item *it = &f->items[i];
+      for (int i = 0; i < nitems; i++) {
+        PbItem *it = &items[i];
         uint32_t v = (uint32_t)it->a;
         if (it->is_long != 0) {
           code[n] = (uint16_t)((BC_EXT << 8) | (int)((v >> 8) & 255));
@@ -533,21 +544,76 @@ static void layout(FnSrc *f, uint16_t **out, uint32_t *outn) {
   }
 }
 
-static void add_item(FnSrc *f, int op, int32_t a, int kind, const char *lbl) {
+static int ensure_lbl_slot(FnSrc *f) {
+  if (f->nlbl == f->caplbl) {
+    f->caplbl = (f->caplbl != 0) ? f->caplbl * 2 : 16;
+    f->lbl_item = (int *)realloc(f->lbl_item, sizeof(int) * (size_t)f->caplbl);
+  }
+  int id = f->nlbl;
+  f->nlbl = f->nlbl + 1;
+  f->lbl_item[id] = -1;
+  return id;
+}
+
+static int intern_lbl_name(FnSrc *f, const char *name) {
+  for (int i = 0; i < f->nlabels; i++) {
+    if ((f->labels[i].name[0] == name[0]) && (strcmp(f->labels[i].name, name) == 0)) {
+      return f->labels[i].id;
+    }
+  }
+  if (f->nlabels == f->caplabels) {
+    f->caplabels = (f->caplabels != 0) ? f->caplabels * 2 : 16;
+    f->labels = (Label *)realloc(f->labels, sizeof(Label) * (size_t)f->caplabels);
+  }
+  int slot = ensure_lbl_slot(f);
+  snprintf(f->labels[f->nlabels].name, 40, "%s", name);
+  f->labels[f->nlabels].item = -1;
+  f->labels[f->nlabels].id = slot;
+  f->nlabels = f->nlabels + 1;
+  return slot;
+}
+
+static int intern_lbl_num(FnSrc *f, int num) {
+  for (int i = 0; i < f->nlabels; i++) {
+    if (f->labels[i].item == num) {
+      return f->labels[i].id;
+    }
+  }
+  if (f->nlabels == f->caplabels) {
+    f->caplabels = (f->caplabels != 0) ? f->caplabels * 2 : 16;
+    f->labels = (Label *)realloc(f->labels, sizeof(Label) * (size_t)f->caplabels);
+  }
+  int slot = ensure_lbl_slot(f);
+  f->labels[f->nlabels].name[0] = 0;
+  f->labels[f->nlabels].item = num;
+  f->labels[f->nlabels].id = slot;
+  f->nlabels = f->nlabels + 1;
+  return slot;
+}
+
+static void layout(FnSrc *f, uint16_t **out, uint32_t *outn) {
+  for (int i = 0; i < f->nlabels; i++) {
+    int slot = f->labels[i].id;
+    if ((f->lbl_item[slot] < 0) && (f->labels[i].name[0] != 0)) {
+      die("undefined label '%s'", f->labels[i].name);
+    }
+  }
+  pb_layout(f->items, f->nitems, f->lbl_item, f->nlbl, out, outn);
+}
+
+static void add_item_raw(FnSrc *f, int op, int32_t a, int kind, int lbl_slot) {
   if (f->nitems == f->capitems) {
     f->capitems = (f->capitems != 0) ? f->capitems * 2 : 32;
-    f->items = (Item *)realloc(f->items, sizeof(Item) * (size_t)f->capitems);
+    f->items = (PbItem *)realloc(f->items, sizeof(PbItem) * (size_t)f->capitems);
   }
-  Item *it = &f->items[f->nitems];
+  PbItem *it = &f->items[f->nitems];
   f->nitems = f->nitems + 1;
-  memset(it, 0, sizeof(Item));
   it->op = op;
   it->a = a;
   it->kind = kind;
-  it->line = g_line;
-  if (lbl != NULL) {
-    snprintf(it->label, sizeof(it->label), "%s", lbl);
-  }
+  it->lbl = lbl_slot;
+  it->is_long = 0;
+  it->pos = 0;
   if ((kind == ARG_I) && ((a < -128) || (a > 127))) {
     if ((a < -32768) || (a > 32767)) {
       die("immediate %d out of range (use a constant)", (int)a);
@@ -560,6 +626,11 @@ static void add_item(FnSrc *f, int op, int32_t a, int kind, const char *lbl) {
     }
     it->is_long = 1;
   }
+}
+
+static void add_item(FnSrc *f, int op, int32_t a, int kind, const char *lbl) {
+  int slot = (lbl != NULL) ? intern_lbl_name(f, lbl) : -1;
+  add_item_raw(f, op, a, kind, slot);
 }
 
 __attribute__((format(printf, 3, 4))) __attribute__((noreturn)) static void vfail_fn(Proto *p, uint32_t pc, const char *fmt, ...) {
@@ -1412,13 +1483,8 @@ static int local_of(FnSrc *f, QNode *n) {
 }
 
 static void add_label(FnSrc *f, const char *name) {
-  if (f->nlabels == f->caplabels) {
-    f->caplabels = (f->caplabels != 0) ? f->caplabels * 2 : 16;
-    f->labels = (Label *)realloc(f->labels, sizeof(Label) * (size_t)f->caplabels);
-  }
-  snprintf(f->labels[f->nlabels].name, 40, "%s", name);
-  f->labels[f->nlabels].item = (uint32_t)f->nitems;
-  f->nlabels = f->nlabels + 1;
+  int slot = intern_lbl_name(f, name);
+  f->lbl_item[slot] = f->nitems;
 }
 
 static Lit q_parse_lit(QNode *n) {
@@ -3018,6 +3084,507 @@ static int parse_str(const char *src) {
   return first;
 }
 
+int asm_fn_open(const char *name, int nargs, int nupv, int vararg, int over) {
+  int i = find_src(name);
+  if (i < 0) {
+    fns = (FnSrc *)realloc(fns, sizeof(FnSrc) * (size_t)(nfns + 1));
+    i = nfns;
+    nfns = nfns + 1;
+    memset(&fns[i], 0, sizeof(FnSrc));
+    snprintf(fns[i].name, sizeof(fns[i].name), "%s", name);
+  }
+  FnSrc *f = &fns[i];
+  f->nargs = nargs;
+  f->nupv = nupv;
+  f->vararg = vararg;
+  f->over = over;
+  f->shell = 0;
+  f->linked = 0;
+  f->nitems = 0;
+  f->nlabels = 0;
+  f->nlbl = 0;
+  f->nlits = 0;
+  make_proto(i);
+  return i;
+}
+
+void asm_fn_op(int fid, int op, int32_t a) {
+  FnSrc *f = &fns[fid];
+  if ((op == BC_GETG) && (a == 0)) {
+    P.has_meta_root = 1;
+  }
+  if ((op == BC_SETF) && (a == (int32_t)SYM_META)) {
+    P.has_meta = 1;
+  }
+  add_item_raw(f, op, a, (int)bc_info[op].kind, -1);
+}
+
+void asm_fn_opr(int fid, int op, int reg, int32_t a) {
+  FnSrc *f = &fns[fid];
+  add_item_raw(f, op + reg, a, (int)bc_info[op].kind, -1);
+}
+
+void asm_fn_jmp(int fid, int op, int lbl) {
+  FnSrc *f = &fns[fid];
+  add_item_raw(f, op, 0, ARG_J, intern_lbl_num(f, lbl));
+}
+
+void asm_fn_bind(int fid, int lbl) {
+  FnSrc *f = &fns[fid];
+  int slot = intern_lbl_num(f, lbl);
+  f->lbl_item[slot] = f->nitems;
+}
+
+uint32_t asm_fn_const_val(int fid, Val v) {
+  Lit l = { .kind = 0, .v = v, .name = "" };
+  return add_const(&fns[fid], l);
+}
+
+uint32_t asm_fn_const_fn(int fid, const char *name) {
+  Lit l = { .kind = 1, .v = V_NIL, .name = "" };
+  snprintf(l.name, sizeof(l.name), "%s", name);
+  return add_const(&fns[fid], l);
+}
+
+Proto *asm_fn_finish(int fid, int nlocals) {
+  FnSrc *f = &fns[fid];
+  f->nlocals = nlocals;
+  link_fn(fid);
+  return f->proto;
+}
+
+static void dump_str_lit(FILE *out, const char *s, uint32_t len) {
+  fputc((int)'\"', out);
+  for (uint32_t i = (uint32_t)0; i < len; i++) {
+    const char ch = s[i];
+    switch (ch) {
+      case '\n': {
+        fputs("\\n", out);
+        break;
+      }
+      case '\t': {
+        fputs("\\t", out);
+        break;
+      }
+      case '\r': {
+        fputs("\\r", out);
+        break;
+      }
+      case '\\': {
+        fputs("\\\\", out);
+        break;
+      }
+      case '\"': {
+        fputs("\\\"", out);
+        break;
+      }
+      case (char)0: {
+        fputs("\\0", out);
+        break;
+      }
+      default: {
+        fputc((int)(uint8_t)ch, out);
+      }
+    }
+  }
+  fputc((int)'\"', out);
+}
+
+static void dump_const(FILE *out, Val v) {
+  if (v == V_NIL) {
+    fputs("nil", out);
+    return;
+  }
+  if (v == V_TRUE) {
+    fputs("true", out);
+    return;
+  }
+  if (v == V_FALSE) {
+    fputs("false", out);
+    return;
+  }
+  if (IS_INT(v)) {
+    fprintf(out, "%d", (int)AS_INT(v));
+    return;
+  }
+  if (IS_DBL(v)) {
+    char buf[64] = {0};
+    snprintf(buf, sizeof(buf), "%.17g", val_todbl(v));
+    if (strpbrk(buf, ".eni") == NULL) {
+      strncat(buf, ".0", sizeof(buf) - strlen(buf) - 1);
+    }
+    fputs(buf, out);
+    return;
+  }
+  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8)) {
+    ObjGrow *g = (ObjGrow *)AS_PTR(v);
+    dump_str_lit(out, (const char *)g->data, g->len);
+    return;
+  }
+  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_CLOSURE)) {
+    ObjClosure *cl = (ObjClosure *)AS_PTR(v);
+    fputs(cl->proto->name, out);
+    return;
+  }
+  char d[64] = {0};
+  vm_format(v, d, sizeof(d));
+  fprintf(out, "nil -- [[comptime: %s]]", d);
+}
+
+void asm_dump(Program *prog, FILE *out) {
+  fputs("module:\n", out);
+  for (uint32_t i = (uint32_t)1; i < prog->nglobals; i++) {
+    fprintf(out, "  global %s = nil\n", prog->gnames[i]);
+  }
+  for (int i = 0; i < prog->nprotos; i++) {
+    Proto *q = prog->protos[i];
+    if ((q->cfunc != NULL) || (q->code == NULL) || (q->name[0] == '@')) {
+      continue;
+    }
+    char spec[96] = {0};
+    if ((q->nupv != 0) || (q->vararg != 0) || (q->over != 0)) {
+      int k = snprintf(spec, sizeof(spec), "[params = %u", (uint32_t)q->nargs);
+      if (q->nupv != 0) {
+        k = k + snprintf(spec + k, sizeof(spec) - (size_t)k, ", upvs = %u", (uint32_t)q->nupv);
+      }
+      if (q->vararg != 0) {
+        k = k + snprintf(spec + k, sizeof(spec) - (size_t)k, ", vararg = 1");
+      }
+      if (q->over != 0) {
+        k = k + snprintf(spec + k, sizeof(spec) - (size_t)k, ", over = %u", (uint32_t)q->over);
+      }
+      snprintf(spec + k, sizeof(spec) - (size_t)k, "]");
+    } else {
+      snprintf(spec, sizeof(spec), "%u", (uint32_t)q->nargs);
+    }
+    fprintf(out, "  proto %s = %s\n", q->name, spec);
+  }
+  const char *const gk_names[5] = { "val", "u8", "i32", "f64", "boxed" };
+  for (int i = 0; i < prog->nprotos; i++) {
+    Proto *q = prog->protos[i];
+    if ((q->cfunc != NULL) || (q->code == NULL) || (q->name[0] == '@')) {
+      continue;
+    }
+    if (q->nlocals != 0) {
+      fprintf(out, "  define %s [locals = %u]:\n", q->name, (uint32_t)q->nlocals);
+    } else {
+      fprintf(out, "  define %s:\n", q->name);
+    }
+    for (uint32_t i_1 = (uint32_t)0; i_1 < q->ncode; i_1++) {
+      if (q->leader[i_1] != 0) {
+        fprintf(out, "    label L%u = ()\n", i_1);
+      }
+    }
+    uint32_t pc = 0;
+    while (pc < q->ncode) {
+      if (q->leader[pc] != 0) {
+        fprintf(out, "    bind L%u\n", pc);
+      }
+      Ins ins = bc_decode(q->code, pc);
+      uint32_t next = pc + (uint32_t)ins.len;
+      switch (ins.op) {
+        case BC_NOP: {
+          fputs("    nop ()\n", out);
+          break;
+        }
+        case BC_PUSH_R: {
+          fprintf(out, "    push.r r%d\n", ins.k);
+          break;
+        }
+        case BC_POP_R: {
+          fprintf(out, "    pop.r r%d\n", ins.k);
+          break;
+        }
+        case BC_INC_R: {
+          fprintf(out, "    reg.inc r%d\n", ins.k);
+          break;
+        }
+        case BC_DEC_R: {
+          fprintf(out, "    reg.dec r%d\n", ins.k);
+          break;
+        }
+        case BC_ADD_RI: {
+          fprintf(out, "    reg.add r%d %d\n", ins.k, (int)ins.a);
+          break;
+        }
+        case BC_MOVI_R: {
+          fprintf(out, "    mov.i r%d %d\n", ins.k, (int)ins.a);
+          break;
+        }
+        case BC_MOVK_R: {
+          fprintf(out, "    mov.k r%d ", ins.k);
+          dump_const(out, q->consts[ins.a]);
+          fputc(10, out);
+          break;
+        }
+        case BC_LDL_R: {
+          fprintf(out, "    reg.load r%d %d\n", ins.k, (int)ins.a);
+          break;
+        }
+        case BC_STL_R: {
+          fprintf(out, "    stl r%d %d\n", ins.k, (int)ins.a);
+          break;
+        }
+        case BC_PUSH_L: {
+          fprintf(out, "    push.l %d\n", (int)ins.a);
+          break;
+        }
+        case BC_POP_L: {
+          fprintf(out, "    pop.l %d\n", (int)ins.a);
+          break;
+        }
+        case BC_PUSH_I: {
+          fprintf(out, "    push.i %d\n", (int)ins.a);
+          break;
+        }
+        case BC_PUSH_K: {
+          fputs("    push.k ", out);
+          dump_const(out, q->consts[ins.a]);
+          fputc(10, out);
+          break;
+        }
+        case BC_PUSH_NIL: {
+          fputs("    push.nil ()\n", out);
+          break;
+        }
+        case BC_PUSH_TRUE: {
+          fputs("    push.true ()\n", out);
+          break;
+        }
+        case BC_PUSH_FALSE: {
+          fputs("    push.false ()\n", out);
+          break;
+        }
+        case BC_DUP: {
+          fputs("    dup ()\n", out);
+          break;
+        }
+        case BC_DROP: {
+          fputs("    drop ()\n", out);
+          break;
+        }
+        case BC_SWAP: {
+          fputs("    swap ()\n", out);
+          break;
+        }
+        case BC_ADD_S: {
+          fputs("    add.s ()\n", out);
+          break;
+        }
+        case BC_SUB_S: {
+          fputs("    sub.s ()\n", out);
+          break;
+        }
+        case BC_MUL_S: {
+          fputs("    mul.s ()\n", out);
+          break;
+        }
+        case BC_DIV_S: {
+          fputs("    div.s ()\n", out);
+          break;
+        }
+        case BC_MOD_S: {
+          fputs("    mod.s ()\n", out);
+          break;
+        }
+        case BC_BAND_S: {
+          fputs("    band.s ()\n", out);
+          break;
+        }
+        case BC_BOR_S: {
+          fputs("    bor.s ()\n", out);
+          break;
+        }
+        case BC_BXOR_S: {
+          fputs("    bxor.s ()\n", out);
+          break;
+        }
+        case BC_SHL_S: {
+          fputs("    shl.s ()\n", out);
+          break;
+        }
+        case BC_SHR_S: {
+          fputs("    shr.s ()\n", out);
+          break;
+        }
+        case BC_LT_S: {
+          fputs("    lt.s ()\n", out);
+          break;
+        }
+        case BC_LE_S: {
+          fputs("    le.s ()\n", out);
+          break;
+        }
+        case BC_GT_S: {
+          fputs("    gt.s ()\n", out);
+          break;
+        }
+        case BC_GE_S: {
+          fputs("    ge.s ()\n", out);
+          break;
+        }
+        case BC_EQ_S: {
+          fputs("    eq.s ()\n", out);
+          break;
+        }
+        case BC_NE_S: {
+          fputs("    ne.s ()\n", out);
+          break;
+        }
+        case BC_CONCAT_S: {
+          fputs("    concat.s ()\n", out);
+          break;
+        }
+        case BC_ADD_SI: {
+          fprintf(out, "    add.si %d\n", (int)ins.a);
+          break;
+        }
+        case BC_SUB_SI: {
+          fprintf(out, "    sub.si %d\n", (int)ins.a);
+          break;
+        }
+        case BC_MUL_SI: {
+          fprintf(out, "    mul.si %d\n", (int)ins.a);
+          break;
+        }
+        case BC_NEG_S: {
+          fputs("    neg.s ()\n", out);
+          break;
+        }
+        case BC_NOT_S: {
+          fputs("    not.s ()\n", out);
+          break;
+        }
+        case BC_BNOT_S: {
+          fputs("    bnot.s ()\n", out);
+          break;
+        }
+        case BC_JMP: {
+          fprintf(out, "    jmp L%u\n", (uint32_t)((int64_t)next + (int64_t)ins.a));
+          break;
+        }
+        case BC_JF: {
+          fprintf(out, "    jf L%u\n", (uint32_t)((int64_t)next + (int64_t)ins.a));
+          break;
+        }
+        case BC_JT: {
+          fprintf(out, "    jt L%u\n", (uint32_t)((int64_t)next + (int64_t)ins.a));
+          break;
+        }
+        case BC_CALL_STATIC: {
+          fprintf(out, "    call %s\n", ((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->name);
+          break;
+        }
+        case BC_CALL_S: {
+          fprintf(out, "    call_s.s %d\n", (int)ins.a);
+          break;
+        }
+        case BC_TAILCALL_STATIC: {
+          fprintf(out, "    tailcall %s\n", ((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->name);
+          break;
+        }
+        case BC_TAILCALL_S: {
+          fprintf(out, "    tailcall_s.s %d\n", (int)ins.a);
+          break;
+        }
+        case BC_RET: {
+          fputs("    ret.s ()\n", out);
+          break;
+        }
+        case BC_RET_N: {
+          fprintf(out, "    ret.n %d\n", (int)ins.a);
+          break;
+        }
+        case BC_RET_PASS: {
+          fputs("    ret.pass ()\n", out);
+          break;
+        }
+        case BC_GET_RET: {
+          fprintf(out, "    ret.get %d\n", (int)ins.a);
+          break;
+        }
+        case BC_PUSH_NRETS: {
+          fputs("    ret.count ()\n", out);
+          break;
+        }
+        case BC_ITER: {
+          fputs("    iter.s ()\n", out);
+          break;
+        }
+        case BC_GETG: {
+          fprintf(out, "    global.get %s\n", prog->gnames[ins.a]);
+          break;
+        }
+        case BC_SETG: {
+          fprintf(out, "    global.set.s %s\n", prog->gnames[ins.a]);
+          break;
+        }
+        case BC_NEWOBJ: {
+          fputs("    obj.new ()\n", out);
+          break;
+        }
+        case BC_GETF: {
+          fprintf(out, "    obj.get.s sym.%s\n", prog->syms[ins.a]);
+          break;
+        }
+        case BC_SETF: {
+          fprintf(out, "    obj.set.s sym.%s\n", prog->syms[ins.a]);
+          break;
+        }
+        case BC_NEWGROW: {
+          fprintf(out, "    grow.new %s\n", gk_names[((ins.a >= 0) && (ins.a < 5)) ? ins.a : 0]);
+          break;
+        }
+        case BC_GETI: {
+          fputs("    grow.get.s ()\n", out);
+          break;
+        }
+        case BC_SETI: {
+          fputs("    grow.set.s ()\n", out);
+          break;
+        }
+        case BC_PUSH: {
+          fputs("    grow.push.s ()\n", out);
+          break;
+        }
+        case BC_CHECK: {
+          fputs("    type.check.s ()\n", out);
+          break;
+        }
+        case BC_IS: {
+          fputs("    type.is.s ()\n", out);
+          break;
+        }
+        case BC_NEWCLO: {
+          fprintf(out, "    clo.alloc %s\n", ((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->name);
+          break;
+        }
+        case BC_SETU: {
+          fprintf(out, "    upv.set.s %d\n", (int)ins.a);
+          break;
+        }
+        case BC_GETU: {
+          fprintf(out, "    upv.get %d\n", (int)ins.a);
+          break;
+        }
+        case BC_PRINT: {
+          fputs("    io.print.s ()\n", out);
+          break;
+        }
+        default: {
+          fprintf(out, "    -- unknown op %d\n", ins.op);
+        }
+      }
+      pc = next;
+    }
+    fputs("  end\n", out);
+  }
+  if (prog->entry != NULL) {
+    fprintf(out, "  entry %s\n", prog->entry->name);
+  }
+  fputs("end\n", out);
+}
+
 Proto *asm_text(const char *text) {
   int line0 = g_line;
   int first = parse_str(text);
@@ -3061,6 +3628,7 @@ void asm_pop_thunk(int mark) {
     }
     free(fns[i].items);
     free(fns[i].labels);
+    free(fns[i].lbl_item);
     free(fns[i].lits);
     if (p != NULL) {
       free(p->code);

@@ -83,6 +83,8 @@ extern Val       g_globals[MAX_GLOBALS];
 extern Program*  g_prog;
 
 /* asm.c */
+typedef struct PbItem { int op; int32_t a; int kind; int lbl; int is_long; uint32_t pos; } PbItem;
+void     pb_layout(PbItem* items, int nitems, const int* lbl_item, int nlbl, uint16_t** out_code, uint32_t* out_ncode);
 Program* asm_load(const char* path);   /* assemble + verify a .qasm file; exits on error */
 int vm_pack_varargs(Proto* q, Val* regs, int nargs);   /* a call to q with nargs arguments in regs: the count q takes */
 GcRoots* gc_roots_mark(void);                          /* unwinding (@.scope): the GC root chain at a catch point */
@@ -90,10 +92,19 @@ void     gc_roots_reset(GcRoots* p);
 void     oracle_state_save(int* depth, uint32_t* lsp);
 void     oracle_state_restore(int depth, uint32_t lsp);
 Proto*   asm_register_proto(Proto* p); /* register + verify + attach runtime bytecode proto */
-/* Incremental assembly (a compiler that runs code while it compiles, lang.c): */
+/* Incremental & direct binary assembly (lang.c): */
 void     asm_begin(const char* path);                      /* the program and its meta root */
 uint32_t asm_global(const char* name);                     /* declare a mutable global */
 Proto*   asm_shell(const char* name, int nargs, int nupv); /* a function's proto before its code */
+int      asm_fn_open(const char* name, int nargs, int nupv, int vararg, int over);
+void     asm_fn_op(int fid, int op, int32_t a);
+void     asm_fn_opr(int fid, int op, int reg, int32_t a);
+void     asm_fn_jmp(int fid, int op, int lbl);
+void     asm_fn_bind(int fid, int lbl);
+uint32_t asm_fn_const_val(int fid, Val v);
+uint32_t asm_fn_const_fn(int fid, const char* name);
+Proto*   asm_fn_finish(int fid, int nlocals);
+void     asm_dump(Program* prog, FILE* out);               /* disassemble verified Program to valid .qasm */
 Proto*   asm_text(const char* text);                       /* assemble `func … end` blocks now */
 int      asm_mark(void);                                   /* save proto/fn count before a comptime thunk */
 void     asm_pop_thunk(int mark);                          /* discard ephemeral comptime thunk(s) */

@@ -88,6 +88,7 @@ let T_Program = c.ext_struct("Program", [
   has_meta = c.u8, has_meta_root = c.u8, upv_immutable = c.u8, has_vararg = c.u8
 ])
 let T_Ins = c.ext_struct("Ins", [ op = c.int, k = c.int, a = c.i32, len = c.int ])
+let T_PbItem = c.ext_struct("PbItem", [ op = c.int, a = c.i32, kind = c.int, lbl = c.int, is_long = c.int, pos = c.u32 ])
 let T_Site = c.ext_struct("Site", [
   p = c.ptr c.u8, kind = c.u8, sym = c.u8, is_jmp = c.u8,
   add = c.i32, insn = c.ptr c.u8, insn_end = c.ptr c.u8
@@ -241,7 +242,7 @@ let TYPE_BINDS = [
   ObjTable = T_ObjTable, ObjClosure = T_ObjClosure, ObjGrow = T_ObjGrow,
   ObjActor = T_ObjActor, CallFrame = T_CallFrame, ProtoHead = T_ProtoHead,
   VmGlobals = T_VmGlobals, AllocState = T_AllocState, GcRoots = T_GcRoots,
-  Proto = T_Proto, Program = T_Program, Ins = T_Ins, Site = T_Site,
+  Proto = T_Proto, Program = T_Program, Ins = T_Ins, PbItem = T_PbItem, Site = T_Site,
   GcStats = T_GcStats, BcInfo = T_BcInfo, PrimSel = T_PrimSel,
   BuiltinFn = T_BuiltinFn, HookCallFn = T_HookCallFn, VmFunc = T_VmFunc, IFunc = T_IFunc
 ]
@@ -504,10 +505,20 @@ let FN_BINDS = [
   [ "grow_geti_raw", fun (T_VAL, T_VAL, c.ptr T_GcRoots): T_VAL ],
   [ "grow_seti_raw", fun (T_VAL, T_VAL, T_VAL, c.ptr T_GcRoots): c.void ],
   [ "grow_push_raw", fun (T_VAL, T_VAL, c.ptr T_GcRoots): c.void ],
+  [ "pb_layout",     fun (c.ptr T_PbItem, c.int, c.ptr (c.const c.int), c.int, c.ptr (c.ptr c.u16), c.ptr c.u32): c.void ],
   [ "asm_load",      fun (c.cstr): c.ptr T_Program ],
   [ "asm_begin",     fun (c.cstr): c.void ],
   [ "asm_global",    fun (c.cstr): c.u32 ],
   [ "asm_shell",     fun (c.cstr, c.int, c.int): c.ptr T_Proto ],
+  [ "asm_fn_open",   fun (c.cstr, c.int, c.int, c.int, c.int): c.int ],
+  [ "asm_fn_op",     fun (c.int, c.int, c.i32): c.void ],
+  [ "asm_fn_opr",    fun (c.int, c.int, c.int, c.i32): c.void ],
+  [ "asm_fn_jmp",    fun (c.int, c.int, c.int): c.void ],
+  [ "asm_fn_bind",   fun (c.int, c.int): c.void ],
+  [ "asm_fn_const_val", fun (c.int, T_VAL): c.u32 ],
+  [ "asm_fn_const_fn",  fun (c.int, c.cstr): c.u32 ],
+  [ "asm_fn_finish", fun (c.int, c.int): c.ptr T_Proto ],
+  [ "asm_dump",      fun (c.ptr T_Program, c.ptr T_FILE): c.void ],
   [ "asm_text",      fun (c.cstr): c.ptr T_Proto ],
   [ "asm_mark",      fun (): c.int ],
   [ "asm_pop_thunk", fun (c.int): c.void ],

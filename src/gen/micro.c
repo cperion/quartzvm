@@ -17,19 +17,10 @@ typedef enum {
   H_K64B = 7,
 } HoleIdx;
 
-typedef struct MItem {
-  int op;
-  int32_t a;
-  int kind;
-  int lbl;
-  int is_long;
-  uint32_t pos;
-} MItem;
-
 typedef struct MBuilder {
   Proto *p;
   uint32_t root_idx;
-  MItem *items;
+  PbItem *items;
   int nitems;
   int capitems;
   int *lbl_item;
@@ -98,13 +89,13 @@ static MBuilder *get_b(Val v) {
 static void add_item(MBuilder *b, int op, int32_t a, int kind, int lbl) {
   if (b->nitems == b->capitems) {
     b->capitems = (b->capitems != 0) ? b->capitems * 2 : 64;
-    b->items = (MItem *)realloc(b->items, sizeof(MItem) * (size_t)b->capitems);
+    b->items = (PbItem *)realloc(b->items, sizeof(PbItem) * (size_t)b->capitems);
     if (b->items == NULL) {
       fprintf(stderr, "out of memory\n");
       exit(3);
     }
   }
-  MItem *it = &b->items[b->nitems];
+  PbItem *it = &b->items[b->nitems];
   b->nitems = b->nitems + 1;
   it->op = op;
   it->a = a;
@@ -313,51 +304,7 @@ static Val mb_finish(Val *a, int n, GcRoots *roots) {
   }
   uint16_t *code = NULL;
   uint32_t ncode = 0;
-  for (;;) {
-    uint32_t pos = 0;
-    for (int i = 0; i < b->nitems; i++) {
-      b->items[i].pos = pos;
-      pos = pos + ((b->items[i].is_long != 0) ? (uint32_t)2 : (uint32_t)1);
-    }
-    int changed = 0;
-    for (int i = 0; i < b->nitems; i++) {
-      MItem *it = &b->items[i];
-      if (it->kind != ARG_J) {
-        continue;
-      }
-      int li = b->lbl_item[it->lbl];
-      uint32_t tpos = (li < b->nitems) ? b->items[li].pos : pos;
-      int32_t off = (int32_t)tpos - (int32_t)(it->pos + ((it->is_long != 0) ? (uint32_t)2 : (uint32_t)1));
-      if ((off < -32768) || (off > 32767)) {
-        vm_error("micro: jump offset out of range");
-      }
-      it->a = off;
-      if ((it->is_long == 0) && ((off < -128) || (off > 127))) {
-        it->is_long = 1;
-        changed = 1;
-      }
-    }
-    if (changed == 0) {
-      code = (uint16_t *)calloc((size_t)(pos + 1), 2);
-      if (code == NULL) {
-        fprintf(stderr, "out of memory\n");
-        exit(3);
-      }
-      uint32_t wn = 0;
-      for (int i = 0; i < b->nitems; i++) {
-        MItem *it = &b->items[i];
-        uint32_t v = (uint32_t)it->a;
-        if (it->is_long != 0) {
-          code[wn] = (uint16_t)((BC_EXT << 8) | (int)((v >> 8) & 255));
-          wn = wn + 1;
-        }
-        code[wn] = (uint16_t)((it->op << 8) | (int)(v & 255));
-        wn = wn + 1;
-      }
-      ncode = wn;
-      break;
-    }
-  }
+  pb_layout(b->items, b->nitems, b->lbl_item, b->nlbl, &code, &ncode);
   Proto *p = b->p;
   p->code = code;
   p->ncode = ncode;
