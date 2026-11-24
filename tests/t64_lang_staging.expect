@@ -1,0 +1,21 @@
+known: chosen at generation time
+int f(int x, int n) {
+  int y = (x + 1);
+  if ((y < n)) {
+    log(y);
+    return y;
+  } else {
+    y = (y + 2);
+  }
+  for (int i = 0; i < n; i++) {
+    if (!(i < y)) {
+      return i;
+    }
+  }
+  while ((y < n)) {
+    y = (y + 1);
+  }
+  int r = y;
+  return r;
+}
+

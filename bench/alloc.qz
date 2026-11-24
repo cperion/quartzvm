@@ -1,0 +1,8 @@
+fun go(i, prev) =
+  if i < 10000000 then
+    def o = a = i, prev = prev end
+    o.prev = nil
+    go(i + 1, o)
+  else prev.a end
+end
+print go(0, nil)

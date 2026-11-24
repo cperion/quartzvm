@@ -1,0 +1,84 @@
+-- t49: the parameter rule — one bare parameter without parentheses, otherwise a parenthesized
+--      list or currying (`fun a fun b do … end`); the name goes right after `fun`
+
+let d = fun x do x * 2 end                    -- anonymous, one bare parameter
+print d 21
+fun double x = x * 2                     -- named
+print double 21
+fun sq x =                                     -- colon opens the body
+  x * x
+end
+print sq 7
+
+let add = fun a fun b do a + b end            -- curried
+print add 2 3
+print (add 10) 5                              -- partial application
+fun vol a b c = a * b * c        -- named, three stages
+print vol 2 3 4
+let add5 = vol 5 1                            -- two stages applied, one left
+print add5 4
+
+fun scale(k: dbl) v = v * k          -- parenthesized stage, then a bare one
+print scale 2.5 4.0
+
+def M =
+  fun sq x = x * x                       -- table entries
+  fun @neg a = [v = 0 - a.v, @meta = a@meta]
+end
+print M.sq 5
+let p = [v = 3, @meta = M]
+print (-p).v
+
+fun ev n = if n == 0 then true else od (n - 1) end   -- mutual recursion
+fun od n = if n == 0 then false else ev (n - 1) end
+print ev 10
+
+fun twice f x = f (f x)
+print twice double 5
+print twice (fun s do s .. "!" end) "hi"
+
+-- Option 1: symmetric currying (space-separated stages + curried `do(a)(b)` / `do(a) do(b)`)
+fun vol2 a b c = a * b * c
+print vol2 2 3 4
+let v2 = vol2 2 3
+print v2 5
+
+fun scale2(k: dbl) v = v * k
+print scale2 2.5 4.0
+
+fun clamp(lo: int, hi: int) x =
+  if x < lo then lo else if x > hi then hi else x end end
+end
+print clamp(0, 10) 15
+print clamp(0, 10) -3
+
+fun area(w: dbl)(h: dbl): dbl = w * h
+print area 3.0 4.0
+
+let add2 = fun a b do a + b end
+print add2 7 8
+print (fun a b do a * 10 + b end) 4 2
+
+print (fun helper x = x + 1 in helper 41 end)
+
+let vlam = do(a)(b)(c) a * b * c
+print vlam 2 3 4
+let vlam2 = vlam 5
+print vlam2 2 3
+
+let dlam = do(a) do(b) a + b
+print dlam 11 12
+let dlam1 = dlam 100
+print dlam1 23
+
+let paren_body = do(x) (x + 1)
+print paren_body 9
+
+-- Flat worker + self tail-call loop for both `fun a b` and `do(a)(b)` (200k iters would overflow if not flattened)
+fun sum_to n acc =
+  if n == 0 then acc else sum_to (n - 1) (acc + n) end
+end
+print sum_to 200000 0
+
+let sum_lam = do(n)(acc) if n == 0 then acc else sum_lam (n - 1) (acc + n) end
+print sum_lam 200000 0

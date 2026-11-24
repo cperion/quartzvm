@@ -1,0 +1,215 @@
+-- t58: Multiple return values (0..8), parallel assign, pure 0-value termination,
+--      unified stateful/iterator `loop`, and general `@iter` protocol
+
+-- 1. Multi-return functions, extra dropped, missing padded with nil, tail forwarding
+fun divmod(a, b) =
+  let q = int (a / b)
+  q, a - q * b
+end
+fun wrap_divmod(a, b) = divmod(a, b)
+fun triple x =
+  x, x * 2, x * 3
+end
+fun empty_fn() =
+end
+
+let q, r = divmod(17, 5)
+print q
+print r
+
+let q2, r2 = wrap_divmod(23, 7)
+print q2
+print r2
+
+let only_q = divmod(17, 5)
+print only_q
+
+let a1, a2, a3, a4 = triple 4
+print a1
+print a2
+print a3
+print a4
+
+let _, mid, _ = triple 10
+print mid
+
+print empty_fn()
+let e1, e2 = empty_fn()
+print e1
+print e2
+
+-- 2. Multi-let with `in ... end` + typed bindings + multi-var + parallel swap
+let res_in = let x: int, y: int = divmod(19, 4) in x * 10 + y end
+print res_in
+
+var s1, s2 = 10, 20
+s1, s2 = s2, s1
+print s1
+print s2
+
+var p = [x = 1, y = 2]
+p.x, p.y = p.y, p.x
+print p.x
+print p.y
+
+let g = [100, 200, 300]
+g[0], g[2] = g[2], g[0]
+print g[0]
+print g[2]
+
+-- 3. Stateful `loop` with pure 0-value termination
+let sum10 = for acc = 0, i = 0:
+  if i < 10 then acc + i, i + 1 end
+end
+print sum10
+
+let fa, fb = for a = 0, b = 1:
+  if a < 100 then b, a + b end
+end
+print fa
+print fb
+
+-- State can legitimately hold `nil` (1 value != 0 values!)
+let n3 = [v = 30, next = nil]
+let n2 = [v = 20, next = n3]
+let n1 = [v = 10, next = n2]
+let last_node, _ = for prev = nil, cur = n1:
+  if cur != nil then cur, cur.next end
+end
+print last_node.v
+
+-- 4. Custom multi-return iterator `range` + stateful fold + early 0-value stop
+fun range(lo, hi) =
+  fun i do if i < hi then i + 1, i end end, lo
+end
+
+var rsum = 0
+for x in range(1, 6):
+  rsum = rsum + x
+end
+print rsum
+
+let fold_sum = for acc = 0, x in range(1, 11):
+  acc + x
+end
+print fold_sum
+
+-- Early exit from fold when body yields 0 values (stops at first negative!)
+let nums = [3, 5, 7, -1, 100, 200]
+let prefix_sum = for acc = 0, x in nums:
+  if x >= 0 then acc + x end
+end
+print prefix_sum
+
+-- 5. Built-in `grow` default `@iter` across all grow kinds (i32, f64, u8/string, val)
+let gi = [1, 2, 3, 4]
+print (for acc = 0, x in gi do acc + x end)
+
+let gf = [1.5, 2.5, 3.0]
+print (for acc = 0.0, x in gf do acc + x end)
+
+let gs = "ABC"
+print (for acc = 0, b in gs do acc + b end)
+
+-- Iterator yielding `nil` as a legitimate value (0 values stops, NOT nil!)
+fun with_nils() =
+  let items = [1, nil, 2, nil, 3]
+  fun i do if i < items.len then i + 1, items[i] end end, 0
+end
+let cnt, non_nil_sum = for c = 0, s = 0, x in with_nils():
+  c + 1, if x == nil then s else s + x end
+end
+print cnt
+print non_nil_sum
+
+-- 6. Multi-value iterator (`pairs`: yields index + value)
+fun pairs arr =
+  fun i do if i < arr.len then i + 1, i, arr[i] end end, 0
+end
+let weighted = for acc = 0, i, x in pairs [10, 20, 30]:
+  acc + (i + 1) * x
+end
+print weighted
+
+-- 7. General `@iter` hook on a user-defined table/class!
+def Range =
+  fun new(cls, lo, hi) = [lo = lo, hi = hi, @meta = cls]
+  fun @iter self =
+    let hi = self.hi
+    fun i do if i < hi then i + 1, i end end, self.lo
+  end
+end
+Range@get = Range
+
+let rng = Range:new(10, 15)
+print (for acc = 0, x in rng do acc + x end)
+
+-- 8. Single-closure stateful iterator (no init value -> starts at nil)
+fun countdown n =
+  var k = n
+  fun _ do
+    if k > 0 then
+      let v = k
+      k = k - 1
+      nil, v
+    end
+  end
+end
+print (for acc = 0, x in countdown 5 do acc * 10 + x end)
+
+-- 9. Hot loop with range + grow (tests JIT inlining + K_VCLO 0-alloc)
+let big = grow.i32 500
+for i = 0:
+  if i < 500 then
+    big[i] = i + 1
+    i + 1
+  end
+end
+print (for acc = 0, x in big do acc + x end)
+
+-- 10. Virtual-register multi-return edge cases (VR_VCLO, aliases, 8-ret pressure, REP_F, K_SHAPE, RET_PASS)
+fun make_adder_pair(a, b) =
+  a + 1, fun x do x + b end
+end
+let p1, fn1 = make_adder_pair(10, 5)
+print p1
+print fn1(7)
+
+-- Same vclo returned twice + escaped into a grow (tests flush_vrets + GC)
+fun dup_clo(k) =
+  let f = fun x do x * k end
+  f, f
+end
+let dc1, dc2 = dup_clo(3)
+let saved_fns = [dc1, dc2]
+print saved_fns[0](4) + saved_fns[1](5)
+
+-- Aliased return values (r1 aliases r0)
+fun dup2(x) =
+  x, x
+end
+let da, db = dup2(42)
+print da + db
+
+-- 8 return values under caller register pressure
+fun ret8(n) =
+  n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7
+end
+fun use_ret8(x, y, z) =
+  let a, b, c, d, e, f, g, h = ret8(x + y)
+  a + b + c + d + e + f + g + h + z
+end
+print use_ret8(1, 2, 100)
+
+-- Doubles (REP_F) and tables (K_SHAPE / REP_PTR) in extra returns
+fun vec_pair(x, y) =
+  x * 1.5, y * 2.5, [a = x, b = y]
+end
+let vx, vy, vt = vec_pair(2.0, 4.0)
+print vx + vy + vt.a + vt.b
+
+-- Multi-level RET_PASS
+fun pass1(n) = ret8(n)
+fun pass2(n) = pass1(n)
+let pa, pb, pc, pd, pe, pf, pg, ph = pass2(10)
+print pa + ph

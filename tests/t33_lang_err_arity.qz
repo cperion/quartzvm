@@ -1,0 +1,2 @@
+fun f(a, b) = a + b
+print f 1

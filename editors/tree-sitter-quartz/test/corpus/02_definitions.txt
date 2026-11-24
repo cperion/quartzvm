@@ -1,0 +1,66 @@
+================================================================================
+definitions
+================================================================================
+
+fun add(a, b) = a + b
+fun scale(k: dbl) v = v * k
+export fun run(vm: ptr VM, n: int): i64 =
+  var int pc = 0
+  -1
+end
+let (arr cstr 3) names = x
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier))
+      (parameter
+        name: (identifier)))
+    body: (binary_expression
+      left: (identifier)
+      right: (identifier)))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier)))
+    parameters: (parameter)
+    body: (binary_expression
+      left: (identifier)
+      right: (identifier)))
+  (application
+    function: (identifier)
+    argument: (function_definition
+      name: (identifier)
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (type_application
+            (identifier)
+            (identifier)))
+        (parameter
+          name: (identifier)
+          type: (identifier))
+        return_type: (identifier))
+      body: (body
+        (let_declaration
+          declaration: (application
+            function: (identifier)
+            argument: (identifier))
+          value: (number))
+        (unary_expression
+          (number)))))
+  (let_declaration
+    declaration: (application
+      function: (parenthesized_expression
+        (application
+          function: (identifier)
+          argument: (identifier)
+          argument: (number)))
+      argument: (identifier))
+    value: (identifier)))

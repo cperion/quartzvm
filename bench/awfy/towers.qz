@@ -1,0 +1,60 @@
+-- AWFY Towers (ported from are-we-fast-yet/benchmarks/Lua/towers.lua)
+fun create_disk size = [size = size, next = nil]
+
+def Towers =
+  fun new cls = [piles = nil, moves_done = 0, @meta = cls]
+  fun push_disk(self, disk, pile) =
+    let top = self.piles[pile]
+    if top != nil then
+      if disk.size >= top.size then
+        print "error: big disk on smaller"
+      end
+    end
+    disk.next = top
+    self.piles[pile] = disk
+  end
+  fun pop_disk_from(self, pile) =
+    let top = self.piles[pile]
+    self.piles[pile] = top.next
+    top.next = nil
+    top
+  end
+  fun move_top_disk(self, from_pile, to_pile) =
+    self:push_disk(self:pop_disk_from from_pile, to_pile)
+    self.moves_done = self.moves_done + 1
+  end
+  fun build_tower_at(self, pile, disks) =
+    var i = disks
+    for i >= 1:
+      self:push_disk(create_disk i, pile)
+      i = i - 1
+    end
+  end
+  fun move_disks(self, disks, from_pile, to_pile) =
+    if disks == 1 then
+      self:move_top_disk(from_pile, to_pile)
+    else
+      let other_pile = 6 - from_pile - to_pile
+      self:move_disks(disks - 1, from_pile, other_pile)
+      self:move_top_disk(from_pile, to_pile)
+      self:move_disks(disks - 1, other_pile, to_pile)
+    end
+  end
+  fun benchmark self =
+    self.piles = grow.val 4
+    self:build_tower_at(1, 13)
+    self.moves_done = 0
+    self:move_disks(13, 1, 2)
+    self.moves_done
+  end
+end
+Towers@get = Towers
+
+let bench = Towers:new()
+var ok = true
+var iter = 0
+for iter < 100:
+  if bench:benchmark() != 8191 then ok = false end
+  iter = iter + 1
+end
+print ok

@@ -1,0 +1,1409 @@
+-- boot/grow.qz — Auto-specializing `grow`, strings, types, `union`, `@.scope`, `@.io`
+--
+-- Staging & zero-cost Quartz abstractions throughout:
+--   - `GROW_KINDS`: ONE table generates `geti`, `seti`, `push`, `pop`, `widen`, and typed constructors
+--   - `with_root` / `with_immortal`: zero-cost GC rooting & immortal-section combinators
+--   - `str_cmps`, `io_le_readers`, `io_bitops`: generated from declarative tables (unrolled LE reads!)
+--   - `reg_builtins`: table-driven builtin registration
+
+import lib.c
+import boot.spec.model
+
+c.unit grow_mod = do
+  use VM
+  include std.setjmp
+  include local.vm
+  include std.stdlib
+  include std.string
+
+  extern vm_to_str = fun (v: Val, roots: ptr GcRoots): Val
+
+  export var (ptr ObjTable) g_string_meta = null
+  export var (ptr ObjTable) g_grow_ns     = null
+  export var (ptr ObjTable) g_type_meta   = null
+  export var (ptr ObjTable) g_arrow_meta  = null
+  export var (ptr ObjTable) g_union_meta  = null
+  var (arr (ptr ObjTable) 12) g_prim_types = zero
+  var (ptr ObjClosure) g_union_fallback_clo = null
+  var (ptr ObjClosure) g_union_check_clo    = null
+  var (ptr ObjClosure) g_variant_check_clo  = null
+  var (ptr ObjClosure) g_variant_str_clo    = null
+  var (ptr ObjClosure) g_variant_eq_clo     = null
+  var (ptr Proto) g_grow_step_p = null
+  var (ptr Proto) g_grow_iter_p = null
+  var int g_script_argc = 0
+  var (ptr (ptr char)) g_script_argv = null
+
+  -- ==========================================================================
+  -- Zero-cost Quartz abstractions (inlined directly into fast C)
+  -- ==========================================================================
+  fun with_root(val_expr, roots, body) =
+    var Val _rv = val_expr
+    var GcRoots _rg = [ regs = ref _rv, mask = 1, fp = null, extent = 0, rawmask = 0, prev = null ]
+    if roots != null then gc_push_roots (ref _rg) end
+    body _rv
+    if roots != null then gc_pop_roots () end
+  end
+  fun with_immortal(g, body) =
+    let imm = g.h.flags & u8 OF_IMMORTAL
+    if imm != 0 then gc_immortal_begin () end
+    body ()
+    if imm != 0 then gc_immortal_end () end
+  end
+  fun slot_of(t, i) = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
+  fun reg_builtins(tbl, prefix, specs) =
+    for s in specs do
+      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn))))
+    end
+  end
+  fun as_i64_arg v = select(is_int v, i64 (as_int v), i64 (val_todbl v))
+
+  -- Single source of truth for the 4 specialized grow element kinds
+  let GROW_KINDS = [
+    [ tag = "GK_U8",  name = "u8",  cty = u8,  es = 1, nul = true,
+      load = do(p, i) mk_int (i32 (p[i])),
+      pop_clear = fun (p, i) do p[i] = 0 end,
+      can_store = do(v) is_int v,
+      store = fun (p, i, v) do p[i] = u8 (as_int v) end,
+      widen_dbl = false ],
+    [ tag = "GK_I32", name = "i32", cty = i32, es = 4, nul = false,
+      load = do(p, i) mk_int (p[i]),
+      pop_clear = nil,
+      can_store = do(v) is_int v,
+      store = fun (p, i, v) do p[i] = as_int v end,
+      widen_dbl = true ],
+    [ tag = "GK_F64", name = "f64", cty = f64, es = 8, nul = false,
+      load = do(p, i) val_mkdbl (p[i]),
+      pop_clear = nil,
+      can_store = do(v) (is_int v or is_dbl v),
+      store = fun (p, i, v) do p[i] = val_todbl v end,
+      widen_dbl = false ],
+    [ tag = "GK_VAL", name = "val", cty = Val, es = 8, nul = false,
+      load = do(p, i) p[i],
+      pop_clear = fun (p, i) do p[i] = V_NIL end,
+      can_store = nil,
+      store = fun (p, i, v) do p[i] = v end,
+      widen_dbl = false ]
+  ]
+
+  fun elem_size k = select(k == u8 GK_U8, u32 1, select(k == u8 GK_I32, u32 4, u32 8))
+
+  static fun alloc_raw(bytes: u32, roots: ptr GcRoots): ptr ObjRaw =
+    let r = (ptr ObjRaw) (gc_alloc(u32 (sizeof ObjRaw) + bytes, roots))
+    r.h.type = u8 OBJ_RAW; r.h.aux = bytes
+    r
+  end
+
+  static fun alloc_val_buf(cap: u32, roots: ptr GcRoots): ptr ObjArray =
+    let a = (ptr ObjArray) (gc_alloc(u32 (sizeof ObjArray + sizeof Val * usize cap), roots))
+    a.h.type = u8 OBJ_ARRAY; a.h.aux = cap
+    for i in range(u32 0, cap) do a.v[i] = V_NIL end
+    a
+  end
+
+  export fun grow_new(kind: u8, cap: u32, meta: ptr ObjTable, roots: ptr GcRoots): ptr ObjGrow =
+    var Val mv = select(meta != null, mk_ptr meta, V_NIL)
+    var GcRoots rm = [ regs = ref mv, mask = select(meta != null, u32 1, u32 0), fp = null, extent = 0, rawmask = 0, prev = null ]
+    if roots != null and meta != null then gc_push_roots (ref rm) end
+    let g = (ptr ObjGrow) (gc_alloc(GROW_SIZE, roots))
+    obj_init(ref (g.h), OBJ_GROW, u32 kind)
+    g.meta = meta; g.data = null; g.len = 0; g.cap = 0; g.buf = null
+    if roots != null and meta != null then gc_pop_roots () end
+    if kind == u8 GK_U8 or cap > 0 then
+      with_root(mk_ptr g, roots, fun _gv do
+        if kind == u8 GK_VAL then
+          let a = alloc_val_buf(cap, roots)
+          g.buf = ref (a.h); g.data = a.v; g.cap = cap
+        else if kind != u8 GK_EMPTY then
+          let bytes = cap * elem_size kind + select(kind == u8 GK_U8, u32 1, u32 0)
+          let r = alloc_raw(bytes, roots)
+          if bytes != 0 then memset(r.data, 0, usize bytes) end
+          g.buf = ref (r.h); g.data = r.data; g.cap = cap
+        end end
+      end)
+    end
+    g
+  end
+
+  export fun grow_from_str(s: cstr, len: u32, roots: ptr GcRoots): ptr ObjGrow =
+    let g = grow_new(u8 GK_U8, len, g_string_meta, roots)
+    if len != 0 then memcpy(g.data, s, usize len) end
+    ((ptr u8) (g.data))[len] = 0
+    g.len = len
+    g
+  end
+
+  static fun grow_reserve(g: ptr ObjGrow, need: u32, roots: ptr GcRoots): void =
+    if need <= g.cap then return end
+    let k = u8 (g.h.aux)
+    var u32 nc = select(g.cap != 0, g.cap, select(k == u8 GK_U8, u32 16, u32 8))
+    for nc < need do
+      if nc > (u32 1 << 26) then vm_error "grow: capacity overflow" end
+      nc = nc * 2
+    end
+    with_immortal(g, fun () do
+      with_root(mk_ptr g, roots, fun _gv do
+        if k == u8 GK_VAL then
+          let a = alloc_val_buf(nc, roots)
+          if g.len != 0 then memcpy(a.v, g.data, sizeof Val * usize (g.len)) end
+          g.buf = ref (a.h); g.data = a.v; g.cap = nc
+        else
+          let es = elem_size k
+          let r = alloc_raw(nc * es + select(k == u8 GK_U8, u32 1, u32 0), roots)
+          if g.len != 0 then memcpy(r.data, g.data, usize (g.len) * usize es) end
+          if k == u8 GK_U8 then r.data[g.len] = 0 end
+          g.buf = ref (r.h); g.data = r.data; g.cap = nc
+        end
+      end)
+    end)
+  end
+
+  static fun grow_widen(g: ptr ObjGrow, nk: u8, roots: ptr GcRoots): void =
+    let ok = u8 (g.h.aux)
+    if ok == nk then return end
+    g_vm.shape_epoch = g_vm.shape_epoch + 1
+    let n = g.len
+    let nc = select(g.cap > n, g.cap, select(n != 0, n, u32 8))
+    with_immortal(g, fun () do
+      with_root(mk_ptr g, roots, fun _gv do
+        if nk == u8 GK_F64 then
+          let r = alloc_raw(nc * 8, roots)
+          let d = (ptr f64) (r.data)
+          if ok == u8 GK_I32 then
+            let s = (ptr i32) (g.data)
+            for i in range(u32 0, n) do d[i] = f64 (s[i]) end
+          else if ok == u8 GK_U8 then
+            let s = (ptr u8) (g.data)
+            for i in range(u32 0, n) do d[i] = f64 (s[i]) end
+          end end
+          g.buf = ref (r.h); g.data = d; g.cap = nc; g.h.aux = GK_F64
+        else if nk == u8 GK_VAL then
+          let a = alloc_val_buf(nc, roots)
+          switch ok:
+            for gk in GROW_KINDS do
+              if gk.tag != "GK_VAL" then
+                case(lit(int, gk.tag)):
+                  let s = (ptr (gk.cty)) (g.data)
+                  for i in range(u32 0, n) do a.v[i] = gk.load(s, i) end
+                end
+              end
+            end
+          end
+          g.buf = ref (a.h); g.data = a.v; g.cap = nc; g.h.aux = GK_VAL
+        else
+          g.h.aux = u32 nk
+          grow_reserve(g, nc, roots)
+        end end
+      end)
+    end)
+  end
+
+  static fun as_grow(v: Val, what: cstr): ptr ObjGrow =
+    if not (is_obj(v, OBJ_GROW)) then vm_error("attempt to %s a non-grow value", what) end
+    as_ptr(ObjGrow, v)
+  end
+
+  static fun str_key_sym(kv: Val, out: ptr u32): int =
+    if not (is_str kv) then return 0 end
+    let g = as_ptr(ObjGrow, kv)
+    var (arr char 256) sbuf = undef
+    let buf = select(g.len < 256, sbuf, (ptr char) (malloc (usize (g.len) + 1)))
+    if g.len > 0 then memcpy(buf, g.data, usize (g.len)) end
+    buf[g.len] = 0
+    out[0] = asm_intern_sym buf
+    if g.len >= 256 then free buf end
+    1
+  end
+
+  -- Generated from GROW_KINDS!
+  export fun grow_geti_raw(gv: Val, iv: Val, roots: ptr GcRoots): Val =
+    if is_obj(gv, OBJ_TABLE) then
+      let t = as_ptr(ObjTable, gv)
+      var u32 sym = 0
+      let has_sym = str_key_sym(iv, ref sym)
+      if has_sym != 0 then
+        let idx = shape_find(t.h.aux, sym)
+        if idx >= 0 then return slot_of(t, u32 idx) end
+      end
+      var (ptr ObjTable) m = shape_meta (t.h.aux)
+      for hop in range(0, 16) do
+        if m == null then break () end
+        let gh_v = table_get(m, SYM_AT_GET)
+        if not (is_ptr gh_v) then break () end
+        let gh = as_hdr gh_v
+        if gh.type == OBJ_CLOSURE then
+          var (arr Val 2) av = [ gv, iv ]
+          return vm_call_closure(obj_as(ObjClosure, gh), av, 2, roots)
+        end
+        if gh.type == OBJ_TABLE then
+          let gt = obj_as(ObjTable, gh)
+          if has_sym != 0 then
+            let idx = shape_find(gt.h.aux, sym)
+            if idx >= 0 then return slot_of(gt, u32 idx) end
+          end
+          m = shape_meta (gt.h.aux)
+          continue ()
+        end
+        break ()
+      end
+      if has_sym != 0 then return V_NIL end
+      vm_error "cannot index table without @get hook"
+    end
+    let g = as_grow(gv, "index")
+    if not (is_int iv) then vm_error "grow index must be an int" end
+    let idx = as_int iv
+    if idx < 0 or u32 idx >= g.len then vm_error_bounds () end
+    switch g.h.aux:
+      for gk in GROW_KINDS do
+        case(lit(int, gk.tag)) do return gk.load((ptr (gk.cty)) (g.data), idx) end
+      end
+      default do vm_error_bounds () end
+    end
+    V_NIL
+  end
+
+  export fun grow_seti_raw(gv: Val, iv: Val, v: Val, roots: ptr GcRoots): void =
+    if is_obj(gv, OBJ_TABLE) then
+      let t = as_ptr(ObjTable, gv)
+      var u32 sym = 0
+      let has_sym = str_key_sym(iv, ref sym)
+      fun set_tbl () =
+        table_set_slot(ref gv, sym, v,
+          select(roots != null, roots.regs, (ptr Val) null),
+          select(roots != null, roots.fp,   (ptr Val) null),
+          select(roots != null, roots.extent, u32 0),
+          select(roots != null, roots.mask,   u32 0))
+      end
+      if has_sym != 0 and shape_find(t.h.aux, sym) >= 0 then set_tbl (); return end
+      let m = shape_meta (t.h.aux)
+      if m != null then
+        let sv = table_get(m, SYM_AT_SET)
+        if is_obj(sv, OBJ_CLOSURE) then
+          var (arr Val 3) av = [ gv, iv, v ]
+          vm_call_closure(as_ptr(ObjClosure, sv), av, 3, roots)
+          return
+        end
+      end
+      if has_sym != 0 then set_tbl (); return end
+      vm_error "cannot index-assign table without @set hook"
+    end
+    let g = as_grow(gv, "index-assign")
+    if not (is_int iv) then vm_error "grow index must be an int" end
+    let idx = as_int iv
+    if idx < 0 or u32 idx >= g.len then vm_error_bounds () end
+    switch g.h.aux:
+      for gk in GROW_KINDS do
+        case(lit(int, gk.tag)):
+          if gk.can_store == nil then
+            gk.store((ptr (gk.cty)) (g.data), idx, v)
+          else
+            if gk.can_store v then gk.store((ptr (gk.cty)) (g.data), idx, v); return end
+            if gk.widen_dbl then
+              if is_dbl v then grow_widen(g, u8 GK_F64, roots); ((ptr f64) (g.data))[idx] = val_todbl v; return end
+            end
+            grow_widen(g, u8 GK_VAL, roots)
+            ((ptr Val) (g.data))[idx] = v
+          end
+        end
+      end
+    end
+  end
+
+  export fun grow_push_raw(gv: Val, v: Val, roots: ptr GcRoots): void =
+    let g = as_grow(gv, "push to")
+    with_root(v, roots, fun vv do
+      if g.h.aux == GK_EMPTY then
+        let k = u8 (select(is_int vv, GK_I32, select(is_dbl vv, GK_F64, GK_VAL)))
+        grow_widen(g, k, roots)
+      end
+      fun push_val () =
+        grow_reserve(g, g.len + 1, roots)
+        ((ptr Val) (g.data))[g.len] = vv
+        g.len = g.len + 1
+      end
+      switch g.h.aux:
+        for gk in GROW_KINDS do
+          case(lit(int, gk.tag)):
+            if gk.can_store == nil then
+              push_val ()
+            else
+              if gk.can_store vv then
+                grow_reserve(g, g.len + 1, roots)
+                let p = (ptr (gk.cty)) (g.data)
+                gk.store(p, g.len, vv)
+                g.len = g.len + 1
+                if gk.nul then p[g.len] = 0 end
+              else
+                if gk.widen_dbl then
+                  if is_dbl vv then
+                    grow_widen(g, u8 GK_F64, roots)
+                    grow_reserve(g, g.len + 1, roots)
+                    ((ptr f64) (g.data))[g.len] = val_todbl vv
+                    g.len = g.len + 1
+                    break ()
+                  end
+                end
+                grow_widen(g, u8 GK_VAL, roots)
+                push_val ()
+              end
+            end
+          end
+        end
+      end
+    end)
+  end
+
+  export fun vm_grow_geti(g: Val, idx: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
+    grow_geti_raw(g, idx, select(regs != null, ref r, (ptr GcRoots) null))
+  end
+  export fun vm_grow_seti(regs: ptr Val, gi: u32, ii: u32, vi: u32, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
+    let bits = (u32 1 << gi) | (u32 1 << vi)
+    var GcRoots r = [ regs = regs, mask = mask | bits, fp = fp, extent = ext, rawmask = rawmask & ~bits, prev = null ]
+    grow_seti_raw(regs[gi], regs[ii], regs[vi], ref r)
+  end
+  export fun vm_grow_push(regs: ptr Val, gi: u32, vi: u32, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
+    let bits = (u32 1 << gi) | (u32 1 << vi)
+    var GcRoots r = [ regs = regs, mask = mask | bits, fp = fp, extent = ext, rawmask = rawmask & ~bits, prev = null ]
+    grow_push_raw(regs[gi], regs[vi], ref r)
+  end
+  export fun vm_grow_push_slow(g: ptr ObjGrow, v: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
+    var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
+    grow_push_raw(mk_ptr g, v, ref r)
+  end
+
+  -- ==========================================================================
+  -- String concat & `@string` metatable
+  -- ==========================================================================
+  fun is_string_grow v = is_str v and (as_ptr(ObjGrow, v)).meta == g_string_meta
+
+  static fun concat_two_raw(a: Val, b: Val, roots: ptr GcRoots): Val =
+    var (arr char 64) ba = undef
+    var (arr char 64) bb = undef
+    var cstr sa = null; var u32 la = 0
+    var cstr sb = null; var u32 lb = 0
+    fun extract(v, buf, sp, lp) =
+      if is_str v then
+        let g = as_ptr(ObjGrow, v)
+        c.set_ref(sp, cstr (g.data)); c.set_ref(lp, g.len)
+      else
+        vm_format(v, buf, sizeof buf)
+        c.set_ref(sp, buf); c.set_ref(lp, u32 (strlen buf))
+      end
+    end
+    extract(a, ba, sa, la)
+    extract(b, bb, sb, lb)
+    let tot = la + lb
+    var (arr char 256) sbuf = undef
+    let tmp = select(tot < u32 (sizeof sbuf), sbuf, (ptr char) (malloc (usize tot + 1)))
+    if tmp == null then vm_error "out of memory" end
+    if la != 0 then memcpy(tmp, sa, usize la) end
+    if lb != 0 then memcpy(tmp + la, sb, usize lb) end
+    tmp[tot] = 0
+    let out = grow_from_str(tmp, tot, roots)
+    if tmp != sbuf then free tmp end
+    mk_ptr out
+  end
+
+  export fun vm_concat_fold(a: Val, b: Val): Val =
+    let ta = val_tag a; let tb = val_tag b
+    let sa = is_string_grow a; let sb = is_string_grow b
+    if (sa or sb) and ta != TG_TABLE and tb != TG_TABLE and ta != TG_CLOSURE and tb != TG_CLOSURE and
+       (ta != TG_GROW or sa) and (tb != TG_GROW or sb) then
+      return concat_two_raw(a, b, null)
+    end
+    V_NIL
+  end
+
+  static fun str_at_concat(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    var Val va = a[0]; var Val vb = a[1]
+    if not (is_string_grow va) and (val_tag va == TG_TABLE or val_tag va == TG_GROW) then va = vm_to_str(va, roots); a[0] = va end
+    if not (is_string_grow vb) and (val_tag vb == TG_TABLE or val_tag vb == TG_GROW) then vb = vm_to_str(vb, roots); a[1] = vb end
+    concat_two_raw(va, vb, roots)
+  end
+  static fun str_at_str(a: ptr Val, n: int, roots: ptr GcRoots): Val = a[0]
+
+  static fun bytes_cmp(a: ptr ObjGrow, b: ptr ObjGrow): int =
+    let m = select(a.len < b.len, a.len, b.len)
+    let cmp = select(m != 0, memcmp(a.data, b.data, usize m), 0)
+    select(cmp != 0, cmp, select(a.len < b.len, -1, select(a.len > b.len, 1, 0)))
+  end
+  static fun as_u8(v: Val): ptr ObjGrow =
+    let g = as_grow(v, "compare")
+    if g.h.aux != GK_U8 then vm_error "expected byte/string grow" end
+    g
+  end
+  static fun str_at_eq(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if not (is_str (a[0])) or not (is_str (a[1])) then return V_FALSE end
+    let ga = as_ptr(ObjGrow, a[0]); let gb = as_ptr(ObjGrow, a[1])
+    mk_bool (ga.len == gb.len and (ga.len == 0 or memcmp(ga.data, gb.data, usize (ga.len)) == 0))
+  end
+  static fun str_at_ne(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    mk_bool (str_at_eq(a, n, roots) == V_FALSE)
+  end
+
+  -- Generate str_at_lt / le / gt / ge from one table
+  let STR_CMPS = [
+    [ name = "@lt", fn_name = "str_at_lt", cmp = do(x) x < 0 ],
+    [ name = "@le", fn_name = "str_at_le", cmp = do(x) x <= 0 ],
+    [ name = "@gt", fn_name = "str_at_gt", cmp = do(x) x > 0 ],
+    [ name = "@ge", fn_name = "str_at_ge", cmp = do(x) x >= 0 ]
+  ]
+  let BUILTIN_PARAMS = [ "a", "n", "r" ]
+  let BUILTIN_TYPES  = [ ptr Val, int, ptr GcRoots ]
+  fun def_builtin(name, body) =
+    c.fn_decl(name, BUILTIN_PARAMS, BUILTIN_TYPES, Val, [ link = "", attrs = "", cname = nil ], fun ps do
+      body(ps[0], ps[1], ps[2])
+    end)
+  end
+  let str_cmp_fns = grow ()
+  for sc in STR_CMPS do
+    let f = def_builtin(sc.fn_name, fun (a, n, r) do mk_bool (sc.cmp (bytes_cmp(as_u8 (a[0]), as_u8 (a[1])))) end)
+    str_cmp_fns:push [ name = sc.name, nargs = 2, fn = f ]
+  end
+
+  -- ==========================================================================
+  -- `@grow` constructors + push/pop/collect (generated from GROW_KINDS!)
+  -- ==========================================================================
+  static fun mk_sized(kind: u8, nval: Val, meta: ptr ObjTable, roots: ptr GcRoots): Val =
+    if not (is_int nval) or as_int nval < 0 then vm_error "grow: expected non-negative int length" end
+    let n = u32 (as_int nval)
+    let g = grow_new(kind, n, meta, roots)
+    g.len = n
+    mk_ptr g
+  end
+  let grow_ctor_fns = grow ()
+  for gk in GROW_KINDS do
+    let f = def_builtin("gb_" .. gk.name, fun (a, n, r) do mk_sized(u8 (lit(int, gk.tag)), a[0], null, r) end)
+    grow_ctor_fns:push [ name = gk.name, nargs = 1, fn = f ]
+  end
+
+  export fun gb_push_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    grow_push_raw(a[0], a[1], r)
+    V_NIL
+  end
+  static fun gb_pop(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let g = as_grow(a[0], "pop from")
+    if g.len == 0 then vm_error "grow: pop from empty grow" end
+    g.len = g.len - 1
+    let i = g.len
+    switch g.h.aux:
+      for gk in GROW_KINDS do
+        case(lit(int, gk.tag)):
+          let p = (ptr (gk.cty)) (g.data)
+          let out = gk.load(p, i)
+          if gk.pop_clear != nil then gk.pop_clear(p, i) end
+          return out
+        end
+      end
+      default do vm_error "grow: pop from empty grow" end
+    end
+    V_NIL
+  end
+  static fun gb_collect(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if r != null and gc_enabled != 0 then gc_collect r end
+    mk_int (gc_stats.collections)
+  end
+
+  export fun grow_init(): ptr ObjTable =
+    let sm = table_new_unrooted ()
+    g_string_meta = sm
+    reg_builtins(sm, "@string.", [
+      [ name = "@concat", nargs = 2, fn = str_at_concat ],
+      [ name = "@str",    nargs = 1, fn = str_at_str ],
+      [ name = "@eq",     nargs = 2, fn = str_at_eq ],
+      [ name = "@ne",     nargs = 2, fn = str_at_ne ]
+    ])
+    reg_builtins(sm, "@string.", str_cmp_fns)
+    let t = table_new_unrooted ()
+    g_grow_ns = t
+    reg_builtins(t, "@grow.", grow_ctor_fns)
+    reg_builtins(t, "@grow.", [
+      [ name = "push",    nargs = 2, fn = gb_push_fn ],
+      [ name = "pop",     nargs = 1, fn = gb_pop ],
+      [ name = "collect", nargs = 0, fn = gb_collect ]
+    ])
+    t
+  end
+
+  -- ==========================================================================
+  -- First-class Types & `union` (Church/Scott dispatch on typed shapes)
+  -- ==========================================================================
+  export fun type_prim_id(ty: Val): int =
+    if not (is_obj(ty, OBJ_TABLE)) then return -1 end
+    let t = as_ptr(ObjTable, ty)
+    for i in range(0, TY_VOID + 1) do
+      if g_prim_types[i] == t then return i end
+    end
+    -1
+  end
+
+  export fun type_table_to_shape(t: ptr ObjTable): u32 =
+    let tsh = t.h.aux
+    let nf = shape_nfields tsh
+    var u32 out = 0
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(tsh, int i)
+      let fv = slot_of(t, i)
+      let tid = type_prim_id fv
+      var int tg = FT_ANY
+      switch tid:
+        case TY_INT   do tg = TG_INT end
+        case TY_DBL   do tg = TG_DBL end
+        case TY_BOOL  do tg = TG_BOOL end
+        case TY_NIL   do tg = TG_NIL end
+        case TY_FN    do tg = TG_CLOSURE end
+        case TY_TABLE do tg = TG_TABLE end
+        case(TY_GROW, TY_STR) do tg = TG_GROW end
+        case TY_ACTOR do tg = TG_ACTOR end
+        default:
+          if tid < 0 and is_obj(fv, OBJ_TABLE) then tg = TG_TABLE end
+        end
+      end
+      out = shape_child(out, sym, tg)
+    end
+    out
+  end
+
+  static fun mk_prim_type(id: int, name: cstr): ptr ObjTable =
+    let t = table_new_unrooted ()
+    var Val tv = mk_ptr t
+    table_set_slot(ref tv, SYM_META, mk_ptr g_type_meta, null, null, 0, 0)
+    vm_set_field(t, "id", mk_int id)
+    vm_set_field(t, "name", mk_ptr (grow_from_str(name, u32 (strlen name), null)))
+    g_prim_types[id] = t
+    t
+  end
+
+  static fun type_at_str(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if is_obj(a[0], OBJ_TABLE) then
+      let nm = table_get(as_ptr(ObjTable, a[0]), asm_intern_sym "name")
+      if nm != V_NIL then return nm end
+    end
+    mk_ptr (grow_from_str("<type>", 6, roots))
+  end
+
+  static fun type_at_call(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let tid = type_prim_id (a[0])
+    if tid == TY_GROW then
+      if n == 1 then return mk_ptr (grow_new(u8 GK_EMPTY, 0, null, roots)) end
+      if n == 2 then return mk_sized(u8 GK_VAL, a[1], null, roots) end
+      vm_error "grow: expected 0 or 1 argument"
+    end
+    if n != 2 then vm_error("wrong number of arguments to type constructor (expected 1, got %d)", n - 1) end
+    let x = a[1]
+    switch tid:
+      case TY_INT:
+        if is_int x then return x end
+        if is_dbl x then return mk_int (i32 (val_todbl x)) end
+        if x == V_TRUE or x == V_FALSE then return mk_int (select(x == V_TRUE, 1, 0)) end
+        vm_error "int: cannot convert value to int"
+      end
+      case TY_DBL:
+        if is_int x or is_dbl x then return val_mkdbl (val_todbl x) end
+        vm_error "dbl: cannot convert value to dbl"
+      end
+      case TY_BOOL do return mk_bool (not (is_falsy x)) end
+      case TY_STR:
+        let s = vm_to_str(x, roots)
+        if is_str s then return s end
+        var (arr char 64) buf = undef
+        vm_format(s, buf, sizeof buf)
+        return mk_ptr (grow_from_str(buf, u32 (strlen buf), roots))
+      end
+      case TY_VAL do return x end
+      default do vm_error "type is not callable as a constructor" end
+    end
+    V_NIL
+  end
+
+  static fun uemit(code: ptr u16, n: ptr u32, op: int, k: int, a: i32): void =
+    let kind = int (bc_info[op].kind)
+    let wide = select(kind == ARG_I or kind == ARG_J, a < -128 or a > 127, a > 255)
+    if wide then
+      code[n[0]] = u16 ((BC_EXT << 8) | int ((u32 a >> 8) & 255))
+      n[0] = n[0] + 1
+    end
+    code[n[0]] = u16 (((op + k) << 8) | int (u32 a & 255))
+    n[0] = n[0] + 1
+  end
+
+  static fun payload_sym(i: int): u32 =
+    var (arr char 8) b = undef
+    snprintf(b, sizeof b, "_%d", i)
+    asm_intern_sym b
+  end
+
+  static fun union_check_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if not (is_obj(a[1], OBJ_TABLE)) then return V_FALSE end
+    let vm = shape_meta ((as_ptr(ObjTable, a[1])).h.aux)
+    if vm == null then return V_FALSE end
+    mk_bool (table_get(vm, asm_intern_sym "_union") == a[0])
+  end
+
+  static fun variant_check_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if not (is_obj(a[0], OBJ_TABLE)) or not (is_obj(a[1], OBJ_TABLE)) then return V_FALSE end
+    let im = table_get(as_ptr(ObjTable, a[0]), asm_intern_sym "_inst_meta")
+    let vm = shape_meta ((as_ptr(ObjTable, a[1])).h.aux)
+    mk_bool (vm != null and mk_ptr vm == im)
+  end
+
+  static fun union_str_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    mk_ptr (grow_from_str("<union>", 7, roots))
+  end
+
+  static fun variant_str_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let t = as_ptr(ObjTable, a[0])
+    let vm = shape_meta (t.h.aux)
+    let tagv = select(vm != null, table_get(vm, asm_intern_sym "_tag"), V_NIL)
+    let arfv = select(vm != null, table_get(vm, asm_intern_sym "_arity"), mk_int 0)
+    let ar = select(is_int arfv, int (as_int arfv), 0)
+    if ar == 0 and is_str tagv then return tagv end
+    let tname = select(is_str tagv, cstr ((as_ptr(ObjGrow, tagv)).data), cstr "<variant>")
+    var Val out = mk_ptr (grow_from_str(tname, u32 (strlen tname), roots))
+    var GcRoots ro = [ regs = ref out, mask = 1, fp = null, extent = 0, rawmask = 0, prev = null ]
+    if roots != null then gc_push_roots (ref ro) end
+    out = concat_two_raw(out, mk_ptr (grow_from_str("(", 1, roots)), roots)
+    for i in range(0, ar) do
+      if i > 0 then out = concat_two_raw(out, mk_ptr (grow_from_str(", ", 2, roots)), roots) end
+      let fv = table_get(t, payload_sym i)
+      out = concat_two_raw(out, vm_to_str(fv, roots), roots)
+    end
+    out = concat_two_raw(out, mk_ptr (grow_from_str(")", 1, roots)), roots)
+    if roots != null then gc_pop_roots () end
+    out
+  end
+
+  static fun variant_eq_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if not (is_obj(a[0], OBJ_TABLE)) or not (is_obj(a[1], OBJ_TABLE)) then return V_FALSE end
+    let ta = as_ptr(ObjTable, a[0]); let tb = as_ptr(ObjTable, a[1])
+    let ma = shape_meta (ta.h.aux); let mb = shape_meta (tb.h.aux)
+    if ma == null or ma != mb then return V_FALSE end
+    let arfv = table_get(ma, asm_intern_sym "_arity")
+    let ar = select(is_int arfv, int (as_int arfv), 0)
+    for i in range(0, ar) do
+      let sym = payload_sym i
+      if vm_vals_eq(table_get(ta, sym), table_get(tb, sym), roots) == 0 then return V_FALSE end
+    end
+    V_TRUE
+  end
+
+  static fun union_fallback_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let self = a[0]; let h = a[1]
+    if not (is_obj(h, OBJ_TABLE)) then vm_error "union switch expects a handler table" end
+    let under = table_get(as_ptr(ObjTable, h), asm_intern_sym "_")
+    if under != V_NIL then
+      if is_obj(under, OBJ_CLOSURE) then
+        let clo = as_ptr(ObjClosure, under)
+        let q = clo.proto
+        if q.nargs == 0 then return vm_call_closure(clo, null, 0, roots) end
+        if q.nargs == 1 then return vm_call_closure(clo, ref self, 1, roots) end
+        vm_error "union fallback handler '_' must take 0 or 1 argument"
+      end
+      return under
+    end
+    let vm = select(is_obj(self, OBJ_TABLE), shape_meta ((as_ptr(ObjTable, self)).h.aux), (ptr ObjTable) null)
+    let tagv = select(vm != null, table_get(vm, asm_intern_sym "_tag"), V_NIL)
+    let tn = select(is_str tagv, cstr ((as_ptr(ObjGrow, tagv)).data), cstr "?")
+    vm_error("union switch: missing handler for '%s'", tn)
+    V_NIL
+  end
+
+  fun finish_proto(p, buf, n) =
+    p.code = (ptr u16) (malloc (sizeof u16 * usize n))
+    memcpy(p.code, buf, sizeof u16 * usize n)
+    p.ncode = n
+    asm_register_proto p
+  end
+
+  static fun mk_variant_ctor_proto(vname: cstr, arity: int, pty: ptr (const Val), inst_meta: ptr ObjTable): ptr Proto =
+    let p = (ptr Proto) (calloc(1, sizeof Proto))
+    snprintf(p.name, sizeof (p.name), "ctor_%s", vname)
+    p.nargs = u8 (1 + arity); p.nlocals = 0; p.nconsts = u32 (arity + 1)
+    p.consts = (ptr Val) (calloc(usize (p.nconsts), sizeof Val))
+    for i in range(0, arity) do p.consts[i] = pty[i] end
+    p.consts[arity] = mk_ptr inst_meta
+    var (arr u16 128) buf = undef
+    var u32 n = 0
+    for i in range(0, arity) do
+      if type_prim_id (pty[i]) == TY_VAL then continue () end
+      uemit(buf, ref n, BC_PUSH_R, 1 + i, 0)
+      uemit(buf, ref n, BC_PUSH_K, 0, i32 i)
+      uemit(buf, ref n, BC_CHECK,  0, 0)
+      uemit(buf, ref n, BC_DROP,   0, 0)
+    end
+    uemit(buf, ref n, BC_NEWOBJ, 0, 0)
+    for i in range(0, arity) do
+      uemit(buf, ref n, BC_DUP,    0, 0)
+      uemit(buf, ref n, BC_PUSH_R, 1 + i, 0)
+      uemit(buf, ref n, BC_SETF,   0, i32 (payload_sym i))
+    end
+    uemit(buf, ref n, BC_DUP,    0, 0)
+    uemit(buf, ref n, BC_PUSH_K, 0, i32 arity)
+    uemit(buf, ref n, BC_SETF,   0, i32 SYM_META)
+    uemit(buf, ref n, BC_POP_R,  0, 0)
+    uemit(buf, ref n, BC_RET,    0, 0)
+    finish_proto(p, buf, n)
+  end
+
+  static fun mk_variant_dispatch_proto(vname: cstr, vsym: u32, arity: int): ptr Proto =
+    let p = (ptr Proto) (calloc(1, sizeof Proto))
+    snprintf(p.name, sizeof (p.name), "case_%s", vname)
+    p.nargs = 2; p.nlocals = 1; p.nconsts = 1
+    p.consts = (ptr Val) (calloc(1, sizeof Val))
+    p.consts[0] = mk_ptr g_union_fallback_clo
+    var (arr u16 128) buf = undef
+    var u32 n = 0
+    uemit(buf, ref n, BC_PUSH_R,   1, 0)
+    uemit(buf, ref n, BC_GETF,     0, i32 vsym)
+    uemit(buf, ref n, BC_DUP,      0, 0)
+    uemit(buf, ref n, BC_PUSH_NIL, 0, 0)
+    uemit(buf, ref n, BC_EQ_S,     0, 0)
+    let jt_pc = n
+    uemit(buf, ref n, BC_JT,       0, 0)
+    uemit(buf, ref n, BC_POP_L,    0, 0)
+    for i in down(arity, 0) do
+      uemit(buf, ref n, BC_PUSH_R, 0, 0)
+      uemit(buf, ref n, BC_GETF,   0, i32 (payload_sym i))
+      uemit(buf, ref n, BC_POP_R,  i, 0)
+    end
+    uemit(buf, ref n, BC_PUSH_L,   0, 0)
+    uemit(buf, ref n, BC_CALL_S,   0, i32 arity)
+    uemit(buf, ref n, BC_RET,      0, 0)
+    let fb_pc = n
+    buf[jt_pc] = u16 ((BC_JT << 8) | int ((fb_pc - (jt_pc + 1)) & 255))
+    uemit(buf, ref n, BC_DROP,     0, 0)
+    uemit(buf, ref n, BC_PUSH_K,   0, 0)
+    uemit(buf, ref n, BC_CALL_S,   0, 2)
+    uemit(buf, ref n, BC_RET,      0, 0)
+    finish_proto(p, buf, n)
+  end
+
+  static fun unpack_variant_types(sv: Val, out_pty: ptr Val): int =
+    if sv == V_NIL or type_prim_id sv == TY_VOID then return 0 end
+    if is_obj(sv, OBJ_TABLE) and shape_meta ((as_ptr(ObjTable, sv)).h.aux) == g_arrow_meta then
+      sv = table_get(as_ptr(ObjTable, sv), asm_intern_sym "in")
+      if sv == V_NIL or type_prim_id sv == TY_VOID then return 0 end
+    end
+    if is_obj(sv, OBJ_GROW) then
+      let g = as_ptr(ObjGrow, sv)
+      if g.len > 7 then vm_error "union variant cannot have more than 7 payload fields" end
+      for i in range(u32 0, g.len) do out_pty[i] = grow_geti_raw(sv, mk_int (i32 i), null) end
+      return int (g.len)
+    end
+    out_pty[0] = sv
+    1
+  end
+
+  export fun vm_union_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if not (is_obj(a[0], OBJ_TABLE)) then vm_error "union: expected a table of variants" end
+    let spec = as_ptr(ObjTable, a[0])
+    if g_prog != null then g_prog.has_meta = 1 end
+    let u = table_new_unrooted ()
+    var Val uv = mk_ptr u
+    table_set_slot(ref uv, SYM_META, mk_ptr g_union_meta, null, null, 0, 0)
+    let sh = spec.h.aux
+    let nf = shape_nfields sh
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(sh, int i)
+      let vname = select(g_prog != null and sym < g_prog.nsyms, cstr (g_prog.syms[sym]), cstr "V")
+      var (arr Val 7) pty = undef
+      let arity = unpack_variant_types(slot_of(spec, i), pty)
+
+      let inst_meta = table_new_unrooted ()
+      let disp_p = mk_variant_dispatch_proto(vname, sym, arity)
+      vm_set_field(inst_meta, "_union", uv)
+      vm_set_field(inst_meta, "_tag",   mk_ptr (grow_from_str(vname, u32 (strlen vname), null)))
+      vm_set_field(inst_meta, "_arity", mk_int arity)
+      vm_set_field(inst_meta, "@call",  mk_ptr (disp_p.closure))
+      vm_set_field(inst_meta, "@str",   mk_ptr g_variant_str_clo)
+      vm_set_field(inst_meta, "@eq",    mk_ptr g_variant_eq_clo)
+
+      let ctor_meta = table_new_unrooted ()
+      let ctor_p = mk_variant_ctor_proto(vname, arity, pty, inst_meta)
+      vm_set_field(ctor_meta, "@call",  mk_ptr (ctor_p.closure))
+      vm_set_field(ctor_meta, "@check", mk_ptr g_variant_check_clo)
+      vm_set_field(ctor_meta, "@str",   select(g_type_meta != null, table_get(g_type_meta, SYM_AT_STR), V_NIL))
+
+      let ctor = table_new_unrooted ()
+      var Val cv = mk_ptr ctor
+      table_set_slot(ref cv, SYM_META, mk_ptr ctor_meta, null, null, 0, 0)
+      vm_set_field(ctor, "_inst_meta", mk_ptr inst_meta)
+      vm_set_field(ctor, "name", mk_ptr (grow_from_str(vname, u32 (strlen vname), null)))
+      table_set_slot(ref uv, sym, cv, null, null, 0, 0)
+    end
+    uv
+  end
+
+  -- ==========================================================================
+  -- Built-in `@iter` for `grow`
+  -- ==========================================================================
+  export fun grow_iter_proto(): ptr Proto =
+    if g_grow_iter_p != null then return g_grow_iter_p end
+    gc_immortal_begin ()
+    let sp = (ptr Proto) (calloc(1, sizeof Proto))
+    snprintf(sp.name, sizeof (sp.name), "@grow_step")
+    sp.nargs = 1; sp.nlocals = 0; sp.nupv = 1
+    var (arr u16 32) sb = undef; var u32 sn = 0
+    let sym_len = asm_intern_sym "len"
+    uemit(sb, ref sn, BC_PUSH_R, 0, 0)
+    uemit(sb, ref sn, BC_GETU,   0, 0)
+    uemit(sb, ref sn, BC_GETF,   0, i32 sym_len)
+    uemit(sb, ref sn, BC_LT_S,   0, 0)
+    let jf_pc = sn
+    uemit(sb, ref sn, BC_JF,     0, 0)
+    uemit(sb, ref sn, BC_GETU,   0, 0)
+    uemit(sb, ref sn, BC_PUSH_R, 0, 0)
+    uemit(sb, ref sn, BC_GETI,   0, 0)
+    uemit(sb, ref sn, BC_POP_R,  1, 0)
+    uemit(sb, ref sn, BC_INC_R,  0, 0)
+    uemit(sb, ref sn, BC_RET_N,  0, 2)
+    let stop_pc = sn
+    sb[jf_pc] = u16 ((BC_JF << 8) | int ((stop_pc - (jf_pc + 1)) & 255))
+    uemit(sb, ref sn, BC_RET_N,  0, 0)
+    g_grow_step_p = finish_proto(sp, sb, sn)
+    g_grow_step_p.shape_pure = 1
+
+    let ip = (ptr Proto) (calloc(1, sizeof Proto))
+    snprintf(ip.name, sizeof (ip.name), "@grow_iter")
+    ip.nargs = 1; ip.nlocals = 0; ip.nupv = 0; ip.nconsts = 1
+    ip.consts = (ptr Val) (calloc(1, sizeof Val))
+    ip.consts[0] = mk_ptr (g_grow_step_p.closure)
+    var (arr u16 32) ib = undef; var u32 in_ = 0
+    uemit(ib, ref in_, BC_NEWCLO, 0, 0)
+    uemit(ib, ref in_, BC_DUP,    0, 0)
+    uemit(ib, ref in_, BC_PUSH_R, 0, 0)
+    uemit(ib, ref in_, BC_SETU,   0, 0)
+    uemit(ib, ref in_, BC_POP_R,  0, 0)
+    uemit(ib, ref in_, BC_MOVI_R, 1, 0)
+    uemit(ib, ref in_, BC_RET_N,  0, 2)
+    g_grow_iter_p = finish_proto(ip, ib, in_)
+    g_grow_iter_p.shape_pure = 1
+    gc_immortal_end ()
+    g_grow_iter_p
+  end
+
+  export fun vm_iter_init(v: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
+    let rp = select(regs != null, ref r, (ptr GcRoots) null)
+    if is_ptr v then
+      let h = as_hdr v
+      if h.type == OBJ_CLOSURE then g_vm.rets[1] = V_NIL; g_vm.nrets = 2; return v end
+      let m = select(h.type == OBJ_TABLE, shape_meta (h.aux),
+              select(h.type == OBJ_GROW,  (obj_as(ObjGrow, h)).meta, (ptr ObjTable) null))
+      if m != null then
+        let iv = table_get(m, SYM_AT_ITER)
+        if is_obj(iv, OBJ_CLOSURE) then
+          let step = vm_call_closure(as_ptr(ObjClosure, iv), ref v, 1, rp)
+          if g_vm.nrets < 2 then g_vm.rets[1] = V_NIL; g_vm.nrets = 2 end
+          return step
+        end
+      end
+      if h.type == OBJ_GROW then
+        let ip = grow_iter_proto ()
+        return vm_call_closure(ip.closure, ref v, 1, rp)
+      end
+    end
+    vm_error "value is not iterable"
+    V_NIL
+  end
+
+  -- ==========================================================================
+  -- Non-local `return`, `defer`, `@.trap_return`, `@.apply`, `@.error`
+  -- ==========================================================================
+  struct NlRec = forward
+  complete NlRec [
+    token = Val, defers = Val, v = Val, target = Val,
+    trap = int, odepth = int, olsp = u32,
+    jb = jmp_buf, cf = ptr CallFrame, roots = ptr GcRoots, r7 = Val,
+    prev = ptr NlRec
+  ]
+  tls var (ptr NlRec) nl_top = null
+
+  static fun nl_enter(rec: ptr NlRec, token: Val, defers: Val, trap: int): void =
+    memset(rec, 0, sizeof NlRec)
+    rec.token = token; rec.defers = defers; rec.trap = trap
+    rec.cf = g_vm.cf; rec.roots = gc_roots_mark (); rec.r7 = g_r7
+    oracle_state_save(ref (rec.odepth), ref (rec.olsp))
+    rec.prev = nl_top; nl_top = rec
+  end
+  static fun nl_restore(rec: ptr NlRec): void =
+    g_vm.cf = rec.cf; gc_roots_reset (rec.roots); g_r7 = rec.r7
+    oracle_state_restore(rec.odepth, rec.olsp)
+    nl_top = rec.prev
+  end
+  static fun nl_pending(rec: ptr NlRec): int =
+    int (is_obj(rec.defers, OBJ_GROW) and (as_ptr(ObjGrow, rec.defers)).len > 0)
+  end
+  noreturn static fun nl_unwind(token: Val, v: Val): void =
+    var (ptr NlRec) r = nl_top
+    for r != null do
+      if r.trap != 0 or r.token == token or nl_pending r != 0 then
+        r.v = v; r.target = token
+        longjmp(r.jb, 1)
+      end
+      r = r.prev
+    end
+    vm_error "return from a function that has already returned"
+  end
+  static fun nl_run_defers(defers: Val, keep0: Val, keep1: Val, r: ptr GcRoots): void =
+    if not (is_obj(defers, OBJ_GROW)) then return end
+    var (arr Val 3) keep = [ keep0, keep1, defers ]
+    var GcRoots kr = [ regs = keep, mask = 7, fp = null, extent = 0, rawmask = 0, prev = null ]
+    gc_push_roots (ref kr)
+    let saved_n = g_vm.nrets
+    var (arr Val 8) saved_rets = undef
+    memcpy(saved_rets, g_vm.rets, sizeof saved_rets)
+    let g = as_ptr(ObjGrow, defers)
+    for g.len > 0 do
+      let f = grow_geti_raw(keep[2], mk_int (i32 (g.len - 1)), null)
+      g.len = g.len - 1
+      if is_obj(f, OBJ_CLOSURE) then vm_call_closure(as_ptr(ObjClosure, f), null, 0, r) end
+    end
+    g_vm.nrets = saved_n
+    memcpy(g_vm.rets, saved_rets, sizeof saved_rets)
+    gc_pop_roots ()
+  end
+
+  static fun vm_scope_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    var NlRec rec = undef
+    nl_enter(ref rec, a[0], a[1], 0)
+    if setjmp (rec.jb) == 0 then
+      let res = vm_call_closure(as_ptr(ObjClosure, a[2]), null, 0, r)
+      nl_top = rec.prev
+      nl_run_defers(rec.defers, res, V_NIL, r)
+      return res
+    end
+    nl_restore (ref rec)
+    nl_run_defers(rec.defers, rec.v, rec.target, r)
+    if rec.target == rec.token then g_vm.nrets = 1; return rec.v end
+    nl_unwind(rec.target, rec.v)
+    V_NIL
+  end
+  static fun vm_return_to_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    nl_unwind(a[0], a[1])
+    V_NIL
+  end
+  static fun vm_trap_return_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if not (is_obj(a[0], OBJ_CLOSURE)) then vm_error("@.trap_return: expected closure, got %s", val_type_name (a[0])) end
+    var NlRec rec = undef
+    nl_enter(ref rec, V_NIL, V_NIL, 1)
+    var Val res = V_NIL
+    var int returned = 0
+    if setjmp (rec.jb) == 0 then
+      var (arr Val 1) arg = [ a[1] ]
+      res = vm_call_closure(as_ptr(ObjClosure, a[0]), arg, 1, r)
+      nl_top = rec.prev
+    else
+      nl_restore (ref rec)
+      res = rec.v; returned = 1
+    end
+    let t = table_new_unrooted ()
+    vm_set_field(t, "returned", select(returned != 0, V_TRUE, V_FALSE))
+    vm_set_field(t, "value", res)
+    g_vm.nrets = 1
+    mk_ptr t
+  end
+  -- `@.apply(f, a…, xs)`: call f with the arguments a… then the elements of xs. A function with more than 8
+  -- parameters takes those past the 7th as a list in its 8th (`Proto.over`): they are packed here.
+  static fun apply_arg(self: Val, nself: int, a: ptr Val, nfront: int, lst: Val, i: int): Val =
+    if i < nself then return self end
+    if i < nself + nfront then return a[1 + i - nself] end
+    grow_geti_raw(lst, mk_int (i32 (i - nself - nfront)), null)
+  end
+
+  static fun vm_apply_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n < 2 then vm_error "@.apply: needs a function and a list" end
+    var Val f = a[0]
+    let lst = a[n - 1]
+    if not (is_obj(lst, OBJ_GROW)) then vm_error("`xs...` spreads a list, got %s", val_type_name lst) end
+    var Val self = V_NIL
+    var int nself = 0
+    if is_obj(f, OBJ_TABLE) then
+      let m = shape_meta ((as_ptr(ObjTable, f)).h.aux)
+      let h = select(m != null, table_get(m, SYM_AT_CALL), V_NIL)
+      if not (is_obj(h, OBJ_CLOSURE)) then vm_error "attempt to call a table without @call" end
+      self = f; nself = 1; f = h
+    end
+    if not (is_obj(f, OBJ_CLOSURE)) then vm_error("attempt to call %s (not a function)", val_type_name f) end
+    let q = (as_ptr(ObjClosure, f)).proto
+    let nfront = n - 2
+    let nall = nself + nfront + int ((as_ptr(ObjGrow, lst)).len)
+    var (arr Val 9) args = undef
+    if q.over != 0 then
+      let want = 7 + int (q.over)
+      if nall != want then vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, want, nall) end
+      let ov = mk_ptr (grow_new(u8 GK_VAL, u32 (q.over), null, null))
+      for i in range(0, nall) do
+        let v = apply_arg(self, nself, a, nfront, lst, i)
+        if i < 7 then args[i] = v else grow_push_raw(ov, v, null) end
+      end
+      args[7] = ov
+      return vm_call_closure(as_ptr(ObjClosure, f), args, 8, r)
+    end
+    if nall > 8 then
+      if q.vararg != 0 then vm_error("more than 8 arguments to %s, which has a rest parameter", q.name) end
+      vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, int (q.nargs), nall)
+    end
+    for i in range(0, nall) do args[i] = apply_arg(self, nself, a, nfront, lst, i) end
+    vm_call_closure(as_ptr(ObjClosure, f), args, nall, r)
+  end
+  static fun vm_error_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if is_obj(a[0], OBJ_GROW) then
+      let g = as_ptr(ObjGrow, a[0])
+      vm_error("%.*s", int (g.len), cstr (g.data))
+    end
+    vm_error "error"
+    V_NIL
+  end
+
+  static fun vm_sym_name_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    if not (is_int (args[0])) then vm_error "@.sym_name: expected symbol id" end
+    let id = u32 (as_int (args[0]))
+    if g_prog == null or id >= g_prog.nsyms then vm_error "@.sym_name: unknown symbol id" end
+    let s = cstr (g_prog.syms[id])
+    mk_ptr (grow_from_str(s, u32 (strlen s), r))
+  end
+
+  static fun vm_fields_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    if not (is_obj(args[0], OBJ_TABLE)) then vm_error "@.fields: expected a table" end
+    let t = as_ptr(ObjTable, args[0])
+    let sh = t.h.aux
+    let nf = shape_nfields sh
+    let out = grow_new(u8 GK_VAL, nf, null, null)
+    let outv = mk_ptr out
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(sh, int i)
+      let sname = select(g_prog != null and sym < g_prog.nsyms, cstr (g_prog.syms[sym]), cstr "")
+      let e = table_new_unrooted ()
+      vm_set_field(e, "sym",  mk_int (i32 sym))
+      vm_set_field(e, "name", mk_ptr (grow_from_str(sname, u32 (strlen sname), null)))
+      vm_set_field(e, "val",  slot_of(t, i))
+      grow_push_raw(outv, mk_ptr e, null)
+    end
+    outv
+  end
+
+  export fun vm_set_args(argc: int, argv: ptr (ptr char)): void =
+    g_script_argc = argc; g_script_argv = argv
+  end
+
+  -- ==========================================================================
+  -- `@.io`: buffers, file I/O, strings, unrolled LE binary readers & bitops
+  -- ==========================================================================
+  static fun as_u8_grow(v: Val, what: cstr): ptr ObjGrow =
+    if not (is_obj(v, OBJ_GROW)) then vm_error("%s: expected string or byte buffer", what) end
+    let g = as_ptr(ObjGrow, v)
+    if g.h.aux == GK_EMPTY then grow_widen(g, u8 GK_U8, null) end
+    if g.h.aux != GK_U8 then vm_error("%s: expected u8 buffer / string", what) end
+    g
+  end
+
+  static fun io_buf_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    mk_ptr (grow_new(u8 GK_U8, 256, g_string_meta, null))
+  end
+  static fun io_append_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let dst = as_u8_grow(a[0], "@.io.append")
+    let src = as_u8_grow(a[1], "@.io.append")
+    if src.len > 0 then
+      grow_reserve(dst, dst.len + src.len, null)
+      memcpy((ptr u8) (dst.data) + dst.len, src.data, usize (src.len))
+      dst.len = dst.len + src.len
+      ((ptr u8) (dst.data))[dst.len] = 0
+    end
+    a[0]
+  end
+  static fun io_append_byte_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let dst = as_u8_grow(a[0], "@.io.append_byte")
+    if not (is_int (a[1])) then vm_error "@.io.append_byte: expected int" end
+    grow_reserve(dst, dst.len + 1, null)
+    ((ptr u8) (dst.data))[dst.len] = u8 (as_int (a[1]))
+    dst.len = dst.len + 1
+    ((ptr u8) (dst.data))[dst.len] = 0
+    a[0]
+  end
+  static fun io_append_slice_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let dst = as_u8_grow(a[0], "@.io.append_slice")
+    let src = as_u8_grow(a[1], "@.io.append_slice")
+    let off = as_i64_arg (a[2]); let len = as_i64_arg (a[3])
+    if off < 0 or len < 0 or u64 (off + len) > u64 (src.len) then vm_error "@.io.append_slice: out of bounds" end
+    if len > 0 then
+      grow_reserve(dst, dst.len + u32 len, null)
+      memcpy((ptr u8) (dst.data) + dst.len, (ptr u8) (src.data) + off, usize len)
+      dst.len = dst.len + u32 len
+      ((ptr u8) (dst.data))[dst.len] = 0
+    end
+    a[0]
+  end
+  static fun io_read_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let p = as_u8_grow(a[0], "@.io.read")
+    let path = (ptr char) (malloc (usize (p.len) + 1))
+    if p.len != 0 then memcpy(path, p.data, usize (p.len)) end
+    path[p.len] = 0
+    let fp = fopen(path, "rb")
+    if fp == null then free path; vm_error "@.io.read: cannot open file" end
+    fseek(fp, 0, SEEK_END)
+    let sz = ftell fp
+    fseek(fp, 0, SEEK_SET)
+    let g = grow_new(u8 GK_U8, select(sz > 0, u32 sz, u32 1), g_string_meta, null)
+    if sz > 0 then
+      if fread(g.data, 1, usize sz, fp) != usize sz then fclose fp; free path; vm_error "@.io.read: read failed" end
+      g.len = u32 sz
+      ((ptr u8) (g.data))[g.len] = 0
+    end
+    fclose fp; free path
+    mk_ptr g
+  end
+  static fun io_write_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let p = as_u8_grow(a[0], "@.io.write")
+    let b = as_u8_grow(a[1], "@.io.write")
+    let path = (ptr char) (malloc (usize (p.len) + 1))
+    if p.len != 0 then memcpy(path, p.data, usize (p.len)) end
+    path[p.len] = 0
+    let tmp = (ptr char) (malloc (usize (p.len) + 6))
+    snprintf(tmp, usize (p.len) + 6, "%s.tmp", path)
+    let fp = fopen(tmp, "wb")
+    if fp == null then free path; free tmp; vm_error "@.io.write: cannot open file" end
+    if b.len > 0 and fwrite(b.data, 1, usize (b.len), fp) != usize (b.len) then
+      fclose fp; free path; free tmp; vm_error "@.io.write: write failed"
+    end
+    fclose fp
+    if rename(tmp, path) != 0 then free path; free tmp; vm_error "@.io.write: rename failed" end
+    free path; free tmp
+    V_NIL
+  end
+  static fun io_eprint_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let s = as_u8_grow(a[0], "@.io.eprint")
+    if s.len != 0 then fwrite(s.data, 1, usize (s.len), stderr) end
+    fputc(10, stderr)
+    V_NIL
+  end
+  static fun io_exit_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    exit (select(is_int (a[0]), int (as_int (a[0])), 1))
+    V_NIL
+  end
+  static fun io_str_find_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let hay = as_u8_grow(a[0], "@.io.str_find")
+    let ndl = as_u8_grow(a[1], "@.io.str_find")
+    var i32 st = select(is_int (a[2]), as_int (a[2]), i32 0)
+    if st < 0 then st = 0 end
+    if u32 st > hay.len then return mk_int (-1) end
+    if ndl.len == 0 then return mk_int st end
+    if ndl.len > hay.len - u32 st then return mk_int (-1) end
+    let h = (ptr (const u8)) (hay.data)
+    let p = (ptr (const u8)) (ndl.data)
+    let lim = hay.len - ndl.len
+    for i in range(u32 st, lim + 1) do
+      if h[i] == p[0] and memcmp(h + i, p, usize (ndl.len)) == 0 then return mk_int (i32 i) end
+    end
+    mk_int (-1)
+  end
+  static fun io_str_sub_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let s = as_u8_grow(a[0], "@.io.str_sub")
+    var i64 st = as_i64_arg (a[1])
+    var i64 ln = as_i64_arg (a[2])
+    if st < 0 then st = 0 end
+    if u64 st >= u64 (s.len) or ln <= 0 then return mk_ptr (grow_from_str("", 0, null)) end
+    if u64 (st + ln) > u64 (s.len) then ln = i64 (s.len) - st end
+    mk_ptr (grow_from_str(cstr (s.data) + st, u32 ln, null))
+  end
+  static fun io_str_replace_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let s   = as_u8_grow(a[0], "@.io.str_replace")
+    let pat = as_u8_grow(a[1], "@.io.str_replace")
+    let rep = as_u8_grow(a[2], "@.io.str_replace")
+    if pat.len == 0 then return a[0] end
+    let out = grow_new(u8 GK_U8, s.len + 16, g_string_meta, null)
+    let h = (ptr (const u8)) (s.data)
+    let p = (ptr (const u8)) (pat.data)
+    var u32 i = 0
+    for i < s.len do
+      if i + pat.len <= s.len and h[i] == p[0] and memcmp(h + i, p, usize (pat.len)) == 0 then
+        if rep.len != 0 then
+          grow_reserve(out, out.len + rep.len, null)
+          memcpy((ptr u8) (out.data) + out.len, rep.data, usize (rep.len))
+          out.len = out.len + rep.len
+        end
+        i = i + pat.len
+      else
+        grow_reserve(out, out.len + 1, null)
+        ((ptr u8) (out.data))[out.len] = h[i]
+        out.len = out.len + 1; i = i + 1
+      end
+    end
+    ((ptr u8) (out.data))[out.len] = 0
+    mk_ptr out
+  end
+  static fun io_to_int_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if is_int (a[0]) then return a[0] end
+    if is_dbl (a[0]) then return mk_int (i32 (val_todbl (a[0]))) end
+    let s = as_u8_grow(a[0], "@.io.to_int")
+    var (arr char 64) buf = undef
+    let l = select(s.len < 63, s.len, u32 63)
+    if l != 0 then memcpy(buf, s.data, usize l) end
+    buf[l] = 0
+    mk_int (i32 (strtol(buf, null, 0)))
+  end
+  static fun io_to_upper_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let s = as_u8_grow(a[0], "@.io.to_upper")
+    let o = grow_new(u8 GK_U8, s.len + 1, g_string_meta, null)
+    for i in range(u32 0, s.len) do
+      let ch = ((ptr u8) (s.data))[i]
+      ((ptr u8) (o.data))[i] = select(ch >= 97 and ch <= 122, u8 (ch - 32), ch)
+    end
+    o.len = s.len
+    ((ptr u8) (o.data))[o.len] = 0
+    mk_ptr o
+  end
+  static fun io_cstr_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let s = as_u8_grow(a[0], "@.io.cstr")
+    let off = u64 (as_i64_arg (a[1]))
+    if off >= u64 (s.len) then return mk_ptr (grow_from_str("", 0, null)) end
+    let d = (ptr (const u8)) (s.data) + off
+    let maxl = s.len - u32 off
+    var u32 l = 0
+    for l < maxl and d[l] != 0 do l = l + 1 end
+    mk_ptr (grow_from_str(cstr d, l, null))
+  end
+  static fun io_hash_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let s = as_u8_grow(a[0], "@.io.hash")
+    var u32 h = lit(u32, "2166136261u")
+    let d = (ptr (const u8)) (s.data)
+    for i in range(u32 0, s.len) do
+      h = (h ^ u32 (d[i])) * lit(u32, "16777619u")
+    end
+    mk_int (i32 (h & lit(u32, "0x7FFFFFFFu")))
+  end
+
+  -- Staged unrolled little-endian binary readers (`u16`, `u32`, `i32`, `u64`, `i64`): ZERO runtime loops!
+  fun unrolled_read_le(g, off, nb) =
+    if off < 0 or u64 (off + nb) > u64 (g.len) then vm_error "@.io: binary read out of bounds" end
+    let p = (ptr (const u8)) (g.data) + off
+    var acc = u64 (p[nb - 1])
+    var k = nb - 2
+    for k >= 0 do acc = (acc << 8) | u64 (p[k]); k = k - 1 end
+    acc
+  end
+  let IO_LE_SPECS = [
+    [ name = "u16", nb = 2, box = do(v) mk_int (i32 v) ],
+    [ name = "u32", nb = 4, box = do(v) (let x = u32 v in select(x <= u32 INT32_MAX, mk_int (i32 x), val_mkdbl (f64 x)) end) ],
+    [ name = "i32", nb = 4, box = do(v) mk_int (i32 (u32 v)) ],
+    [ name = "u64", nb = 8, box = do(v) select(v <= u64 INT32_MAX, mk_int (i32 v), val_mkdbl (f64 v)) ],
+    [ name = "i64", nb = 8, box = do(v) (let x = i64 v in select(x >= i64 INT32_MIN and x <= i64 INT32_MAX, mk_int (i32 x), val_mkdbl (f64 x)) end) ]
+  ]
+  let io_extra_fns = grow ()
+  for sp in IO_LE_SPECS do
+    let f = def_builtin("io_" .. sp.name .. "_fn", fun (a, n, r) do
+      let v = unrolled_read_le(as_u8_grow(a[0], sp.name), as_i64_arg (a[1]), sp.nb)
+      sp.box v
+    end)
+    io_extra_fns:push [ name = sp.name, nargs = 2, fn = f ]
+  end
+
+  -- Staged bitwise builtins (`band`, `bor`, `bxor`, `bshl`, `bshr`) from one table
+  let IO_BIT_SPECS = [
+    [ name = "band", op = do(x, y) x & y ],
+    [ name = "bor",  op = do(x, y) x | y ],
+    [ name = "bxor", op = do(x, y) x ^ y ],
+    [ name = "bshl", op = do(x, y) x << (y & 31) ],
+    [ name = "bshr", op = do(x, y) x >> (y & 31) ]
+  ]
+  for bs in IO_BIT_SPECS do
+    let f = def_builtin("io_" .. bs.name .. "_fn", fun (a, n, r) do
+      mk_int (i32 (bs.op(u32 (as_int (a[0])), u32 (as_int (a[1])))))
+    end)
+    io_extra_fns:push [ name = bs.name, nargs = 2, fn = f ]
+  end
+
+  static fun io_init(): ptr ObjTable =
+    let io = table_new_unrooted ()
+    reg_builtins(io, "@.io.", [
+      [ name = "buf",          nargs = 0, fn = io_buf_fn ],
+      [ name = "append",       nargs = 2, fn = io_append_fn ],
+      [ name = "append_byte",  nargs = 2, fn = io_append_byte_fn ],
+      [ name = "append_slice", nargs = 4, fn = io_append_slice_fn ],
+      [ name = "read",         nargs = 1, fn = io_read_fn ],
+      [ name = "write",        nargs = 2, fn = io_write_fn ],
+      [ name = "eprint",       nargs = 1, fn = io_eprint_fn ],
+      [ name = "exit",         nargs = 1, fn = io_exit_fn ],
+      [ name = "str_find",     nargs = 3, fn = io_str_find_fn ],
+      [ name = "str_sub",      nargs = 3, fn = io_str_sub_fn ],
+      [ name = "str_replace",  nargs = 3, fn = io_str_replace_fn ],
+      [ name = "to_int",       nargs = 1, fn = io_to_int_fn ],
+      [ name = "to_upper",     nargs = 1, fn = io_to_upper_fn ],
+      [ name = "cstr",         nargs = 2, fn = io_cstr_fn ],
+      [ name = "hash",         nargs = 1, fn = io_hash_fn ]
+    ])
+    reg_builtins(io, "@.io.", io_extra_fns)
+    io
+  end
+
+  export fun meta_init(): ptr ObjTable =
+    let root  = table_new_unrooted ()
+    let micro = micro_init ()
+    let gr    = grow_init ()
+    let act   = actor_init ()
+
+    g_type_meta = table_new_unrooted ()
+    reg_builtins(g_type_meta, "@type.", [
+      [ name = "@str",  nargs = 1,   fn = type_at_str ],
+      [ name = "@call", nargs = 255, fn = type_at_call ]
+    ])
+    g_arrow_meta = table_new_unrooted ()
+
+    g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, BuiltinFn union_fallback_fn)
+    g_union_check_clo    = vm_mk_builtin("@union.@check",   2, BuiltinFn union_check_fn)
+    g_variant_check_clo  = vm_mk_builtin("@variant.@check", 2, BuiltinFn variant_check_fn)
+    g_variant_str_clo    = vm_mk_builtin("@variant.@str",   1, BuiltinFn variant_str_fn)
+    g_variant_eq_clo     = vm_mk_builtin("@variant.@eq",    2, BuiltinFn variant_eq_fn)
+    g_union_meta = table_new_unrooted ()
+    vm_set_field(g_union_meta, "@check", mk_ptr g_union_check_clo)
+    vm_set_field(g_union_meta, "@str",   mk_ptr (vm_mk_builtin("@union.@str", 1, BuiltinFn union_str_fn)))
+
+    fun attach_type_ns(ns, id_val, name_s) =
+      var Val nsv = mk_ptr ns
+      table_set_slot(ref nsv, SYM_META, mk_ptr g_type_meta, null, null, 0, 0)
+      vm_set_field(ns, "id", mk_int id_val)
+      vm_set_field(ns, "name", mk_ptr (grow_from_str(name_s, u32 (name_s.len), null)))
+      g_prim_types[id_val] = ns
+    end
+    attach_type_ns(gr,  TY_GROW,  "grow")
+    attach_type_ns(act, TY_ACTOR, "actor")
+
+    vm_set_field(root, "micro",  mk_ptr micro)
+    vm_set_field(root, "grow",   mk_ptr gr)
+    vm_set_field(root, "actor",  mk_ptr act)
+    vm_set_field(root, "string", mk_ptr g_string_meta)
+    vm_set_field(root, "type",   mk_ptr g_type_meta)
+    vm_set_field(root, "arrow",  mk_ptr g_arrow_meta)
+    vm_set_field(root, "extern_lib", mk_ptr (vm_extern_init ()))
+    vm_set_field(root, "extern", mk_ptr (vm_mk_builtin("extern", 1, BuiltinFn vm_extern_path_fn)))
+    vm_set_field(root, "union",  mk_ptr (vm_mk_builtin("union",  1, BuiltinFn vm_union_fn)))
+    reg_builtins(root, "@.", [
+      [ name = "sym_name",    nargs = 1,   fn = vm_sym_name_fn ],
+      [ name = "fields",      nargs = 1,   fn = vm_fields_fn ],
+      [ name = "error",       nargs = 1,   fn = vm_error_builtin ],
+      [ name = "scope",       nargs = 3,   fn = vm_scope_builtin ],
+      [ name = "return_to",   nargs = 2,   fn = vm_return_to_builtin ],
+      [ name = "trap_return", nargs = 2,   fn = vm_trap_return_builtin ],
+      [ name = "apply",       nargs = 255, fn = vm_apply_builtin ]
+    ])
+    vm_set_field(root, "io", mk_ptr (io_init ()))
+
+    let argv_g = grow_new(u8 GK_VAL, select(g_script_argc > 0, u32 g_script_argc, u32 1), null, null)
+    for i in range(0, g_script_argc) do
+      grow_push_raw(mk_ptr argv_g, mk_ptr (grow_from_str(g_script_argv[i], u32 (strlen (g_script_argv[i])), null)), null)
+    end
+    vm_set_field(root, "args", mk_ptr argv_g)
+
+    -- Register all primitive type values from MODEL.PRIM_TYPES (skipping grow/actor already attached)
+    for pt in MODEL.PRIM_TYPES do
+      if pt.name != "grow" and pt.name != "actor" then
+        vm_set_field(root, pt.name, mk_ptr (mk_prim_type(lit(int, pt.id), pt.name)))
+      end
+    end
+    vm_set_field(root, "ptr", mk_ptr (g_prim_types[TY_TABLE]))
+    root
+  end
+end
+
+[ name = "grow", text = grow_mod.text, write = fun (self, dir) do @.io.write(dir .. "/grow.c", self.text) end ]:write (if (@.args).len > 0 then (@.args)[0] else "build/gen" end)

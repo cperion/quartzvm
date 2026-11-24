@@ -1,0 +1,51 @@
+-- t54: the call rule — juxtaposition applies one argument (`f a b` is `(f a) b`); several arguments
+--      go in a touching, comma-separated list `f(a, b)`; `f ()` and `f()` call with none
+
+fun clamp(x, lo, hi) = if x < lo then lo else if x > hi then hi else x end end
+print clamp(7.5, 0.0, 5.0)
+print clamp(2 - 3, 0, 10)                       -- arguments are full expressions
+print clamp(
+  50,
+  0,
+  10
+)                                               -- newlines inside the list
+
+fun double x = x * 2
+print double 21                                 -- unary: juxtaposition ...
+print double(21)                                -- ... or parentheses
+print double (20 + 1)                           -- a parenthesized expression is one argument
+
+fun add a b = a + b                    -- curried: no parentheses, no commas
+print add 2 3
+print add(2) 3
+let inc = add 1
+print inc 41
+
+fun now() = 42
+print now ()
+print now()
+
+fun h(a, b) = a * b
+print h(double 2, double(3))                    -- juxtaposition inside an argument
+print (fun x do x * 3 end)(4)                   -- calling an expression
+fun pick x = if x then h else add end
+print pick(true)(6, 7)                          -- calling a call's result
+print pick false 1 2                            -- unary all the way: ((pick false) 1) 2
+
+def V =
+  fun dot(self, o) = self.x * o.x + self.y * o.y
+  fun scale(self, k) = [x = self.x * k, y = self.y * k, @meta = self@meta]
+  fun len2 self = self:dot self
+end
+V@get = V
+let v = [x = 3, y = 4, @meta = V]
+print v:dot v                                   -- one method argument
+print v:scale(2):len2                           -- several in parentheses, then chained
+print (v:scale(2)).x
+
+let f = do(a, b) a - b                          -- lambdas list parameters with commas too
+print f(10, 3)
+
+union Shape = [Circle = dbl, Rect = [dbl, dbl]]
+let r = Shape.Rect(3.0, 4.0)                    -- constructors take an argument list
+print r

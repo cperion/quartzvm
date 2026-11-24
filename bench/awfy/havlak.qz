@@ -1,0 +1,690 @@
+-- AWFY Havlak (ported from are-we-fast-yet/benchmarks/Lua/havlak.lua + som.lua)
+fun imax(a, b) = if a > b then a else b end
+fun mod_pow2(a, n) = a - (int (a / n)) * n
+fun bxor16(a, b) =
+  var x = a
+  var y = b
+  var r = 0
+  var bit = 1
+  var i = 0
+  for i < 16:
+    let xh = int (x / 2.0)
+    let yh = int (y / 2.0)
+    let xb = x - xh * 2
+    let yb = y - yh * 2
+    if xb != yb then r = r + bit end
+    x = xh
+    y = yh
+    bit = bit * 2
+    i = i + 1
+  end
+  r
+end
+
+-- ---- som.Vector ----
+let VEC_INIT = 10
+def Vector =
+  fun new(cls, size) =
+    let cap = if size == nil then 0 else size end
+    let st = if cap > 0 then grow.val (cap + 1) else nil end
+    [storage = st, cap = cap, first_idx = 1, last_idx = 1, @meta = cls]
+  end
+  fun at(self, idx) =
+    if self.storage == nil then nil
+    else
+      if idx > self.cap then nil else self.storage[idx] end
+    end
+  end
+  fun at_put(self, idx, val) =
+    if self.storage == nil then
+      let nc = imax(idx, VEC_INIT)
+      self.storage = grow.val (nc + 1)
+      self.cap = nc
+    else
+      if idx > self.cap then
+        var nc = self.cap
+        for idx > nc:
+          nc = nc * 2
+        end
+        let ns = grow.val (nc + 1)
+        let os = self.storage
+        var i = 1
+        for i <= self.cap:
+          ns[i] = os[i]
+          i = i + 1
+        end
+        self.storage = ns
+        self.cap = nc
+      end
+    end
+    self.storage[idx] = val
+    if self.last_idx < idx + 1 then
+      self.last_idx = idx + 1
+    end
+  end
+  fun append(self, elem) =
+    if self.storage == nil then
+      self.storage = grow.val (VEC_INIT + 1)
+      self.cap = VEC_INIT
+    else
+      if self.last_idx > self.cap then
+        let nc = self.cap * 2
+        let ns = grow.val (nc + 1)
+        let os = self.storage
+        var i = 1
+        for i <= self.cap:
+          ns[i] = os[i]
+          i = i + 1
+        end
+        self.storage = ns
+        self.cap = nc
+      end
+    end
+    self.storage[self.last_idx] = elem
+    self.last_idx = self.last_idx + 1
+  end
+  fun is_empty self = self.last_idx == self.first_idx
+  fun each(self, fn) =
+    var i = self.first_idx
+    let last = self.last_idx
+    for i < last:
+      fn (self.storage[i])
+      i = i + 1
+    end
+  end
+  fun has_some(self, fn) =
+    var i = self.first_idx
+    let last = self.last_idx
+    var found = false
+    for found == false:
+      if i < last then
+        if fn (self.storage[i]) then found = true else i = i + 1 end
+      else
+        found = nil
+      end
+    end
+    found == true
+  end
+  fun remove_first self =
+    if self:is_empty() then nil
+    else
+      let fi = self.first_idx
+      self.first_idx = fi + 1
+      self.storage[fi]
+    end
+  end
+  fun remove_all self =
+    self.first_idx = 1
+    self.last_idx = 1
+    if self.storage != nil then
+      self.storage = grow.val (self.cap + 1)
+    end
+  end
+  fun size self = self.last_idx - self.first_idx
+end
+Vector@get = Vector
+
+-- ---- som.Set / som.IdentitySet ----
+def Set =
+  fun new(cls, size) =
+    let sz = if size == nil then 10 else size end
+    [items = Vector:new sz, @meta = cls]
+  end
+  fun size self = self.items:size()
+  fun each(self, fn) = self.items:each fn
+  fun has_some(self, fn) = self.items:has_some fn
+  fun contains(self, obj) =
+    self:has_some(fun it do it == obj end)
+  end
+  fun add(self, obj) =
+    if self:contains(obj) == false then
+      self.items:append obj
+    end
+  end
+  fun remove_all self = self.items:remove_all()
+end
+Set@get = Set
+
+-- ---- som.IdentityDictionary ----
+def IdEntry =
+  fun new(cls, h, key, value, next) =
+    [hash = h, key = key, value = value, next = next, @meta = cls]
+  end
+  fun match(self, h, key) =
+    if self.hash == h then self.key == key else false end
+  end
+end
+IdEntry@get = IdEntry
+
+def IdentityDictionary =
+  fun new(cls, size) =
+    let cap = if size == nil then 16 else size end
+    [buckets = grow.val (cap + 1), cap = cap, size = 0, @meta = cls]
+  end
+  fun hash(self, key) =
+    if key == nil then 0
+    else
+      let h = key:custom_hash()
+      bxor16(h, int (h / 65536.0))
+    end
+  end
+  fun get_bucket_idx(self, h) = mod_pow2(h, self.cap) + 1
+  fun at(self, key) =
+    let h = self:hash key
+    var e = self.buckets[self:get_bucket_idx h]
+    var res = nil
+    for e != nil:
+      if e:match(h, key) then
+        res = e.value
+        e = nil
+      else
+        e = e.next
+      end
+    end
+    res
+  end
+  fun insert_bucket_entry(self, key, value, h, head) =
+    var cur = head
+    var done = false
+    for done == false:
+      if cur:match(h, key) then
+        cur.value = value
+        done = true
+      else
+        if cur.next == nil then
+          self.size = self.size + 1
+          cur.next = IdEntry:new(h, key, value, nil)
+          done = true
+        else
+          cur = cur.next
+        end
+      end
+    end
+  end
+  fun split_bucket(self, old_cap, i, head) =
+    var lo_head = nil
+    var lo_tail = nil
+    var hi_head = nil
+    var hi_tail = nil
+    var cur = head
+    for cur != nil:
+      let q = int (cur.hash / old_cap)
+      if q - (int (q / 2.0)) * 2 == 0 then
+        if lo_tail == nil then lo_head = cur else lo_tail.next = cur end
+        lo_tail = cur
+      else
+        if hi_tail == nil then hi_head = cur else hi_tail.next = cur end
+        hi_tail = cur
+      end
+      cur = cur.next
+    end
+    if lo_tail != nil then
+      lo_tail.next = nil
+      self.buckets[i] = lo_head
+    end
+    if hi_tail != nil then
+      hi_tail.next = nil
+      self.buckets[i + old_cap] = hi_head
+    end
+  end
+  fun resize self =
+    let old_buckets = self.buckets
+    let old_cap = self.cap
+    let new_cap = old_cap * 2
+    self.buckets = grow.val (new_cap + 1)
+    self.cap = new_cap
+    var i = 1
+    for i <= old_cap:
+      let cur = old_buckets[i]
+      if cur != nil then
+        old_buckets[i] = nil
+        if cur.next == nil then
+          self.buckets[mod_pow2(cur.hash, new_cap) + 1] = cur
+        else
+          self:split_bucket(old_cap, i, cur)
+        end
+      end
+      i = i + 1
+    end
+  end
+  fun at_put(self, key, value) =
+    let h = self:hash key
+    let i = self:get_bucket_idx h
+    let cur = self.buckets[i]
+    if cur == nil then
+      self.buckets[i] = IdEntry:new(h, key, value, nil)
+      self.size = self.size + 1
+    else
+      self:insert_bucket_entry(key, value, h, cur)
+    end
+    if self.size > self.cap then
+      self:resize()
+    end
+  end
+  fun remove_all self =
+    self.buckets = grow.val (self.cap + 1)
+    self.size = 0
+  end
+end
+IdentityDictionary@get = IdentityDictionary
+
+-- ---- Havlak classes ----
+let BB_NONHEADER   = 0
+let BB_DEAD        = 1
+let BB_REDUCIBLE   = 2
+let BB_SELF        = 3
+let BB_IRREDUCIBLE = 4
+
+let UNVISITED       = 2147483647
+let MAXNONBACKPREDS = 32768
+
+def BasicBlock =
+  fun new(cls, name) =
+    [name = name, in_edges = Vector:new 2, out_edges = Vector:new 2, @meta = cls]
+  end
+  fun num_pred self = self.in_edges:size()
+  fun add_out_edge(self, to) = self.out_edges:append to
+  fun add_in_edge(self, from) = self.in_edges:append from
+  fun custom_hash self = self.name
+end
+BasicBlock@get = BasicBlock
+
+fun new_edge(cfg, from_name, to_name) =
+  let from = cfg:create_node from_name
+  let to = cfg:create_node to_name
+  from:add_out_edge to
+  to:add_in_edge from
+  let obj = [from = from, to = to]
+  cfg:add_edge obj
+  obj
+end
+
+def ControlFlowGraph =
+  fun new cls =
+    [start_node = nil, basic_block_map = Vector:new nil, edge_list = Vector:new nil, @meta = cls]
+  end
+  fun create_node(self, name) =
+    let existing = self.basic_block_map:at name
+    let node = if existing != nil then existing else
+      let nn = BasicBlock:new name
+      self.basic_block_map:at_put(name, nn)
+      nn
+    end
+    if self:num_nodes() == 1 then
+      self.start_node = node
+    end
+    node
+  end
+  fun add_edge(self, edge) = self.edge_list:append edge
+  fun num_nodes self = self.basic_block_map:size()
+  fun get_start_basic_block self = self.start_node
+  fun get_basic_blocks self = self.basic_block_map
+end
+ControlFlowGraph@get = ControlFlowGraph
+
+def SimpleLoop =
+  fun new(cls, bb, is_reducible) =
+    let bbs = Set:new nil
+    if bb != nil then bbs:add bb end
+    [
+      header = bb,
+      is_reducible = is_reducible,
+      parent = nil,
+      is_root = false,
+      nesting_level = 0,
+      depth_level = 0,
+      counter = 0,
+      basic_blocks = bbs,
+      children = Set:new nil,
+      @meta = cls
+    ]
+  end
+  fun add_node(self, bb) = self.basic_blocks:add bb
+  fun add_child_loop(self, lp) = self.children:add lp
+  fun set_parent(self, parent) =
+    self.parent = parent
+    self.parent:add_child_loop self
+  end
+  fun set_is_root self =
+    self.is_root = true
+  end
+  fun set_nesting_level(self, level) =
+    self.nesting_level = level
+    if level == 0 then self:set_is_root() end
+  end
+end
+SimpleLoop@get = SimpleLoop
+
+def LoopStructureGraph =
+  fun new cls =
+    let loops = Vector:new nil
+    let root = SimpleLoop:new(nil, true)
+    root:set_nesting_level 0
+    root.counter = 0
+    loops:append root
+    [loop_counter = 1, loops = loops, root = root, @meta = cls]
+  end
+  fun create_new_loop(self, bb, is_reducible) =
+    let lp = SimpleLoop:new(bb, is_reducible)
+    lp.counter = self.loop_counter
+    self.loop_counter = self.loop_counter + 1
+    self.loops:append lp
+    lp
+  end
+  fun calculate_nesting_level_rec(self, lp, depth) =
+    lp.depth_level = depth
+    lp.children:each(fun it do
+      self:calculate_nesting_level_rec(it, depth + 1)
+      lp:set_nesting_level(imax(lp.nesting_level, 1 + it.nesting_level))
+    end)
+  end
+  fun calculate_nesting_level self =
+    self.loops:each(fun it do
+      if it.is_root == false then
+        if it.parent == nil then
+          it:set_parent self.root
+        end
+      end
+    end)
+    self:calculate_nesting_level_rec(self.root, 0)
+  end
+  fun num_loops self = self.loops:size()
+end
+LoopStructureGraph@get = LoopStructureGraph
+
+def UnionFindNode =
+  fun new cls = [dfs_number = 0, parent = nil, bb = nil, lp = nil, @meta = cls]
+  fun init_node(self, bb, dfs_number) =
+    self.parent = self
+    self.bb = bb
+    self.dfs_number = dfs_number
+    self.lp = nil
+  end
+  fun union(self, basic_block) =
+    self.parent = basic_block
+  end
+  fun find_set self =
+    let node_list = Vector:new nil
+    var node = self
+    for node != node.parent:
+      if node.parent != node.parent.parent then
+        node_list:append node
+      end
+      node = node.parent
+    end
+    node_list:each(fun it do it:union self.parent end)
+    node
+  end
+end
+UnionFindNode@get = UnionFindNode
+
+def HavlakLoopFinder =
+  fun new(cls, cfg, lsg) =
+    [
+      cfg = cfg,
+      lsg = lsg,
+      non_back_preds = Vector:new nil,
+      back_preds = Vector:new nil,
+      number = IdentityDictionary:new nil,
+      max_size = 0,
+      header = nil,
+      btype = nil,
+      last = nil,
+      nodes = nil,
+      @meta = cls
+    ]
+  end
+  fun is_ancestor(self, w, v) =
+    if w <= v then v <= self.last[w] else false end
+  end
+  fun do_dfs(self, current_node, current) =
+    self.nodes[current]:init_node(current_node, current)
+    self.number:at_put(current_node, current)
+    var last_id = current
+    current_node.out_edges:each(fun target do
+      if self.number:at(target) == UNVISITED then
+        last_id = self:do_dfs(target, last_id + 1)
+      end
+    end)
+    self.last[current] = last_id
+    last_id
+  end
+  fun init_all_nodes self =
+    self.cfg:get_basic_blocks():each(fun bb do
+      self.number:at_put(bb, UNVISITED)
+    end)
+    self:do_dfs(self.cfg:get_start_basic_block(), 1)
+  end
+  fun process_edges(self, node_w, w) =
+    let number = self.number
+    if node_w:num_pred() > 0 then
+      node_w.in_edges:each(fun node_v do
+        let v = number:at node_v
+        if v != UNVISITED then
+          if self:is_ancestor(w, v) then
+            self.back_preds:at(w):append v
+          else
+            self.non_back_preds:at(w):add v
+          end
+        end
+      end)
+    end
+  end
+  fun identify_edges(self, size) =
+    var w = 1
+    for w <= size:
+      self.header[w] = 1
+      self.btype[w] = BB_NONHEADER
+      let node_w = self.nodes[w].bb
+      if node_w == nil then
+        self.btype[w] = BB_DEAD
+      else
+        self:process_edges(node_w, w)
+      end
+      w = w + 1
+    end
+  end
+  fun step_d(self, w, node_pool) =
+    self.back_preds:at(w):each(fun v do
+      if v != w then
+        node_pool:append(self.nodes[v]:find_set())
+      else
+        self.btype[w] = BB_SELF
+      end
+    end)
+  end
+  fun step_e_process_non_back_preds(self, w, node_pool, work_list, x) =
+    self.non_back_preds:at(x.dfs_number):each(fun it do
+      let y = self.nodes[it]
+      let ydash = y:find_set()
+      if self:is_ancestor(w, ydash.dfs_number) == false then
+        self.btype[w] = BB_IRREDUCIBLE
+        self.non_back_preds:at(w):add ydash.dfs_number
+      else
+        if ydash.dfs_number != w then
+          if node_pool:has_some(fun e do e == ydash end) == false then
+            work_list:append ydash
+            node_pool:append ydash
+          end
+        end
+      end
+    end)
+  end
+  fun set_loop_attributes(self, w, node_pool, lp) =
+    self.nodes[w].lp = lp
+    node_pool:each(fun node do
+      self.header[node.dfs_number] = w
+      node:union(self.nodes[w])
+      if node.lp != nil then
+        node.lp:set_parent lp
+      else
+        lp:add_node node.bb
+      end
+    end)
+  end
+  fun find_loops self =
+    if self.cfg:get_start_basic_block() != nil then
+      let size = self.cfg:num_nodes()
+      self.non_back_preds:remove_all()
+      self.back_preds:remove_all()
+      self.number:remove_all()
+      if size > self.max_size then
+        self.header = grow.i32 (size + 1)
+        self.btype = grow.i32 (size + 1)
+        self.last = grow.i32 (size + 1)
+        self.nodes = grow.val (size + 1)
+        self.max_size = size
+      end
+      var i = 1
+      for i <= size:
+        self.non_back_preds:append(Set:new nil)
+        self.back_preds:append(Vector:new nil)
+        self.nodes[i] = UnionFindNode:new()
+        i = i + 1
+      end
+      self:init_all_nodes()
+      self:identify_edges size
+      self.header[0] = 0
+      var w = size
+      var aborted = false
+      for aborted == false:
+        if w >= 1 then
+          let node_pool = Vector:new nil
+          let node_w = self.nodes[w].bb
+          if node_w != nil then
+            self:step_d(w, node_pool)
+            let work_list = Vector:new nil
+            node_pool:each(fun it do work_list:append it end)
+            if node_pool:size() != 0 then
+              self.btype[w] = BB_REDUCIBLE
+            end
+            var wdone = false
+            for wdone == false:
+              if work_list:is_empty() then
+                wdone = true
+              else
+                let x = work_list:remove_first()
+                let nbs = self.non_back_preds:at(x.dfs_number):size()
+                if nbs > MAXNONBACKPREDS then
+                  aborted = true
+                  wdone = true
+                else
+                  self:step_e_process_non_back_preds(w, node_pool, work_list, x)
+                end
+              end
+            end
+          end
+          if aborted == false then
+            let mk = if node_pool:size() > 0 then true else self.btype[w] == BB_SELF end
+            if mk then
+              let lp = self.lsg:create_new_loop(node_w, self.btype[w] != BB_IRREDUCIBLE)
+              self:set_loop_attributes(w, node_pool, lp)
+            end
+            w = w - 1
+          end
+        else
+          aborted = true
+        end
+      end
+    end
+  end
+end
+HavlakLoopFinder@get = HavlakLoopFinder
+
+def LoopTesterApp =
+  fun new cls =
+    let cfg = ControlFlowGraph:new()
+    let lsg = LoopStructureGraph:new()
+    cfg:create_node 1
+    [cfg = cfg, lsg = lsg, @meta = cls]
+  end
+  fun build_connect(self, start, end_) =
+    new_edge(self.cfg, start, end_)
+  end
+  fun build_diamond(self, start) =
+    let bb0 = start
+    new_edge(self.cfg, bb0, bb0 + 1)
+    new_edge(self.cfg, bb0, bb0 + 2)
+    new_edge(self.cfg, bb0 + 1, bb0 + 3)
+    new_edge(self.cfg, bb0 + 2, bb0 + 3)
+    bb0 + 3
+  end
+  fun build_straight(self, start, n) =
+    var i = 1
+    for i <= n:
+      self:build_connect(start + i - 1, start + i)
+      i = i + 1
+    end
+    start + n
+  end
+  fun build_base_loop(self, from) =
+    let header = self:build_straight(from, 1)
+    let diamond1 = self:build_diamond header
+    let d11 = self:build_straight(diamond1, 1)
+    let diamond2 = self:build_diamond d11
+    let footer = self:build_straight(diamond2, 1)
+    self:build_connect(diamond2, d11)
+    self:build_connect(diamond1, header)
+    self:build_connect(footer, from)
+    self:build_straight(footer, 1)
+  end
+  fun find_loops(self, loop_structure) =
+    let finder = HavlakLoopFinder:new(self.cfg, loop_structure)
+    finder:find_loops()
+  end
+  fun construct_simple_cfg self =
+    self.cfg:create_node 1
+    self:build_base_loop 1
+    self.cfg:create_node 2
+    new_edge(self.cfg, 1, 3)
+  end
+  fun add_dummy_loops(self, n) =
+    var i = 0
+    for i < n:
+      self:find_loops self.lsg
+      i = i + 1
+    end
+  end
+  fun construct_cfg(self, par_loops, ppar_loops, pppar_loops) =
+    var n = 3
+    var p = 0
+    for p < par_loops:
+      self.cfg:create_node(n + 1)
+      self:build_connect(3, n + 1)
+      n = n + 1
+      var pp = 0
+      for pp < ppar_loops:
+        let top = n
+        n = self:build_straight(n, 1)
+        var ppp = 0
+        for ppp < pppar_loops:
+          n = self:build_base_loop n
+          ppp = ppp + 1
+        end
+        let bottom = self:build_straight(n, 1)
+        self:build_connect(n, top)
+        n = bottom
+        pp = pp + 1
+      end
+      self:build_connect(n, 1)
+      p = p + 1
+    end
+  end
+  fun main(self, num_dummy_loops, find_loop_iterations, par_loops, ppar_loops, pppar_loops) =
+    self:construct_simple_cfg()
+    self:add_dummy_loops num_dummy_loops
+    self:construct_cfg(par_loops, ppar_loops, pppar_loops)
+    self:find_loops self.lsg
+    var i = 0
+    for i <= find_loop_iterations:
+      self:find_loops(LoopStructureGraph:new())
+      i = i + 1
+    end
+    self.lsg:calculate_nesting_level()
+    [self.lsg:num_loops(), self.cfg:num_nodes()]
+  end
+end
+LoopTesterApp@get = LoopTesterApp
+
+let res = LoopTesterApp:new():main(1, 50, 10, 10, 5)
+print (if res[0] == 1605 then res[1] == 5213 else false end)

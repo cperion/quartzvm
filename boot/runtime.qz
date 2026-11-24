@@ -1,0 +1,149 @@
+-- boot/runtime.qz — VM Globals, Native Trampolines & Comptime Prefix Handlers
+--
+-- The 20-argument preserve_none interpreter calling convention (`VM_IARGS`),
+-- register-bank dispatch (`ct_pick_reg`), and x86-64 trampoline save/restore
+-- sequences are all generated from Quartz register tables — zero C macro soup.
+
+import lib.c
+import boot.spec.model
+
+c.unit runtime = do
+  use VM
+  include local.vm
+  extern jit_prof_hit = fun (ip: ptr (const u64)): void
+
+  export tls_le var VmGlobals g_vm = undef
+  export var (arr Val MAX_GLOBALS) g_globals = undef
+  export var (ptr Program) g_prog = null
+  export tls_le var Val g_r7 = undef
+  export tls var long g_ct_fuel = 0
+
+  -- Generate x86-64 vm_resolve_tramp save/restore from the preserve_none register tables
+  let SAVE_GPRS = [ "r13", "r14", "r15", "rdi", "rsi", "rdx", "rcx", "r8", "r9", "r11", "rax" ]
+  var save_s = ""
+  var load_s = ""
+  var i = 0
+  for i < 8 do
+    let off = str (96 + i * 8)
+    save_s = save_s .. "  movsd %xmm" .. str i .. ", " .. off .. "(%rsp)\n"
+    load_s = load_s .. "  movsd " .. off .. "(%rsp), %xmm" .. str i .. "\n"
+    i = i + 1
+  end
+  var g = 0
+  for g < SAVE_GPRS.len do
+    let off = str (g * 8)
+    save_s = save_s .. "  mov %" .. SAVE_GPRS[g] .. ", " .. off .. "(%rsp)\n"
+    load_s = load_s .. "  mov " .. off .. "(%rsp), %" .. SAVE_GPRS[g] .. "\n"
+    g = g + 1
+  end
+
+  asm (
+    ".text\n" ..
+    ".globl vm_dispatch\n.type vm_dispatch,@function\n" ..
+    "vm_dispatch:\n  jmp *(%r13)\n.size vm_dispatch, .-vm_dispatch\n" ..
+    ".globl vm_tailcall_dyn\n.type vm_tailcall_dyn,@function\n" ..
+    "vm_tailcall_dyn:\n  jmp *%rax\n.size vm_tailcall_dyn, .-vm_tailcall_dyn\n" ..
+    ".globl vm_resolve_tramp\n.type vm_resolve_tramp,@function\n" ..
+    "vm_resolve_tramp:\n  sub $0xa8, %rsp\n" ..
+    save_s ..
+    "  mov %fs:g_vm@TPOFF+24, %rdi\n  mov %rsp, %rsi\n  mov %r12, %rdx\n  call jit_resolve\n  mov %rax, %r10\n" ..
+    load_s ..
+    "  add $0xa8, %rsp\n  jmp *%r10\n.size vm_resolve_tramp, .-vm_resolve_tramp\n"
+  )
+  static_assert(offsetof VmGlobals.pending_stub == 24, "tramp assumes pending_stub at +24")
+
+  noreturn export fun vm_ct_abandon(): void =
+    longjmp(deref g_errjmp, 1)
+  end
+
+  static fun ct_verify_obj(v: Val, is_raw: int, is_mut: int): void =
+    var (ptr ObjHeader) o = null
+    if is_raw != 0 then
+      o = (ptr ObjHeader) (uintptr v)
+    else
+      if not (is_ptr v) then return end
+      o = as_hdr v
+    end
+    if o == null then vm_ct_abandon () end
+    if (o.flags & u8 OF_CT_FRESH) != 0 then
+      var (ptr ObjTable) m = null
+      if o.type == OBJ_TABLE then m = shape_meta (o.aux)
+      else if o.type == OBJ_GROW then m = (obj_as(ObjGrow, o)).meta end end
+      if m == null or m == g_type_meta or m == g_union_meta or m == g_arrow_meta then return end
+      for hop in range(0, 16) do
+        if m == null then break () end
+        if (m.h.flags & u8 OF_CT_FRESH) == 0 then vm_ct_abandon () end
+        let gv = table_get(m, SYM_AT_GET)
+        if not (is_obj(gv, OBJ_TABLE)) then return end
+        let gt = as_ptr(ObjTable, gv)
+        if (gt.h.flags & u8 OF_CT_FRESH) == 0 then vm_ct_abandon () end
+        m = shape_meta (gt.h.aux)
+      end
+      if m != null then vm_ct_abandon () end
+      return
+    end
+    if is_mut != 0 then vm_ct_abandon () end
+    if o == as_hdr (g_globals[0]) then return end
+    if o.type == OBJ_CLOSURE then return end
+    if o.type == OBJ_TABLE then
+      let m = shape_meta (o.aux)
+      if m == g_type_meta or m == g_union_meta or m == g_arrow_meta then return end
+    end
+    vm_ct_abandon ()
+  end
+
+  -- Helper: define an exported preserve_none Tier-1 handler with all 20 VM_IARGS
+  let v_dispatch = c.ext_var("vm_dispatch", ptr (fun (): Val))
+  fun vm_ifn(name, body) =
+    let mods = [ link = "export", attrs = "__attribute__((preserve_none)) ", cname = nil ]
+    c.fn_decl(name, MODEL.IARG_NAMES, MODEL.IARG_TYPES, Val, mods, fun args do
+      body(args, fun () do return musttail (c.call_list(v_dispatch, args)) end)
+    end)
+  end
+
+  -- Map register index 0..10 to the corresponding VM_IARGS entry (r7 lives in g_r7)
+  fun pick_ireg(reg_idx, args) =
+    var Val res = args[11]
+    switch reg_idx:
+      for k in [0, 1, 2, 3, 4, 5, 6] do
+        case k do res = args[2 + k] end
+      end
+      case 7 do res = g_r7 end
+      case 8 do res = args[9] end
+      case 9 do res = args[10] end
+      default do res = args[11] end
+    end
+    res
+  end
+
+  vm_ifn("vm_prof_tramp", fun (args, dispatch) do
+    jit_prof_hit (args[1])
+    args[1] = args[1] + 2
+    dispatch ()
+  end)
+
+  vm_ifn("vm_ct_tick", fun (args, dispatch) do
+    g_ct_fuel = g_ct_fuel - 1
+    if g_ct_fuel < 0 then vm_ct_abandon () end
+    args[1] = args[1] + 1
+    dispatch ()
+  end)
+
+  vm_ifn("vm_ct_abandon_tramp", fun (args, dispatch) do
+    vm_ct_abandon ()
+    return V_NIL
+  end)
+
+  -- Emit both vm_ct_check_mut (is_mut=1) and vm_ct_check_read (is_mut=0) from ONE generator
+  for chk in [ [ name = "vm_ct_check_mut", mut = 1 ], [ name = "vm_ct_check_read", mut = 0 ] ] do
+    vm_ifn(chk.name, fun (args, dispatch) do
+      let code = args[1][1]
+      let v = pick_ireg(code >> 1, args)
+      ct_verify_obj(v, int (code & 1), chk.mut)
+      args[1] = args[1] + 2
+      dispatch ()
+    end)
+  end
+end
+
+write_cli_unit runtime

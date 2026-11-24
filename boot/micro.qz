@@ -1,0 +1,573 @@
+-- boot/micro.qz — Verified Runtime Micro-Op Emitter (`@micro`)
+--
+-- Staging & zero-cost Quartz abstractions:
+--   - Micro-op index formulas (`u1`, `u2`, `u3`, `ufg`, `ugf`, `uff`, `ufff`, `ufgg`, `uggf`)
+--     are generation-time Quartz helpers (zero C macros).
+--   - `box_to_reg` is written ONCE in Quartz and inlined cleanly into `mb_setf`, `mb_grow_set_val`, `mb_ret`.
+--   - All 8 `grow_get_*` / `grow_set_*` builtins are generated from a single 4-row Quartz table.
+--   - All `@micro` constants and builtins are registered from declarative Quartz tables.
+
+import lib.c
+import boot.spec.model
+
+c.unit micro = do
+  use VM
+  include local.vm
+  include std.stdlib
+  include std.string
+
+  enum HoleIdx = [ H_NEXT = 0, H_TARGET = 1, H_BAIL = 2, H_A = 3, H_B = 4, H_C = 5, H_K64 = 6, H_K64B = 7 ]
+  enum MicroTy = [ MT_DEAD = 0, MT_INT = 1, MT_DBL = 2, MT_PTR = 3, MT_VAL = 4, MT_GROW = 5, MT_SHAPE_BASE = 16 ]
+  enum MicroOp = [
+    MO_ADD = 0, MO_SUB = 1, MO_MUL = 2, MO_DIV = 3,
+    MO_LT = 4, MO_LE = 5, MO_GT = 6, MO_GE = 7, MO_EQ = 8, MO_NE = 9, MO_NEG = 10
+  ]
+
+  struct MOp = [ uop_id = int, hv = arr u64 8, target_lbl = int, is_type_bail = int ]
+  struct MBuilder = [
+    nargs = int, rty = arr u8 NREGS,
+    ops = ptr MOp, nops = int, capops = int,
+    lbl_pc = arr int 256, nlbl = int,
+    has_ret = int, finished = int
+  ]
+
+  let (arr i8 NREGS) FHOME = [ 0, 1, 2, 3, 4, -1, -1, -1, 5, 6, 7 ]
+  var (ptr MBuilder) builders = null
+  var int nbuilders = 0; var int capbuilders = 0
+  var (arr (ptr Proto) 128) builtin_protos = zero
+  var int nbuiltins = 0
+
+  -- Zero-cost Quartz micro-op ID combinators (inlined directly into C)
+  fun u1(b, d)         = b + d
+  fun u2(b, d, s)      = b + d * int NREGS + s
+  fun u3(b, d, a, x)   = b + (d * int NREGS + a) * int NREGS + x
+  fun ufg(b, f, g)     = b + f * int NREGS + g
+  fun ugf(b, g, f)     = b + g * int NFREGS + f
+  fun uff(b, f, h)     = b + f * int NFREGS + h
+  fun ufff(b, d, a, x) = b + (d * int NFREGS + a) * int NFREGS + x
+  fun ufgg(b, d, a, x) = b + (d * int NREGS + a) * int NREGS + x
+  fun uggf(b, d, a, x) = b + (d * int NREGS + a) * int NFREGS + x
+
+  fun emit0(b, id)        = emit_op(b, id, 0, 0, 0, 0, -1)
+  fun emit_bail(b, id, k) = emit_b(b, id, 0, k)
+  fun emit_lbl(b, id, l)  = emit_op(b, id, 0, 0, 0, 0, l)
+  fun box_into(b, dst, src, vt) =
+    if vt == u8 MT_INT then
+      if dst != src then emit0(b, u2(UOP_MOV_RR, dst, src)) end
+      emit0(b, u1(UOP_BOX_INT, dst))
+    else if vt == u8 MT_DBL then
+      emit0(b, ugf(UOP_F2G, dst, chk_freg src))
+    else
+      if dst != src then emit0(b, u2(UOP_MOV_RR, dst, src)) end
+      emit0(b, u1(UOP_BOX_PTR, dst))
+    end end
+  end
+
+  static fun req_int(v: Val, what: cstr): int =
+    if not (is_int v) then vm_error("micro: expected int for %s", what) end
+    int (as_int v)
+  end
+
+  static fun req_sym(v: Val, what: cstr): u32 =
+    if is_int v then return u32 (as_int v) end
+    if is_str v then
+      let g = as_ptr(ObjGrow, v)
+      var (arr char 256) buf = undef
+      let p = select(g.len < 256, buf, (ptr char) (malloc (usize (g.len) + 1)))
+      if g.len > 0 then memcpy(p, g.data, usize (g.len)) end
+      p[g.len] = 0
+      let id = asm_intern_sym p
+      if g.len >= 256 then free p end
+      return id
+    end
+    vm_error("micro: expected symbol id or string for %s", what)
+    0
+  end
+
+  static fun as_micro_type(v: Val): int =
+    if is_int v then return int (as_int v) end
+    let tid = type_prim_id v
+    switch tid:
+      case TY_INT   do return MT_INT end
+      case TY_DBL   do return MT_DBL end
+      case TY_TABLE do return MT_PTR end
+      case TY_VAL   do return MT_VAL end
+      case(TY_GROW, TY_STR) do return MT_GROW end
+    end
+    if is_obj(v, OBJ_TABLE) then return MT_SHAPE_BASE + int (type_table_to_shape (as_ptr(ObjTable, v))) end
+    vm_error "micro: expected type value or int"
+    0
+  end
+
+  static fun get_b(v: Val): ptr MBuilder =
+    let id = req_int(v, "builder")
+    if id < 0 or id >= nbuilders or builders[id].finished != 0 then
+      vm_error("micro: invalid or finished builder %d", id)
+    end
+    ref (builders[id])
+  end
+
+  static fun chk_reg(r: int): int =
+    if r < 0 or r >= int NREGS then vm_error("micro: register %d out of range (0..10)", r) end
+    r
+  end
+  static fun chk_freg(r: int): int =
+    chk_reg r
+    if FHOME[r] < 0 then vm_error("micro: r%d has no double home (use r0..r4 or t0..t2)", r) end
+    int (FHOME[r])
+  end
+
+  static fun emit_raw(b: ptr MBuilder, id: int, A: u64, B: u64, C: u64, K: u64): ptr MOp =
+    if b.nops == b.capops then
+      b.capops = select(b.capops != 0, b.capops * 2, 64)
+      b.ops = (ptr MOp) (realloc(b.ops, sizeof MOp * usize (b.capops)))
+    end
+    let o = ref (b.ops[b.nops])
+    b.nops = b.nops + 1
+    memset(o, 0, sizeof MOp)
+    o.uop_id = id; o.hv[H_A] = A; o.hv[H_B] = B; o.hv[H_C] = C; o.hv[H_K64] = K
+    o.target_lbl = -1
+    o
+  end
+  static fun emit_op(b: ptr MBuilder, id: int, A: u64, B: u64, C: u64, K: u64, lbl: int): void =
+    let o = emit_raw(b, id, A, B, C, K)
+    o.target_lbl = lbl
+  end
+  static fun emit_b(b: ptr MBuilder, id: int, A: u64, bail: int): void =
+    let o = emit_raw(b, id, A, 0, 0, 0)
+    o.is_type_bail = bail
+  end
+
+  static fun m_livemask(b: ptr MBuilder): u32 =
+    var u32 m = 0
+    for i in range(0, int NREGS) do
+      if b.rty[i] == u8 MT_VAL then m = m | (u32 1 << i) end
+    end
+    m
+  end
+  static fun m_rawmask(b: ptr MBuilder): u32 =
+    var u32 m = 0
+    for i in range(0, int NREGS) do
+      let t = b.rty[i]
+      if t == u8 MT_PTR or t == u8 MT_GROW or t >= u8 MT_SHAPE_BASE then m = m | (u32 1 << i) end
+    end
+    m
+  end
+
+  -- Builtins exposed on `@micro`
+  static fun mb_begin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let nargs = req_int(a[0], "nargs")
+    if nargs < 0 or nargs > 8 then vm_error("micro: nargs %d out of range (0..8)", nargs) end
+    if nbuilders == capbuilders then
+      capbuilders = select(capbuilders != 0, capbuilders * 2, 16)
+      builders = (ptr MBuilder) (realloc(builders, sizeof MBuilder * usize capbuilders))
+    end
+    let id = nbuilders; nbuilders = nbuilders + 1
+    let b = ref (builders[id])
+    memset(b, 0, sizeof MBuilder)
+    b.nargs = nargs
+    for i in range(0, nargs) do b.rty[i] = u8 MT_VAL end
+    mk_int id
+  end
+
+  static fun mb_param(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let r = req_int(a[1], "reg"); let ty = as_micro_type (a[2])
+    if r < 0 or r >= b.nargs then vm_error("micro: param r%d out of range (nargs=%d)", r, b.nargs) end
+    if ty == MT_INT then
+      emit_bail(b, u1(UOP_GUARD_INT, r), 1)
+    else if ty == MT_DBL then
+      let fr = chk_freg r
+      emit_bail(b, u1(UOP_GUARD_DBL, r), 1)
+      emit0(b, ufg(UOP_G2F, fr, r))
+    else if ty == MT_PTR then
+      emit_bail(b, u1(UOP_GUARD_TABLE, r), 1)
+      emit0(b, u1(UOP_UNBOX_PTR, r))
+    else if ty == MT_GROW then
+      emit_bail(b, u1(UOP_GUARD_GROW, r), 1)
+      emit0(b, u1(UOP_UNBOX_PTR, r))
+    else if ty >= MT_SHAPE_BASE then
+      let sh = u32 (ty - MT_SHAPE_BASE)
+      emit_bail(b, u1(UOP_GUARD_TABLE, r), 1)
+      emit_b(b, u1(UOP_GUARD_SHAPE, r), u64 sh, 1)
+      emit0(b, u1(UOP_UNBOX_PTR, r))
+    else if ty != MT_VAL then
+      vm_error("micro: unknown param type %d", ty)
+    end end end end end end
+    b.rty[r] = u8 ty
+    V_NIL
+  end
+
+  static fun mb_set_i(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let r = chk_reg (req_int(a[1], "reg")); let v = req_int(a[2], "int")
+    emit_op(b, u1(UOP_MOV_IMM, r), 0, 0, 0, u64 (u32 v), -1)
+    b.rty[r] = u8 MT_INT
+    V_NIL
+  end
+
+  static fun mb_set_d(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let r = req_int(a[1], "reg"); let fr = chk_freg r
+    if not (is_int (a[2])) and not (is_dbl (a[2])) then vm_error "micro: set_d expects a number" end
+    emit_op(b, u1(UOP_FMOV_IMM, fr), 0, 0, 0, val_mkdbl (val_todbl (a[2])), -1)
+    b.rty[r] = u8 MT_DBL
+    V_NIL
+  end
+
+  static fun mb_mov(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let d = chk_reg (req_int(a[1], "dst")); let s = chk_reg (req_int(a[2], "src"))
+    let ty = b.rty[s]
+    if ty == u8 MT_DEAD then vm_error("micro: mov from dead register r%d", s) end
+    if d != s then
+      if ty == u8 MT_DBL then emit0(b, uff(UOP_FMOV, chk_freg d, chk_freg s))
+      else emit0(b, u2(UOP_MOV_RR, d, s)) end
+    end
+    b.rty[d] = ty
+    V_NIL
+  end
+
+  -- Static opcode tables for mb_op / mb_opi / mb_br / mb_bri
+  let (arr int 10) IOPS_RR = [ UOP_WADD_RR, UOP_WSUB_RR, UOP_WMUL_RR, -1, UOP_LT_RR, UOP_LE_RR, UOP_GT_RR, UOP_GE_RR, UOP_EQ_RR, UOP_NE_RR ]
+  let (arr int 10) IOPS_RI = [ UOP_WADD_RI, UOP_WSUB_RI, UOP_WMUL_RI, -1, UOP_LT_RI, UOP_LE_RI, UOP_GT_RI, UOP_GE_RI, UOP_EQ_RI, UOP_NE_RI ]
+  let (arr int 4)  FOPS_FF = [ UOP_XADD_FFF, UOP_XSUB_FFF, UOP_XMUL_FFF, UOP_XDIV_FFF ]
+  let (arr int 4)  FOPS_FK = [ UOP_XADD_FFK, UOP_XSUB_FFK, UOP_XMUL_FFK, UOP_XDIV_FFK ]
+  let (arr int 6)  FCMP_FF = [ UOP_XLT_GFF, UOP_XLE_GFF, UOP_XGT_GFF, UOP_XGE_GFF, UOP_XEQ_GFF, UOP_XNE_GFF ]
+  let (arr int 6)  BOPS_RR = [ UOP_BLT_RR, UOP_BLE_RR, UOP_BGT_RR, UOP_BGE_RR, UOP_BEQ_RR, UOP_BNE_RR ]
+  let (arr int 6)  BOPS_RI = [ UOP_BLT_RI, UOP_BLE_RI, UOP_BGT_RI, UOP_BGE_RI, UOP_BEQ_RI, UOP_BNE_RI ]
+  let (arr int 6)  FBOPS   = [ UOP_XBLT_FF, UOP_XBLE_FF, UOP_XBGT_FF, UOP_XBGE_FF, UOP_XBEQ_FF, UOP_XBNE_FF ]
+
+  static fun mb_op(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let op = req_int(a[1], "op"); let d = chk_reg (req_int(a[2], "dst"))
+    let ra = chk_reg (req_int(a[3], "a")); let rb = chk_reg (req_int(a[4], "b"))
+    let ta = b.rty[ra]
+    if op == MO_NEG then
+      if ta == u8 MT_INT then emit0(b, u2(UOP_WNEG_R, d, ra)); b.rty[d] = u8 MT_INT
+      else if ta == u8 MT_DBL then emit0(b, uff(UOP_XNEG_FF, chk_freg d, chk_freg ra)); b.rty[d] = u8 MT_DBL
+      else vm_error "micro: neg expects int or dbl" end end
+      return V_NIL
+    end
+    let tb = b.rty[rb]
+    if ta != tb or (ta != u8 MT_INT and ta != u8 MT_DBL) then
+      vm_error("micro: op %d requires matching int or dbl operands (got %d, %d)", op, int ta, int tb)
+    end
+    if ta == u8 MT_INT then
+      if op < 0 or op > MO_NE or IOPS_RR[op] < 0 then vm_error("micro: int does not support op %d", op) end
+      emit0(b, u3(IOPS_RR[op], d, ra, rb))
+      b.rty[d] = u8 (select(op <= MO_MUL, MT_INT, MT_VAL))
+    else
+      let fa = chk_freg ra; let fb = chk_freg rb
+      if op <= MO_DIV then
+        emit0(b, ufff(FOPS_FF[op], chk_freg d, fa, fb)); b.rty[d] = u8 MT_DBL
+      else if op <= MO_NE then
+        emit0(b, ufff(FCMP_FF[op - MO_LT], d, fa, fb)); b.rty[d] = u8 MT_VAL
+      else vm_error("micro: bad op %d", op) end end
+    end
+    V_NIL
+  end
+
+  static fun mb_opi(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let op = req_int(a[1], "op"); let d = chk_reg (req_int(a[2], "dst")); let ra = chk_reg (req_int(a[3], "a"))
+    let ta = b.rty[ra]
+    if ta == u8 MT_INT then
+      let imm = req_int(a[4], "imm")
+      if op < 0 or op > MO_NE or IOPS_RI[op] < 0 then vm_error("micro: int imm does not support op %d", op) end
+      emit_op(b, u2(IOPS_RI[op], d, ra), u64 (i64 imm), 0, 0, 0, -1)
+      b.rty[d] = u8 (select(op <= MO_MUL, MT_INT, MT_VAL))
+    else if ta == u8 MT_DBL then
+      if not (is_int (a[4])) and not (is_dbl (a[4])) then vm_error "micro: dbl imm expects a number" end
+      if op < 0 or op > MO_DIV then vm_error "micro: dbl imm supports +,-,*,/ only" end
+      emit_op(b, uff(FOPS_FK[op], chk_freg d, chk_freg ra), 0, 0, 0, val_mkdbl (val_todbl (a[4])), -1)
+      b.rty[d] = u8 MT_DBL
+    else vm_error "micro: opi expects int or dbl register" end end
+    V_NIL
+  end
+
+  static fun mb_shape(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let s = req_int(a[0], "shape"); let sym = req_sym(a[1], "field"); let ty = as_micro_type (a[2])
+    let tg = select(ty == MT_INT, TG_INT, select(ty == MT_DBL, TG_DBL, select(ty == MT_GROW, TG_GROW,
+             select(ty == MT_PTR or ty >= MT_SHAPE_BASE, TG_TABLE, FT_ANY))))
+    mk_int (i32 (shape_child(u32 s, sym, tg)))
+  end
+
+  static fun mb_alloc(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let d = chk_reg (req_int(a[1], "dst")); let sh = req_int(a[2], "shape")
+    b.rty[d] = u8 MT_DEAD
+    emit_op(b, u1(UOP_ALLOC_TABLE, d), 0, u64 (m_livemask b), u64 (m_rawmask b), 0, -1)
+    if sh > 0 then emit_op(b, u1(UOP_SET_SHAPE, d), u64 (u32 sh), 0, 0, 0, -1) end
+    b.rty[d] = u8 (MT_SHAPE_BASE + sh)
+    V_NIL
+  end
+
+  static fun mb_getf(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let d = chk_reg (req_int(a[1], "dst")); let o = chk_reg (req_int(a[2], "obj")); let sym = req_sym(a[3], "field")
+    if b.rty[o] < u8 MT_SHAPE_BASE then vm_error "micro: getf requires a shape-typed register" end
+    let sh = u32 (int (b.rty[o]) - MT_SHAPE_BASE)
+    let idx = shape_find(sh, sym)
+    if idx < 0 then vm_error("micro: field symbol %u not in shape %u", sym, sh) end
+    if idx < int TABLE_INLINE then
+      emit_op(b, u2(UOP_GET_FIELD, d, o), u64 (offsetof ObjTable.slot + 8 * usize idx), 0, 0, 0, -1)
+    else
+      emit_op(b, u2(UOP_GET_FIELD_EXT, d, o), u64 (offsetof ObjArray.v + 8 * usize (idx - int TABLE_INLINE)), 0, 0, 0, -1)
+    end
+    let ft = shape_field_tag(sh, idx)
+    if ft == TG_INT then b.rty[d] = u8 MT_INT
+    else if ft == TG_DBL and FHOME[d] >= 0 then emit0(b, ufg(UOP_G2F, int (FHOME[d]), d)); b.rty[d] = u8 MT_DBL
+    else if ft == TG_TABLE then emit0(b, u1(UOP_UNBOX_PTR, d)); b.rty[d] = u8 MT_PTR
+    else if ft == TG_GROW  then emit0(b, u1(UOP_UNBOX_PTR, d)); b.rty[d] = u8 MT_GROW
+    else b.rty[d] = u8 MT_VAL end end end end
+    V_NIL
+  end
+
+  static fun mb_setf(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let o = chk_reg (req_int(a[1], "obj")); let sym = req_sym(a[2], "field"); let v = chk_reg (req_int(a[3], "val"))
+    if b.rty[o] < u8 MT_SHAPE_BASE then vm_error "micro: setf requires a shape-typed register" end
+    let sh = u32 (int (b.rty[o]) - MT_SHAPE_BASE)
+    let idx = shape_find(sh, sym)
+    if idx < 0 then vm_error("micro: field symbol %u not in shape %u", sym, sh) end
+    let ft = shape_field_tag(sh, idx)
+    let vt = b.rty[v]
+    if ft == TG_INT and vt != u8 MT_INT then vm_error "micro: setf type mismatch (expected int)" end
+    if ft == TG_DBL and vt != u8 MT_DBL then vm_error "micro: setf type mismatch (expected dbl)" end
+    if ft == TG_TABLE and vt != u8 MT_PTR and vt < u8 MT_SHAPE_BASE then vm_error "micro: setf type mismatch (expected ptr/shape)" end
+    if ft == TG_GROW and vt != u8 MT_GROW then vm_error "micro: setf type mismatch (expected grow)" end
+    var int sr = v
+    if vt != u8 MT_VAL then sr = 10; box_into(b, sr, v, vt) end
+    if idx < int TABLE_INLINE then
+      emit_op(b, u2(UOP_SET_FIELD, o, sr), u64 (offsetof ObjTable.slot + 8 * usize idx), 0, 0, 0, -1)
+    else
+      emit_op(b, u2(UOP_SET_FIELD_EXT, o, sr), u64 (offsetof ObjArray.v + 8 * usize (idx - int TABLE_INLINE)), 0, 0, 0, -1)
+    end
+    V_NIL
+  end
+
+  static fun mb_grow_len(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let d = chk_reg (req_int(a[1], "dst")); let g = chk_reg (req_int(a[2], "grow"))
+    if b.rty[g] != u8 MT_GROW then vm_error "micro: grow_len requires a grow register" end
+    emit0(b, u2(UOP_GROW_LEN, d, g))
+    b.rty[d] = u8 MT_INT
+    V_NIL
+  end
+
+  -- Generate ALL 8 `grow_get_*` and `grow_set_*` builtins from ONE 4-row Quartz table!
+  let M_GROW_SPECS = [
+    [ name = "u8",  get_op = "UOP_GROW_GET_U8",  set_op = "UOP_GROW_SET_U8",  mty = "MT_INT", tname = "int", is_f = false, is_val = false ],
+    [ name = "i32", get_op = "UOP_GROW_GET_I32", set_op = "UOP_GROW_SET_I32", mty = "MT_INT", tname = "int", is_f = false, is_val = false ],
+    [ name = "f64", get_op = "UOP_GROW_GET_F64", set_op = "UOP_GROW_SET_F64", mty = "MT_DBL", tname = "dbl", is_f = true,  is_val = false ],
+    [ name = "val", get_op = "UOP_GROW_GET_VAL", set_op = "UOP_GROW_SET_VAL", mty = "MT_VAL", tname = "val", is_f = false, is_val = true  ]
+  ]
+  let mb_grow_fns = grow ()
+  let B_PARAMS = [ "a", "n", "r" ]
+  let B_TYPES  = [ ptr Val, int, ptr GcRoots ]
+  for gs in M_GROW_SPECS do
+    let gfn = c.fn_decl("mb_grow_get_" .. gs.name, B_PARAMS, B_TYPES, Val, [ link = "", attrs = "", cname = nil ], fun ps do
+      let a = ps[0]
+      let b = get_b (a[0])
+      let d = chk_reg (req_int(a[1], "dst")); let g = chk_reg (req_int(a[2], "grow")); let ix = chk_reg (req_int(a[3], "idx"))
+      if b.rty[g] != u8 MT_GROW or b.rty[ix] != u8 MT_INT then vm_error ("micro: grow_get_" .. gs.name .. " requires (grow, int)") end
+      let uid = if gs.is_f then ufgg(lit(int, gs.get_op), chk_freg d, g, ix) else u3(lit(int, gs.get_op), d, g, ix) end
+      emit_bail(b, uid, 2)
+      b.rty[d] = u8 (lit(int, gs.mty))
+      V_NIL
+    end)
+    let sfn = c.fn_decl("mb_grow_set_" .. gs.name, B_PARAMS, B_TYPES, Val, [ link = "", attrs = "", cname = nil ], fun ps do
+      let a = ps[0]
+      let b = get_b (a[0])
+      let g = chk_reg (req_int(a[1], "grow")); let ix = chk_reg (req_int(a[2], "idx")); let v = chk_reg (req_int(a[3], "val"))
+      if gs.is_val then
+        if b.rty[g] != u8 MT_GROW or b.rty[ix] != u8 MT_INT then vm_error "micro: grow_set_val requires (grow, int, val)" end
+        let vt = b.rty[v]
+        if vt == u8 MT_DEAD then vm_error "micro: grow_set_val from dead register" end
+        var int sr = v
+        if vt != u8 MT_VAL then sr = 10; box_into(b, sr, v, vt) end
+        emit_bail(b, u3(UOP_GROW_SET_VAL, g, ix, sr), 2)
+      else
+        if b.rty[g] != u8 MT_GROW or b.rty[ix] != u8 MT_INT or b.rty[v] != u8 (lit(int, gs.mty)) then
+          vm_error ("micro: grow_set_" .. gs.name .. " requires (grow, int, " .. gs.tname .. ")")
+        end
+        let uid = if gs.is_f then uggf(lit(int, gs.set_op), g, ix, chk_freg v) else u3(lit(int, gs.set_op), g, ix, v) end
+        emit_bail(b, uid, 2)
+      end
+      V_NIL
+    end)
+    mb_grow_fns:push [ name = "grow_get_" .. gs.name, nargs = 4, fn = gfn ]
+    mb_grow_fns:push [ name = "grow_set_" .. gs.name, nargs = 4, fn = sfn ]
+  end
+
+  static fun mb_label(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    if b.nlbl >= 256 then vm_error "micro: too many labels" end
+    let id = b.nlbl; b.nlbl = b.nlbl + 1
+    b.lbl_pc[id] = -1
+    mk_int id
+  end
+  static fun mb_bind(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let l = req_int(a[1], "label")
+    if l < 0 or l >= b.nlbl or b.lbl_pc[l] >= 0 then vm_error("micro: invalid or duplicate label %d", l) end
+    b.lbl_pc[l] = b.nops
+    V_NIL
+  end
+  static fun mb_jmp(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let l = req_int(a[1], "label")
+    if l < 0 or l >= b.nlbl then vm_error("micro: bad label %d", l) end
+    emit_lbl(b, UOP_JMP, l)
+    V_NIL
+  end
+  static fun mb_br(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let cc = req_int(a[1], "cc"); let ra = chk_reg (req_int(a[2], "a"))
+    let rb = chk_reg (req_int(a[3], "b")); let l = req_int(a[4], "label")
+    if l < 0 or l >= b.nlbl then vm_error("micro: bad label %d", l) end
+    if cc < MO_LT or cc > MO_NE then vm_error("micro: bad comparison %d", cc) end
+    let ta = b.rty[ra]; let tb = b.rty[rb]
+    if ta != tb or (ta != u8 MT_INT and ta != u8 MT_DBL) then vm_error "micro: br requires matching int or dbl operands" end
+    if ta == u8 MT_INT then emit_lbl(b, u2(BOPS_RR[cc - MO_LT], ra, rb), l)
+    else emit_lbl(b, uff(FBOPS[cc - MO_LT], chk_freg ra, chk_freg rb), l) end
+    V_NIL
+  end
+  static fun mb_bri(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let cc = req_int(a[1], "cc"); let ra = chk_reg (req_int(a[2], "a"))
+    let imm = req_int(a[3], "imm"); let l = req_int(a[4], "label")
+    if l < 0 or l >= b.nlbl then vm_error("micro: bad label %d", l) end
+    if cc < MO_LT or cc > MO_NE or b.rty[ra] != u8 MT_INT then vm_error "micro: bri requires int register and cmp" end
+    emit_op(b, u1(BOPS_RI[cc - MO_LT], ra), u64 (i64 imm), 0, 0, 0, l)
+    V_NIL
+  end
+  static fun mb_ret(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    let r = chk_reg (req_int(a[1], "reg"))
+    let ty = b.rty[r]
+    if ty == u8 MT_DEAD then vm_error("micro: ret of dead register r%d", r) end
+    if ty != u8 MT_VAL then box_into(b, 0, r, ty)
+    else if r != 0 then emit0(b, u2(UOP_MOV_RR, 0, r)) end end
+    emit0(b, UOP_RET)
+    b.has_ret = 1
+    V_NIL
+  end
+
+  static fun mb_finish(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let b = get_b (a[0])
+    if b.has_ret == 0 or b.nops == 0 then vm_error "micro: function has no ret" end
+    for i in range(0, b.nlbl) do if b.lbl_pc[i] < 0 then vm_error("micro: unbound label %d", i) end end
+    b.finished = 1
+    let force_int = int (jit_ready == 0)
+    let addr = (ptr (ptr u8)) (malloc (sizeof (ptr u8) * usize (b.nops + 1)))
+    let ts = (ptr Site) (calloc(usize (b.nops), sizeof Site))
+    let err_t = jit_micro_type_err force_int
+    let err_b = jit_micro_bounds_err force_int
+    for i in range(0, b.nops) do
+      var Site bs = zero
+      addr[i] = jit_emit_raw(force_int, b.ops[i].uop_id, b.ops[i].hv, ref (ts[i]), ref bs)
+      if b.ops[i].is_type_bail == 1 then jit_patch_raw(ref bs, err_t)
+      else if b.ops[i].is_type_bail == 2 then jit_patch_raw(ref bs, err_b) end end
+    end
+    addr[b.nops] = jit_code_cur force_int
+    for i in range(0, b.nops) do
+      let l = b.ops[i].target_lbl
+      if l >= 0 then jit_patch_raw(ref (ts[i]), addr[b.lbl_pc[l]]) end
+    end
+    let p = (ptr Proto) (calloc(1, sizeof Proto))
+    snprintf(p.name, sizeof (p.name), "micro_%d", int (b - builders))
+    p.entry = addr[0]; p.nargs = u8 (b.nargs); p.is_micro = 1
+    p.closure = closure_new p
+    free addr; free ts; free (b.ops); b.ops = null
+    mk_ptr (p.closure)
+  end
+
+  export fun micro_run_interp(p: ptr Proto, args: ptr (const Val)): Val =
+    let prev = g_vm.cf
+    let base = select(prev != null, prev + 1, ref (call_stack[1]))
+    base.fp = data_stack; base.closure = p.closure
+    g_vm.cf = base
+    g_vm.cf_limit = ref (call_stack[CALL_STACK_DEPTH - 1])
+    g_vm.stack_limit = data_stack + DATA_STACK_SLOTS - 1024
+    var (arr Val 8) av = undef
+    for i in range(0, 8) do av[i] = select(i < int (p.nargs), args[i], V_NIL) end
+    g_r7 = av[7]
+    let dcall = c.call_list(raw.expr(ptr (fun (): Val), "((IFunc)vm_dispatch)"), [
+      data_stack + 16, (ptr (const u64)) (p.entry),
+      av[0], av[1], av[2], av[3], av[4], av[5], av[6], V_NIL, V_NIL, V_NIL,
+      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ])
+    let res = dcall
+    g_vm.cf = prev
+    res
+  end
+
+  export fun vm_mk_builtin(name: cstr, nargs: int, fn: BuiltinFn): ptr ObjClosure =
+    if nbuiltins >= 128 then vm_error "too many builtins" end
+    let p = (ptr Proto) (calloc(1, sizeof Proto))
+    snprintf(p.name, sizeof (p.name), "%s", name)
+    p.nargs = u8 nargs
+    raw.stmt "p->cfunc = fn;"
+    p.closure = closure_new p
+    builtin_protos[nbuiltins] = p; nbuiltins = nbuiltins + 1
+    p.closure
+  end
+
+  export fun vm_set_field(t: ptr ObjTable, name: cstr, v: Val): void =
+    var Val tv = mk_ptr t
+    table_set_slot(ref tv, asm_intern_sym name, v, null, null, 0, 0)
+  end
+
+  export fun micro_init(): ptr ObjTable =
+    let t = table_new_unrooted ()
+    nbuiltins = 0
+    for kv in [
+      ["INT", MT_INT], ["DBL", MT_DBL], ["PTR", MT_PTR], ["VAL", MT_VAL], ["GROW", MT_GROW],
+      ["SHAPE_BASE", MT_SHAPE_BASE], ["ADD", MO_ADD], ["SUB", MO_SUB], ["MUL", MO_MUL],
+      ["DIV", MO_DIV], ["LT", MO_LT], ["LE", MO_LE], ["GT", MO_GT], ["GE", MO_GE],
+      ["EQ", MO_EQ], ["NE", MO_NE], ["NEG", MO_NEG]
+    ] do vm_set_field(t, kv[0], mk_int (kv[1])) end
+    for b in [
+      [ name = "begin", nargs = 1, fn = mb_begin ], [ name = "param", nargs = 3, fn = mb_param ],
+      [ name = "set_i", nargs = 3, fn = mb_set_i ], [ name = "set_d", nargs = 3, fn = mb_set_d ],
+      [ name = "mov",   nargs = 3, fn = mb_mov ],   [ name = "op",    nargs = 5, fn = mb_op ],
+      [ name = "opi",   nargs = 5, fn = mb_opi ],   [ name = "shape", nargs = 3, fn = mb_shape ],
+      [ name = "alloc", nargs = 3, fn = mb_alloc ], [ name = "getf",  nargs = 4, fn = mb_getf ],
+      [ name = "setf",  nargs = 4, fn = mb_setf ],  [ name = "grow_len", nargs = 3, fn = mb_grow_len ],
+      [ name = "label", nargs = 1, fn = mb_label ], [ name = "bind",  nargs = 2, fn = mb_bind ],
+      [ name = "jmp",   nargs = 2, fn = mb_jmp ],   [ name = "br",    nargs = 5, fn = mb_br ],
+      [ name = "bri",   nargs = 5, fn = mb_bri ],   [ name = "ret",   nargs = 2, fn = mb_ret ],
+      [ name = "finish", nargs = 1, fn = mb_finish ]
+    ] do vm_set_field(t, b.name, mk_ptr (vm_mk_builtin("@micro." .. b.name, b.nargs, BuiltinFn (b.fn)))) end
+    for b in mb_grow_fns do
+      vm_set_field(t, b.name, mk_ptr (vm_mk_builtin("@micro." .. b.name, b.nargs, BuiltinFn (b.fn))))
+    end
+    t
+  end
+
+  export fun micro_load_builtins(): void =
+    for i in range(0, nbuiltins) do
+      let p = builtin_protos[i]
+      var (arr u64 8) hv = zero
+      hv[H_A] = u64 (p.nargs)
+      hv[H_K64] = u64 (uintptr (p.cfunc))
+      p.entry = jit_emit_raw(0, UOP_CALL_C, hv, null, null)
+    end
+  end
+
+  export fun micro_load_builtins_ct(abandon_entry: ptr void): void =
+    for i in range(0, nbuiltins) do
+      let p = builtin_protos[i]
+      let ok = strcmp(p.name, "union") == 0 or strcmp(p.name, "extern") == 0 or strcmp(p.name, "@type.@call") == 0
+      if not ok then p.entry = abandon_entry; continue () end
+      var (arr u64 8) hv = zero
+      hv[H_A] = u64 (p.nargs)
+      hv[H_K64] = u64 (uintptr (p.cfunc))
+      p.entry = jit_emit_raw(1, UOP_CALL_C, hv, null, null)
+    end
+  end
+end
+
+write_cli_unit micro

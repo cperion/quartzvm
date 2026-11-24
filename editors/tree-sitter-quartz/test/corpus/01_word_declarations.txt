@@ -1,0 +1,54 @@
+================================================================================
+word declarations
+================================================================================
+
+struct VM = [ sp = int, code = ptr (const i32) ]
+extern printf = variadic (fun (fmt: cstr): int)
+c.unit cvm = do
+  include std.stdio
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (assignment
+    left: (application
+      function: (identifier)
+      argument: (identifier))
+    right: (table
+      (entry
+        key: (identifier)
+        value: (identifier))
+      (entry
+        key: (identifier)
+        value: (application
+          function: (identifier)
+          argument: (parenthesized_expression
+            (application
+              function: (identifier)
+              argument: (identifier)))))))
+  (assignment
+    left: (application
+      function: (identifier)
+      argument: (identifier))
+    right: (application
+      function: (identifier)
+      argument: (parenthesized_expression
+        (signature
+          (parameter
+            name: (identifier)
+            type: (identifier))
+          return_type: (identifier)))))
+  (assignment
+    left: (application
+      function: (field_expression
+        object: (identifier)
+        field: (identifier))
+      argument: (identifier))
+    right: (block
+      (body
+        (application
+          function: (identifier)
+          argument: (field_expression
+            object: (identifier)
+            field: (identifier)))))))

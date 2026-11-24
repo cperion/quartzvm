@@ -1,0 +1,37 @@
+-- short forms: do(params) lambdas, {…} tables, and `let` without redundant `=`
+let sq = do(x) x * x
+let add = do(a, b) a + b
+let fact = do(n) if n < 2 then 1 else n * fact (n - 1) end
+fun twice x f = f (f x)
+let p = [x = 3, y = 4]
+let q = [
+  name = 7,
+  f = do(v) v + 1
+]
+print sq 7 + add(1, 2)                    -- 52
+print fact 10                           -- 3628800
+print twice 3 do(n) n * n               -- 81
+print p.x * p.y + q.f q.name            -- 20
+let shapes = [square = do(x) x * x, cube = do(x) x * x * x]
+fun using v block = block v
+print using shapes do square 3 + cube 2 end   -- 17
+print using shapes do (square 2) end          -- 4: a block, not a lambda (space)
+let e = []
+e.z = 5
+print e.z                               -- 5
+
+-- let without =
+fun even2 n = if n == 0 then true else odd2 (n - 1) end
+let odd2 = do(n) if n == 0 then false else even2 (n - 1) end
+fun fib2 n =
+  if n < 2 then n else fib2 (n - 1) + fib2 (n - 2) end
+end
+let p2 = [x = 3, y = 4]
+let k = 10
+let m = -2
+let q = 7
+def w2 = a = 1 end
+print fib2 k + p2.x + m + q + w2.a        -- 55 + 3 - 2 + 7 + 1 = 64
+print even2 9                           -- false
+let z2 = let t = 3 in t * t end
+print z2                                -- 9

@@ -1,0 +1,82 @@
+-- AWFY Mandelbrot (ported from are-we-fast-yet/benchmarks/Lua/mandelbrot-fn-53.lua)
+fun bxor8(a, b) =
+  var x = a
+  var y = b
+  var r = 0
+  var bit = 1
+  var i = 0
+  for i < 8:
+    let xh = int (x / 2.0)
+    let yh = int (y / 2.0)
+    let xb = x - xh * 2
+    let yb = y - yh * 2
+    if xb != yb then r = r + bit end
+    x = xh
+    y = yh
+    bit = bit * 2
+    i = i + 1
+  end
+  r
+end
+
+let POW2 = [1, 2, 4, 8, 16, 32, 64, 128, 256]
+
+fun mandelbrot size =
+  var sum = 0
+  var byte_acc = 0
+  var bit_num = 0
+  let fsize = dbl size
+
+  var y = 0
+  for y < size:
+    let ci = (2.0 * y / fsize) - 1.0
+    var x = 0
+    for x < size:
+      var zrzr = 0.0
+      var zizi = 0.0
+      var zi = 0.0
+      let cr = (2.0 * x / fsize) - 1.5
+
+      var z = 0
+      var not_done = true
+      var escape = 0
+      for not_done:
+        if z < 50 then
+          let zr = zrzr - zizi + cr
+          zi = 2.0 * zr * zi + ci
+          zrzr = zr * zr
+          zizi = zi * zi
+          if zrzr + zizi > 4.0 then
+            not_done = false
+            escape = 1
+          end
+          z = z + 1
+        else
+          not_done = false
+        end
+      end
+
+      byte_acc = byte_acc * 2 + escape
+      bit_num = bit_num + 1
+
+      if bit_num == 8 then
+        sum = bxor8(sum, byte_acc)
+        byte_acc = 0
+        bit_num = 0
+      else
+        if x == size - 1 then
+          byte_acc = byte_acc * POW2[8 - bit_num]
+          sum = bxor8(sum, byte_acc)
+          byte_acc = 0
+          bit_num = 0
+        end
+      end
+      x = x + 1
+    end
+    y = y + 1
+  end
+  sum
+end
+
+let res = mandelbrot 500
+print (res == 191)

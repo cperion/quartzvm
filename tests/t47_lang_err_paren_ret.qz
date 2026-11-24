@@ -1,0 +1,3 @@
+-- t47: a parenthesized signature's return type is checked: `(n: int): int` returning a string fails
+fun bad(n: int): int = "oops"
+print bad 1

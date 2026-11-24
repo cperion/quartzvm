@@ -1,0 +1,11 @@
+found 2
+none
+early
+open a; open b; close b; close a; 
+late
+open a; open b; work; close b; close a; 
+first
+second
+third
+42
+big small

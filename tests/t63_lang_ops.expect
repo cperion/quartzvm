@@ -1,0 +1,39 @@
+false
+nil
+0
+42
+20
+1
+true
+99
+1
+77
+fallback
+2
+false
+true
+true
+false
+false
+true
+true
+true
+true
+true
+10
+25
+2
+-2
+6
+-1
+0
+240
+32
+9596
+((x && y) || !z)
+((x << y) | (z & ~x))
+((x ^ y) % (z >> x))
+(!x && (y || z))
+10
+81
+hi!

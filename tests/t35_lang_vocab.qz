@@ -1,0 +1,31 @@
+-- opened vocabularies (Microbe §5), constant fields (SPEC §9.1), with-tables, endall
+def shapes =
+  fun square x = x * x
+  fun cube x = x * x * x
+  fun twice x = x + x
+end
+fun using vocabulary block = block vocabulary
+print using shapes do square 3 + cube 2 end            -- 17
+using shapes:
+  print square 4 + twice 5                              -- 26
+end
+shapes.square = fun x do x * 100 end                     -- replacing a word
+print using shapes do square 3 end                      -- 300
+shapes.cube = 7                                         -- a word that is no function
+print using shapes do cube + twice 1 end                -- 9
+print using shapes do triple end                        -- nil: not in the vocabulary
+def inner = fun square x = x - 1 end
+print using shapes do using inner do square 10 end end  -- 9: the innermost vocabulary
+fun mk f = def g = f end                       -- functions not known when compiled
+let a = mk shapes.twice
+let b = mk shapes.square
+print (a.g 5) + (b.g 5)                                 -- 510
+fun walk(n, acc) =
+  if n == 0 then acc else
+    let k = n * 2 in
+      if k > 4 then walk(n - 1, acc + k)
+      else walk(n - 1, acc)
+endall
+print walk(5, 0)                                          -- 24
+let square = 1000
+print using shapes do square end                        -- 1000: lexical names first

@@ -1,0 +1,19 @@
+-- t72: lib/c.qz — a `return` inside a C block (switch/case/scope) is a C return; generation goes on
+import lib.c
+c.unit r = do
+  export fun code(x: int): int =
+    switch x:
+      case 1:
+        return 10
+      end
+      case 2:
+        if x > 0 then return 20 end
+      end
+    end
+    scope do
+      if x < 0 then return -1 end
+    end
+    0
+  end
+end
+print r.text

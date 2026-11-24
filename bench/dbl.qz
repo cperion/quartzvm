@@ -1,0 +1,2 @@
+fun go(i, x) = if i < 50000000 then go(i + 1, x * 0.999999 + 0.5) else x end
+print go(0, 1.0)

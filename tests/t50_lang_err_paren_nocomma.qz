@@ -1,0 +1,2 @@
+-- t50: rejected: parenthesized parameters without commas
+let f = fun (a b) do a end

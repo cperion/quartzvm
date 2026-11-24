@@ -1,0 +1,202 @@
+-- pipeline.qz — Composable Push-Based Stream / Query DSL (Transducers)
+--
+-- Trailing colon blocks (`from lo hi: ... end`), touching-paren lambdas (`do(x) ...`),
+-- curried combinators (`fun a fun b do ... end`), and closures capturing query parameters.
+--
+-- A query builds a fused push-based reducer chain (zero intermediate lists allocated) and runs
+-- tens of thousands of elements straight through the stage closures.
+--
+-- Try:
+--   ./tilevm examples/pipeline.qz
+--   ./tilevm --stats --time examples/pipeline.qz
+
+-- ---- curried predicates & transforms (enabled by closures) ----
+fun gt k x = x > k
+fun lt k x = x < k
+fun eq k x = x == k
+fun add k x = x + k
+fun mul k x = x * k
+fun div_by d x =
+  -- exact integer divisibility check using double quotient + truncation via subtraction
+  let q = x / d
+  -- for positive integers, check via helper
+  fun rem_loop(a, b) =
+    if a < b then a else rem_loop(a - b, b) end
+  end
+  rem_loop(x, d) == 0
+end
+
+-- Fast integer remainder for positive a, b using doubling
+fun rem_pos(a, b) =
+  if a < b then a
+  else
+    fun dbl cur =
+      if cur + cur <= a then dbl (cur + cur) else cur end
+    end
+    rem_pos(a - dbl b, b)
+  end
+end
+
+fun is_div d x = rem_pos(x, d) == 0
+fun not_div d x = rem_pos(x, d) != 0
+
+-- ---- transducer / push-stream builder ----
+-- Each stage wraps a downstream consumer `next` (fun (x): bool) into a new consumer.
+-- Stages are recorded as a linked list of {wrap = ..., prev = ...}, then
+-- composed right-to-left when a terminal operation (`fold`, `sum`, `count`, `stats`) runs.
+let Q = [lo = 0, hi = 0, stages = nil]
+
+fun push_stage wrap =
+  Q.stages = [wrap = wrap, prev = Q.stages]
+end
+
+fun q_filter pred =
+  push_stage (fun next do
+    fun x do
+      if pred x then next x else true end
+    end
+  end)
+end
+
+fun q_map f =
+  push_stage (fun next do
+    fun x do next (f x) end
+  end)
+end
+
+fun q_take limit =
+  let st = [left = limit]
+  push_stage (fun next do
+    fun x do
+      if st.left > 0 then
+        st.left = st.left - 1
+        let ok = next x
+        if st.left == 0 then false else ok end
+      else false end
+    end
+  end)
+end
+
+fun q_drop skip =
+  let st = [rem = skip]
+  push_stage (fun next do
+    fun x do
+      if st.rem > 0 then
+        st.rem = st.rem - 1
+        true
+      else next x end
+    end
+  end)
+end
+
+-- Apply stages in order (stages list is stored newest-first, so walking it wraps from
+-- the terminal sink back toward the source!)
+fun build_pipe(node, sink) =
+  if node == nil then sink
+  else build_pipe(node.prev, node.wrap sink) end
+end
+
+fun pump(i, hi, consumer) =
+  if i <= hi then
+    if consumer i then pump(i + 1, hi, consumer) end
+  end
+end
+
+fun q_fold init step =
+  let acc = [v = init]
+  fun sink x =
+    acc.v = step(acc.v, x)
+    true
+  end
+  let entry = build_pipe(Q.stages, sink)
+  pump(Q.lo, Q.hi, entry)
+  acc.v
+end
+
+fun q_sum() = q_fold 0 do(a, x) a + x
+fun q_count() = q_fold 0 do(a, x) a + 1
+
+fun q_stats() =
+  let st = [n = 0, sum = 0.0, sq = 0.0, lo = 1e30, hi = -1e30]
+  fun sink x =
+    st.n = st.n + 1
+    st.sum = st.sum + x
+    st.sq = st.sq + x * x
+    if x < st.lo then st.lo = x end
+    if x > st.hi then st.hi = x end
+    true
+  end
+  let entry = build_pipe(Q.stages, sink)
+  pump(Q.lo, Q.hi, entry)
+  let mean = st.sum / st.n
+  [n = st.n, sum = st.sum, min = st.lo, max = st.hi, mean = mean, variance = st.sq / st.n - mean * mean]
+end
+
+let QUERY = [
+  filter = q_filter,
+  map    = q_map,
+  take   = q_take,
+  drop   = q_drop,
+  fold   = q_fold,
+  sum    = q_sum,
+  count  = q_count,
+  stats  = q_stats
+]
+
+fun from lo hi block =
+  let prev_lo = Q.lo; let prev_hi = Q.hi; let prev_st = Q.stages
+  Q.lo = lo; Q.hi = hi; Q.stages = nil
+  let res = block QUERY
+  Q.lo = prev_lo; Q.hi = prev_hi; Q.stages = prev_st
+  res
+end
+
+-- ---- reusable parameterized queries (capturing locals inside trailing blocks!) ----
+
+fun sum_filtered_squares(lo, hi, divisor, cap) =
+  from lo hi:
+    filter (not_div divisor)
+    map do(x) x * x
+    filter (lt cap)
+    sum ()
+  end
+end
+
+fun top_transformed(n, factor, offset, keep) =
+  from 1 n:
+    filter do(x) rem_pos(x, 2) != 0
+    map (mul factor)
+    map (add offset)
+    drop 10
+    take keep
+    stats ()
+  end
+end
+
+-- ---- run & verify ----
+
+-- 1. Project-Euler-style sum of multiples of 3 or 5 below 1000 (= 233168)
+let euler1 = from 1 999:
+  filter do(x) if rem_pos(x, 3) == 0 then true else rem_pos(x, 5) == 0 end
+  sum ()
+end
+print euler1
+
+-- 2. Parameterized query: squares of numbers in [1..500] not divisible by 3, < 10000
+print sum_filtered_squares(1, 500, 3, 10000)
+
+-- 3. Multi-stage pipeline over 100,000 elements with early exit via `take`:
+--    odd numbers in 1..100000 -> *3 -> +1 -> skip first 10 -> take 2000 -> stats
+let s = top_transformed(100000, 3, 1, 2000)
+print s.n
+print s.min
+print s.max
+print s.mean
+
+-- 4. Full 50,000-element reduction with custom fold (alternating weighted sum)
+let weighted = from 1 50000:
+  filter (is_div 7)
+  map do(x) x * 2 - 3
+  fold 0 do(acc, x) acc + x
+end
+print weighted

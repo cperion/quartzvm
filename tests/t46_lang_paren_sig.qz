@@ -1,0 +1,51 @@
+-- t46: parenthesized parameter lists with a return type: `fun f(a: int, b): Ret do … end`
+--      (commas/newlines optional, zero params, curried, table entries, values, bodyless signatures)
+
+fun fib(n: int): int =
+  if n < 2 then n else fib (n - 1) + fib (n - 2) end
+end
+print fib 20
+
+fun clamp(x: dbl, lo: dbl, hi: dbl): dbl =
+  if x < lo then lo else if x > hi then hi else x end end
+end
+print clamp(7.5, 0.0, 5.0)
+
+fun add(a: int, b: int): int = a + b     -- commas separate parameters
+print add(2, 3)
+
+fun now(): int = 42                      -- no params
+print now ()
+
+fun mixed(a, b: int) = a .. b           -- untyped + typed, no return type
+print mixed("n=", 4)
+
+fun area(w: dbl, h: dbl): dbl =                -- trailing colon still opens the body
+  w * h
+end
+print area(2.0, 3.5)
+
+fun long(
+  first: int,
+  second: int
+): int = first * second
+print long(6, 7)
+
+fun adder(k: int) (x: int): int = x + k   -- curried
+print adder 10 5
+
+let sq = fun (x: dbl): dbl do x * x end          -- as a value
+print sq 1.5
+
+def M =
+  fun twice(x: int): int = x * 2         -- table entry
+end
+print M.twice 21
+
+let BinOp = fun (dbl, dbl): dbl                  -- bodyless signature
+print BinOp.out == dbl
+let Named = fun (x: dbl, y: dbl): int
+print Named.out == int
+let Thunk = fun (): str
+print Thunk.out == str
+

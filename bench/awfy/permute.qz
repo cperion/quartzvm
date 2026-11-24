@@ -1,0 +1,39 @@
+-- AWFY Permute (ported from are-we-fast-yet/benchmarks/Lua/permute.lua)
+def Permute =
+  fun new cls = [count = 0, v = grow.i32 7, @meta = cls]
+  fun swap(self, i, j) =
+    let tmp = self.v[i]
+    self.v[i] = self.v[j]
+    self.v[j] = tmp
+  end
+  fun permute(self, n) =
+    self.count = self.count + 1
+    if n != 0 then
+      let n1 = n - 1
+      self:permute n1
+      var i = n
+      for i >= 1:
+        self:swap(n, i)
+        self:permute n1
+        self:swap(n, i)
+        i = i - 1
+      end
+    end
+  end
+  fun benchmark self =
+    self.count = 0
+    self.v = grow.i32 7
+    self:permute 6
+    self.count
+  end
+end
+Permute@get = Permute
+
+let bench = Permute:new()
+var ok = true
+var iter = 0
+for iter < 100:
+  if bench:benchmark() != 8660 then ok = false end
+  iter = iter + 1
+end
+print ok

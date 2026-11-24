@@ -1,0 +1,30 @@
+-- closures.qz — Heavy curried functions, capturing lambdas & higher-order loops
+fun c_lin a b x = a * x + b
+fun c_apply3 f g h x = f (g (h x))
+fun make_step(k, off) = do(x) x * k + off
+
+fun run_curried(n, a, b) =
+  var acc = 0
+  var i = 0
+  for i < n:
+    let f = c_lin a b
+    acc = acc + c_apply3 f (do(x) x - 1) (do(x) x + 2) i
+    i = i + 1
+  end
+  acc
+end
+
+fun run_hof(n, step) =
+  var acc = 0
+  var i = 0
+  for i < n:
+    acc = acc + step i
+    i = i + 1
+  end
+  acc
+end
+
+let s1 = make_step(3, 5)
+let s2 = make_step(2, -1)
+print run_curried(500000, 3, 7)
+print run_hof(500000, s1) + run_hof(500000, s2)

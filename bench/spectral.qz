@@ -1,0 +1,64 @@
+-- spectral.qz — Spectral-norm benchmark on grow(f64) (N = 250, 10 power iterations)
+fun A(i, j) =
+  let ij = i + j
+  1.0 / (ij * (ij + 1) * 0.5 + i + 1.0)
+end
+
+fun mul_Av(n, v, av) =
+  var i = 0
+  for i < n:
+    var sum = 0.0
+    var j = 0
+    for j < n:
+      sum = sum + A(i, j) * v[j]
+      j = j + 1
+    end
+    av[i] = sum
+    i = i + 1
+  end
+end
+
+fun mul_Atv(n, v, atv) =
+  var i = 0
+  for i < n:
+    var sum = 0.0
+    var j = 0
+    for j < n:
+      sum = sum + A(j, i) * v[j]
+      j = j + 1
+    end
+    atv[i] = sum
+    i = i + 1
+  end
+end
+
+fun mul_AtAv(n, v, tmp, out) =
+  mul_Av(n, v, tmp)
+  mul_Atv(n, tmp, out)
+end
+
+let N = 250
+let u = grow.f64 0
+let v = grow.f64 0
+let t = grow.f64 0
+var i = 0
+for i < N:
+  u:push 1.0; v:push 0.0; t:push 0.0
+  i = i + 1
+end
+
+var it = 0
+for it < 10:
+  mul_AtAv(N, u, t, v)
+  mul_AtAv(N, v, t, u)
+  it = it + 1
+end
+
+var vBv = 0.0; var vv = 0.0
+var k = 0
+for k < N:
+  vBv = vBv + u[k] * v[k]
+  vv = vv + v[k] * v[k]
+  k = k + 1
+end
+print (vBv / vv)

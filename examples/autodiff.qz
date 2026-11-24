@@ -1,0 +1,188 @@
+-- autodiff.qz — Dual-Number Automatic Differentiation & Optimization DSL (using `@` metas!)
+--
+-- Write any mathematical formula ONCE using ordinary `+`, `-`, `*`, `/` operators!
+-- Pass plain doubles -> evaluates f(x) in the unboxed double bank.
+-- Pass `Dual` values (`@add`, `@sub`, `@mul`, `@div`, `@neg`, `@call`) -> computes exact
+-- forward-mode derivatives `{v = f(x), d = f'(x)}` with metamethods inlined by the JIT!
+--
+-- Try:
+--   ./tilevm examples/autodiff.qz
+--   ./tilevm --stats --time examples/autodiff.qz
+
+-- ---- scalar math helpers ----
+let PI = 3.141592653589793
+let HALF_PI = 1.5707963267948966
+let TAU = 6.283185307179586
+
+fun wrap_angle a =
+  if a > PI then wrap_angle (a - TAU)
+  else if a < -PI then wrap_angle (a + TAU)
+  else a end end
+end
+
+fun s_sin a =
+  let w = wrap_angle a
+  let x = if w > HALF_PI then PI - w else if w < -HALF_PI then -PI - w else w end end
+  let x2 = x * x
+  x * (1.0 - x2 * (1.0 / 6.0 - x2 * (1.0 / 120.0 - x2 * (1.0 / 5040.0 - x2 * (1.0 / 362880.0 - x2 / 39916800.0)))))
+end
+fun s_cos a = s_sin (a + HALF_PI)
+
+fun sqrt_iter x g n =
+  if n == 0 then g else sqrt_iter x (0.5 * (g + x / g)) (n - 1) end
+end
+fun s_sqrt x =
+  if x <= 0.0 then 0.0 else sqrt_iter x (if x > 1.0 then x * 0.5 else 1.0 end) 14 end
+end
+
+-- ---- Dual number metatable using `@` hooks ----
+def Dual =
+  fun @add(a, b) =
+    if a@meta != nil then
+      if b@meta != nil then [v = a.v + b.v, d = a.d + b.d, @meta = a@meta]
+      else [v = a.v + b, d = a.d, @meta = a@meta] end
+    else [v = a + b.v, d = b.d, @meta = b@meta] end
+  end
+  fun @sub(a, b) =
+    if a@meta != nil then
+      if b@meta != nil then [v = a.v - b.v, d = a.d - b.d, @meta = a@meta]
+      else [v = a.v - b, d = a.d, @meta = a@meta] end
+    else [v = a - b.v, d = -b.d, @meta = b@meta] end
+  end
+  fun @mul(a, b) =
+    if a@meta != nil then
+      if b@meta != nil then [v = a.v * b.v, d = a.d * b.v + a.v * b.d, @meta = a@meta]
+      else [v = a.v * b, d = a.d * b, @meta = a@meta] end
+    else [v = a * b.v, d = a * b.d, @meta = b@meta] end
+  end
+  fun @div(a, b) =
+    if a@meta != nil then
+      if b@meta != nil then [v = a.v / b.v, d = (a.d * b.v - a.v * b.d) / (b.v * b.v), @meta = a@meta]
+      else [v = a.v / b, d = a.d / b, @meta = a@meta] end
+    else [v = a / b.v, d = -a * b.d / (b.v * b.v), @meta = b@meta] end
+  end
+  fun @neg a = [v = -a.v, d = -a.d, @meta = a@meta]
+  fun @call(cls, v, d) = [v = v, d = d, @meta = cls]
+end
+Dual@meta = [ @call = Dual@call ]
+
+-- Polymorphic elementary functions (work on both plain doubles and Dual!)
+fun d_sin a =
+  if a@meta == Dual then Dual(s_sin a.v, s_cos a.v * a.d) else s_sin a end
+end
+fun d_cos a =
+  if a@meta == Dual then Dual(s_cos a.v, -s_sin a.v * a.d) else s_cos a end
+end
+fun d_sqrt a =
+  if a@meta == Dual then let s = s_sqrt a.v; Dual(s, a.d / (2.0 * s)) else s_sqrt a end
+end
+
+-- ---- Opened DSL vocabulary (works identically for REAL doubles and DUAL numbers!) ----
+let MATH = [ x = 0.0, y = 0.0, sin = d_sin, cos = d_cos, sqrt = d_sqrt ]
+let MATH_D = [ x = Dual(0.0, 0.0), y = Dual(0.0, 0.0), sin = d_sin, cos = d_cos, sqrt = d_sqrt ]
+
+fun eval_at xv block =
+  MATH.x = xv
+  block MATH
+end
+
+fun diff_at xv block =
+  MATH_D.x = Dual(xv, 1.0)
+  block MATH_D
+end
+
+fun eval2_at xv yv block =
+  MATH.x = xv; MATH.y = yv
+  block MATH
+end
+
+fun grad2_at xv yv block =
+  MATH_D.x = Dual(xv, 1.0); MATH_D.y = Dual(yv, 0.0)
+  let rx = block MATH_D
+  MATH_D.x = Dual(xv, 0.0); MATH_D.y = Dual(yv, 1.0)
+  let ry = block MATH_D
+  [v = rx.v, dx = rx.d, dy = ry.d]
+end
+
+-- Newton-Raphson solver using `var` + `loop` and exact automatic derivatives
+fun newton x0 steps block =
+  var x = x0
+  var k = steps
+  for k > 0:
+    let r = diff_at x block
+    x = x - r.v / r.d
+    k = k - 1
+  end
+  x
+end
+
+-- 1D gradient descent
+fun minimize x0 lr steps block =
+  var x = x0
+  var k = steps
+  for k > 0:
+    let r = diff_at x block
+    x = x - lr * r.d
+    k = k - 1
+  end
+  x
+end
+
+-- 2D momentum gradient descent (heavy-ball)
+fun minimize2d x0 y0 lr beta steps block =
+  var xv = x0; var yv = y0
+  var vx = 0.0; var vy = 0.0
+  var k = steps
+  for k > 0:
+    let g = grad2_at xv yv block
+    vx = beta * vx - lr * g.dx
+    vy = beta * vy - lr * g.dy
+    xv = xv + vx
+    yv = yv + vy
+    k = k - 1
+  end
+  [x = xv, y = yv, f = eval2_at xv yv block]
+end
+
+-- ---- Parameterized expressions using ORDINARY +, -, *, / operators! ----
+fun sqrt_eq c = do x * x - c end
+
+fun rosenbrock a b =
+  do
+    let t1 = a - x
+    let t2 = y - x * x
+    t1 * t1 + b * t2 * t2
+  end
+end
+
+-- ---- Run & verify ----
+
+-- 1. Same expression block with ordinary `+` / `*`, evaluated as REAL and as DUAL:
+let wave = do sin (x * x) + sqrt (x + 1.0) end
+let v_real = eval_at 1.5 wave
+let v_dual = diff_at 1.5 wave
+print v_real                               -- 2.3592120269361
+print v_dual.v                             -- 2.3592120269361
+print v_dual.d                             -- -1.5682931021482
+
+-- 2. Newton-Raphson with trailing blocks:
+print newton 1.0 8 (sqrt_eq 2.0)           -- sqrt(2) ≈ 1.4142135623731
+print newton 1.5 8:                        -- golden ratio phi ≈ 1.6180339887499
+  x * x - x - 1.0
+end
+print newton 3.0 6:                        -- pi ≈ 3.1415926535898
+  sin x
+end
+
+-- 3. 1D gradient descent on (x - 3)^4 + 2*(x - 3)^2 + 5 -> x = 3.0
+print minimize -2.0 0.01 400:
+  let d = x - 3.0
+  let d2 = d * d
+  d2 * d2 + 2.0 * d2 + 5.0
+end
+
+-- 4. 2D momentum gradient descent on Rosenbrock(1, 100) for 4,000 steps -> (1.0, 1.0)
+let opt = minimize2d -1.2 1.0 0.001 0.9 4000 (rosenbrock 1.0 100.0)
+print opt.x
+print opt.y
+print opt.f < 1e-6

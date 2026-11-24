@@ -1,0 +1,16 @@
+-- boot/qvm_main.qz — Standalone QuartzVM CLI (generated from cli_spec.qz)
+import boot.spec.cli_spec
+
+let unit = CLI_SPEC.build [
+  unit_name = "qvm_main",
+  prog      = "qvm",
+  is_quartz = false,
+  title     = "QuartzVM (qvm) — standalone Tile-Removal bytecode VM",
+  usage     = "qvm [options] <file.qasm>",
+  sections  = [
+    [ title = "Execution tier",            items = CLI_SPEC.TIER ],
+    [ title = "JIT / optimizer options",   items = CLI_SPEC.OPT ],
+    [ title = "Inspection & profiling",    items = CLI_SPEC.INSPECT ]
+  ]
+]
+write_cli_unit unit

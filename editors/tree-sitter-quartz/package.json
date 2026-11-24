@@ -1,0 +1,8 @@
+{
+  "name": "tree-sitter-quartz",
+  "version": "0.1.0",
+  "description": "Quartz grammar for tree-sitter",
+  "main": "bindings/node",
+  "keywords": ["parser", "tree-sitter", "quartz"],
+  "tree-sitter": [{ "scope": "source.quartz", "file-types": ["qz"], "highlights": "queries/highlights.scm", "injections": "queries/injections.scm" }]
+}

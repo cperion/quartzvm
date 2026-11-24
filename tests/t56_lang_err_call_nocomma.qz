@@ -1,0 +1,3 @@
+-- t56: rejected: call arguments without commas
+fun f(a, b) = a + b
+print f(1 2)

@@ -1,0 +1,298 @@
+-- qasm_dsl.qz — Quartz-DSL `.qasm` Emitter Written in Pure Quartz!
+--
+-- Because Quartz has curried juxtaposition, parens-as-grouping (no parens call),
+-- opened vocabulary blocks (`do ... end` / `:`), `<head> <name> = <args>` binding
+-- sugar, and `@get` symbols (`sym.x`), `.qasm` IS literally valid Quartz DSL code!
+--
+-- Every global, const, function, local, and label is bound with `let` / `<head> <name> = ...`
+-- — ZERO string names anywhere — and ordinary Quartz `for`, `if`, and `fun` work as
+-- hygienic compile-time macros inside any `.qasm` module.
+--
+-- Try piping the emitted `.qasm` straight into standalone QuartzVM:
+--   ./quartz examples/qasm_dsl.qz > /tmp/out.qasm && ./qvm /tmp/out.qasm
+
+-- ---- QASM DSL Vocabulary (pure Quartz) ----
+var OUT = ""
+var IND = "  "
+var NID = 0
+
+fun fresh prefix =
+  let id = NID
+  NID = NID + 1
+  prefix .. str id
+end
+
+fun emit line =
+  OUT = OUT .. IND .. line .. "\n"
+end
+
+let ExprM = []
+fun mk_expr code = [code = code, @meta = ExprM]
+fun is_expr v = v@meta == ExprM
+fun fmt v =
+  if is_expr v then v.code
+  else if v == nil then "nil"
+  else str v end end
+end
+fun fmt_spec s =
+  if s is int then str s
+  else
+    var parts = ""
+    if s.params != nil then parts = "params = " .. str s.params end
+    if s.locals != nil then
+      if parts != "" then parts = parts .. ", " end
+      parts = parts .. "locals = " .. str s.locals
+    end
+    if s.upvs != nil then
+      if parts != "" then parts = parts .. ", " end
+      parts = parts .. "upvs = " .. str s.upvs
+    end
+    "[" .. parts .. "]"
+  end
+end
+
+-- First-class symbol vocabulary: `sym.x` -> `sym.x` via `@get`
+let SymM = [ @get = fun (self, name) do mk_expr ("sym." .. name) end ]
+let SYM  = [ @meta = SymM ]
+
+-- Registers r0..r7 and grow element kinds
+let R0 = mk_expr "r0"; let R1 = mk_expr "r1"; let R2 = mk_expr "r2"; let R3 = mk_expr "r3"
+let R4 = mk_expr "r4"; let R5 = mk_expr "r5"; let R6 = mk_expr "r6"; let R7 = mk_expr "r7"
+
+-- Callable binary opcode family (`(add a b)`, `(add.i a k)`, `add.s ()`, `add.si k`)
+fun mk_binop name =
+  let m = [ @call = fun (self, a) do fun b do mk_expr ("(" .. name .. " " .. fmt a .. " " .. fmt b .. ")") end end ]
+  [
+    i  = fun a k do mk_expr ("(" .. name .. ".i " .. fmt a .. " " .. fmt k .. ")") end,
+    s  = fun () do emit (name .. ".s ()") end,
+    si = fun k do emit (name .. ".si " .. fmt k) end,
+    @meta = m
+  ]
+end
+
+fun mk_unop name =
+  let m = [ @call = fun (self, a) do mk_expr ("(" .. name .. " " .. fmt a .. ")") end ]
+  [ s = fun () do emit (name .. ".s ()") end, @meta = m ]
+end
+
+-- Vocabulary built lazily (mutually referenced by blocks)
+let QASM = []
+
+fun with_body blk =
+  let prev = IND
+  IND = IND .. "  "
+  blk QASM
+  IND = prev
+end
+
+QASM.r0 = R0; QASM.r1 = R1; QASM.r2 = R2; QASM.r3 = R3
+QASM.r4 = R4; QASM.r5 = R5; QASM.r6 = R6; QASM.r7 = R7
+QASM.sym = SYM
+QASM.val = mk_expr "val"; QASM.u8 = mk_expr "u8"; QASM.i32 = mk_expr "i32"; QASM.f64 = mk_expr "f64"
+
+QASM.global = fun init do
+  let g = fresh "g_"
+  emit ("global " .. g .. " = " .. fmt init)
+  mk_expr g
+end
+QASM.const = fun init do
+  let c = fresh "c_"
+  emit ("const " .. c .. " = " .. fmt init)
+  mk_expr c
+end
+QASM.proto = fun spec do
+  let f = fresh "fn_"
+  emit ("proto " .. f .. " = " .. fmt_spec spec)
+  mk_expr f
+end
+QASM.define = fun f blk do
+  emit ("define " .. fmt f .. ":")
+  with_body blk
+  emit "end"
+end
+QASM.func = fun spec blk do
+  let f = fresh "fn_"
+  emit ("func " .. f .. " = " .. fmt_spec spec .. ":")
+  with_body blk
+  emit "end"
+  mk_expr f
+end
+QASM.entry = fun f do emit ("entry " .. fmt f) end
+QASM.local = fun () do
+  let l = fresh "l_"
+  emit ("local " .. l .. " = ()")
+  mk_expr l
+end
+QASM.label = fun () do
+  let l = fresh "L_"
+  emit ("label " .. l .. " = ()")
+  mk_expr l
+end
+
+QASM.reg = [
+  set  = fun r v do emit ("reg.set " .. fmt r .. " " .. fmt v) end,
+  load = fun r l do emit ("reg.load " .. fmt r .. " " .. fmt l) end,
+  get  = fun r   do mk_expr ("(reg.get " .. fmt r .. ")") end,
+  inc  = fun r   do emit ("reg.inc " .. fmt r) end,
+  dec  = fun r   do emit ("reg.dec " .. fmt r) end,
+  add  = fun r k do emit ("reg.add " .. fmt r .. " " .. fmt k) end
+]
+-- `local` is both `local x = ()` (via @call) and `local.set` / `local.get`!
+QASM.local = [
+  set = fun l v do emit ("local.set " .. fmt l .. " " .. fmt v) end,
+  get = fun l   do mk_expr ("(local.get " .. fmt l .. ")") end,
+  @meta = [ @call = fun (self) do
+    let l = fresh "l_"
+    emit ("local " .. l .. " = ()")
+    mk_expr l
+  end ]
+]
+QASM.global = [
+  get = fun g   do mk_expr ("(global.get " .. fmt g .. ")") end,
+  set = fun g v do emit ("global.set " .. fmt g .. " " .. fmt v) end,
+  @meta = [ @call = fun (self, init) do
+    let g = fresh "g_"
+    emit ("global " .. g .. " = " .. fmt init)
+    mk_expr g
+  end ]
+]
+
+QASM.add = mk_binop "add"; QASM.sub = mk_binop "sub"
+QASM.mul = mk_binop "mul"; QASM.div = mk_binop "div"
+QASM.lt  = mk_binop "lt";  QASM.le  = mk_binop "le"
+QASM.gt  = mk_binop "gt";  QASM.ge  = mk_binop "ge"
+QASM.eq  = mk_binop "eq";  QASM.ne  = mk_binop "ne"
+QASM.neg = mk_unop  "neg"; QASM.not = mk_unop  "not"
+
+QASM.block = fun lbl blk do emit ("block " .. fmt lbl .. ":"); with_body blk; emit "end" end
+QASM.loop  = fun lbl blk do emit ("loop "  .. fmt lbl .. ":"); with_body blk; emit "end" end
+QASM.when  = fun cond blk do emit ("when " .. fmt cond .. ":"); with_body blk; emit "end" end
+QASM.branch = fun cond th el do
+  emit ("branch " .. fmt cond .. " (do")
+  with_body th
+  emit "end) (do"
+  with_body el
+  emit "end)"
+end
+QASM.br        = fun lbl      do emit ("br " .. fmt lbl) end
+QASM.br_if     = fun lbl cond do emit ("br_if " .. fmt lbl .. " " .. fmt cond) end
+QASM.br_unless = fun lbl cond do emit ("br_unless " .. fmt lbl .. " " .. fmt cond) end
+QASM.bind      = fun lbl      do emit ("bind " .. fmt lbl) end
+QASM.jmp       = fun lbl      do emit ("jmp " .. fmt lbl) end
+
+QASM.call       = fun f      do emit ("call " .. fmt f) end
+QASM.tailcall   = fun f      do emit ("tailcall " .. fmt f) end
+QASM.call_s     = fun na cal do emit ("call_s " .. fmt na .. " " .. fmt cal) end
+QASM.tailcall_s = fun na cal do emit ("tailcall_s " .. fmt na .. " " .. fmt cal) end
+QASM.ret        = fun v      do emit ("ret " .. fmt v) end
+
+QASM.obj = [
+  new = fun ()    do mk_expr "(obj.new ())" end,
+  get = fun o f   do mk_expr ("(obj.get " .. fmt o .. " " .. fmt f .. ")") end,
+  set = fun o f v do emit ("obj.set " .. fmt o .. " " .. fmt f .. " " .. fmt v) end
+]
+QASM.grow = [
+  new  = fun k     do mk_expr ("(grow.new " .. fmt k .. ")") end,
+  get  = fun g i   do mk_expr ("(grow.get " .. fmt g .. " " .. fmt i .. ")") end,
+  set  = fun g i v do emit ("grow.set " .. fmt g .. " " .. fmt i .. " " .. fmt v) end,
+  push = fun g v   do emit ("grow.push " .. fmt g .. " " .. fmt v) end
+]
+QASM.clo = [
+  new = fun f upvs do
+    var us = ""
+    for i = 0:
+      if i < upvs.len then
+        if i > 0 then us = us .. ", " end
+        us = us .. fmt (upvs[i])
+        i + 1
+      end
+    end
+    mk_expr ("(clo.new " .. fmt f .. " [" .. us .. "])")
+  end
+]
+QASM.upv = [
+  get = fun i do mk_expr ("(upv.get " .. fmt i .. ")") end
+]
+QASM.io = []
+QASM.io.print = fun v do emit ("io.print " .. fmt v) end
+
+fun module blk =
+  OUT = "module:\n"
+  IND = "  "
+  NID = 0
+  blk QASM
+  OUT .. "end"
+end
+
+-- ============================================================================
+-- Example: a real .qasm module written directly inside Quartz (zero strings!)
+--          PLUS a compile-time Quartz `for` macro that unrolls a Horner poly!
+-- ============================================================================
+let coeffs = [2, 3, 5, 7]   -- 2*x^3 + 3*x^2 + 5*x + 7 at x = 4 -> 128 + 48 + 20 + 7 = 203
+
+let asm_code = module:
+  -- Recursive fib (valid standalone .qasm syntax verbatim!)
+  proto fib = 1
+  define fib:
+    local n = ()
+    local a = ()
+    when (lt r0 2):
+      ret r0
+    end
+    local.set n r0
+    reg.set r0 (sub.i r0 1)
+    call fib
+    local.set a r0
+    reg.set r0 (sub.i n 2)
+    call fib
+    ret (add a r0)
+  end
+
+  -- Staged Horner polynomial: Quartz's own `for` unrolls straight-line wordcode!
+  func poly 1 = do
+    reg.set r1 0
+    for c in coeffs:
+      reg.set r1 (add (mul r1 r0) c)
+    end
+    ret r1
+  end
+
+  -- Structured loop + object + closure (zero strings anywhere!)
+  func affine [params = 1, upvs = 2] = do
+    ret (add (mul r0 (upv.get 0)) (upv.get 1))
+  end
+
+  func mk_affine 2 = do
+    ret (clo.new affine [r0, r1])
+  end
+
+  func main 0 = do
+    local pt = ()
+    local fn = ()
+
+    reg.set r0 10
+    call fib
+    io.print r0                  -- 55
+
+    reg.set r0 4
+    call poly
+    io.print r0                  -- 203
+
+    local.set pt (obj.new ())
+    obj.set pt sym.x 3
+    obj.set pt sym.y 4
+    io.print (add (mul (obj.get pt sym.x) (obj.get pt sym.x)) (mul (obj.get pt sym.y) (obj.get pt sym.y)))  -- 25
+
+    reg.set r0 3
+    reg.set r1 10
+    call mk_affine
+    local.set fn r0
+    reg.set r0 7
+    call_s 1 fn
+    io.print r0                  -- 31
+    ret 0
+  end
+  entry main
+end
+
+print asm_code

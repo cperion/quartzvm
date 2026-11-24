@@ -1,0 +1,31 @@
+-- sieve.qz — Sieve of Eratosthenes on grow(u8) (200,000 x 10 rounds)
+fun sieve_once n =
+  let flags = grow.u8 0
+  var i = 0
+  for i < n:
+    flags:push 1
+    i = i + 1
+  end
+  var count = 0
+  var p = 2
+  for p < n:
+    if flags[p] != 0 then
+      count = count + 1
+      var k = p + p
+      for k < n:
+        flags[k] = 0
+        k = k + p
+      end
+    end
+    p = p + 1
+  end
+  count
+end
+
+var total = 0
+var r = 0
+for r < 10:
+  total = total + sieve_once 200000
+  r = r + 1
+end
+print total

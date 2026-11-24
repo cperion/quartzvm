@@ -1,0 +1,38 @@
+-- t48: `fun name(params): Ret` declaration sugar (≡ `let name = fun (params): Ret`): typed, untyped,
+--      zero params, trailing colon, curried, mutual recursion, table entries, named signatures, extern, captures
+fun fib(n: int): int =
+  if n < 2 then n else fib (n - 1) + fib (n - 2) end
+end
+print fib 20
+fun clamp(x: dbl, lo: dbl, hi: dbl): dbl =
+  if x < lo then lo else if x > hi then hi else x end end
+end
+print clamp(7.5, 0.0, 5.0)
+fun twice x f = f (f x)             -- untyped, parens
+print twice 40 (fun x do x + 1 end)
+fun now(): int = 42
+print now ()
+fun area(w: dbl, h: dbl): dbl =
+  w * h
+end
+print area(2.0, 3.5)
+fun adder(k: int) (x: int): int = x + k
+print adder 10 5
+fun even(n: int): bool = if n == 0 then true else odd (n - 1) end   -- mutual recursion (prescan)
+fun odd(n: int): bool = if n == 0 then false else even (n - 1) end
+print even 10
+def M =
+  fun double(x: int): int = x * 2
+  fun @str self = "M!"
+end
+print M.double 21
+fun Pair T = fun (T, T): T
+let P = Pair dbl
+print P.out == dbl
+extern libm "libm.so.6" = def
+  sqrt = fun (dbl): dbl
+end
+print libm.sqrt 2.0
+let k = 3
+fun cap(x: int): int = x + k
+print cap 1

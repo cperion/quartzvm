@@ -1,0 +1,844 @@
+-- AWFY DeltaBlue (ported from are-we-fast-yet/benchmarks/Lua/deltablue.lua + som.lua)
+fun imax(a, b) = if a > b then a else b end
+fun mod_pow2(a, n) = a - (int (a / n)) * n
+fun bxor16(a, b) =
+  var x = a
+  var y = b
+  var r = 0
+  var bit = 1
+  var i = 0
+  for i < 16:
+    let xh = int (x / 2.0)
+    let yh = int (y / 2.0)
+    let xb = x - xh * 2
+    let yb = y - yh * 2
+    if xb != yb then r = r + bit end
+    x = xh
+    y = yh
+    bit = bit * 2
+    i = i + 1
+  end
+  r
+end
+
+-- ---- som.Vector (1-indexed storage matching AWFY Lua) ----
+let VEC_INIT = 10
+def Vector =
+  fun new(cls, size) =
+    let cap = if size == nil then 0 else size end
+    let st = if cap > 0 then grow.val (cap + 1) else nil end
+    [storage = st, cap = cap, first_idx = 1, last_idx = 1, @meta = cls]
+  end
+  fun with(cls, elem) =
+    let v = cls:new 1
+    v:append elem
+    v
+  end
+  fun at(self, idx) =
+    if self.storage == nil then nil
+    else
+      if idx > self.cap then nil else self.storage[idx] end
+    end
+  end
+  fun append(self, elem) =
+    if self.storage == nil then
+      self.storage = grow.val (VEC_INIT + 1)
+      self.cap = VEC_INIT
+    else
+      if self.last_idx > self.cap then
+        let nc = self.cap * 2
+        let ns = grow.val (nc + 1)
+        let os = self.storage
+        var i = 1
+        for i <= self.cap:
+          ns[i] = os[i]
+          i = i + 1
+        end
+        self.storage = ns
+        self.cap = nc
+      end
+    end
+    self.storage[self.last_idx] = elem
+    self.last_idx = self.last_idx + 1
+  end
+  fun is_empty self = self.last_idx == self.first_idx
+  fun each(self, fn) =
+    var i = self.first_idx
+    let last = self.last_idx
+    for i < last:
+      fn (self.storage[i])
+      i = i + 1
+    end
+  end
+  fun remove_first self =
+    if self:is_empty() then nil
+    else
+      let fi = self.first_idx
+      self.first_idx = fi + 1
+      self.storage[fi]
+    end
+  end
+  fun remove(self, obj) =
+    if self.storage == nil then false
+    else
+      if self:is_empty() then false
+      else
+        let new_array = grow.val (self.cap + 1)
+        var new_last = 1
+        var found = false
+        var i = self.first_idx
+        let last = self.last_idx
+        for i < last:
+          let it = self.storage[i]
+          if it == obj then
+            found = true
+          else
+            new_array[new_last] = it
+            new_last = new_last + 1
+          end
+          i = i + 1
+        end
+        self.storage = new_array
+        self.last_idx = new_last
+        self.first_idx = 1
+        found
+      end
+    end
+  end
+  fun size self = self.last_idx - self.first_idx
+  fun sort_range(self, i, j, fn) =
+    let n = j + 1 - i
+    if n > 1 then
+      let storage = self.storage
+      var di = storage[i]
+      var dj = storage[j]
+      if fn(di, dj) == false then
+        storage[i] = dj
+        storage[j] = di
+        let tt = di
+        di = dj
+        dj = tt
+      end
+      if n > 2 then
+        let ij = int ((i + j) / 2.0)
+        var dij = storage[ij]
+        if fn(di, dij) then
+          if fn(dij, dj) == false then
+            storage[j] = dij
+            storage[ij] = dj
+            dij = dj
+          end
+        else
+          storage[i] = dij
+          storage[ij] = di
+          dij = di
+        end
+        if n > 3 then
+          var k = i
+          var l = j - 1
+          var running = true
+          for running:
+            var ldone = false
+            for ldone == false:
+              if k <= l then
+                if fn(dij, storage[l]) then l = l - 1 else ldone = true end
+              else ldone = true end
+            end
+            k = k + 1
+            var kdone = false
+            for kdone == false:
+              if k <= l then
+                if fn(storage[k], dij) then k = k + 1 else kdone = true end
+              else kdone = true end
+            end
+            if k > l then
+              running = false
+            else
+              let tmp = storage[k]
+              storage[k] = storage[l]
+              storage[l] = tmp
+            end
+          end
+          self:sort_range(i, l, fn)
+          self:sort_range(k, j, fn)
+        end
+      end
+    end
+  end
+  fun sort(self, fn) =
+    if self:size() > 0 then
+      self:sort_range(self.first_idx, self.last_idx - 1, fn)
+    end
+  end
+end
+Vector@get = Vector
+
+-- ---- som.IdentityDictionary ----
+def IdEntry =
+  fun new(cls, hash, key, value, next) =
+    [hash = hash, key = key, value = value, next = next, @meta = cls]
+  end
+  fun match(self, hash, key) =
+    if self.hash == hash then self.key == key else false end
+  end
+end
+IdEntry@get = IdEntry
+
+def IdentityDictionary =
+  fun new(cls, size) =
+    let cap = if size == nil then 16 else size end
+    [buckets = grow.val (cap + 1), cap = cap, size = 0, @meta = cls]
+  end
+  fun hash(self, key) =
+    if key == nil then 0
+    else
+      let h = key:custom_hash()
+      bxor16(h, int (h / 65536.0))
+    end
+  end
+  fun get_bucket_idx(self, h) = mod_pow2(h, self.cap) + 1
+  fun at(self, key) =
+    let h = self:hash key
+    var e = self.buckets[self:get_bucket_idx h]
+    var res = nil
+    for e != nil:
+      if e:match(h, key) then
+        res = e.value
+        e = nil
+      else
+        e = e.next
+      end
+    end
+    res
+  end
+  fun insert_bucket_entry(self, key, value, h, head) =
+    var cur = head
+    var done = false
+    for done == false:
+      if cur:match(h, key) then
+        cur.value = value
+        done = true
+      else
+        if cur.next == nil then
+          self.size = self.size + 1
+          cur.next = IdEntry:new(h, key, value, nil)
+          done = true
+        else
+          cur = cur.next
+        end
+      end
+    end
+  end
+  fun split_bucket(self, old_cap, i, head) =
+    var lo_head = nil
+    var lo_tail = nil
+    var hi_head = nil
+    var hi_tail = nil
+    var cur = head
+    for cur != nil:
+      let q = int (cur.hash / old_cap)
+      if q - (int (q / 2.0)) * 2 == 0 then
+        if lo_tail == nil then lo_head = cur else lo_tail.next = cur end
+        lo_tail = cur
+      else
+        if hi_tail == nil then hi_head = cur else hi_tail.next = cur end
+        hi_tail = cur
+      end
+      cur = cur.next
+    end
+    if lo_tail != nil then
+      lo_tail.next = nil
+      self.buckets[i] = lo_head
+    end
+    if hi_tail != nil then
+      hi_tail.next = nil
+      self.buckets[i + old_cap] = hi_head
+    end
+  end
+  fun resize self =
+    let old_buckets = self.buckets
+    let old_cap = self.cap
+    let new_cap = old_cap * 2
+    self.buckets = grow.val (new_cap + 1)
+    self.cap = new_cap
+    var i = 1
+    for i <= old_cap:
+      let cur = old_buckets[i]
+      if cur != nil then
+        old_buckets[i] = nil
+        if cur.next == nil then
+          self.buckets[mod_pow2(cur.hash, new_cap) + 1] = cur
+        else
+          self:split_bucket(old_cap, i, cur)
+        end
+      end
+      i = i + 1
+    end
+  end
+  fun at_put(self, key, value) =
+    let h = self:hash key
+    let i = self:get_bucket_idx h
+    let cur = self.buckets[i]
+    if cur == nil then
+      self.buckets[i] = IdEntry:new(h, key, value, nil)
+      self.size = self.size + 1
+    else
+      self:insert_bucket_entry(key, value, h, cur)
+    end
+    if self.size > self.cap then
+      self:resize()
+    end
+  end
+  fun keys self =
+    let ks = Vector:new self.size
+    var i = 1
+    for i <= self.cap:
+      var cur = self.buckets[i]
+      for cur != nil:
+        ks:append cur.key
+        cur = cur.next
+      end
+      i = i + 1
+    end
+    ks
+  end
+end
+IdentityDictionary@get = IdentityDictionary
+
+-- ---- DeltaBlue classes ----
+def Sym =
+  fun new(cls, h) = [hash = h, @meta = cls]
+  fun custom_hash self = self.hash
+end
+Sym@get = Sym
+
+let ABSOLUTE_STRONGEST = Sym:new 0
+let REQUIRED           = Sym:new 1
+let STRONG_PREFERRED   = Sym:new 2
+let PREFERRED          = Sym:new 3
+let STRONG_DEFAULT     = Sym:new 4
+let DEFAULT            = Sym:new 5
+let WEAK_DEFAULT       = Sym:new 6
+let ABSOLUTE_WEAKEST   = Sym:new 7
+
+let STRENGTH_TABLE = IdentityDictionary:new nil
+STRENGTH_TABLE:at_put(ABSOLUTE_STRONGEST, -10000)
+STRENGTH_TABLE:at_put(REQUIRED,             -800)
+STRENGTH_TABLE:at_put(STRONG_PREFERRED,     -600)
+STRENGTH_TABLE:at_put(PREFERRED,            -400)
+STRENGTH_TABLE:at_put(STRONG_DEFAULT,       -200)
+STRENGTH_TABLE:at_put(DEFAULT,                 0)
+STRENGTH_TABLE:at_put(WEAK_DEFAULT,          500)
+STRENGTH_TABLE:at_put(ABSOLUTE_WEAKEST,    10000)
+
+def Strength =
+  fun new(cls, sym) =
+    [symbolic_value = sym, arithmetic_value = STRENGTH_TABLE:at sym, @meta = cls]
+  end
+  fun same_as(self, o) = self.arithmetic_value == o.arithmetic_value
+  fun stronger(self, o) = self.arithmetic_value < o.arithmetic_value
+  fun weaker(self, o) = self.arithmetic_value > o.arithmetic_value
+  fun strongest(self, o) = if o:stronger self then o else self end
+  fun weakest(self, o) = if o:weaker self then o else self end
+end
+Strength@get = Strength
+
+let STRENGTH_CONSTANTS = IdentityDictionary:new nil
+STRENGTH_TABLE:keys():each(fun key do
+  STRENGTH_CONSTANTS:at_put(key, Strength:new key)
+end)
+
+fun strength_of sym = STRENGTH_CONSTANTS:at sym
+let STR_ABSOLUTE_STRONGEST = strength_of ABSOLUTE_STRONGEST
+let STR_ABSOLUTE_WEAKEST   = strength_of ABSOLUTE_WEAKEST
+let STR_REQUIRED           = strength_of REQUIRED
+
+def AbstractConstraint =
+  fun build(self, strength_sym) =
+    self.strength = strength_of strength_sym
+  end
+  fun is_input self = false
+  fun add_constraint(self, planner) =
+    self:add_to_graph()
+    planner:incremental_add self
+  end
+  fun destroy_constraint(self, planner) =
+    if self:is_satisfied() then
+      planner:incremental_remove self
+    end
+    self:remove_from_graph()
+  end
+  fun inputs_known(self, mark) =
+    let bad = self:inputs_has_one(fun v do
+      if v.mark == mark then false
+      else
+        if v.stay then false
+        else v.determined_by != nil end
+      end
+    end)
+    bad == false
+  end
+  fun satisfy(self, mark, planner) =
+    self:choose_method mark
+    if self:is_satisfied() then
+      self:inputs_do(fun inp do inp.mark = mark end)
+      let out = self:output()
+      let overridden = out.determined_by
+      if overridden != nil then
+        overridden:mark_unsatisfied()
+      end
+      out.determined_by = self
+      let ok = planner:add_propagate(self, mark)
+      if ok == false then print "error: cycle" end
+      out.mark = mark
+      overridden
+    else
+      if self.strength:same_as STR_REQUIRED then
+        print "error: failed required"
+      end
+      nil
+    end
+  end
+end
+AbstractConstraint@get = AbstractConstraint
+
+let DIR_NONE = 0
+let DIR_FWD  = 1
+let DIR_BWD  = 2
+
+def BinaryConstraint =
+  fun build_bin(self, v1, v2, strength) =
+    self.strength = strength_of strength
+    self.v1 = v1
+    self.v2 = v2
+    self.direction = DIR_NONE
+  end
+  fun is_satisfied self = self.direction != DIR_NONE
+  fun add_to_graph self =
+    self.v1:add_constraint self
+    self.v2:add_constraint self
+    self.direction = DIR_NONE
+  end
+  fun remove_from_graph self =
+    if self.v1 != nil then self.v1:remove_constraint self end
+    if self.v2 != nil then self.v2:remove_constraint self end
+    self.direction = DIR_NONE
+  end
+  fun choose_method(self, mark) =
+    if self.v1.mark == mark then
+      if self.v2.mark != mark then
+        if self.strength:stronger self.v2.walk_strength then
+          self.direction = DIR_FWD
+        else
+          self.direction = DIR_NONE
+        end
+      else
+        self.direction = DIR_NONE
+      end
+    else
+      if self.v2.mark == mark then
+        if self.v1.mark != mark then
+          if self.strength:stronger self.v1.walk_strength then
+            self.direction = DIR_BWD
+          else
+            self.direction = DIR_NONE
+          end
+        else
+          self.direction = DIR_NONE
+        end
+      else
+        if self.v1.walk_strength:weaker self.v2.walk_strength then
+          if self.strength:stronger self.v1.walk_strength then
+            self.direction = DIR_BWD
+          else
+            self.direction = DIR_NONE
+          end
+        else
+          if self.strength:stronger self.v2.walk_strength then
+            self.direction = DIR_FWD
+          else
+            self.direction = DIR_NONE
+          end
+        end
+      end
+    end
+    self.direction
+  end
+  fun inputs_do(self, fn) =
+    if self.direction == DIR_FWD then fn self.v1 else fn self.v2 end
+  end
+  fun inputs_has_one(self, fn) =
+    if self.direction == DIR_FWD then fn self.v1 else fn self.v2 end
+  end
+  fun mark_unsatisfied self =
+    self.direction = DIR_NONE
+  end
+  fun output self =
+    if self.direction == DIR_FWD then self.v2 else self.v1 end
+  end
+  fun recalculate self =
+    let ihn = if self.direction == DIR_FWD then self.v1 else self.v2 end
+    let out = if self.direction == DIR_FWD then self.v2 else self.v1 end
+    out.walk_strength = self.strength:weakest ihn.walk_strength
+    out.stay = ihn.stay
+    if out.stay then self:execute() end
+  end
+  @meta = [@get = AbstractConstraint]
+end
+BinaryConstraint@get = BinaryConstraint
+
+def UnaryConstraint =
+  fun build_un(self, v, strength, planner) =
+    self.strength = strength_of strength
+    self.output_ = v
+    self.satisfied = false
+    self:add_constraint planner
+  end
+  fun is_satisfied self = self.satisfied
+  fun add_to_graph self =
+    self.output_:add_constraint self
+    self.satisfied = false
+  end
+  fun remove_from_graph self =
+    if self.output_ != nil then self.output_:remove_constraint self end
+    self.satisfied = false
+  end
+  fun choose_method(self, mark) =
+    self.satisfied = if self.output_.mark != mark then
+      self.strength:stronger self.output_.walk_strength
+    else false end
+    nil
+  end
+  fun inputs_do(self, fn) = nil
+  fun inputs_has_one(self, fn) = false
+  fun mark_unsatisfied self =
+    self.satisfied = false
+  end
+  fun output self = self.output_
+  fun recalculate self =
+    self.output_.walk_strength = self.strength
+    self.output_.stay = (self:is_input() == false)
+    if self.output_.stay then self:execute() end
+  end
+  @meta = [@get = AbstractConstraint]
+end
+UnaryConstraint@get = UnaryConstraint
+
+def EditConstraint =
+  fun new(cls, v, strength, planner) =
+    let obj = [strength = nil, output_ = nil, satisfied = false, @meta = cls]
+    obj:build_un(v, strength, planner)
+    obj
+  end
+  fun is_input self = true
+  fun execute self = nil
+  @meta = [@get = UnaryConstraint]
+end
+EditConstraint@get = EditConstraint
+
+def StayConstraint =
+  fun new(cls, v, strength, planner) =
+    let obj = [strength = nil, output_ = nil, satisfied = false, @meta = cls]
+    obj:build_un(v, strength, planner)
+    obj
+  end
+  fun execute self = nil
+  @meta = [@get = UnaryConstraint]
+end
+StayConstraint@get = StayConstraint
+
+def EqualityConstraint =
+  fun new(cls, var1, var2, strength, planner) =
+    let obj = [strength = nil, v1 = nil, v2 = nil, direction = DIR_NONE, @meta = cls]
+    obj:build_bin(var1, var2, strength)
+    obj:add_constraint planner
+    obj
+  end
+  fun execute self =
+    if self.direction == DIR_FWD then
+      self.v2.value = self.v1.value
+    else
+      self.v1.value = self.v2.value
+    end
+  end
+  @meta = [@get = BinaryConstraint]
+end
+EqualityConstraint@get = EqualityConstraint
+
+def ScaleConstraint =
+  fun new(cls, src, scale, offset, dest, strength, planner) =
+    let obj = [strength = nil, v1 = nil, v2 = nil, direction = DIR_NONE, scale = scale, offset = offset, @meta = cls]
+    obj:build_bin(src, dest, strength)
+    obj:add_constraint planner
+    obj
+  end
+  fun add_to_graph self =
+    self.v1:add_constraint self
+    self.v2:add_constraint self
+    self.scale:add_constraint self
+    self.offset:add_constraint self
+    self.direction = DIR_NONE
+  end
+  fun remove_from_graph self =
+    if self.v1 != nil then self.v1:remove_constraint self end
+    if self.v2 != nil then self.v2:remove_constraint self end
+    if self.scale != nil then self.scale:remove_constraint self end
+    if self.offset != nil then self.offset:remove_constraint self end
+    self.direction = DIR_NONE
+  end
+  fun execute self =
+    if self.direction == DIR_FWD then
+      self.v2.value = self.v1.value * self.scale.value + self.offset.value
+    else
+      self.v1.value = int ((self.v2.value - self.offset.value) / self.scale.value)
+    end
+  end
+  fun inputs_do(self, fn) =
+    if self.direction == DIR_FWD then
+      fn self.v1
+      fn self.scale
+      fn self.offset
+    else
+      fn self.v2
+      fn self.scale
+      fn self.offset
+    end
+  end
+  fun recalculate self =
+    let ihn = if self.direction == DIR_FWD then self.v1 else self.v2 end
+    let out = if self.direction == DIR_FWD then self.v2 else self.v1 end
+    out.walk_strength = self.strength:weakest ihn.walk_strength
+    out.stay = if ihn.stay then
+      if self.scale.stay then self.offset.stay else false end
+    else false end
+    if out.stay then self:execute() end
+  end
+  @meta = [@get = BinaryConstraint]
+end
+ScaleConstraint@get = ScaleConstraint
+
+def Variable =
+  fun new(cls, initial_value) =
+    let v = if initial_value == nil then 0 else initial_value end
+    [
+      value = v,
+      constraints = Vector:new 2,
+      determined_by = nil,
+      walk_strength = STR_ABSOLUTE_WEAKEST,
+      stay = true,
+      mark = 0,
+      @meta = cls
+    ]
+  end
+  fun add_constraint(self, c) = self.constraints:append c
+  fun remove_constraint(self, c) =
+    self.constraints:remove c
+    if self.determined_by == c then self.determined_by = nil end
+  end
+end
+Variable@get = Variable
+
+def Plan =
+  fun new cls =
+    let st = grow.val 16
+    [storage = st, cap = 15, first_idx = 1, last_idx = 1, @meta = cls]
+  end
+  fun execute self =
+    self:each(fun c do c:execute() end)
+  end
+  @meta = [@get = Vector]
+end
+Plan@get = Plan
+
+def Planner =
+  fun new cls = [current_mark = 1, @meta = cls]
+  fun new_mark self =
+    let m = self.current_mark
+    self.current_mark = m + 1
+    m
+  end
+  fun incremental_add(self, c) =
+    let mark = self:new_mark()
+    var overridden = c:satisfy(mark, self)
+    for overridden != nil:
+      overridden = overridden:satisfy(mark, self)
+    end
+  end
+  fun incremental_remove(self, c) =
+    let out = c:output()
+    c:mark_unsatisfied()
+    c:remove_from_graph()
+    let unsatisfied = self:remove_propagate_from out
+    unsatisfied:each(fun u do self:incremental_add u end)
+  end
+  fun extract_plan_from_constraints(self, constraints) =
+    let sources = Vector:new nil
+    constraints:each(fun c do
+      if c:is_input() then
+        if c:is_satisfied() then sources:append c end
+      end
+    end)
+    self:make_plan sources
+  end
+  fun make_plan(self, sources) =
+    let mark = self:new_mark()
+    let plan = Plan:new()
+    let todo = sources
+    for todo:is_empty() == false:
+      let c = todo:remove_first()
+      let out = c:output()
+      if out.mark != mark then
+        if c:inputs_known mark then
+          plan:append c
+          out.mark = mark
+          self:add_constraints_consuming_to(out, todo)
+        end
+      end
+    end
+    plan
+  end
+  fun add_constraints_consuming_to(self, v, coll) =
+    let det = v.determined_by
+    v.constraints:each(fun c do
+      if c != det then
+        if c:is_satisfied() then coll:append c end
+      end
+    end)
+  end
+  fun add_propagate(self, c, mark) =
+    let todo = Vector:with c
+    var ok = true
+    var done = false
+    for done == false:
+      if todo:is_empty() then
+        done = true
+      else
+        let d = todo:remove_first()
+        let out = d:output()
+        if out.mark == mark then
+          self:incremental_remove c
+          ok = false
+          done = true
+        else
+          d:recalculate()
+          self:add_constraints_consuming_to(out, todo)
+        end
+      end
+    end
+    ok
+  end
+  fun change_var(self, v, val) =
+    let edit_c = EditConstraint:new(v, PREFERRED, self)
+    let plan = self:extract_plan_from_constraints(Vector:with edit_c)
+    var i = 0
+    for i < 10:
+      v.value = val
+      plan:execute()
+      i = i + 1
+    end
+    edit_c:destroy_constraint self
+  end
+  fun constraints_consuming(self, v, fn) =
+    let det = v.determined_by
+    v.constraints:each(fun c do
+      if c != det then
+        if c:is_satisfied() then fn c end
+      end
+    end)
+  end
+  fun remove_propagate_from(self, out) =
+    let unsatisfied = Vector:new nil
+    out.determined_by = nil
+    out.walk_strength = STR_ABSOLUTE_WEAKEST
+    out.stay = true
+    let todo = Vector:with out
+    for todo:is_empty() == false:
+      let v = todo:remove_first()
+      v.constraints:each(fun c do
+        if c:is_satisfied() == false then unsatisfied:append c end
+      end)
+      self:constraints_consuming(v, fun c do
+        c:recalculate()
+        todo:append(c:output())
+      end)
+    end
+    unsatisfied:sort(fun (c1, c2) do c1.strength:stronger c2.strength end)
+    unsatisfied
+  end
+end
+Planner@get = Planner
+
+fun chain_test n =
+  let planner = Planner:new()
+  let vars = grow.val (n + 2)
+  var i = 1
+  for i <= n + 1:
+    vars[i] = Variable:new nil
+    i = i + 1
+  end
+  var j = 1
+  for j <= n:
+    EqualityConstraint:new(vars[j], vars[j + 1], REQUIRED, planner)
+    j = j + 1
+  end
+  StayConstraint:new(vars[n + 1], STRONG_DEFAULT, planner)
+  let edit = EditConstraint:new(vars[1], PREFERRED, planner)
+  let plan = planner:extract_plan_from_constraints(Vector:with edit)
+  var ok = true
+  var v = 1
+  for v <= 100:
+    vars[1].value = v
+    plan:execute()
+    if vars[n + 1].value != v then ok = false end
+    v = v + 1
+  end
+  edit:destroy_constraint planner
+  ok
+end
+
+fun projection_test n =
+  let planner = Planner:new()
+  let dests = Vector:new nil
+  let scale = Variable:new 10
+  let offset = Variable:new 1000
+  var src = nil
+  var dst = nil
+  var i = 1
+  for i <= n:
+    src = Variable:new i
+    dst = Variable:new i
+    dests:append dst
+    StayConstraint:new(src, DEFAULT, planner)
+    ScaleConstraint:new(src, scale, offset, dst, REQUIRED, planner)
+    i = i + 1
+  end
+  var ok = true
+  planner:change_var(src, 17)
+  if dst.value != 1170 then ok = false end
+  planner:change_var(dst, 1050)
+  if src.value != 5 then ok = false end
+  planner:change_var(scale, 5)
+  var j = 1
+  for j <= n - 1:
+    let dj = dests:at j
+    if dj.value != j * 5 + 1000 then ok = false end
+    j = j + 1
+  end
+  planner:change_var(offset, 2000)
+  var k = 1
+  for k <= n - 1:
+    let dk = dests:at k
+    if dk.value != k * 5 + 2000 then ok = false end
+    k = k + 1
+  end
+  ok
+end
+
+var ok = true
+var iter = 0
+for iter < 5:
+  if chain_test 100 != true then ok = false end
+  if projection_test 100 != true then ok = false end
+  iter = iter + 1
+end
+print ok

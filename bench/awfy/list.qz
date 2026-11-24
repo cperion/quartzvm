@@ -1,0 +1,65 @@
+-- AWFY List (ported from are-we-fast-yet/benchmarks/Lua/list.lua)
+def Element =
+  fun new(cls, v) = [val = v, next = nil, @meta = cls]
+  fun length self =
+    if self.next == nil then 1 else 1 + self.next:length() end
+  end
+end
+Element@get = Element
+
+def ListBench =
+  fun make_list(self, length) =
+    if length == 0 then
+      nil
+    else
+      let e = Element:new length
+      e.next = self:make_list(length - 1)
+      e
+    end
+  end
+  fun is_shorter_than(self, x, y) =
+    var x_tail = x
+    var y_tail = y
+    var res = false
+    var done = false
+    for done == false:
+      if y_tail == nil then
+        done = true
+      else
+        if x_tail == nil then
+          res = true
+          done = true
+        else
+          x_tail = x_tail.next
+          y_tail = y_tail.next
+        end
+      end
+    end
+    res
+  end
+  fun tail(self, x, y, z) =
+    if self:is_shorter_than(y, x) then
+      self:tail(
+        self:tail(x.next, y, z),
+        self:tail(y.next, z, x),
+        self:tail(z.next, x, y)
+      )
+    else
+      z
+    end
+  end
+  fun benchmark self =
+    let result = self:tail(self:make_list 15, self:make_list 10, self:make_list 6)
+    result:length()
+  end
+end
+ListBench@get = ListBench
+
+let bench = [@meta = ListBench]
+var ok = true
+var iter = 0
+for iter < 100:
+  if bench:benchmark() != 10 then ok = false end
+  iter = iter + 1
+end
+print ok

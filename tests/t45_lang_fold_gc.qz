@@ -1,0 +1,47 @@
+-- t45: strings the compiler folds at compile time survive collection
+--      (`"<" .. name .. ">"` with a constant `name` becomes one string baked into the code;
+--      it is immortal, so a collection must neither free it nor reuse its memory)
+
+let OUT = [buf = "", depth = 0]
+
+fun indent n = if n > 0 then "  " .. indent (n - 1) else "" end
+fun emit s =
+  OUT.buf = OUT.buf .. indent OUT.depth .. s .. "\n"
+end
+
+fun tag name block =
+  emit ("<" .. name .. ">")                   -- folds once `name` is a known constant
+  OUT.depth = OUT.depth + 1
+  block ()
+  OUT.depth = OUT.depth - 1
+  emit ("</" .. name .. ">")
+end
+fun leaf(name, s) = emit ("<" .. name .. ">" .. s .. "</" .. name .. ">")
+
+fun page() =
+  tag "html" fun () do
+    tag "body" fun () do
+      leaf("h1", "hello")
+      leaf("p", "2 + 3 = " .. 2 + 3)
+    end
+  end
+end
+
+var n = 0
+var bytes = 0
+for n < 400 do                               -- enough garbage for several collections
+  OUT.buf = ""
+  page ()
+  bytes = bytes + OUT.buf.len
+  n = n + 1
+end
+print OUT.buf
+print bytes
+
+-- 2. a folded string is still an ordinary mutable string, even after collections
+fun greeting() = "hel" .. "lo"
+let g = greeting ()
+g:push 33
+grow.collect ()
+print g
+print (greeting ())

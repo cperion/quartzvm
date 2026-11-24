@@ -1,0 +1,7 @@
+build/
+quartz
+quartzvm
+qvm
+tilevm
+bench/bench_c
+.claude/

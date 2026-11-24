@@ -1,0 +1,225 @@
+-- raymarch.qz — 3D Signed Distance Field (SDF) CSG & Raymarcher DSL
+--
+-- Declarative 3D scenes written with opened vocabularies (`sphere`, `box`, `plane`, `union`,
+-- `subtract`, `smooth_union`) and scoped domain transforms (`translate:`, `mirror_x:`, `scale:`).
+-- Capturing closures allow parameterized CSG parts (`column`, `arch`) with no boilerplate.
+--
+-- Try:
+--   ./tilevm examples/raymarch.qz
+--   ./tilevm --stats --time examples/raymarch.qz
+
+-- ---- math helpers ----
+fun m_abs x = if x < 0.0 then -x else x end
+fun m_min a b = if a < b then a else b end
+fun m_max a b = if a > b then a else b end
+fun clamp x lo hi = m_min hi (m_max lo x)
+
+fun sqrt_iter x g n =
+  if n == 0 then g else sqrt_iter x (0.5 * (g + x / g)) (n - 1) end
+end
+fun m_sqrt x =
+  if x <= 0.0 then 0.0 else sqrt_iter x (if x > 1.0 then x * 0.5 else 1.0 end) 10 end
+end
+
+fun len3 x y z = m_sqrt (x * x + y * y + z * z)
+
+-- ---- current sample point (mutated in place: zero allocations inside the march loop) ----
+let P = [x = 0.0, y = 0.0, z = 0.0]
+
+-- ---- SDF primitives & CSG combinators ----
+fun sdf_sphere cx cy cz r =
+  len3 (P.x - cx) (P.y - cy) (P.z - cz) - r
+end
+
+fun sdf_box cx cy cz bx by bz =
+  let dx = m_abs (P.x - cx) - bx
+  let dy = m_abs (P.y - cy) - by
+  let dz = m_abs (P.z - cz) - bz
+  let ox = m_max dx 0.0
+  let oy = m_max dy 0.0
+  let oz = m_max dz 0.0
+  len3 ox oy oz + m_min (m_max dx (m_max dy dz)) 0.0
+end
+
+fun sdf_plane y0 = P.y - y0
+
+fun sdf_union a b = m_min a b
+fun sdf_intersect a b = m_max a b
+fun sdf_subtract a b = m_max a -b
+
+-- Polynomial smooth minimum (Inigo Quilez)
+fun sdf_smooth_union a b k =
+  let h = clamp (0.5 + 0.5 * (b - a) / k) 0.0 1.0
+  b * (1.0 - h) + a * h - k * h * (1.0 - h)
+end
+
+let SDF = [
+  sphere       = sdf_sphere,
+  box          = sdf_box,
+  plane        = sdf_plane,
+  union        = sdf_union,
+  intersect    = sdf_intersect,
+  subtract     = sdf_subtract,
+  smooth_union = sdf_smooth_union
+]
+
+-- Scoped domain transforms: shift / mirror / scale P for the trailing block, then restore
+fun sdf_translate dx dy dz block =
+  let ox = P.x; let oy = P.y; let oz = P.z
+  P.x = ox - dx; P.y = oy - dy; P.z = oz - dz
+  let d = block SDF
+  P.x = ox; P.y = oy; P.z = oz
+  d
+end
+
+fun sdf_mirror_x block =
+  let ox = P.x
+  P.x = m_abs ox
+  let d = block SDF
+  P.x = ox
+  d
+end
+
+fun sdf_scale s block =
+  let ox = P.x; let oy = P.y; let oz = P.z
+  P.x = ox / s; P.y = oy / s; P.z = oz / s
+  let d = block SDF * s
+  P.x = ox; P.y = oy; P.z = oz
+  d
+end
+
+SDF.translate = sdf_translate
+SDF.mirror_x  = sdf_mirror_x
+SDF.scale     = sdf_scale
+
+fun eval_sdf(scene, x, y, z) =
+  P.x = x; P.y = y; P.z = z
+  scene SDF
+end
+
+-- ---- parameterized CSG builders (closures capturing geometry parameters) ----
+fun make_column(cx, cz, radius, height) =
+  do
+    translate cx 0.0 cz:
+      let shaft = box 0.0 0.0 0.0 radius height radius
+      let cap   = sphere 0.0 height 0.0 (radius * 1.35)
+      let base  = box 0.0 (-height) 0.0 (radius * 1.3) 0.18 (radius * 1.3)
+      union base (smooth_union shaft cap 0.18)
+    end
+  end
+end
+
+-- ---- declarative 3D scene ----
+let pillar = make_column(1.8, 4.6, 0.32, 1.05)
+
+let temple = do
+  let ground = plane -1.25
+  let sanctuary = translate 0.0 0.15 4.8:
+    let shell  = sphere 0.0 0.0 0.0 1.35
+    let cutout = sphere 0.0 0.0 -1.05 0.85
+    let core   = sphere 0.0 -0.15 0.0 0.42
+    union (subtract shell cutout) core
+  end
+  let colonnade = mirror_x:
+    pillar SDF
+  end
+  let plinth = box 0.0 -0.95 4.8 2.4 0.3 1.4
+  union ground (union plinth (smooth_union sanctuary colonnade 0.22))
+end
+
+-- ---- raymarcher, finite-difference normals, soft shadows & Phong shading ----
+let RAY = [ox = 0.0, oy = 0.0, oz = 0.0, dx = 0.0, dy = 0.0, dz = 0.0]
+
+fun march_loop scene t steps =
+  if steps == 0 then -1.0
+  else
+    let d = eval_sdf(scene, RAY.ox + RAY.dx * t, RAY.oy + RAY.dy * t, RAY.oz + RAY.dz * t)
+    if d < 0.002 then t
+    else if t > 18.0 then -1.0
+    else march_loop scene (t + d) (steps - 1) end end
+  end
+end
+
+fun shadow_loop(scene, t, res, steps) =
+  if steps == 0 then res
+  else
+    let d = eval_sdf(scene, RAY.ox + RAY.dx * t, RAY.oy + RAY.dy * t, RAY.oz + RAY.dz * t)
+    if d < 0.002 then 0.0
+    else if t > 10.0 then res
+    else
+      let nr = m_min res (6.0 * d / t)
+      shadow_loop(scene, t + m_max d 0.04, nr, steps - 1)
+    end end
+  end
+end
+
+-- Normalized sun direction: normalize(0.6, 0.8, -0.5)
+let L_LEN = m_sqrt (0.6 * 0.6 + 0.8 * 0.8 + 0.5 * 0.5)
+let LX = 0.6 / L_LEN
+let LY = 0.8 / L_LEN
+let LZ = -0.5 / L_LEN
+
+fun shade(scene, hx, hy, hz, dx, dy, dz) =
+  let e = 0.002
+  let gx = eval_sdf(scene, hx + e, hy, hz) - eval_sdf(scene, hx - e, hy, hz)
+  let gy = eval_sdf(scene, hx, hy + e, hz) - eval_sdf(scene, hx, hy - e, hz)
+  let gz = eval_sdf(scene, hx, hy, hz + e) - eval_sdf(scene, hx, hy, hz - e)
+  let nl = len3 gx gy gz
+  let nx = gx / nl; let ny = gy / nl; let nz = gz / nl
+  let diff = m_max 0.0 (nx * LX + ny * LY + nz * LZ)
+  let sh = if diff > 0.01 then
+    RAY.ox = hx + nx * 0.02; RAY.oy = hy + ny * 0.02; RAY.oz = hz + nz * 0.02
+    RAY.dx = LX; RAY.dy = LY; RAY.dz = LZ
+    shadow_loop(scene, 0.05, 1.0, 24)
+  else 0.0 end
+  -- Blinn-Phong specular
+  let vx = -dx; let vy = -dy; let vz = -dz
+  let hbx = LX + vx; let hby = LY + vy; let hbz = LZ + vz
+  let hl = len3 hbx hby hbz
+  let ndh = m_max 0.0 ((nx * hbx + ny * hby + nz * hbz) / hl)
+  let spec0 = ndh * ndh
+  let spec1 = spec0 * spec0
+  let spec  = spec1 * spec1 * spec1 * spec1    -- ndh^16
+  0.12 + 0.72 * diff * sh + 0.35 * spec * sh
+end
+
+-- Render a W x H viewport and accumulate hit count, depth sum, and luminance sum
+let R = [hits = 0, depth = 0.0, lum = 0.0]
+
+fun render_row(scene, ix, w, iy, h) =
+  if ix < w then
+    let u = ((ix + 0.5) / w * 2.0 - 1.0) * (w / h)
+    let v = 1.0 - (iy + 0.5) / h * 2.0
+    let dl = len3 u v 1.75
+    let dx = u / dl; let dy = v / dl; let dz = 1.75 / dl
+    RAY.ox = 0.0; RAY.oy = 0.25; RAY.oz = 0.0
+    RAY.dx = dx; RAY.dy = dy; RAY.dz = dz
+    let t = march_loop scene 0.05 48
+    if t > 0.0 then
+      R.hits = R.hits + 1
+      R.depth = R.depth + t
+      R.lum = R.lum + shade(scene, dx * t, 0.25 + dy * t, dz * t, dx, dy, dz)
+    end
+    render_row(scene, ix + 1, w, iy, h)
+  end
+end
+
+fun render_rows(scene, iy, w, h) =
+  if iy < h then
+    render_row(scene, 0, w, iy, h)
+    render_rows(scene, iy + 1, w, h)
+  end
+end
+
+fun render scene w h =
+  R.hits = 0; R.depth = 0.0; R.lum = 0.0
+  render_rows(scene, 0, w, h)
+  [hits = R.hits, avg_depth = R.depth / R.hits, avg_lum = R.lum / R.hits]
+end
+
+-- Verify center-ray distance & render a 48x32 (1,536-ray) frame
+print eval_sdf(temple, 0.0, 0.25, 0.0)
+let frame = render temple 48 32
+print frame.hits
+print frame.avg_depth
+print frame.avg_lum

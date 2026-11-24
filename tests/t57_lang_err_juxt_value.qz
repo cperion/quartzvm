@@ -1,0 +1,3 @@
+-- t57: rejected at run time: a 2-parameter function value applied by juxtaposition
+let t = [f = fun (a, b) do a + b end]
+print t.f 1 2

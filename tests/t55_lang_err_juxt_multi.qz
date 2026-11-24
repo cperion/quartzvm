@@ -1,0 +1,3 @@
+-- t55: rejected: a 2-parameter function applied by juxtaposition (use f(a, b) or curry it)
+fun f(a, b) = a + b
+print f 1 2

@@ -1,0 +1,48 @@
+-- t71: non-local `return` (a block returns from its function) and `defer` (runs when the function exits, however)
+fun each(xs, f) =
+  var i = 0
+  for i < xs.len do f xs[i]; i = i + 1 end
+  nil
+end
+fun find(xs, k) =
+  each(xs, do(x) if x == k then return "found " .. str x end)   -- leaves find
+  "none"
+end
+print find([1, 2, 3], 2)
+print find([1, 2, 3], 9)
+
+var log = ""
+fun with_res name blk =
+  log = log .. "open " .. name .. "; "
+  defer log = log .. "close " .. name .. "; "
+  blk nil
+end
+fun use k =
+  with_res "a" do
+    with_res "b" do
+      if k == 1 then return "early" end                         -- unwinds through both with_res
+      log = log .. "work; "
+    end
+  end
+  "late"
+end
+print use 1
+print log
+log = ""
+print use 2
+print log
+
+fun order() =
+  defer print "third"
+  defer print "second"
+  print "first"
+  42
+end
+print order()
+
+fun local_fun() =                                               -- `fun` is a function: its return is local
+  let f = fun x do if x > 1 then return "big" end; "small" end
+  f 5 .. " " .. f 0
+end
+print local_fun()
+

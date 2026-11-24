@@ -1,0 +1,385 @@
+-- AWFY Richards (ported from are-we-fast-yet/benchmarks/Lua/richards.lua)
+fun bxor16(a, b) =
+  var x = a
+  var y = b
+  var r = 0
+  var bit = 1
+  var i = 0
+  for i < 16:
+    let xh = int (x / 2.0)
+    let yh = int (y / 2.0)
+    let xb = x - xh * 2
+    let yb = y - yh * 2
+    if xb != yb then r = r + bit end
+    x = xh
+    y = yh
+    bit = bit * 2
+    i = i + 1
+  end
+  r
+end
+
+let IDLER     = 1
+let WORKER    = 2
+let HANDLER_A = 3
+let HANDLER_B = 4
+let DEVICE_A  = 5
+let DEVICE_B  = 6
+
+let DEVICE_PACKET_KIND = 0
+let WORK_PACKET_KIND   = 1
+let DATA_SIZE          = 4
+
+def RBObject =
+  fun append(self, packet, queue_head) =
+    packet.link = nil
+    if queue_head == nil then
+      packet
+    else
+      var mouse = queue_head
+      var link = mouse.link
+      for link != nil:
+        mouse = link
+        link = mouse.link
+      end
+      mouse.link = packet
+      queue_head
+    end
+  end
+end
+RBObject@get = RBObject
+
+def DeviceTaskDataRecord =
+  fun new cls = [pending = nil, @meta = cls]
+  @meta = [@get = RBObject]
+end
+DeviceTaskDataRecord@get = DeviceTaskDataRecord
+
+def HandlerTaskDataRecord =
+  fun new cls = [work_in = nil, device_in = nil, @meta = cls]
+  fun device_in_add(self, packet) =
+    self.device_in = self:append(packet, self.device_in)
+  end
+  fun work_in_add(self, packet) =
+    self.work_in = self:append(packet, self.work_in)
+  end
+  @meta = [@get = RBObject]
+end
+HandlerTaskDataRecord@get = HandlerTaskDataRecord
+
+def IdleTaskDataRecord =
+  fun new cls = [control = 1, count = 10000, @meta = cls]
+  @meta = [@get = RBObject]
+end
+IdleTaskDataRecord@get = IdleTaskDataRecord
+
+def WorkerTaskDataRecord =
+  fun new cls = [destination = HANDLER_A, count = 0, @meta = cls]
+  @meta = [@get = RBObject]
+end
+WorkerTaskDataRecord@get = WorkerTaskDataRecord
+
+def Packet =
+  fun new(cls, link, identity, kind) =
+    [
+      link = link,
+      kind = kind,
+      identity = identity,
+      datum = 1,
+      data = grow.i32 5,
+      @meta = cls
+    ]
+  end
+  @meta = [@get = RBObject]
+end
+Packet@get = Packet
+
+def TaskState =
+  fun new cls =
+    [task_holding = false, task_waiting = false, packt_pending = false, @meta = cls]
+  end
+  fun is_packet_pending self = self.packt_pending
+  fun is_task_waiting self = self.task_waiting
+  fun is_task_holding self = self.task_holding
+  fun packet_pending self =
+    self.packt_pending = true
+    self.task_waiting = false
+    self.task_holding = false
+    self
+  end
+  fun running self =
+    self.packt_pending = false
+    self.task_waiting = false
+    self.task_holding = false
+    self
+  end
+  fun waiting self =
+    self.packt_pending = false
+    self.task_holding = false
+    self.task_waiting = true
+    self
+  end
+  fun waiting_with_packet self =
+    self.task_holding = false
+    self.task_waiting = true
+    self.packt_pending = true
+    self
+  end
+  fun is_task_holding_or_waiting self =
+    if self.task_holding then true
+    else
+      if self.packt_pending == false then self.task_waiting else false end
+    end
+  end
+  fun is_waiting_with_packet self =
+    if self.packt_pending then
+      if self.task_waiting then self.task_holding == false else false end
+    else false end
+  end
+  fun create_running cls = cls:new():running()
+  fun create_waiting cls = cls:new():waiting()
+  fun create_waiting_with_packet cls = cls:new():waiting_with_packet()
+  @meta = [@get = RBObject]
+end
+TaskState@get = TaskState
+
+def TaskControlBlock =
+  fun new(cls, link, identity, priority, initial_work_queue, initial_state, private_data, fn) =
+    [
+      link = link,
+      identity = identity,
+      priority = priority,
+      input = initial_work_queue,
+      handle = private_data,
+      packt_pending = initial_state:is_packet_pending(),
+      task_waiting = initial_state:is_task_waiting(),
+      task_holding = initial_state:is_task_holding(),
+      fn = fn,
+      @meta = cls
+    ]
+  end
+  fun add_input_and_check_priority(self, packet, old_task) =
+    if self.input == nil then
+      self.input = packet
+      self.packt_pending = true
+      if self.priority > old_task.priority then self else old_task end
+    else
+      self.input = self:append(packet, self.input)
+      old_task
+    end
+  end
+  fun run_task self =
+    var message = nil
+    if self:is_waiting_with_packet() then
+      message = self.input
+      self.input = message.link
+      if self.input == nil then
+        self:running()
+      else
+        self:packet_pending()
+      end
+    end
+    let f = self.fn
+    f(message, self.handle)
+  end
+  @meta = [@get = TaskState]
+end
+TaskControlBlock@get = TaskControlBlock
+
+def Scheduler =
+  fun new cls =
+    [
+      layout = 0,
+      task_list = nil,
+      current_task = nil,
+      current_task_identity = 0,
+      task_table = grow.val 7,
+      queue_count = 0,
+      hold_count = 0,
+      @meta = cls
+    ]
+  end
+  fun create_packet(self, link, identity, kind) =
+    Packet:new(link, identity, kind)
+  end
+  fun create_task(self, identity, priority, work, state, data, fn) =
+    let tcb = TaskControlBlock:new(self.task_list, identity, priority, work, state, data, fn)
+    self.task_list = tcb
+    self.task_table[identity] = tcb
+  end
+  fun create_device(self, identity, priority, work, state) =
+    self:create_task(identity, priority, work, state, DeviceTaskDataRecord:new(),
+      fun (packet, data) do
+        if packet == nil then
+          let p = data.pending
+          if p == nil then
+            self:wait()
+          else
+            data.pending = nil
+            self:queue_packet p
+          end
+        else
+          data.pending = packet
+          self:hold_self()
+        end
+      end)
+  end
+  fun create_handler(self, identity, priority, work, state) =
+    self:create_task(identity, priority, work, state, HandlerTaskDataRecord:new(),
+      fun (packet, data) do
+        if packet != nil then
+          if packet.kind == WORK_PACKET_KIND then
+            data:work_in_add packet
+          else
+            data:device_in_add packet
+          end
+        end
+        let work_packet = data.work_in
+        if work_packet == nil then
+          self:wait()
+        else
+          let count = work_packet.datum
+          if count > DATA_SIZE then
+            data.work_in = work_packet.link
+            self:queue_packet work_packet
+          else
+            let device_packet = data.device_in
+            if device_packet == nil then
+              self:wait()
+            else
+              data.device_in = device_packet.link
+              device_packet.datum = work_packet.data[count]
+              work_packet.datum = count + 1
+              self:queue_packet device_packet
+            end
+          end
+        end
+      end)
+  end
+  fun create_idler(self, identity, priority, work, state) =
+    self:create_task(identity, priority, work, state, IdleTaskDataRecord:new(),
+      fun (packet, data) do
+        data.count = data.count - 1
+        if data.count == 0 then
+          self:hold_self()
+        else
+          let ctrl = data.control
+          let half = int (ctrl / 2.0)
+          if ctrl - half * 2 == 0 then
+            data.control = half
+            self:release DEVICE_A
+          else
+            data.control = bxor16(half, 53256)
+            self:release DEVICE_B
+          end
+        end
+      end)
+  end
+  fun create_worker(self, identity, priority, work, state) =
+    self:create_task(identity, priority, work, state, WorkerTaskDataRecord:new(),
+      fun (packet, data) do
+        if packet == nil then
+          self:wait()
+        else
+          if data.destination == HANDLER_A then
+            data.destination = HANDLER_B
+          else
+            data.destination = HANDLER_A
+          end
+          packet.identity = data.destination
+          packet.datum = 1
+          var i = 1
+          for i <= DATA_SIZE:
+            data.count = data.count + 1
+            if data.count > 26 then
+              data.count = 1
+            end
+            packet.data[i] = 65 + data.count - 1
+            i = i + 1
+          end
+          self:queue_packet packet
+        end
+      end)
+  end
+  fun find_task(self, identity) =
+    self.task_table[identity]
+  end
+  fun hold_self self =
+    self.hold_count = self.hold_count + 1
+    let cur = self.current_task
+    cur.task_holding = true
+    cur.link
+  end
+  fun queue_packet(self, packet) =
+    let task = self:find_task packet.identity
+    if task == nil then
+      nil
+    else
+      self.queue_count = self.queue_count + 1
+      packet.link = nil
+      packet.identity = self.current_task_identity
+      task:add_input_and_check_priority(packet, self.current_task)
+    end
+  end
+  fun release(self, identity) =
+    let task = self:find_task identity
+    if task == nil then
+      nil
+    else
+      task.task_holding = false
+      if task.priority > self.current_task.priority then
+        task
+      else
+        self.current_task
+      end
+    end
+  end
+  fun wait self =
+    let cur = self.current_task
+    cur.task_waiting = true
+    cur
+  end
+  fun schedule self =
+    self.current_task = self.task_list
+    for self.current_task != nil:
+      if self.current_task:is_task_holding_or_waiting() then
+        self.current_task = self.current_task.link
+      else
+        self.current_task_identity = self.current_task.identity
+        self.current_task = self.current_task:run_task()
+      end
+    end
+  end
+  fun start self =
+    self:create_idler(IDLER, 0, nil, TaskState:create_running())
+    var q = self:create_packet(nil, WORKER, WORK_PACKET_KIND)
+    q = self:create_packet(q, WORKER, WORK_PACKET_KIND)
+
+    self:create_worker(WORKER, 1000, q, TaskState:create_waiting_with_packet())
+    q = self:create_packet(nil, DEVICE_A, DEVICE_PACKET_KIND)
+    q = self:create_packet(q, DEVICE_A, DEVICE_PACKET_KIND)
+    q = self:create_packet(q, DEVICE_A, DEVICE_PACKET_KIND)
+
+    self:create_handler(HANDLER_A, 2000, q, TaskState:create_waiting_with_packet())
+    q = self:create_packet(nil, DEVICE_B, DEVICE_PACKET_KIND)
+    q = self:create_packet(q, DEVICE_B, DEVICE_PACKET_KIND)
+    q = self:create_packet(q, DEVICE_B, DEVICE_PACKET_KIND)
+
+    self:create_handler(HANDLER_B, 3000, q, TaskState:create_waiting_with_packet())
+    self:create_device(DEVICE_A, 4000, nil, TaskState:create_waiting())
+    self:create_device(DEVICE_B, 5000, nil, TaskState:create_waiting())
+
+    self:schedule()
+    if self.queue_count == 23246 then self.hold_count == 9297 else false end
+  end
+  @meta = [@get = RBObject]
+end
+Scheduler@get = Scheduler
+
+var ok = true
+var iter = 0
+for iter < 2:
+  if Scheduler:new():start() != true then ok = false end
+  iter = iter + 1
+end
+print ok

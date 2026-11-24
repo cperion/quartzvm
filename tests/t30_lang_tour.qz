@@ -1,0 +1,28 @@
+-- a tour of the tilevm language
+fun fib n =
+  if n < 2 then n else fib (n - 1) + fib (n - 2) end
+end
+
+fun sum(i, n, acc) =                     -- a loop: a self tail call
+  if i < n then sum(i + 1, n, acc + i * i) else acc end
+end
+
+fun even n = if n == 0 then true else odd (n - 1) end
+fun odd n = if n == 0 then false else even (n - 1) end
+
+fun twice x f = f (f x)
+fun inc x = x + 1
+let k = 10
+
+def p = x = 3, y = 4 end
+p.x = p.x + 1
+print p.x * p.x + p.y * p.y             -- 32
+
+print fib 20                            -- 6765
+print sum(0, k, 0)                         -- 285
+print even 7                            -- false
+print twice 40 inc                      -- 42
+print twice 1.5 (fun x do x * 2 end)     -- 6.0
+let half = let h = 7 / 2 in h * 2 end
+print half                              -- 7.0
+fib 25                                  -- the program's value: 75025

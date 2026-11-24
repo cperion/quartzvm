@@ -1,0 +1,230 @@
+-- t40: root `@` meta, `grow` primitive ([...], g[i], g[i] = v, g:push v, g.len),
+--      auto-specialization (i32 -> f64 -> val), strings as grow(u8), .. / @concat / @str, @micro
+
+-- 1. Root `@` meta namespace and clean global bindings
+print (@.grow == grow)
+print (@.micro == @micro)
+print ("hi"@meta == string)
+
+-- 2. String literals (grow of u8), escapes, .len, indexing, .. concat, comparisons
+let a = "hello"
+let b = "world"
+let hw = a .. " " .. b
+print hw
+print hw.len
+print hw[0]
+print hw[6]
+print (hw == "hello world")
+print (hw != "hello world")
+print (hw == nil)
+print ("abc" < "abd")
+print ("abd" <= "abd")
+print ("z" > "a")
+print ("x=" .. (10 + 32) .. ", ok=" .. true .. ", pi=" .. 3.5 .. ", n=" .. nil)
+print ("tab:\there\"q\"\\end")
+
+-- Pure .qz string slice running on native JIT g[i] / g:push v tiles (zero C library!)
+fun str_slice(s, start, len) =
+    let out = grow.u8 0
+    out@meta = string
+    var i = 0
+    for i < len do
+        out:push s[start + i]
+        i = i + 1
+    end
+    out
+end
+print (str_slice(hw, 6, 5))
+
+-- 3. @str and @concat on user tables
+def Vec2 =
+    fun @str v = "(" .. v.x .. "," .. v.y .. ")"
+    fun @add(u, v) =
+        let r = [x = u.x + v.x, y = u.y + v.y]
+        r@meta = u@meta
+        r
+    end
+end
+fun v2(x, y) =
+  let r = [x = x, y = y]; r@meta = Vec2; r
+end
+let p = v2(3, 4)
+print p
+print ("pos=" .. (p + v2(1, 2)))
+
+def Path =
+    fun @concat(u, v) =
+        let r = [s = u.s .. "/" .. v.s]
+        r@meta = u@meta
+        r
+    end
+    fun @str u = "path:" .. u.s
+end
+fun path s =
+  let r = [s = s]; r@meta = Path; r
+end
+print (path "usr" .. path "local" .. path "bin")
+
+-- 4. grow literals [...], indexing g[i], mutation g[i] = v, append g:push v, auto-widening
+let ints = [10, 20, 30]
+ints:push 40
+ints[1] = 25
+var isum = 0
+var ii = 0
+for ii < ints.len do
+    isum = isum + ints[ii]
+    ii = ii + 1
+end
+print isum
+print (grow.pop ints)
+print ints.len
+
+-- Auto-widening i32 -> f64 -> val
+let w = [1, 2, 3]
+w:push 4.5
+print (w[0] + w[3])
+w[1] = "two"
+print w[1]
+print w[3]
+
+-- Unboxed f64 grow loop (compiled by JIT directly into xmm registers!)
+let fbuf = grow.f64 8
+var fi = 0
+for fi < fbuf.len do
+    fbuf[fi] = fi * 1.5 + 0.5
+    fi = fi + 1
+end
+var fsum = 0.0
+fi = 0
+for fi < fbuf.len do
+    fsum = fsum + fbuf[fi]
+    fi = fi + 1
+end
+print fsum
+
+-- 5. User-defined Array @meta on top of `[...]` (`@concat`, `@str`)
+def Array =
+    fun @concat(u, v) =
+        grow out = ()
+        out@meta = u@meta
+        var i = 0
+        for i < u.len do out:push u[i]; i = i + 1 end
+        var j = 0
+        for j < v.len do out:push v[j]; j = j + 1 end
+        out
+    end
+    fun @str self =
+        var s = "["
+        var i = 0
+        for i < self.len do
+            if i > 0 then s = s .. "," end
+            s = s .. self[i]
+            i = i + 1
+        end
+        s .. "]"
+    end
+end
+let arr1 = [10, 20, 30]
+arr1@meta = Array
+let arr2 = ["hi", v2(7, 8)]
+arr2@meta = Array
+let arr3 = arr1 .. arr2
+print arr3
+print arr3[3]
+print arr3[4]
+print (grow.pop arr3)
+print arr3.len
+
+-- 6. @micro element-indexed unboxed grow kernels
+fun make_count_u8() =
+    let m = @micro
+    let b = m.begin 2
+    m.param(b, 0, grow)
+    m.param(b, 1, int)
+    m.grow_len(b, 2, 0)
+    m.set_i(b, 3, 0)
+    m.set_i(b, 4, 0)
+    let top = m.label b
+    let skip = m.label b
+    let done = m.label b
+    m.bind(b, top)
+    m.br(b, m.GE, 3, 2, done)
+    m.grow_get_u8(b, 5, 0, 3)
+    m.br(b, m.NE, 5, 1, skip)
+    m.opi(b, m.ADD, 4, 4, 1)
+    m.bind(b, skip)
+    m.opi(b, m.ADD, 3, 3, 1)
+    m.jmp(b, top)
+    m.bind(b, done)
+    m.ret(b, 4)
+    m.finish b
+end
+let count_u8 = make_count_u8 ()
+print (count_u8("mississippi", 115))
+
+fun make_dot_f64() =
+    let m = @micro
+    let b = m.begin 2
+    m.param(b, 0, grow)
+    m.param(b, 1, int)
+    m.set_d(b, 2, 0.0)
+    m.set_i(b, 3, 0)
+    let top = m.label b
+    let done = m.label b
+    m.bind(b, top)
+    m.br(b, m.GE, 3, 1, done)
+    m.grow_get_f64(b, 8, 0, 3)
+    m.op(b, m.ADD, 2, 2, 8)
+    m.opi(b, m.ADD, 3, 3, 1)
+    m.jmp(b, top)
+    m.bind(b, done)
+    m.ret(b, 2)
+    m.finish b
+end
+let dot_f64 = make_dot_f64 ()
+print (dot_f64(fbuf, 8))
+
+fun make_fill_sum_i32() =
+    let m = @micro
+    let b = m.begin 2
+    m.param(b, 0, grow)
+    m.param(b, 1, int)
+    m.set_i(b, 3, 0)
+    let l1 = m.label b
+    let l2 = m.label b
+    m.bind(b, l1)
+    m.br(b, m.GE, 3, 1, l2)
+    m.op(b, m.MUL, 5, 3, 3)
+    m.grow_set_i32(b, 0, 3, 5)
+    m.opi(b, m.ADD, 3, 3, 1)
+    m.jmp(b, l1)
+    m.bind(b, l2)
+    m.set_i(b, 3, 0)
+    m.set_i(b, 6, 0)
+    let l3 = m.label b
+    let l4 = m.label b
+    m.bind(b, l3)
+    m.br(b, m.GE, 3, 1, l4)
+    m.grow_get_i32(b, 5, 0, 3)
+    m.op(b, m.ADD, 6, 6, 5)
+    m.opi(b, m.ADD, 3, 3, 1)
+    m.jmp(b, l3)
+    m.bind(b, l4)
+    m.ret(b, 6)
+    m.finish b
+end
+let fill_sum_i32 = make_fill_sum_i32 ()
+let ibuf = grow.i32 10
+print (fill_sum_i32(ibuf, 10))
+
+-- 7. GC churn with temporary grows & strings
+var churn = 0
+var keep = "seed"
+for churn < 200 do
+    let g = [churn, churn + 1, churn + 2]
+    let tmp = "iter_" .. g[0] .. "_" .. g[2]
+    if churn == 199 then keep = tmp end
+    churn = churn + 1
+end
+grow.collect ()
+print keep

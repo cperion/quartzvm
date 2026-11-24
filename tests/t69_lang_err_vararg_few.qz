@@ -1,0 +1,2 @@
+fun f(a, b, rest...) = a
+print f(1)

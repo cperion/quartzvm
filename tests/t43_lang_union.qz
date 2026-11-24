@@ -1,0 +1,98 @@
+-- t43: Unions & Switch unified via Application (zero new keywords, zero new bytecodes!)
+--
+-- A union describes variant payload shapes (plain types, tuples, structs, void).
+-- Construction AND switching are BOTH plain application:
+--   - Construct: `Shape.Circle 5.0`
+--   - Switch:    `s def fun Circle r do ... end ... end`
+
+union Shape = def
+    Circle = dbl
+    Rect   = [dbl, dbl]
+    Box    = [w = dbl, h = dbl]
+    Empty  = void
+end
+
+let c: Shape = Shape.Circle 5.0
+let r = Shape.Rect(3.0, 4.0)
+Shape.Box  b = [w = 2.0, h = 6.0]
+Shape.Empty e = ()
+
+-- 1. Type checks on both the union and each variant
+print (c is Shape)
+print (c is Shape.Circle)
+print (c is Shape.Rect)
+print (42 is Shape)
+
+-- 2. Default @str & structural @eq
+print c
+print r
+print e
+print (Shape.Circle 5.0 == c)
+print (Shape.Circle 6.0 == c)
+print (Shape.Rect(3.0, 4.0) == r)
+print (Shape.Empty () == e)
+print (c == r)
+
+-- 3. Switch IS application to a handler table!
+fun area(s: Shape): dbl =
+    s def
+        fun Circle rad = 3.0 * rad * rad
+        fun Rect(w, h) = w * h
+        fun Box bx = bx.w * bx.h
+        fun Empty() = 0.0
+    end
+end
+print (area c)
+print (area r)
+print (area b)
+print (area e)
+
+-- 4. First-class reusable handler table + wildcard `_` fallback (0-arg and 1-arg!)
+def describe =
+    fun Circle rad = "circle:" .. rad
+    fun Rect(w, h) = "rect:" .. w .. "x" .. h
+    fun _ v = "other:" .. v
+end
+print (c describe)
+print (r describe)
+print (e describe)
+
+fun is_circle(s: Shape): bool =
+    s def
+        fun Circle rad = true
+        fun _() = false
+    end
+end
+print (is_circle c)
+print (is_circle r)
+
+-- 5. Recursive AST union evaluator (nested structural equality + recursive dispatch)
+union Expr = [
+    Lit = dbl,
+    Add = [val, val],
+    Mul = [val, val],
+    Neg = val
+]
+
+fun eval(ex: Expr): dbl =
+    ex def
+        fun Lit n = n
+        fun Add(x, y) = (eval x) + (eval y)
+        fun Mul(x, y) = (eval x) * (eval y)
+        fun Neg x = -(eval x)
+    end
+end
+
+let ast = Expr.Add(Expr.Mul(Expr.Lit 6.0, Expr.Lit 7.0), Expr.Neg (Expr.Lit 2.0))
+print (eval ast)
+print (ast == Expr.Add(Expr.Mul(Expr.Lit 6.0, Expr.Lit 7.0), Expr.Neg (Expr.Lit 2.0)))
+
+-- 6. Hot polymorphic union loop (BBV shape-guard switch + inlined handlers + unboxed xmm!)
+let shapes = [Shape.Circle 2.0, Shape.Rect(3.0, 4.0), Shape.Box [ w = 5.0, h = 2.0 ], Shape.Empty ()]
+var total: dbl = 0.0
+var i: int = 0
+for i < 200 do
+    total = total + (area shapes[i - (int (i / 4)) * 4])
+    i = i + 1
+end
+print total

@@ -1,0 +1,34 @@
+-- t62: named heads — a head whose metatable has `@named` receives the declared name string
+--      before its arguments; other heads are applied as they are; an explicit name argument can win
+
+fun named f =
+  [ @meta = [ @named = fun (self, name) do fun x do if x is str then f x else (f name) x end end end,
+              @call  = fun (self, x) do f x end ] ]
+end
+let Decl = named fun name ty v do [name = name, ty = ty, v = v] end
+
+Decl answer int = 42                         -- the name comes from the declaration
+print answer.name .. " : " .. answer.ty .. " = " .. answer.v
+Decl pi "c_name" dbl = 3.14                  -- an explicit name wins
+print pi.name .. " " .. pi.v
+let direct = Decl "plain" int 7              -- called directly: the curried function
+print direct.name
+
+def lib =                                    -- table entries are declarations too
+  Decl width int = 640
+  Decl height int = 640 / 2                  -- the right-hand side is one expression
+end
+print lib.width.name .. " " .. lib.height.name .. " " .. lib.height.v
+
+int n = 3.9 + 1                              -- heads without @named are unchanged
+print n
+fun BinOp T = fun (T, T): T             -- a function head never has a metatable
+BinOp hyp = dbl
+print hyp.out
+
+var count = 0                                -- the head is evaluated once
+fun counted() =
+  count = count + 1; Decl
+end
+counted() once int = 1
+print count

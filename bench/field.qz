@@ -1,0 +1,7 @@
+fun go(i, o) =
+  if i < 50000000 then
+    o.x = o.x + 1
+    go(i + 1, o)
+  else o.x end
+end
+print go(0, def x = 0 end)

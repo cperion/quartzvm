@@ -1,0 +1,119 @@
+-- closures: captures, nesting, currying, trailing blocks, recursion, polymorphic calls, GC
+-- 1. basic capture
+fun outer a =
+  fun inner b = a + b
+  inner 1
+end
+print outer 2                             -- 3
+
+-- 2. multi-level nested captures (3 levels deep)
+fun deep a =
+  fun f b =
+    fun g c =
+      fun d do a * 1000 + b * 100 + c * 10 + d end
+    end
+    g
+  end
+  f
+end
+let d1 = deep 1
+let d2 = d1 2
+let d3 = d2 3
+print d3 4                                -- 1234
+print (((deep 4) 5) 6) 7                  -- 4567
+
+-- 3. curried functions (fun a fun b ...)
+fun cadd a b = a + b
+fun c3 a b c = a * b + c
+let add10 = cadd 10
+print add10 32                            -- 42
+print cadd 17 25                          -- 42
+print c3 6 7 1                            -- 43
+
+-- 4. mutable shared state via captured table + closures stored in tables
+fun make_counter(start, step) =
+  let st = [n = start]
+  [
+    fun inc() =
+      st.n = st.n + step; st.n
+    end,
+    fun get() = st.n
+  ]
+end
+let cA = make_counter(10, 3)
+let cB = make_counter(100, 5)
+print cA.inc ()                           -- 13
+print cA.inc ()                           -- 16
+print cB.inc ()                           -- 105
+print cA.get () + cB.get ()               -- 121
+
+-- 5. capturing trailing blocks (do / :) inside functions
+fun using v block = block v
+fun repeat n v block =
+  if n > 0 then
+    block v
+    repeat (n - 1) v block
+  end
+end
+fun run_scaled(factor, steps) =
+  let acc = [s = 0]
+  let vocab = [
+    fun add x =
+      acc.s = acc.s + x * factor
+    end
+  ]
+  repeat steps vocab:
+    add 2
+    add 3
+  end
+  acc.s
+end
+print run_scaled(10, 4)                     -- 200
+
+-- 6. self-tail-recursive capturing local function
+fun sum_scaled(factor, n) =
+  fun go(i, acc) =
+    if i == 0 then acc else go(i - 1, acc + i * factor) end
+  end
+  go(n, 0)
+end
+print sum_scaled(3, 10)                     -- 165
+
+-- 7. non-tail recursive capturing local function (self-capture cycle)
+fun fact_scaled(base, n) =
+  fun rec k =
+    if k < 2 then base else k * rec (k - 1) end
+  end
+  rec n
+end
+print fact_scaled(10, 5)                    -- 1200
+
+-- 8. polymorphic closure call site (different protos at same CALL_S)
+fun apply(f, x) = f x
+fun mk_mul k = do(x) x * k
+fun mk_add k = do(x) x + k
+let f1 = mk_mul 7
+let f2 = mk_add 9
+let f3 = do(x) x - 1
+print apply(f1, 6) + apply(f2, 6) + apply(f3, 6) -- 42 + 15 + 5 = 62
+
+-- 9. passing a capturing closure to itself
+fun self_pass tag =
+  fun f g =
+    if g == nil then tag else g nil + tag end
+  end
+  f f
+end
+print self_pass 21                        -- 42
+
+-- 10. GC churn with live closures capturing tables
+fun churn(i, acc, keep) =
+  if i == 0 then acc + keep ()
+  else
+    fun tmp x = x + i
+    churn(i - 1, acc + tmp 1, keep)
+  end
+end
+let box = [v = 77]
+fun keep_fn() = box.v
+print churn(2000, 0, keep_fn)                -- 2003077

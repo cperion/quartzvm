@@ -1,0 +1,65 @@
+-- t64: staging hooks (SPEC §17.3) — a symbolic value whose metatable defines @if/@while/@for/@not/@let/
+--      @assign/@discard makes ordinary `if`, `for`, `not`, `let`, `x = e`, `return` and call statements
+--      emit code; known values still compute (an `if` on a known value picks its branch at generation time)
+
+var out = ""
+var depth = 0
+fun line s =
+  var i = 0
+  for i < depth do out = out .. "  "; i = i + 1 end
+  out = out .. s .. "\n"
+end
+var ntemp = 0
+let SymM = []
+fun sym code = [code = code, @meta = SymM]
+fun code v = if v is int then str v else v.code end
+SymM.@add = fun (a, b) do sym ("(" .. code a .. " + " .. code b .. ")") end
+SymM.@lt = fun (a, b) do sym ("(" .. code a .. " < " .. code b .. ")") end
+SymM.@not = fun (a) do sym ("!" .. code a) end
+SymM.@let = fun (v, name, is_var) do line ("int " .. name .. " = " .. code v .. ";"); sym name end
+SymM.@assign = fun (x, v) do line (code x .. " = " .. code v .. ";") end
+SymM.@discard = fun (v) do line (code v .. ";") end
+SymM.@if = fun (c, phase, v) do
+  if phase == 0 then line ("if (" .. code c .. ") {"); depth = depth + 1
+  else if phase == 1 then depth = depth - 1; line "} else {"; depth = depth + 1
+  else if phase == 2 then depth = depth - 1; line "}"; nil
+  else line ("return " .. code v .. ";") end end end
+end
+SymM.@while = fun (c, phase, v) do
+  if phase == 0 then line ("while (" .. code c .. ") {"); depth = depth + 1
+  else if phase == 2 then depth = depth - 1; line "}"
+  else line ("return " .. code v .. ";") end end
+end
+let RangeM = []
+fun range(lo, hi) = [lo = lo, hi = hi, @meta = RangeM]
+RangeM.@for = fun (r, phase, v) do
+  if phase == 0 then line ("for (int i = " .. code r.lo .. "; i < " .. code r.hi .. "; i++) {"); depth = depth + 1; sym "i"
+  else if phase == 2 then depth = depth - 1; line "}"
+  else line ("return " .. code v .. ";") end end
+end
+fun call1(name, a) = sym (name .. "(" .. code a .. ")")
+
+fun body(x, n) =
+  let y = x + 1                          -- @let: a C variable
+  if y < n then
+    log(y)                               -- @discard: a call statement
+    return y                             -- staged return inside the staged if
+  else
+    y = y + 2                            -- @assign on a let name holding a C value
+  end
+  for k in range(0, n) do                -- @for
+    if not (k < y) then return k end     -- @not inside a staged if inside a staged for
+  end
+  for y < n do y = y + 1 end             -- @while
+  if 3 < 4 then print "known: chosen at generation time" end
+  y
+end
+fun log a = call1("log", a)
+
+line "int f(int x, int n) {"
+depth = 1
+let r = body(sym "x", sym "n")
+line ("return " .. code r .. ";")
+depth = 0
+line "}"
+print out

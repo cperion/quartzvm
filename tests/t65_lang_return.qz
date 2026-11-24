@@ -1,0 +1,49 @@
+-- t65: `return` — optional; leaves the innermost `fun` early (the last value is the result otherwise)
+
+fun find(xs, k) =
+  var i = 0
+  for i < xs.len do
+    if xs[i] == k then return i end
+    i = i + 1
+  end
+  -1
+end
+let xs = [5, 7, 9, 11]
+print find(xs, 9)                          -- 2
+print find(xs, 4)                          -- -1
+
+fun classify n =
+  if n < 0 then return "neg" end
+  if n == 0 then return "zero" end
+  "pos"
+end
+print classify (-3) .. " " .. classify 0 .. " " .. classify 8
+
+fun nothing x =
+  if x then return end
+  42
+end
+print nothing true                          -- a value-less return: nil
+print nothing false                         -- 42
+
+fun divmod(a, b) =
+  if b == 0 then return 0, 0 end
+  return (a - a % b) / b, a % b
+end
+let q, r = divmod(17, 5)
+print q
+print r
+
+fun count(i, acc) =                         -- tail recursion through `return`: a loop
+  if i == 0 then return acc end
+  return count(i - 1, acc + 1)
+end
+print count(1000000, 0)
+
+fun first_even xs =
+  for x in xs do
+    if x % 2 == 0 then return x end
+  end
+  nil
+end
+print first_even [3, 5, 6, 8]               -- 6

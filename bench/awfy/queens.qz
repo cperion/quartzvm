@@ -1,0 +1,87 @@
+-- AWFY Queens (ported from are-we-fast-yet/benchmarks/Lua/queens.lua)
+def Queens =
+  fun new cls =
+    [free_rows = nil, free_maxs = nil, free_mins = nil, queen_rows = nil, @meta = cls]
+  end
+  fun get_row_column(self, r, c) =
+    if self.free_rows[r] then
+      if self.free_maxs[c + r] then
+        self.free_mins[c - r + 8]
+      else false end
+    else false end
+  end
+  fun set_row_column(self, r, c, v) =
+    self.free_rows[r] = v
+    self.free_maxs[c + r] = v
+    self.free_mins[c - r + 8] = v
+  end
+  fun place_queen(self, c) =
+    var r = 1
+    var found = false
+    for found == false:
+      if r <= 8 then
+        if self:get_row_column(r, c) then
+          self.queen_rows[r] = c
+          self:set_row_column(r, c, false)
+          if c == 8 then
+            found = true
+          else
+            if self:place_queen(c + 1) then
+              found = true
+            else
+              self:set_row_column(r, c, true)
+            end
+          end
+        end
+        r = r + 1
+      else
+        found = nil
+      end
+    end
+    found == true
+  end
+  fun queens self =
+    let fr = grow.val 9
+    let fm = grow.val 17
+    let fn = grow.val 17
+    let qr = grow.i32 9
+    var i = 1
+    for i <= 8:
+      fr[i] = true
+      qr[i] = -1
+      i = i + 1
+    end
+    var j = 1
+    for j <= 16:
+      fm[j] = true
+      fn[j] = true
+      j = j + 1
+    end
+    self.free_rows = fr
+    self.free_maxs = fm
+    self.free_mins = fn
+    self.queen_rows = qr
+    self:place_queen 1
+  end
+  fun benchmark self =
+    var result = true
+    var i = 0
+    for i < 10:
+      if result then
+        result = self:queens()
+      end
+      i = i + 1
+    end
+    result
+  end
+end
+Queens@get = Queens
+
+let bench = Queens:new()
+var ok = true
+var iter = 0
+for iter < 100:
+  if bench:benchmark() != true then ok = false end
+  iter = iter + 1
+end
+print ok

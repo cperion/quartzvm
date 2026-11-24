@@ -1,0 +1,2 @@
+-- t53: rejected: def f = x do x end
+def f = x do x end

@@ -1,0 +1,38 @@
+-- boot/quartz_main.qz — Quartz Language CLI (generated from cli_spec.qz)
+import boot.spec.cli_spec
+
+let QUARTZ_CMDS = [
+  [ usage = "run    (default)", desc = "Compile (Transition-1 PE + comptime) and execute on QuartzVM" ],
+  [ usage = "emit",             desc = "Emit residual stack wordcode (.qasm) to stdout or -o FILE" ],
+  [ usage = "check",            desc = "Parse, partially evaluate, and verify bytecode without running" ]
+]
+let QUARTZ_FE = [
+  [ usage = "--emit-bc, --qasm", desc = "Emit residual wordcode assembly (shorthand for `quartz emit`)",
+    kind = "exact", flags = ["--emit-bc", "--qasm"],
+    action = fun (st, v) do c.set_ref(st.mode, 1) end ],
+  [ usage = "-o FILE", desc = "Write emitted residual wordcode to FILE",
+    kind = "next", flags = ["-o", "--output"],
+    action = fun (st, v) do c.set_ref(st.out_path, v) end ],
+  [ usage = "--no-pe", desc = "Disable Transition-1 partial evaluation & comptime",
+    kind = "exact", flags = ["--no-pe"],
+    action = fun (st, v) do c.set_ref(st.lang_nope, 1) end ],
+  [ usage = "--fuel=N", desc = "Max comptime ticks per expression (default: 2000000)",
+    kind = "prefix", prefix = "--fuel=",
+    action = fun (st, v) do c.set_ref(st.lang_fuel, st.atol v) end ]
+]
+
+let unit = CLI_SPEC.build [
+  unit_name = "quartz_main",
+  prog      = "quartz",
+  is_quartz = true,
+  title     = "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)",
+  usage     = "quartz [run|emit|check] [options] <file.qz>",
+  sections  = [
+    [ title = "Commands",                                items = QUARTZ_CMDS ],
+    [ title = "Execution tier (for `run`)",              items = CLI_SPEC.TIER ],
+    [ title = "Frontend / partial evaluation options",   items = QUARTZ_FE ],
+    [ title = "JIT / VM options",                        items = CLI_SPEC.OPT ],
+    [ title = "Inspection & profiling",                  items = CLI_SPEC.INSPECT ]
+  ]
+]
+write_cli_unit unit

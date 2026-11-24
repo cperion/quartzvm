@@ -1,0 +1,17 @@
+{
+  "grammars": [
+    {
+      "name": "quartz",
+      "camelcase": "Quartz",
+      "scope": "source.quartz",
+      "path": ".",
+      "file-types": ["qz"],
+      "highlights": "queries/highlights.scm",
+      "injections": "queries/injections.scm",
+      "locals": "queries/locals.scm",
+      "folds": "queries/folds.scm",
+      "indents": "queries/indents.scm"
+    }
+  ],
+  "metadata": { "version": "0.1.0", "license": "MIT", "description": "Quartz grammar for tree-sitter" }
+}

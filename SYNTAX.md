@@ -1,0 +1,396 @@
+# Quartz Syntax & Language Reference
+
+Quartz (`.qz`) is a compact, expression-oriented, Microbe-inspired language compiled to **QuartzVM (`qvm`)** stack wordcode through **Transition-1 Partial Evaluation & Residualization** (with an embedded QuartzVM instance powering compile-time evaluation).
+
+> **CLI:** `quartz run file.qz` · `quartz emit file.qz -o out.qasm` · `quartz check file.qz` · `qvm out.qasm`
+
+---
+
+## 1. Lexical Structure
+
+- **Comments:** `--` to end of line.
+- **Line separators:** newlines and `;` separate statements. A newline right after an infix operator, `=`, `,`, or `(` continues the expression.
+- **Keywords (20):** `let`, `var`, `in`, `do`, `end`, `endall`, `def`, `fun`, `if`, `then`, `else`, `for`, `is`, `and`, `or`, `not`, `nil`, `true`, `false`, `print`.
+- **Identifiers:** `[A-Za-z_][A-Za-z0-9_]*` (up to 40 chars).
+- **Meta names:** `@[A-Za-z_][A-Za-z0-9_]*` (`@meta`, `@add`, `@get`, `@call`, `@iter`, `@micro`, …).
+- **Numbers:**
+  - `int`: 32-bit signed integers (`0`, `42`, `-1`). Values beyond `2147483647` or arithmetic overflows automatically promote to `dbl`.
+  - `dbl`: IEEE-754 64-bit floating-point (`3.14`, `1e-5`, `2.0`).
+- **Strings:** double-quoted `"..."` with escapes `\n`, `\t`, `\r`, `\0`, `\\`, `\"`. Strings are mutable `grow(u8)` buffers with `@meta = string`.
+- **Truthiness:** only `nil` and `false` are falsy; every other value (including `0`, `0.0`, `""`) is truthy.
+
+### Whitespace-Sensitive Disambiguations
+
+Quartz uses a small set of clean spacing rules (same family as Microbe / Ruby):
+
+| Form | Meaning |
+|---|---|
+| `do(a, b) expr` (no space before `(`) | Short lambda |
+| `do (x) … end` (space before `(`) | Opened block whose first line is `(x)` |
+| `g[i]` (no space before `[`) | Indexing into `grow` `g` |
+| `f [1, 2]` (space before `[`) | Calling `f` with a `grow` literal argument |
+| `o@meta` (no space before `@`) | Accessing meta-field `@meta` on `o` |
+| `f @grow` (space before `@`) | Calling `f` with root meta field `@.grow` |
+| `f -1` (space before `-`, touching `1`) | Calling `f` with negative atom `-1` |
+| `n - 1` (spaces around `-`) | Subtraction `n - 1` |
+| `fun a:` / `fun (a, b):` | Line-ending `:` after parameters = `do` |
+| `expr:` / `for cond:` | Line-ending `:` after anything else = opened block / body |
+
+---
+
+## 2. Operators & Precedence
+
+From lowest to highest precedence:
+
+| Precedence | Operators | Notes |
+|---:|---|---|
+| 1 (lowest) | `or` | Short-circuiting logical OR, or `@or` hook on LHS |
+| 2 | `and` | Short-circuiting logical AND, or `@and` hook on LHS |
+| 3 | `not` | Logical negation (truthiness), or `@not` hook |
+| 4 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `is` | Comparisons return `bool`; `x is T` checks type `T` |
+| 5 | `..` | String / `@concat` concatenation |
+| 6 | `\|` | Bitwise OR (`int32`) or `@bor` |
+| 7 | `^` | Bitwise XOR (`int32`) or `@bxor` |
+| 8 | `&` | Bitwise AND (`int32`) or `@band` |
+| 9 | `<<`, `>>` | Bitwise shifts (`int32`, shift masked `& 31`) or `@shl`/`@shr` |
+| 10 | `+`, `-` | Int/dbl arithmetic (auto-promotes on int32 overflow) or `@add`/`@sub` |
+| 11 | `*`, `/`, `%` | `/` always produces `dbl`; `%` is `int32` modulo (`@mod`) |
+| 12 | unary `-`, `~` | Negation (`@neg`) and bitwise NOT (`@bnot`) |
+| 13 | juxtaposition calls `f x y`, `o:m x` | Left-associative unary application |
+| 14 (highest) | `o.f`, `o@f`, `g[i]`, `f(a, b)` | Tight postfix access & parenthesized calls |
+
+Statement-level mutators:
+- `x = e`, `o.f = e`, `g[i] = e` — assignment
+- `a, b = e1, e2` — parallel multi-assignment (RHS fully evaluated before writes; `a, b = b, a` swaps in place)
+
+---
+
+## 3. Bindings & Declarations
+
+One rule covers every definition, and **`=` always marks it**. A `do … end` or trailing `:` block without `=` is a lambda being passed, never a definition.
+
+```
+let  <name> [: T] = <expr>                     -- a binding
+var  <name> [: T] = <expr>                     -- a mutable binding
+[let|var] <word> <name> <args…> [: T] = <expr> -- ≡ let name = word args… (expr)
+<words…> fun <name> <params> = <body>          -- ≡ let name = words… (fun params body)
+```
+
+- **The name follows the word that defines it:** `let x`, `fun add`, `extern libm`, `int n`.
+- **After `fun`, the arguments are parameters (they bind names in the body); after any other word they are values.**
+- **`: T` checks a value; a word in front builds it** (`let x: int = 3.9` fails, `int x = 3.9` converts to 4).
+- **A name is in scope inside its own definition when the initializer is a function** (`fun`, a lambda, a block): recursion.
+
+### `let` (immutable) and `var` (mutable)
+```quartz
+let x = 10                    -- immutable (folded/substituted when known)
+var count = 0                 -- mutable local or top-level global
+count = count + 1
+
+let y = 20 in y * 2           -- expression-scoped let-in
+let a, b = swap(1, 2)         -- multi-value destructuring
+var p, _, q = triple ()       -- `_` discards a return slot
+```
+
+Top-level `fun` definitions are hoisted (supporting mutual recursion). Lexical closures capture enclosing `let` bindings by value (free) and automatically box captured `var`s in a shared 1-field cell `{v = init}` so mutations are visible across closures. Uncaptured `var`s stay unboxed in registers/locals.
+
+### Word declarations
+`<word> <name> <args…> = <expr>` means `let <name> = <word> <args…> (<expr>)`. The word is one atom (a name, `a.b`, or a parenthesized expression); the arguments are atoms, or a comma list touching the name (`name(a, b)`, one application with both, as in a call); the right-hand side is **one expression**, exactly as in `let`:
+```quartz
+int n = 42                              -- let n = int 42
+int y = f 3 + 1                         -- let y = int (f 3 + 1)
+var int count = 0                       -- `let`/`var` may prefix any declaration
+union Shape = [Circle = dbl, Rect = [dbl, dbl], Empty = void]
+extern libm "libm.so.6" = def           -- let libm = extern "libm.so.6" (def … end)
+  sin = fun (dbl): dbl
+end
+route home("/", get) = do … end         -- let home = route("/", get) (do … end)
+grow g = ()                             -- `= ()` calls the word with no arguments
+```
+
+**Named words.** A word whose metatable has `@named` is told the name it declares before its arguments: the declaration means `let <name> = word.@named(word, "<name>") <args…> (<expr>)`. Names stay lexical bindings, checked by the compiler, and a DSL that needs the name gets it from the declaration:
+```quartz
+export gc_alloc (ptr void) = do … end   -- C function `gc_alloc` (a word with `@named`, as in lib/c.qz)
+pub_var_init gc_enabled c_int = 1       -- C global `gc_enabled`
+struct_named Block = [ … ]              -- C `struct Block`
+```
+
+---
+
+## 4. Functions & Currying
+
+Quartz's parameter rule mirrors its call rule **1-to-1**:
+- **Parentheses with commas = one uncurried stage:** `fun add(a, b) = a + b` ↔ called `add(1, 2)`; `fun now() = …` ↔ `now ()`
+- **Space-separated stages = curried:** `fun vol a b c = a * b * c` ↔ called `vol 2 3 4`
+- **Mixed stages:** `fun scale(k: dbl) v = v * k` ↔ `scale 2.5 4.0`, `fun clamp(lo: int, hi: int) x = …` ↔ `clamp(0, 10) x`
+
+A body after a mid-line `=` is one expression; an `=` ending the line opens lines closed by `end`.
+
+### Named, Anonymous, Typed & Short Forms
+```quartz
+-- Definitions (name right after `fun`, then `=`)
+fun inc x = x + 1
+fun add(a, b) = a + b
+fun fib(n: int): int =
+  if n < 2 then n else fib (n - 1) + fib (n - 2) end
+end
+
+-- Curried functions parse as honest nested functions; proper TAILCALL +
+-- Transition-1 partial evaluation of known calls eliminates closures & stack growth:
+fun vol a b c = a * b * c
+fun scale(k: dbl) v = v * k
+fun area(w: dbl)(h: dbl): dbl = w * h
+
+-- Anonymous functions are values: `do`, not `=`
+let add2 = fun a b do a + b end
+let double = do(x) x * 2               -- short lambdas (`do(` touching)
+let sum2   = do(a, b) a + b
+
+-- Decorators: words before `fun`, `let` or `var` wrap the value; the name is the decorated value
+memo fun fib2(n) = if n < 2 then n else fib2(n - 1) + fib2(n - 2) end
+export var c_int gc_enabled = 1
+
+-- `return` is optional: the last value is the result; `return e` leaves early, even from a block
+fun find(xs, k) =
+  xs:each do(x) if x == k then return x end   -- leaves find, not just the block
+  nil
+end
+
+-- `defer s` runs when the function exits, however it exits (last deferred first)
+fun with_mutex m blk =
+  lock m
+  defer unlock m                              -- also when blk returns from its own function
+  blk nil
+end
+
+-- Variadic: the last parameter takes the extra arguments as a list; `xs...` spreads a list into a call
+fun sum(xs...) =
+  var s = 0
+  for x in xs do s = s + x end
+  s
+end
+sum(1, 2, 3)                           -- 6
+let nums = [5, 6, 7]
+sum(1, nums...)                        -- 19
+
+-- Up to 255 parameters: past 8, the compiler passes the extra ones as a list behind the scenes
+fun rgba10(a, b, c, d, e, f, g, h, i, j) = a + j
+rgba10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)  -- 11
+
+-- Function type signatures (first-class arrow types)
+let BinOp = fun (dbl, dbl): dbl
+```
+
+### Calls of Known Code (Partial Evaluation)
+Currying has no special case: Transition 1 partially evaluates every call whose callee is known (a named function, a
+function literal, or a `let`-bound closure), one stage at a time (`f a b` is `(f a) b`):
+- **A body that is a function literal** (a curried stage, a closure builder like `fun make_column(…) = do … end`, a block)
+  is beta-reduced into the caller: the arguments are bound there and the literal is applied next, so `vol 2 3 4`
+  builds no closure, and `vol 2 3 4` with constant arguments folds to `24` at compile time.
+- **A callee that reads outer locals** is called through its lambda-lifted version (those locals become leading
+  parameters, in declaration order): a curried function costs what the same function with a parameter tuple does, and a
+  curried self call in tail position is a loop.
+- **Otherwise** the call is direct. A closure that escapes (`apply2 (vol 2)`) is made where it escapes, specialized on
+  what is known there.
+
+---
+
+## 5. Calls, Methods & Blocks
+
+### Calls
+Calls mirror the parameter rule:
+- **Juxtaposition** applies one argument per curried stage: `inc 5`, `vol 2 3 4`, `f ()` (0 args).
+- **Parenthesized calls** pass exact argument tuples: `add(1, 2)`, `run()`.
+- Application ends at newline, `end`, `endall`, `then`, `else`, `in`, `)`, `,`, `=`, or an infix operator.
+
+### Methods (`o:m`)
+`o:m` passes `o` as the first (`self`) argument:
+```quartz
+v:len2                        -- v.len2(v)          (0 extra args)
+v:dot w                       -- v.dot(v, w)        (juxtaposed)
+s:slice(6, 5)                 -- s.slice(s, 6, 5)   (parenthesized)
+v:scale(2):add(w):norm        -- chained method calls
+```
+
+### Opened Blocks (`do … end` / trailing `:`) & `endall`
+An opened block `do … end` (or trailing `:`) is a 1-parameter function whose parameter's fields are in scope as a vocabulary (lexical names resolve first, then fields of the opened table):
+```quartz
+def html =
+  fun h1 text = print ("<h1>" .. text .. "</h1>")
+  fun p  text = print ("<p>"  .. text .. "</p>")
+end
+fun render vocab body = body vocab
+
+render html:
+  h1 "Quartz"
+  p  "Clean DSLs with zero overhead"
+end
+```
+`endall` closes every open block back to the top level in one keyword.
+
+---
+
+## 6. Tables & Prototypes
+
+```quartz
+-- Block form
+def Point =
+  x = 0.0
+  y = 0.0
+  fun norm self = self.x * self.x + self.y * self.y
+end
+
+-- Bracket literal form
+let p = [x = 3.0, y = 4.0, @meta = Point]
+
+-- Field & meta access
+let a = p.x
+p.y = 5.0
+Point@get = Point             -- prototype lookup: p:norm finds Point.norm
+```
+
+Unescaped, unmutated tables without `@meta` (`let cfg = def a = 4; b = 6; mul = fun(x, y) do x * y end end`) are **virtualized (`F_VOBJ`)** during Transition 1: static fields fold directly even when other fields are dynamic, and pure non-escaping tables emit zero `NEWOBJ`/`SETF` instructions.
+
+---
+
+## 7. Control Flow, Multi-Return & Unified `for`
+
+### `if` and Pure 0-Value Termination
+```quartz
+let m = if a > b then a else b end
+if cond then do_work () end   -- missing `else` yields 0 values (NOT nil)
+```
+An empty branch produces **0 values** (distinct from `nil`, which is 1 value). Returning 0 values from a `for` body terminates the loop cleanly — there is no `break` keyword.
+
+### Multiple Return Values (`0..8`)
+```quartz
+fun divmod(a, b) do
+  let q = int (a / dbl b)
+  q, a - q * b                -- bare comma returns 2 values
+end
+let q, r = divmod(17, 5)
+```
+
+### Unified `for`
+```quartz
+-- 1. While loop
+var i = 0
+for i < 10:
+  i = i + 1
+end
+
+-- 2. Stateful loop (body returns next state values; 0 values stops)
+let total = for i = 0, acc = 0:
+  if i < 10 then i + 1, acc + i end
+end
+
+-- 3. Iterator loop (`in` calls @iter; works on closures, tables with @iter, and grows)
+for x in [10, 20, 30]:
+  print x
+end
+
+-- 4. Stateful iterator fold
+let sum = for acc = 0, x in [1, 2, 3, 4]:
+  acc + x
+end
+```
+
+---
+
+## 8. `grow` & Strings
+
+`grow` is QuartzVM's auto-specializing flat contiguous buffer (`u8` / `i32` / `f64` / `val`):
+
+```quartz
+let xs = [1, 2, 3]            -- grow(i32) literal
+let ys = grow.f64 16          -- typed pre-sized grow (grow.u8 / grow.i32 / grow.f64 / grow.val)
+let empty = grow ()           -- empty auto-specializing grow
+xs:push 4                     -- push (JIT-tiling fast path; also `grow.push(xs, 4)`)
+xs[0] = xs[1] + xs.len        -- 0-based index read/write & .len
+
+let s = "hello" .. " " .. "quartz"   -- strings are grow(u8) with @meta = string
+s:push 33                            -- mutable: appends '!'
+```
+
+---
+
+## 9. First-Class Types, Progressive Typing & `union`
+
+Built-in types live in the global namespace (shadowable by `let`/`var`):
+`int`, `dbl`, `bool`, `str`, `table`, `grow`, `actor`, `val`, `void`, `union`, `extern`, `string`.
+
+```quartz
+-- Callable constructors (int/dbl compile directly to 1-instruction F2I/I2F tiles!)
+let n = int 3.9               -- 3
+let d = dbl 42                -- 42.0
+let s = str 123               -- "123"
+
+-- Type predicates & progressive annotations
+print (n is int)              -- true
+let Vec2 = [x = dbl, y = dbl] -- structural record type
+fun dot(a: Vec2, b: Vec2): dbl do a.x * b.x + a.y * b.y end
+
+-- Tagged unions & switching via application (zero switch bytecodes; fully JIT-inlined!)
+union Shape = [Circle = dbl, Rect = [dbl, dbl], Empty = void]
+let c = Shape.Circle 5.0
+let area = c def
+  fun Circle r     = 3.14159 * r * r
+  fun Rect(w, h)   = w * h
+  fun _ ()         = 0.0
+end
+```
+
+---
+
+## 10. Meta Layer (`@`), `@micro`, `actor` & `extern`
+
+- **Meta hooks (`@`):** `@meta`, `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`. `@get(self, key)` and `@set(self, key, val)` unify both `.field` (passing the field name string) and `[key]` indexing on tables. Constant hooks on constant metatables inline directly into the caller in QuartzVM.
+- **`@micro`:** verified runtime micro-op emitter exposing QuartzVM's 3-address tiles to user-written staged DSLs (see [examples/micro_dsl.qz](file:///home/cedric/dev/tilevm/examples/micro_dsl.qz)).
+- **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and zero-copy `grow` slabs, unified with declarative C FFI (`extern "libm.so.6" libm = def fun hypot(dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_FFI_*` machine calls (see [examples/actors.qz](file:///home/cedric/dev/tilevm/examples/actors.qz)).
+
+---
+
+## 11. Staging: Code Generators in Ordinary Quartz
+
+A value whose metatable defines staging hooks is **symbolic**: ordinary `if`, `for`, `not`, `and`/`or`,
+`let`, `x = e`, `return` and call statements on it call the hooks, so a code generator is written as
+plain Quartz and emits code; known values still compute (an `if` on a known value picks its branch at
+generation time). Hooks: `@if`, `@while`, `@for` (phases 0 begin, 1 else, 2 end, 3 return), `@not`, `@and`,
+`@or`, `@let`, `@assign`, `@discard` — see SPEC §17.5 and `tests/t64_lang_staging.qz`:
+```quartz
+fun body(x, n) =                    -- run with x, n symbolic, this emits C:
+  let y = x + 1                     --   int y = (x + 1);
+  if y < n then return y end        --   if ((y < n)) { return y; }
+  for k in range(0, n) do … end     --   for (int i = 0; i < n; i++) { … }
+  y
+end
+```
+A program that defines no hook pays nothing: hooks are fields written literally, and constructs whose
+hook name appears nowhere in the program compile as if hooks did not exist.
+
+`lib/c.qz` builds C on this (SPEC §17.6):
+```quartz
+import lib.c
+c.unit demo = do
+  include std.stdio
+  struct Body = [ x = f64, y = f64, vx = f64, vy = f64 ]
+  extern printf = variadic (fun (fmt: cstr): int)
+  export fun step(b: ptr Body, dt: f64): void =
+    b.x = b.x + b.vx * dt                    -- b->x = b->x + b->vx * dt;
+    b.y = b.y + b.vy * dt
+  end
+  static fun fib(n: int): int =
+    if n < 2 then return n end
+    fib(n - 1) + fib(n - 2)
+  end
+end
+demo:write "build"                           -- build/demo.c
+```
+
+## 12. Partial Evaluation & Residualization at Compile Time
+
+When `quartz` compiles a `.qz` file (Transition 1), it evaluates everything statically known before emitting stack wordcode:
+- **Scalar ops & branches:** folded directly via `prim_fold1`/`prim_fold2`; dead branches are arity-checked and dropped.
+- **Virtual records (`F_VOBJ`) & known calls:** mixed static+dynamic records and calls of known functions and closures (`F_FN`, `F_CLO`) specialize cleanly without unnecessary heap allocations.
+- **Embedded QuartzVM comptime (`jit_comptime`):** closed pure computations (`union`, `extern`, constant metatables, pure user functions) run on the embedded QuartzVM Tier-1 engine with fuel (`--fuel=N`) and transactional GC rollback. Impure operations (printing, mutating globals/pre-existing objects, actors/FFI) cleanly stay residual.
+- Use `quartz emit file.qz` to inspect the exact residual wordcode, or `quartz --no-pe file.qz` to run without Transition-1 PE.

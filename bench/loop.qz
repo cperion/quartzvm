@@ -1,0 +1,2 @@
+fun go(i, acc) = if i < 100000000 then go(i + 1, acc + 3) else acc end
+print go(0, 0)

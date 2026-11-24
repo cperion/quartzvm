@@ -1,0 +1,777 @@
+-- lib/c.qz — C as staged Quartz (SYNTAX §11, SPEC §17.5)
+--
+-- A C program is Quartz run at generation time over C values: `if`, `for`, `return`, `let`, `var`,
+-- `x = e`, operators, fields and calls on C values emit C (the staging hooks); known values compute.
+--
+--   c.unit gc = do
+--     include std.stdint
+--     struct Block = [ owner = ptr void, free_lines = u32 ]
+--     export fun block_free(b: ptr Block): u32 = b.free_lines
+--   end
+--   gc:write "build"
+--
+-- Declarations are pending until bound (decorators apply first); C functions are staged when their
+-- unit closes, so they may call each other and themselves. A plain `fun` is a generation-time helper.
+--
+-- This library never binds a C value or a pending declaration with `let`/`var`, and never compares one with
+-- `==`: the staging hooks and operators see every binding and comparison in the program, and here they would
+-- emit C. Such values travel as parameters, and identity uses `same` / `is_nil` (a C value has a metatable).
+
+let IO = @.io
+
+-- ============================================================================
+-- Units, the current function, emission
+-- ============================================================================
+var U = nil                   -- the unit being generated
+var F = nil                   -- the function being staged (nil: unit level)
+var VOCAB = nil               -- what blocks inside a unit see: its names, then the C words
+var WORDS = nil               -- the C words (the vocabulary below), as [name, val] entries
+var QUARTZ_MAP = nil
+let QUARTZ = @.fields [ grow = grow, str = str, dbl = dbl, table = table, val = val, actor = actor, string = string ]
+                              -- Quartz builtins a unit's code still sees (C words of the same name win)
+
+let TyM = []                  -- metatables: types, C values, pending declarations, record fields, …
+let EM = []
+let DeclM = []
+let FieldM = []
+let ExtM = []
+let ModM = []
+let RangeM = []
+let LabelM = []
+let TailM = []
+let PathM = []
+let forward = [ forward = true ]    -- `struct T = forward`: declared now, completed later
+let opaque = [ opaque = true ]      -- `type T = opaque`: a type a C header defines
+let undef = [ undef = true ]        -- `var T x = undef`: no initializer
+let zero = [ zero = true ]          -- `var T x = zero`: `= {0}`
+
+fun buf() = IO.buf ()
+fun put(b, s) = IO.append(b, s)
+
+fun emit s =                  -- one line of C, where the generator is
+  if F != nil then
+    var ind = ""
+    var i = 0
+    for i < F.ind do ind = ind .. "  "; i = i + 1 end
+    F.lines:push (ind .. s)
+  else
+    put(U.defs, s); put(U.defs, "\n")
+  end
+end
+
+fun fail msg = @.error("C: " .. msg)
+fun same(x, s) = x@meta == nil and x == s     -- identity with a sentinel, never a C comparison
+fun is_nil x = x@meta == nil and x == nil
+
+fun member(g, x) =
+  var hit = false
+  for y in g do if y == x then hit = true end end
+  hit
+end
+-- C names follow C scopes: each emitted `{` opens one, so sibling blocks reuse names (`b` in every case);
+-- a name visible from an enclosing scope gets a suffix (no shadowing)
+fun visible nm =
+  var hit = false
+  for sc in F.scopes do if member(sc, nm) then hit = true end end
+  hit
+end
+fun unique_at(base, level) =  -- a C name not visible here, declared in scope `level`
+  var nm = base
+  var k = 1
+  for visible nm do nm = base .. "_" .. str k; k = k + 1 end
+  F.scopes[level]:push nm
+  nm
+end
+fun unique base = if F == nil then base else unique_at(base, F.scopes.len - 1) end
+fun indent() =                -- after an emitted `{`
+  F.ind = F.ind + 1
+  F.scopes:push (grow ())
+end
+fun dedent() =                -- before an emitted `}`
+  F.scopes:pop ()
+  F.ind = F.ind - 1
+end
+fun insert(g, i, x) =         -- insert x at index i of grow g
+  g:push x
+  var j = g.len - 1
+  for j > i do g[j] = g[j - 1]; j = j - 1 end
+  g[i] = x
+end
+
+-- ============================================================================
+-- Types: values, words (`u32 n = 0`), conversions (`u32 e`), compound literals (`T [f = 1]`)
+-- ============================================================================
+fun mk_ty(k, cname) = [ k = k, cname = cname, @meta = TyM ]
+fun is_ty v = v@meta == TyM
+fun prim cname = mk_ty("prim", cname)
+let T_INT = prim "int"
+let T_DBL = prim "double"
+let T_BOOL = prim "bool"
+let T_VOID = prim "void"
+let T_CHAR = prim "char"
+let T_CSTR = ptr (const T_CHAR)
+let T_SIZE = prim "size_t"
+let T_ISIZE = prim "ptrdiff_t"
+
+fun dict_new cap =
+  let bs = grow ()
+  var i = 0
+  for i < cap do bs:push nil; i = i + 1 end
+  [ buckets = bs, mask = cap - 1 ]
+end
+fun dict_set(d, key, val) =
+  let h = IO.band(IO.hash key, d.mask)
+  var cur = d.buckets[h]
+  var updated = false
+  for cur != nil do
+    if cur.k == key then cur.v = val; updated = true; cur = nil else cur = cur.next end
+  end
+  if not updated then d.buckets[h] = [ k = key, v = val, next = d.buckets[h] ] end
+end
+fun dict_find(d, key) =
+  let h = IO.band(IO.hash key, d.mask)
+  var cur = d.buckets[h]
+  var hit = nil
+  for cur != nil do
+    if cur.k == key then hit = cur; cur = nil else cur = cur.next end
+  end
+  hit
+end
+
+fun params_text(t, with_names) =
+  var s = ""
+  var i = 0
+  for i < t.params.len do
+    if i > 0 then s = s .. ", " end
+    let pn = if with_names and t.names != nil then t.names[i] else "" end
+    s = s .. decl(t.params[i], pn)
+    i = i + 1
+  end
+  if t.variadic then s = (if s == "" then "..." else s .. ", ..." end) end
+  if s == "" then "void" else s end
+end
+
+fun is_sig t = t@meta == @.arrow or (t@meta == nil and t is table and t.k == "sig")
+fun as_ty t = if is_sig t then sig_ty t else t end   -- a Quartz signature `fun (A): R` is a C function type
+fun decl(t0, name) =          -- a C declarator, inside out
+  let t = as_ty t0
+  let k = t.k
+  if k == "ptr" then
+    let ik = t.inner.k
+    decl(t.inner, if ik == "arr" or ik == "fn" or ik == "flex" then "(*" .. name .. ")" else "*" .. name end)
+  else if k == "qual" then
+    if t.inner.k == "ptr" then decl(t.inner.inner, "*" .. t.q .. (if name == "" then "" else " " .. name end))
+    else t.q .. " " .. decl(t.inner, name) end
+  else if k == "arr" then decl(t.inner, name .. "[" .. code t.n .. "]")
+  else if k == "flex" then decl(t.inner, name .. "[]")
+  else if k == "fn" then decl(t.ret, name .. "(" .. params_text(t, false) .. ")")
+  else if name == "" then t.cname else t.cname .. " " .. name end end end end end end
+end
+fun tname t = decl(t, "")
+
+fun ptr t = [ k = "ptr", inner = as_ty t, @meta = TyM ]
+fun qual(q, t) = [ k = "qual", q = q, inner = as_ty t, @meta = TyM ]
+fun const t = qual("const", t)
+fun volatile t = qual("volatile", t)
+fun restrict t = qual("restrict", t)
+fun arr t n = [ k = "arr", inner = as_ty t, n = n, @meta = TyM ]
+fun flex t = [ k = "flex", inner = t, @meta = TyM ]
+fun fn_ty(params, ret, variadic) = [ k = "fn", params = params, ret = ret, variadic = variadic, names = nil, @meta = TyM ]
+let variadic = [ f = fun (ms) do ms.variadic = true end, @meta = [
+  @named = fun (m, name) do m end,
+  @sig = fun (m, sig) do fun (x) do with_sig(apply_mod(m, x), sig) end end,
+  @call = fun (m, x) do
+    if is_sig x then [ k = "sig", sig = x, variadic = true ]
+    else apply_mod(m, x) end
+  end ] ]
+
+fun is_void t = t.k == "prim" and t.cname == "void"
+fun pointee t = if t.k == "ptr" or t.k == "arr" or t.k == "flex" then t.inner else if t.k == "qual" then pointee t.inner else nil end end
+fun strip t = if t != nil and t.k == "qual" then strip t.inner else t end
+fun record_of t =             -- the record a value of type t (or a pointer to one) has fields of
+  let s = strip t
+  if s == nil then nil
+  else if s.k == "rec" then s
+  else if s.k == "ptr" then (let r = strip s.inner in if r != nil and r.k == "rec" then r else nil end end)
+  else nil end end end
+end
+
+-- a Quartz signature `fun (A, B): R` (or `variadic (fun …)`) as a C function type
+fun sig_ty sig =
+  var va = false
+  var s = sig
+  if s.k == "sig" then va = true; s = s.sig end
+  let ins = s.in
+  let ps = grow ()
+  if ins != @.void then
+    if is_ty ins then ps:push ins else for t in ins do ps:push t end end
+  end
+  fn_ty(ps, s.out, va)
+end
+
+TyM.@check = fun (t, v) do true end
+TyM.@call = fun (t, x) do
+  if x is str and t == T_CHAR then mk_expr("'" .. esc x .. "'", T_CHAR, 100, false)   -- char "a"
+  else if (x is table or x is grow) and x@meta == nil then
+    mk_expr("(" .. tname t .. ")" .. braces x, t, 100, false)            -- a compound literal
+  else cast(t, coerce x) end end                                          -- a conversion
+end
+fun cast(t, e) = mk_expr("(" .. tname t .. ")" .. wrap_l(e, 90), t, 90, false)
+TyM.@named = fun (t, name) do fun (init) do [ k = "var", name = name, ty = t, init = init, mods = mods_new (), @meta = DeclM ] end end
+TyM.@get = fun (t, key) do
+  if t.k == "enum" then mk_expr(key, t, 100, false)
+  else if t.k == "rec" then [ rec = t, field = key, @meta = FieldM ]
+  else fail ("type " .. tname t .. " has no member " .. key) end end
+end
+
+-- ============================================================================
+-- C values: precedence-aware expressions
+-- ============================================================================
+fun mk_expr(c, t, p, l) = [ _c = c, _t = t, _p = p, _l = l, _x = false, @meta = EM ]   -- _x: a call
+fun lvalue(c, t) = mk_expr(c, t, 100, true)
+fun is_c v = v@meta == EM
+
+fun esc s =
+  let a = IO.str_replace(s, "\\", "\\\\")
+  let b = IO.str_replace(a, "\"", "\\\"")
+  let d = IO.str_replace(b, "\n", "\\n")
+  let e = IO.str_replace(d, "\r", "\\r")
+  IO.str_replace(e, "\t", "\\t")
+end
+
+
+fun coerce v =
+  if is_c v then v
+  else if v is int then mk_expr(str v, T_INT, 100, false)
+  else if v is dbl then mk_expr(str v, T_DBL, 100, false)
+  else if v == true then mk_expr("true", T_BOOL, 100, false)
+  else if v == false then mk_expr("false", T_BOOL, 100, false)
+  else if v == nil then mk_expr("NULL", ptr T_VOID, 100, false)
+  else if v is str then mk_expr("\"" .. esc v .. "\"", T_CSTR, 100, false)
+  else fail "not a C value" end end end end end end end
+end
+fun code v = (coerce v)._c
+
+fun clang_parens(ep, prec) = prec <= 65 and ep < 80 and ep != prec
+fun wrap_l(e, prec) = if e._p < prec or clang_parens(e._p, prec) then "(" .. e._c .. ")" else e._c end
+fun wrap_r(e, prec, non_assoc) =
+  if clang_parens(e._p, prec) or (if non_assoc then e._p <= prec else e._p < prec end) then "(" .. e._c .. ")" else e._c end
+end
+fun rank t =
+  let n = if t == nil or t.k != "prim" then "" else t.cname end
+  if n == "double" then 6 else if n == "float" then 5 else if n == "uint64_t" or n == "size_t" then 4
+  else if n == "int64_t" or n == "ptrdiff_t" then 3 else if n == "uint32_t" then 2 else 1 end end end end end
+end
+fun bin(op, prec, non_assoc, cmp, a0, b0) = bin_c(op, prec, non_assoc, cmp, coerce a0, coerce b0)
+fun bin_c(op, prec, non_assoc, cmp, a, b) =
+  let rt =
+    if cmp then T_BOOL
+    else if op == "-" and a._t.k == "ptr" and b._t.k == "ptr" then T_ISIZE
+    else if a._t.k == "ptr" then a._t
+    else if rank b._t > rank a._t then b._t else a._t end end end end
+  mk_expr(wrap_l(a, prec) .. " " .. op .. " " .. wrap_r(b, prec, non_assoc), rt, prec, false)
+end
+fun un(op, t, a0) = un_c(op, t, coerce a0)
+fun un_c(op, t, a) = mk_expr(op .. (if a._p < 90 then "(" .. a._c .. ")" else a._c end), if t == nil then a._t else t end, 90, false)
+
+EM.@add  = fun (a, b) do bin("+",  70, false, false, a, b) end
+EM.@sub  = fun (a, b) do bin("-",  70, true,  false, a, b) end
+EM.@mul  = fun (a, b) do bin("*",  80, false, false, a, b) end
+EM.@div  = fun (a, b) do bin("/",  80, true,  false, a, b) end
+EM.@mod  = fun (a, b) do bin("%",  80, true,  false, a, b) end
+EM.@band = fun (a, b) do bin("&",  50, false, false, a, b) end
+EM.@bxor = fun (a, b) do bin("^",  45, false, false, a, b) end
+EM.@bor  = fun (a, b) do bin("|",  40, false, false, a, b) end
+EM.@shl  = fun (a, b) do bin("<<", 65, true,  false, a, b) end
+EM.@shr  = fun (a, b) do bin(">>", 65, true,  false, a, b) end
+EM.@lt   = fun (a, b) do bin("<",  60, true,  true,  a, b) end
+EM.@le   = fun (a, b) do bin("<=", 60, true,  true,  a, b) end
+EM.@gt   = fun (a, b) do bin(">",  60, true,  true,  a, b) end
+EM.@ge   = fun (a, b) do bin(">=", 60, true,  true,  a, b) end
+EM.@eq   = fun (a, b) do bin("==", 55, true,  true,  a, b) end
+EM.@ne   = fun (a, b) do bin("!=", 55, true,  true,  a, b) end
+EM.@and  = fun (a, b) do bin("&&", 35, false, true,  a, b) end
+EM.@or   = fun (a, b) do bin("||", 30, false, true,  a, b) end
+EM.@neg  = fun a do un("-", nil, a) end
+EM.@bnot = fun a do un("~", nil, a) end
+EM.@not  = fun a do un("!", T_BOOL, a) end
+
+fun field(self, name) =
+  let r = record_of self._t
+  if r == nil then fail ("(" .. self._c .. ") is not a struct or a pointer to one: no field ." .. name) end
+  var ft = nil
+  for f in r.fields do if f.name == name then ft = f.ty end end
+  if ft == nil then fail ("struct " .. r.cname .. " has no field ." .. name) end
+  lvalue(wrap_l(self, 100) .. (if strip(self._t).k == "ptr" then "->" else "." end) .. name, ft)
+end
+fun index(self, i) = lvalue(wrap_l(self, 100) .. "[" .. code i .. "]", pointee self._t)
+EM.@get = fun (self, key) do if key is str then field(self, key) else index(self, key) end end
+EM.@set = fun (self, key, v) do store(if key is str then field(self, key) else index(self, key) end, v) end
+fun store(lhs, v) = emit (lhs._c .. " = " .. code v .. ";")
+
+-- calls: any C value of function (or function pointer) type, with any number of arguments
+fun call_list(self, args) =
+  let ft = strip self._t
+  let t = if ft.k == "ptr" then strip ft.inner else ft end
+  var s = ""
+  var i = 0
+  for i < args.len do
+    if i > 0 then s = s .. ", " end
+    s = s .. code args[i]
+    i = i + 1
+  end
+  mark_call(mk_expr(wrap_l(self, 100) .. "(" .. s .. ")", if t.k == "fn" then t.ret else T_INT end, 100, false))
+end
+EM.@call = fun (self, args...) do
+  if args is grow then call_list(self, args) else call_list(self, [args]) end
+end
+fun mark_call e =             -- a call: dropped as a block's value, it is still a statement
+  e._x = true
+  e
+end
+
+-- staging hooks (SPEC §17.5)
+fun decay t = if t != nil and t.k == "arr" then ptr t.inner else t end
+EM.@let = fun (v, name, is_var) do
+  if F == nil then v else
+    let nm = unique name
+    let t = if v._t == nil then T_INT else decay v._t end
+    emit (decl(t, nm) .. " = " .. v._c .. ";")
+    lvalue(nm, t)
+  end
+end
+EM.@assign = fun (x, v) do emit (x._c .. " = " .. code v .. ";") end
+EM.@discard = fun v do if F != nil then emit (v._c .. ";") end end
+fun emit_return v =
+  if is_nil v then emit "return;"
+  else if v is table and v@meta == TailM then emit ("__attribute__((musttail)) return " .. code v.e .. ";")
+  else emit ("return " .. code v .. ";") end end
+end
+fun set_tmp(fr, v) = set_tmp_c(fr, coerce v)
+fun set_tmp_c(fr, e) =        -- an `if` used as a value: a temporary assigned in each branch
+  if is_void e._t then
+    emit (e._c .. ";")
+  else
+    if fr.tmp == nil then
+      fr.tmp = unique_at("t", fr.level); fr.ty = e._t
+      var ind = ""
+      var i = 1
+      for i < F.ind do ind = ind .. "  "; i = i + 1 end
+      insert(F.lines, fr.pos, ind .. decl(e._t, fr.tmp) .. ";")
+    end
+    emit (fr.tmp .. " = " .. e._c .. ";")
+  end
+end
+EM.@if = fun (c, phase, v) do
+  if phase == 0 then
+    F.ifs:push [ pos = F.lines.len, tmp = nil, ty = nil, level = F.scopes.len - 1 ]
+    emit ("if (" .. c._c .. ") {"); indent ()
+  else if phase == 1 then
+    if not is_nil v then set_tmp(F.ifs[F.ifs.len - 1], v) end
+    dedent (); emit "} else {"; indent ()
+  else if phase == 2 then
+    let fr = F.ifs:pop ()
+    if not is_nil v then set_tmp(fr, v) end
+    dedent (); emit "}"
+    if fr.tmp != nil then lvalue(fr.tmp, fr.ty) else nil end
+  else emit_return v end end end
+end
+EM.@while = fun (c, phase, v) do
+  if phase == 0 then emit ("while (" .. c._c .. ") {"); indent ()
+  else if phase == 2 then dedent (); emit "}"
+  else emit_return v end end
+end
+
+-- ============================================================================
+-- Declarations: pending until bound (`@let`), so decorators apply first
+-- ============================================================================
+fun mods_new() = [ link = "", attrs = "", cname = nil ]
+fun linkage(d, is_fn) =       -- static by default; export: external; inline; extern: a declaration
+  let m = d.mods
+  let l = if m.link == "export" then "" else if m.link == "extern" then "extern " else if m.link == "inline" then "static inline " else "static " end end end
+  m.attrs .. l
+end
+fun init_val x =
+  if (x is table or x is grow) and x@meta == nil then braces x else code x end
+end
+fun braces init =               -- { .f = 1, .g = 2 } or { 1, 2, 3 }
+  var s = "{ "
+  var first = true
+  if init is grow then
+    for x in init do if not first then s = s .. ", " end; s = s .. init_val x; first = false end
+  else
+    for f in @.fields init do
+      if not first then s = s .. ", " end
+      s = s .. "." .. f.name .. " = " .. init_val f.val; first = false
+    end
+  end
+  s .. " }"
+end
+fun init_text(t, init) =        -- the initializer part of a declaration
+  if same(init, undef) then ""
+  else if same(init, zero) then " = {0}"
+  else if (init is table or init is grow) and init@meta == nil then " = " .. braces init
+  else " = " .. code init end end end
+end
+fun constify t =              -- the type of a `let`: the object is const (an array's elements)
+  if t.k == "arr" then arr (constify t.inner) t.n else qual("const", t) end
+end
+fun emit_var(d, name, is_var) =
+  let t = if is_var then d.ty else constify d.ty end
+  let q = ""
+  let tls = d.mods.tls
+  if F == nil then
+    let pre = linkage(d, false) .. (if tls == nil then "" else tls end) .. q
+    if d.mods.link == "extern" then put(U.protos, pre .. decl(t, name) .. ";\n")
+    else put(U.defs, pre .. decl(t, name) .. init_text(t, d.init) .. ";\n") end
+    lvalue(name, t)
+  else
+    let nm = unique name
+    emit (q .. decl(t, nm) .. init_text(t, d.init) .. ";")
+    lvalue(nm, t)
+  end
+end
+fun emit_record(kw, name, spec) =
+  let r = mk_ty("rec", name)
+  r.fields = grow ()
+  if not same(spec, forward) and not is_nil spec then
+    let ext = spec is table and spec@meta == ExtM
+    let fs = @.fields (if ext then spec.spec else spec end)
+    var body = ""
+    for f in fs do
+      let ft = f.val
+      if f.name == "_" then
+        body = body .. "  " .. ft.kw .. " {\n"
+        for g in ft.fields do body = body .. "    " .. decl(g.ty, g.name) .. ";\n"; r.fields:push g end
+        body = body .. "  };\n"
+      else
+        body = body .. "  " .. decl(ft, f.name) .. ";\n"
+        r.fields:push [ name = f.name, ty = ft ]
+      end
+    end
+    if not ext then put(U.types, "typedef " .. kw .. " " .. name .. " {\n" .. body .. "} " .. name .. ";\n\n") end
+  else
+    put(U.types, "typedef " .. kw .. " " .. name .. " " .. name .. ";\n")
+    r.kw = kw
+  end
+  r
+end
+fun complete r spec =         -- a `forward` record's fields
+  var body = ""
+  for f in @.fields spec do body = body .. "  " .. decl(f.val, f.name) .. ";\n"; r.fields:push [ name = f.name, ty = f.val ] end
+  put(U.types, r.kw .. " " .. r.cname .. " {\n" .. body .. "};\n\n")
+  r
+end
+fun anon(kw, spec) =          -- an anonymous member: a field named `_`
+  let fs = grow ()
+  for f in @.fields spec do fs:push [ name = f.name, ty = f.val ] end
+  [ k = "anon", kw = kw, fields = fs ]
+end
+fun entries spec = if spec is grow then spec else @.fields spec end   -- [k = v, …] or computed [[name, val], …]
+fun emit_enum(name, spec) =
+  let t = mk_ty("enum", name)
+  var body = ""
+  for f in entries spec do
+    body = body .. "  " .. f.name .. " = " .. code f.val .. ",\n"
+    dict_set(U.names, f.name, mk_expr(f.name, t, 100, false))     -- C enum members are unit-level names
+  end
+  put(U.types, "typedef enum {\n" .. body .. "} " .. name .. ";\n\n")
+  t
+end
+fun cfun(name, t) = lvalue(name, t)
+fun reg_name(nm, v) =
+  dict_set(U.names, nm, v)
+  v
+end
+fun define_c(nm, e) =
+  put(U.types, "#define " .. nm .. " " .. e._c .. "\n")
+  mk_expr(nm, e._t, 100, false)
+end
+DeclM.@let = fun (d, name, is_var) do
+  let k = d.k
+  let nm = if d.mods.cname != nil then d.mods.cname else name end
+  if k == "var" then emit_var(d, nm, is_var)
+  else if k == "struct" then emit_record("struct", nm, d.spec)
+  else if k == "union" then emit_record("union", nm, d.spec)
+  else if k == "enum" then emit_enum(nm, d.spec)
+  else if k == "type" then
+    if same(d.spec, opaque) then prim nm else put(U.types, "typedef " .. decl(d.spec, nm) .. ";\n"); prim nm end
+  else if k == "define" then define_c(nm, coerce d.spec)
+  else if k == "proto" then
+    let t = sig_ty d.spec
+    put(U.protos, d.mods.attrs .. "extern " .. decl(t, nm) .. ";\n")
+    cfun(nm, t)
+  else if k == "fn" then
+    let s = d.sig
+    let ps = grow ()
+    for t in s.types do ps:push t end
+    let t = fn_ty(ps, if s.ret == nil then T_VOID else s.ret end, d.mods.variadic == true)
+    t.names = s.params
+    U.pending:push [ d = d, name = nm, ty = t ]
+    reg_name(nm, cfun(nm, t))
+  else if k == "label" then [ name = unique nm, @meta = LabelM ]
+  else fail ("cannot declare " .. k) end end end end end end end end end
+end
+
+-- words that declare (named): `struct Block = [ … ]`, `enum Op = [ … ]`, `type Val = u64`, `define K = 1`
+fun decl_word k = [ @meta = [
+  @named = fun (self, name) do fun (spec) do [ k = k, name = name, spec = spec, mods = mods_new (), @meta = DeclM ] end end,
+  @call  = fun (self, spec) do anon(k, spec) end ] ]
+
+-- decorators: export, inline, static, tls, tls_le, noreturn, …, cname("x"), aligned(16), section("s"), attr("…")
+fun apply_mod(m, x) = mod_decl(m, if x is table and x@meta == DeclM then x else [ k = "fn", fn = x, sig = nil, mods = mods_new (), @meta = DeclM ] end)
+fun mod_decl(m, d) =
+  m.f(d.mods)
+  d
+end
+fun with_sig(d, sig) =
+  if d.sig == nil then d.sig = sig end
+  d
+end
+ModM.@named = fun (m, name) do m end
+ModM.@sig = fun (m, sig) do fun (x) do with_sig(apply_mod(m, x), sig) end end
+ModM.@call = fun (m, x) do apply_mod(m, x) end
+fun modifier f = [ f = f, @meta = ModM ]
+fun attribute a = modifier fun (ms) do ms.attrs = ms.attrs .. "__attribute__((" .. a .. ")) " end
+
+-- `extern`: a decorator (`extern var c_int x = undef`), a declaration of a C function
+-- (`extern malloc = fun (n: usize): ptr void`), and an external record (`struct T = extern [ … ]`)
+let extern_ = [ f = fun (ms) do ms.link = "extern" end, @meta = [
+  @named = fun (m, name) do fun (x) do
+    if x is table and x@meta == DeclM then apply_mod(m, x)
+    else [ k = "proto", name = name, spec = x, mods = mods_new (), @meta = DeclM ] end
+  end end,
+  @sig = ModM.@sig,
+  @call = fun (m, x) do [ spec = x, @meta = ExtM ] end ] ]
+
+-- ============================================================================
+-- Statements
+-- ============================================================================
+RangeM.@for = fun (r, phase, v) do
+  if phase == 0 then
+    F.scopes:push (grow ())
+    for_head(r, coerce r.lo, unique "i")
+  else if phase == 2 then dedent (); emit "}"
+  else emit_return v end end
+end
+fun run_block blk =            -- a C block's body: a `return` in it is a C return, and generation goes on
+  F.left = false
+  let r = @.trap_return(blk, VOCAB)
+  if r.returned then emit_return r.value
+  else if is_c r.value and r.value._x == true then emit (r.value._c .. ";") end end
+  r.returned or F.left
+end
+fun select_c(c, a, b) = mk_expr(wrap_l(c, 21) .. " ? " .. wrap_l(a, 21) .. " : " .. wrap_l(b, 20), decay a._t, 20, false)
+fun for_head(r, lo, i) =
+  if r.down then emit ("for (" .. decl(lo._t, i) .. " = " .. code r.hi .. "; " .. i .. "-- > " .. lo._c .. "; ) {")
+  else
+    let step = if r.step == nil then i .. "++" else i .. " += " .. code r.step end
+    emit ("for (" .. decl(lo._t, i) .. " = " .. lo._c .. "; " .. i .. " < " .. code r.hi .. "; " .. step .. ") {")
+  end
+  F.ind = F.ind + 1                                -- (its scope opened before naming i)
+  lvalue(i, lo._t)
+end
+fun range(lo, hi, step...) = [ lo = lo, hi = hi, step = (if step.len > 0 then step[0] else nil end), down = false, @meta = RangeM ]
+fun down(hi, lo) = [ lo = lo, hi = hi, step = nil, down = true, @meta = RangeM ]
+let forever = [ @meta = [ @while = fun (c, phase, v) do
+  if phase == 0 then emit "for (;;) {"; indent ()
+  else if phase == 2 then dedent (); emit "}"
+  else emit_return v end end
+end ] ]
+
+
+-- ============================================================================
+-- Units
+-- ============================================================================
+fun stage_fn(p) =             -- a C function: its body run on symbolic parameters
+  let t = p.ty
+  let prev = F
+  F = [ lines = grow (), ind = 1, scopes = [grow ()], ifs = grow () ]
+  let args = grow ()
+  let names = grow ()
+  var i = 0
+  for i < t.params.len do
+    let nm = unique t.names[i]
+    names:push nm
+    args:push (lvalue(nm, t.params[i]))
+    i = i + 1
+  end
+  t.names = names
+  if p.d.list_args == true then finish_fn(p, t, p.d.fn args) else finish_fn(p, t, p.d.fn(args...)) end
+  F = prev
+end
+fun finish_fn(p, t, r) =      -- the body's value is the C return value; then the function's text
+  if not is_nil r then
+    if is_void t.ret then (if is_c r then emit (r._c .. ";") end) else emit_return r end
+  end
+  let head = linkage(p.d, true) .. decl(t.ret, p.name .. "(" .. params_text(t, true) .. ")")
+  put(U.protos, head .. ";\n")
+  put(U.defs, head .. " {\n")
+  for l in F.lines do put(U.defs, l); put(U.defs, "\n") end
+  put(U.defs, "}\n\n")
+end
+
+fun lookup key =               -- a name the unit's code reads that Quartz scope does not bind
+  let e1 = dict_find(U.names, key)
+  if e1 != nil then return e1.v end
+  let e2 = dict_find(WORDS, key)
+  if e2 != nil then return e2.v end
+  let e3 = dict_find(QUARTZ_MAP, key)
+  if e3 != nil then return e3.v end
+  fail ("unknown name '" .. key .. "' (not a Quartz name, a C word, or a name this unit declares)")
+end
+fun run_unit(name, blk, vocab, header) =
+  let prev = U
+  let prev_vocab = VOCAB
+  U = [ name = name, incs = buf (), types = buf (), protos = buf (), defs = buf (), pending = grow (), names = dict_new 256 ]
+  VOCAB = [ @meta = [
+    @get = fun (self, key) do lookup key end,
+    @set = fun (self, key, val) do store(lookup key, val) end
+  ] ]
+  blk VOCAB
+  var k = 0
+  for k < U.pending.len do stage_fn(U.pending[k]); k = k + 1 end
+  let out = buf ()
+  put(out, "/* Generated by Quartz (lib/c.qz) */\n")
+  let guard = "QZ_" .. IO.to_upper name .. "_H"
+  if header then put(out, "#ifndef " .. guard .. "\n#define " .. guard .. "\n") end
+  put(out, "#include <stdint.h>\n#include <stddef.h>\n#include <stdbool.h>\n")
+  put(out, U.incs); put(out, "\n")
+  put(out, U.types); put(out, U.protos); put(out, "\n"); put(out, U.defs)
+  if header then put(out, "#endif\n") end
+  let ext = if header then ".h" else ".c" end
+  U = prev
+  VOCAB = prev_vocab
+  [ name = name, text = out, write = fun (self, dir) do IO.write(dir .. "/" .. self.name .. ext, self.text) end ]
+end
+
+PathM.@get = fun (p, seg) do [ _segs = p._segs .. (if p._segs == "" then "" else "/" end) .. seg, _sys = p._sys, @meta = PathM ] end
+
+-- ============================================================================
+-- The vocabulary (opened inside `c.unit … = do … end`)
+-- ============================================================================
+let V = [
+  -- types
+  void = T_VOID, bool = T_BOOL, char = T_CHAR, schar = prim "signed char", uchar = prim "unsigned char",
+  short = prim "short", ushort = prim "unsigned short", int = T_INT, uint = prim "unsigned",
+  long = prim "long", ulong = prim "unsigned long", llong = prim "long long", ullong = prim "unsigned long long",
+  i8 = prim "int8_t", u8 = prim "uint8_t", i16 = prim "int16_t", u16 = prim "uint16_t",
+  i32 = prim "int32_t", u32 = prim "uint32_t", i64 = prim "int64_t", u64 = prim "uint64_t",
+  f32 = prim "float", f64 = T_DBL, usize = T_SIZE, isize = T_ISIZE,
+  uintptr = prim "uintptr_t", intptr = prim "intptr_t", cstr = T_CSTR,
+  ptr = ptr, const = const, volatile = volatile, restrict = restrict, arr = arr, flex = flex, variadic = variadic,
+  struct = decl_word "struct", union = decl_word "union", enum = decl_word "enum", type = decl_word "type",
+  define = decl_word "define", label = decl_word "label",
+  forward = forward, opaque = opaque, undef = undef, zero = zero,
+  complete = complete,
+  -- decorators
+  export = modifier fun (ms) do ms.link = "export" end,
+  static = modifier fun (ms) do ms.link = "" end,
+  inline = modifier fun (ms) do ms.link = "inline" end,
+  extern = extern_,
+  tls = modifier fun (ms) do ms.tls = "__thread " end,
+  tls_le = modifier fun (ms) do ms.tls = "__thread __attribute__((tls_model(\"local-exec\"))) " end,
+  noreturn = attribute "noreturn", noinline = attribute "noinline", cold = attribute "cold",
+  hot = attribute "hot", used = attribute "used",
+  aligned = fun n do attribute ("aligned(" .. str n .. ")") end,
+  section = fun s do attribute ("section(\"" .. s .. "\")") end,
+  attr = fun s do attribute s end,
+  cname = fun s do modifier fun (ms) do ms.cname = s end end,
+  -- expressions
+  null = mk_expr("NULL", ptr T_VOID, 100, false),
+  ref = fun x do mk_expr("&" .. wrap_l(x, 90), ptr x._t, 90, false) end,
+  deref = fun p do mk_expr("*" .. wrap_l(coerce p, 90), pointee (coerce p)._t, 90, true) end,
+  sizeof = fun x do mk_expr("sizeof(" .. (if is_ty x then tname x else code x end) .. ")", T_SIZE, 100, false) end,
+  alignof = fun t do mk_expr("_Alignof(" .. tname t .. ")", T_SIZE, 100, false) end,
+  offsetof = fun fd do mk_expr("offsetof(" .. fd.rec.cname .. ", " .. fd.field .. ")", T_SIZE, 100, false) end,
+  select = fun (c, a, b) do select_c(coerce c, coerce a, coerce b) end,
+  musttail = fun e do [ e = e, @meta = TailM ] end,
+  leave = fun v do emit_return v; F.left = true end,         -- a C `return` from a generation-time helper (its own `return` is its own)
+  atomic = [
+    load = fun x do mk_expr("__atomic_load_n(&" .. wrap_l(x, 90) .. ", __ATOMIC_SEQ_CST)", x._t, 100, false) end,
+    load_acq = fun x do mk_expr("__atomic_load_n(&" .. wrap_l(x, 90) .. ", __ATOMIC_ACQUIRE)", x._t, 100, false) end,
+    store = fun (x, v) do emit ("__atomic_store_n(&" .. wrap_l(x, 90) .. ", " .. code v .. ", __ATOMIC_SEQ_CST);") end,
+    store_rel = fun (x, v) do emit ("__atomic_store_n(&" .. wrap_l(x, 90) .. ", " .. code v .. ", __ATOMIC_RELEASE);") end,
+    add = fun (x, v) do mk_expr("__atomic_fetch_add(&" .. wrap_l(x, 90) .. ", " .. code v .. ", __ATOMIC_SEQ_CST)", x._t, 100, false) end,
+    cas = fun (x, old, new) do mk_expr("__atomic_compare_exchange_n(&" .. wrap_l(x, 90) .. ", &" .. wrap_l(old, 90) .. ", " .. code new .. ", false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)", T_BOOL, 100, false) end,
+    fence = fun () do emit "__atomic_thread_fence(__ATOMIC_SEQ_CST);" end ],
+  -- statements
+  range = range, down = down, forever = forever,
+  switch = fun x do fun blk do emit ("switch (" .. code x .. ") {"); indent (); run_block blk; dedent (); emit "}" end end,
+  case = fun (vals...) do
+    fun blk do
+      var s = ""
+      for v in vals do s = s .. "case " .. code v .. ": " end
+      emit (s .. "{"); indent ()
+      F.fall = false
+      let returned = run_block blk
+      if not F.fall and not returned then emit "break;" end
+      F.fall = false
+      dedent (); emit "}"
+    end
+  end,
+  default = fun blk do emit "default: {"; indent (); run_block blk; dedent (); emit "}" end,
+  fallthrough = fun () do F.fall = true end,
+  break = fun () do emit "break;" end,
+  continue = fun () do emit "continue;" end,
+  goto = fun l do emit ("goto " .. l.name .. ";") end,
+  place = fun l do emit (l.name .. ":;") end,
+  scope = fun blk do emit "{"; indent (); run_block blk; dedent (); emit "}" end,
+  asm = fun s do if F == nil then put(U.defs, "__asm__(\"" .. esc s .. "\");\n") else emit ("__asm__ volatile(\"" .. esc s .. "\");") end end,
+  static_assert = fun (cond, msg) do
+    let s = "_Static_assert(" .. code cond .. ", \"" .. esc msg .. "\");"
+    if F == nil then put(U.types, s .. "\n") else emit s end
+  end,
+  include = fun p do put(U.incs, if p._sys then "#include <" .. p._segs .. ".h>\n" else "#include \"" .. p._segs .. ".h\"\n" end) end,
+  std = [ _segs = "", _sys = true, @meta = PathM ],
+  local = [ _segs = "", _sys = false, @meta = PathM ],
+  raw = [
+    expr = fun (t, s) do mk_expr(s, t, 100, false) end,
+    lval = fun (t, s) do lvalue(s, t) end,
+    stmt = fun s do emit s end,
+    decl = fun s do put(U.defs, s .. "\n") end,
+    type = fun s do prim s end ],
+  lit = fun (t, s) do mk_expr(s, t, 100, false) end,
+  use = fun tbl do for f in entries tbl do dict_set(U.names, f.name, f.val) end end,
+  ext_struct = fun (name, spec) do
+    let r = mk_ty("rec", name)
+    r.fields = grow ()
+    if not is_nil spec then
+      for f in entries spec do
+        let ft = f.val
+        if f.name == "_" then
+          for g in ft.fields do r.fields:push g end
+        else
+          r.fields:push [ name = f.name, ty = ft ]
+        end
+      end
+    end
+    r
+  end,
+  ext_fn = fun (name, sig) do cfun(name, sig_ty sig) end,
+  ext_var = fun (name, ty) do lvalue(name, ty) end,
+  fn_decl = fun (name, params, types, ret, mods, body) do
+    let ps = grow ()
+    for t in types do ps:push t end
+    let t = fn_ty(ps, if ret == nil then T_VOID else ret end, mods.variadic == true)
+    t.names = params
+    let d = [ k = "fn", fn = body, sig = nil, mods = mods, list_args = true, @meta = DeclM ]
+    U.pending:push [ d = d, name = name, ty = t ]
+    cfun(name, t)
+  end,
+  call_list = call_list,
+  set_ref = fun (lhs, v) do store(lhs, v) end,
+  is_c = is_c,
+  is_ty = is_ty,
+  is_nil = is_nil,
+  same = same
+]
+
+-- `c.unit gc = do … end`, `c.header vm = do … end`
+V.unit = [ @meta = [ @named = fun (self, name) do fun (blk) do run_unit(name, blk, V, false) end end ] ]
+V.header = [ @meta = [ @named = fun (self, name) do fun (blk) do run_unit(name, blk, V, true) end end ] ]
+WORDS = dict_new 256
+for f in @.fields V do dict_set(WORDS, f.name, f.val) end
+QUARTZ_MAP = dict_new 32
+for f in QUARTZ do dict_set(QUARTZ_MAP, f.name, f.val) end
+let c = V

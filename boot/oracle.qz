@@ -1,0 +1,274 @@
+-- boot/oracle.qz — Reference Bytecode Interpreter (Test Oracle Only)
+--
+-- Stack ops (`push`, `pop`, `top`), call/tailcall validation (`resolve_callee`),
+-- and frame teardown (`leave_frame`) are generation-time Quartz helpers that inline
+-- cleanly into a compact, readable `switch (info->cls)` loop.
+
+import lib.c
+import boot.spec.model
+
+c.unit oracle = do
+  use VM
+  include local.vm
+  include std.stdlib
+  include std.string
+
+  define ORACLE_LOCALS = lit(u32, "262144u")
+  define ORACLE_DEPTH  = 20000
+
+  tls var int o_depth = 0
+  tls var (arr Val ORACLE_LOCALS) o_locals = undef
+  tls var u32 o_lsp = 0
+
+  -- Generation-time interpreter helpers (inlined directly into each case)
+  fun enter_run(jb) =
+    g_errjmp = ref jb
+    if setjmp jb != 0 then fflush stdout; exit 1 end
+    o_depth = 0; o_lsp = 0
+    g_vm.cf_limit = ref (t_call_stack[CALL_STACK_DEPTH - 1])
+    g_vm.cf = ref (t_call_stack[0])
+  end
+  fun copy_args(dst, src, n) =
+    for i in range(0, 8) do
+      dst[i] = select(i < n, src[i], V_NIL)
+    end
+  end
+
+  static fun eval(clo: ptr ObjClosure, args: ptr Val, nargs: int): Val =
+    let prev_cf = g_vm.cf
+    let ncf = g_vm.cf + 1
+    if ncf >= g_vm.cf_limit then vm_error "stack overflow" end
+    ncf.fp = null; ncf.closure = clo
+    g_vm.cf = ncf
+    o_depth = o_depth + 1
+    if o_depth > ORACLE_DEPTH then vm_error "stack overflow" end
+
+    let base_lsp = o_lsp
+    var (arr Val 8) r = undef
+    var (arr Val 3) s = undef
+    copy_args(r, args, nargs)
+
+    fun leave_frame v =
+      o_lsp = base_lsp
+      o_depth = o_depth - 1
+      g_vm.cf = prev_cf
+      leave v
+    end
+    fun is_callable_obj v =
+      is_ptr v and ((as_hdr v).type == OBJ_TABLE or (as_hdr v).type == OBJ_GROW or (as_hdr v).type == OBJ_ACTOR)
+    end
+    fun check_closure v =
+      if not (is_obj(v, OBJ_CLOSURE)) then
+        vm_error("attempt to call %s (not a function)", val_type_name v)
+      end
+      as_ptr(ObjClosure, v)
+    end
+    fun check_arity(q, n, is_static) =
+      var u32 ac = n
+      if not (q.cfunc != null and q.nargs == 255) then
+        if is_static then
+          if u32 (q.nargs) != ac then
+            vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, int (q.nargs), int ac)
+          end
+        else
+          ac = u32 (vm_pack_varargs(q, r, int ac))
+        end
+      end
+      ac
+    end
+
+    label tail_entry = undef
+    place tail_entry
+    g_vm.cf.closure = clo
+    let p = clo.proto
+    if p.cfunc != null then
+      g_vm.nrets = 1
+      leave_frame (p.cfunc(r, nargs, null))
+    end
+    if p.is_micro != 0 then
+      g_vm.nrets = 1
+      leave_frame (micro_run_interp(p, r))
+    end
+    if base_lsp + u32 (p.nlocals) > ORACLE_LOCALS then vm_error "stack overflow" end
+    let loc = ref (o_locals[base_lsp])
+    o_lsp = base_lsp + u32 (p.nlocals)
+    for i in range(int (p.nargs), 8) do r[i] = V_NIL end
+    for i in range(u32 0, u32 (p.nlocals)) do loc[i] = V_NIL end
+
+    var int sp = 0
+    var u32 pc = 0
+    fun push v =
+      s[sp] = v; sp = sp + 1
+    end
+    fun pop () =
+      sp = sp - 1; s[sp]
+    end
+    fun prim2_o(op, a, b) = c.call_list(vm_prim2_m, [ op, a, b, null, null, 0, 0, 0 ])
+
+    for forever do
+      let ins = bc_decode(p.code, pc)
+      let info = ref (bc_info[ins.op])
+      pc = pc + u32 (ins.len)
+
+      switch info.cls:
+        case CLS_NOP do end
+        case CLS_PUSH_R do push (r[ins.k]) end
+        case CLS_POP_R  do r[ins.k] = pop () end
+        case CLS_REG_PRIM:
+          let rhs = mk_int (select(info.has_imm != 0, i32 (info.imm), ins.a))
+          r[ins.k] = prim2_o(int (info.prim), r[ins.k], rhs)
+        end
+        case CLS_MOVI   do r[ins.k] = mk_int (ins.a) end
+        case CLS_MOVK   do r[ins.k] = p.consts[ins.a] end
+        case CLS_LDL    do r[ins.k] = loc[ins.a] end
+        case CLS_STL    do loc[ins.a] = r[ins.k] end
+        case CLS_PUSH_L do push (loc[ins.a]) end
+        case CLS_POP_L  do loc[ins.a] = pop () end
+        case CLS_PUSH_I do push (mk_int (ins.a)) end
+        case CLS_PUSH_K do push (p.consts[ins.a]) end
+        case CLS_PUSH_LIT do push (info.lit) end
+        case CLS_DUP    do s[sp] = s[sp - 1]; sp = sp + 1 end
+        case CLS_DROP   do sp = sp - 1 end
+        case CLS_SWAP:
+          let tmp = s[sp - 1]
+          s[sp - 1] = s[sp - 2]
+          s[sp - 2] = tmp
+        end
+        case CLS_BINOP_S:
+          let b = pop ()
+          let a = s[sp - 1]
+          s[sp - 1] = prim2_o(int (info.prim), a, b)
+        end
+        case CLS_BINOP_SI:
+          s[sp - 1] = prim2_o(int (info.prim), s[sp - 1], mk_int (ins.a))
+        end
+        case CLS_UNOP_S:
+          s[sp - 1] = vm_prim1_m(int (info.prim), s[sp - 1], null, null, 0, 0, 0)
+        end
+        case CLS_JMP do pc = pc + u32 (ins.a) end
+        case CLS_JF  do if is_falsy (pop ()) then pc = pc + u32 (ins.a) end end
+        case CLS_JT  do if not (is_falsy (pop ())) then pc = pc + u32 (ins.a) end end
+
+        -- Generate CALL_STATIC, CALL_S, TAILCALL_STATIC, TAILCALL_S from one staged template
+        for cspec in [
+          [ cls = "CLS_CALL_STATIC",     is_static = true,  is_tail = false ],
+          [ cls = "CLS_CALL_S",          is_static = false, is_tail = false ],
+          [ cls = "CLS_TAILCALL_STATIC", is_static = true,  is_tail = true  ],
+          [ cls = "CLS_TAILCALL_S",      is_static = false, is_tail = true  ]
+        ] do
+          case(lit(int, cspec.cls)):
+            let cv = if cspec.is_static then p.consts[ins.a] else pop () end
+            if not cspec.is_static then
+              if is_callable_obj cv then
+                r[0] = vm_call_meta(u32 (ins.a), cv, r, null, 0, 0, 0)
+                if cspec.is_tail then leave_frame (r[0]) else break () end
+              end
+            end
+            let tcl = check_closure cv
+            let tq = tcl.proto
+            let ac = check_arity(tq, if cspec.is_static then u32 (tq.nargs) else u32 (ins.a) end, cspec.is_static)
+            if cspec.is_tail then
+              clo = tcl; nargs = int ac; goto tail_entry
+            else
+              r[0] = eval(tcl, r, int ac)
+            end
+          end
+        end
+
+        case CLS_RET      do g_vm.nrets = 1; leave_frame (r[0]) end
+        case CLS_RET_PASS do leave_frame (r[0]) end
+        case CLS_RET_N:
+          g_vm.nrets = u32 (ins.a)
+          for i in range(1, int (ins.a)) do g_vm.rets[i] = r[i] end
+          leave_frame (select(ins.a > 0, r[0], V_NIL))
+        end
+        case CLS_GET_RET:
+          push (select(u32 (ins.a) < g_vm.nrets, select(ins.a == 0, r[0], g_vm.rets[ins.a]), V_NIL))
+        end
+        case CLS_PUSH_NRETS do push (mk_int (g_vm.nrets)) end
+        case CLS_ITER       do s[sp - 1] = vm_iter_init(s[sp - 1], null, null, 0, 0, 0) end
+        case CLS_GETG       do push (g_globals[ins.a]) end
+        case CLS_SETG       do g_globals[ins.a] = pop () end
+        case CLS_NEWOBJ     do push (mk_ptr (table_new_unrooted ())) end
+        case CLS_GETF       do s[sp - 1] = vm_getf_m(u32 (ins.a), s[sp - 1], null, null, 0, 0, 0) end
+        case CLS_SETF:
+          let v = pop ()
+          var Val o = pop ()
+          table_set_slot(ref o, u32 (ins.a), v, null, null, 0, 0)
+        end
+        case CLS_NEWGROW    do push (mk_ptr (grow_new(u8 (ins.a), 0, null, null))) end
+        case CLS_GETI:
+          let idx = pop ()
+          s[sp - 1] = grow_geti_raw(s[sp - 1], idx, null)
+        end
+        case CLS_SETI:
+          let v = pop (); let idx = pop (); let g = pop ()
+          grow_seti_raw(g, idx, v, null)
+        end
+        case CLS_PUSH:
+          let v = pop (); let g = pop ()
+          grow_push_raw(g, v, null)
+        end
+        case CLS_CHECK:
+          let ty = pop ()
+          s[sp - 1] = vm_check_type(s[sp - 1], ty, null, null, 0, 0, 0)
+        end
+        case CLS_IS:
+          let ty = pop ()
+          s[sp - 1] = vm_is_type(s[sp - 1], ty, null, null, 0, 0, 0)
+        end
+        case CLS_NEWCLO:
+          let cp = (as_ptr(ObjClosure, p.consts[ins.a])).proto
+          push (mk_ptr (closure_new_upv cp))
+        end
+        case CLS_SETU:
+          let v = pop (); let cl = pop ()
+          vm_setu(u32 (ins.a), cl, v)
+        end
+        case CLS_GETU   do push (clo.upv[ins.a]) end
+        case CLS_PRINT  do vm_print_m(pop (), null, null, 0, 0, 0) end
+        default         do vm_error("oracle: bad opcode class %d", int (info.cls)) end
+      end
+    end
+    V_NIL
+  end
+
+  static fun oracle_hook(clo: ptr ObjClosure, args: ptr (const Val), nargs: int, fp: ptr Val, ext: u32): Val =
+    let q = clo.proto
+    var (arr Val 8) av = undef
+    copy_args(av, args, nargs)
+    if not (q.cfunc != null and q.nargs == 255) then
+      nargs = vm_pack_varargs(q, av, nargs)
+    end
+    eval(clo, av, nargs)
+  end
+
+  export fun oracle_call_closure(clo: ptr ObjClosure, args: ptr (const Val), nargs: int): Val =
+    var jmp_buf jb = undef
+    enter_run jb
+    var (arr Val 8) av = undef
+    copy_args(av, args, nargs)
+    eval(clo, av, nargs)
+  end
+
+  export fun oracle_run(prog: ptr Program): void =
+    gc_enabled = 0
+    g_oracle_mode = 1
+    g_hook_call = oracle_hook
+    var jmp_buf jb = undef
+    enter_run jb
+    eval(prog.entry.closure, null, 0)
+    fflush stdout
+  end
+
+  export fun oracle_state_save(depth: ptr int, lsp: ptr u32): void =
+    depth[0] = o_depth
+    lsp[0] = o_lsp
+  end
+  export fun oracle_state_restore(depth: int, lsp: u32): void =
+    o_depth = depth
+    o_lsp = lsp
+  end
+end
+
+write_cli_unit oracle

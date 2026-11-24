@@ -1,0 +1,123 @@
+-- t41: Unified Actor + C FFI model:
+--   1. Concurrent VM actors on isolated per-actor Immix heaps (spawn / ask / reply / send / join)
+--   2. VM -> C FFI actors with JIT-erased marshalling (libm + custom C .so + zero-copy grow + C struct)
+--   3. C -> VM receiving native C structs & raw buffers from an external C pthread
+
+-- 1. VM <-> VM actor server (shaped table request-reply + grow transfer + actor forwarding)
+fun math_worker self =
+    var handled = 0
+    var running = true
+    for running do
+        let req = actor.recv ()
+        if req == nil then
+            running = false
+        else
+            handled = handled + 1
+            let res = [sum = req.a + req.b, prod = req.a * req.b, tag = "ok:" .. handled]
+            actor.reply res
+        end
+    end
+    handled
+end
+
+let w1 = actor.spawn math_worker
+let w2 = actor.spawn math_worker
+let r1 = actor.ask(w1, [a = 6, b = 7])
+let r2 = actor.ask(w2, [a = 10, b = 20])
+let r3 = actor.ask(w1, [a = 3, b = 4])
+print (r1.sum .. "," .. r1.prod .. "," .. r1.tag)
+print (r2.sum .. "," .. r2.prod .. "," .. r2.tag)
+print (r3.sum .. "," .. r3.prod .. "," .. r3.tag)
+actor.send(w1, nil)
+actor.send(w2, nil)
+print (actor.join w1)
+print (actor.join w2)
+
+-- Parallel map-reduce across 4 concurrent VM actors (each allocates on its own Immix heap!)
+fun sum_worker self =
+    let job = actor.recv ()
+    var i = job.lo
+    var acc = 0
+    var tmp = grow ()
+    for i < job.hi do
+        tmp:push i
+        acc = acc + i
+        i = i + 1
+    end
+    actor.send(job.reply, [sum = acc, n = tmp.len])
+    acc
+end
+
+let me = actor.self ()
+let p0 = actor.spawn sum_worker
+let p1 = actor.spawn sum_worker
+let p2 = actor.spawn sum_worker
+let p3 = actor.spawn sum_worker
+actor.send(p0, [lo = 0,   hi = 100, reply = me])
+actor.send(p1, [lo = 100, hi = 200, reply = me])
+actor.send(p2, [lo = 200, hi = 300, reply = me])
+actor.send(p3, [lo = 300, hi = 400, reply = me])
+var total = 0
+var count = 0
+var k = 0
+for k < 4 do
+    let m = actor.recv ()
+    total = total + m.sum
+    count = count + m.n
+    k = k + 1
+end
+let jsum = (actor.join p0) + (actor.join p1) + (actor.join p2) + (actor.join p3)
+print total
+print count
+print jsum
+
+-- 2. VM -> C FFI actors (JIT-erased unboxed CALL_FFI_* tiles!)
+let libm = actor.c_open "libm.so.6"
+let c_hypot = actor.c_fn(libm, "hypot", "dd->d")
+let c_sqrt  = actor.c_fn(libm, "sqrt", "d->d")
+var hsum = 0.0
+var hi = 0
+for hi < 100 do
+    hsum = hsum + (c_hypot(3.0, 4.0))
+    hi = hi + 1
+end
+print hsum
+print (c_sqrt 81.0)
+
+let plug = actor.c_open "./build/c_actor_plugin.so"
+let c_sum_f64 = actor.c_fn(plug, "sum_f64_c", "g->d")
+let c_mul_add = actor.c_fn(plug, "mul_add_i32", "ii->i")
+let c_step    = actor.c_struct(plug, "step_body", "x:d,y:d,vx:d,vy:d,dt:d", "x:d,y:d,vx:d,vy:d")
+let c_start   = actor.c_fn(plug, "start_c_producer", "ai->i")
+
+let buf = grow.f64 10
+var bi = 0
+for bi < buf.len do
+    buf[bi] = bi + 1.5
+    bi = bi + 1
+end
+print (c_sum_f64 buf)
+print (c_mul_add(4, 2))
+
+let b1 = c_step [x = 0.0, y = 10.0, vx = 2.0, vy = 5.0, dt = 0.5]
+print (b1.x .. "," .. b1.y .. "," .. b1.vx .. "," .. b1.vy)
+
+-- 3. C -> VM: external C pthread pushes native C structs, f64 grow, and string into our mailbox!
+let started = c_start(me, 4)
+print started
+var ev_sum_id = 0
+var ev_sum_x = 0.0
+var ev_sum_y = 0.0
+var ei = 0
+for ei < 4 do
+    let ev = actor.recv ()
+    ev_sum_id = ev_sum_id + ev.id
+    ev_sum_x = ev_sum_x + ev.x
+    ev_sum_y = ev_sum_y + ev.y
+    ei = ei + 1
+end
+print (ev_sum_id .. "," .. ev_sum_x .. "," .. ev_sum_y)
+let wave = actor.recv ()
+print (wave.len .. ":" .. (wave[0] + wave[1] + wave[2] + wave[3]))
+let done_msg = actor.recv ()
+print done_msg

@@ -1,0 +1,61 @@
+-- var (mutable locals, globals, and shared-cell captured vars) + loop
+-- 1. top-level var + loop
+var g = 0
+var k = 1
+for k <= 10:
+  g = g + k
+  k = k + 1
+end
+print g                                   -- 55
+
+-- 2. local var + loop (uncaptured: stays in register, zero cell allocation)
+fun sum_to n =
+  var i = 0
+  var acc = 0
+  for i < n do
+    acc = acc + i
+    i = i + 1
+  end
+  acc
+end
+print sum_to 100                          -- 4950
+
+-- 3. captured var: shared mutable cell across multiple closures!
+fun make_counter start =
+  var count = start
+  [
+    fun inc d =
+      count = count + d; count
+    end,
+    fun dec d =
+      count = count - d; count
+    end,
+    fun get() = count
+  ]
+end
+let c1 = make_counter 10
+let c2 = make_counter 100
+print c1.inc 5                            -- 15
+print c1.inc 7                            -- 22
+print c1.dec 2                            -- 20
+print c2.inc 1                            -- 101
+print c1.get () + c2.get ()               -- 121
+
+-- 4. var mutated both inside outer function and inside captured trailing block
+fun using v block = block v
+fun run n =
+  var total = 0
+  var i = 1
+  let v = [ fun add x =
+    total = total + x
+  end ]
+  for i <= n:
+    using v:
+      add (i * 2)
+    end
+    total = total + 1
+    i = i + 1
+  end
+  total
+end
+print run 5                               -- 2*(1+2+3+4+5) + 5 = 35

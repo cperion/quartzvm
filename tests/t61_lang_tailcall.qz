@@ -1,0 +1,59 @@
+-- t61: proper O(1)-stack TAILCALL across all tiers (mutual recursion, dynamic/closure tail calls,
+--      honest nested curried tail recursion, inlined tail calls, and multi-return tail forwarding)
+
+-- 1. Mutual tail recursion (200,000 steps: would overflow stack without TAILCALL_STATIC)
+fun is_even n =
+  if n == 0 then true else is_odd (n - 1) end
+end
+fun is_odd n =
+  if n == 0 then false else is_even (n - 1) end
+end
+print is_even 200000
+print is_odd 200000
+print is_odd 199999
+
+-- 2. Dynamic / higher-order tail-call ping-pong (TAILCALL_S / TAILCALL_DYN)
+fun bounce_a(n, next, acc) =
+  if n == 0 then acc else next(n - 1, bounce_a, acc + 1) end
+end
+fun bounce_b(n, next, acc) =
+  if n == 0 then acc else next(n - 1, bounce_b, acc + 2) end
+end
+print bounce_a(100000, bounce_b, 0)
+
+-- 3. Honest nested 3-stage curried tail recursion (zero parser worker, TAILCALL_VCLO)
+fun sum3 a b c =
+  if a == 0 then b + c else sum3 (a - 1) (b + 1) (c + 2) end
+end
+print sum3 100000 0 0
+
+-- 4. Tail call forwarding multiple return values (0..3 values)
+fun pair(x, y) =
+  x + 1, y * 2
+end
+fun forward_pair(x, y) = pair(x, y)
+let p1, p2 = forward_pair(10, 21)
+print p1
+print p2
+
+-- 5. Tail call inside an inlined callee
+fun leaf x = x * 3 + 1
+fun mid x = leaf (x + 2)
+fun caller n =
+  var s = 0
+  var i = 0
+  for i < n:
+    s = s + mid i
+    i = i + 1
+  end
+  s
+end
+print caller 50
+
+-- 6. Tail call through `@call` metatable hook
+def Adder =
+  fun @call(self, x) = self.k + x
+end
+let add10 = [k = 10, @meta = Adder]
+fun tail_meta x = add10 x
+print tail_meta 32

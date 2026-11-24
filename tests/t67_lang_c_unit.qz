@@ -1,0 +1,108 @@
+-- t67: lib/c.qz — C as staged Quartz: every word of the vocabulary, the generated unit printed
+import lib.c
+
+c.unit vocab = do
+  include std.stdio
+  include std.sys.types
+  include local.vm
+  define MAX_ITEMS = 64
+  static_assert(MAX_ITEMS > 0, "need items")
+
+  struct Node = forward
+  complete Node [ next = ptr Node, value = i64 ]
+  struct Num = [ tag = u8, _ = union [ i = i64, d = f64 ] ]
+  struct ObjHeader = extern [ type = u8, flags = u8 ]
+  union Word = [ u = u64, f = f64 ]
+  enum Color = [ RED = 0, GREEN = 1, BLUE = 2 ]
+  type Val = u64
+  type jmp_buf_t = opaque
+  type Handler = ptr (fun (ptr void, int): int)
+
+  extern malloc = fun (n: usize): ptr void
+  extern printf = variadic (fun (fmt: cstr): int)
+  cname("real_counter") extern var u32 counter_alias = undef
+  var u32 counter = 0
+  export var int verbose = 1
+  tls var (ptr Node) current = null
+  tls_le var u64 fast_tls = 0
+  let i32 LIMIT = 10
+  var (arr u8 4) magic = [1, 2, 3, 4]
+  var Num zeroed = zero
+
+  inline fun sq(x: f64): f64 = x * x
+  fun twice x = x + x                        -- a generation-time helper: inlined into the C
+
+  noreturn export fun die(msg: cstr): void =
+    printf("fatal: %s\n", msg)
+    for forever do continue () end
+  end
+
+  aligned(16) static fun sum_list(n: ptr Node): i64 =
+    var i64 s = 0
+    for n != null do
+      s = s + n.value
+      n = n.next
+    end
+    s
+  end
+
+  export fun classify(c: Color, x: int): int =
+    var int r = 0
+    switch c:
+      case RED:
+        r = 1
+      end
+      case(GREEN, BLUE):
+        r = twice x
+        fallthrough ()
+      end
+      default:
+        r = r + 1
+      end
+    end
+    if r > 3 and not (x == 0) then return r end
+    let big = select(x > 100, 1, 0)
+    big + (if x < 0 then -1 else 1 end)
+  end
+
+  export fun loops(n: int): int =
+    var int acc = 0
+    for i in range(0, n) do acc = acc + i end
+    for j in range(0, n, 2) do acc = acc + j end
+    for k in down(n, 0) do
+      if k == 3 then break () end
+      acc = acc + k
+    end
+    label done = undef
+    if acc > 1000 then goto done end
+    acc = acc * 2
+    place done
+    scope do
+      var int tmp = acc
+      acc = tmp + 1
+    end
+    acc
+  end
+
+  export fun misc(p: ptr Num, w: ptr Word): usize =
+    p.tag = u8 7
+    p.i = 42
+    w.u = u64 (p.i)
+    let h = Handler null
+    var u32 a = 0
+    atomic.store(a, 5)
+    let old = atomic.add(a, 1)
+    atomic.fence ()
+    asm "nop"
+    raw.stmt "/* raw */"
+    let ch = char "x"
+    if (deref (ref a)) == 6 then printf("%c %u\n", ch, old) end
+    sizeof Num + sizeof (p.i) + alignof Word + offsetof Num.tag
+  end
+
+  static fun fact(n: u64): u64 =
+    if n < 2 then return 1 end
+    return musttail(fact(n - 1))
+  end
+end
+print vocab.text

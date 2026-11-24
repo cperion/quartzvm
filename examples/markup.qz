@@ -1,0 +1,241 @@
+-- markup.qz — Markaby-style document builder: one document, two renderers
+--
+-- A document is an opened block (`do ... end`). Every word inside it (`html`, `h1`, `ul`,
+-- `li`, `em`, ...) is a field of whatever vocabulary the block is applied to. Pass it HTML
+-- and you get HTML; pass it MD and the very same block renders Markdown.
+--
+-- Block words (`body:`, `ul:`, `div "card":`) emit lines; inline words (`em`, `strong`,
+-- `code`, `link`) answer strings, so they compose with `..`. A word like `li` takes either
+-- a string or a block, told apart at run time with `is str`.
+--
+-- Try:
+--   ./tilevm examples/markup.qz
+--   ./tilevm --stats --time examples/markup.qz
+
+-- ---- vocabularies (filled in below) & output buffer ----
+let HTML = [it = nil]
+let MD = [it = nil, lists = grow (), counters = grow (), pending = nil]
+let OUT = [buf = "", depth = 0, lines = 0]
+
+fun reset() =
+  OUT.buf = ""; OUT.depth = 0; OUT.lines = 0
+end
+
+fun indent n = if n > 0 then "  " .. indent (n - 1) else "" end
+
+fun emit s =
+  OUT.buf = OUT.buf .. indent OUT.depth .. s .. "\n"
+  OUT.lines = OUT.lines + 1
+end
+
+fun nested(vocab, block) =
+  OUT.depth = OUT.depth + 1
+  block vocab
+  OUT.depth = OUT.depth - 1
+end
+
+-- escape <, >, & byte by byte on the grow(u8) tiles
+fun escape s =
+  let out = grow.u8 0
+  out@meta = string
+  var i = 0
+  for i < s.len do
+    let c = s[i]
+    if c == 60 then out:push 38; out:push 108; out:push 116; out:push 59          -- &lt;
+    else if c == 62 then out:push 38; out:push 103; out:push 116; out:push 59     -- &gt;
+    else if c == 38 then out:push 38; out:push 97; out:push 109; out:push 112; out:push 59  -- &amp;
+    else out:push c end end end
+    i = i + 1
+  end
+  out
+end
+
+-- shared word: run an opened block once per element, with the element as the word `it`
+-- (a nested `fun` can't see a block's vocabulary, but a nested block can)
+fun each_in(vocab, g, block) =
+  let saved = vocab.it
+  var i = 0
+  for i < g.len do
+    vocab.it = g[i]
+    block vocab
+    i = i + 1
+  end
+  vocab.it = saved
+end
+
+-- ---- the HTML vocabulary ----
+fun h_tag(name, block) =
+  emit ("<" .. name .. ">")
+  nested(HTML, block)
+  emit ("</" .. name .. ">")
+end
+fun h_leaf(name, s) = emit ("<" .. name .. ">" .. s .. "</" .. name .. ">")
+fun h_either(name, x) = if x is str then h_leaf(name, x) else h_tag(name, x) end
+
+HTML.each   = fun g fun block do each_in(HTML, g, block) end
+HTML.text   = fun s do emit (escape s) end
+HTML.html   = fun block do emit "<!doctype html>"; h_tag("html", block) end
+HTML.head   = fun block do h_tag("head", block) end
+HTML.title  = fun s do h_leaf("title", escape s) end
+HTML.body   = fun block do h_tag("body", block) end
+HTML.h1     = fun s do h_leaf("h1", s) end
+HTML.h2     = fun s do h_leaf("h2", s) end
+HTML.p      = fun s do h_leaf("p", s) end
+HTML.ul     = fun block do h_tag("ul", block) end
+HTML.ol     = fun block do h_tag("ol", block) end
+HTML.li     = fun x do h_either("li", x) end
+HTML.hr     = fun () do emit "<hr>" end
+HTML.div    = fun cls fun block do
+  emit ("<div class=\"" .. cls .. "\">")
+  nested(HTML, block)
+  emit "</div>"
+end
+HTML.em     = fun s do "<em>" .. s .. "</em>" end
+HTML.strong = fun s do "<strong>" .. s .. "</strong>" end
+HTML.code   = fun s do "<code>" .. escape s .. "</code>" end
+HTML.link   = fun href fun s do "<a href=\"" .. href .. "\">" .. s .. "</a>" end
+
+-- ---- the Markdown vocabulary: same words, different meaning ----
+
+fun m_list(marker, block) =
+  MD.lists:push marker
+  MD.counters:push 0
+  block MD
+  grow.pop MD.lists
+  grow.pop MD.counters
+  if MD.lists.len == 0 then emit "" end   -- a blank line closes the outermost list
+end
+
+fun m_bullet() =
+  let k = MD.lists.len - 1
+  MD.counters[k] = MD.counters[k] + 1
+  if MD.lists[k] == "1." then MD.counters[k] .. "." else "-" end
+end
+
+fun m_item x =
+  let bullet = m_bullet ()
+  if x is str then emit (bullet .. " " .. x)
+  else
+    MD.pending = bullet .. " "        -- the block's first `text` lands on the bullet line
+    nested(MD, x)
+    if MD.pending != nil then OUT.depth = OUT.depth - 1; emit bullet; OUT.depth = OUT.depth + 1 end
+    MD.pending = nil
+  end
+end
+
+fun m_text s =
+  if MD.pending != nil then
+    OUT.depth = OUT.depth - 1
+    emit (MD.pending .. s)
+    OUT.depth = OUT.depth + 1
+    MD.pending = nil
+  else emit s end
+end
+
+MD.each   = fun g fun block do each_in(MD, g, block) end
+MD.text   = m_text
+MD.html   = fun block do block MD end
+MD.head   = fun block do block MD end
+MD.title  = fun s do emit ("<!-- " .. s .. " -->"); emit "" end
+MD.body   = fun block do block MD end
+MD.h1     = fun s do emit ("# " .. s); emit "" end
+MD.h2     = fun s do emit ("## " .. s); emit "" end
+MD.p      = fun s do emit s; emit "" end
+MD.ul     = fun block do m_list("-", block) end
+MD.ol     = fun block do m_list("1.", block) end
+MD.li     = m_item
+MD.hr     = fun () do emit "---"; emit "" end
+MD.div    = fun cls fun block do block MD end
+MD.em     = fun s do "*" .. s .. "*" end
+MD.strong = fun s do "**" .. s .. "**" end
+MD.code   = fun s do "`" .. s .. "`" end
+MD.link   = fun href fun s do "[" .. s .. "](" .. href .. ")" end
+
+fun render(vocab, doc) =
+  reset ()
+  doc vocab
+  OUT.buf
+end
+
+-- ---- data ----
+let products = [
+  [name = "Quartz crystal",  price = 12, tags = ["mineral", "shiny"]],
+  [name = "Copper stencil",  price = 64, tags = ["jit"]],
+  [name = "Immix line",      price = 128, tags = ["gc", "non-moving", "bump"]]
+]
+
+fun total(g, i, acc) =
+  if i < g.len then total(g, i + 1, acc + g[i].price) else acc end
+end
+
+fun all_tags g =
+  grow out = ()
+  var i = 0
+  for i < g.len do
+    let t = g[i].tags
+    var j = 0
+    for j < t.len do out:push t[j]; j = j + 1 end
+    i = i + 1
+  end
+  out
+end
+
+fun join(g, sep) =
+  var s = ""
+  var i = 0
+  for i < g.len do
+    if i > 0 then s = s .. sep end
+    s = s .. g[i]
+    i = i + 1
+  end
+  s
+end
+
+-- ---- the document: written once ----
+let catalog = do
+  html:
+    head:
+      title "tilevm <shop>"
+    end
+    body:
+      h1 "The tilevm shop"
+      p ("Everything here is " .. em "copy-and-patched" .. ", " .. strong "nothing" .. " is deoptimized.")
+      h2 "Products"
+      ul:
+        each products:
+          li:
+            text (it.name .. " — $" .. it.price)
+            ul:
+              each it.tags do li (code it) end
+            end
+          end
+        end
+      end
+      p ("Total: " .. strong ("$" .. total(products, 0, 0)))
+      h2 "Build steps"
+      ol:
+        li ("generate stencils with " .. code "gen/semantics.lua")
+        li "compile both tiers"
+        li ("read the " .. link "SPEC.md" "spec")
+      end
+      hr ()
+      div "footer":
+        p ("tags in stock: " .. join(all_tags products, ", "))
+      end
+    end
+  end
+end
+
+print (render(HTML, catalog))
+print (render(MD, catalog))
+
+-- ---- a stress run: the same document rendered many times on the JIT ----
+var n = 0
+var bytes = 0
+for n < 300 do
+  let h = render(HTML, catalog)
+  let m = render(MD, catalog)
+  bytes = bytes + h.len + m.len
+  n = n + 1
+end
+print ("rendered " .. n * 2 .. " documents, " .. bytes .. " bytes, " .. OUT.lines .. " lines in the last one")

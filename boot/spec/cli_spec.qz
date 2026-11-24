@@ -1,0 +1,244 @@
+-- boot/spec/cli_spec.qz — Declarative CLI Generator for `qvm` and `quartz`
+--
+-- One option specification table generates BOTH the argument parser and the
+-- `--help` text, so documentation and flag handling can never drift.
+
+import lib.c
+import boot.spec.model
+
+fun build_cli cfg =
+  -- Build `--help` text directly from cfg.header + cfg.sections at generation time
+  var help = cfg.title .. "\n\nUsage:\n  " .. cfg.usage .. "\n"
+  for sec in cfg.sections do
+    help = help .. "\n" .. sec.title .. ":\n"
+    for item in sec.items do
+      var pad = ""
+      var n = 27 - item.usage.len
+      if n < 2 then n = 2 end
+      var k = 0
+      for k < n do pad = pad .. " "; k = k + 1 end
+      help = help .. "  " .. item.usage .. pad .. item.desc .. "\n"
+    end
+  end
+
+  c.unit cli = do
+    use VM
+    include local.vm
+    include std.stdlib
+    include std.string
+    include std.time
+
+    extern var int jit_self_inline = undef
+
+    static fun now_s(): f64 =
+      var timespec ts = undef
+      clock_gettime(CLOCK_MONOTONIC, ref ts)
+      f64 (ts.tv_sec) + f64 (ts.tv_nsec) * 1e-9
+    end
+
+    static fun show_usage(f: ptr FILE): void =
+      fprintf(f, help)
+    end
+
+    -- Generation-time flag matcher: matches exact flags, `--key=val`, or `--flag ARG`
+    fun match_flag(a, i, argc, argv, st, opt) =
+      let k = opt.kind
+      if k == "exact" then
+        var cond = strcmp(a, opt.flags[0]) == 0
+        var j = 1
+        for j < opt.flags.len do
+          cond = cond or (strcmp(a, opt.flags[j]) == 0)
+          j = j + 1
+        end
+        if cond then opt.action(st, a); continue () end
+      else if k == "prefix" then
+        let plen = opt.prefix.len
+        if strncmp(a, opt.prefix, usize plen) == 0 then
+          opt.action(st, a + plen)
+          continue ()
+        end
+      else if k == "next" then
+        var cond = strcmp(a, opt.flags[0]) == 0
+        var j = 1
+        for j < opt.flags.len do
+          cond = cond or (strcmp(a, opt.flags[j]) == 0)
+          j = j + 1
+        end
+        if cond and (i + 1) < argc then
+          i = i + 1
+          opt.action(st, cstr (argv[i]))
+          continue ()
+        end
+      end end end
+      nil
+    end
+
+    export fun main(argc: int, argv: ptr (ptr char)): int =
+      var int use_oracle = 0
+      var int show_stats = 0
+      var int show_time  = 0
+      var cstr path      = null
+      var cstr dump_path = null
+      var int first_arg  = 1
+
+      let st = [
+        use_oracle = use_oracle, show_stats = show_stats, show_time = show_time,
+        dump_path = dump_path,
+        jit_tier = jit_tier, jit_nofacts = jit_nofacts, jit_nosuper = jit_nosuper,
+        jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline,
+        gc_stress = gc_stress, lang_nope = lang_nope, lang_fuel = lang_fuel,
+        atoi = atoi, atol = atol
+      ]
+
+      if cfg.is_quartz then
+        var int mode = 0
+        var cstr out_path = null
+        var int script_argc = 0
+        var (ptr (ptr char)) script_argv = null
+        st.mode = mode; st.out_path = out_path
+        st.script_argc = script_argc; st.script_argv = script_argv
+        if first_arg < argc then
+          if strcmp(argv[first_arg], "run") == 0 then mode = 0; first_arg = first_arg + 1
+          else if strcmp(argv[first_arg], "emit") == 0 then mode = 1; first_arg = first_arg + 1
+          else if strcmp(argv[first_arg], "check") == 0 then mode = 2; first_arg = first_arg + 1 end end end
+        end
+      end
+
+      for i in range(first_arg, argc) do
+        let a = cstr (argv[i])
+        if cfg.is_quartz then
+          if strcmp(a, "--") == 0 then
+            if path == null and (i + 1) < argc then i = i + 1; path = cstr (argv[i]) end
+            if (i + 1) < argc then c.set_ref(st.script_argc, argc - (i + 1)); c.set_ref(st.script_argv, argv + i + 1) end
+            break ()
+          end
+          if path != null then
+            c.set_ref(st.script_argc, argc - i)
+            c.set_ref(st.script_argv, argv + i)
+            break ()
+          end
+        end
+        if strcmp(a, "-h") == 0 or strcmp(a, "--help") == 0 then
+          show_usage stdout
+          return 0
+        end
+        for sec in cfg.sections do
+          for item in sec.items do
+            if item.kind != nil then match_flag(a, i, argc, argv, st, item) end
+          end
+        end
+        if strncmp(a, "--tier=", usize 7) == 0 then
+          fprintf(stderr, cfg.prog .. ": unknown tier '%s' (expected jit, interp, or oracle)\n", a + 7)
+          return 2
+        end
+        if a[0] == char "-" then
+          fprintf(stderr, cfg.prog .. ": unknown option '%s' (use --help)\n", a)
+          return 2
+        end
+        path = a
+      end
+
+      if path == null then show_usage stderr; return 2 end
+
+      if cfg.is_quartz then
+        var (ptr FILE) qasm_out = null
+        st.qasm_out = qasm_out
+        vm_set_args(st.script_argc, st.script_argv)
+        if st.mode == 1 then
+          if st.out_path != null then
+            qasm_out = fopen(st.out_path, "wb")
+            if qasm_out == null then perror (st.out_path); return 2 end
+          else
+            qasm_out = stdout
+          end
+        end
+      end
+
+      bc_init ()
+      gc_init ()
+      gc_enabled = 0
+      gc_set_loading 1
+      let prog = if cfg.is_quartz then lang_load(path, st.qasm_out) else asm_load path end
+      if cfg.is_quartz then
+        if st.qasm_out != null and st.qasm_out != stdout then fclose (st.qasm_out) end
+        if st.mode == 1 or st.mode == 2 then return 0 end
+      end
+      gc_set_loading 0
+      gc_enabled = 1
+
+      let t0 = now_s ()
+      if use_oracle != 0 then
+        oracle_run prog
+      else
+        jit_init ()
+        jit_load prog
+        jit_run prog
+      end
+      let t1 = now_s ()
+
+      if show_time != 0 then fprintf(stderr, "time: %.3f s\n", t1 - t0) end
+      if show_stats != 0 and use_oracle == 0 then jit_print_stats stderr end
+      if jit_profile != 0 and use_oracle == 0 then jit_print_profile stderr end
+      if dump_path != null and use_oracle == 0 then jit_dump dump_path end
+      0
+    end
+  end
+  [ name = cfg.unit_name, text = cli.text, write = fun (self, dir) do @.io.write(dir .. "/" .. self.name .. ".c", self.text) end ]
+end
+
+-- Shared VM tier/optimizer/inspection option sections
+let SHARED_TIER_ITEMS = [
+  [ usage = "--tier=jit|interp|oracle", desc = "Select execution tier (default: jit)" ],
+  [ usage = "--jit",    desc = "Tier 0: copy-and-patch x86-64 JIT (default)",
+    kind = "exact", flags = ["--tier=jit", "--jit"],
+    action = fun (st, v) do c.set_ref(st.use_oracle, 0); c.set_ref(st.jit_tier, 0) end ],
+  [ usage = "--interp", desc = "Tier 1: threaded micro-op interpreter",
+    kind = "exact", flags = ["--tier=interp", "--interp"],
+    action = fun (st, v) do c.set_ref(st.use_oracle, 0); c.set_ref(st.jit_tier, 1) end ],
+  [ usage = "--oracle", desc = "Reference bytecode interpreter (test oracle)",
+    kind = "exact", flags = ["--tier=oracle", "--oracle"],
+    action = fun (st, v) do c.set_ref(st.use_oracle, 1) end ]
+]
+let SHARED_OPT_ITEMS = [
+  [ usage = "--no-facts",      desc = "Disable LBBV tile removal (all DYN, generic tiles)",
+    kind = "exact", flags = ["--no-facts"],
+    action = fun (st, v) do c.set_ref(st.jit_nofacts, 1) end ],
+  [ usage = "--no-super",      desc = "Disable peephole superinstruction fusion",
+    kind = "exact", flags = ["--no-super"],
+    action = fun (st, v) do c.set_ref(st.jit_nosuper, 1) end ],
+  [ usage = "--self-inline=N", desc = "Max recursive self-inline depth (default: 4)",
+    kind = "prefix", prefix = "--self-inline=",
+    action = fun (st, v) do c.set_ref(st.jit_self_inline, st.atoi v) end ],
+  [ usage = "--gc-stress",     desc = "Force GC collection at every allocation",
+    kind = "exact", flags = ["--gc-stress"],
+    action = fun (st, v) do c.set_ref(st.gc_stress, 1) end ]
+]
+let SHARED_INSPECT_ITEMS = [
+  [ usage = "--uops",         desc = "Print residual 3-address micro-ops as compiled",
+    kind = "exact", flags = ["--uops"],
+    action = fun (st, v) do c.set_ref(st.jit_trace, 1) end ],
+  [ usage = "--profile-uops", desc = "Run Tier 1 and print top micro-ops & pairs",
+    kind = "exact", flags = ["--profile-uops"],
+    action = fun (st, v) do
+      c.set_ref(st.jit_profile, 1)
+      c.set_ref(st.jit_tier, 1)
+      c.set_ref(st.use_oracle, 0)
+    end ],
+  [ usage = "--stats",        desc = "Print JIT and GC statistics",
+    kind = "exact", flags = ["--stats"],
+    action = fun (st, v) do c.set_ref(st.show_stats, 1) end ],
+  [ usage = "--time",         desc = "Print execution time",
+    kind = "exact", flags = ["--time"],
+    action = fun (st, v) do c.set_ref(st.show_time, 1) end ],
+  [ usage = "--dump FILE",    desc = "Dump compiled code arena to FILE",
+    kind = "next", flags = ["--dump"],
+    action = fun (st, v) do c.set_ref(st.dump_path, v) end ],
+  [ usage = "-h, --help",     desc = "Show this help" ]
+]
+
+let CLI_SPEC = [
+  build = build_cli,
+  TIER = SHARED_TIER_ITEMS,
+  OPT = SHARED_OPT_ITEMS,
+  INSPECT = SHARED_INSPECT_ITEMS
+]

@@ -1,0 +1,46 @@
+-- t73: more than 8 parameters — the VM passes 8, so parameters past the 7th arrive as a list in the 8th: packed
+--      by the compiler at known calls, by @.apply at unknown ones, unpacked and checked on entry; a self tail call
+--      assigns them directly (a loop, no list); argument lists keep their values as passed
+
+fun sum10(a, b, c, d, e, f, g, h, i, j) = a + b + c + d + e + f + g + h + i * 10 + j * 100
+print sum10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)                        -- known call
+
+let f9 = do(a, b, c, d, e, f, g, h, i) i - a                         -- a lambda with 9 parameters
+print f9(1, 2, 3, 4, 5, 6, 7, 8, 9)
+
+fun call_dyn fn = fn(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)                -- unknown callee
+print call_dyn sum10
+print call_dyn(do(a, b, c, d, e, f, g, h, i, j) j * a)
+
+fun typed(a: int, b, c, d, e, f, g, h, i: int, j: dbl): dbl = j + i    -- type checks on unpacked parameters
+print typed(1, 2, 3, 4, 5, 6, 7, 8, 9, 0.5)
+
+fun loop(i, n, acc, a, b, c, d, e, f) =                             -- 1M self tail calls: constant stack
+  if i < n then loop(i + 1, n, acc + f, a, b, c, d, e, f) else acc end
+end
+print loop(0, 1000000, 0, 0, 0, 0, 0, 0, 2)
+
+fun outer k =                                                       -- lifted: 3 captures + 7 parameters
+  let a = k + 1
+  let b = k + 2
+  fun inner(x, y, z, w, v, u, t) = x + y + z + w + v + u + t + a + b + k
+  inner(1, 2, 3, 4, 5, 6, 7)
+end
+print outer 10
+
+def M =
+  fun many(self, a, b, c, d, e, f, g, h) = self.base + a + h       -- a method: 9 with the receiver
+end
+M@get = M
+let o = [base = 100, @meta = M]
+print o:many(1, 2, 3, 4, 5, 6, 7, 8)
+
+fun wide a b c d e f g h i j = a + j                                -- curried: every stage takes one
+print wide 1 2 3 4 5 6 7 8 9 10
+
+-- argument lists keep their values: 9 stays an int beside 0.5 (rest parameters too)
+fun rest(a, xs...) = xs[0]
+print rest(1, 9, 0.5)
+let l = [2, 3]
+fun spread fn = fn(1, l...)                                        -- a spread call to a fixed-arity function
+print spread(do(a, b, c) a + b + c)

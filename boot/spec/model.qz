@@ -1,0 +1,580 @@
+-- boot/spec/model.qz — Single Source of Truth for QuartzVM's Data Model, Types & Staged Helpers
+--
+-- Defines every VM struct layout, enum, NaN-boxing primitive, global, runtime prototype,
+-- and GC object descriptor ONCE in Quartz. Every `boot/*.qz` unit simply does `use VM`
+-- instead of duplicating C headers, externs, or macros.
+
+import lib.c
+
+let T_VAL    = c.raw.type "Val"
+let T_FILE   = c.raw.type "FILE"
+let T_JMPBUF = c.raw.type "jmp_buf"
+let T_MUTEX  = c.raw.type "pthread_mutex_t"
+let T_COND   = c.raw.type "pthread_cond_t"
+let T_THREAD = c.raw.type "pthread_t"
+let T_TSPEC  = c.ext_struct("struct timespec", [ tv_sec = c.long, tv_nsec = c.long ])
+let T_VALIST = c.raw.type "va_list"
+
+-- Forward declarations for cyclic VM structs
+let T_ObjHeader  = c.ext_struct("ObjHeader",  [ type = c.u8, mark = c.u8, flags = c.u8, _pad = c.u8, aux = c.u32 ])
+let T_ObjArray   = c.ext_struct("ObjArray",   [ h = T_ObjHeader, v = c.flex T_VAL ])
+let T_ObjRaw     = c.ext_struct("ObjRaw",     [ h = T_ObjHeader, data = c.flex c.u8 ])
+let T_ObjTable   = c.ext_struct("ObjTable",   [ h = T_ObjHeader, ext = c.ptr T_ObjArray, slot = c.arr T_VAL 8 ])
+let T_Proto      = c.ext_struct("Proto",      nil)
+let T_ObjClosure = c.ext_struct("ObjClosure", [ h = T_ObjHeader, proto = c.ptr T_Proto, upv = c.flex T_VAL ])
+let T_ObjGrow    = c.ext_struct("ObjGrow", [
+  h = T_ObjHeader, meta = c.ptr T_ObjTable, data = c.ptr c.void,
+  len = c.u32, cap = c.u32, buf = c.ptr T_ObjHeader
+])
+let T_ObjActor   = c.ext_struct("ObjActor", [
+  h = T_ObjHeader, sig_id = c.u8, nargs = c.u8, _pad = c.u16,
+  fn = c.ptr c.void, state = c.ptr c.void
+])
+let T_CallFrame  = c.ext_struct("CallFrame",  [ fp = c.ptr T_VAL, closure = c.ptr T_ObjClosure ])
+let T_ProtoHead  = c.ext_struct("ProtoHead",  [ entry = c.ptr c.void, nargs = c.u8 ])
+let T_VmGlobals  = c.ext_struct("VmGlobals", [
+  cf = c.ptr T_CallFrame, cf_limit = c.ptr T_CallFrame, stack_limit = c.ptr T_VAL,
+  pending_stub = c.ptr c.void, jmp = c.ptr c.void,
+  nrets = c.u32, shape_epoch = c.u32, rets = c.arr T_VAL 8
+])
+let T_AllocState = c.ext_struct("AllocState", [ cur = c.ptr c.u8, limit = c.ptr c.u8 ])
+let T_GcRoots    = c.ext_struct("GcRoots",    nil)
+T_GcRoots.fields:push [ name = "regs",    ty = c.ptr T_VAL ]
+T_GcRoots.fields:push [ name = "mask",    ty = c.u32 ]
+T_GcRoots.fields:push [ name = "fp",      ty = c.ptr T_VAL ]
+T_GcRoots.fields:push [ name = "extent",  ty = c.u32 ]
+T_GcRoots.fields:push [ name = "rawmask", ty = c.u32 ]
+T_GcRoots.fields:push [ name = "prev",    ty = c.ptr T_GcRoots ]
+
+let T_BuiltinFn  = c.raw.type "BuiltinFn"
+let T_HookCallFn = c.raw.type "HookCallFn"
+let T_VmFunc     = c.raw.type "VmFunc"
+let T_IFunc      = c.raw.type "IFunc"
+
+-- Complete Proto fields (matches src/vm.h)
+let PROTO_FIELDS = [
+  [ name = "entry",       ty = c.ptr c.void ],
+  [ name = "nargs",       ty = c.u8 ],
+  [ name = "nlocals",     ty = c.u8 ],
+  [ name = "nupv",        ty = c.u8 ],
+  [ name = "wmask",       ty = c.u8 ],
+  [ name = "id",          ty = c.u16 ],
+  [ name = "name",        ty = c.arr c.char 40 ],
+  [ name = "code",        ty = c.ptr c.u16 ],
+  [ name = "ncode",       ty = c.u32 ],
+  [ name = "depth",       ty = c.ptr c.u8 ],
+  [ name = "leader",      ty = c.ptr c.u8 ],
+  [ name = "nver",        ty = c.ptr c.u8 ],
+  [ name = "live",        ty = c.ptr c.u8 ],
+  [ name = "ret_live",    ty = c.ptr c.u8 ],
+  [ name = "shape_pure",  ty = c.u8 ],
+  [ name = "mutates_upv", ty = c.u8 ],
+  [ name = "consts",      ty = c.ptr T_VAL ],
+  [ name = "nconsts",     ty = c.u32 ],
+  [ name = "closure",     ty = c.ptr T_ObjClosure ],
+  [ name = "cfunc",       ty = c.ptr (fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL) ],
+  [ name = "is_micro",    ty = c.u8 ],
+  [ name = "vararg",      ty = c.u8 ],
+  [ name = "over",        ty = c.u8 ],
+  [ name = "src_file",    ty = c.cstr ],
+  [ name = "src_line",    ty = c.u32 ]
+]
+for f in PROTO_FIELDS do T_Proto.fields:push f end
+
+let T_Program = c.ext_struct("Program", [
+  protos = c.ptr (c.ptr T_Proto), nprotos = c.int,
+  gnames = c.ptr (c.ptr c.char), gconst = c.ptr c.u8, nglobals = c.u32,
+  syms = c.ptr (c.ptr c.char), nsyms = c.u32,
+  entry = c.ptr T_Proto,
+  has_meta = c.u8, has_meta_root = c.u8, upv_immutable = c.u8, has_vararg = c.u8
+])
+let T_Ins = c.ext_struct("Ins", [ op = c.int, k = c.int, a = c.i32, len = c.int ])
+let T_Site = c.ext_struct("Site", [
+  p = c.ptr c.u8, kind = c.u8, sym = c.u8, is_jmp = c.u8,
+  add = c.i32, insn = c.ptr c.u8, insn_end = c.ptr c.u8
+])
+let T_GcStats = c.ext_struct("GcStats", [
+  collections = c.u64, bytes_alloc = c.u64, blocks = c.u64, max_blocks = c.u64, large = c.u64
+])
+let T_BcInfo = c.ext_struct("BcInfo", [
+  name = c.cstr, banked = c.u8, kind = c.u8, cls = c.u8,
+  pop = c.u8, push = c.u8, rread = c.u8, rwrite = c.u8,
+  prim = c.i8, imm = c.i8, has_imm = c.u8, lit = T_VAL
+])
+let T_PrimSel = c.ext_struct("PrimSel", [
+  kind = c.int, res_tag = c.int,
+  rr = c.int, ri = c.int, rk = c.int, drr = c.int, drk = c.int,
+  brr = c.int, bri = c.int, bnrr = c.int,
+  xff = c.int, xfk = c.int, xbff = c.int, xbnff = c.int, lit = c.int
+])
+
+-- ============================================================================
+-- NaN-boxing & object helpers (generation-time Quartz: inlined directly into C)
+-- ============================================================================
+fun k_u64 s = c.lit(c.u64, s)
+fun k_u32 s = c.lit(c.u32, s)
+fun k_int s = c.lit(c.int, s)
+
+let V_NIL_C   = c.lit(T_VAL, "V_NIL")
+let V_FALSE_C = c.lit(T_VAL, "V_FALSE")
+let V_TRUE_C  = c.lit(T_VAL, "V_TRUE")
+
+fun mk_int i   = c.raw.expr(T_VAL, "MKINT(" .. (c.i32 i)._c .. ")")
+fun mk_ptr p   = c.raw.expr(T_VAL, "MKPTR(" .. p._c .. ")")
+fun mk_bool b  = c.raw.expr(T_VAL, "MKBOOL(" .. b._c .. ")")
+fun as_int v   = c.raw.expr(c.i32, "AS_INT(" .. v._c .. ")")
+fun as_ptr(ty, v) = (c.ptr ty) (c.raw.expr(c.ptr c.void, "AS_PTR(" .. v._c .. ")"))
+fun as_hdr v   = as_ptr(T_ObjHeader, v)
+fun is_int v   = c.raw.expr(c.bool, "IS_INT(" .. v._c .. ")")
+fun is_ptr v   = c.raw.expr(c.bool, "IS_PTR(" .. v._c .. ")")
+fun is_dbl v   = c.raw.expr(c.bool, "IS_DBL(" .. v._c .. ")")
+fun is_falsy v = c.raw.expr(c.bool, "IS_FALSY(" .. v._c .. ")")
+fun is_obj(v, ty_id) = is_ptr v and (as_hdr v).type == ty_id
+fun is_str v   = is_obj(v, k_int "OBJ_GROW") and (as_ptr(T_ObjGrow, v)).h.aux == k_u32 "GK_U8"
+fun obj_init(hp, ty, aux) = c.raw.stmt ("OBJ_INIT(" .. hp._c .. ", " .. (c.u8 ty)._c .. ", " .. (c.u32 aux)._c .. ");")
+fun obj_as(ty, hdr) = (c.ptr ty) hdr
+
+-- ============================================================================
+-- Heap object schema: drives GC object sizing & mark-stack tracing
+-- ============================================================================
+let OBJECTS = [
+  [ name = "OBJ_TABLE",   id = 2, ty = T_ObjTable,
+    size = do(h) c.lit(c.u32, "TABLE_SIZE"),
+    trace = fun (o, visit_obj, visit_val) do
+      let t = obj_as(T_ObjTable, o)
+      if t.ext != c.null then visit_obj(c.ref (t.ext.h)) end
+      for i in c.range(0, 8) do visit_val(t.slot[i]) end
+    end ],
+  [ name = "OBJ_ARRAY",   id = 3, ty = T_ObjArray,
+    size = do(h) c.u32 (c.sizeof T_ObjArray + c.sizeof T_VAL * h.aux),
+    trace = fun (o, visit_obj, visit_val) do
+      let a = obj_as(T_ObjArray, o)
+      for i in c.range(c.u32 0, a.h.aux) do visit_val(a.v[i]) end
+    end ],
+  [ name = "OBJ_CLOSURE", id = 1, ty = T_ObjClosure,
+    size = do(h) c.u32 (c.sizeof T_ObjClosure + c.sizeof T_VAL * h.aux),
+    trace = fun (o, visit_obj, visit_val) do
+      let cl = obj_as(T_ObjClosure, o)
+      for i in c.range(c.u32 0, cl.h.aux) do visit_val(cl.upv[i]) end
+    end ],
+  [ name = "OBJ_GROW",    id = 4, ty = T_ObjGrow,
+    size = do(h) c.lit(c.u32, "GROW_SIZE"),
+    trace = fun (o, visit_obj, visit_val) do
+      let g = obj_as(T_ObjGrow, o)
+      if g.meta != c.null then visit_obj(c.ref (g.meta.h)) end
+      if g.buf != c.null then visit_obj(g.buf) end
+    end ],
+  [ name = "OBJ_RAW",     id = 5, ty = T_ObjRaw,
+    size = do(h) c.u32 (c.sizeof T_ObjRaw + h.aux),
+    trace = nil ],
+  [ name = "OBJ_ACTOR",   id = 6, ty = T_ObjActor,
+    size = do(h) c.lit(c.u32, "ACTOR_SIZE"),
+    trace = nil ]
+]
+
+-- ============================================================================
+-- Primitive type descriptors (TY_*): drives type_matches & constructors
+-- ============================================================================
+let PRIM_TYPES = [
+  [ id = "TY_VAL",   name = "val",   match = do(v) c.lit(c.int, "1") ],
+  [ id = "TY_INT",   name = "int",   match = do(v) c.int (is_int v) ],
+  [ id = "TY_DBL",   name = "dbl",   match = do(v) c.int (is_dbl v) ],
+  [ id = "TY_NIL",   name = "nil",   match = do(v) c.int (v == V_NIL_C) ],
+  [ id = "TY_BOOL",  name = "bool",  match = do(v) c.int (v == V_TRUE_C or v == V_FALSE_C) ],
+  [ id = "TY_FN",    name = "fn",    match = do(v) c.int (is_obj(v, k_int "OBJ_CLOSURE")) ],
+  [ id = "TY_TABLE", name = "table", match = do(v) c.int (is_obj(v, k_int "OBJ_TABLE")) ],
+  [ id = "TY_GROW",  name = "grow",  match = do(v) c.int (is_obj(v, k_int "OBJ_GROW")) ],
+  [ id = "TY_ACTOR", name = "actor", match = do(v) c.int (is_obj(v, k_int "OBJ_ACTOR")) ],
+  [ id = "TY_STR",   name = "str",   match = do(v) c.int (is_str v) ],
+  [ id = "TY_VOID",  name = "void",  match = do(v) c.int (v == V_NIL_C) ]
+]
+
+-- ============================================================================
+-- Interpreter-tier register bank (VM_IARGS: 12 GPRs + 8 XMMs)
+-- ============================================================================
+let IARG_NAMES = [
+  "fp", "ip", "r0", "r1", "r2", "r3", "r4", "r5", "r6", "t0", "t1", "t2",
+  "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7"
+]
+let IARG_TYPES = [
+  c.ptr T_VAL, c.ptr (c.const c.u64),
+  T_VAL, T_VAL, T_VAL, T_VAL, T_VAL, T_VAL, T_VAL, T_VAL, T_VAL, T_VAL,
+  c.f64, c.f64, c.f64, c.f64, c.f64, c.f64, c.f64, c.f64
+]
+
+-- ============================================================================
+-- Common generation-time C helpers (inlined cleanly wherever used)
+-- ============================================================================
+let fn_exit   = c.ext_fn("exit", fun (c.int): c.void)
+let fn_fprintf = c.ext_fn("fprintf", c.variadic (fun (c.ptr T_FILE, c.cstr): c.int))
+let v_stderr  = c.ext_var("stderr", c.ptr T_FILE)
+let fn_mu_lock   = c.ext_fn("pthread_mutex_lock",   fun (c.ptr T_MUTEX): c.int)
+let fn_mu_unlock = c.ext_fn("pthread_mutex_unlock", fun (c.ptr T_MUTEX): c.int)
+
+fun oom_check p =
+  if p == c.null then fn_fprintf(v_stderr, "out of memory\n"); fn_exit 3 end
+  nil
+end
+fun with_lock(mu, body) =
+  fn_mu_lock (c.ref mu)
+  body ()
+  fn_mu_unlock (c.ref mu)
+end
+fun with_lock_ret(mu, body) =
+  fn_mu_lock (c.ref mu)
+  let r = body ()
+  fn_mu_unlock (c.ref mu)
+  r
+end
+
+-- ============================================================================
+-- VM Vocabulary (`use VM` inside any `c.unit`)
+-- ============================================================================
+let VM_ENTRIES = grow ()
+fun vm_bind(name, val) = VM_ENTRIES:push [ name = name, val = val ]
+
+-- Types
+let TYPE_BINDS = [
+  Val = T_VAL, FILE = T_FILE, jmp_buf = T_JMPBUF,
+  pthread_mutex_t = T_MUTEX, pthread_cond_t = T_COND, pthread_t = T_THREAD,
+  timespec = T_TSPEC, va_list = T_VALIST,
+  ObjHeader = T_ObjHeader, ObjArray = T_ObjArray, ObjRaw = T_ObjRaw,
+  ObjTable = T_ObjTable, ObjClosure = T_ObjClosure, ObjGrow = T_ObjGrow,
+  ObjActor = T_ObjActor, CallFrame = T_CallFrame, ProtoHead = T_ProtoHead,
+  VmGlobals = T_VmGlobals, AllocState = T_AllocState, GcRoots = T_GcRoots,
+  Proto = T_Proto, Program = T_Program, Ins = T_Ins, Site = T_Site,
+  GcStats = T_GcStats, BcInfo = T_BcInfo, PrimSel = T_PrimSel,
+  BuiltinFn = T_BuiltinFn, HookCallFn = T_HookCallFn, VmFunc = T_VmFunc, IFunc = T_IFunc
+]
+for f in @.fields TYPE_BINDS do vm_bind(f.name, f.val) end
+
+-- Constants & enums from objs.h / vm.h / sem_gen.h
+let VAL_CONSTS = [ "V_NIL", "V_FALSE", "V_TRUE", "V_INTBASE", "V_PTRBASE", "PTR_MASK", "CANON_NAN", "SIGN_BIT" ]
+for n in VAL_CONSTS do vm_bind(n, c.lit(T_VAL, n)) end
+
+let U32_CONSTS = [
+  "NREGS", "NFREGS", "REG_T0", "TABLE_INLINE", "TABLE_SIZE", "GROW_SIZE", "ACTOR_SIZE",
+  "DATA_STACK_SLOTS", "CALL_STACK_DEPTH", "MAX_GLOBALS",
+  "OF_LARGE", "OF_IMMORTAL", "OF_CT_FRESH",
+  "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL",
+  "SYM_META", "SYM_AT_ADD", "SYM_AT_SUB", "SYM_AT_MUL", "SYM_AT_DIV",
+  "SYM_AT_LT", "SYM_AT_LE", "SYM_AT_GT", "SYM_AT_GE", "SYM_AT_EQ", "SYM_AT_NE",
+  "SYM_AT_NEG", "SYM_AT_GET", "SYM_AT_SET", "SYM_AT_CALL", "SYM_AT_CONCAT", "SYM_AT_STR",
+  "SYM_AT_CHECK", "SYM_AT_ITER", "SYM_AT_MOD", "SYM_AT_BAND", "SYM_AT_BOR", "SYM_AT_BXOR",
+  "SYM_AT_SHL", "SYM_AT_SHR", "SYM_AT_BNOT", "SYM_AT_NOT", "SYM_AT_AND", "SYM_AT_OR",
+  "SYM__META_COUNT"
+]
+for n in U32_CONSTS do vm_bind(n, c.lit(c.u32, n)) end
+
+let INT_CONSTS = [
+  "OBJ_CLOSURE", "OBJ_TABLE", "OBJ_ARRAY", "OBJ_GROW", "OBJ_RAW", "OBJ_ACTOR",
+  "ACT_VM", "ACT_CFN", "ACT_CSTRUCT",
+  "FFI_NONE", "FFI_D_D", "FFI_DD_D", "FFI_I_I", "FFI_II_I", "FFI_G_D", "FFI_GI_D",
+  "TG_NONE", "TG_INT", "TG_DBL", "TG_NIL", "TG_BOOL", "TG_CLOSURE", "TG_TABLE", "TG_GROW", "TG_ACTOR",
+  "FT_ANY", "ARG_N", "ARG_U", "ARG_I", "ARG_J",
+  "TY_VAL", "TY_INT", "TY_DBL", "TY_NIL", "TY_BOOL", "TY_FN", "TY_TABLE", "TY_GROW", "TY_ACTOR", "TY_STR", "TY_VOID",
+  "PRIM_ADD", "PRIM_SUB", "PRIM_MUL", "PRIM_DIV", "PRIM_LT", "PRIM_LE", "PRIM_GT", "PRIM_GE",
+  "PRIM_EQ", "PRIM_NE", "PRIM_NEG", "PRIM_NOT", "PRIM_CONCAT", "PRIM_MOD", "PRIM_BAND",
+  "PRIM_BOR", "PRIM_BXOR", "PRIM_SHL", "PRIM_SHR", "PRIM_BNOT", "PRIM__COUNT",
+  "CLS_NOP", "CLS_PUSH_R", "CLS_POP_R", "CLS_REG_PRIM", "CLS_MOVI", "CLS_MOVK", "CLS_LDL", "CLS_STL",
+  "CLS_PUSH_L", "CLS_POP_L", "CLS_PUSH_I", "CLS_PUSH_K", "CLS_PUSH_LIT", "CLS_DUP", "CLS_DROP", "CLS_SWAP",
+  "CLS_BINOP_S", "CLS_BINOP_SI", "CLS_UNOP_S", "CLS_JMP", "CLS_JF", "CLS_JT",
+  "CLS_CALL_STATIC", "CLS_CALL_S", "CLS_TAILCALL_STATIC", "CLS_TAILCALL_S",
+  "CLS_RET", "CLS_RET_N", "CLS_RET_PASS", "CLS_GET_RET", "CLS_PUSH_NRETS", "CLS_ITER",
+  "CLS_GETG", "CLS_SETG", "CLS_NEWOBJ", "CLS_GETF", "CLS_SETF",
+  "CLS_NEWGROW", "CLS_GETI", "CLS_SETI", "CLS_PUSH", "CLS_CHECK", "CLS_IS",
+  "CLS_NEWCLO", "CLS_SETU", "CLS_GETU", "CLS_PRINT",
+  "PROT_READ", "PROT_WRITE", "PROT_EXEC", "MAP_PRIVATE", "MAP_ANONYMOUS", "CLOCK_MONOTONIC",
+  "SEEK_SET", "SEEK_END", "RTLD_LAZY", "INT32_MAX", "INT32_MIN"
+]
+let BC_CONSTS = [
+  "BC_NOP", "BC_EXT", "BC_PUSH_R", "BC_POP_R", "BC_INC_R", "BC_DEC_R", "BC_ADD_RI",
+  "BC_MOVI_R", "BC_MOVK_R", "BC_LDL_R", "BC_STL_R", "BC_PUSH_L", "BC_POP_L",
+  "BC_PUSH_I", "BC_PUSH_K", "BC_PUSH_NIL", "BC_PUSH_TRUE", "BC_PUSH_FALSE",
+  "BC_DUP", "BC_DROP", "BC_SWAP",
+  "BC_ADD_S", "BC_SUB_S", "BC_MUL_S", "BC_DIV_S",
+  "BC_LT_S", "BC_LE_S", "BC_GT_S", "BC_GE_S", "BC_EQ_S", "BC_NE_S", "BC_CONCAT_S",
+  "BC_MOD_S", "BC_BAND_S", "BC_BOR_S", "BC_BXOR_S", "BC_SHL_S", "BC_SHR_S",
+  "BC_ADD_SI", "BC_SUB_SI", "BC_MUL_SI", "BC_NEG_S", "BC_NOT_S", "BC_BNOT_S",
+  "BC_JMP", "BC_JF", "BC_JT",
+  "BC_CALL_STATIC", "BC_CALL_S", "BC_TAILCALL_STATIC", "BC_TAILCALL_S",
+  "BC_RET", "BC_RET_N", "BC_RET_PASS", "BC_GET_RET", "BC_PUSH_NRETS", "BC_ITER",
+  "BC_GETG", "BC_SETG", "BC_NEWOBJ", "BC_GETF", "BC_SETF",
+  "BC_NEWGROW", "BC_GETI", "BC_SETI", "BC_PUSH", "BC_CHECK", "BC_IS",
+  "BC_NEWCLO", "BC_SETU", "BC_GETU", "BC_PRINT", "BC__COUNT"
+]
+let UOP_CONSTS = [
+  "UOP_MOV_RR", "UOP_MOV_IMM", "UOP_FMOV", "UOP_FMOV_IMM", "UOP_BOX_INT", "UOP_BOX_PTR",
+  "UOP_UNBOX_PTR", "UOP_G2F", "UOP_F2G", "UOP_GUARD_INT", "UOP_GUARD_DBL", "UOP_GUARD_TABLE",
+  "UOP_GUARD_GROW", "UOP_GUARD_SHAPE", "UOP_SET_SHAPE", "UOP_ALLOC_TABLE",
+  "UOP_GET_FIELD", "UOP_GET_FIELD_EXT", "UOP_SET_FIELD", "UOP_SET_FIELD_EXT",
+  "UOP_GROW_LEN", "UOP_GROW_GET_U8", "UOP_GROW_SET_U8", "UOP_GROW_GET_I32", "UOP_GROW_SET_I32",
+  "UOP_GROW_GET_F64", "UOP_GROW_SET_F64", "UOP_GROW_GET_VAL", "UOP_GROW_SET_VAL",
+  "UOP_WADD_RR", "UOP_WSUB_RR", "UOP_WMUL_RR", "UOP_WADD_RI", "UOP_WSUB_RI", "UOP_WMUL_RI", "UOP_WNEG_R",
+  "UOP_XADD_FFF", "UOP_XSUB_FFF", "UOP_XMUL_FFF", "UOP_XDIV_FFF", "UOP_XNEG_FF",
+  "UOP_XADD_FFK", "UOP_XSUB_FFK", "UOP_XMUL_FFK", "UOP_XDIV_FFK",
+  "UOP_LT_RR", "UOP_LE_RR", "UOP_GT_RR", "UOP_GE_RR", "UOP_EQ_RR", "UOP_NE_RR",
+  "UOP_LT_RI", "UOP_LE_RI", "UOP_GT_RI", "UOP_GE_RI", "UOP_EQ_RI", "UOP_NE_RI",
+  "UOP_XLT_GFF", "UOP_XLE_GFF", "UOP_XGT_GFF", "UOP_XGE_GFF", "UOP_XEQ_GFF", "UOP_XNE_GFF",
+  "UOP_BLT_RR", "UOP_BLE_RR", "UOP_BGT_RR", "UOP_BGE_RR", "UOP_BEQ_RR", "UOP_BNE_RR",
+  "UOP_BLT_RI", "UOP_BLE_RI", "UOP_BGT_RI", "UOP_BGE_RI", "UOP_BEQ_RI", "UOP_BNE_RI",
+  "UOP_XBLT_FF", "UOP_XBLE_FF", "UOP_XBGT_FF", "UOP_XBGE_FF", "UOP_XBEQ_FF", "UOP_XBNE_FF",
+  "UOP_JMP", "UOP_RET", "UOP_CALL_C"
+]
+for n in INT_CONSTS do vm_bind(n, c.lit(c.int, n)) end
+for n in BC_CONSTS  do vm_bind(n, c.lit(c.int, n)) end
+for n in UOP_CONSTS do vm_bind(n, c.lit(c.int, n)) end
+vm_bind("MAP_FAILED", c.lit(c.ptr c.void, "MAP_FAILED"))
+vm_bind("RTLD_DEFAULT", c.lit(c.ptr c.void, "RTLD_DEFAULT"))
+vm_bind("PTHREAD_MUTEX_INITIALIZER", c.lit(T_MUTEX, "PTHREAD_MUTEX_INITIALIZER"))
+
+-- VM Globals & stdio
+let GLOBAL_BINDS = [
+  [ "g_vm", T_VmGlobals ],
+  [ "g_alloc", T_AllocState ],
+  [ "g_globals", c.ptr T_VAL ],
+  [ "g_prog", c.ptr T_Program ],
+  [ "g_r7", T_VAL ],
+  [ "data_stack", c.ptr T_VAL ],
+  [ "call_stack", c.ptr T_CallFrame ],
+  [ "t_data_stack", c.ptr T_VAL ],
+  [ "t_call_stack", c.ptr T_CallFrame ],
+  [ "gc_enabled", c.int ],
+  [ "gc_stress", c.int ],
+  [ "gc_stats", T_GcStats ],
+  [ "g_errjmp", c.ptr T_JMPBUF ],
+  [ "g_err_quiet", c.int ],
+  [ "g_hook_call", c.ptr (fun (c.ptr T_ObjClosure, c.ptr (c.const T_VAL), c.int, c.ptr T_VAL, c.u32): T_VAL) ],
+  [ "g_string_meta", c.ptr T_ObjTable ],
+  [ "g_grow_ns", c.ptr T_ObjTable ],
+  [ "g_type_meta", c.ptr T_ObjTable ],
+  [ "g_arrow_meta", c.ptr T_ObjTable ],
+  [ "g_union_meta", c.ptr T_ObjTable ],
+  [ "g_multithreaded", c.int ],
+  [ "g_oracle_mode", c.int ],
+  [ "jit_nofacts", c.int ],
+  [ "jit_nosuper", c.int ],
+  [ "jit_profile", c.int ],
+  [ "jit_trace", c.int ],
+  [ "jit_tier", c.int ],
+  [ "jit_ready", c.int ],
+  [ "jit_self_inline", c.int ],
+  [ "lang_nope", c.int ],
+  [ "lang_fuel", c.long ],
+  [ "bc_base", c.ptr c.u8 ],
+  [ "bc_info", c.ptr (c.const T_BcInfo) ],
+  [ "stdin", c.ptr T_FILE ],
+  [ "stdout", c.ptr T_FILE ],
+  [ "stderr", c.ptr T_FILE ]
+]
+for g in GLOBAL_BINDS do vm_bind(g[0], c.ext_var(g[0], g[1])) end
+
+-- C stdlib + POSIX + VM runtime functions
+let FN_BINDS = [
+  -- stdlib / string / stdio / posix
+  [ "malloc",        fun (c.usize): c.ptr c.void ],
+  [ "calloc",        fun (c.usize, c.usize): c.ptr c.void ],
+  [ "realloc",       fun (c.ptr c.void, c.usize): c.ptr c.void ],
+  [ "free",          fun (c.ptr c.void): c.void ],
+  [ "aligned_alloc", fun (c.usize, c.usize): c.ptr c.void ],
+  [ "memcpy",        fun (c.ptr c.void, c.ptr (c.const c.void), c.usize): c.ptr c.void ],
+  [ "memmove",       fun (c.ptr c.void, c.ptr (c.const c.void), c.usize): c.ptr c.void ],
+  [ "memset",        fun (c.ptr c.void, c.int, c.usize): c.ptr c.void ],
+  [ "memcmp",        fun (c.ptr (c.const c.void), c.ptr (c.const c.void), c.usize): c.int ],
+  [ "strcmp",        fun (c.cstr, c.cstr): c.int ],
+  [ "strncmp",       fun (c.cstr, c.cstr, c.usize): c.int ],
+  [ "strcpy",        fun (c.ptr c.char, c.cstr): c.ptr c.char ],
+  [ "strlen",        fun (c.cstr): c.usize ],
+  [ "strpbrk",       fun (c.cstr, c.cstr): c.ptr c.char ],
+  [ "strchr",        fun (c.cstr, c.int): c.ptr c.char ],
+  [ "strrchr",       fun (c.cstr, c.int): c.ptr c.char ],
+  [ "strstr",        fun (c.cstr, c.cstr): c.ptr c.char ],
+  [ "qsort",         fun (c.ptr c.void, c.usize, c.usize, c.ptr (fun (c.ptr (c.const c.void), c.ptr (c.const c.void)): c.int)): c.void ],
+  [ "strncat",       fun (c.ptr c.char, c.cstr, c.usize): c.ptr c.char ],
+  [ "snprintf",      c.variadic (fun (c.ptr c.char, c.usize, c.cstr): c.int) ],
+  [ "vsnprintf",     fun (c.ptr c.char, c.usize, c.cstr, T_VALIST): c.int ],
+  [ "fprintf",       c.variadic (fun (c.ptr T_FILE, c.cstr): c.int) ],
+  [ "vfprintf",      fun (c.ptr T_FILE, c.cstr, T_VALIST): c.int ],
+  [ "printf",        c.variadic (fun (c.cstr): c.int) ],
+  [ "puts",          fun (c.cstr): c.int ],
+  [ "fputs",         fun (c.cstr, c.ptr T_FILE): c.int ],
+  [ "putchar",       fun (c.int): c.int ],
+  [ "fputc",         fun (c.int, c.ptr T_FILE): c.int ],
+  [ "fwrite",        fun (c.ptr (c.const c.void), c.usize, c.usize, c.ptr T_FILE): c.usize ],
+  [ "fread",         fun (c.ptr c.void, c.usize, c.usize, c.ptr T_FILE): c.usize ],
+  [ "fopen",         fun (c.cstr, c.cstr): c.ptr T_FILE ],
+  [ "fclose",        fun (c.ptr T_FILE): c.int ],
+  [ "fflush",        fun (c.ptr T_FILE): c.int ],
+  [ "fseek",         fun (c.ptr T_FILE, c.long, c.int): c.int ],
+  [ "ftell",         fun (c.ptr T_FILE): c.long ],
+  [ "rename",        fun (c.cstr, c.cstr): c.int ],
+  [ "perror",        fun (c.cstr): c.void ],
+  [ "exit",          fun (c.int): c.void ],
+  [ "atoi",          fun (c.cstr): c.int ],
+  [ "atol",          fun (c.cstr): c.long ],
+  [ "strtol",        fun (c.cstr, c.ptr (c.ptr c.char), c.int): c.long ],
+  [ "strtoll",       fun (c.cstr, c.ptr (c.ptr c.char), c.int): c.llong ],
+  [ "strtod",        fun (c.cstr, c.ptr (c.ptr c.char)): c.f64 ],
+  [ "strdup",        fun (c.cstr): c.ptr c.char ],
+  [ "isalpha",       fun (c.int): c.int ],
+  [ "isalnum",       fun (c.int): c.int ],
+  [ "isdigit",       fun (c.int): c.int ],
+  [ "isxdigit",      fun (c.int): c.int ],
+  [ "isspace",       fun (c.int): c.int ],
+  [ "jit_attach_proto", fun (c.ptr T_Proto): c.void ],
+  [ "dlopen",        fun (c.cstr, c.int): c.ptr c.void ],
+  [ "dlsym",         fun (c.ptr c.void, c.cstr): c.ptr c.void ],
+  [ "dlerror",       fun (): c.cstr ],
+  [ "mmap",          fun (c.ptr c.void, c.usize, c.int, c.int, c.int, c.isize): c.ptr c.void ],
+  [ "pthread_mutex_init",    fun (c.ptr T_MUTEX, c.ptr (c.const c.void)): c.int ],
+  [ "pthread_mutex_destroy", fun (c.ptr T_MUTEX): c.int ],
+  [ "pthread_mutex_lock",    fun (c.ptr T_MUTEX): c.int ],
+  [ "pthread_mutex_unlock",  fun (c.ptr T_MUTEX): c.int ],
+  [ "pthread_cond_init",     fun (c.ptr T_COND, c.ptr (c.const c.void)): c.int ],
+  [ "pthread_cond_destroy",  fun (c.ptr T_COND): c.int ],
+  [ "pthread_cond_signal",   fun (c.ptr T_COND): c.int ],
+  [ "pthread_cond_wait",     fun (c.ptr T_COND, c.ptr T_MUTEX): c.int ],
+  [ "pthread_create",        fun (c.ptr T_THREAD, c.ptr (c.const c.void), c.ptr (fun (c.ptr c.void): c.ptr c.void), c.ptr c.void): c.int ],
+  [ "pthread_join",          fun (T_THREAD, c.ptr (c.ptr c.void)): c.int ],
+  [ "clock_gettime", fun (c.int, c.ptr T_TSPEC): c.int ],
+  [ "setjmp",        fun (T_JMPBUF): c.int ],
+  [ "longjmp",       fun (T_JMPBUF, c.int): c.void ],
+  -- VM cross-module functions
+  [ "val_todbl",     fun (T_VAL): c.f64 ],
+  [ "val_mkdbl",     fun (c.f64): T_VAL ],
+  [ "sym_of_prim",   fun (c.int): c.u32 ],
+  [ "bc_init",       fun (): c.void ],
+  [ "bc_decode",     fun (c.ptr (c.const c.u16), c.u32): T_Ins ],
+  [ "vm_error",      c.variadic (fun (c.cstr): c.void) ],
+  [ "vm_error_bounds", fun (): c.void ],
+  [ "val_type_name", fun (T_VAL): c.cstr ],
+  [ "val_tag",       fun (T_VAL): c.int ],
+  [ "vm_format",     fun (T_VAL, c.ptr c.char, c.usize): c.void ],
+  [ "vm_print",      fun (T_VAL): c.void ],
+  [ "vm_print_m",    fun (T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void ],
+  [ "vm_to_str",     fun (T_VAL, c.ptr T_GcRoots): T_VAL ],
+  [ "vm_vals_eq",    fun (T_VAL, T_VAL, c.ptr T_GcRoots): c.int ],
+  [ "table_get",     fun (c.ptr T_ObjTable, c.u32): T_VAL ],
+  [ "vm_getf",       fun (c.u32, T_VAL): T_VAL ],
+  [ "vm_getf_m",     fun (c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "table_set_slot", fun (c.ptr T_VAL, c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32): c.void ],
+  [ "vm_setu",       fun (c.u32, T_VAL, T_VAL): c.void ],
+  [ "closure_new",   fun (c.ptr T_Proto): c.ptr T_ObjClosure ],
+  [ "meta_init",     fun (): c.ptr T_ObjTable ],
+  [ "closure_new_upv", fun (c.ptr T_Proto): c.ptr T_ObjClosure ],
+  [ "table_new_unrooted", fun (): c.ptr T_ObjTable ],
+  [ "vm_call_closure", fun (c.ptr T_ObjClosure, c.ptr (c.const T_VAL), c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "vm_call_meta",  fun (c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "vm_call_actor", fun (c.ptr T_ObjActor, c.ptr (c.const T_VAL), c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "vm_pack_varargs", fun (c.ptr T_Proto, c.ptr T_VAL, c.int): c.int ],
+  [ "vm_prim2",      fun (c.int, T_VAL, T_VAL): T_VAL ],
+  [ "vm_prim1",      fun (c.int, T_VAL): T_VAL ],
+  [ "vm_prim2_m",    fun (c.int, T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "vm_prim1_m",    fun (c.int, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "prim_fold2",    fun (c.int, T_VAL, T_VAL, c.ptr T_VAL): c.int ],
+  [ "prim_fold1",    fun (c.int, T_VAL, c.ptr T_VAL): c.int ],
+  [ "vm_check_type", fun (T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "vm_is_type",    fun (T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "vm_iter_init",  fun (T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "type_prim_id",  fun (T_VAL): c.int ],
+  [ "type_table_to_shape", fun (c.ptr T_ObjTable): c.u32 ],
+  [ "shape_child",   fun (c.u32, c.u32, c.int): c.u32 ],
+  [ "shape_child_v", fun (c.u32, c.u32, T_VAL): c.u32 ],
+  [ "shape_find",    fun (c.u32, c.u32): c.int ],
+  [ "shape_meta",    fun (c.u32): c.ptr T_ObjTable ],
+  [ "shape_set_meta", fun (c.u32, c.ptr T_ObjTable): c.u32 ],
+  [ "shape_nfields", fun (c.u32): c.u32 ],
+  [ "shape_field_sym", fun (c.u32, c.int): c.u32 ],
+  [ "shape_field_tag", fun (c.u32, c.int): c.int ],
+  [ "shape_store_v", fun (c.u32, c.int, T_VAL): c.u32 ],
+  [ "shape_trace",   fun (c.ptr (fun (T_VAL): c.void)): c.void ],
+  [ "gc_init",       fun (): c.void ],
+  [ "gc_thread_init", fun (): c.void ],
+  [ "gc_thread_destroy", fun (): c.void ],
+  [ "gc_set_loading", fun (c.int): c.void ],
+  [ "gc_immortal_begin", fun (): c.void ],
+  [ "gc_immortal_end",   fun (): c.void ],
+  [ "gc_alloc",      fun (c.u32, c.ptr T_GcRoots): c.ptr c.void ],
+  [ "gc_collect",    fun (c.ptr T_GcRoots): c.void ],
+  [ "gc_push_roots", fun (c.ptr T_GcRoots): c.void ],
+  [ "gc_pop_roots",  fun (): c.void ],
+  [ "gc_roots_mark", fun (): c.ptr T_GcRoots ],
+  [ "gc_roots_reset", fun (c.ptr T_GcRoots): c.void ],
+  [ "grow_new",      fun (c.u8, c.u32, c.ptr T_ObjTable, c.ptr T_GcRoots): c.ptr T_ObjGrow ],
+  [ "grow_from_str", fun (c.cstr, c.u32, c.ptr T_GcRoots): c.ptr T_ObjGrow ],
+  [ "grow_geti_raw", fun (T_VAL, T_VAL, c.ptr T_GcRoots): T_VAL ],
+  [ "grow_seti_raw", fun (T_VAL, T_VAL, T_VAL, c.ptr T_GcRoots): c.void ],
+  [ "grow_push_raw", fun (T_VAL, T_VAL, c.ptr T_GcRoots): c.void ],
+  [ "asm_load",      fun (c.cstr): c.ptr T_Program ],
+  [ "asm_begin",     fun (c.cstr): c.void ],
+  [ "asm_global",    fun (c.cstr): c.u32 ],
+  [ "asm_shell",     fun (c.cstr, c.int, c.int): c.ptr T_Proto ],
+  [ "asm_text",      fun (c.cstr): c.ptr T_Proto ],
+  [ "asm_mark",      fun (): c.int ],
+  [ "asm_pop_thunk", fun (c.int): c.void ],
+  [ "asm_set_consts", fun (c.ptr (fun (c.u32, c.ptr c.int): T_VAL)): c.void ],
+  [ "asm_finish",    fun (c.cstr): c.ptr T_Program ],
+  [ "asm_register_proto", fun (c.ptr T_Proto): c.ptr T_Proto ],
+  [ "asm_intern_sym", fun (c.cstr): c.u32 ],
+  [ "asm_sym_str",   fun (c.u32): T_VAL ],
+  [ "lang_load",     fun (c.cstr, c.ptr T_FILE): c.ptr T_Program ],
+  [ "jit_comptime",  fun (c.ptr T_ObjClosure, c.long, c.ptr T_VAL, c.ptr c.u8): c.int ],
+  [ "vm_set_args",   fun (c.int, c.ptr (c.ptr c.char)): c.void ],
+  [ "oracle_run",    fun (c.ptr T_Program): c.void ],
+  [ "oracle_call_closure", fun (c.ptr T_ObjClosure, c.ptr (c.const T_VAL), c.int): T_VAL ],
+  [ "oracle_state_save",    fun (c.ptr c.int, c.ptr c.u32): c.void ],
+  [ "oracle_state_restore", fun (c.int, c.u32): c.void ],
+  [ "micro_init",    fun (): c.ptr T_ObjTable ],
+  [ "actor_init",    fun (): c.ptr T_ObjTable ],
+  [ "vm_extern_init", fun (): c.ptr T_ObjTable ],
+  [ "vm_extern_path_fn", fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "vm_extern_fn",  fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "vm_union_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "vm_mk_builtin", fun (c.cstr, c.int, T_BuiltinFn): c.ptr T_ObjClosure ],
+  [ "vm_set_field",  fun (c.ptr T_ObjTable, c.cstr, T_VAL): c.void ],
+  [ "micro_run_interp", fun (c.ptr T_Proto, c.ptr (c.const T_VAL)): T_VAL ],
+  [ "jit_init",      fun (): c.void ],
+  [ "jit_load",      fun (c.ptr T_Program): c.void ],
+  [ "jit_run",       fun (c.ptr T_Program): T_VAL ],
+  [ "jit_run_closure", fun (c.ptr T_ObjClosure, c.ptr (c.const T_VAL), c.int): T_VAL ],
+  [ "jit_emit_raw",  fun (c.int, c.int, c.ptr (c.const c.u64), c.ptr T_Site, c.ptr T_Site): c.ptr c.u8 ],
+  [ "jit_patch_raw", fun (c.ptr (c.const T_Site), c.ptr (c.const c.void)): c.void ],
+  [ "jit_code_cur",  fun (c.int): c.ptr c.u8 ],
+  [ "jit_micro_type_err",   fun (c.int): c.ptr c.u8 ],
+  [ "jit_micro_bounds_err", fun (c.int): c.ptr c.u8 ],
+  [ "jit_print_stats",   fun (c.ptr T_FILE): c.void ],
+  [ "jit_print_profile", fun (c.ptr T_FILE): c.void ],
+  [ "jit_dump",      fun (c.cstr): c.void ],
+  [ "jit_prof_hit",  fun (c.ptr (c.const c.u64)): c.void ],
+  [ "jit_inline_frames", fun (c.ptr (c.const c.void), c.ptr (c.ptr (c.const T_Proto)), c.int): c.int ]
+]
+for f in FN_BINDS do vm_bind(f[0], c.ext_fn(f[0], f[1])) end
+
+-- Generation-time helpers also in `use VM`
+let HELPER_BINDS = [
+  mk_int = mk_int, mk_ptr = mk_ptr, mk_bool = mk_bool,
+  as_int = as_int, as_ptr = as_ptr, as_hdr = as_hdr,
+  is_int = is_int, is_ptr = is_ptr, is_dbl = is_dbl,
+  is_falsy = is_falsy, is_obj = is_obj, is_str = is_str,
+  obj_init = obj_init, obj_as = obj_as,
+  oom_check = oom_check, with_lock = with_lock, with_lock_ret = with_lock_ret
+]
+for f in @.fields HELPER_BINDS do vm_bind(f.name, f.val) end
+
+let VM = VM_ENTRIES
+let MODEL = [
+  OBJECTS = OBJECTS,
+  PRIM_TYPES = PRIM_TYPES,
+  IARG_NAMES = IARG_NAMES,
+  IARG_TYPES = IARG_TYPES,
+  T_VAL = T_VAL, T_ObjHeader = T_ObjHeader, T_ObjTable = T_ObjTable,
+  T_ObjGrow = T_ObjGrow, T_ObjClosure = T_ObjClosure, T_ObjActor = T_ObjActor,
+  T_Proto = T_Proto, T_Program = T_Program, T_GcRoots = T_GcRoots
+]
+
+-- CLI helper: write unit to dir given on argv[0] (default "build/gen")
+fun write_cli_unit unit =
+  let argv = @.args
+  let dir = if argv.len > 0 then argv[0] else "build/gen" end
+  unit:write dir
+end

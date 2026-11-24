@@ -1,0 +1,3 @@
+-- t59: rejected at run time: a typed curried parameter checked when fully applied
+fun area(w: dbl) (h: dbl): dbl = w * h
+print area 2.0 "x"

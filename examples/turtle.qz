@@ -1,0 +1,222 @@
+-- turtle.qz — Logo / Turtle & Fractal Geometry DSL
+--
+-- Showcases trailing colon blocks (`sketch:`, `repeat n:`, `branch:`), opened vocabularies
+-- with constant closure fields, and lexical closures capturing parameters across nested blocks.
+--
+-- Try:
+--   ./tilevm examples/turtle.qz
+--   ./tilevm --stats --time examples/turtle.qz
+
+-- ---- math helpers (unboxed double bank) ----
+let PI = 3.141592653589793
+let TAU = 6.283185307179586
+let DEG2RAD = 0.017453292519943295
+
+fun wrap_angle a =
+  if a > PI then wrap_angle (a - TAU)
+  else if a < -PI then wrap_angle (a + TAU)
+  else a end end
+end
+
+let HALF_PI = 1.5707963267948966
+
+fun m_sin a =
+  let w = wrap_angle a
+  let x = if w > HALF_PI then PI - w else if w < -HALF_PI then -PI - w else w end end
+  let x2 = x * x
+  -- 11th-order Taylor polynomial on [-pi/2, pi/2] (~1e-11 accuracy)
+  x * (1.0 - x2 * (1.0 / 6.0 - x2 * (1.0 / 120.0 - x2 * (1.0 / 5040.0 - x2 * (1.0 / 362880.0 - x2 / 39916800.0)))))
+end
+
+fun m_cos a = m_sin (a + HALF_PI)
+
+fun m_abs x = if x < 0.0 then -x else x end
+fun m_min(a, b) = if a < b then a else b end
+fun m_max(a, b) = if a > b then a else b end
+
+fun sqrt_iter(x, g, n) =
+  if n == 0 then g else sqrt_iter(x, 0.5 * (g + x / g), n - 1) end
+end
+fun m_sqrt x =
+  if x <= 0.0 then 0.0 else sqrt_iter(x, if x > 1.0 then x * 0.5 else 1.0 end, 14) end
+end
+
+-- ---- turtle state & DSL engine ----
+let T = [
+  x = 0.0, y = 0.0, heading = 0.0, pen = true,
+  segs = 0, len = 0.0, area2 = 0.0,
+  min_x = 0.0, max_x = 0.0, min_y = 0.0, max_y = 0.0
+]
+
+fun t_reset() =
+  T.x = 0.0; T.y = 0.0; T.heading = 0.0; T.pen = true
+  T.segs = 0; T.len = 0.0; T.area2 = 0.0
+  T.min_x = 0.0; T.max_x = 0.0; T.min_y = 0.0; T.max_y = 0.0
+end
+
+fun t_forward dist =
+  let nx = T.x + dist * m_cos T.heading
+  let ny = T.y + dist * m_sin T.heading
+  if T.pen then
+    T.segs = T.segs + 1
+    T.len = T.len + m_abs dist
+    T.area2 = T.area2 + (T.x * ny - nx * T.y)       -- shoelace accumulator
+    T.min_x = m_min(T.min_x, nx); T.max_x = m_max(T.max_x, nx)
+    T.min_y = m_min(T.min_y, ny); T.max_y = m_max(T.max_y, ny)
+  end
+  T.x = nx; T.y = ny
+end
+
+fun t_back dist = t_forward (-dist)
+fun t_left deg =
+  T.heading = T.heading + deg * DEG2RAD
+end
+fun t_right deg =
+  T.heading = T.heading - deg * DEG2RAD
+end
+fun t_pen down =
+  T.pen = down
+end
+
+-- Vocabulary table: every word is a constant closure field in the table's shape (SPEC §9.1),
+-- so inside any `sketch:` / `turtle:` / `repeat:` / `branch:` block, calls fold and inline.
+let TURTLE = [
+  forward = t_forward,
+  back    = t_back,
+  left    = t_left,
+  right   = t_right,
+  pen     = t_pen
+]
+
+fun t_repeat n block =
+  if n > 0 then
+    block TURTLE
+    t_repeat (n - 1) block
+  end
+end
+
+fun t_branch block =
+  let sx = T.x
+  let sy = T.y
+  let sh = T.heading
+  let sp = T.pen
+  block TURTLE
+  T.x = sx; T.y = sy; T.heading = sh; T.pen = sp
+end
+
+TURTLE.repeat = t_repeat
+TURTLE.branch = t_branch
+
+fun turtle block = block TURTLE
+
+fun sketch block =
+  t_reset ()
+  block TURTLE
+  [
+    segs  = T.segs,
+    len   = T.len,
+    area  = m_abs (T.area2 * 0.5),
+    width = T.max_x - T.min_x,
+    height = T.max_y - T.min_y,
+    drift = m_sqrt (T.x * T.x + T.y * T.y)
+  ]
+end
+
+-- ---- DSL programs (zero parens on blocks, lexical parameters captured directly) ----
+
+fun polygon(sides, side_len) =
+  let turn = 360.0 / sides
+  sketch:
+    repeat sides:
+      forward side_len
+      left turn
+    end
+  end
+end
+
+fun rosette(petals, sides, side_len) =
+  let p_turn = 360.0 / petals
+  let s_turn = 360.0 / sides
+  sketch:
+    repeat petals:
+      repeat sides:
+        forward side_len
+        left s_turn
+      end
+      left p_turn
+    end
+  end
+end
+
+fun draw_tree(depth, len, angle, shrink) =
+  if depth > 0 then
+    turtle:
+      forward len
+      branch:
+        left angle
+        draw_tree(depth - 1, len * shrink, angle, shrink)
+      end
+      branch:
+        right angle
+        draw_tree(depth - 1, len * shrink, angle, shrink)
+      end
+    end
+  end
+end
+
+fun koch_edge(depth, len) =
+  if depth == 0 then
+    turtle do forward len end
+  else
+    let third = len / 3.0
+    koch_edge(depth - 1, third)
+    turtle do left 60.0 end
+    koch_edge(depth - 1, third)
+    turtle do right 120.0 end
+    koch_edge(depth - 1, third)
+    turtle do left 60.0 end
+    koch_edge(depth - 1, third)
+  end
+end
+
+fun snowflake(depth, side_len) =
+  sketch:
+    repeat 3:
+      koch_edge(depth, side_len)
+      right 120.0
+    end
+  end
+end
+
+-- ---- run & verify ----
+
+-- 1. Regular hexagon of side 10: 6 segs, perimeter 60, area = 150*sqrt(3) ≈ 259.8076
+let hex = polygon(6, 10.0)
+print hex.segs
+print hex.len
+print hex.area
+
+-- 2. 72-gon approximating a circle of radius 10 (side = 2*R*sin(pi/72)): area ≈ 313.86
+let r = 10.0
+let poly72 = polygon(72, 2.0 * r * m_sin (PI / 72.0))
+print poly72.segs
+print poly72.area
+
+-- 3. 18-petal hexagonal rosette: 108 segments, total length 540, returns to origin
+let ros = rosette(18, 6, 5.0)
+print ros.segs
+print ros.len
+
+-- 4. Binary fractal tree of depth 11 (2^11 - 1 = 2047 segments)
+let tree = sketch:
+  left 90.0
+  draw_tree(11, 100.0, 28.0, 0.72)
+end
+print tree.segs
+print tree.height
+
+-- 5. Depth-5 Koch snowflake: 3 * 4^5 = 3072 segments, perimeter = 300 * (4/3)^5 ≈ 1264.1975
+let flake = snowflake(5, 100.0)
+print flake.segs
+print flake.len
+print flake.drift < 0.0001

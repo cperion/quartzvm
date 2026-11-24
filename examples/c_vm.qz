@@ -1,0 +1,145 @@
+-- c_vm.qz — a bytecode VM in C, generated from one opcode table (lib/c.qz)
+--
+-- OPS below is the whole instruction set: each entry names an opcode, says how many operands follow it, and
+-- gives its handler — plain Quartz that, run at generation time on C values, emits that opcode's C. From the
+-- table the generator makes the opcode enum, the interpreter's dispatch switch with operand decoding, the
+-- opcode names, a disassembler, and — at generation time, in Quartz — an assembler with labels for the
+-- sample program, which is baked into the C as an array. Add an opcode: one line, and all of it follows.
+--
+--   ./quartz examples/c_vm.qz                     -- writes build/cvm.c
+--   cc -O2 -Wall build/cvm.c -o build/cvm && build/cvm
+
+import lib.c
+
+c.unit cvm = do
+  include std.stdio
+
+  struct VM = [ stack = arr i64 256, locals = arr i64 16, sp = int, pc = int, code = ptr (const i32) ]
+  extern printf = variadic (fun (fmt: cstr): int)
+
+  -- handler helpers: generation-time Quartz, inlined into each case
+  fun push(vm, v) =
+    vm.stack[vm.sp] = v
+    vm.sp = vm.sp + 1
+  end
+  fun pop vm =
+    vm.sp = vm.sp - 1
+    vm.stack[vm.sp]
+  end
+  fun binop(vm, op) =
+    let b = pop vm
+    let a = pop vm
+    push(vm, op(a, b))
+  end
+  fun store(vm, k) =
+    vm.locals[k] = pop vm
+  end
+  fun jump(vm, k) =
+    vm.pc = k
+  end
+  fun fetch vm =                                  -- the operand after the opcode
+    let k = vm.code[vm.pc]
+    vm.pc = vm.pc + 1
+    k
+  end
+
+  -- the instruction set
+  let OPS = [
+    [ name = "PUSH",  args = 1, run = do(vm, k) push(vm, k) ],
+    [ name = "ADD",   args = 0, run = do(vm, k) binop(vm, do(a, b) a + b) ],
+    [ name = "SUB",   args = 0, run = do(vm, k) binop(vm, do(a, b) a - b) ],
+    [ name = "MUL",   args = 0, run = do(vm, k) binop(vm, do(a, b) a * b) ],
+    [ name = "LT",    args = 0, run = do(vm, k) binop(vm, do(a, b) i64 (a < b)) ],
+    [ name = "DUP",   args = 0, run = do(vm, k) push(vm, vm.stack[vm.sp - 1]) ],
+    [ name = "LOAD",  args = 1, run = do(vm, k) push(vm, vm.locals[k]) ],
+    [ name = "STORE", args = 1, run = do(vm, k) store(vm, k) ],
+    [ name = "JMP",   args = 1, run = do(vm, k) jump(vm, k) ],
+    [ name = "JZ",    args = 1, run = do(vm, k) (if pop vm == 0 then vm.pc = k end) ],
+    [ name = "PRINT", args = 0, run = do(vm, k) printf("%lld\n", llong (pop vm)) ],
+    [ name = "HALT",  args = 0, run = do(vm, k) leave (pop vm) ]
+  ]
+
+  -- the opcode enum and names, from the table
+  var codes = grow ()
+  var i = 0
+  for o in OPS do codes:push [ name = "OP_" .. o.name, val = i ]; o.code = i; i = i + 1 end
+  enum Op = codes
+  var names = grow ()
+  for o in OPS do names:push o.name end
+  let (arr cstr OPS.len) op_names = names
+
+  -- the interpreter: one case per opcode, its operand decoded, its handler inlined
+  export fun run(vm: ptr VM, n: int): i64 =
+    for vm.pc < n do
+      let op = vm.code[vm.pc]
+      vm.pc = vm.pc + 1
+      switch op:
+        for o in OPS do
+          case(Op["OP_" .. o.name]):
+            o.run(vm, if o.args == 0 then nil else fetch vm end)
+          end
+        end
+      end
+    end
+    -1
+  end
+
+  -- the disassembler, from the same table
+  export fun disasm(code: ptr (const i32), n: int): void =
+    var int pc = 0
+    for pc < n do
+      let op = code[pc]
+      switch op:
+        for o in OPS do
+          case(Op["OP_" .. o.name]):
+            if o.args == 0 then printf("%4d  %s\n", pc, op_names[op]); pc = pc + 1
+            else printf("%4d  %s %d\n", pc, op_names[op], code[pc + 1]); pc = pc + 2 end
+          end
+        end
+      end
+    end
+  end
+
+  -- an assembler with labels, run at generation time: the program is baked into the C
+  fun assemble prog =
+    var at = []
+    var pc = 0
+    for x in prog do                              -- pass 1: label addresses
+      if x is str then at = [ name = x, pc = pc, next = at ]
+      else pc = pc + x.len end
+    end
+    fun addr l =
+      var p = at
+      for p.name != l do p = p.next end
+      p.pc
+    end
+    var out = grow ()
+    for x in prog do                              -- pass 2: opcodes and operands
+      if not (x is str) then
+        for o in OPS do if o.name == x[0] then out:push o.code end end
+        if x.len > 1 then out:push (if x[1] is str then addr x[1] else x[1] end) end
+      end
+    end
+    out
+  end
+  let fib = assemble [                            -- a = fib(30), iteratively
+    ["PUSH", 0], ["STORE", 0], ["PUSH", 1], ["STORE", 1], ["PUSH", 30], ["STORE", 2],
+    "loop",
+    ["LOAD", 2], ["JZ", "done"],
+    ["LOAD", 0], ["LOAD", 1], ["ADD"], ["LOAD", 1], ["STORE", 0], ["STORE", 1],
+    ["LOAD", 2], ["PUSH", 1], ["SUB"], ["STORE", 2],
+    ["JMP", "loop"],
+    "done",
+    ["LOAD", 0], ["PRINT"], ["PUSH", 0], ["HALT"]
+  ]
+  let (arr i32 fib.len) program = fib
+
+  export fun main(): int =
+    var VM vm = zero
+    vm.code = program
+    disasm(program, fib.len)
+    int (run(ref vm, fib.len))
+  end
+end
+cvm:write "build"
+print "wrote build/cvm.c"

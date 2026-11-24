@@ -1,0 +1,2 @@
+def p = x = 1 end
+print p.x + nil

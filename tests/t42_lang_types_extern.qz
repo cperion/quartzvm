@@ -1,0 +1,113 @@
+-- t42: Types as first-class values & constructors in the global namespace (no @ pollution!),
+--      `fun` for functions & function signatures (no `->`), progressive typing (: T, is T, @check),
+--      and clean declarative `extern` FFI / C struct actors
+
+-- 1. Built-in types are ordinary global values AND callable constructors!
+print (42 is int)
+print (3.5 is dbl)
+print ("hi" is str)
+print ([1, 2] is grow)
+print ([x = 1] is table)
+print (42 is dbl)
+print (42 is val)
+print int
+print dbl
+print (int 3.9)
+print (dbl 42)
+print ("num=" .. str 123)
+print (bool nil)
+
+-- 2. Struct / shape types are just ordinary tables of type values!
+let Vec2 = [ x = dbl, y = dbl ]
+let v1 = [ x = 3.0, y = 4.0 ]
+let v2 = [ x = 1.0, y = 2.0 ]
+print (v1 is Vec2)
+print ([ x = 1, y = 2.0 ] is Vec2)
+
+-- 3. `fun` with progressive param + return types (`(a: T): Ret`), `let`, and `var`
+fun dot(a: Vec2, b: Vec2): dbl =
+    a.x * b.x + a.y * b.y
+end
+print (dot(v1, v2))
+
+fun sum_n(n: int): int =
+    var i: int = 0
+    var acc: int = 0
+    for i < n do
+        acc = acc + i
+        i = i + 1
+    end
+    acc
+end
+print (sum_n 100)
+
+-- 4. User-defined refinement type via `@check` meta hook (`@` stays purely for meta/hooks!)
+def Positive =
+    fun @check(self, v) =
+        if v is int then v > 0 else false end
+    end
+end
+let p: Positive = 7
+print (p is Positive)
+print (-3 is Positive)
+
+-- 5. First-class type values in `@micro`
+fun make_vec_len2() =
+    let m = @micro
+    let b = m.begin 1
+    m.param(b, 0, Vec2)
+    m.getf(b, 1, 0, "x")
+    m.getf(b, 2, 0, "y")
+    m.op(b, m.MUL, 1, 1, 1)
+    m.op(b, m.MUL, 2, 2, 2)
+    m.op(b, m.ADD, 1, 1, 2)
+    m.ret(b, 1)
+    m.finish b
+end
+let vec_len2 = make_vec_len2 ()
+print (vec_len2 v1)
+
+-- 6. Function signatures via `fun (T1, T2): Ret`, type combinators, and clean `extern`!
+fun BinOp T = fun (T, T): T
+
+extern libm "libm.so.6" = def
+    BinOp hypot = dbl
+    sqrt = fun (x: dbl): dbl
+end
+
+var hsum: dbl = 0.0
+var k: int = 0
+for k < 100 do
+    hsum = hsum + (libm.hypot(3.0, 4.0))
+    k = k + 1
+end
+print hsum
+print (libm.sqrt 49.0)
+
+let BodyIn  = [ x = dbl, y = dbl, vx = dbl, vy = dbl, dt = dbl ]
+let BodyOut = [ x = dbl, y = dbl, vx = dbl, vy = dbl ]
+let StepSig = fun (BodyIn): BodyOut
+
+extern plug "./build/c_actor_plugin.so" = def
+    sum_f64_c = fun (grow): dbl
+    BinOp mul_add_i32 = int
+    start_c_producer = fun (actor, int): int
+    step_body = StepSig
+end
+
+grow.f64 arr = 5
+var ai: int = 0
+for ai < arr.len do arr[ai] = ai + 1.0; ai = ai + 1 end
+print (plug.sum_f64_c arr)
+print (plug.mul_add_i32(6, 5))
+
+let b1: BodyOut = plug.step_body [ x = 0.0, y = 10.0, vx = 2.0, vy = 5.0, dt = 0.5 ]
+print (b1.x .. "," .. b1.y .. "," .. b1.vx .. "," .. b1.vy)
+
+let me = actor.self ()
+plug.start_c_producer(me, 2)
+let e1 = actor.recv ()
+let e2 = actor.recv ()
+let wv = actor.recv ()
+let dn = actor.recv ()
+print (e1.id .. ":" .. e2.id .. ":" .. (plug.sum_f64_c wv) .. ":" .. dn)

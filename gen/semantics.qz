@@ -1,0 +1,1509 @@
+-- gen/semantics.qz — QuartzVM Staging Host in Pure Quartz
+--
+-- Uses `lib/c.qz` and defines QuartzVM's entire semantics ONCE against three
+-- binding times:
+--   const -> prim_fold1/2   (compile-time constant folding)
+--   typed -> 293 templates / 103,015 3-address micro-op variants (Tier 0 JIT + Tier 1 interp)
+--   dyn   -> vm_prim1/2     (generic runtime fallback + oracle)
+-- Also implements the complete ELF64 stencil extractor (branch inversion, tail-jmp
+-- stripping, .rodata validation, atomic binary + header emission) in pure Quartz.
+--
+-- Usage:
+--   ./quartz gen/semantics.qz gen BUILD_DIR NCHUNKS
+--   ./quartz gen/semantics.qz extract OUT.h OUT.bin IN1.o [IN2.o ...]
+
+import lib.c
+
+let SEM_IO = @.io
+fun buf_new() = SEM_IO.buf ()
+fun buf_put(b, s) = SEM_IO.append(b, s)
+
+let REGS      = [ "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "t0", "t1", "t2" ]
+let INT_REGS  = [ "r0", "r1", "r2", "r3", "r4", "r5", "r6", "g_r7", "t0", "t1", "t2" ]
+let FREGS     = [ "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7" ]
+let NR = 11
+let NF = 8
+
+-- Small O(1) string-keyed hash map (FNV-1a + power-of-2 chaining)
+fun sdict_new cap =
+  let bs = grow ()
+  for i = 0:
+    if i < cap then bs:push nil; i + 1 end
+  end
+  [ buckets = bs, mask = cap - 1 ]
+end
+fun sdict_get(d, key) =
+  let h = SEM_IO.band(SEM_IO.hash key, d.mask)
+  var cur = d.buckets[h]
+  var hit = nil
+  for cur != nil:
+    if cur.k == key then hit = cur.v; cur = nil else cur = cur.next end
+  end
+  hit
+end
+fun sdict_set(d, key, val) =
+  let h = SEM_IO.band(SEM_IO.hash key, d.mask)
+  var cur = d.buckets[h]
+  var updated = false
+  for cur != nil:
+    if cur.k == key then cur.v = val; updated = true; cur = nil else cur = cur.next end
+  end
+  if updated == false then
+    d.buckets[h] = [ k = key, v = val, next = d.buckets[h] ]
+  end
+end
+
+fun die msg =
+  IO.eprint ("semantics.qz error: " .. msg); IO.exit 1
+end
+fun has_str(hay, ndl) = IO.str_find(hay, ndl, 0) >= 0
+fun starts_with(s, pfx) =
+  if s.len < pfx.len then false else IO.str_sub(s, 0, pfx.len) == pfx end
+end
+
+-- ============================================================================
+-- 1. Value Primitives
+-- ============================================================================
+let PRIMS = grow ()
+fun add_prim p =
+  p.id = PRIMS.len
+  PRIMS:push p
+end
+
+let ARITH_SPECS = [
+  [ name = "ADD", verb = "add", op = "+", commut = true ],
+  [ name = "SUB", verb = "sub", op = "-", commut = false ],
+  [ name = "MUL", verb = "mul", op = "*", commut = true ]
+]
+for a in ARITH_SPECS:
+  add_prim [
+    name = a.name, arity = 2, commut = a.commut, cmp = false,
+    err = "attempt to " .. a.verb .. " non-numbers",
+    rules = [
+      [ kind = "iovf", a = "INT", b = "INT", res = "INT", kern = a.verb ],
+      [ kind = "dop",  a = "NUM", b = "NUM", res = "DBL", kern = a.op ]
+    ]
+  ]
+end
+add_prim [
+  name = "DIV", arity = 2, commut = false, cmp = false,
+  err = "attempt to div non-numbers",
+  rules = [ [ kind = "dop", a = "NUM", b = "NUM", res = "DBL", kern = "/" ] ]
+]
+
+let CMP_SPECS = [
+  [ name = "LT", op = "<"  ], [ name = "LE", op = "<=" ],
+  [ name = "GT", op = ">"  ], [ name = "GE", op = ">=" ]
+]
+for c in CMP_SPECS:
+  add_prim [
+    name = c.name, arity = 2, commut = false, cmp = true,
+    err = "attempt to compare non-numbers",
+    rules = [
+      [ kind = "icmp", a = "INT", b = "INT", res = "BOOL", kern = c.op ],
+      [ kind = "dcmp", a = "NUM", b = "NUM", res = "BOOL", kern = c.op ]
+    ]
+  ]
+end
+
+let EQ_SPECS = [
+  [ name = "EQ", op = "==", lit = "0" ],
+  [ name = "NE", op = "!=", lit = "1" ]
+]
+for c in EQ_SPECS:
+  add_prim [
+    name = c.name, arity = 2, commut = true, cmp = true, err = "?",
+    rules = [
+      [ kind = "icmp", a = "INT",  b = "INT",  res = "BOOL", kern = c.op ],
+      [ kind = "dcmp", a = "NUM",  b = "NUM",  res = "BOOL", kern = c.op ],
+      [ kind = "bits", a = "SAME", b = "SAME", res = "BOOL", kern = c.op ],
+      [ kind = "lit",  a = "ANY",  b = "ANY",  res = "BOOL", kern = c.lit ]
+    ]
+  ]
+end
+
+add_prim [
+  name = "NEG", arity = 1, commut = false, cmp = false,
+  err = "attempt to negate a non-number",
+  rules = [
+    [ kind = "ineg", a = "INT", res = "INT" ],
+    [ kind = "dneg", a = "NUM", res = "DBL" ]
+  ]
+]
+add_prim [
+  name = "NOT", arity = 1, commut = false, cmp = false, err = "?",
+  rules = [ [ kind = "not", a = "ANY", res = "BOOL" ] ]
+]
+add_prim [
+  name = "CONCAT", arity = 2, commut = false, cmp = false,
+  err = "attempt to concatenate unsupported values",
+  rules = grow ()
+]
+add_prim [
+  name = "MOD", arity = 2, commut = false, cmp = false,
+  err = "attempt to modulo non-integers or by zero",
+  rules = [ [ kind = "imod", a = "INT", b = "INT", res = "INT", kern = "%" ] ]
+]
+let BIT_SPECS = [
+  [ name = "BAND", op = "&",  commut = true  ],
+  [ name = "BOR",  op = "|",  commut = true  ],
+  [ name = "BXOR", op = "^",  commut = true  ],
+  [ name = "SHL",  op = "<<", commut = false ],
+  [ name = "SHR",  op = ">>", commut = false ]
+]
+for b in BIT_SPECS:
+  add_prim [
+    name = b.name, arity = 2, commut = b.commut, cmp = false,
+    err = "attempt to perform bitwise op on non-integers",
+    rules = [ [ kind = "ibit", a = "INT", b = "INT", res = "INT", kern = b.op ] ]
+  ]
+end
+add_prim [
+  name = "BNOT", arity = 1, commut = false, cmp = false,
+  err = "attempt to bitwise-invert a non-integer",
+  rules = [ [ kind = "ibnot", a = "INT", res = "INT" ] ]
+]
+
+let MIRROR_PAIRS = [
+  [ k = "LT", v = "GT" ], [ k = "LE", v = "GE" ], [ k = "GT", v = "LT" ],
+  [ k = "GE", v = "LE" ], [ k = "EQ", v = "EQ" ], [ k = "NE", v = "NE" ]
+]
+let INEG_PAIRS = [
+  [ k = "LT", v = "GE" ], [ k = "LE", v = "GT" ], [ k = "GT", v = "LE" ],
+  [ k = "GE", v = "LT" ], [ k = "EQ", v = "NE" ], [ k = "NE", v = "EQ" ]
+]
+
+-- ============================================================================
+-- 2. Bytecode Table
+-- ============================================================================
+let BC = grow ()
+fun bc(name, t) =
+  t.name = name; BC:push t
+end
+
+bc("NOP",        [ cls = "nop" ])
+bc("EXT",        [ arg = "U", cls = "nop" ])
+bc("PUSH_R",     [ bank = true, cls = "push_r", push = 1, rread = true ])
+bc("POP_R",      [ bank = true, cls = "pop_r",  pop = 1, rwrite = true ])
+bc("INC_R",      [ bank = true, cls = "reg_prim", prim = "ADD", imm = 1, rread = true, rwrite = true ])
+bc("DEC_R",      [ bank = true, cls = "reg_prim", prim = "SUB", imm = 1, rread = true, rwrite = true ])
+bc("ADD_RI",     [ bank = true, arg = "I", cls = "reg_prim", prim = "ADD", rread = true, rwrite = true ])
+bc("MOVI_R",     [ bank = true, arg = "I", cls = "movi", rwrite = true ])
+bc("MOVK_R",     [ bank = true, arg = "U", cls = "movk", rwrite = true ])
+bc("LDL_R",      [ bank = true, arg = "U", cls = "ldl",  rwrite = true ])
+bc("STL_R",      [ bank = true, arg = "U", cls = "stl",  rread = true ])
+bc("PUSH_L",     [ arg = "U", cls = "push_l", push = 1 ])
+bc("POP_L",      [ arg = "U", cls = "pop_l",  pop = 1 ])
+bc("PUSH_I",     [ arg = "I", cls = "push_i", push = 1 ])
+bc("PUSH_K",     [ arg = "U", cls = "push_k", push = 1 ])
+bc("PUSH_NIL",   [ cls = "push_lit", lit = "V_NIL",   push = 1 ])
+bc("PUSH_TRUE",  [ cls = "push_lit", lit = "V_TRUE",  push = 1 ])
+bc("PUSH_FALSE", [ cls = "push_lit", lit = "V_FALSE", push = 1 ])
+bc("DUP",        [ cls = "dup",  pop = 1, push = 2 ])
+bc("DROP",       [ cls = "drop", pop = 1 ])
+bc("SWAP",       [ cls = "swap", pop = 2, push = 2 ])
+let BIN_OPS = [ "ADD", "SUB", "MUL", "DIV", "LT", "LE", "GT", "GE", "EQ", "NE", "CONCAT", "MOD", "BAND", "BOR", "BXOR", "SHL", "SHR" ]
+for p in BIN_OPS do bc(p .. "_S", [ cls = "binop_s", prim = p, pop = 2, push = 1 ]) end
+let BINI_OPS = [ "ADD", "SUB", "MUL" ]
+for p in BINI_OPS do bc(p .. "_SI", [ arg = "I", cls = "binop_si", prim = p, pop = 1, push = 1 ]) end
+bc("NEG_S",           [ cls = "unop_s", prim = "NEG", pop = 1, push = 1 ])
+bc("NOT_S",           [ cls = "unop_s", prim = "NOT", pop = 1, push = 1 ])
+bc("BNOT_S",          [ cls = "unop_s", prim = "BNOT", pop = 1, push = 1 ])
+bc("JMP",             [ arg = "J", cls = "jmp" ])
+bc("JF",              [ arg = "J", cls = "jf", pop = 1 ])
+bc("JT",              [ arg = "J", cls = "jt", pop = 1 ])
+bc("CALL_STATIC",     [ arg = "U", cls = "call_static" ])
+bc("CALL_S",          [ arg = "U", cls = "call_s", pop = 1 ])
+bc("TAILCALL_STATIC", [ arg = "U", cls = "tailcall_static" ])
+bc("TAILCALL_S",      [ arg = "U", cls = "tailcall_s", pop = 1 ])
+bc("RET",             [ cls = "ret" ])
+bc("RET_N",           [ arg = "U", cls = "ret_n" ])
+bc("RET_PASS",        [ cls = "ret_pass" ])
+bc("GET_RET",         [ arg = "U", cls = "get_ret", push = 1 ])
+bc("PUSH_NRETS",      [ cls = "push_nrets", push = 1 ])
+bc("ITER",            [ cls = "iter", pop = 1, push = 1 ])
+bc("GETG",            [ arg = "U", cls = "getg", push = 1 ])
+bc("SETG",            [ arg = "U", cls = "setg", pop = 1 ])
+bc("NEWOBJ",          [ cls = "newobj", push = 1 ])
+bc("GETF",            [ arg = "U", cls = "getf", pop = 1, push = 1 ])
+bc("SETF",            [ arg = "U", cls = "setf", pop = 2 ])
+bc("NEWGROW",         [ arg = "U", cls = "newgrow", push = 1 ])
+bc("GETI",            [ cls = "geti", pop = 2, push = 1 ])
+bc("SETI",            [ cls = "seti", pop = 3 ])
+bc("PUSH",            [ cls = "push", pop = 2 ])
+bc("CHECK",           [ cls = "check", pop = 2, push = 1 ])
+bc("IS",              [ cls = "is",    pop = 2, push = 1 ])
+bc("NEWCLO",          [ arg = "U", cls = "newclo", push = 1 ])
+bc("SETU",            [ arg = "U", cls = "setu", pop = 2 ])
+bc("GETU",            [ arg = "U", cls = "getu", push = 1 ])
+bc("PRINT",           [ cls = "print", pop = 1 ])
+
+-- ============================================================================
+-- 3. Micro-op Templates (293 templates -> 94,182 variants)
+-- ============================================================================
+let T = grow ()
+let T_SEEN = sdict_new 1024
+
+fun tpl(name, args, body) =
+  if sdict_get(T_SEEN, name) != nil then die ("duplicate template " .. name) end
+  let e = [ name = name, args = args, body = body, interp = nil, spec = nil, nv = 0, chunk = 0 ]
+  T:push e
+  sdict_set(T_SEEN, name, e)
+end
+fun tpl2(name, args, body, interp) =
+  if sdict_get(T_SEEN, name) != nil then die ("duplicate template " .. name) end
+  let e = [ name = name, args = args, body = body, interp = interp, spec = nil, nv = 0, chunk = 0 ]
+  T:push e
+  sdict_set(T_SEEN, name, e)
+end
+
+fun kern_expr(r, x, y, dd) =
+  if r.kind == "dop" then
+    let cx = if dd then "AS_DBL(" .. x .. ")" else "val_todbl(" .. x .. ")" end
+    let cy = if dd then "AS_DBL(" .. y .. ")" else "val_todbl(" .. y .. ")" end
+    "DBITS(" .. cx .. " " .. r.kern .. " " .. cy .. ")"
+  else if r.kind == "icmp" then "MKBOOL(AS_INT(" .. x .. ") " .. r.kern .. " AS_INT(" .. y .. "))"
+  else if r.kind == "dcmp" then "MKBOOL(val_todbl(" .. x .. ") " .. r.kern .. " val_todbl(" .. y .. "))"
+  else if r.kind == "bits" then "MKBOOL((" .. x .. ") " .. r.kern .. " (" .. y .. "))"
+  else if r.kind == "lit"  then "MKBOOL(" .. r.kern .. ")"
+  else if r.kind == "dneg"  then "(DBITS(val_todbl(" .. x .. ")) ^ SIGN_BIT)"
+  else if r.kind == "not"   then "MKBOOL(IS_FALSY(" .. x .. "))"
+  else if r.kind == "ibit"  then
+    if (r.kern == "<<" or r.kern == ">>") then
+      "MKINT((int32_t)((uint32_t)AS_INT(" .. x .. ") " .. r.kern .. " ((uint32_t)AS_INT(" .. y .. ") & 31u)))"
+    else
+      "MKINT((int32_t)((uint32_t)AS_INT(" .. x .. ") " .. r.kern .. " (uint32_t)AS_INT(" .. y .. ")))"
+    end
+  else if r.kind == "ibnot" then "MKINT((int32_t)(~(uint32_t)AS_INT(" .. x .. ")))"
+  else die ("no expr kernel for " .. r.kind) end end end end end end end end end
+end
+
+fun cond_expr(r, x, y, neg) =
+  let e = if r.kind == "icmp" then "AS_INT(" .. x .. ") " .. r.kern .. " AS_INT(" .. y .. ")"
+          else "val_todbl(" .. x .. ") " .. r.kern .. " val_todbl(" .. y .. ")" end
+  if neg then "!(" .. e .. ")" else e end
+end
+
+-- Prim-derived tiles
+for p in PRIMS:
+  let P = p.name
+  for r in p.rules:
+    if r.kind == "iovf" then
+      r.rr = P .. "_RR"; r.ri = P .. "_RI"
+      tpl(r.rr, "das", "int32_t x; if (__builtin_" .. r.kern .. "_overflow(AS_INT($A), AS_INT($B), &x)) BAIL(); $D = (uint32_t)x; NEXT();")
+      tpl(r.ri, "da",  "int32_t x; if (__builtin_" .. r.kern .. "_overflow(AS_INT($A), A32, &x)) BAIL(); $D = (uint32_t)x; NEXT();")
+    else if r.kind == "dop" then
+      r.rr = "F" .. P .. "_RR"; r.rk = "F" .. P .. "_RK"
+      r.drr = "D" .. P .. "_RR"; r.drk = "D" .. P .. "_RK"
+      tpl(r.rr,  "das", "$D = " .. kern_expr(r, "$A", "$B", false) .. "; NEXT();")
+      tpl(r.rk,  "da",  "$D = " .. IO.str_replace(kern_expr(r, "$A", "K64()", false), "val_todbl(K64())", "AS_DBL(K64())") .. "; NEXT();")
+      tpl(r.drr, "das", "$D = " .. kern_expr(r, "$A", "$B", true) .. "; NEXT();")
+      tpl(r.drk, "da",  "$D = " .. kern_expr(r, "$A", "K64()", true) .. "; NEXT();")
+      r.xff = "X" .. P .. "_FFF"; r.xfk = "X" .. P .. "_FFK"
+      tpl(r.xff, "Df Af Bf", "$D = $A " .. r.kern .. " $B; NEXT();")
+      tpl(r.xfk, "Df Af",    "$D = $A " .. r.kern .. " AS_DBL(K64()); NEXT();")
+    else if r.kind == "icmp" then
+      r.rr = P .. "_RR"; r.ri = P .. "_RI"; r.brr = "B" .. P .. "_RR"; r.bri = "B" .. P .. "_RI"
+      tpl(r.rr,  "das", "$D = " .. kern_expr(r, "$A", "$B", false) .. "; NEXT();")
+      tpl(r.ri,  "da",  "$D = MKBOOL(AS_INT($A) " .. r.kern .. " A32); NEXT();")
+      tpl(r.brr, "ds",  "if (" .. cond_expr(r, "$D", "$S", false) .. ") TARGET(); NEXT();")
+      tpl(r.bri, "d",   "if (AS_INT($D) " .. r.kern .. " A32) TARGET(); NEXT();")
+    else if r.kind == "dcmp" then
+      r.rr = "F" .. P .. "_RR"; r.brr = "FB" .. P .. "_RR"
+      tpl(r.rr,  "das", "$D = " .. kern_expr(r, "$A", "$B", false) .. "; NEXT();")
+      tpl(r.brr, "ds",  "if (" .. cond_expr(r, "$D", "$S", false) .. ") TARGET(); NEXT();")
+      r.xff = "X" .. P .. "_GFF"; r.xbff = "XB" .. P .. "_FF"
+      tpl(r.xff,  "D Af Bf", "$D = MKBOOL($A " .. r.kern .. " $B); NEXT();")
+      tpl(r.xbff, "Df Sf",   "if ($D " .. r.kern .. " $S) TARGET(); NEXT();")
+      if (P != "EQ" and P != "NE") then
+        r.bnrr = "FBN" .. P .. "_RR"; r.xbnff = "XBN" .. P .. "_FF"
+        tpl(r.bnrr,  "ds",    "if (" .. cond_expr(r, "$D", "$S", true) .. ") TARGET(); NEXT();")
+        tpl(r.xbnff, "Df Sf", "if (!($D " .. r.kern .. " $S)) TARGET(); NEXT();")
+      end
+    else if r.kind == "bits" then
+      r.rr = P .. "_BITS_RR"
+      tpl(r.rr, "das", "$D = " .. kern_expr(r, "$A", "$B", false) .. "; NEXT();")
+    else if r.kind == "ineg" then
+      r.rr = "NEG_R"
+      tpl(r.rr, "da", "if (AS_INT($A) == INT32_MIN) BAIL(); $D = (uint32_t)(-AS_INT($A)); NEXT();")
+    else if r.kind == "dneg" then
+      r.rr = "FNEG_R"; r.xff = "XNEG_FF"
+      tpl(r.rr,  "da",    "$D = " .. kern_expr(r, "$A", "", false) .. "; NEXT();")
+      tpl(r.xff, "Df Af", "uint64_t u = DBITS($A); __asm__(\"\" : \"+r\"(u)); $D = AS_DBL(u ^ SIGN_BIT); NEXT();")
+    else if r.kind == "not" then
+      r.rr = "NOT_R"
+      tpl(r.rr, "da", "$D = " .. kern_expr(r, "$A", "", false) .. "; NEXT();")
+    else if r.kind == "imod" then
+      r.rr = P .. "_RR"; r.ri = P .. "_RI"
+      tpl(r.rr, "das", "int32_t _a = AS_INT($A), _b = AS_INT($B); if (__builtin_expect(_b == 0, 0)) BAIL(); $D = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();")
+      tpl(r.ri, "da",  "int32_t _b = A32; if (__builtin_expect(_b == 0, 0)) BAIL(); $D = (uint32_t)(_b == -1 ? 0 : AS_INT($A) % _b); NEXT();")
+    else if r.kind == "ibit" then
+      r.rr = P .. "_RR"; r.ri = P .. "_RI"
+      if (r.kern == "<<" or r.kern == ">>") then
+        tpl(r.rr, "das", "$D = (uint32_t)((uint32_t)AS_INT($A) " .. r.kern .. " ((uint32_t)AS_INT($B) & 31u)); NEXT();")
+        tpl(r.ri, "da",  "$D = (uint32_t)((uint32_t)AS_INT($A) " .. r.kern .. " ((uint32_t)A32 & 31u)); NEXT();")
+      else
+        tpl(r.rr, "das", "$D = (uint32_t)((uint32_t)AS_INT($A) " .. r.kern .. " (uint32_t)AS_INT($B)); NEXT();")
+        tpl(r.ri, "da",  "$D = (uint32_t)((uint32_t)AS_INT($A) " .. r.kern .. " (uint32_t)A32); NEXT();")
+      end
+    else if r.kind == "ibnot" then
+      r.rr = "BNOT_R"
+      tpl(r.rr, "da", "$D = (uint32_t)(~(uint32_t)AS_INT($A)); NEXT();")
+    end end end end end end end end end end end
+  end
+end
+
+-- Wrapping bail-free int32 templates for @micro
+tpl("WADD_RR", "das", "$D = (uint32_t)(AS_INT($A) + AS_INT($B)); NEXT();")
+tpl("WSUB_RR", "das", "$D = (uint32_t)(AS_INT($A) - AS_INT($B)); NEXT();")
+tpl("WMUL_RR", "das", "$D = (uint32_t)(AS_INT($A) * AS_INT($B)); NEXT();")
+tpl("WADD_RI", "da",  "$D = (uint32_t)(AS_INT($A) + A32); NEXT();")
+tpl("WSUB_RI", "da",  "$D = (uint32_t)(AS_INT($A) - A32); NEXT();")
+tpl("WMUL_RI", "da",  "$D = (uint32_t)(AS_INT($A) * A32); NEXT();")
+tpl("WNEG_R",  "da",  "$D = (uint32_t)(-AS_INT($A)); NEXT();")
+
+-- Movement, representations, guards, FFI, grow, objects, closures, calls, returns, prologues
+tpl("MOV_RR",         "ds",    "$D = $S; NEXT();")
+tpl("BOX_INT",        "d",     "$D = V_INTBASE | (uint32_t)$D; NEXT();")
+tpl("BOX_PTR",        "d",     "$D = V_PTRBASE | $D; NEXT();")
+tpl("UNBOX_PTR",      "d",     "$D = $D & PTR_MASK; NEXT();")
+tpl("G2F",            "Df S",  "$D = AS_DBL($S); NEXT();")
+tpl("F2G",            "D Sf",  "$D = DBITS($S); NEXT();")
+tpl("FMOV",           "Df Sf", "$D = $S; NEXT();")
+tpl("FMOV_IMM",       "Df",    "$D = AS_DBL(K64()); NEXT();")
+tpl("I2F",            "Df S",  "$D = i2d(AS_INT($S)); NEXT();")
+tpl("F2I",            "D Sf",  "$D = (uint32_t)(int32_t)$S; NEXT();")
+tpl("STORE_FP_I",     "d",     "FPSLOT(HOLE_A) = V_INTBASE | (uint32_t)$D; NEXT();")
+tpl("STORE_FP_P",     "d",     "FPSLOT(HOLE_A) = V_PTRBASE | $D; NEXT();")
+tpl("STORE_FP_F",     "Df",    "FPSLOT(HOLE_A) = DBITS($D); NEXT();")
+tpl("MOV_IMM",        "d",     "$D = K64(); NEXT();")
+tpl("SWAP_RR",        "ds",    "Val tmp = $D; $D = $S; $S = tmp; NEXT();")
+tpl("LOAD_FP",        "d",     "$D = FPSLOT(HOLE_A); NEXT();")
+tpl("LOAD_FP_F",      "Df",    "$D = *(double*)((char*)fp + (intptr_t)HOLE_A); NEXT();")
+tpl("LOAD_FP_F2",     "Df Sf", "$D = *(double*)((char*)fp + (intptr_t)HOLE_A); $S = *(double*)((char*)fp + (intptr_t)HOLE_B); NEXT();")
+tpl("LOAD_FP_P",      "d",     "$D = FPSLOT(HOLE_A) & PTR_MASK; NEXT();")
+tpl("BUMP_EPOCH",     "",      "g_vm.shape_epoch++; NEXT();")
+tpl("SAVE_EPOCH_FP",  "",      "FPSLOT(HOLE_A) = MKINT(g_vm.shape_epoch); NEXT();")
+tpl("CHECK_EPOCH_FP", "",      "if (__builtin_expect(FPSLOT(HOLE_A) != MKINT(g_vm.shape_epoch), 0)) BAIL(); NEXT();")
+tpl("STORE_FP",       "d",     "FPSLOT(HOLE_A) = $D; NEXT();")
+tpl("STORE_FP_IMM",   "",      "FPSLOT(HOLE_A) = K64(); NEXT();")
+tpl("BR_TRUTHY",      "d",     "if (!IS_FALSY($D)) TARGET(); NEXT();")
+tpl("BR_FALSY",       "d",     "if (IS_FALSY($D)) TARGET(); NEXT();")
+tpl("GUARD_INT",      "d",     "if (TAG_OF($D) != TAG_INT) BAIL(); NEXT();")
+tpl("GUARD_DBL",      "d",     "if (!IS_DBL($D)) BAIL(); NEXT();")
+tpl("GUARD_NIL",      "d",     "if ($D != V_NIL) BAIL(); NEXT();")
+tpl("GUARD_BOOL",     "d",     "if ($D - V_FALSE > 1) BAIL(); NEXT();")
+tpl("GUARD_CLOSURE",  "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_CLOSURE) BAIL(); NEXT();")
+tpl("GUARD_TABLE",    "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_TABLE) BAIL(); NEXT();")
+tpl("GUARD_GROW",     "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_GROW) BAIL(); NEXT();")
+tpl("GUARD_ACTOR",    "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_ACTOR) BAIL(); NEXT();")
+tpl("GUARD_ACTOR_K",  "d",     "if ($D != K64()) BAIL(); NEXT();")
+
+tpl("CALL_FFI_D_D",   "", "f0 = ((double(*)(double))K64())(f0); NEXT();")
+tpl("CALL_FFI_DD_D",  "", "f0 = ((double(*)(double, double))K64())(f0, f1); NEXT();")
+tpl("CALL_FFI_I_I",   "", "r0 = (uint32_t)((int32_t(*)(int32_t))K64())(AS_INT(r0)); NEXT();")
+tpl("CALL_FFI_II_I",  "", "r0 = (uint32_t)((int32_t(*)(int32_t, int32_t))K64())(AS_INT(r0), AS_INT(r1)); NEXT();")
+tpl("CALL_FFI_G_D",   "", "ObjGrow* g = (ObjGrow*)(uintptr_t)r0; f0 = ((double(*)(void*, uint32_t))K64())(g->data, g->len); NEXT();")
+tpl("CALL_FFI_GI_D",  "", "ObjGrow* g = (ObjGrow*)(uintptr_t)r0; f0 = ((double(*)(void*, uint32_t, int32_t))K64())(g->data, g->len, AS_INT(r1)); NEXT();")
+tpl("CALL_CSTRUCT",   "", "SPILL; r0 = vm_cstruct_call((ObjActor*)K64(), r0, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
+
+tpl("ALLOC_GROW", "d",
+  "uint8_t* p = g_alloc.cur; uint8_t* n = p + GROW_SIZE;\n" ..
+  "  if (__builtin_expect(n > g_alloc.limit, 0)) {\n" ..
+  "    SPILL; p = (uint8_t*)vm_alloc_slow(GROW_SIZE, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+  "  } else g_alloc.cur = n;\n" ..
+  "  ObjGrow* g = (ObjGrow*)p;\n" ..
+  "  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);\n" ..
+  "  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;\n" ..
+  "  $D = (Val)(uintptr_t)g; NEXT();")
+tpl("GROW_LEN",       "ds",     "$D = (uint32_t)((ObjGrow*)(uintptr_t)$S)->len; NEXT();")
+tpl("GROW_GET_U8",    "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); if (__builtin_expect(i >= g->len, 0)) BAIL(); $D = (uint32_t)((uint8_t*)g->data)[i]; NEXT();")
+tpl("GROW_GET_I32",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); if (__builtin_expect(i >= g->len, 0)) BAIL(); $D = (uint32_t)((int32_t*)g->data)[i]; NEXT();")
+tpl("GROW_GET_F64",   "Df A B", "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); if (__builtin_expect(i >= g->len, 0)) BAIL(); $D = ((double*)g->data)[i]; NEXT();")
+tpl("GROW_GET_VAL",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); if (__builtin_expect(i >= g->len, 0)) BAIL(); $D = ((Val*)g->data)[i]; NEXT();")
+tpl("GROW_SET_U8",    "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((uint8_t*)g->data)[i] = (uint8_t)AS_INT($B); NEXT();")
+tpl("GROW_SET_U8_K",  "ds",     "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($S); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((uint8_t*)g->data)[i] = (uint8_t)A32; NEXT();")
+tpl("GROW_SET_I32",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((int32_t*)g->data)[i] = AS_INT($B); NEXT();")
+tpl("GROW_SET_I32_K", "ds",     "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($S); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((int32_t*)g->data)[i] = A32; NEXT();")
+tpl("GROW_SET_F64",   "D A Bf", "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((double*)g->data)[i] = $B; NEXT();")
+tpl("GROW_SET_VAL",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((Val*)g->data)[i] = $B; NEXT();")
+tpl("GROW_SET_VAL_K", "ds",     "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($S); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((Val*)g->data)[i] = K64(); NEXT();")
+
+fun grow_push_body(slow_arg, store_stmt) =
+  "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t n = g->len;\n" ..
+  "  if (__builtin_expect(n >= g->cap, 0)) {\n" ..
+  "    SPILL; vm_grow_push_slow(g, " .. slow_arg .. ", regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+  "  } else { " .. store_stmt .. " g->len = n + 1; }\n" ..
+  "  NEXT();"
+end
+tpl("GROW_PUSH_U8",  "ds",   grow_push_body("MKINT(AS_INT($S))", "((uint8_t*)g->data)[n] = (uint8_t)AS_INT($S); ((uint8_t*)g->data)[n + 1] = 0;"))
+tpl("GROW_PUSH_I32", "ds",   grow_push_body("MKINT(AS_INT($S))", "((int32_t*)g->data)[n] = AS_INT($S);"))
+tpl("GROW_PUSH_F64", "D Sf", grow_push_body("val_mkdbl($S)",     "((double*)g->data)[n] = $S;"))
+tpl("GROW_PUSH_VAL", "ds",   grow_push_body("$S",                "((Val*)g->data)[n] = $S;"))
+
+tpl("GENERIC_GETI",  "das", "SPILL; $D = vm_grow_geti($A, $B, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
+tpl("GENERIC_SETI",  "das", "SPILL; vm_grow_seti(regs, $DI, $AI, $BI, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();")
+tpl("GENERIC_PUSH",  "ds",  "SPILL; vm_grow_push(regs, $DI, $SI, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();")
+tpl("GENERIC_CHECK", "das", "SPILL; $D = vm_check_type($A, $B, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
+tpl("GENERIC_IS",    "das", "SPILL; $D = vm_is_type($A, $B, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
+tpl("ERROR_BOUNDS",  "",    "vm_error_bounds();")
+tpl("GUARD_SHAPE",   "d",   "if (((ObjHeader*)AS_PTR($D))->aux != AU) BAIL(); NEXT();")
+tpl("GUARD_SHAPE_P", "d",   "if (((ObjHeader*)(uintptr_t)$D)->aux != AU) BAIL(); NEXT();")
+tpl("GUARD_SHAPE_K", "",    "if (((ObjHeader*)K64())->aux != AU) BAIL(); NEXT();")
+tpl("SET_SHAPE",     "d",   "((ObjHeader*)(uintptr_t)$D)->aux = AU; NEXT();")
+tpl("GUARD_PROTO",   "d",   "if (((ObjClosure*)AS_PTR($D))->proto != (struct Proto*)K64()) BAIL(); NEXT();")
+tpl("GUARD_PROTO_P", "d",   "if (((ObjClosure*)(uintptr_t)$D)->proto != (struct Proto*)K64()) BAIL(); NEXT();")
+tpl("GUARD_ARITY",   "d",   "if (((ProtoHead*)((ObjClosure*)AS_PTR($D))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();")
+
+tpl("GET_FIELD",     "ds",   "$D = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
+tpl("GET_FIELD_EXT", "ds",   "$D = *(Val*)((char*)((ObjTable*)(uintptr_t)$S)->ext + (intptr_t)HOLE_A); NEXT();")
+tpl("SET_FIELD",     "ds",   "*(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = $S; NEXT();")
+tpl("SET_FIELD_K",   "d",    "*(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = K64(); NEXT();")
+tpl("SET_FIELD_I",   "ds",   "*(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = V_INTBASE | (uint32_t)$S; NEXT();")
+tpl("SET_FIELD_P",   "ds",   "*(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = V_PTRBASE | $S; NEXT();")
+tpl("SET_FIELD_F",   "D Sf", "*(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = DBITS($S); NEXT();")
+tpl("COPY_FP_FIELD", "d",    "*(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = FPSLOT(HOLE_B); NEXT();")
+tpl("SET_FIELD_EXT", "ds",   "*(Val*)((char*)((ObjTable*)(uintptr_t)$D)->ext + (intptr_t)HOLE_A) = $S; NEXT();")
+tpl("SET_FIELD_ADD", "ds",   "ObjTable* o = (ObjTable*)(uintptr_t)$D; *(Val*)((char*)o + (intptr_t)HOLE_A) = $S; o->h.aux = (uint32_t)(uintptr_t)HOLE_B; NEXT();")
+
+tpl("ALLOC_TABLE", "d",
+  "uint8_t* p = g_alloc.cur; uint8_t* n = p + TABLE_SIZE;\n" ..
+  "  if (__builtin_expect(n > g_alloc.limit, 0)) {\n" ..
+  "    SPILL; p = (uint8_t*)vm_alloc_slow(TABLE_SIZE, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+  "  } else g_alloc.cur = n;\n" ..
+  "  ObjTable* o = (ObjTable*)p;\n" ..
+  "  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;\n" ..
+  "  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;\n" ..
+  "  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;\n" ..
+  "  $D = (Val)(uintptr_t)o; NEXT();")
+tpl("ALLOC_CLOSURE", "d",
+  "uint32_t n = (uint32_t)K64B(); uint32_t sz = CLOSURE_SIZE(n);\n" ..
+  "  uint8_t* p = g_alloc.cur; uint8_t* nxt = p + sz;\n" ..
+  "  if (__builtin_expect(nxt > g_alloc.limit, 0)) {\n" ..
+  "    SPILL; p = (uint8_t*)vm_alloc_slow(sz, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+  "  } else g_alloc.cur = nxt;\n" ..
+  "  ObjClosure* c = (ObjClosure*)p;\n" ..
+  "  *(uint64_t*)&c->h = OBJ_CLOSURE | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();\n" ..
+  "  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;\n" ..
+  "  $D = (Val)(uintptr_t)c; NEXT();")
+
+tpl("LOAD_UPV",       "d",   "$D = *(Val*)((char*)g_vm.cf->closure + (intptr_t)HOLE_A); NEXT();")
+tpl("LOAD_FP_UPV",    "d",   "$D = *(Val*)((char*)AS_PTR(FPSLOT(HOLE_A)) + (intptr_t)HOLE_B); NEXT();")
+tpl("GENERIC_SETU",   "ds",  "vm_setu(AU, $D, $S); NEXT();")
+tpl("LOAD_GLOBAL",    "d",   "$D = *(Val*)(uintptr_t)HOLE_A; NEXT();")
+tpl("STORE_GLOBAL",   "d",   "*(Val*)(uintptr_t)HOLE_A = $D; NEXT();")
+tpl("STORE_GLOBAL_K", "",    "*(Val*)(uintptr_t)HOLE_A = K64(); NEXT();")
+tpl("GENERIC2",       "das", "SPILL; $D = vm_prim2_m(A32, $A, $B, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
+tpl("GENERIC2_K",     "da",  "SPILL; $D = vm_prim2_m(A32, $A, K64(), regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64B()); NEXT();")
+tpl("GENERIC1",       "da",  "SPILL; $D = vm_prim1_m(A32, $A, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
+tpl("GENERIC_GETF",   "ds",  "SPILL; $D = vm_getf_m(AU, $S, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
+tpl("GENERIC_SETF",   "ds",  "SPILL; vm_setf(AU, regs, $DI, $SI, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); RELOAD; NEXT();")
+tpl("CALL_META",      "d",   "SPILL; r0 = vm_call_meta(AU, $D, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
+tpl("PRINT",          "d",   "SPILL; vm_print_m($D, regs, fp, (uint32_t)(uintptr_t)HOLE_A, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)K64()); NEXT();")
+tpl("JMP",            "",    "TARGET();")
+
+tpl2("CALL_STATIC", "",
+  "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)K64B(); g_vm.cf = cf;\n  Val r = HOLE_TARGET(CALLEE_FP, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
+  "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)K64B(); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
+tpl2("CALL_CLO", "d",
+  "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)AS_PTR($D); g_vm.cf = cf;\n  Val r = HOLE_TARGET(CALLEE_FP, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
+  "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)AS_PTR($D); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
+tpl2("CALL_DYN", "d",
+  "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  cf->fp = fp; cf->closure = clo; g_vm.cf = cf;\n  Val r = ((VmFunc)((ProtoHead*)clo->proto)->entry)(CALLEE_FP, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
+  "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  cf->fp = fp; cf->closure = clo; g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)((ProtoHead*)clo->proto)->entry, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
+
+tpl("TAILCALL_STATIC", "",  "g_vm.cf->closure = (ObjClosure*)K64B();\n  TARGET();")
+tpl("TAILCALL_CLO",    "d", "g_vm.cf->closure = (ObjClosure*)AS_PTR($D);\n  TARGET();")
+tpl2("TAILCALL_DYN",   "d",
+  "ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  t2 = (Val)(uintptr_t)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_tailcall_dyn(VM_PASS);",
+  "ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  ip = (const uint64_t*)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
+
+tpl("RET",      "", "g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;")
+tpl("RET_0",    "", "g_vm.cf = g_vm.cf - 1; g_vm.nrets = 0; return V_NIL;")
+tpl("RET_PASS", "", "g_vm.cf = g_vm.cf - 1; return r0;")
+for n = 2:
+  if n <= 8 then
+    var st = ""
+    var sti = ""
+    for i = 1:
+      if i < n then
+        if i > 1 then st = st .. " "; sti = sti .. " " end
+        st = st .. "g_vm.rets[" .. str i .. "] = r" .. str i .. ";"
+        let rnm = if i == 7 then "g_r7" else "r" .. str i end
+        sti = sti .. "g_vm.rets[" .. str i .. "] = " .. rnm .. ";"
+        i + 1
+      end
+    end
+    tpl2("RET_" .. str n, "",
+      "g_vm.cf = g_vm.cf - 1; g_vm.nrets = " .. str n .. "; " .. st .. " return r0;",
+      "g_vm.cf = g_vm.cf - 1; g_vm.nrets = " .. str n .. "; " .. sti .. " return r0;")
+    n + 1
+  end
+end
+
+tpl("STORE_RET",   "d",  "g_vm.rets[AU] = $D; NEXT();")
+tpl("STORE_RET_K", "",   "g_vm.rets[AU] = K64(); NEXT();")
+tpl("STORE_RET_I", "d",  "g_vm.rets[AU] = V_INTBASE | (uint32_t)$D; NEXT();")
+tpl("STORE_RET_P", "d",  "g_vm.rets[AU] = V_PTRBASE | $D; NEXT();")
+tpl("STORE_RET_F", "Df", "g_vm.rets[AU] = DBITS($D); NEXT();")
+tpl("STORE_NRETS", "",   "g_vm.nrets = AU; NEXT();")
+tpl("LOAD_RET",    "d",  "$D = AU < g_vm.nrets ? g_vm.rets[AU] : V_NIL; NEXT();")
+tpl("LOAD_NRETS",  "d",  "$D = (uint32_t)g_vm.nrets; NEXT();")
+tpl("GUARD_GROW_STD_ITER", "d", "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; if (__builtin_expect(g->meta != 0 && g->meta != (ObjTable*)K64(), 0)) BAIL(); NEXT();")
+tpl("GENERIC_ITER", "ds", "SPILL; $D = vm_iter_init($S, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
+tpl("CALL_C", "", "SPILL; GcRoots _r = { regs, (uint32_t)((1u << AU) - 1u), fp, 0, 0, 0 }; g_vm.nrets = 1; r0 = ((BuiltinFn)K64())(regs, (int)AU, &_r); g_vm.cf = g_vm.cf - 1; return r0;")
+tpl("ERROR_TYPE", "", "vm_error_type();")
+
+for n = 0:
+  if n <= 8 then
+    var st = ""
+    for i = 0:
+      if i < n then
+        if i > 0 then st = st .. " " end
+        st = st .. "fp[" .. str i .. "] = V_NIL;"
+        i + 1
+      end
+    end
+    tpl("PROLOGUE_" .. str n, "", "if (__builtin_expect(fp + " .. str n .. " > g_vm.stack_limit, 0)) BAIL(); " .. st .. " NEXT();")
+    n + 1
+  end
+end
+tpl("PROLOGUE", "", "uint32_t n = AU;\n  if (__builtin_expect(fp + n > g_vm.stack_limit, 0)) BAIL();\n  for (uint32_t i = 0; i < n; i++) fp[i] = V_NIL;\n  NEXT();")
+tpl2("LAZY_STUB", "",
+  "g_vm.pending_stub = (void*)K64(); VM_MUSTTAIL return vm_resolve_tramp(VM_PASS);",
+  "SPILL; const uint64_t* nip = (const uint64_t*)jit_resolve((void*)K64(), regs, fp); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
+tpl("ERROR_STACK", "", "vm_error_stack();")
+
+-- 3b. Superinstructions
+tpl("FIELD_ADD_RI", "ds",
+  "Val _v = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A);\n  int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT(_v), B32, &_r), 0)) { $D = _v; BAIL(); }\n  $D = V_INTBASE | (uint32_t)_r;\n  *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A) = $D;\n  NEXT();")
+tpl("FIELD_ADD_RR", "das",
+  "Val _v = *(Val*)((char*)(uintptr_t)$A + (intptr_t)HOLE_A);\n  int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT(_v), AS_INT($B), &_r), 0)) { $D = _v; BAIL(); }\n  $D = V_INTBASE | (uint32_t)_r;\n  *(Val*)((char*)(uintptr_t)$A + (intptr_t)HOLE_A) = $D;\n  NEXT();")
+tpl("ADD_RI_ADD_RI", "ds",
+  "int32_t _r1, _r2;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r1), 0)) BAIL();\n  $D = (uint32_t)_r1;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($S), B32, &_r2), 0)) BAIL2();\n  $S = (uint32_t)_r2;\n  NEXT();")
+tpl("ADD_RI_ADD_RI_JMP", "ds",
+  "int32_t _r1, _r2;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r1), 0)) BAIL();\n  $D = (uint32_t)_r1;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($S), B32, &_r2), 0)) BAIL2();\n  $S = (uint32_t)_r2;\n  TARGET();")
+tpl("ADD_RI_INC_MOV_JMP", "das",
+  "int32_t _r1, _r2;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), A32, &_r1), 0)) BAIL();\n  $D = (uint32_t)_r1;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($B), B32, &_r2), 0)) BAIL2();\n  $B = (uint32_t)_r2;\n  $A = $D;\n  TARGET();")
+tpl("ADD_RI_JMP", "da",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  TARGET();")
+tpl("ADD_RR_JMP", "das",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), AS_INT($B), &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  TARGET();")
+tpl("ADD_RI_MOV", "das",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $B = $D;\n  NEXT();")
+tpl("ADD_RR_MOV", "das",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), AS_INT($B), &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $B = $D;\n  NEXT();")
+tpl("ADD_RI_MOV_DS_JMP", "das",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), A32, &_r), 0)) BAIL();\n  $A = (uint32_t)_r; $D = $B;\n  TARGET();")
+tpl("ADD_RI_FMOV_JMP", "D Af Bf",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $A = $B;\n  TARGET();")
+tpl("MOV_RR_JMP", "ds", "$D = $S; TARGET();")
+tpl("FMOV_JMP", "Df Sf", "$D = $S; TARGET();")
+tpl("ADD_RI_BGE_RI", "d",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  if (_r >= B32) TARGET();\n  NEXT();")
+tpl("ADD_RI_BLT_RI", "d",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  if (_r < B32) TARGET();\n  NEXT();")
+tpl("ADD_RI_BGE_RR", "ds",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  if (_r >= AS_INT($S)) TARGET();\n  NEXT();")
+tpl("ADD_RI_BLT_RR", "ds",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  if (_r < AS_INT($S)) TARGET();\n  NEXT();")
+tpl("MUL_RI_ADD_RI", "da",
+  "int32_t _r1, _r2;\n  if (__builtin_expect(__builtin_mul_overflow(AS_INT($A), A32, &_r1), 0)) BAIL();\n  if (__builtin_expect(__builtin_add_overflow(_r1, B32, &_r2), 0)) { $D = (uint32_t)_r1; BAIL2(); }\n  $D = (uint32_t)_r2;\n  NEXT();")
+tpl("XMUL_XADD_FFKK", "Df Af", "$D = ($A * AS_DBL(K64())) + AS_DBL(K64B()); NEXT();")
+tpl("LOAD_FP_ADD_RR", "ds",
+  "Val _v = FPSLOT(HOLE_A);\n  int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT(_v), AS_INT($S), &_r), 0)) { $D = _v; BAIL(); }\n  $D = (uint32_t)_r;\n  NEXT();")
+tpl("LOAD_FP_ADD_RR_MOV", "ds",
+  "Val _v = FPSLOT(HOLE_A);\n  int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT(_v), AS_INT($S), &_r), 0)) { $D = _v; BAIL(); }\n  $D = (uint32_t)_r; $S = $D;\n  NEXT();")
+tpl("LOAD_FP_GUARD_INT",     "d",      "Val _v = FPSLOT(HOLE_A); $D = _v; if (TAG_OF(_v) != TAG_INT) BAIL(); NEXT();")
+tpl("LOAD_FP_GUARD_DBL",     "d",      "Val _v = FPSLOT(HOLE_A); $D = _v; if (!IS_DBL(_v)) BAIL(); NEXT();")
+tpl("LOAD_FP_GUARD_TABLE",   "d",      "Val _v = FPSLOT(HOLE_A); $D = _v; if (TAG_OF(_v) != TAG_PTR || ((ObjHeader*)AS_PTR(_v))->type != OBJ_TABLE) BAIL(); NEXT();")
+tpl("BOX_INT_SET_FIELD_ADD", "ds",     "$S = V_INTBASE | (uint32_t)$S; ObjTable* o = (ObjTable*)(uintptr_t)$D; *(Val*)((char*)o + (intptr_t)HOLE_A) = $S; o->h.aux = BU; NEXT();")
+tpl("BOX_PTR_SET_FIELD_ADD", "ds",     "$S = V_PTRBASE | $S; ObjTable* o = (ObjTable*)(uintptr_t)$D; *(Val*)((char*)o + (intptr_t)HOLE_A) = $S; o->h.aux = BU; NEXT();")
+tpl("MOV_IMM_SET_FIELD_ADD", "ds",     "$S = K64(); ObjTable* o = (ObjTable*)(uintptr_t)$D; *(Val*)((char*)o + (intptr_t)HOLE_A) = $S; o->h.aux = BU; NEXT();")
+tpl("UNBOX_PTR_GET_FIELD",   "ds",     "$S = $S & PTR_MASK; $D = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
+tpl("UNBOX_PTR_GET_FIELD_F", "Df S",   "$S = $S & PTR_MASK; $D = *(double*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
+tpl("UNBOX_PTR_SET_FIELD",   "ds",     "$D = $D & PTR_MASK; *(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = $S; NEXT();")
+tpl("GET_FIELD_G2F",         "Df S",   "$D = *(double*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
+tpl("GUARD_TABLE_SHAPE",     "d",      "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_TABLE || ((ObjHeader*)AS_PTR($D))->aux != AU) BAIL(); NEXT();")
+tpl("GUARD_CLOSURE_PROTO",   "d",      "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_CLOSURE || ((ObjClosure*)AS_PTR($D))->proto != (struct Proto*)K64()) BAIL(); NEXT();")
+tpl("GUARD_INT_INT",         "ds",     "if (TAG_OF($D) != TAG_INT || TAG_OF($S) != TAG_INT) BAIL(); NEXT();")
+tpl("GUARD_DBL_DBL",         "ds",     "if (!IS_DBL($D) || !IS_DBL($S)) BAIL(); NEXT();")
+tpl("STORE_FP_IMM2",         "",       "FPSLOT(HOLE_A) = K64(); FPSLOT(HOLE_B) = K64B(); NEXT();")
+tpl("BOX_INT_RET",           "",       "r0 = V_INTBASE | (uint32_t)r0; g_vm.cf = g_vm.cf - 1; return r0;")
+tpl("MOV_RR_RET",            "d",      "r0 = $D; g_vm.cf = g_vm.cf - 1; return r0;")
+tpl("F2G_RET",               "Df",     "r0 = DBITS($D); g_vm.cf = g_vm.cf - 1; return r0;")
+tpl("BGE_RR_JMP",            "ds",     "if (AS_INT($D) >= AS_INT($S)) TARGET(); BAIL();")
+tpl("BLT_RR_JMP",            "ds",     "if (AS_INT($D) <  AS_INT($S)) TARGET(); BAIL();")
+tpl("BGE_RI_JMP",            "d",      "if (AS_INT($D) >= A32) TARGET(); BAIL();")
+tpl("BLT_RI_JMP",            "d",      "if (AS_INT($D) <  A32) TARGET(); BAIL();")
+tpl("LOAD_GLOBAL_JMP",       "d",      "$D = *(Val*)(uintptr_t)HOLE_A; TARGET();")
+tpl("LOAD_FP_JMP",           "d",      "$D = FPSLOT(HOLE_A); TARGET();")
+tpl("LOAD_FP2",              "ds",     "$D = FPSLOT(HOLE_A); $S = FPSLOT(HOLE_B); NEXT();")
+tpl("ADD_RI_MOV_SAME_JMP",   "ds",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($S), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $S = $D;\n  TARGET();")
+tpl("ADD_RR_MOV_JMP",        "das",
+  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), AS_INT($B), &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $B = $D;\n  TARGET();")
+tpl("F2G_MOV_RR",            "D A Bf",     "$A = DBITS($B); $D = $A; NEXT();")
+tpl("MOV_RR_G2F",            "Df A B",     "$A = $B; $D = AS_DBL($A); NEXT();")
+tpl("F2G_SWAP_RR",           "D A Bf",     "$D = $A; $A = DBITS($B); NEXT();")
+tpl("G2F_XMUL_FFK",          "Df Af S",    "$A = AS_DBL($S); $D = $A * AS_DBL(K64()); NEXT();")
+tpl("G2F_XMUL_FFF",          "Df Af S",    "$A = AS_DBL($S); $D = $D * $A; NEXT();")
+tpl("I2F_XADD_FFF",          "Df Af S",    "$A = i2d(AS_INT($S)); $D = $D + $A; NEXT();")
+tpl("XADD_FFF_F2G",          "D Af Bf Sf", "$A = $B + $S; $D = DBITS($A); NEXT();")
+tpl("XADD_FFK_DIV_K",        "Df Af Bf",   "$A = $A + AS_DBL(K64()); $B = AS_DBL(K64B()); $D = $B / $A; NEXT();")
+
+-- ============================================================================
+-- 4. Variant Spec, Fast Expansion & Interpreter Operand Layout
+-- ============================================================================
+fun argspec t =
+  if t.spec != nil then t.spec
+  else
+    let sp = grow ()
+    let a = t.args
+    if (has_str(a, " ") or has_str(a, "f")) then
+      var i = 0
+      for i < a.len:
+        for (if i < a.len then a[i] == 32 else false end) do i = i + 1 end
+        let st = i
+        for (if i < a.len then a[i] != 32 else false end) do i = i + 1 end
+        if i > st then
+          let tok = IO.str_sub(a, st, i - st)
+          let lt = IO.str_sub(tok, 0, 1)
+          let isf = if tok.len >= 2 then tok[1] == 102 else false end
+          sp:push [ letter = lt, cls = if isf then "f" else "g" end ]
+        end
+      end
+    else if a == "das" then
+      sp:push [ letter = "D", cls = "g" ]
+      sp:push [ letter = "A", cls = "g" ]
+      sp:push [ letter = "B", cls = "g" ]
+    else
+      for i = 0:
+        if i < a.len then
+          sp:push [ letter = IO.to_upper (IO.str_sub(a, i, 1)), cls = "g" ]
+          i + 1
+        end
+      end
+    end end
+    t.spec = sp
+    sp
+  end
+end
+
+fun count_variants t =
+  let sp = argspec t
+  var n = 1
+  for a in sp:
+    n = n * (if a.cls == "f" then NF else NR end)
+  end
+  n
+end
+
+-- Fast recursive variant visitor (4 args, mutates one state table in-place: zero per-variant allocs!)
+fun visit_vars(sp, depth, st, cb) =
+  if depth == sp.len then
+    cb st
+  else
+    let a = sp[depth]
+    let n = if a.cls == "f" then NF else NR end
+    let names = if a.cls == "f" then FREGS else REGS end
+    let lt = a.letter
+    let old_sfx = st.sfx
+    let old_d = st.d; let old_s = st.s; let old_a = st.a; let old_b = st.b
+    let old_dc = st.dc; let old_sc = st.sc; let old_ac = st.ac; let old_bc = st.bc
+    for i = 0:
+      if i < n then
+        st.sfx = old_sfx .. "__" .. names[i]
+        if lt == "D" then st.d = i; st.dc = a.cls
+        else if lt == "S" then st.s = i; st.sc = a.cls
+        else if lt == "A" then st.a = i; st.ac = a.cls
+        else if lt == "B" then st.b = i; st.bc = a.cls end end end end
+        visit_vars(sp, depth + 1, st, cb)
+        i + 1
+      end
+    end
+    st.sfx = old_sfx
+    st.d = old_d; st.s = old_s; st.a = old_a; st.b = old_b
+    st.dc = old_dc; st.sc = old_sc; st.ac = old_ac; st.bc = old_bc
+  end
+end
+
+fun each_variant(t, cb) =
+  let st = [ sfx = "", d = 0, s = 0, a = 0, b = 0, dc = "g", sc = "g", ac = "g", bc = "g" ]
+  visit_vars(argspec t, 0, st, cb)
+end
+
+fun subst_body(body, st, gnames) =
+  var s = body
+  if has_str(s, "$DI") then s = IO.str_replace(s, "$DI", str st.d) end
+  if has_str(s, "$SI") then s = IO.str_replace(s, "$SI", str st.s) end
+  if has_str(s, "$AI") then s = IO.str_replace(s, "$AI", str st.a) end
+  if has_str(s, "$BI") then s = IO.str_replace(s, "$BI", str st.b) end
+  if has_str(s, "$D") then s = IO.str_replace(s, "$D", if st.dc == "f" then FREGS[st.d] else gnames[st.d] end) end
+  if has_str(s, "$S") then s = IO.str_replace(s, "$S", if st.sc == "f" then FREGS[st.s] else gnames[st.s] end) end
+  if has_str(s, "$A") then s = IO.str_replace(s, "$A", if st.ac == "f" then FREGS[st.a] else gnames[st.a] end) end
+  if has_str(s, "$B") then s = IO.str_replace(s, "$B", if st.bc == "f" then FREGS[st.b] else gnames[st.b] end) end
+  s
+end
+
+let OPORDER = [
+  [ k = "A",   bit = 1,   pats = [ "HOLE_A", "A32", "AU", "CALLEE_FP" ] ],
+  [ k = "B",   bit = 2,   pats = [ "HOLE_B", "B32", "BU" ] ],
+  [ k = "C",   bit = 4,   pats = [ "HOLE_C", "C32", "CU" ] ],
+  [ k = "K",   bit = 8,   pats = [ "K64(" ] ],
+  [ k = "K2",  bit = 16,  pats = [ "K64B(" ] ],
+  [ k = "T",   bit = 32,  pats = [ "TARGET(", "TARGET_ADDR(" ] ],
+  [ k = "BL",  bit = 64,  pats = [ "BAIL(" ] ],
+  [ k = "BL2", bit = 128, pats = [ "BAIL2(" ] ]
+]
+
+fun layout t =
+  let body = if t.interp != nil then t.interp else t.body end
+  let lay = [ A = 0, B = 0, C = 0, K = 0, K2 = 0, T = 0, BL = 0, BL2 = 0 ]
+  var mask = 0
+  var n = 0
+  for o in OPORDER:
+    var used = false
+    for pat in o.pats:
+      if has_str(body, pat) then used = true end
+    end
+    if used then
+      n = n + 1
+      mask = IO.bor(mask, o.bit)
+      if o.k == "A" then lay.A = n
+      else if o.k == "B" then lay.B = n
+      else if o.k == "C" then lay.C = n
+      else if o.k == "K" then lay.K = n
+      else if o.k == "K2" then lay.K2 = n
+      else if o.k == "T" then lay.T = n
+      else if o.k == "BL" then lay.BL = n
+      else lay.BL2 = n end end end end end end end
+    end
+  end
+  [ lay = lay, mask = mask, n = n ]
+end
+
+-- ============================================================================
+-- 5. C Code Generation (`gen BUILD_DIR NCHUNKS`)
+-- ============================================================================
+let COMMON =
+  "#define AS_DBL(v) ({ uint64_t _v = (v); double _d; __builtin_memcpy(&_d, &_v, 8); _d; })\n" ..
+  "#define DBITS(x)  ({ double _x = (x); uint64_t _u; __builtin_memcpy(&_u, &_x, 8); _u; })\n" ..
+  "#define FPSLOT(off) (*(Val*)((char*)fp + (intptr_t)(off)))\n" ..
+  "#define CALLEE_FP ((Val*)((char*)fp + (intptr_t)HOLE_A))\n"
+
+let JIT_PRELUDE =
+  "/* GENERATED by gen/semantics.qz — JIT tier stencils. */\n" ..
+  "#include \"objs.h\"\n" ..
+  "extern char HOLE_A[], HOLE_B[], HOLE_C[];\n" ..
+  "extern Val VM_CC HOLE_NEXT(VM_ARGS);\n" ..
+  "extern Val VM_CC HOLE_TARGET(VM_ARGS);\n" ..
+  "extern Val VM_CC HOLE_BAIL(VM_ARGS);\n" ..
+  "extern Val VM_CC HOLE_BAIL2(VM_ARGS);\n" ..
+  "#define NEXT()   VM_MUSTTAIL return HOLE_NEXT(VM_PASS)\n" ..
+  "#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)\n" ..
+  "#define BAIL()   VM_MUSTTAIL return HOLE_BAIL(VM_PASS)\n" ..
+  "#define BAIL2()  VM_MUSTTAIL return HOLE_BAIL2(VM_PASS)\n" ..
+  "#define A32 ((int32_t)(intptr_t)HOLE_A)\n" ..
+  "#define AU  ((uint32_t)(uintptr_t)HOLE_A)\n" ..
+  "#define B32 ((int32_t)(intptr_t)HOLE_B)\n" ..
+  "#define BU  ((uint32_t)(uintptr_t)HOLE_B)\n" ..
+  "#define C32 ((int32_t)(intptr_t)HOLE_C)\n" ..
+  "#define CU  ((uint32_t)(uintptr_t)HOLE_C)\n" ..
+  "#define K64()  ({ uint64_t _x; __asm__(\"movabsq $HOLE_K64, %0\" : \"=r\"(_x)); _x; })\n" ..
+  "#define K64B() ({ uint64_t _x; __asm__(\"movabsq $HOLE_K64B, %0\" : \"=r\"(_x)); _x; })\n" ..
+  "#define SPILL  Val regs[11] = { r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2 }\n" ..
+  "#define RELOAD r0 = regs[0]; r1 = regs[1]; r2 = regs[2]; r3 = regs[3]; r4 = regs[4]; r5 = regs[5]; \\\n" ..
+  "               r6 = regs[6]; r7 = regs[7]; t0 = regs[8]; t1 = regs[9]; t2 = regs[10]\n" ..
+  "#define POSTCALL(r) do { fp = (g_vm.cf + 1)->fp; r0 = (r); \\\n" ..
+  "  __asm__(\"\" : \"=r\"(r1), \"=r\"(r2), \"=r\"(r3), \"=r\"(r4), \"=r\"(r5), \"=r\"(r6), \"=r\"(r7), \"=r\"(t0), \"=r\"(t1), \"=r\"(t2)); \\\n" ..
+  "  __asm__(\"\" : \"=x\"(f0), \"=x\"(f1), \"=x\"(f2), \"=x\"(f3), \"=x\"(f4), \"=x\"(f5), \"=x\"(f6), \"=x\"(f7)); NEXT(); } while (0)\n" ..
+  COMMON
+
+let INT_PRELUDE =
+  "/* GENERATED by gen/semantics.qz — interpreter tier handlers (same templates). */\n" ..
+  "#include \"objs.h\"\n" ..
+  "#define SPILL  Val regs[11] = { r0, r1, r2, r3, r4, r5, r6, g_r7, t0, t1, t2 }\n" ..
+  "#define RELOAD r0 = regs[0]; r1 = regs[1]; r2 = regs[2]; r3 = regs[3]; r4 = regs[4]; r5 = regs[5]; \\\n" ..
+  "               r6 = regs[6]; g_r7 = regs[7]; t0 = regs[8]; t1 = regs[9]; t2 = regs[10]\n" ..
+  "#define POSTCALL(r) do { fp = (g_vm.cf + 1)->fp; r0 = (r); \\\n" ..
+  "  __asm__(\"\" : \"=r\"(r1), \"=r\"(r2), \"=r\"(r3), \"=r\"(r4), \"=r\"(r5), \"=r\"(r6), \"=r\"(t0), \"=r\"(t1), \"=r\"(t2)); \\\n" ..
+  "  __asm__(\"\" : \"=x\"(f0), \"=x\"(f1), \"=x\"(f2), \"=x\"(f3), \"=x\"(f4), \"=x\"(f5), \"=x\"(f6), \"=x\"(f7)); NEXT(); } while (0)\n" ..
+  COMMON
+
+let INT_UNDEFS =
+  "#undef TARGET_ADDR\n#undef NEXT\n#undef HOLE_A\n#undef HOLE_B\n#undef HOLE_C\n" ..
+  "#undef A32\n#undef AU\n#undef B32\n#undef BU\n#undef C32\n#undef CU\n" ..
+  "#undef K64\n#undef K64B\n#undef TARGET\n#undef BAIL\n#undef BAIL2\n"
+
+fun ip_slot n = if n > 0 then "ip[" .. str n .. "]" else "0" end
+
+fun rtpred(cls, x) =
+  if cls == "INT" then "IS_INT(" .. x .. ")"
+  else if cls == "DBL" then "IS_DBL(" .. x .. ")"
+  else if cls == "NUM" then "(IS_INT(" .. x .. ") || IS_DBL(" .. x .. "))"
+  else "1" end end end
+end
+fun ttpred(cls, x) =
+  if cls == "INT" then x .. " == TG_INT"
+  else if cls == "DBL" then x .. " == TG_DBL"
+  else if cls == "NUM" then "(" .. x .. " == TG_INT || " .. x .. " == TG_DBL)"
+  else "1" end end end
+end
+fun rk_name k =
+  if k == "iovf" then "RK_IOVF" else if k == "dop" then "RK_DOP"
+  else if k == "icmp" then "RK_ICMP" else if k == "dcmp" then "RK_DCMP"
+  else if k == "bits" then "RK_BITS" else if k == "lit" then "RK_LIT"
+  else if k == "ineg" then "RK_INEG" else if k == "dneg" then "RK_DNEG"
+  else if k == "not" then "RK_NOT" else if k == "imod" then "RK_IMOD"
+  else if k == "ibit" then "RK_IBIT" else "RK_IBNOT" end end end end end end end end end end end
+end
+fun res_tag r =
+  if r == "INT" then "TG_INT" else if r == "DBL" then "TG_DBL" else "TG_BOOL" end end
+end
+fun uop_or_neg n = if n != nil then "UOP_" .. n else "-1" end
+fun arg_kind a =
+  if a == "U" then "ARG_U" else if a == "I" then "ARG_I"
+  else if a == "J" then "ARG_J" else "ARG_N" end end end
+end
+
+fun run_gen(dir, nchunks) =
+  var total = 0
+  for t in T:
+    t.nv = count_variants t
+    total = total + t.nv
+  end
+  let per = int ((total + nchunks - 1) / nchunks)
+  var chunk = 0
+  var acc = 0
+  for t in T:
+    t.chunk = chunk
+    acc = acc + t.nv
+    if (acc >= per * (chunk + 1) and chunk < nchunks - 1) then chunk = chunk + 1 end
+  end
+
+  -- 1. Emit st_jit_0..N-1.c and st_int_0..N-1.c
+  for c = 0:
+    if c < nchunks then
+      let fj = buf_new ()
+      let fi = buf_new ()
+      buf_put(fj, JIT_PRELUDE)
+      buf_put(fi, INT_PRELUDE)
+      for t in T:
+        if t.chunk == c then
+          let ly = layout t
+          let l = ly.lay
+          let ib = if t.interp != nil then t.interp else t.body end
+          buf_put(fi, "#define NEXT() do { ip += " .. str (ly.n + 1) .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
+          buf_put(fi, "#define HOLE_A ((char*)(uintptr_t)" .. ip_slot l.A .. ")\n")
+          buf_put(fi, "#define HOLE_B ((char*)(uintptr_t)" .. ip_slot l.B .. ")\n")
+          buf_put(fi, "#define HOLE_C ((char*)(uintptr_t)" .. ip_slot l.C .. ")\n")
+          buf_put(fi, "#define A32 ((int32_t)" .. ip_slot l.A .. ")\n")
+          buf_put(fi, "#define AU ((uint32_t)" .. ip_slot l.A .. ")\n")
+          buf_put(fi, "#define B32 ((int32_t)" .. ip_slot l.B .. ")\n")
+          buf_put(fi, "#define BU ((uint32_t)" .. ip_slot l.B .. ")\n")
+          buf_put(fi, "#define C32 ((int32_t)" .. ip_slot l.C .. ")\n")
+          buf_put(fi, "#define CU ((uint32_t)" .. ip_slot l.C .. ")\n")
+          buf_put(fi, "#define K64() ((uint64_t)" .. ip_slot l.K .. ")\n")
+          buf_put(fi, "#define K64B() ((uint64_t)" .. ip_slot l.K2 .. ")\n")
+          buf_put(fi, "#define TARGET() do { ip = (const uint64_t*)" .. ip_slot l.T .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
+          buf_put(fi, "#define TARGET_ADDR() " .. ip_slot l.T .. "\n")
+          buf_put(fi, "#define BAIL() do { ip = (const uint64_t*)" .. ip_slot l.BL .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
+          buf_put(fi, "#define BAIL2() do { ip = (const uint64_t*)" .. ip_slot l.BL2 .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
+          let tname = t.name
+          let tbody = t.body
+          each_variant(t, fun st do
+            buf_put(fj, "Val VM_CC st_"); buf_put(fj, tname); buf_put(fj, st.sfx); buf_put(fj, "(VM_ARGS) {\n  ")
+            buf_put(fj, subst_body(tbody, st, REGS))
+            buf_put(fj, "\n}\n")
+            buf_put(fi, "Val VM_CC ih_"); buf_put(fi, tname); buf_put(fi, st.sfx); buf_put(fi, "(VM_IARGS) {\n  ")
+            buf_put(fi, subst_body(ib, st, INT_REGS))
+            buf_put(fi, "\n}\n")
+          end)
+          buf_put(fi, INT_UNDEFS)
+        end
+      end
+      IO.write(dir .. "/st_jit_" .. str c .. ".c", fj)
+      IO.write(dir .. "/st_int_" .. str c .. ".c", fi)
+      c + 1
+    end
+  end
+
+  -- 2. Emit int_table.c
+  let ft = buf_new ()
+  buf_put(ft, "/* GENERATED by gen/semantics.qz */\n#include \"objs.h\"\n")
+  for t in T:
+    let tname = t.name
+    each_variant(t, fun st do
+      buf_put(ft, "Val VM_CC ih_"); buf_put(ft, tname); buf_put(ft, st.sfx); buf_put(ft, "(VM_IARGS);\n")
+    end)
+  end
+  buf_put(ft, "const void* const uop_handler[] = {\n")
+  for t in T:
+    let tname = t.name
+    each_variant(t, fun st do
+      buf_put(ft, "(const void*)ih_"); buf_put(ft, tname); buf_put(ft, st.sfx); buf_put(ft, ",\n")
+    end)
+  end
+  buf_put(ft, "};\n")
+  IO.write(dir .. "/int_table.c", ft)
+
+  -- 3. Emit sem_gen.h (using `lib/c.qz`'s `c.header`!)
+  var base = 0
+  let uops_h = buf_new ()
+  buf_put(uops_h, "enum UopBase {\n")
+  for t in T:
+    buf_put(uops_h, "  UOP_"); buf_put(uops_h, t.name); buf_put(uops_h, " = "); buf_put(uops_h, str base); buf_put(uops_h, ",\n")
+    base = base + t.nv
+  end
+  buf_put(uops_h, "  UOP__COUNT = "); buf_put(uops_h, str base); buf_put(uops_h, "\n};\n")
+
+  let prims_h = buf_new ()
+  buf_put(prims_h, "enum Prim {\n")
+  for p in PRIMS:
+    buf_put(prims_h, "  PRIM_"); buf_put(prims_h, p.name); buf_put(prims_h, " = "); buf_put(prims_h, str p.id); buf_put(prims_h, ",\n")
+  end
+  buf_put(prims_h, "  PRIM__COUNT\n};\n")
+
+  let bc_h = buf_new ()
+  buf_put(bc_h, "enum {\n")
+  for b in BC:
+    let span = if b.bank == true then "7" else "0" end
+    buf_put(bc_h, "  BC_"); buf_put(bc_h, b.name); buf_put(bc_h, ", BC_"); buf_put(bc_h, b.name)
+    buf_put(bc_h, "_LAST_ = BC_"); buf_put(bc_h, b.name); buf_put(bc_h, " + "); buf_put(bc_h, span); buf_put(bc_h, ",\n")
+  end
+  buf_put(bc_h, "  BC__COUNT\n};\n")
+  let cls_seen = sdict_new 256
+  let cls_list = grow ()
+  for b in BC:
+    if sdict_get(cls_seen, b.cls) == nil then
+      sdict_set(cls_seen, b.cls, cls_list.len)
+      cls_list:push b.cls
+    end
+  end
+  buf_put(bc_h, "enum {\n")
+  for i = 0:
+    if i < cls_list.len then
+      buf_put(bc_h, "  CLS_"); buf_put(bc_h, IO.to_upper (cls_list[i])); buf_put(bc_h, " = "); buf_put(bc_h, str i); buf_put(bc_h, ",\n")
+      i + 1
+    end
+  end
+  buf_put(bc_h, "};\n")
+
+  c.header sem_gen = do
+    raw.decl uops_h
+    raw.decl "extern const uint8_t uop_opmask[UOP__COUNT];\nextern const void* const uop_handler[];"
+    raw.decl "enum { OPB_A = 1, OPB_B = 2, OPB_C = 4, OPB_K = 8, OPB_K2 = 16, OPB_T = 32, OPB_BL = 64, OPB_BL2 = 128 };"
+    raw.decl prims_h
+    raw.decl "extern const char* const prim_name[PRIM__COUNT];\nextern const uint8_t prim_commut[PRIM__COUNT], prim_cmp[PRIM__COUNT], prim_arity[PRIM__COUNT];"
+    raw.decl "enum { RK_IOVF, RK_DOP, RK_ICMP, RK_DCMP, RK_BITS, RK_LIT, RK_INEG, RK_DNEG, RK_NOT, RK_IMOD, RK_IBIT, RK_IBNOT };"
+    struct PrimSel = [
+      kind = int, res_tag = int,
+      rr = int, ri = int, rk = int, drr = int, drk = int,
+      brr = int, bri = int, bnrr = int,
+      xff = int, xfk = int, xbff = int, xbnff = int,
+      lit = int
+    ]
+    raw.decl "int  prim_select(int p, int ta, int tb, int skip_iovf, PrimSel* out);"
+    raw.decl "int  prim_fold2(int p, Val a, Val b, Val* r);"
+    raw.decl "int  prim_fold1(int p, Val a, Val* r);"
+    raw.decl "int  prim_mirror(int p);"
+    raw.decl "int  prim_ineg(int p);"
+    raw.decl "void uop_format(int id, char* buf, size_t n);"
+    raw.decl bc_h
+    struct BcInfo = [
+      name = cstr, banked = u8, kind = u8, cls = u8, pop = u8, push = u8,
+      rread = u8, rwrite = u8, prim = i8, imm = i8, has_imm = u8, lit = raw.type "Val"
+    ]
+    raw.decl "extern const BcInfo bc_info[BC__COUNT];"
+  end
+  sem_gen:write dir
+
+  -- 4. Emit sem_gen.c
+  let fc = buf_new ()
+  buf_put(fc, "/* GENERATED by gen/semantics.qz — do not edit. */\n#include \"vm.h\"\n#include <string.h>\n")
+  buf_put(fc, COMMON)
+  buf_put(fc, "const uint8_t uop_opmask[UOP__COUNT] = {\n")
+  for t in T:
+    let ly = layout t
+    let ms = str ly.mask .. ","
+    for k = 0:
+      if k < t.nv then buf_put(fc, ms); k + 1 end
+    end
+    buf_put(fc, "\n")
+  end
+  buf_put(fc, "};\n")
+
+  buf_put(fc, "static const struct { const char* name; int base; const char* cls; } uop_tpl[] = {\n")
+  var b0 = 0
+  for t in T:
+    var cls = ""
+    for a in argspec t do cls = cls .. a.cls end
+    buf_put(fc, "  { \""); buf_put(fc, t.name); buf_put(fc, "\", "); buf_put(fc, str b0); buf_put(fc, ", \""); buf_put(fc, cls); buf_put(fc, "\" },\n")
+    b0 = b0 + t.nv
+  end
+  buf_put(fc, "};\n")
+  buf_put(fc,
+    "void uop_format(int id, char* buf, size_t n) {\n" ..
+    "    static const char* const R[] = { \"r0\",\"r1\",\"r2\",\"r3\",\"r4\",\"r5\",\"r6\",\"r7\",\"t0\",\"t1\",\"t2\" };\n" ..
+    "    int k = (int)(sizeof uop_tpl / sizeof uop_tpl[0]) - 1;\n" ..
+    "    while (k > 0 && uop_tpl[k].base > id) k--;\n" ..
+    "    static const char* const F[] = { \"f0\",\"f1\",\"f2\",\"f3\",\"f4\",\"f5\",\"f6\",\"f7\" };\n" ..
+    "    int v = id - uop_tpl[k].base; const char* cls = uop_tpl[k].cls; int na = (int)strlen(cls);\n" ..
+    "    int idx[4] = { 0, 0, 0, 0 };\n" ..
+    "    for (int i = na - 1; i >= 0; i--) { int r = cls[i] == 'f' ? 8 : 11; idx[i] = v % r; v /= r; }\n" ..
+    "    int len = snprintf(buf, n, \"%s\", uop_tpl[k].name);\n" ..
+    "    for (int i = 0; i < na && len < (int)n; i++)\n" ..
+    "        len += snprintf(buf + len, n - (size_t)len, \"%s%s\", i ? \", \" : \" \", cls[i] == 'f' ? F[idx[i]] : R[idx[i]]);\n" ..
+    "}\n")
+
+  buf_put(fc, "const char* const prim_name[PRIM__COUNT] = {")
+  for p in PRIMS do buf_put(fc, "\""); buf_put(fc, p.name); buf_put(fc, "\",") end
+  buf_put(fc, "};\nconst uint8_t prim_commut[PRIM__COUNT] = {")
+  for p in PRIMS do buf_put(fc, if p.commut then "1," else "0," end) end
+  buf_put(fc, "};\nconst uint8_t prim_cmp[PRIM__COUNT] = {")
+  for p in PRIMS do buf_put(fc, if p.cmp then "1," else "0," end) end
+  buf_put(fc, "};\nconst uint8_t prim_arity[PRIM__COUNT] = {")
+  for p in PRIMS do buf_put(fc, str p.arity .. ",") end
+  buf_put(fc, "};\nint prim_mirror(int p) { switch (p) {")
+  for m in MIRROR_PAIRS do buf_put(fc, "case PRIM_" .. m.k .. ": return PRIM_" .. m.v .. "; ") end
+  buf_put(fc, "default: return p; } }\nint prim_ineg(int p) { switch (p) {")
+  for m in INEG_PAIRS do buf_put(fc, "case PRIM_" .. m.k .. ": return PRIM_" .. m.v .. "; ") end
+  buf_put(fc, "default: return p; } }\n")
+
+  -- prim_fold2
+  buf_put(fc, "int prim_fold2(int p, Val a, Val b, Val* r) {\n  if (p == PRIM_CONCAT) { Val v = vm_concat_fold(a, b); if (v != V_NIL) { *r = v; return 1; } return 0; }\n  switch (p) {\n")
+  for p in PRIMS:
+    if p.arity == 2 then
+      buf_put(fc, "  case PRIM_" .. p.name .. ":\n")
+      for r in p.rules:
+        let cond = if r.a == "SAME" then "(val_tag(a) == val_tag(b) && !(IS_INT(a) || IS_DBL(a)))"
+                   else rtpred(r.a, "a") .. " && " .. rtpred(r.b, "b") end
+        if r.kind == "iovf" then
+          buf_put(fc, "    if (" .. cond .. ") { int32_t x; if (!__builtin_" .. r.kern .. "_overflow(AS_INT(a), AS_INT(b), &x)) { *r = MKINT(x); return 1; } }\n")
+        else if r.kind == "imod" then
+          buf_put(fc, "    if (" .. cond .. " && AS_INT(b) != 0) { int32_t _b = AS_INT(b); *r = MKINT(_b == -1 ? 0 : AS_INT(a) % _b); return 1; }\n")
+        else
+          buf_put(fc, "    if (" .. cond .. ") { *r = " .. kern_expr(r, "a", "b", false) .. "; return 1; }\n")
+        end end
+      end
+      buf_put(fc, "    return 0;\n")
+    end
+  end
+  buf_put(fc, "  }\n  return 0;\n}\n")
+
+  -- prim_fold1
+  buf_put(fc, "int prim_fold1(int p, Val a, Val* r) {\n  switch (p) {\n")
+  for p in PRIMS:
+    if p.arity == 1 then
+      buf_put(fc, "  case PRIM_" .. p.name .. ":\n")
+      for r in p.rules:
+        let cond = rtpred(r.a, "a")
+        if r.kind == "ineg" then
+          buf_put(fc, "    if (" .. cond .. " && a != MKINT(INT32_MIN)) { *r = MKINT(-AS_INT(a)); return 1; }\n")
+        else
+          buf_put(fc, "    if (" .. cond .. ") { *r = " .. kern_expr(r, "a", "", false) .. "; return 1; }\n")
+        end
+      end
+      buf_put(fc, "    return 0;\n")
+    end
+  end
+  buf_put(fc, "  }\n  return 0;\n}\n")
+
+  -- vm_prim2 / vm_prim1
+  buf_put(fc, "Val vm_prim2(int p, Val a, Val b) { Val r; if (prim_fold2(p, a, b, &r)) return r;\n  switch (p) {\n")
+  for p in PRIMS:
+    if p.arity == 2 then buf_put(fc, "  case PRIM_" .. p.name .. ": vm_error(\"" .. p.err .. " (got %s and %s)\", val_type_name(a), val_type_name(b));\n") end
+  end
+  buf_put(fc, "  }\n  vm_error(\"bad primitive\");\n}\n")
+  buf_put(fc, "Val vm_prim1(int p, Val a) { Val r; if (prim_fold1(p, a, &r)) return r;\n  switch (p) {\n")
+  for p in PRIMS:
+    if p.arity == 1 then buf_put(fc, "  case PRIM_" .. p.name .. ": vm_error(\"" .. p.err .. " (got %s)\", val_type_name(a));\n") end
+  end
+  buf_put(fc, "  }\n  vm_error(\"bad primitive\");\n}\n")
+
+  -- prim_select
+  buf_put(fc, "int prim_select(int p, int ta, int tb, int skip_iovf, PrimSel* o) {\n  (void)tb;\n  switch (p) {\n")
+  for p in PRIMS:
+    buf_put(fc, "  case PRIM_" .. p.name .. ":\n")
+    for r in p.rules:
+      let c0 =
+        if p.arity == 1 then ttpred(r.a, "ta")
+        else if r.a == "SAME" then "(ta == tb && ta != TG_INT && ta != TG_DBL)"
+        else ttpred(r.a, "ta") .. " && " .. ttpred(r.b, "tb") end end
+      let cond = if (r.kind == "iovf" or (r.kind == "ineg" or r.kind == "imod")) then "!skip_iovf && " .. c0 else c0 end
+      let litv = if r.kind == "lit" then r.kern else "0" end
+      buf_put(fc, "    if (" .. cond .. ") { *o = (PrimSel){ " .. rk_name r.kind .. ", " .. res_tag r.res .. ", " ..
+        uop_or_neg r.rr .. ", " .. uop_or_neg r.ri .. ", " .. uop_or_neg r.rk .. ", " .. uop_or_neg r.drr .. ", " ..
+        uop_or_neg r.drk .. ", " .. uop_or_neg r.brr .. ", " .. uop_or_neg r.bri .. ", " .. uop_or_neg r.bnrr .. ", " ..
+        uop_or_neg r.xff .. ", " .. uop_or_neg r.xfk .. ", " .. uop_or_neg r.xbff .. ", " .. uop_or_neg r.xbnff .. ", " ..
+        litv .. " }; return 1; }\n")
+    end
+    buf_put(fc, "    return 0;\n")
+  end
+  buf_put(fc, "  }\n  return 0;\n}\n")
+
+  -- bc_info
+  buf_put(fc, "const BcInfo bc_info[BC__COUNT] = {\n")
+  for b in BC:
+    let reps = if b.bank == true then 8 else 1 end
+    let bk = if b.bank == true then "1" else "0" end
+    let ak = arg_kind b.arg
+    let cu = IO.to_upper b.cls
+    let po = if b.pop != nil then str b.pop else "0" end
+    let pu = if b.push != nil then str b.push else "0" end
+    let rr = if b.rread == true then "1" else "0" end
+    let rw = if b.rwrite == true then "1" else "0" end
+    let pr = if b.prim != nil then "PRIM_" .. b.prim else "-1" end
+    let im = if b.imm != nil then str b.imm else "0" end
+    let hi = if b.imm != nil then "1" else "0" end
+    let lt = if b.lit != nil then b.lit else "0" end
+    let row = "  { \"" .. b.name .. "\", " .. bk .. ", " .. ak .. ", CLS_" .. cu .. ", " ..
+              po .. ", " .. pu .. ", " .. rr .. ", " .. rw .. ", " .. pr .. ", " .. im .. ", " .. hi .. ", " .. lt .. " },\n"
+    for k = 0:
+      if k < reps then buf_put(fc, row); k + 1 end
+    end
+  end
+  buf_put(fc, "};\n")
+  IO.write(dir .. "/sem_gen.c", fc)
+
+  IO.eprint ("semantics.qz: " .. str PRIMS.len .. " prims, " .. str BC.len .. " bytecode ops, " ..
+             str T.len .. " templates, " .. str base .. " micro-op variants in " .. str nchunks .. " chunks")
+end
+
+-- ============================================================================
+-- 6. ELF64 Binary Stencil Extractor (`extract OUT.h OUT.bin IN1.o ...`)
+-- ============================================================================
+fun hole_id name =
+  if name == "HOLE_NEXT" then 0 else if name == "HOLE_TARGET" then 1
+  else if name == "HOLE_BAIL" then 2 else if name == "HOLE_A" then 3
+  else if name == "HOLE_B" then 4 else if name == "HOLE_C" then 5
+  else if name == "HOLE_K64" then 6 else if name == "HOLE_K64B" then 7
+  else if name == "HOLE_BAIL2" then 8 else -1 end end end end end end end end end
+end
+
+fun rkind_name typ =
+  if typ == 1 then "RK_ABS64"
+  else if (typ == 2 or typ == 4) then "RK_PC32"
+  else if typ == 10 then "RK_ABS32"
+  else if typ == 11 then "RK_ABS32S"
+  else if typ == 23 then "RK_TPOFF32"
+  else nil end end end end end
+end
+
+fun hole_at(holes, off) =
+  var hit = -1
+  for i = 0:
+    if i < holes.len then
+      if holes[i].off == off then hit = i end
+      i + 1
+    end
+  end
+  hit
+end
+
+fun is_exit_hole h =
+  if h == nil then false else (h.kind == "RK_PC32" and h.add == -4) end
+end
+
+fun targeted(bytes, len, holes, t) =
+  var hit = false
+  for o = 0:
+    if (o <= len - 2 and hit == false) then
+      let x = bytes[o]
+      if ((x >= 112 and x <= 127) or x == 235) then
+        var r = bytes[o + 1]
+        if r >= 128 then r = r - 256 end
+        if o + 2 + r == t then hit = true end
+      else if x == 233 then
+        if o + 5 <= len then
+          if hole_at(holes, o + 1) < 0 then
+            if o + 5 + IO.i32(bytes, o + 1) == t then hit = true end
+          end
+        end
+      else if x == 15 then
+        if o + 6 <= len then
+          if (bytes[o + 1] >= 128 and bytes[o + 1] <= 143) then
+            if hole_at(holes, o + 2) < 0 then
+              if o + 6 + IO.i32(bytes, o + 2) == t then hit = true end
+            end
+          end
+        end
+      end end end
+      o + 1
+    end
+  end
+  hit
+end
+
+fun remove_hole(holes, idx) =
+  let out = grow ()
+  for i = 0:
+    if i < holes.len then
+      if i != idx then out:push holes[i] end
+      i + 1
+    end
+  end
+  out
+end
+
+fun extract_one(inpath, found, rtsyms, rtidx) =
+  let elf = IO.read inpath
+  if elf.len < 64 then die ("not ELF: " .. inpath) end
+  if (elf[0] != 127 or (elf[1] != 69 or (elf[2] != 76 or elf[3] != 70))) then
+    die ("not ELF: " .. inpath)
+  end
+  let shoff = IO.u64(elf, 40)
+  let shnum = IO.u16(elf, 60)
+  let secs = grow ()
+  var symtab_i = -1
+  for i = 0:
+    if i < shnum then
+      let b = shoff + i * 64
+      let st = IO.u32(elf, b + 4)
+      let s = [
+        type = st,
+        off  = IO.u64(elf, b + 24),
+        size = IO.u64(elf, b + 32),
+        link = IO.u32(elf, b + 40),
+        info = IO.u32(elf, b + 44)
+      ]
+      secs:push s
+      if st == 2 then symtab_i = i end
+      i + 1
+    end
+  end
+  let symtab = secs[symtab_i]
+  let strtab = secs[symtab.link]
+  let nsyms = int (symtab.size / 24)
+  let syms = grow ()
+  let fn_of_sec = grow ()
+  let relas = grow ()
+  for i = 0:
+    if i < shnum then fn_of_sec:push nil; relas:push nil; i + 1 end
+  end
+  for j = 0:
+    if j < nsyms then
+      let b = symtab.off + j * 24
+      let nm = IO.cstr(elf, strtab.off + IO.u32(elf, b))
+      let info = elf[b + 4]
+      let shndx = IO.u16(elf, b + 6)
+      let val = IO.u64(elf, b + 8)
+      let sz = IO.u64(elf, b + 16)
+      let sy = [ name = nm, info = info, shndx = shndx, value = val, size = sz ]
+      syms:push sy
+      if (starts_with(nm, "st_") and (shndx > 0 and shndx < 65280)) then
+        fn_of_sec[shndx] = sy
+      end
+      j + 1
+    end
+  end
+  for i = 0:
+    if i < shnum then
+      if secs[i].type == 4 then relas[secs[i].info] = secs[i] end
+      i + 1
+    end
+  end
+
+  for i = 0:
+    if i < shnum then
+      let s = fn_of_sec[i]
+      if s != nil then
+        if s.value != 0 then die ("function not at section start: " .. s.name) end
+        var len = int s.size
+        let bytes = buf_new ()
+        IO.append_slice(bytes, elf, secs[i].off, len)
+        var holes = grow ()
+        let r = relas[i]
+        if r != nil then
+          let nrel = int (r.size / 24)
+          for k = 0:
+            if k < nrel then
+              let b = r.off + k * 24
+              let off = int (IO.u64(elf, b))
+              let typ = int (IO.u32(elf, b + 8))
+              let symi = int (IO.u32(elf, b + 12))
+              let add = IO.i64(elf, b + 16)
+              let sy = syms[symi]
+              let kind = rkind_name typ
+              if kind == nil then die (s.name .. ": unsupported reloc type " .. str typ) end
+              var id = hole_id sy.name
+              if id < 0 then
+                if (sy.name == "" or (IO.band(sy.info, 15) == 3 or starts_with(sy.name, ".L"))) then
+                  die (s.name .. ": relocation against section/literal (" .. sy.name .. ") — stencils must not use .rodata")
+                end
+                var rti = sdict_get(rtidx, sy.name)
+                if rti == nil then
+                  rtsyms:push sy.name
+                  rti = rtsyms.len
+                  sdict_set(rtidx, sy.name, rti)
+                end
+                id = 15 + rti
+              end
+              holes:push [ off = off, kind = kind, sym = id, add = add ]
+              k + 1
+            end
+          end
+        end
+        -- Insertion sort holes by offset
+        for a = 1:
+          if a < holes.len then
+            let cur = holes[a]
+            var j = a - 1
+            for (if j >= 0 then holes[j].off > cur.off else false end):
+              holes[j + 1] = holes[j]
+              j = j - 1
+            end
+            holes[j + 1] = cur
+            a + 1
+          end
+        end
+
+        var inverted = 0
+        -- Tail branch inversion: 0F 8x <NEXT> E9 <EXIT> -> 0F 8(x^1) <EXIT>
+        if len >= 11 then
+          if (bytes[len - 5] == 233 and (bytes[len - 11] == 15 and (bytes[len - 10] >= 128 and bytes[len - 10] <= 143))) then
+            let kn = hole_at(holes, len - 9)
+            let kx = hole_at(holes, len - 4)
+            if (kn >= 0 and kx >= 0) then
+              let hn = holes[kn]; let hx = holes[kx]
+              if (hn.sym == 0 and (is_exit_hole hn and (is_exit_hole hx and hx.sym != 0))) then
+                if targeted(bytes, len, holes, len - 5) == false then
+                  bytes[len - 10] = IO.bxor(bytes[len - 10], 1)
+                  hn.sym = hx.sym
+                  holes = remove_hole(holes, kx)
+                  len = len - 5
+                  inverted = inverted + 1
+                end
+              end
+            end
+          end
+        end
+        -- Mid-stencil branch inversion: 7x 05 E9 <EXIT> -> 0F 8(x^1) <EXIT> 90
+        for o = 0:
+          if o <= len - 7 then
+            let x = bytes[o]
+            if (x >= 112 and (x <= 127 and (bytes[o + 1] == 5 and bytes[o + 2] == 233))) then
+              let kx = hole_at(holes, o + 3)
+              if kx >= 0 then
+                let hx = holes[kx]
+                if (is_exit_hole hx and hx.sym != 0) then
+                  if targeted(bytes, len, holes, o + 2) == false then
+                    let b3 = bytes[o + 3]; let b4 = bytes[o + 4]; let b5 = bytes[o + 5]; let b6 = bytes[o + 6]
+                    bytes[o]     = 15
+                    bytes[o + 1] = 128 + IO.bxor(IO.band(x, 15), 1)
+                    bytes[o + 2] = b3; bytes[o + 3] = b4; bytes[o + 4] = b5; bytes[o + 5] = b6
+                    bytes[o + 6] = 144
+                    hx.off = o + 2
+                    inverted = inverted + 1
+                  end
+                end
+              end
+            end
+            o + 1
+          end
+        end
+        -- Strip trailing E9 <NEXT>
+        var strip = 0
+        if len >= 5 then
+          if bytes[len - 5] == 233 then
+            let kh = hole_at(holes, len - 4)
+            if kh >= 0 then
+              let h = holes[kh]
+              if (h.sym == 0 and h.kind == "RK_PC32") then
+                strip = 1
+                holes = remove_hole(holes, kh)
+                len = len - 5
+              end
+            end
+          end
+        end
+        for h in holes:
+          if h.off >= len then die (s.name .. ": hole in stripped tail") end
+        end
+        sdict_set(found, s.name, [ bytes = bytes, len = len, holes = holes, strip = strip, inverted = inverted ])
+      end
+      i + 1
+    end
+  end
+end
+
+fun run_extract(outh, outbin, objs) =
+  let found = sdict_new 131072
+  let rtsyms = grow ()
+  let rtidx = sdict_new 1024
+  for p in objs do extract_one(p, found, rtsyms, rtidx) end
+
+  let fb = buf_new ()
+  let descs = buf_new ()
+  let hbuf  = buf_new ()
+  var codeoff = 0
+  var hcount  = 0
+  var idx     = 0
+  var nstrip  = 0
+  var ninv    = 0
+
+  for t in T:
+    let tname = t.name
+    each_variant(t, fun vst do
+      let key = "st_" .. tname .. vst.sfx
+      let st = sdict_get(found, key)
+      if st == nil then die ("missing stencil " .. key) end
+      IO.append_slice(fb, st.bytes, 0, st.len)
+      buf_put(descs, "{" .. str codeoff .. "," .. str st.len .. "," .. str st.strip .. "," .. str hcount .. "," .. str st.holes.len .. "}")
+      idx = idx + 1
+      buf_put(descs, if IO.band(idx, 7) == 0 then ",\n" else "," end)
+      for h in st.holes:
+        let add_s = if h.add is int then str h.add else str (int h.add) end
+        buf_put(hbuf, "{" .. str h.off .. "," .. h.kind .. "," .. str h.sym .. "," .. add_s .. "}")
+        hcount = hcount + 1
+        buf_put(hbuf, if IO.band(hcount, 7) == 0 then ",\n" else "," end)
+      end
+      codeoff = codeoff + st.len
+      nstrip = nstrip + st.strip
+      ninv = ninv + st.inverted
+    end)
+  end
+
+  let fo = buf_new ()
+  buf_put(fo, "/* GENERATED by gen/semantics.qz extract — do not edit. */\n")
+  buf_put(fo, "#define ST_COUNT " .. str idx .. "\n#define ST_CODE_BYTES " .. str codeoff .. "\n")
+  buf_put(fo, "static const StencilDesc st_desc[ST_COUNT] = {\n")
+  buf_put(fo, descs)
+  buf_put(fo, "\n};\nstatic const StencilHole st_holes[" .. str (if hcount > 0 then hcount else 1 end) .. "] = {\n")
+  buf_put(fo, hbuf)
+  buf_put(fo, "\n};\n#define RT_SYM_LIST(X)")
+  for nm in rtsyms do buf_put(fo, " X(" .. nm .. ")") end
+  buf_put(fo, "\n#define RT_SYM_BASE 16\n")
+
+  IO.write(outbin, fb)
+  IO.write(outh, fo)
+  IO.eprint ("stencils.qz: " .. str idx .. " binary stencils, " .. str codeoff .. " code bytes, " ..
+             str nstrip .. " with stripped tail jmp, " .. str ninv .. " inverted branches, " ..
+             str hcount .. " holes, " .. str rtsyms.len .. " runtime symbols")
+end
+
+-- ============================================================================
+-- 7. CLI Entry Point
+-- ============================================================================
+let args = @.args
+if args.len < 2 then
+  IO.eprint "usage: quartz gen/semantics.qz gen DIR N | extract OUT.h OUT.bin IN.o..."
+  IO.exit 1
+end
+let cmd = args[0]
+if cmd == "gen" then
+  let dir = args[1]
+  let nchunks = if args.len >= 3 then IO.to_int (args[2]) else 16 end
+  run_gen(dir, nchunks)
+else if cmd == "extract" then
+  if args.len < 4 then die "extract requires OUT.h OUT.bin IN.o..." end
+  let objs = grow ()
+  for i = 3:
+    if i < args.len then objs:push args[i]; i + 1 end
+  end
+  run_extract(args[1], args[2], objs)
+else
+  IO.eprint ("unknown command: " .. cmd)
+  IO.exit 1
+end end

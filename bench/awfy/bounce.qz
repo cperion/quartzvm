@@ -1,0 +1,88 @@
+-- AWFY Bounce (ported from are-we-fast-yet/benchmarks/Lua/bounce.lua)
+fun imod(a, m) = a - (int (a / m)) * m
+fun iabs x = if x < 0 then -x else x end
+
+def Random =
+  fun new cls = [seed = 74755, @meta = cls]
+  fun next self =
+    let s = self.seed * 1309 + 13849
+    let r = s - (int (s / 65536.0)) * 65536
+    self.seed = r
+    r
+  end
+end
+Random@get = Random
+
+def Ball =
+  fun new(cls, random) =
+    [
+      x = imod(random:next(), 500),
+      y = imod(random:next(), 500),
+      x_vel = imod(random:next(), 300) - 150,
+      y_vel = imod(random:next(), 300) - 150,
+      @meta = cls
+    ]
+  end
+  fun bounce self =
+    let x_limit = 500
+    let y_limit = 500
+    var bounced = false
+    self.x = self.x + self.x_vel
+    self.y = self.y + self.y_vel
+    if self.x > x_limit then
+      self.x = x_limit
+      self.x_vel = 0 - iabs self.x_vel
+      bounced = true
+    end
+    if self.x < 0 then
+      self.x = 0
+      self.x_vel = iabs self.x_vel
+      bounced = true
+    end
+    if self.y > y_limit then
+      self.y = y_limit
+      self.y_vel = 0 - iabs self.y_vel
+      bounced = true
+    end
+    if self.y < 0 then
+      self.y = 0
+      self.y_vel = iabs self.y_vel
+      bounced = true
+    end
+    bounced
+  end
+end
+Ball@get = Ball
+
+fun run_once() =
+  let random = Random:new()
+  let ball_count = 100
+  var bounces = 0
+  let balls = grow.val ball_count
+  var i = 0
+  for i < ball_count:
+    balls[i] = Ball:new random
+    i = i + 1
+  end
+  var step = 0
+  for step < 50:
+    var j = 0
+    for j < ball_count:
+      let ball = balls[j]
+      if ball:bounce() then
+        bounces = bounces + 1
+      end
+      j = j + 1
+    end
+    step = step + 1
+  end
+  bounces
+end
+
+var ok = true
+var iter = 0
+for iter < 100:
+  if run_once() != 1331 then ok = false end
+  iter = iter + 1
+end
+print ok

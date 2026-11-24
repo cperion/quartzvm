@@ -1,0 +1,82 @@
+================================================================================
+blocks
+================================================================================
+
+for o in OPS do codes:push [ name = "OP_" .. o.name ] end
+for i = 0:
+  i = i + 1
+end
+xs:each(fun it do
+  print it
+end)
+let f = do(x) x * 2
+switch op:
+  case(1):
+    leave 0
+  end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (for_expression
+    (iterator_variable
+      name: (identifier))
+    iterable: (identifier)
+    body: (inline_body
+      (application
+        function: (method_reference
+          object: (identifier)
+          method: (method))
+        argument: (table
+          (entry
+            key: (identifier)
+            value: (binary_expression
+              left: (string
+                (string_content))
+              right: (field_expression
+                object: (identifier)
+                field: (identifier))))))))
+  (for_expression
+    (state_variable
+      name: (identifier)
+      value: (number))
+    body: (body
+      (assignment
+        left: (identifier)
+        right: (binary_expression
+          left: (identifier)
+          right: (number)))))
+  (call
+    function: (method_reference
+      object: (identifier)
+      method: (method))
+    arguments: (arguments
+      (anonymous_function
+        parameters: (parameter)
+        body: (body
+          (print_expression
+            (identifier))))))
+  (let_declaration
+    name: (identifier)
+    value: (lambda
+      (parameter
+        name: (identifier))
+      body: (binary_expression
+        left: (identifier)
+        right: (number))))
+  (application
+    function: (identifier)
+    argument: (identifier)
+    argument: (colon_block
+      (body
+        (application
+          function: (call
+            function: (identifier)
+            arguments: (arguments
+              (number)))
+          argument: (colon_block
+            (body
+              (application
+                function: (identifier)
+                argument: (number)))))))))

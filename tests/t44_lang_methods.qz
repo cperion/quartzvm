@@ -1,0 +1,91 @@
+-- t44: Lua/Microbe methods (`o:m a b`, `o:m ()`, `o:m`, chaining `o:m1:m2`)
+--      with JIT-folded & inlined `@get` prototype dispatch
+
+-- 1. Prototype methods on Vec2 (`Vec2@get = Vec2`)
+def Vec2 =
+    fun @call(cls, x: dbl, y: dbl) = [x = x, y = y, @meta = cls]
+    fun dot(self, o): dbl = self.x * o.x + self.y * o.y
+    fun len2(self): dbl = self.x * self.x + self.y * self.y
+    fun add(self, o) = [x = self.x + o.x, y = self.y + o.y, @meta = self@meta]
+    fun scale(self, s) = [x = self.x * s, y = self.y * s, @meta = self@meta]
+    fun neg self = [x = -self.x, y = -self.y, @meta = self@meta]
+    fun @str self = "(" .. self.x .. "," .. self.y .. ")"
+end
+Vec2@meta = [@call = Vec2@call]
+Vec2@get  = Vec2
+
+let v1 = Vec2(3.0, 4.0)
+let v2 = Vec2(1.0, 2.0)
+print (v1:dot v2)
+print (v1:len2 ())
+print v1:len2
+print ((v1:add v2):scale 2.0)
+print (v1:neg:scale 3.0)
+
+-- Receiver expression is evaluated exactly once!
+var calls = 0
+fun make_v(x, y) =
+    calls = calls + 1
+    Vec2(x, y)
+end
+print ((make_v(2.0, 3.0)):dot v2)
+print calls
+
+-- 2. Multi-hop prototype inheritance (`Dog` -> `Animal`)
+def Animal =
+    fun greet(self, who) = self.name .. " greets " .. who
+    fun legs self = 4
+end
+Animal@get = Animal
+
+def Dog =
+    fun speak self = self.name .. ": woof"
+    @meta = [@get = Animal]
+end
+Dog@get = Dog
+
+let rex = [name = "Rex", @meta = Dog]
+print rex:speak
+print (rex:greet "world")
+print rex:legs
+
+-- 3. Own-table methods + trailing colon block method
+def Counter =
+    n = 10
+    fun inc(self, d) =
+      self.n = self.n + d; self.n
+    end
+    fun get self = self.n
+    fun apply(self, block) = block self
+end
+print (Counter:inc 5)
+print Counter:get
+Counter:apply:
+    print (n + 100)
+end
+
+-- 4. Methods on `string` (`grow(u8)` with `@meta = string`)
+string@get = string
+string.slice = fun (self, start, len) do
+    let out = grow.u8 0
+    out@meta = string
+    var i = 0
+    for i < len do
+        out:push self[start + i]
+        i = i + 1
+    end
+    out
+end
+print ("hello world":slice(6, 5))
+
+-- 5. Head-sugar with method RHS + tight hot loop (0 generic fallbacks!)
+int n2 = v1:len2 ()
+print n2
+
+var acc: dbl = 0.0
+var i: int = 0
+for i < 200 do
+    acc = acc + (v1:dot v2) + v2:len2
+    i = i + 1
+end
+print acc

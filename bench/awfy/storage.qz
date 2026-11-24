@@ -1,0 +1,47 @@
+-- AWFY Storage (ported from are-we-fast-yet/benchmarks/Lua/storage.lua)
+fun imod(a, m) = a - (int (a / m)) * m
+
+def Random =
+  fun new cls = [seed = 74755, @meta = cls]
+  fun next self =
+    let s = self.seed * 1309 + 13849
+    let r = s - (int (s / 65536.0)) * 65536
+    self.seed = r
+    r
+  end
+end
+Random@get = Random
+
+def Storage =
+  fun new cls = [count = 0, @meta = cls]
+  fun build_tree_depth(self, depth, random) =
+    self.count = self.count + 1
+    if depth == 1 then
+      grow.val (imod(random:next(), 10) + 1)
+    else
+      let arr = grow.val 4
+      var i = 0
+      for i < 4:
+        arr[i] = self:build_tree_depth(depth - 1, random)
+        i = i + 1
+      end
+      arr
+    end
+  end
+  fun benchmark self =
+    let random = Random:new()
+    self.count = 0
+    self:build_tree_depth(7, random)
+    self.count
+  end
+end
+Storage@get = Storage
+
+let bench = Storage:new()
+var ok = true
+var iter = 0
+for iter < 100:
+  if bench:benchmark() != 5461 then ok = false end
+  iter = iter + 1
+end
+print ok

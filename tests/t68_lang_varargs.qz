@@ -1,0 +1,23 @@
+-- t68: variadic functions — `(a, rest...)` receives the extra arguments as a list; `f(a, xs...)` spreads a list
+fun count(xs...) = xs.len
+fun first_and_rest(a, rest...) = a .. ":" .. str rest.len
+print count()
+print count(1, 2, 3)
+print first_and_rest("x")
+print first_and_rest("x", 1, 2)
+fun sum(xs...) =
+  var s = 0
+  for x in xs do s = s + x end
+  s
+end
+print sum(1, 2, 3, 4)
+let g = sum                                -- a dynamic call: the VM packs
+print g(10, 20)
+print g()
+let nums = [5, 6, 7]
+print sum(nums...)                         -- spread
+print sum(1, nums...)
+let h = fun (a, more...) do a + more.len end
+print h(100, 1, 1, 1)
+let lam = do(xs...) xs.len
+print lam(1, 2)

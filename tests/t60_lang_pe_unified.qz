@@ -1,0 +1,55 @@
+-- t60: unified Transition-1 PE + residualization + Main-VM comptime
+-- 1. Mixed static+dynamic virtual record (F_VOBJ): static fields fold even when another field is dynamic
+fun mixed_rec n =
+    let m = def
+        pi = 3
+        scale = fun x do x * 10 end
+        dyn = n + 1
+    end
+    m.scale m.pi + m.dyn
+end
+print mixed_rec 7
+print mixed_rec 12
+
+-- 2. Pure non-escaping virtual record: completely virtualized away (zero NEWOBJ)
+fun pure_rec n =
+    let cfg = def a = 4; b = 6; mul = fun(x, y) do x * y end end
+    cfg.mul(cfg.a + n, cfg.b)
+end
+print pure_rec 2
+print pure_rec 5
+
+-- 3. Virtual curried partial application (F_VCLO) with dynamic final argument -> CALL_STATIC to flat worker
+fun add3 a b c = a * 100 + b * 10 + c
+fun use_vclo x =
+    let f1 = add3 1
+    let f2 = f1 2
+    f2 x
+end
+print use_vclo 3
+print use_vclo 9
+
+-- 4. Escaping curried partial application preserves closure identity while specializing direct calls
+let p1 = add3 4
+print (p1 == p1)
+print p1 5 6
+fun call2 f = f 7 8
+print call2 p1
+
+-- 5. Mutable string inside a function (once == 0): must NOT share one immortal ObjGrow across calls
+fun make_tag s =
+    let buf = "pre:" .. s
+    buf:push 33
+    buf
+end
+let a = make_tag "one"
+let b = make_tag "two"
+print a
+print b
+
+-- 6. Comptime VM execution with control flow + dead impure branch (lazy LBBV does not falsely abandon)
+fun safe_comptime x =
+    if x > 0 then x * x else print "impure"; 0 end
+end
+print safe_comptime 9
+print safe_comptime (-2)

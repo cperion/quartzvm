@@ -1,0 +1,66 @@
+-- Virtual closures stress test: currying, nested captures, escape sharing, branches, loops, GC
+-- 1. Deep currying with runtime values & doubles (zero-alloc)
+fun f4 a b c d = a * 1000.0 + b * 100.0 + c * 10.0 + d
+fun sum_curried(n, acc) =
+  if n == 0 then acc
+  else sum_curried(n - 1, acc + f4 1.0 2.0 (n * 0.5) 4.0) end
+end
+print sum_curried(100, 0.0)
+
+-- 2. Branch returning different virtual closures (BBV versions on K_VCLO!)
+fun pick(flag, k) =
+  let f = if flag then do(x) x + k else do(x) x * k end
+  f 7
+end
+print pick(true, 10)
+print pick(false, 10)
+
+-- 3. Virtual closure surviving a non-inlined recursive call
+fun fib n = if n < 2 then n else fib (n - 1) + fib (n - 2) end
+fun survive(a, b) =
+  let g = do(x) x * a + b
+  let r = fib 10
+  g r
+end
+print survive(3, 5)
+
+-- 4. Escaping closure with shared local alias (identity preserved!)
+fun escape_share k =
+  let f = do(x) x + k
+  let box = [fn = f]
+  (box.fn == f)
+end
+print escape_share 42
+
+-- 5. Nested virtual closures escaping together + GC churn
+fun make_nested(a, b, c) =
+  let inner = do(x) x + a
+  let mid = do(x) inner (x * b)
+  do(x) mid x + c
+end
+fun churn_nested(i, acc) =
+  if i == 0 then acc
+  else
+    let h = make_nested(i, 2, 3)
+    churn_nested(i - 1, acc + h 5)
+  end
+end
+print churn_nested(200, 0)
+
+-- 6. Self-capturing recursive closure escaping past inline cap
+fun make_rec base =
+  fun rec n =
+    if n <= 0 then base else n + rec (n - 1) end
+  end
+  rec
+end
+let r10 = make_rec 100
+print r10 10
+
+-- 7. Constant closure in table (upv_immutable folding across GC!)
+fun mk_const_scale k = do(x) x * k
+let S = [ f = mk_const_scale 13 ]
+fun use_const_scale(n, acc) =
+  if n == 0 then acc else use_const_scale(n - 1, acc + S.f n) end
+end
+print use_const_scale(50, 0)

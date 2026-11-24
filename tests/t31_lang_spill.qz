@@ -1,0 +1,37 @@
+-- stack pressure: the scratch stack holds 3 values and is empty at every call
+fun f a = a + 1
+fun g(a, b) = a - b
+fun h(a, b, c, d, e) = a * 10000 + b * 1000 + c * 100 + d * 10 + e
+fun id x = x
+let a = id 2
+let b = id 3
+let c = id 5
+let d = id 7
+print ((a * b) + (c * d)) * ((d - c) + (b * a))                   -- 328
+print ((a * (b + (c * (d + (a * (b + c)))))))                        -- 236
+print f (f (f a)) + f b * f c                                        -- 29
+print g(f a, g(f b, f c))                                        -- 5
+print h(1, f 1, g(9, 6), f (f 2), id 5)                             -- 12345
+print (a - f b) * (g(c, f d) - f (g(a, b)))                            -- 6
+print (if f a > b then g(10, f 1) else 0 end) + f (if a < b then 1 else 2 end)   -- 2
+def o = x = f 1, y = a + b * c, z = g(f d, f c), w = 4 end
+print o.x + o.y + o.z + o.w                                          -- 25
+o.y = f (o.x) + g(o.z, 1)
+print o.y                                                            -- 4
+fun add(a, b) = a + b
+fun mk x = add
+print mk(0)(20, 22)                                                  -- 42 (the result of mk(0) is called)
+fun apply(h, x, y) = h(x, y)
+print apply(g, 50, 8)                                                   -- 42
+print apply(if a > b then add else g end, 50, 8)                      -- 42
+fun deep(n, acc) =                     -- real calls + a self tail call
+  if n == 0 then acc else deep(n - 1, acc + f (id n)) end
+end
+print deep(100, 0)                                                     -- 5150
+fun shadow x =
+  let y = x * 2
+  let y = y + 1
+  let z = let y = 100 in y + x end
+  y + z
+end
+print shadow 5                                                       -- 116

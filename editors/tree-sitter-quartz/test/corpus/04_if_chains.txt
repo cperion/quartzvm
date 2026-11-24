@@ -1,0 +1,66 @@
+================================================================================
+if chains
+================================================================================
+
+if a then 1
+else if b then 2
+else 3 end end
+def t = fun k x = x + 1, y = 2 end
+p.@get = fun (p, seg) do p.x endall
+f(a, xs...) -1 @.io t.end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (if_expression
+    condition: (identifier)
+    consequence: (inline_body
+      (number))
+    alternative: (inline_body
+      (if_expression
+        condition: (identifier)
+        consequence: (inline_body
+          (number))
+        alternative: (inline_body
+          (number)))))
+  (table_definition
+    name: (identifier)
+    (function_definition
+      name: (identifier)
+      parameters: (parameter)
+      body: (binary_expression
+        left: (identifier)
+        right: (number)))
+    (entry
+      key: (identifier)
+      value: (number)))
+  (assignment
+    left: (field_expression
+      object: (identifier)
+      field: (meta_name))
+    right: (anonymous_function
+      parameters: (parameters
+        (parameter
+          name: (identifier))
+        (parameter
+          name: (identifier)))
+      body: (inline_body
+        (field_expression
+          object: (identifier)
+          field: (identifier)))))
+  (endall)
+  (application
+    function: (call
+      function: (identifier)
+      arguments: (arguments
+        (identifier)
+        (spread
+          (identifier))))
+    argument: (negative_argument
+      (number))
+    argument: (field_expression
+      object: (meta_root)
+      field: (identifier))
+    argument: (field_expression
+      object: (identifier)
+      field: (identifier))))

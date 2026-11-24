@@ -1,0 +1,19 @@
+-- trees.qz — Recursive binary tree allocation, traversal & GC (depth 14 x 12 rounds)
+fun make_tree d =
+  if d == 0 then [l = nil, r = nil]
+  else [l = make_tree (d - 1), r = make_tree (d - 1)] end
+end
+
+fun check_tree n =
+  if n.l == nil then 1
+  else 1 + check_tree n.l + check_tree n.r end
+end
+
+var sum = 0
+var r = 0
+for r < 12:
+  let t = make_tree 14
+  sum = sum + check_tree t
+  r = r + 1
+end
+print sum

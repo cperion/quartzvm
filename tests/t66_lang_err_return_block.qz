@@ -1,0 +1,5 @@
+fun f xs =
+  xs:each do x:
+    return x
+  end
+end

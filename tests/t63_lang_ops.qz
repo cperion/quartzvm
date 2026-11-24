@@ -1,0 +1,102 @@
+-- t63: logical (`and`, `or`, `not` with short-circuiting & `@and`/`@or`/`@not` overloads),
+--      modulo & bitwise (`%`, `&`, `|`, `^`, `~`, `<<`, `>>` + overloads), and `g:push v`
+
+-- 1. Short-circuiting `and` / `or` and `not`
+var side = 0
+fun bump x =
+  side = side + 1; x
+end
+
+print (false and bump 1)
+print (nil and bump 2)
+print side
+print (true and bump 42)
+print (10 and 20)
+print side
+
+print (true or bump 3)
+print (99 or bump 4)
+print side
+print (false or bump 77)
+print (nil or "fallback")
+print side
+
+print (not true)
+print (not false)
+print (not nil)
+print (not 0)
+print (not "")
+print (not (1 == 2))
+print (not 1 == 2)
+print (not "hi" is int)
+
+-- 2. Precedence: bitwise binds tighter than comparisons, comparisons tighter than `not`/`and`/`or`
+print (5 & 1 == 1)
+print (6 & 1 == 0)
+print (1 << 3 | 1 << 1)
+print (100 >> 2)
+print (17 % 5)
+print (-17 % 5)
+print (12 ^ 10)
+print (~0)
+print (~(-1))
+print (255 & ~15)
+print (1 << 4 + 1)
+
+-- 3. Dynamic (non-constant) modulo & bitwise in JIT loops
+fun bit_mix(n) =
+    var acc = 0
+    var i = 1
+    for i <= n do
+        let a = (i << 3) ^ (i >> 1)
+        let b = (a | 7) & (~3)
+        acc = acc + (b % 97)
+        i = i + 1
+    end
+    acc
+end
+print (bit_mix 200)
+
+-- 4. Metatable overloads (`@and`, `@or`, `@not`, `@mod`, `@band`, `@bor`, `@bxor`, `@bnot`, `@shl`, `@shr`)
+let ExprM = []
+fun E s = [ s = s, @meta = ExprM ]
+ExprM@str  = fun e do e.s end
+ExprM@and  = fun (a, b) do E ("(" .. a.s .. " && " .. b.s .. ")") end
+ExprM@or   = fun (a, b) do E ("(" .. a.s .. " || " .. b.s .. ")") end
+ExprM@not  = fun a      do E ("!" .. a.s) end
+ExprM@mod  = fun (a, b) do E ("(" .. a.s .. " % " .. b.s .. ")") end
+ExprM@band = fun (a, b) do E ("(" .. a.s .. " & " .. b.s .. ")") end
+ExprM@bor  = fun (a, b) do E ("(" .. a.s .. " | " .. b.s .. ")") end
+ExprM@bxor = fun (a, b) do E ("(" .. a.s .. " ^ " .. b.s .. ")") end
+ExprM@bnot = fun a      do E ("~" .. a.s) end
+ExprM@shl  = fun (a, b) do E ("(" .. a.s .. " << " .. b.s .. ")") end
+ExprM@shr  = fun (a, b) do E ("(" .. a.s .. " >> " .. b.s .. ")") end
+
+let x = E "x"
+let y = E "y"
+let z = E "z"
+print (x and y or not z)
+print ((x << y) | (z & ~x))
+print ((x ^ y) % (z >> x))
+
+-- Hot loop over overloaded operators (tests JIT meta-hook inlining)
+var k = 0
+var last = nil
+for k < 50 do
+    last = (not x) and (y or z)
+    k = k + 1
+end
+print last
+
+-- 5. `g:push v` on plain grows and strings
+let g = grow ()
+var j = 0
+for j < 10 do
+    g:push (j * j)
+    j = j + 1
+end
+print g.len
+print g[9]
+let s = "hi" .. ""
+s:push 33
+print s

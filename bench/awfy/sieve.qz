@@ -1,0 +1,35 @@
+-- AWFY Sieve (ported from are-we-fast-yet/benchmarks/Lua/sieve.lua)
+fun sieve(flags, size) =
+  var prime_count = 0
+  var i = 2
+  for i <= size:
+    if flags[i - 1] then
+      prime_count = prime_count + 1
+      var k = i + i
+      for k <= size:
+        flags[k - 1] = false
+        k = k + i
+      end
+    end
+    i = i + 1
+  end
+  prime_count
+end
+
+fun run_once() =
+  let flags = grow.val 5000
+  var i = 0
+  for i < 5000:
+    flags[i] = true
+    i = i + 1
+  end
+  sieve(flags, 5000)
+end
+
+var ok = true
+var iter = 0
+for iter < 200:
+  if run_once() != 669 then ok = false end
+  iter = iter + 1
+end
+print ok
