@@ -17043,38 +17043,103 @@ Val VM_CC ih_LOAD_GLOBAL__t2(VM_IARGS) {
 #define TARGET_ADDR() 0
 #define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 #define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+Val VM_CC ih_LOAD_GLOBAL_MUT__r0(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__r1(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__r2(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__r3(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r3 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__r4(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r4 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__r5(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r5 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__r6(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r6 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__r7(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); g_r7 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__t0(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__t1(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC ih_LOAD_GLOBAL_MUT__t2(VM_IARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+#define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define HOLE_A ((char*)(uintptr_t)ip[1])
+#define HOLE_B ((char*)(uintptr_t)0)
+#define HOLE_C ((char*)(uintptr_t)0)
+#define A32 ((int32_t)ip[1])
+#define AU ((uint32_t)ip[1])
+#define B32 ((int32_t)0)
+#define BU ((uint32_t)0)
+#define C32 ((int32_t)0)
+#define CU ((uint32_t)0)
+#define K64() ((uint64_t)0)
+#define K64B() ((uint64_t)0)
+#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() 0
+#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 Val VM_CC ih_STORE_GLOBAL__r0(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r0; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r0; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__r1(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r1; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r1; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__r2(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r2; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r2; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__r3(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r3; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r3; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__r4(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r4; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r4; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__r5(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r5; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r5; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__r6(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r6; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r6; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__r7(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = g_r7; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = g_r7; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__t0(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = t0; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t0; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__t1(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = t1; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t1; NEXT();
 }
 Val VM_CC ih_STORE_GLOBAL__t2(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = t2; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t2; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -17109,7 +17174,7 @@ Val VM_CC ih_STORE_GLOBAL__t2(VM_IARGS) {
 #define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 #define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 Val VM_CC ih_STORE_GLOBAL_K(VM_IARGS) {
-  *(Val*)(uintptr_t)HOLE_A = K64(); NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = K64(); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT

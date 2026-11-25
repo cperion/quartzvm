@@ -161,6 +161,11 @@ typedef struct AllocState { uint8_t* cur; uint8_t* limit; } AllocState;
 /* Runtime symbols visible to stencils. */
 extern TLS_LE VmGlobals  g_vm;
 extern TLS_LE AllocState g_alloc;
+/* scope stacks S0, S1 (GC.md): bump allocation that never collects; the slow path moves to the next slab */
+extern TLS_LE AllocState g_sstk[2];
+extern int               gc_audit;
+__attribute__((preserve_all)) void* vm_salloc(uint32_t k, uint32_t size);
+void vm_sexit_audit(uint32_t k, uint8_t* saved);
 extern TLS_LE uint8_t    g_is_actor;
 __attribute__((noreturn)) void vm_error_actor_global(void);
 Val  VM_CC vm_resolve_tramp(VM_ARGS);

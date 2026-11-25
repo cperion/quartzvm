@@ -192,6 +192,9 @@ c.unit oracle = do
           g_globals[ins.a] = pop ()
         end
         case CLS_NEWOBJ     do push (mk_ptr (table_new_unrooted ())) end
+        case CLS_NEWOBJ_S   do push (mk_ptr (table_new_unrooted ())) end   -- the oracle allocates on the GC
+        case CLS_NEWGROW_S  do push (mk_ptr (grow_new(u8 (ins.a >> 1), 0, null, null))) end
+        case(CLS_SCOPE_ENTER, CLS_SCOPE_EXIT) do end
         case CLS_GETF       do s[sp - 1] = vm_getf_m(u32 (ins.a), s[sp - 1], null, null, 0, 0, 0) end
         case CLS_SETF:
           let v = pop ()

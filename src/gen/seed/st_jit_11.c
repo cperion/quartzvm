@@ -16148,41 +16148,74 @@ Val VM_CC st_LOAD_GLOBAL__t1(VM_ARGS) {
 Val VM_CC st_LOAD_GLOBAL__t2(VM_ARGS) {
   t2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
+Val VM_CC st_LOAD_GLOBAL_MUT__r0(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__r1(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__r2(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__r3(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r3 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__r4(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r4 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__r5(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r5 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__r6(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r6 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__r7(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r7 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__t0(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__t1(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
+Val VM_CC st_LOAD_GLOBAL_MUT__t2(VM_ARGS) {
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+}
 Val VM_CC st_STORE_GLOBAL__r0(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r0; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r0; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r1(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r1; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r1; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r2(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r2; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r2; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r3(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r3; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r3; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r4(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r4; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r4; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r5(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r5; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r5; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r6(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r6; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r6; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r7(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = r7; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r7; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__t0(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = t0; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t0; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__t1(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = t1; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t1; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__t2(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = t2; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t2; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL_K(VM_ARGS) {
-  *(Val*)(uintptr_t)HOLE_A = K64(); NEXT();
+  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = K64(); NEXT();
 }
 Val VM_CC st_GENERIC2__r0__r0__r0(VM_ARGS) {
   SPILL; r0 = vm_prim2_m(A32, r0, r0, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();

@@ -30,6 +30,13 @@ c.unit gc = do
   static_assert(sizeof Block <= FIRST_LINE * LINE_SIZE, "block header too big")
   enum BlockState = [ BS_FREE = 0, BS_RECYCLABLE = 1, BS_FULL = 2, BS_INUSE = 3 ]
   struct Large = [ o = ptr ObjHeader, size = usize ]
+
+  -- Scope stacks (GC.md): S0 and S1 per thread, bump pointers over 32 KiB slabs. A slab starts with a Block
+  -- header whose owner is null, so the GC never marks or sweeps what lives there (visit_obj skips it); the
+  -- slabs of a stack form a chain that is never freed while the thread lives.
+  struct SSlab = forward
+  complete SSlab [ b = Block, next = ptr SSlab, used_end = ptr u8 ]
+  static_assert(sizeof SSlab <= FIRST_LINE * LINE_SIZE, "scope slab header too big")
   complete GcHeap [
     blocks = ptr (ptr Block), nblocks = u32, capblocks = u32,
     freel = ptr (ptr Block), nfree = u32,
@@ -49,6 +56,8 @@ c.unit gc = do
   export var (arr Val DATA_STACK_SLOTS) data_stack = undef
   export var (arr CallFrame CALL_STACK_DEPTH) call_stack = undef
   export tls_le var AllocState g_alloc = undef
+  export tls_le var (arr AllocState 2) g_sstk = undef    -- S0, S1: cursor and end of the current slab
+  tls var (arr (ptr SSlab) 2) t_sbase = undef             -- each stack's first slab
   export tls_le var u8 g_is_actor = 0      -- an actor thread: mutable globals belong to the main thread
   export tls var (ptr Val) t_data_stack = undef
   export tls var (ptr CallFrame) t_call_stack = undef
@@ -64,6 +73,7 @@ c.unit gc = do
 
   export var int gc_enabled = 1
   export var int gc_stress = 0
+  export var int gc_audit = 0              -- poison freed scope-stack memory (GC.md §5)
   export var GcStats gc_stats = zero
 
   -- Generation-time helpers
@@ -156,6 +166,7 @@ c.unit gc = do
     heap_init(ref main_heap, 1, DATA_STACK_SLOTS)
     g_heap = ref main_heap
     g_alloc.cur = null; g_alloc.limit = null
+    sstack_init ()
   end
 
   export fun gc_thread_init(): void =
@@ -170,6 +181,7 @@ c.unit gc = do
     g_heap = h
     g_is_actor = 1
     g_alloc.cur = null; g_alloc.limit = null
+    sstack_init ()
   end
 
   -- Only the main heap traces g_globals, so an actor's object stored in a global would be freed by the actor's
@@ -187,6 +199,11 @@ c.unit gc = do
       free (h.blocks); free (h.freel); free (h.recyl)
       free (h.larges); free (h.mstack); free h
       free t_data_stack; free t_call_stack
+      for k in range(0, 2) do
+        var (ptr SSlab) sl = t_sbase[k]
+        for sl != null do let nx = sl.next; free sl; sl = nx end
+        t_sbase[k] = null; g_sstk[k].cur = null; g_sstk[k].limit = null
+      end
       g_heap = null; t_data_stack = null; t_call_stack = null
       g_alloc.cur = null; g_alloc.limit = null
     end
@@ -335,6 +352,82 @@ c.unit gc = do
     g_heap.roots_top = p
   end
 
+  -- ---- Scope stacks (GC.md §3) ----
+  fun sslab_of p = (ptr SSlab) (block_of (p - 1))     -- the slab a cursor is in (a cursor may sit at its end)
+  static fun new_sslab(): ptr SSlab =
+    let sl = (ptr SSlab) (aligned_alloc(usize BLOCK_SIZE, usize BLOCK_SIZE))
+    oom_check sl
+    memset(sl, 0, sizeof SSlab)                    -- b.owner = null: not a heap block
+    sl
+  end
+  static fun sstack_init(): void =
+    for k in range(0, 2) do
+      let sl = new_sslab ()
+      t_sbase[k] = sl
+      g_sstk[k].cur = (ptr u8) sl + FIRST_LINE * LINE_SIZE
+      g_sstk[k].limit = (ptr u8) sl + BLOCK_SIZE
+    end
+  end
+  -- the bump fast path ran past the slab: continue in the next one (allocated once, then reused); never collects
+  attr("preserve_all") export fun vm_salloc(k: u32, size: u32): ptr void =
+    let st = ref (g_sstk[k])
+    let sl = sslab_of (st.cur)
+    sl.used_end = st.cur
+    if sl.next == null then sl.next = new_sslab () end
+    let nx = sl.next
+    let p = (ptr u8) nx + FIRST_LINE * LINE_SIZE
+    st.cur = p + size; st.limit = (ptr u8) nx + BLOCK_SIZE
+    p
+  end
+  -- audit: SCOPE_EXIT poisons what the scope frees, from the saved cursor to the current one
+  export fun vm_sexit_audit(k: u32, saved: ptr u8): void =
+    let st = ref (g_sstk[k])
+    var (ptr u8) p = saved
+    var (ptr SSlab) sl = sslab_of saved
+    let top = sslab_of (st.cur)
+    for sl != top do
+      memset(p, 221, usize (sl.used_end - p))
+      sl = sl.next
+      p = (ptr u8) sl + FIRST_LINE * LINE_SIZE
+    end
+    if st.cur > p then memset(p, 221, usize (st.cur - p)) end
+    st.cur = saved; st.limit = (ptr u8) (sslab_of saved) + BLOCK_SIZE
+  end
+  -- unwinding (NlRec): the stacks as they were at the catch point
+  export fun gc_sstack_mark(out: ptr (ptr u8)): void =
+    out[0] = g_sstk[0].cur; out[1] = g_sstk[1].cur
+  end
+  export fun gc_sstack_reset(saved: ptr (ptr u8)): void =
+    for k in range(0, 2) do
+      if gc_audit != 0 and g_sstk[k].cur > saved[k] then vm_sexit_audit(u32 k, saved[k])
+      else g_sstk[k].cur = saved[k]; g_sstk[k].limit = (ptr u8) (sslab_of (saved[k])) + BLOCK_SIZE end
+    end
+  end
+  -- GC roots: every object on the live part of both stacks (GC.md §3)
+  static fun sstack_trace(): void =
+    for k in range(0, 2) do
+      let top = sslab_of (g_sstk[k].cur)
+      var (ptr SSlab) sl = t_sbase[k]
+      for sl != null do
+        let e = select(sl == top, g_sstk[k].cur, sl.used_end)
+        var (ptr u8) p = (ptr u8) sl + FIRST_LINE * LINE_SIZE
+        for p < e do
+          let o = (ptr ObjHeader) p
+          switch o.type:
+            for obj in MODEL.OBJECTS do
+              if obj.trace != nil then
+                case(lit(int, obj.name)) do obj.trace(o, visit_obj, visit_val) end
+              end
+            end
+          end
+          p = p + ((obj_size o + 7) & ~(u32 7))
+        end
+        if sl == top then break () end
+        sl = sl.next
+      end
+    end
+  end
+
   export fun vm_alloc_slow(size: u32, regs: ptr Val, fp: ptr Val, extent: u32, mask: u32, rawmask: u32): ptr void =
     var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = extent, rawmask = rawmask, prev = null ]
     gc_alloc(size, ref r)
@@ -414,6 +507,7 @@ c.unit gc = do
     with_lock(g_immortal_lock, fun () do
       for i in range(u32 0, g_nimmortal) do push_mark(h, g_immortals[i]) end
     end)
+    sstack_trace ()
 
     -- Mark-stack trace: generated directly from MODEL.OBJECTS!
     for h.msp != 0 do

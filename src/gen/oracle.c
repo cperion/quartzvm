@@ -310,6 +310,19 @@ static Val eval(ObjClosure *clo, Val *args, int nargs) {
         sp = sp + 1;
         break;
       }
+      case CLS_NEWOBJ_S: {
+        s[sp] = MKPTR(table_new_unrooted());
+        sp = sp + 1;
+        break;
+      }
+      case CLS_NEWGROW_S: {
+        s[sp] = MKPTR(grow_new((uint8_t)(ins.a >> 1), 0, NULL, NULL));
+        sp = sp + 1;
+        break;
+      }
+      case CLS_SCOPE_ENTER: case CLS_SCOPE_EXIT: {
+        break;
+      }
       case CLS_GETF: {
         s[sp - 1] = vm_getf_m((uint32_t)ins.a, s[sp - 1], NULL, NULL, 0, 0, 0);
         break;

@@ -86,7 +86,7 @@ fun build_cli cfg =
         dump_path = dump_path,
         jit_tier = jit_tier, jit_nofacts = jit_nofacts, jit_nosuper = jit_nosuper,
         jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline,
-        gc_stress = gc_stress, lang_nope = lang_nope, lang_fuel = lang_fuel,
+        gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope, lang_fuel = lang_fuel,
         atoi = atoi, atol = atol
       ]
 
@@ -211,7 +211,10 @@ let SHARED_OPT_ITEMS = [
     action = fun (st, v) do c.set_ref(st.jit_self_inline, st.atoi v) end ],
   [ usage = "--gc-stress",     desc = "Force GC collection at every allocation",
     kind = "exact", flags = ["--gc-stress"],
-    action = fun (st, v) do c.set_ref(st.gc_stress, 1) end ]
+    action = fun (st, v) do c.set_ref(st.gc_stress, 1) end ],
+  [ usage = "--gc-audit",      desc = "Poison freed scope-stack memory (catches use after a scope exit)",
+    kind = "exact", flags = ["--gc-audit"],
+    action = fun (st, v) do c.set_ref(st.gc_audit, 1) end ]
 ]
 let SHARED_INSPECT_ITEMS = [
   [ usage = "--uops",         desc = "Print residual 3-address micro-ops as compiled",

@@ -3794,6 +3794,444 @@ Val VM_CC st_ALLOC_GROW__t2(VM_ARGS) {
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t2 = (Val)(uintptr_t)g; NEXT();
 }
+Val VM_CC st_ALLOC_GROW_S0__r0(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r0 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__r1(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r1 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__r2(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r2 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__r3(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r3 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__r4(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r4 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__r5(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r5 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__r6(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r6 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__r7(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r7 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__t0(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  t0 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__t1(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  t1 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S0__t2(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
+  else g_sstk[0].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  t2 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__r0(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r0 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__r1(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r1 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__r2(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r2 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__r3(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r3 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__r4(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r4 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__r5(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r5 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__r6(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r6 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__r7(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r7 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__t0(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  t0 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__t1(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  t1 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S0__t2(VM_ARGS) {
+  uint8_t* p = g_sstk[0].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
+  else g_sstk[0].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  t2 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_SCOPE_ENTER_0(VM_ARGS) {
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; NEXT();
+}
+Val VM_CC st_SCOPE_EXIT_0(VM_ARGS) {
+  uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[0].cur = _p;
+  g_sstk[0].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
+}
+Val VM_CC st_SCOPE_EXIT_AUD_0(VM_ARGS) {
+  vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__r0(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r0 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__r1(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r1 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__r2(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r2 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__r3(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r3 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__r4(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r4 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__r5(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r5 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__r6(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r6 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__r7(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  r7 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__t0(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  t0 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__t1(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  t1 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_GROW_S1__t2(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + GROW_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
+  else g_sstk[1].cur = n;
+  ObjGrow* g = (ObjGrow*)p;
+  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
+  t2 = (Val)(uintptr_t)g; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__r0(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r0 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__r1(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r1 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__r2(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r2 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__r3(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r3 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__r4(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r4 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__r5(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r5 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__r6(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r6 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__r7(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  r7 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__t0(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  t0 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__t1(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  t1 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_ALLOC_TABLE_S1__t2(VM_ARGS) {
+  uint8_t* p = g_sstk[1].cur; uint8_t* n = p + TABLE_SIZE;
+  if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
+  else g_sstk[1].cur = n;
+  ObjTable* o = (ObjTable*)p;
+  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
+  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
+  t2 = (Val)(uintptr_t)o; NEXT();
+}
+Val VM_CC st_SCOPE_ENTER_1(VM_ARGS) {
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; NEXT();
+}
+Val VM_CC st_SCOPE_EXIT_1(VM_ARGS) {
+  uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[1].cur = _p;
+  g_sstk[1].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
+}
+Val VM_CC st_SCOPE_EXIT_AUD_1(VM_ARGS) {
+  vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+}
 Val VM_CC st_GROW_LEN__r0__r0(VM_ARGS) {
   r0 = (uint32_t)((ObjGrow*)(uintptr_t)r0)->len; NEXT();
 }

@@ -915,6 +915,7 @@ c.unit grow_mod = do
   complete NlRec [
     token = Val, defers = Val, v = Val, target = Val,
     trap = int, odepth = int, olsp = u32,
+    sstk = arr (ptr u8) 2,                    -- the scope stacks at the catch point (GC.md §3)
     jb = jmp_buf, cf = ptr CallFrame, roots = ptr GcRoots, r7 = Val,
     prev = ptr NlRec
   ]
@@ -924,11 +925,13 @@ c.unit grow_mod = do
     memset(rec, 0, sizeof NlRec)
     rec.token = token; rec.defers = defers; rec.trap = trap
     rec.cf = g_vm.cf; rec.roots = gc_roots_mark (); rec.r7 = g_r7
+    gc_sstack_mark (rec.sstk)
     oracle_state_save(ref (rec.odepth), ref (rec.olsp))
     rec.prev = nl_top; nl_top = rec
   end
   static fun nl_restore(rec: ptr NlRec): void =
     g_vm.cf = rec.cf; gc_roots_reset (rec.roots); g_r7 = rec.r7
+    gc_sstack_reset (rec.sstk)
     oracle_state_restore(rec.odepth, rec.olsp)
     nl_top = rec.prev
   end

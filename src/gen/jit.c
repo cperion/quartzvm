@@ -7072,6 +7072,59 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         setf(c, (uint32_t)ins.a);
         break;
       }
+      case CLS_NEWOBJ_S: {
+        int sk = (int)(ins.a & 1);
+        push_slot(js);
+        prep_write(js, REG_T0 + (int)js->depth - 1 - 0);
+        js->s[REG_T0 + (int)js->depth - 1 - 0] = dead();
+        int op = (jit_ct_mode != 0) ? UOP_ALLOC_TABLE : (sk == 0) ? UOP_ALLOC_TABLE_S0 : UOP_ALLOC_TABLE_S1;
+        tile(op + REG_T0 + (int)js->depth - 1 - 0, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)0, (uint64_t)0);
+        js->s[REG_T0 + (int)js->depth - 1 - 0] = mk(K_SHAPE, TG_TABLE, 0, 0);
+        js->s[REG_T0 + (int)js->depth - 1 - 0].rep = REP_PTR;
+        js->s[REG_T0 + (int)js->depth - 1 - 0].fresh = 1;
+        if (jit_nofacts != 0) {
+          box_reg(js, REG_T0 + (int)js->depth - 1 - 0);
+          js->s[REG_T0 + (int)js->depth - 1 - 0] = dyn();
+        }
+        break;
+      }
+      case CLS_NEWGROW_S: {
+        int sk = (int)(ins.a & 1);
+        uint32_t gk = (uint32_t)(ins.a >> 1);
+        push_slot(js);
+        prep_write(js, REG_T0 + (int)js->depth - 1 - 0);
+        js->s[REG_T0 + (int)js->depth - 1 - 0] = dead();
+        int op = (jit_ct_mode != 0) ? UOP_ALLOC_GROW : (sk == 0) ? UOP_ALLOC_GROW_S0 : UOP_ALLOC_GROW_S1;
+        tile(op + REG_T0 + (int)js->depth - 1 - 0, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)(uint64_t)gk, (uint64_t)0);
+        js->s[REG_T0 + (int)js->depth - 1 - 0] = mk(K_SHAPE, TG_GROW, gk, 0);
+        js->s[REG_T0 + (int)js->depth - 1 - 0].rep = REP_PTR;
+        js->s[REG_T0 + (int)js->depth - 1 - 0].fresh = 1;
+        if (jit_nofacts != 0) {
+          box_reg(js, REG_T0 + (int)js->depth - 1 - 0);
+          js->s[REG_T0 + (int)js->depth - 1 - 0] = dyn();
+        }
+        break;
+      }
+      case CLS_SCOPE_ENTER: case CLS_SCOPE_EXIT: {
+        int sk = (int)(ins.a & 1);
+        uint32_t slot = (uint32_t)(ins.a >> 1);
+        if (jit_ct_mode == 0) {
+          uint64_t off = fpoff(js, slot);
+          if (cls == CLS_SCOPE_ENTER) {
+            tile((sk == 0) ? UOP_SCOPE_ENTER_0 : UOP_SCOPE_ENTER_1, (uint64_t)off, 0, 0, 0, 0);
+          } else {
+            if (gc_audit != 0) {
+              tile((sk == 0) ? UOP_SCOPE_EXIT_AUD_0 : UOP_SCOPE_EXIT_AUD_1, (uint64_t)off, 0, 0, 0, 0);
+            } else {
+              tile((sk == 0) ? UOP_SCOPE_EXIT_0 : UOP_SCOPE_EXIT_1, (uint64_t)off, 0, 0, 0, 0);
+            }
+          }
+        }
+        if (slot < (uint32_t)NLOC) {
+          js->loc[slot] = dyn();
+        }
+        break;
+      }
       case CLS_NEWGROW: {
         push_slot(js);
         prep_write(js, REG_T0 + (int)js->depth - 1 - 0);

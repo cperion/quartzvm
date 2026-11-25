@@ -651,6 +651,7 @@ static void verify(Proto *p) {
   p->nver = (uint8_t *)calloc((size_t)(n + 1), 1);
   uint8_t *defmask = (uint8_t *)calloc((size_t)(n + 1), 1);
   uint8_t *fresh = (uint8_t *)calloc((size_t)(n + 1), 1);
+  uint8_t *sdep = (uint8_t *)calloc((size_t)(n + 1), 1);
   uint8_t *seen = (uint8_t *)calloc((size_t)(n + 1), 1);
   uint8_t *isstart = (uint8_t *)calloc((size_t)(n + 1), 1);
   uint32_t spc = 0;
@@ -675,6 +676,7 @@ static void verify(Proto *p) {
     int d = (int)p->depth[pc];
     uint8_t m = defmask[pc];
     uint8_t fr = fresh[pc];
+    uint8_t sd = sdep[pc];
     int cls = (int)bi->cls;
     if (d < (int)bi->pop) {
       vfail_fn(p, pc, "stack underflow");
@@ -713,6 +715,22 @@ static void verify(Proto *p) {
     }
     if (((cls == CLS_GETF) || (cls == CLS_SETF)) && ((uint32_t)ins.a >= P.nsyms)) {
       vfail_fn(p, pc, "symbol out of range");
+    }
+    if ((cls == CLS_SCOPE_ENTER) || (cls == CLS_SCOPE_EXIT)) {
+      if ((ins.a >> 1) >= (int32_t)p->nlocals) {
+        vfail_fn(p, pc, "scope slot %d out of range", (int)(ins.a >> 1));
+      }
+      if (cls == CLS_SCOPE_ENTER) {
+        if (sd >= 200) {
+          vfail_fn(p, pc, "scopes nested too deep");
+        }
+        sd = sd + 1;
+      } else {
+        if (sd == 0) {
+          vfail_fn(p, pc, "SCOPE_EXIT without an open scope");
+        }
+        sd = sd - 1;
+      }
     }
     int nd = d - (int)bi->pop + (int)bi->push;
     if (nd > 3) {
@@ -756,6 +774,9 @@ static void verify(Proto *p) {
     if ((cls == CLS_CALL_STATIC) || (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S)) {
       bool is_dyn = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S);
       bool is_tail = (cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S);
+      if (is_tail && (sd != 0)) {
+        vfail_fn(p, pc, "TAILCALL with %d open scope(s)", (int)sd);
+      }
       int nargs = 0;
       if (is_dyn) {
         nargs = (int)ins.a;
@@ -785,6 +806,9 @@ static void verify(Proto *p) {
       if (is_tail) {
         continue;
       }
+    }
+    if (((cls == CLS_RET) || (cls == CLS_RET_PASS) || (cls == CLS_RET_N)) && (sd != 0)) {
+      vfail_fn(p, pc, "return with %d open scope(s)", (int)sd);
     }
     if ((cls == CLS_RET) || (cls == CLS_RET_PASS)) {
       if (d != 0) {
@@ -839,11 +863,15 @@ static void verify(Proto *p) {
         p->depth[s] = (uint8_t)nd;
         defmask[s] = m;
         fresh[s] = fr;
+        sdep[s] = sd;
         work[nw] = s;
         nw = nw + 1;
       } else {
         if ((int)p->depth[s] != nd) {
           vfail_fn(p, pc, "inconsistent stack depth at join (pc %u: %d vs %d)", s, (int)p->depth[s], nd);
+        }
+        if (sdep[s] != sd) {
+          vfail_fn(p, pc, "inconsistent scopes at join (pc %u: %d vs %d)", s, (int)sdep[s], (int)sd);
         }
         if (((defmask[s] & m) != defmask[s]) || ((fresh[s] & fr) != fresh[s])) {
           defmask[s] = defmask[s] & m;
@@ -941,6 +969,7 @@ static void verify(Proto *p) {
   }
   free(defmask);
   free(fresh);
+  free(sdep);
   free(seen);
   free(isstart);
   free(work);
@@ -1917,6 +1946,38 @@ static void emit_stmt(FnSrc *cf, QNode *n) {
         emit_binopi_s(cf, n, BC_SUB_SI);
         return;
       }
+      bool cond_10 = strcmp(op + 1, "cope.enter.s0") == 0;
+      if (cond_10) {
+        if (k != 2) {
+          die("scope.enter.k local");
+        }
+        add_item(cf, BC_SCOPE_ENTER, (int32_t)parse_int(q_need_atom(n->kids[1], "local")) * 2 + 0, ARG_U, NULL);
+        return;
+      }
+      bool cond_11 = strcmp(op + 1, "cope.exit.s0") == 0;
+      if (cond_11) {
+        if (k != 2) {
+          die("scope.exit.k local");
+        }
+        add_item(cf, BC_SCOPE_EXIT, (int32_t)parse_int(q_need_atom(n->kids[1], "local")) * 2 + 0, ARG_U, NULL);
+        return;
+      }
+      bool cond_12 = strcmp(op + 1, "cope.enter.s1") == 0;
+      if (cond_12) {
+        if (k != 2) {
+          die("scope.enter.k local");
+        }
+        add_item(cf, BC_SCOPE_ENTER, (int32_t)parse_int(q_need_atom(n->kids[1], "local")) * 2 + 1, ARG_U, NULL);
+        return;
+      }
+      bool cond_13 = strcmp(op + 1, "cope.exit.s1") == 0;
+      if (cond_13) {
+        if (k != 2) {
+          die("scope.exit.k local");
+        }
+        add_item(cf, BC_SCOPE_EXIT, (int32_t)parse_int(q_need_atom(n->kids[1], "local")) * 2 + 1, ARG_U, NULL);
+        return;
+      }
       break;
     }
     case 114: {
@@ -2075,6 +2136,16 @@ static void emit_stmt(FnSrc *cf, QNode *n) {
           P.has_meta = 1;
         }
         add_item(cf, BC_SETF, (int32_t)sym, ARG_U, NULL);
+        return;
+      }
+      bool cond_5 = strcmp(op + 1, "bj.new.s0") == 0;
+      if (cond_5) {
+        add_item(cf, BC_NEWOBJ_S, 0, ARG_U, NULL);
+        return;
+      }
+      bool cond_6 = strcmp(op + 1, "bj.new.s1") == 0;
+      if (cond_6) {
+        add_item(cf, BC_NEWOBJ_S, 1, ARG_U, NULL);
         return;
       }
       break;
@@ -2330,6 +2401,36 @@ static void emit_stmt(FnSrc *cf, QNode *n) {
       bool cond_13 = strcmp(op + 1, "row.set.s") == 0;
       if (cond_13) {
         emit_binop_s(cf, n, BC_SETI);
+        return;
+      }
+      bool cond_14 = strcmp(op + 1, "row.new.s0") == 0;
+      if (cond_14) {
+        if (k != 2) {
+          die("grow.new.sk kind");
+        }
+        int t;
+        if (n->kids[1]->k == QN_UNIT) {
+          t = 0;
+        } else {
+          t = grow_kind_of(q_need_atom(n->kids[1], "kind"));
+        }
+        int gk = t;
+        add_item(cf, BC_NEWGROW_S, (int32_t)gk * 2 + 0, ARG_U, NULL);
+        return;
+      }
+      bool cond_15 = strcmp(op + 1, "row.new.s1") == 0;
+      if (cond_15) {
+        if (k != 2) {
+          die("grow.new.sk kind");
+        }
+        int t;
+        if (n->kids[1]->k == QN_UNIT) {
+          t = 0;
+        } else {
+          t = grow_kind_of(q_need_atom(n->kids[1], "kind"));
+        }
+        int gk = t;
+        add_item(cf, BC_NEWGROW_S, (int32_t)gk * 2 + 1, ARG_U, NULL);
         return;
       }
       break;
@@ -3521,6 +3622,22 @@ void asm_dump(Program *prog, FILE *out) {
         }
         case BC_NEWOBJ: {
           fputs("    obj.new ()\n", out);
+          break;
+        }
+        case BC_NEWOBJ_S: {
+          fprintf(out, "    obj.new.s%d ()\n", (int)ins.a);
+          break;
+        }
+        case BC_NEWGROW_S: {
+          fprintf(out, "    grow.new.s%d %s\n", (int)(ins.a & 1), gk_names[((ins.a >> 1) < 5) ? (ins.a >> 1) : 0]);
+          break;
+        }
+        case BC_SCOPE_ENTER: {
+          fprintf(out, "    scope.enter.s%d %d\n", (int)(ins.a & 1), (int)(ins.a >> 1));
+          break;
+        }
+        case BC_SCOPE_EXIT: {
+          fprintf(out, "    scope.exit.s%d %d\n", (int)(ins.a & 1), (int)(ins.a >> 1));
           break;
         }
         case BC_GETF: {

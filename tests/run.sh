@@ -5,7 +5,7 @@
 # Every (file, mode) pair is a parallel job (JOBS, default: all cores); pass file names to run a subset.
 cd "$(dirname "$0")/.."
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
-MODES=("" "--no-facts" "--gc-stress" "--no-facts --gc-stress" "--interp" "--interp --no-facts" "--interp --gc-stress")
+MODES=("" "--no-facts" "--gc-stress" "--no-facts --gc-stress" "--gc-audit" "--gc-audit --gc-stress" "--interp" "--interp --no-facts" "--interp --gc-stress" "--interp --gc-audit")
 oracle() {                       # oracle output (and the .expect check) for one file
   t=$1; k=$2; bin=./quartz; [[ "$t" == *.qasm ]] && bin=./qvm
   $bin --oracle "$t" > "$D/$k.exp" 2>&1; rc=$?

@@ -3496,6 +3496,33 @@ c.unit jit = do
           getf(c, u32 (ins.a))
         end
         case(CLS_SETF) do if jit_ct_mode != 0 then ct_emit_guard(js, TOS(js, 1), 1) end; setf(c, u32 (ins.a)) end
+        case(CLS_NEWOBJ_S) do
+          -- a scope-stack table (GC.md); in a comptime run it is a GC (published) allocation like any other
+          let sk = int (ins.a & 1)
+          push_slot js; prep_write(js, TOS(js, 0)); js.s[TOS(js, 0)] = dead ()
+          let op = select(jit_ct_mode != 0, UOP_ALLOC_TABLE, select(sk == 0, UOP_ALLOC_TABLE_S0, UOP_ALLOC_TABLE_S1))
+          tGC(U1(op, TOS(js, 0)), js, 0, 0)
+          js.s[TOS(js, 0)] = mk(K_SHAPE, TG_TABLE, 0, 0); js.s[TOS(js, 0)].rep = REP_PTR; js.s[TOS(js, 0)].fresh = 1
+          if jit_nofacts != 0 then box_reg(js, TOS(js, 0)); js.s[TOS(js, 0)] = dyn () end
+        end
+        case(CLS_NEWGROW_S) do
+          let sk = int (ins.a & 1); let gk = u32 (ins.a >> 1)
+          push_slot js; prep_write(js, TOS(js, 0)); js.s[TOS(js, 0)] = dead ()
+          let op = select(jit_ct_mode != 0, UOP_ALLOC_GROW, select(sk == 0, UOP_ALLOC_GROW_S0, UOP_ALLOC_GROW_S1))
+          tGC(U1(op, TOS(js, 0)), js, u64 gk, 0)
+          js.s[TOS(js, 0)] = mk(K_SHAPE, TG_GROW, gk, 0); js.s[TOS(js, 0)].rep = REP_PTR; js.s[TOS(js, 0)].fresh = 1
+          if jit_nofacts != 0 then box_reg(js, TOS(js, 0)); js.s[TOS(js, 0)] = dyn () end
+        end
+        case(CLS_SCOPE_ENTER, CLS_SCOPE_EXIT) do
+          let sk = int (ins.a & 1); let slot = u32 (ins.a >> 1)
+          if jit_ct_mode == 0 then
+            let off = fpoff(js, slot)
+            if cls == CLS_SCOPE_ENTER then tA(select(sk == 0, UOP_SCOPE_ENTER_0, UOP_SCOPE_ENTER_1), off)
+            else if gc_audit != 0 then tA(select(sk == 0, UOP_SCOPE_EXIT_AUD_0, UOP_SCOPE_EXIT_AUD_1), off)
+            else tA(select(sk == 0, UOP_SCOPE_EXIT_0, UOP_SCOPE_EXIT_1), off) end end
+          end
+          if slot < u32 NLOC then js.loc[slot] = dyn () end     -- holds a raw cursor, written by the stencil
+        end
         case(CLS_NEWGROW) do
           push_slot js; prep_write(js, TOS(js, 0)); js.s[TOS(js, 0)] = dead ()
           tGC(U1(UOP_ALLOC_GROW, TOS(js, 0)), js, u64 (u32 (ins.a)), 0)

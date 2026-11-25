@@ -78,7 +78,7 @@ c.unit lang = do
   -- direct `asm_fn_op` / `asm_fn_opr` / `asm_fn_jmp` / `asm_fn_bind` C calls (zero text round-trip!).
   fun E0(f, op) =
     if op == "bind TOP"              then asm_fn_bind(f.fid, 0); return nil end
-    if op == "jmp TOP"               then asm_fn_jmp(f.fid, BC_JMP, 0); return nil end
+    if op == "jmp TOP"               then sa_exit_all f; asm_fn_jmp(f.fid, BC_JMP, 0); return nil end
     if op == "bnot.s ()"             then asm_fn_op(f.fid, BC_BNOT_S, 0); return nil end
     if op == "neg.s ()"              then asm_fn_op(f.fid, BC_NEG_S, 0); return nil end
     if op == "not.s ()"              then asm_fn_op(f.fid, BC_NOT_S, 0); return nil end
@@ -86,7 +86,7 @@ c.unit lang = do
     if op == "lt.s ()"               then asm_fn_op(f.fid, BC_LT_S, 0); return nil end
     if op == "call_s.s 1"            then asm_fn_op(f.fid, BC_CALL_S, 1); return nil end
     if op == "call_s.s 2"            then asm_fn_op(f.fid, BC_CALL_S, 2); return nil end
-    if op == "tailcall_s.s 1"        then asm_fn_op(f.fid, BC_TAILCALL_S, 1); return nil end
+    if op == "tailcall_s.s 1"        then sa_exit_all f; asm_fn_op(f.fid, BC_TAILCALL_S, 1); return nil end
     if op == "drop ()"               then asm_fn_op(f.fid, BC_DROP, 0); return nil end
     if op == "dup ()"                then asm_fn_op(f.fid, BC_DUP, 0); return nil end
     if op == "swap ()"               then asm_fn_op(f.fid, BC_SWAP, 0); return nil end
@@ -116,8 +116,8 @@ c.unit lang = do
     if op == "push.i 2"              then asm_fn_op(f.fid, BC_PUSH_I, 2); return nil end
     if op == "ret.count ()"          then asm_fn_op(f.fid, BC_PUSH_NRETS, 0); return nil end
     if op == "ret.get 1"             then asm_fn_op(f.fid, BC_GET_RET, 1); return nil end
-    if op == "ret.n 0"               then asm_fn_op(f.fid, BC_RET_N, 0); return nil end
-    if op == "ret.s ()"              then asm_fn_op(f.fid, BC_RET, 0); return nil end
+    if op == "ret.n 0"               then sa_exit_all f; asm_fn_op(f.fid, BC_RET_N, 0); return nil end
+    if op == "ret.s ()"              then sa_exit_all f; asm_fn_op(f.fid, BC_RET, 0); return nil end
     if op == "type.check.s ()"       then asm_fn_op(f.fid, BC_CHECK, 0); return nil end
     if op == "type.is.s ()"          then asm_fn_op(f.fid, BC_IS, 0); return nil end
     @.error ("lang: unknown E0 op: " .. op)
@@ -129,11 +129,11 @@ c.unit lang = do
     if fmt == "jf L%d"               then asm_fn_jmp(f.fid, BC_JF,  int (args[0]) + 1); return nil end
     if fmt == "jt L%d"               then asm_fn_jmp(f.fid, BC_JT,  int (args[0]) + 1); return nil end
     if fmt == "call %s"              then asm_fn_op(f.fid, BC_CALL_STATIC, i32 (asm_fn_const_fn(f.fid, args[0]))); return nil end
-    if fmt == "tailcall %s"          then asm_fn_op(f.fid, BC_TAILCALL_STATIC, i32 (asm_fn_const_fn(f.fid, args[0]))); return nil end
+    if fmt == "tailcall %s"          then sa_exit_all f; asm_fn_op(f.fid, BC_TAILCALL_STATIC, i32 (asm_fn_const_fn(f.fid, args[0]))); return nil end
     if fmt == "clo.alloc %s"         then asm_fn_op(f.fid, BC_NEWCLO, i32 (asm_fn_const_fn(f.fid, args[0]))); return nil end
     if fmt == "push.k %s"            then asm_fn_op(f.fid, BC_PUSH_K, i32 (asm_fn_const_fn(f.fid, args[0]))); return nil end
     if fmt == "call_s.s %d"          then asm_fn_op(f.fid, BC_CALL_S, i32 (args[0])); return nil end
-    if fmt == "tailcall_s.s %d"      then asm_fn_op(f.fid, BC_TAILCALL_S, i32 (args[0])); return nil end
+    if fmt == "tailcall_s.s %d"      then sa_exit_all f; asm_fn_op(f.fid, BC_TAILCALL_S, i32 (args[0])); return nil end
     if fmt == "global.get %s"        then asm_fn_op(f.fid, BC_GETG, i32 (asm_global (args[0]))); return nil end
     if fmt == "global.set.s %s"      then asm_fn_op(f.fid, BC_SETG, i32 (asm_global (args[0]))); return nil end
     if fmt == "obj.get.s sym.%s"     then asm_fn_op(f.fid, BC_GETF, i32 (asm_intern_sym (args[0]))); return nil end
@@ -157,7 +157,7 @@ c.unit lang = do
     if fmt == "stl r%d %d"           then asm_fn_opr(f.fid, BC_STL_R, int (args[0]), i32 (args[1])); return nil end
     if fmt == "stl r0 %d"            then asm_fn_opr(f.fid, BC_STL_R, 0, i32 (args[0])); return nil end
     if fmt == "ret.get %d"           then asm_fn_op(f.fid, BC_GET_RET, i32 (args[0])); return nil end
-    if fmt == "ret.n %d"             then asm_fn_op(f.fid, BC_RET_N, i32 (args[0])); return nil end
+    if fmt == "ret.n %d"             then sa_exit_all f; asm_fn_op(f.fid, BC_RET_N, i32 (args[0])); return nil end
     if fmt == "upv.get %d"           then asm_fn_op(f.fid, BC_GETU, i32 (args[0])); return nil end
     if fmt == "upv.set.s %d"         then asm_fn_op(f.fid, BC_SETU, i32 (args[0])); return nil end
     @.error ("lang: unknown Ef fmt: " .. fmt)
@@ -524,7 +524,9 @@ c.unit lang = do
     type = ptr Node, gname = arr char 48, next = ptr Var,
     pkind = int,                 -- the kind it was bound with (partial evaluation may change `kind`)
     seq = int,                   -- binding order
-    pv = ptr Var                 -- its state when parsing ended (instantiation copies it)
+    pv = ptr Var,                -- its state when parsing ended (instantiation copies it)
+    -- scope allocation: the analysis it belongs to, the scope it is declared in, the sites that flow into it
+    sa_gen = int, sa_sc = int, sa_sites = ptr (ptr Node), sa_n = int, sa_cap = int
   ]
   complete Node [
     k = int, line = int, op = int, n = int, tail = int, juxt = int,
@@ -537,7 +539,10 @@ c.unit lang = do
     ivars = ptr (ptr Var), nivars = int,
     step_var = ptr Var, st_var = ptr Var,
     hc = i8, nd = i8, eff = i8, mc = i8,
-    ct_fail = u8, packed = u8
+    ct_fail = u8, packed = u8,
+    -- scope allocation (GC.md §2): the analysis it belongs to, a site, its class (0 GC, 1 local, 2 destination),
+    -- its uses (escapes, returned, bound outside its scope), its scope (a loop's: its body's), a tail call
+    sa_gen = int, sa_site = u8, sa_k = u8, sa_esc = u8, sa_ret = u8, sa_out = u8, sa_tc = u8, sa_sc = int
   ]
 
   struct Upv = [ in_local = int, is_self = int, orig = ptr Var, src_var = ptr Var, src_idx = int ]
@@ -561,7 +566,14 @@ c.unit lang = do
     src = ptr Node, src_ret = ptr Node,
     fv = ptr (ptr Var), nfv = int, fv_bad = int,
     origin = ptr Fn, capv = ptr (ptr Var),
-    lifted = ptr Fn
+    lifted = ptr Fn,
+    -- scope allocation (GC.md §2): analysis state (0 none, 1 running, 2 done) and generation; summary: which
+    -- parameters escape, whether it builds at its destination; this version's destination (0 heap, 1 S0, 2 S1)
+    -- and the versions of an original; codegen: on, scope tree and which scopes hold local sites, open scopes
+    sa_state = int, sa_gen = int, sa_pesc = arr u8 8, sa_pn = arr (ptr Node) 8, sa_builds = int,
+    sa_D = int, sa_ver = arr (ptr Fn) 3, sa_on = int,
+    sa_nsc = int, sa_scpar = arr u8 256, sa_need = arr u8 256,
+    sa_nopen = int, sa_open = arr int 64
   ]
 
   var (ptr (ptr Fn)) fns = null
@@ -3105,6 +3117,32 @@ c.unit lang = do
     if v.boxed != 0 then E0(f, "obj.get.s sym.v") end
   end
 
+  -- ---- scope allocation codegen (GC.md §3) ----
+  -- the stack an allocation site goes on (0 S0, 1 S1), or -1: the GC
+  static fun sa_alloc_stack(f: ptr Fn, n: ptr Node): int =
+    if f.sa_on == 0 or n.sa_gen != f.sa_gen or n.sa_site == 0 then return -1 end
+    if n.sa_k == 1 then return sa_tstack f end
+    if n.sa_k == 2 and f.sa_D != 0 then return f.sa_D - 1 end
+    -1
+  end
+  static fun sa_enter(f: ptr Fn, slot: int): void =
+    asm_fn_op(f.fid, BC_SCOPE_ENTER, i32 (slot * 2 + sa_tstack f))
+    f.sa_open[f.sa_nopen] = slot; f.sa_nopen = f.sa_nopen + 1
+  end
+  static fun sa_exit(f: ptr Fn, slot: int): void =
+    asm_fn_op(f.fid, BC_SCOPE_EXIT, i32 (slot * 2 + sa_tstack f))
+  end
+  -- before a return or a tail jump: close every open scope, innermost first
+  static fun sa_exit_all(f: ptr Fn): void =
+    var int i = f.sa_nopen - 1
+    for i >= 0 do sa_exit(f, f.sa_open[i]); i = i - 1 end
+  end
+  -- does loop n's body scope hold local sites? (its slot: a temp, or -1)
+  static fun sa_loop_slot(f: ptr Fn, n: ptr Node): int =
+    if f.sa_on == 0 or n.sa_gen != f.sa_gen or n.sa_sc <= 0 or n.sa_sc > 255 or f.sa_need[n.sa_sc] == 0 then return -1 end
+    temp f
+  end
+
   static fun store_var(f: ptr Fn, v: ptr Var, init: ptr Node): void =
     if v.kind == V_NONE then return end
     if v.boxed != 0 and v.selfref != 0 then
@@ -3630,12 +3668,16 @@ c.unit lang = do
 
   static fun gen_loop_exec(f: ptr Fn, n: ptr Node): void =
     if n.op == 0 and HK_WHILE == 0 then
+      let ls = sa_loop_slot(f, n)                  -- an iteration scope (GC.md §3), entered after the condition
       let lt = label (); let le = label ()
       put_label(f, lt)
       gen(f, n.a, 1); Ef(f, "jf L%d", le); pop(f, 1)
+      if ls >= 0 then sa_enter(f, ls) end
       gen(f, n.b, 0)
+      if ls >= 0 then sa_exit(f, ls); f.sa_nopen = f.sa_nopen - 1 end
       Ef(f, "jmp L%d", lt)
       put_label(f, le)
+      if ls >= 0 then untemp(f, 1) end
       return
     end
     if n.op == 0 then
@@ -3665,11 +3707,15 @@ c.unit lang = do
     for i in range(0, n.nvars) do sdsts[i] = var_dst (n.vars[i]) end
     if n.nvars > 0 then eval_into(f, n.v, n.nvars, sdsts) end
     let lt = label (); let le = label ()
+    let ls = sa_loop_slot(f, n)                    -- an iteration scope: every path to le comes from inside it
     if n.op == 1 then
       put_label(f, lt)
+      if ls >= 0 then sa_enter(f, ls) end
       gen_loop_state_step(f, n, sdsts, le)
+      if ls >= 0 then sa_exit(f, ls) end
       Ef(f, "jmp L%d", lt)
       put_label(f, le)
+      if ls >= 0 then sa_exit(f, ls); f.sa_nopen = f.sa_nopen - 1; untemp(f, 1) end
       return
     end
     -- op == 2: iterator loop / stateful iterator fold
@@ -3702,6 +3748,7 @@ c.unit lang = do
       end
     end
     put_label(f, lt)
+    if ls >= 0 then sa_enter(f, ls) end
     load_var(f, n.st_var); E0(f, "pop.r r0"); pop(f, 1)
     load_var(f, n.step_var); E0(f, "call_s.s 1"); pop(f, 1)
     E0(f, "ret.count ()"); E0(f, "push.i 0"); E0(f, "eq.s ()"); Ef(f, "jt L%d", le)
@@ -3739,8 +3786,10 @@ c.unit lang = do
     else
       gen_loop_state_step(f, n, sdsts, le)
     end
+    if ls >= 0 then sa_exit(f, ls) end
     Ef(f, "jmp L%d", lt)
     put_label(f, le)
+    if ls >= 0 then sa_exit(f, ls); f.sa_nopen = f.sa_nopen - 1; untemp(f, 1) end
     if stg then untemp(f, 2) end
   end
 
@@ -3767,6 +3816,9 @@ c.unit lang = do
       Ef(f, "push.l %d", t0 + i); push f; store_dst(f, var_dst v)
     end
     untemp(f, total)
+    if f.sa_nopen > 0 then                     -- back into the body: its scope starts again (GC.md §3)
+      sa_exit(f, f.sa_open[0]); asm_fn_op(f.fid, BC_SCOPE_ENTER, i32 (f.sa_open[0] * 2 + sa_tstack f))
+    end
     Ef(f, "jmp L%d", f.over_lbl - 1)
   end
 
@@ -3966,7 +4018,10 @@ c.unit lang = do
       end
       if all_i != 0 then gk = int GK_I32 else if all_f != 0 then gk = int GK_F64 end end
     end
-    if n.packed != 0 then E0(f, "grow.new boxed") else asm_fn_op(f.fid, BC_NEWGROW, i32 gk) end
+    let gks = select(n.packed != 0, int GK_VAL, gk)
+    let stk = sa_alloc_stack(f, n)
+    if stk >= 0 then asm_fn_op(f.fid, BC_NEWGROW_S, i32 (gks * 2 + stk))
+    else if n.packed != 0 then E0(f, "grow.new boxed") else asm_fn_op(f.fid, BC_NEWGROW, i32 gk) end end
     push f
     for i in range(0, n.n) do
       E0(f, "dup ()"); push f
@@ -3987,7 +4042,9 @@ c.unit lang = do
         heavy[i] = heavy[i] + 1
       end
     end
-    E0(f, "obj.new ()"); push f
+    let stk = sa_alloc_stack(f, n)
+    if stk >= 0 then asm_fn_op(f.fid, BC_NEWOBJ_S, i32 stk) else E0(f, "obj.new ()") end
+    push f
     for i in range(0, n.n) do
       E0(f, "dup ()"); push f
       if heavy[i] != 0 then Ef(f, "push.l %d", heavy[i] - 1); push f else gen(f, n.v[i], 1) end
@@ -4403,6 +4460,8 @@ c.unit lang = do
       E0(f, "drop ()"); pop(f, 1)
     end
     E0(f, "bind TOP")
+    f.sa_nopen = 0
+    if f.sa_on != 0 and f.sa_need[1] != 0 then sa_enter(f, temp f) end   -- the function body's scope
     if f.is_main != 0 then
       let b = f.body
       if b.n != 0 then
@@ -5135,6 +5194,402 @@ c.unit lang = do
     r
   end
 
+  -- ==========================================================================
+  -- Scope allocation (GC.md): sites proven GC-free, on the scope stacks S0/S1
+  -- ==========================================================================
+  -- A site (an object or grow literal, a call to a function that builds at its destination) is local when
+  -- every use of its value is harmless (§2.1), a destination site when it is returned and otherwise harmless
+  -- (§2.2), else a GC site. Values flow through variables and the value structure of expressions (if arms,
+  -- block values, let bodies, and/or); any use not listed as harmless escapes.
+  enum SaCtx = [ SC_HARM = 0, SC_ESC = 1, SC_RET = 2, SC_BIND = 3, SC_ARG = 4 ]
+  var int sa_ctr = 0
+  var int sa_changed = 0
+  var int sa_cursc = 0
+  var (ptr Fn) sa_f = null
+
+  static fun sa_within(f: ptr Fn, vs: int, ss: int): int =
+    var int x = vs
+    for x != 0 do
+      if x == ss then return 1 end
+      x = int (f.sa_scpar[x])
+    end
+    0
+  end
+  static fun sa_var_ok(v: ptr Var): int =
+    int (v != null and v.kind == V_LOCAL and v.boxed == 0 and v.sa_gen == sa_f.sa_gen)
+  end
+  static fun sa_declare(v: ptr Var): void =
+    if v == null or v.kind != V_LOCAL or v.sa_gen == sa_f.sa_gen then return end
+    v.sa_gen = sa_f.sa_gen; v.sa_sc = sa_cursc; v.sa_n = 0
+  end
+  static fun sa_add(v: ptr Var, st: ptr Node): void =
+    for i in range(0, v.sa_n) do if v.sa_sites[i] == st then return end end
+    if v.sa_n == v.sa_cap then
+      v.sa_cap = select(v.sa_cap != 0, v.sa_cap * 2, 4)
+      v.sa_sites = (ptr (ptr Node)) (realloc(v.sa_sites, sizeof (ptr Node) * usize (v.sa_cap)))
+    end
+    v.sa_sites[v.sa_n] = st; v.sa_n = v.sa_n + 1
+    sa_changed = 1
+  end
+  static fun sa_set(fl: ptr u8): void =
+    if fl[0] == 0 then fl[0] = 1; sa_changed = 1 end
+  end
+  -- a parameter escapes in its function (no summary: escapes)
+  static fun sa_param_esc(c: ptr Fn, i: int): int =
+    if c == null or i >= 8 or i >= c.nparams then return 1 end
+    if sa_ready c == 0 then return 1 end
+    int (c.sa_pesc[i])
+  end
+  static fun sa_mark(st: ptr Node, ctx: int, v: ptr Var, c: ptr Fn, i: int): void =
+    switch ctx:
+      case SC_ESC do sa_set(ref (st.sa_esc)) end
+      case SC_RET do sa_set(ref (st.sa_ret)) end
+      case SC_BIND:
+        if sa_var_ok v == 0 then sa_set(ref (st.sa_esc)); return end   -- a global, a shared cell, an unknown name
+        sa_add(v, st)
+        if sa_within(sa_f, v.sa_sc, st.sa_sc) == 0 then sa_set(ref (st.sa_out)) end
+      end
+      case SC_ARG do if sa_param_esc(c, i) != 0 then sa_set(ref (st.sa_esc)) end end
+      default do nil end
+    end
+  end
+  static fun sa_mark_var(w: ptr Var, ctx: int, v: ptr Var, c: ptr Fn, i: int): void =
+    if w == null or w.sa_gen != sa_f.sa_gen then return end
+    var int j = 0
+    for j < w.sa_n do sa_mark(w.sa_sites[j], ctx, v, c, i); j = j + 1 end
+  end
+  -- every site e's value may be, under use ctx
+  static fun sa_apply(e: ptr Node, ctx: int, v: ptr Var, c: ptr Fn, i: int): void =
+    if e == null or ctx == SC_HARM then return end
+    switch (e.k):
+      case(N_OBJ, N_ARR, N_CALL) do if e.sa_gen == sa_f.sa_gen and e.sa_site != 0 then sa_mark(e, ctx, v, c, i) end end
+      case N_VAR do sa_mark_var(e.vr, ctx, v, c, i) end
+      case N_IF do sa_apply(e.b, ctx, v, c, i); sa_apply(e.c, ctx, v, c, i) end
+      case N_SEQ do if e.n > 0 then sa_apply(e.v[e.n - 1], ctx, v, c, i) end end
+      case(N_LETIN, N_MLETIN) do sa_apply(e.b, ctx, v, c, i) end
+      case(N_AND, N_OR) do sa_apply(e.a, ctx, v, c, i); sa_apply(e.b, ctx, v, c, i) end
+      case N_TUPLE do for j in range(0, e.n) do sa_apply(e.v[j], ctx, v, c, i) end end
+      case N_LOOP do for j in range(0, e.nvars) do sa_mark_var(e.vars[j], ctx, v, c, i) end end
+      default do nil end
+    end
+  end
+  static fun sa_esc(e: ptr Node): void = sa_apply(e, SC_ESC, null, null, 0)
+  -- binding e to v (a local of this analysis, else e escapes: a global, a shared cell)
+  static fun sa_bind(v: ptr Var, e: ptr Node): void =
+    if v == null then return end
+    if v.kind == V_NONE then return end
+    sa_apply(e, SC_BIND, v, null, 0)
+  end
+  static fun sa_site(n: ptr Node): void =
+    if n.sa_gen != sa_f.sa_gen then
+      n.sa_gen = sa_f.sa_gen; n.sa_esc = 0; n.sa_ret = 0; n.sa_out = 0; n.sa_k = 0
+    end
+    n.sa_site = 1; n.sa_sc = sa_cursc
+  end
+  static fun sa_scalar_lit(n: ptr Node): int =
+    int (n != null and (n.k == N_INT or n.k == N_NUM or n.k == N_NIL or n.k == N_TRUE or n.k == N_FALSE))
+  end
+  -- the known callee of a call whose result can be built at a destination (§2.3)
+  static fun sa_dest_callee(n: ptr Node): ptr Fn =
+    let c = n.proto
+    -- (`f x` is an ordinary call; juxtaposing more arguments applies one stage at a time)
+    if c == null or n.tail != 0 or (n.juxt != 0 and n.n > 1) or n.n != c.nparams or c.vararg != 0 then return null end
+    if sa_ready c == 0 or c.sa_builds == 0 then return null end
+    c
+  end
+  static fun sa_walk_kids(n: ptr Node): void =
+    sa_walk(n.a); sa_walk(n.b); sa_walk(n.c)
+    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
+      for i in range(0, n.n) do sa_walk(n.v[i]) end
+    end
+  end
+  static fun sa_esc_kids(n: ptr Node): void =
+    sa_esc(n.a); sa_esc(n.b); sa_esc(n.c)
+    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
+      for i in range(0, n.n) do sa_esc(n.v[i]) end
+    end
+  end
+  static fun sa_new_scope(): int =
+    let f = sa_f
+    if f.sa_nsc >= 255 then return 0 end
+    f.sa_nsc = f.sa_nsc + 1
+    f.sa_scpar[f.sa_nsc] = u8 sa_cursc
+    f.sa_nsc
+  end
+  -- the uses each node makes of its operands (GC.md §2.1); anything not listed escapes
+  static fun sa_walk(n: ptr Node): void =
+    if n == null then return end
+    switch (n.k):
+      case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_META_ROOT, N_UNIT) do return end
+      case(N_VAR, N_UPV, N_CONST, N_TEMP, N_DISCARD) do return end
+      case N_FN:
+        for i in range(0, n.proto.nupv) do                 -- a captured local escapes
+          let u = ref (n.proto.upvs[i])
+          if u.in_local != 0 then sa_mark_var(u.src_var, SC_ESC, null, null, 0) end
+        end
+        return
+      end
+      case(N_OBJ, N_ARR):
+        sa_site n
+        for i in range(0, n.n) do sa_esc(n.v[i]) end       -- stored into the new object
+        sa_walk_kids n; return
+      end
+      case N_CALL:
+        if sa_dest_callee n != null then sa_site n end
+        let c = n.proto
+        let known = int (c != null and n.tail == 0 and n.sa_tc == 0 and (n.juxt == 0 or n.n <= 1) and n.n <= c.nparams)
+        for i in range(0, n.n) do
+          if known != 0 then sa_apply(n.v[i], SC_ARG, null, c, i) else sa_esc(n.v[i]) end
+        end
+        if n.a.k != N_VAR or n.a.vr == null or n.a.vr.kind != V_NONE then sa_esc(n.a) end
+        sa_walk_kids n; return
+      end
+      case N_GETF do sa_walk_kids n; return end
+      case N_GETI do sa_esc(n.b); sa_walk_kids n; return end
+      case N_SETF:
+        if strcmp(n.name, "@meta") == 0 then sa_esc(n.a) end
+        sa_esc(n.b); sa_walk_kids n; return
+      end
+      case N_SETI do sa_esc(n.b); sa_esc(n.c); sa_walk_kids n; return end
+      case N_PUSH do sa_esc(n.b); sa_walk_kids n; return end
+      case N_BIN:
+        if (n.op == B_EQ or n.op == B_NE) and (sa_scalar_lit (n.a) != 0 or sa_scalar_lit (n.b) != 0) then
+          nil                                              -- identity against a scalar: no hook can run
+        else
+          sa_esc(n.a); sa_esc(n.b)
+        end
+        sa_walk_kids n; return
+      end
+      case(N_NOT, N_PRINT, N_IF, N_SEQ, N_AND, N_OR, N_TUPLE) do sa_walk_kids n; return end
+      case(N_LET, N_LETIN):
+        sa_walk(n.a)
+        sa_declare(n.vr)
+        sa_bind(n.vr, n.a)
+        if n.k == N_LETIN then sa_walk(n.b) end
+        return
+      end
+      case N_ASSIGN:
+        sa_walk(n.a)
+        if n.op == 0 then sa_bind(n.vr, n.a) else sa_esc(n.a) end
+        return
+      end
+      case(N_MLET, N_MLETIN):
+        sa_walk(n.a)
+        for i in range(0, n.nvars) do sa_declare(n.vars[i]) end
+        if n.a.k == N_TUPLE and n.a.n >= n.nvars then
+          for i in range(0, n.nvars) do if n.vars[i] != null then sa_bind(n.vars[i], n.a.v[i]) end end
+        else
+          sa_esc(n.a)
+        end
+        if n.k == N_MLETIN then sa_walk(n.b) end
+        return
+      end
+      case N_MASSIGN:
+        sa_walk(n.a)
+        let tup = int (n.a.k == N_TUPLE and n.a.n >= n.n)
+        if tup == 0 then sa_esc(n.a) end
+        for i in range(0, n.n) do
+          let l = n.v[i]
+          if l.k == N_VAR then
+            if tup != 0 then sa_bind(l.vr, n.a.v[i]) end
+          else if l.k == N_GETF or l.k == N_GETI then
+            if tup != 0 then sa_esc(n.a.v[i]) end           -- stored into an object
+            sa_walk(l.a); if l.k == N_GETI then sa_esc(l.b); sa_walk(l.b) end
+          end end
+        end
+        return
+      end
+      case N_RETURN:
+        if n.op == 1 then sa_walk(n.c); return end
+        sa_walk(n.a)
+        if n.a != null then
+          if sa_f.is_main != 0 then sa_esc(n.a) else sa_apply(n.a, SC_RET, null, null, 0) end
+        end
+        return
+      end
+      case N_LOOP:
+        if n.op == 0 then sa_walk(n.a) end                   -- the condition: enclosing scope, truthiness only
+        for i in range(0, n.n) do sa_walk(n.v[i]) end
+        for i in range(0, n.nvars) do
+          sa_declare(n.vars[i])
+          if i < n.n then sa_bind(n.vars[i], n.v[i]) end
+        end
+        if n.op == 2 then
+          sa_walk(n.a)
+          if n.a.k == N_CALL or n.a.k == N_TUPLE then sa_esc(n.a) end   -- an iterator protocol: its parts escape
+        end
+        let outer = sa_cursc
+        let ls = sa_new_scope ()
+        if ls == 0 then sa_f.sa_state = 3; return end      -- too many scopes: give up on this function
+        n.sa_gen = sa_f.sa_gen; n.sa_sc = ls
+        sa_cursc = ls
+        for i in range(0, n.nivars) do sa_declare(n.ivars[i]) end
+        sa_declare(n.step_var); sa_declare(n.st_var)
+        sa_walk(n.b)
+        if n.nvars > 0 then                                  -- the body's values are the next state
+          let last = sa_last(n.b)
+          if last != null and last.k == N_TUPLE then
+            for i in range(0, n.nvars) do if i < last.n then sa_bind(n.vars[i], last.v[i]) end end
+          else
+            sa_bind(n.vars[0], n.b)
+            for i in range(1, n.nvars) do sa_esc(n.b) end
+          end
+        end
+        sa_cursc = outer
+        return
+      end
+      default do nil end
+    end
+    sa_esc_kids n                                            -- N_CHECK, N_IS, N_NEG, N_BNOT, N_HASSIGN, …
+    sa_walk_kids n
+  end
+  static fun sa_last(n: ptr Node): ptr Node =
+    var (ptr Node) e = n
+    for e != null and (e.k == N_SEQ or e.k == N_LETIN or e.k == N_MLETIN) do
+      if e.k == N_SEQ then e = select(e.n > 0, e.v[e.n - 1], null) else e = e.b end
+    end
+    e
+  end
+  -- calls in tail position compile to TAILCALL: the frame (and its scopes) goes away first
+  static fun sa_tail(n: ptr Node): void =
+    if n == null then return end
+    switch (n.k):
+      case N_SEQ do if n.n > 0 then sa_tail(n.v[n.n - 1]) end end
+      case N_IF do sa_tail(n.b); sa_tail(n.c) end
+      case(N_LETIN, N_MLETIN) do sa_tail(n.b) end
+      case N_RETURN do if n.op != 1 then sa_tail(n.a) end end
+      case N_CALL do if sa_f.ret_type == null and sa_f.is_main == 0 then n.sa_tc = 1 end end
+      default do nil end
+    end
+  end
+  static fun sa_clear_tc(n: ptr Node): void =
+    if n == null or n.k == N_FN then return end
+    n.sa_tc = 0
+    sa_clear_tc(n.a); sa_clear_tc(n.b); sa_clear_tc(n.c)
+    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
+      for i in range(0, n.n) do sa_clear_tc(n.v[i]) end
+    end
+  end
+  -- classify the sites (§2.1-2.2) and note which scopes hold local ones
+  static fun sa_classify(n: ptr Node): void =
+    if n == null or n.k == N_FN then return end
+    if n.sa_gen == sa_f.sa_gen and n.sa_site != 0 then
+      n.sa_k = u8 (select(n.sa_esc != 0, 0, select(n.sa_ret != 0, 2, select(n.sa_out != 0, 0, 1))))
+      if n.sa_k == 1 then sa_f.sa_need[n.sa_sc] = 1 end
+      if n.sa_k == 2 then sa_f.sa_builds = 1 end
+    end
+    sa_classify(n.a); sa_classify(n.b); sa_classify(n.c)
+    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
+      for i in range(0, n.n) do sa_classify(n.v[i]) end
+    end
+  end
+  -- analyze f (its residual body after pe_fn): sites, summary (§2.4); a recursive cycle has no summary
+  static fun sa_analyze(f: ptr Fn): void =
+    if f.sa_state != 0 or f.body == null or f.state != 2 then return end
+    let sf = sa_f; let ssc = sa_cursc; let sch = sa_changed
+    sa_f = f; f.sa_state = 1
+    sa_ctr = sa_ctr + 1; f.sa_gen = sa_ctr
+    f.sa_nsc = 1; f.sa_scpar[1] = 0; f.sa_builds = 0
+    for i in range(0, 256) do f.sa_need[i] = 0 end
+    sa_cursc = 1
+    sa_clear_tc(f.body); sa_tail(f.body)
+    for i in range(0, f.nparams) do                          -- a parameter is a pseudo-site of the whole body
+      let p = f.params[i]
+      if p == null or i >= 8 then continue () end
+      if f.sa_pn[i] == null then f.sa_pn[i] = mk(N_UNIT, f.line) end
+      let pn = f.sa_pn[i]
+      pn.sa_gen = f.sa_gen; pn.sa_site = 1; pn.sa_sc = 1; pn.sa_esc = 0; pn.sa_ret = 0; pn.sa_out = 0
+      p.sa_gen = f.sa_gen; p.sa_sc = 1; p.sa_n = 0
+      if p.kind != V_LOCAL or p.boxed != 0 then pn.sa_esc = 1 else sa_add(p, pn) end
+    end
+    var int it = 0
+    sa_changed = 1
+    for sa_changed != 0 and it < 50 and f.sa_state == 1 do
+      sa_changed = 0; sa_cursc = 1; f.sa_nsc = 1
+      sa_walk(f.body)
+      if f.is_main == 0 then sa_apply(f.body, SC_RET, null, null, 0) else sa_esc(f.body) end
+      it = it + 1
+    end
+    if f.sa_state == 1 and sa_changed == 0 then
+      sa_classify(f.body)
+      for i in range(0, f.nparams) do
+        let pn = f.sa_pn[i]
+        f.sa_pesc[i] = u8 (select(i < 8 and pn != null and pn.sa_esc == 0 and pn.sa_ret == 0 and pn.sa_out == 0, 0, 1))
+      end
+      f.sa_state = 2
+    else
+      for i in range(0, 8) do f.sa_pesc[i] = 1 end         -- gave up: everything stays on the GC
+      f.sa_builds = 0; f.sa_gen = 0; f.sa_state = 3
+    end
+    sa_f = sf; sa_cursc = ssc; sa_changed = sch
+  end
+  -- a callee's summary is usable: analyzed (on demand), and not part of a cycle being analyzed
+  static fun sa_ready(c: ptr Fn): int =
+    if c.sa_state == 0 then sa_analyze c end
+    int (c.sa_state == 2)
+  end
+  -- the version of `c` whose destination is d (0: the original, heap), made like lift_fn (§2.6)
+  static fun sa_version(c: ptr Fn, d: int): ptr Fn =
+    let o = select(c.origin != null and c.sa_D != 0, c.origin, c)
+    if d == 0 then return o end
+    if o.sa_ver[d] != null then return o.sa_ver[d] end
+    if o.src == null or o.nfv != 0 or o.vararg != 0 or o.over_last != null or o.is_main != 0 then return null end
+    let l = new_fn (o.name)
+    l.file = o.file; l.line = o.line; l.done = 1
+    l.parent = o.parent; l.is_lambda = o.is_lambda; l.origin = o
+    var ICtx x = zero
+    x.root = o; x.owner = l
+    for i in range(0, o.nparams) do l.params[i] = inst_var(ref x, o.params[i]) end
+    l.nparams = o.nparams
+    l.openvar = inst_var(ref x, o.openvar); l.tokvar = inst_var(ref x, o.tokvar); l.defsvar = inst_var(ref x, o.defsvar)
+    l.self = inst_var(ref x, o.self)
+    l.body = inst_node(ref x, o.src); l.ret_type = inst_node(ref x, o.src_ret)
+    let fail = x.fail
+    ictx_free(ref x)
+    if fail != 0 then l.dead = 1; return null end
+    scan_uses(l.body, 0, 0); scan_uses(l.ret_type, 0, 0)
+    for i in range(0, l.nparams) do scan_uses(l.params[i].type, 0, 0) end
+    pe_fn l
+    l.sa_D = d
+    o.sa_ver[d] = l
+    l
+  end
+  -- point each destination call at the version its class asks for
+  static fun sa_rewrite(n: ptr Node): void =
+    if n == null or n.k == N_FN then return end
+    if n.k == N_CALL and n.sa_gen == sa_f.sa_gen and n.sa_site != 0 and n.proto != null then
+      let d = select(n.sa_k == 1, sa_tstack sa_f + 1, select(n.sa_k == 2, sa_f.sa_D, 0))
+      let ver = sa_version(n.proto, d)
+      if ver == null then n.sa_k = 0                         -- no version: the original builds on the GC
+      else if ver != n.proto then n.proto = ver; n.a = fn_ref(ver, n.line) end end
+    end
+    sa_rewrite(n.a); sa_rewrite(n.b); sa_rewrite(n.c)
+    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
+      for i in range(0, n.n) do sa_rewrite(n.v[i]) end
+    end
+  end
+  -- T: the temporary stack (0 S0, 1 S1) of a version with destination D (§1)
+  static fun sa_tstack(f: ptr Fn): int = select(f.sa_D == 1, 1, 0)
+  -- after pe_fn of a program or chunk: analyze every function still to compile, make versions (§2.6)
+  -- (a function already compiled, by a comptime run, keeps its code: it builds on the GC, which is always
+  -- correct; its summary still serves its callers, analyzed on demand)
+  static fun sa_prepare(f: ptr Fn): void =
+    if f.state != 2 or f.dead != 0 or f.proto != null or f.sa_on != 0 then return end
+    sa_analyze f
+    if f.sa_state != 2 then return end
+    let sf = sa_f
+    sa_f = f
+    sa_rewrite(f.body)
+    sa_f = sf
+    f.sa_on = 1
+  end
+  static fun sa_pass(m: ptr Fn): void =
+    if HK_ANY != 0 then return end
+    sa_prepare m
+    var int i = 0
+    for i < nfns do sa_prepare (fns[i]); i = i + 1 end      -- versions append to fns: they are prepared too
+  end
+
   -- evaluate the literal an inlined call left (it was not applied: it is a value)
   static fun settle(F: ptr Fn, r: ptr Node, once: int): ptr Node =
     if r.k == N_LETIN then r.b = settle(F, r.b, once); return r end
@@ -5598,6 +6053,7 @@ c.unit lang = do
     end
     scan_uses(m.body, 0, 0)
     pe_fn m
+    sa_pass m
     nreach = 0
     for i in range(0, nfns) do
       if fns[i].state == 2 and fns[i].dead == 0 then reach_fn (fns[i]) end
@@ -5748,6 +6204,7 @@ c.unit lang = do
     end
     scan_uses(m.body, 0, 0)
     pe_fn m
+    sa_pass m
     nreach = 0
     for i in range(0, nfns) do
       if fns[i].state == 2 and fns[i].dead == 0 then reach_fn (fns[i]) end

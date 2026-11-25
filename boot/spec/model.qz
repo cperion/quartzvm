@@ -284,6 +284,7 @@ let INT_CONSTS = [
   "CLS_GETG", "CLS_SETG", "CLS_NEWOBJ", "CLS_GETF", "CLS_SETF",
   "CLS_NEWGROW", "CLS_GETI", "CLS_SETI", "CLS_PUSH", "CLS_CHECK", "CLS_IS",
   "CLS_NEWCLO", "CLS_SETU", "CLS_GETU", "CLS_PRINT",
+  "CLS_SCOPE_ENTER", "CLS_SCOPE_EXIT", "CLS_NEWOBJ_S", "CLS_NEWGROW_S",
   "PROT_READ", "PROT_WRITE", "PROT_EXEC", "MAP_PRIVATE", "MAP_ANONYMOUS", "CLOCK_MONOTONIC",
   "SEEK_SET", "SEEK_END", "RTLD_LAZY", "INT32_MAX", "INT32_MIN"
 ]
@@ -301,7 +302,8 @@ let BC_CONSTS = [
   "BC_RET", "BC_RET_N", "BC_RET_PASS", "BC_GET_RET", "BC_PUSH_NRETS", "BC_ITER",
   "BC_GETG", "BC_SETG", "BC_NEWOBJ", "BC_GETF", "BC_SETF",
   "BC_NEWGROW", "BC_GETI", "BC_SETI", "BC_PUSH", "BC_CHECK", "BC_IS",
-  "BC_NEWCLO", "BC_SETU", "BC_GETU", "BC_PRINT", "BC__COUNT"
+  "BC_NEWCLO", "BC_SETU", "BC_GETU", "BC_PRINT",
+  "BC_SCOPE_ENTER", "BC_SCOPE_EXIT", "BC_NEWOBJ_S", "BC_NEWGROW_S", "BC__COUNT"
 ]
 let UOP_CONSTS = [
   "UOP_MOV_RR", "UOP_MOV_IMM", "UOP_FMOV", "UOP_FMOV_IMM", "UOP_BOX_INT", "UOP_BOX_PTR",
@@ -342,6 +344,8 @@ let GLOBAL_BINDS = [
   [ "t_call_stack", c.ptr T_CallFrame ],
   [ "gc_enabled", c.int ],
   [ "gc_stress", c.int ],
+  [ "gc_audit", c.int ],
+  [ "g_sstk", c.arr T_AllocState 2 ],
   [ "gc_stats", T_GcStats ],
   [ "g_errjmp", c.ptr T_JMPBUF ],
   [ "g_err_quiet", c.int ],
@@ -501,6 +505,8 @@ let FN_BINDS = [
   [ "gc_push_roots", fun (c.ptr T_GcRoots): c.void ],
   [ "gc_pop_roots",  fun (): c.void ],
   [ "gc_roots_mark", fun (): c.ptr T_GcRoots ],
+  [ "gc_sstack_mark",  fun (c.ptr (c.ptr c.u8)): c.void ],
+  [ "gc_sstack_reset", fun (c.ptr (c.ptr c.u8)): c.void ],
   [ "gc_roots_reset", fun (c.ptr T_GcRoots): c.void ],
   [ "grow_new",      fun (c.u8, c.u32, c.ptr T_ObjTable, c.ptr T_GcRoots): c.ptr T_ObjGrow ],
   [ "grow_from_str", fun (c.cstr, c.u32, c.ptr T_GcRoots): c.ptr T_ObjGrow ],

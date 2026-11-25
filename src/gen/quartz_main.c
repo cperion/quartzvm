@@ -19,7 +19,7 @@ static double now_s(void) {
 }
 
 static void show_usage(FILE *f) {
-  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|check] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (Transition-1 PE + comptime) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  check                      Parse, partially evaluate, and verify bytecode without running\n\nExecution tier (for `run`):\n  --tier=jit|interp|oracle   Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --oracle                   Reference bytecode interpreter (test oracle)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted residual wordcode to FILE\n  --no-pe                    Disable Transition-1 partial evaluation & comptime\n  --fuel=N                   Max comptime ticks per expression (default: 2000000)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  -h, --help                 Show this help\n");
+  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|check] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (Transition-1 PE + comptime) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  check                      Parse, partially evaluate, and verify bytecode without running\n\nExecution tier (for `run`):\n  --tier=jit|interp|oracle   Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --oracle                   Reference bytecode interpreter (test oracle)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted residual wordcode to FILE\n  --no-pe                    Disable Transition-1 partial evaluation & comptime\n  --fuel=N                   Max comptime ticks per expression (default: 2000000)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  -h, --help                 Show this help\n");
 }
 
 int main(int argc, char **argv) {
@@ -127,30 +127,35 @@ int main(int argc, char **argv) {
       gc_stress = 1;
       continue;
     }
-    bool cond_9 = strcmp(a, "--uops") == 0;
+    bool cond_9 = strcmp(a, "--gc-audit") == 0;
     if (cond_9) {
+      gc_audit = 1;
+      continue;
+    }
+    bool cond_10 = strcmp(a, "--uops") == 0;
+    if (cond_10) {
       jit_trace = 1;
       continue;
     }
-    bool cond_10 = strcmp(a, "--profile-uops") == 0;
-    if (cond_10) {
+    bool cond_11 = strcmp(a, "--profile-uops") == 0;
+    if (cond_11) {
       jit_profile = 1;
       jit_tier = 1;
       use_oracle = 0;
       continue;
     }
-    bool cond_11 = strcmp(a, "--stats") == 0;
-    if (cond_11) {
+    bool cond_12 = strcmp(a, "--stats") == 0;
+    if (cond_12) {
       show_stats = 1;
       continue;
     }
-    bool cond_12 = strcmp(a, "--time") == 0;
-    if (cond_12) {
+    bool cond_13 = strcmp(a, "--time") == 0;
+    if (cond_13) {
       show_time = 1;
       continue;
     }
-    bool cond_13 = strcmp(a, "--dump") == 0;
-    if (cond_13 && ((i + 1) < argc)) {
+    bool cond_14 = strcmp(a, "--dump") == 0;
+    if (cond_14 && ((i + 1) < argc)) {
       i = i + 1;
       dump_path = (const char *)argv[i];
       continue;

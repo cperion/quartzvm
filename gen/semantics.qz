@@ -237,6 +237,11 @@ bc("NEWCLO",          [ arg = "U", cls = "newclo", push = 1 ])
 bc("SETU",            [ arg = "U", cls = "setu", pop = 2 ])
 bc("GETU",            [ arg = "U", cls = "getu", push = 1 ])
 bc("PRINT",           [ cls = "print", pop = 1 ])
+-- scope stacks (GC.md): SCOPE_ENTER/EXIT a = local * 2 + stack; NEWOBJ_S a = stack; NEWGROW_S a = kind * 2 + stack
+bc("SCOPE_ENTER",     [ arg = "U", cls = "scope_enter" ])
+bc("SCOPE_EXIT",      [ arg = "U", cls = "scope_exit" ])
+bc("NEWOBJ_S",        [ arg = "U", cls = "newobj_s", push = 1 ])
+bc("NEWGROW_S",       [ arg = "U", cls = "newgrow_s", push = 1 ])
 
 -- ============================================================================
 -- 3. Micro-op Templates (293 templates -> 94,182 variants)
@@ -416,6 +421,36 @@ tpl("ALLOC_GROW", "d",
   "  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);\n" ..
   "  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;\n" ..
   "  $D = (Val)(uintptr_t)g; NEXT();")
+-- on a scope stack (GC.md §3): the same bump, on g_sstk[k]; the slow path moves to the next slab, never collects
+for k = 0:
+  if k < 2 then
+    let sk = "g_sstk[" .. str k .. "]"
+    tpl("ALLOC_GROW_S" .. str k, "d",
+      "uint8_t* p = " .. sk .. ".cur; uint8_t* n = p + GROW_SIZE;\n" ..
+      "  if (__builtin_expect(n > " .. sk .. ".limit, 0)) p = (uint8_t*)vm_salloc(" .. str k .. ", GROW_SIZE);\n" ..
+      "  else " .. sk .. ".cur = n;\n" ..
+      "  ObjGrow* g = (ObjGrow*)p;\n" ..
+      "  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);\n" ..
+      "  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;\n" ..
+      "  $D = (Val)(uintptr_t)g; NEXT();")
+    tpl("ALLOC_TABLE_S" .. str k, "d",
+      "uint8_t* p = " .. sk .. ".cur; uint8_t* n = p + TABLE_SIZE;\n" ..
+      "  if (__builtin_expect(n > " .. sk .. ".limit, 0)) p = (uint8_t*)vm_salloc(" .. str k .. ", TABLE_SIZE);\n" ..
+      "  else " .. sk .. ".cur = n;\n" ..
+      "  ObjTable* o = (ObjTable*)p;\n" ..
+      "  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;\n" ..
+      "  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;\n" ..
+      "  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;\n" ..
+      "  $D = (Val)(uintptr_t)o; NEXT();")
+    -- enter: save the cursor in a frame slot (a raw address: the GC reads it as a double); exit: restore it
+    tpl("SCOPE_ENTER_" .. str k, "", "FPSLOT(HOLE_A) = (Val)(uintptr_t)" .. sk .. ".cur; NEXT();")
+    tpl("SCOPE_EXIT_" .. str k, "",
+      "uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); " .. sk .. ".cur = _p;\n" ..
+      "  " .. sk .. ".limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();")
+    tpl("SCOPE_EXIT_AUD_" .. str k, "", "vm_sexit_audit(" .. str k .. ", (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();")
+    k + 1
+  end
+end
 tpl("GROW_LEN",       "ds",     "$D = (uint32_t)((ObjGrow*)(uintptr_t)$S)->len; NEXT();")
 tpl("GROW_GET_U8",    "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); if (__builtin_expect(i >= g->len, 0)) BAIL(); $D = (uint32_t)((uint8_t*)g->data)[i]; NEXT();")
 tpl("GROW_GET_I32",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); if (__builtin_expect(i >= g->len, 0)) BAIL(); $D = (uint32_t)((int32_t*)g->data)[i]; NEXT();")

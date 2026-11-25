@@ -205,7 +205,9 @@ void  gc_collect(GcRoots* roots);
 void  gc_push_roots(GcRoots* r);
 void  gc_pop_roots(void);
 void  gc_clear_roots(void);
-extern int  gc_enabled, gc_stress;
+extern int  gc_enabled, gc_stress, gc_audit;
+void  gc_sstack_mark(uint8_t** out);
+void  gc_sstack_reset(uint8_t** saved);
 typedef struct { uint64_t collections, bytes_alloc, blocks, max_blocks, large; } GcStats;
 extern GcStats gc_stats;
 

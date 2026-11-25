@@ -59227,6 +59227,56 @@ Val VM_CC ih_ALLOC_GROW__r7(VM_IARGS);
 Val VM_CC ih_ALLOC_GROW__t0(VM_IARGS);
 Val VM_CC ih_ALLOC_GROW__t1(VM_IARGS);
 Val VM_CC ih_ALLOC_GROW__t2(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__r0(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__r1(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__r2(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__r3(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__r4(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__r5(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__r6(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__r7(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__t0(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__t1(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S0__t2(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__r0(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__r1(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__r2(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__r3(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__r4(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__r5(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__r6(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__r7(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__t0(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__t1(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S0__t2(VM_IARGS);
+Val VM_CC ih_SCOPE_ENTER_0(VM_IARGS);
+Val VM_CC ih_SCOPE_EXIT_0(VM_IARGS);
+Val VM_CC ih_SCOPE_EXIT_AUD_0(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__r0(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__r1(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__r2(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__r3(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__r4(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__r5(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__r6(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__r7(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__t0(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__t1(VM_IARGS);
+Val VM_CC ih_ALLOC_GROW_S1__t2(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__r0(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__r1(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__r2(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__r3(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__r4(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__r5(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__r6(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__r7(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__t0(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__t1(VM_IARGS);
+Val VM_CC ih_ALLOC_TABLE_S1__t2(VM_IARGS);
+Val VM_CC ih_SCOPE_ENTER_1(VM_IARGS);
+Val VM_CC ih_SCOPE_EXIT_1(VM_IARGS);
+Val VM_CC ih_SCOPE_EXIT_AUD_1(VM_IARGS);
 Val VM_CC ih_GROW_LEN__r0__r0(VM_IARGS);
 Val VM_CC ih_GROW_LEN__r0__r1(VM_IARGS);
 Val VM_CC ih_GROW_LEN__r0__r2(VM_IARGS);
@@ -76730,6 +76780,17 @@ Val VM_CC ih_LOAD_GLOBAL__r7(VM_IARGS);
 Val VM_CC ih_LOAD_GLOBAL__t0(VM_IARGS);
 Val VM_CC ih_LOAD_GLOBAL__t1(VM_IARGS);
 Val VM_CC ih_LOAD_GLOBAL__t2(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__r0(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__r1(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__r2(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__r3(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__r4(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__r5(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__r6(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__r7(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__t0(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__t1(VM_IARGS);
+Val VM_CC ih_LOAD_GLOBAL_MUT__t2(VM_IARGS);
 Val VM_CC ih_STORE_GLOBAL__r0(VM_IARGS);
 Val VM_CC ih_STORE_GLOBAL__r1(VM_IARGS);
 Val VM_CC ih_STORE_GLOBAL__r2(VM_IARGS);
@@ -162243,6 +162304,56 @@ const void* const uop_handler[] = {
 (const void*)ih_ALLOC_GROW__t0,
 (const void*)ih_ALLOC_GROW__t1,
 (const void*)ih_ALLOC_GROW__t2,
+(const void*)ih_ALLOC_GROW_S0__r0,
+(const void*)ih_ALLOC_GROW_S0__r1,
+(const void*)ih_ALLOC_GROW_S0__r2,
+(const void*)ih_ALLOC_GROW_S0__r3,
+(const void*)ih_ALLOC_GROW_S0__r4,
+(const void*)ih_ALLOC_GROW_S0__r5,
+(const void*)ih_ALLOC_GROW_S0__r6,
+(const void*)ih_ALLOC_GROW_S0__r7,
+(const void*)ih_ALLOC_GROW_S0__t0,
+(const void*)ih_ALLOC_GROW_S0__t1,
+(const void*)ih_ALLOC_GROW_S0__t2,
+(const void*)ih_ALLOC_TABLE_S0__r0,
+(const void*)ih_ALLOC_TABLE_S0__r1,
+(const void*)ih_ALLOC_TABLE_S0__r2,
+(const void*)ih_ALLOC_TABLE_S0__r3,
+(const void*)ih_ALLOC_TABLE_S0__r4,
+(const void*)ih_ALLOC_TABLE_S0__r5,
+(const void*)ih_ALLOC_TABLE_S0__r6,
+(const void*)ih_ALLOC_TABLE_S0__r7,
+(const void*)ih_ALLOC_TABLE_S0__t0,
+(const void*)ih_ALLOC_TABLE_S0__t1,
+(const void*)ih_ALLOC_TABLE_S0__t2,
+(const void*)ih_SCOPE_ENTER_0,
+(const void*)ih_SCOPE_EXIT_0,
+(const void*)ih_SCOPE_EXIT_AUD_0,
+(const void*)ih_ALLOC_GROW_S1__r0,
+(const void*)ih_ALLOC_GROW_S1__r1,
+(const void*)ih_ALLOC_GROW_S1__r2,
+(const void*)ih_ALLOC_GROW_S1__r3,
+(const void*)ih_ALLOC_GROW_S1__r4,
+(const void*)ih_ALLOC_GROW_S1__r5,
+(const void*)ih_ALLOC_GROW_S1__r6,
+(const void*)ih_ALLOC_GROW_S1__r7,
+(const void*)ih_ALLOC_GROW_S1__t0,
+(const void*)ih_ALLOC_GROW_S1__t1,
+(const void*)ih_ALLOC_GROW_S1__t2,
+(const void*)ih_ALLOC_TABLE_S1__r0,
+(const void*)ih_ALLOC_TABLE_S1__r1,
+(const void*)ih_ALLOC_TABLE_S1__r2,
+(const void*)ih_ALLOC_TABLE_S1__r3,
+(const void*)ih_ALLOC_TABLE_S1__r4,
+(const void*)ih_ALLOC_TABLE_S1__r5,
+(const void*)ih_ALLOC_TABLE_S1__r6,
+(const void*)ih_ALLOC_TABLE_S1__r7,
+(const void*)ih_ALLOC_TABLE_S1__t0,
+(const void*)ih_ALLOC_TABLE_S1__t1,
+(const void*)ih_ALLOC_TABLE_S1__t2,
+(const void*)ih_SCOPE_ENTER_1,
+(const void*)ih_SCOPE_EXIT_1,
+(const void*)ih_SCOPE_EXIT_AUD_1,
 (const void*)ih_GROW_LEN__r0__r0,
 (const void*)ih_GROW_LEN__r0__r1,
 (const void*)ih_GROW_LEN__r0__r2,
@@ -179746,6 +179857,17 @@ const void* const uop_handler[] = {
 (const void*)ih_LOAD_GLOBAL__t0,
 (const void*)ih_LOAD_GLOBAL__t1,
 (const void*)ih_LOAD_GLOBAL__t2,
+(const void*)ih_LOAD_GLOBAL_MUT__r0,
+(const void*)ih_LOAD_GLOBAL_MUT__r1,
+(const void*)ih_LOAD_GLOBAL_MUT__r2,
+(const void*)ih_LOAD_GLOBAL_MUT__r3,
+(const void*)ih_LOAD_GLOBAL_MUT__r4,
+(const void*)ih_LOAD_GLOBAL_MUT__r5,
+(const void*)ih_LOAD_GLOBAL_MUT__r6,
+(const void*)ih_LOAD_GLOBAL_MUT__r7,
+(const void*)ih_LOAD_GLOBAL_MUT__t0,
+(const void*)ih_LOAD_GLOBAL_MUT__t1,
+(const void*)ih_LOAD_GLOBAL_MUT__t2,
 (const void*)ih_STORE_GLOBAL__r0,
 (const void*)ih_STORE_GLOBAL__r1,
 (const void*)ih_STORE_GLOBAL__r2,

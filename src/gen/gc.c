@@ -33,6 +33,14 @@ typedef struct Large {
   size_t size;
 } Large;
 
+typedef struct SSlab SSlab;
+struct SSlab {
+  Block b;
+  SSlab *next;
+  uint8_t *used_end;
+};
+
+_Static_assert(sizeof(SSlab) <= FIRST_LINE * LINE_SIZE, "scope slab header too big");
 struct GcHeap {
   Block **blocks;
   uint32_t nblocks;
@@ -83,6 +91,13 @@ void gc_pop_roots(void);
 void gc_clear_roots(void);
 GcRoots *gc_roots_mark(void);
 void gc_roots_reset(GcRoots *p);
+static SSlab *new_sslab(void);
+static void sstack_init(void);
+__attribute__((preserve_all)) void *vm_salloc(uint32_t k, uint32_t size);
+void vm_sexit_audit(uint32_t k, uint8_t *saved);
+void gc_sstack_mark(uint8_t **out);
+void gc_sstack_reset(uint8_t **saved);
+static void sstack_trace(void);
 void *vm_alloc_slow(uint32_t size, Val *regs, Val *fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
 static void mark_lines(ObjHeader *o, uint32_t size);
 static void push_mark(GcHeap *h, ObjHeader *o);
@@ -94,6 +109,8 @@ void gc_collect(GcRoots *roots);
 Val data_stack[DATA_STACK_SLOTS];
 CallFrame call_stack[CALL_STACK_DEPTH];
 __thread __attribute__((tls_model("local-exec"))) AllocState g_alloc;
+__thread __attribute__((tls_model("local-exec"))) AllocState g_sstk[2];
+static __thread SSlab *t_sbase[2];
 __thread __attribute__((tls_model("local-exec"))) uint8_t g_is_actor = 0;
 __thread Val *t_data_stack;
 __thread CallFrame *t_call_stack;
@@ -108,6 +125,7 @@ static uint32_t g_capimmortal = 0;
 static pthread_mutex_t g_immortal_lock = PTHREAD_MUTEX_INITIALIZER;
 int gc_enabled = 1;
 int gc_stress = 0;
+int gc_audit = 0;
 GcStats gc_stats = {0};
 static void heap_init(GcHeap *h, int is_main, uint32_t data_slots) {
   memset(h, 0, sizeof(GcHeap));
@@ -187,6 +205,7 @@ void gc_init(void) {
   g_heap = &main_heap;
   g_alloc.cur = NULL;
   g_alloc.limit = NULL;
+  sstack_init();
 }
 
 void gc_thread_init(void) {
@@ -208,6 +227,7 @@ void gc_thread_init(void) {
   g_is_actor = 1;
   g_alloc.cur = NULL;
   g_alloc.limit = NULL;
+  sstack_init();
 }
 
 __attribute__((noreturn)) void vm_error_actor_global(void) {
@@ -231,6 +251,17 @@ void gc_thread_destroy(void) {
     free(h);
     free(t_data_stack);
     free(t_call_stack);
+    for (int i = 0; i < 2; i++) {
+      SSlab *sl = t_sbase[i];
+      while (sl != NULL) {
+        SSlab *nx = sl->next;
+        free(sl);
+        sl = nx;
+      }
+      t_sbase[i] = NULL;
+      g_sstk[i].cur = NULL;
+      g_sstk[i].limit = NULL;
+    }
     g_heap = NULL;
     t_data_stack = NULL;
     t_call_stack = NULL;
@@ -472,6 +503,127 @@ void gc_roots_reset(GcRoots *p) {
   g_heap->roots_top = p;
 }
 
+static SSlab *new_sslab(void) {
+  SSlab *sl = (SSlab *)aligned_alloc((size_t)BLOCK_SIZE, (size_t)BLOCK_SIZE);
+  if (sl == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  memset(sl, 0, sizeof(SSlab));
+  return sl;
+}
+
+static void sstack_init(void) {
+  for (int i = 0; i < 2; i++) {
+    SSlab *sl = new_sslab();
+    t_sbase[i] = sl;
+    g_sstk[i].cur = (uint8_t *)sl + FIRST_LINE * LINE_SIZE;
+    g_sstk[i].limit = (uint8_t *)sl + BLOCK_SIZE;
+  }
+}
+
+__attribute__((preserve_all)) void *vm_salloc(uint32_t k, uint32_t size) {
+  AllocState *st = &g_sstk[k];
+  SSlab *sl = (SSlab *)(Block *)((uintptr_t)(st->cur - 1) & ~(uintptr_t)(BLOCK_SIZE - 1));
+  sl->used_end = st->cur;
+  if (sl->next == NULL) {
+    sl->next = new_sslab();
+  }
+  SSlab *nx = sl->next;
+  uint8_t *p = (uint8_t *)nx + FIRST_LINE * LINE_SIZE;
+  st->cur = p + size;
+  st->limit = (uint8_t *)nx + BLOCK_SIZE;
+  return p;
+}
+
+void vm_sexit_audit(uint32_t k, uint8_t *saved) {
+  AllocState *st = &g_sstk[k];
+  uint8_t *p = saved;
+  SSlab *sl = (SSlab *)(Block *)((uintptr_t)(saved - 1) & ~(uintptr_t)(BLOCK_SIZE - 1));
+  SSlab *top = (SSlab *)(Block *)((uintptr_t)(st->cur - 1) & ~(uintptr_t)(BLOCK_SIZE - 1));
+  while (sl != top) {
+    memset(p, 221, (size_t)(sl->used_end - p));
+    sl = sl->next;
+    p = (uint8_t *)sl + FIRST_LINE * LINE_SIZE;
+  }
+  if (st->cur > p) {
+    memset(p, 221, (size_t)(st->cur - p));
+  }
+  st->cur = saved;
+  st->limit = (uint8_t *)(SSlab *)(Block *)((uintptr_t)(saved - 1) & ~(uintptr_t)(BLOCK_SIZE - 1)) + BLOCK_SIZE;
+}
+
+void gc_sstack_mark(uint8_t **out) {
+  out[0] = g_sstk[0].cur;
+  out[1] = g_sstk[1].cur;
+}
+
+void gc_sstack_reset(uint8_t **saved) {
+  for (int i = 0; i < 2; i++) {
+    if ((gc_audit != 0) && (g_sstk[i].cur > saved[i])) {
+      vm_sexit_audit((uint32_t)i, saved[i]);
+    } else {
+      g_sstk[i].cur = saved[i];
+      g_sstk[i].limit = (uint8_t *)(SSlab *)(Block *)((uintptr_t)(saved[i] - 1) & ~(uintptr_t)(BLOCK_SIZE - 1)) + BLOCK_SIZE;
+    }
+  }
+}
+
+static void sstack_trace(void) {
+  for (int i = 0; i < 2; i++) {
+    SSlab *top = (SSlab *)(Block *)((uintptr_t)(g_sstk[i].cur - 1) & ~(uintptr_t)(BLOCK_SIZE - 1));
+    SSlab *sl = t_sbase[i];
+    while (sl != NULL) {
+      uint8_t *e = (sl == top) ? g_sstk[i].cur : sl->used_end;
+      uint8_t *p = (uint8_t *)sl + FIRST_LINE * LINE_SIZE;
+      while (p < e) {
+        ObjHeader *o = (ObjHeader *)p;
+        switch (o->type) {
+          case OBJ_TABLE: {
+            ObjTable *t = (ObjTable *)o;
+            if (t->ext != NULL) {
+              visit_obj(&t->ext->h);
+            }
+            for (int i_1 = 0; i_1 < 8; i_1++) {
+              visit_val(t->slot[i_1]);
+            }
+            break;
+          }
+          case OBJ_ARRAY: {
+            ObjArray *a = (ObjArray *)o;
+            for (uint32_t i_1 = (uint32_t)0; i_1 < a->h.aux; i_1++) {
+              visit_val(a->v[i_1]);
+            }
+            break;
+          }
+          case OBJ_CLOSURE: {
+            ObjClosure *cl = (ObjClosure *)o;
+            for (uint32_t i_1 = (uint32_t)0; i_1 < cl->h.aux; i_1++) {
+              visit_val(cl->upv[i_1]);
+            }
+            break;
+          }
+          case OBJ_GROW: {
+            ObjGrow *g = (ObjGrow *)o;
+            if (g->meta != NULL) {
+              visit_obj(&g->meta->h);
+            }
+            if (g->buf != NULL) {
+              visit_obj(g->buf);
+            }
+            break;
+          }
+        }
+        p = p + ((obj_size(o) + 7) & ~(uint32_t)7);
+      }
+      if (sl == top) {
+        break;
+      }
+      sl = sl->next;
+    }
+  }
+}
+
 void *vm_alloc_slow(uint32_t size, Val *regs, Val *fp, uint32_t extent, uint32_t mask, uint32_t rawmask) {
   GcRoots r = { .regs = regs, .mask = mask, .fp = fp, .extent = extent, .rawmask = rawmask, .prev = NULL };
   return gc_alloc(size, &r);
@@ -624,6 +776,7 @@ void gc_collect(GcRoots *roots) {
     push_mark(h, g_immortals[i]);
   }
   pthread_mutex_unlock(&g_immortal_lock);
+  sstack_trace();
   while (h->msp != 0) {
     h->msp = h->msp - 1;
     ObjHeader *o = h->mstack[h->msp];

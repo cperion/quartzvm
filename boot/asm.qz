@@ -424,6 +424,7 @@ c.unit asm_mod = do
     p.nver   = (ptr u8) (calloc(usize (n + 1), 1))
     let defmask = (ptr u8) (calloc(usize (n + 1), 1))
     let fresh   = (ptr u8) (calloc(usize (n + 1), 1))
+    let sdep    = (ptr u8) (calloc(usize (n + 1), 1))     -- open scopes (GC.md §3)
     let seen    = (ptr u8) (calloc(usize (n + 1), 1))
     let isstart = (ptr u8) (calloc(usize (n + 1), 1))
     var u32 spc = 0
@@ -441,6 +442,7 @@ c.unit asm_mod = do
       let d = int (p.depth[pc])
       var u8 m = defmask[pc]
       var u8 fr = fresh[pc]
+      var u8 sd = sdep[pc]
       let cls = int (bi.cls)
       if d < int (bi.pop) then vfail_fn(p, pc, "stack underflow") end
       let bit = u8 (u32 1 << ins.k)
@@ -465,6 +467,16 @@ c.unit asm_mod = do
       if (cls == CLS_GETG or cls == CLS_SETG) and u32 (ins.a) >= P.nglobals then vfail_fn(p, pc, "global out of range") end
       if cls == CLS_SETG and P.gconst[ins.a] != 0 then vfail_fn(p, pc, "SETG on const global '%s'", P.gnames[ins.a]) end
       if (cls == CLS_GETF or cls == CLS_SETF) and u32 (ins.a) >= P.nsyms then vfail_fn(p, pc, "symbol out of range") end
+      if cls == CLS_SCOPE_ENTER or cls == CLS_SCOPE_EXIT then
+        if (ins.a >> 1) >= i32 (p.nlocals) then vfail_fn(p, pc, "scope slot %d out of range", int (ins.a >> 1)) end
+        if cls == CLS_SCOPE_ENTER then
+          if sd >= 200 then vfail_fn(p, pc, "scopes nested too deep") end
+          sd = sd + 1
+        else
+          if sd == 0 then vfail_fn(p, pc, "SCOPE_EXIT without an open scope") end
+          sd = sd - 1
+        end
+      end
 
       let nd = d - int (bi.pop) + int (bi.push)
       if nd > 3 then vfail_fn(p, pc, "scratch stack depth %d > 3 (tos_depth is 0..3; spill to locals)", nd) end
@@ -489,6 +501,7 @@ c.unit asm_mod = do
       if cls == CLS_CALL_STATIC or cls == CLS_CALL_S or cls == CLS_TAILCALL_STATIC or cls == CLS_TAILCALL_S then
         let is_dyn  = cls == CLS_CALL_S or cls == CLS_TAILCALL_S
         let is_tail = cls == CLS_TAILCALL_STATIC or cls == CLS_TAILCALL_S
+        if is_tail and sd != 0 then vfail_fn(p, pc, "TAILCALL with %d open scope(s)", int sd) end
         var int nargs = 0
         if is_dyn then
           nargs = int (ins.a)
@@ -505,6 +518,9 @@ c.unit asm_mod = do
         if (u32 m & amask) != amask then vfail_fn(p, pc, "argument register undefined") end
         m = m | 1; p.wmask = p.wmask | 1
         if is_tail then continue () end
+      end
+      if (cls == CLS_RET or cls == CLS_RET_PASS or cls == CLS_RET_N) and sd != 0 then
+        vfail_fn(p, pc, "return with %d open scope(s)", int sd)
       end
       if cls == CLS_RET or cls == CLS_RET_PASS then
         if d != 0 then vfail_fn(p, pc, "scratch stack must be empty at RET") end
@@ -535,10 +551,11 @@ c.unit asm_mod = do
         let s = succ[i]
         if s >= n then vfail_fn(p, pc, "falls off end of function") end
         if seen[s] == 0 then
-          seen[s] = 1; p.depth[s] = u8 nd; defmask[s] = m; fresh[s] = fr
+          seen[s] = 1; p.depth[s] = u8 nd; defmask[s] = m; fresh[s] = fr; sdep[s] = sd
           work[nw] = s; nw = nw + 1
         else
           if int (p.depth[s]) != nd then vfail_fn(p, pc, "inconsistent stack depth at join (pc %u: %d vs %d)", s, int (p.depth[s]), nd) end
+          if sdep[s] != sd then vfail_fn(p, pc, "inconsistent scopes at join (pc %u: %d vs %d)", s, int (sdep[s]), int sd) end
           if (defmask[s] & m) != defmask[s] or (fresh[s] & fr) != fresh[s] then
             defmask[s] = defmask[s] & m; fresh[s] = fresh[s] & fr
             work[nw] = s; nw = nw + 1
@@ -595,7 +612,7 @@ c.unit asm_mod = do
         if rin != p.ret_live[pc] then p.ret_live[pc] = rin; changed = 1 end
       end
     end
-    free defmask; free fresh; free seen; free isstart; free work
+    free defmask; free fresh; free sdep; free seen; free isstart; free work
   end
 
   -- ==========================================================================
@@ -1156,6 +1173,23 @@ c.unit asm_mod = do
       let ls = n.kids[2]
       for i in range(0, ls.nkids) do add_item(cf, BC_DUP, 0, ARG_N, null); emit_val(cf, ls.kids[i]); add_item(cf, BC_SETU, i32 i, ARG_U, null) end
     end)
+    -- scope stacks (GC.md): `scope.enter.s0 slot`, `scope.exit.s1 slot`, `obj.new.s0 ()`, `grow.new.s1 kind`
+    for sk in [ 0, 1 ] do
+      add_rule("scope.enter.s" .. str sk, fun () do
+        if k != 2 then die "scope.enter.k local" end
+        add_item(cf, BC_SCOPE_ENTER, i32 (parse_int (q_need_atom(n.kids[1], "local"))) * 2 + sk, ARG_U, null)
+      end)
+      add_rule("scope.exit.s" .. str sk, fun () do
+        if k != 2 then die "scope.exit.k local" end
+        add_item(cf, BC_SCOPE_EXIT, i32 (parse_int (q_need_atom(n.kids[1], "local"))) * 2 + sk, ARG_U, null)
+      end)
+      add_rule("obj.new.s" .. str sk, fun () do add_item(cf, BC_NEWOBJ_S, sk, ARG_U, null) end)
+      add_rule("grow.new.s" .. str sk, fun () do
+        if k != 2 then die "grow.new.sk kind" end
+        let gk = if n.kids[1].k == QN_UNIT then 0 else grow_kind_of (q_need_atom(n.kids[1], "kind")) end
+        add_item(cf, BC_NEWGROW_S, i32 gk * 2 + sk, ARG_U, null)
+      end)
+    end
     add_u_arg("upv.get", BC_GETU, "index")
     add_u_arg("upv.set.s", BC_SETU, "index")
     add_rule("upv.set", fun () do
@@ -1593,6 +1627,10 @@ c.unit asm_mod = do
           case(BC_GETG)       do fprintf(out, "    global.get %s\n", prog.gnames[ins.a]) end
           case(BC_SETG)       do fprintf(out, "    global.set.s %s\n", prog.gnames[ins.a]) end
           case(BC_NEWOBJ)     do fputs("    obj.new ()\n", out) end
+          case(BC_NEWOBJ_S)   do fprintf(out, "    obj.new.s%d ()\n", int (ins.a)) end
+          case(BC_NEWGROW_S)  do fprintf(out, "    grow.new.s%d %s\n", int (ins.a & 1), gk_names[select((ins.a >> 1) < 5, ins.a >> 1, 0)]) end
+          case(BC_SCOPE_ENTER) do fprintf(out, "    scope.enter.s%d %d\n", int (ins.a & 1), int (ins.a >> 1)) end
+          case(BC_SCOPE_EXIT) do fprintf(out, "    scope.exit.s%d %d\n", int (ins.a & 1), int (ins.a >> 1)) end
           case(BC_GETF)       do fprintf(out, "    obj.get.s sym.%s\n", prog.syms[ins.a]) end
           case(BC_SETF)       do fprintf(out, "    obj.set.s sym.%s\n", prog.syms[ins.a]) end
           case(BC_NEWGROW)    do fprintf(out, "    grow.new %s\n", gk_names[select(ins.a >= 0 and ins.a < 5, ins.a, 0)]) end

@@ -1,483 +1,202 @@
-# Memory model: Goose regions + Micro-Immix heap
+# Scope allocation: proven GC-free objects on Goose stacks
 
-Status: design. It replaces SPEC §11 (non-moving Immix) once implemented.
+Status: design. The GC stays as it is (SPEC §11, non-moving Immix). This adds one thing: an object the compiler
+**proves** never outlives a scope goes on a scope stack, and is freed when that scope ends. That scope can be
+the caller's: following Goose, a function builds the value it returns directly in its caller's scope (the
+*destination*, passed down through calls). The GC never sees these objects. Everything else is allocated by the
+GC exactly as today.
 
-## 1. Idea
+There are no write barriers, no promotion, no runtime escape checks and no runtime destination: safety comes
+only from the proof, and destinations are static. As in Goose, which "specializes functions for each root", a
+function that builds at its destination is specialized per destination.
 
-Goose is fast because **every value is born in the scope that owns it**: memory is a set of bump-allocated
-regions, and freeing a scope costs a single store. QuartzVM adopts the same model. The compiler decides
-where each object should be born; the runtime only has to catch what the compiler could not prove.
+## 1. Two stacks
 
-- **Regions.** Each function and loop body that allocates owns a region. A region is a bump cursor over
-  32 KiB slabs, freed all at once. A loop back-edge resets its region with one store, so the same slab
-  stays hot in L1.
-- **Destinations.** A function builds its return value directly in the caller's destination region.
-  Values stored into a container are built at the container's depth.
-- **Heap `H`.** Long-lived and unanalyzable data live in a small non-moving Immix heap with a mark-region
-  collector (the "Micro-GC"). Only `H` is ever traced and swept.
-- **Safety net.** A write barrier and an assignment guard catch dynamic escapes. An escaping object is
-  promoted to `H` **in place**: its slab changes owner. Nothing ever moves, and every raw pointer stays
-  valid: C builtins, `REP_PTR`, interior grow pointers, constants baked into code.
+Each thread has two scope stacks, `S0` and `S1`, plus the GC heap. Each stack is a bump pointer over 32 KiB slabs.
 
-The pieces that keep this simple:
-- one invariant (`depth(child) <= depth(parent)`);
-- objects of a region live only in slabs that region owns;
-- promotion changes which list a slab belongs to, and never copies data.
+A function version has a **destination** `D`, one of `S0`, `S1` or the heap, fixed when it is compiled (§2.6). It
+also has a **temporary stack** `T`: the other stack when `D` is a stack, and `S0` when `D` is the heap. The function keeps its own objects on `T`, and
+builds the values it returns on `D`. Its scopes (the body, each loop iteration) mark `T` on entry and restore it on
+exit. It never restores `D`. So a callee's scope exit never frees the result it is building for its caller.
 
-## 2. Depths and storage
+Lifetimes stay strictly nested on each stack: whatever a call pushes on a stack above another value is popped
+before the call returns. That holds for its own scopes on `T`, and for any callee's scopes. The values a call
+builds on `D` sit in its caller's scope, which is the caller's `T`, and are freed when that scope exits.
 
-| Depth | Name | Holds | Storage | Freed by |
-|---|---|---|---|---|
-| 0 | **published** | comptime folds, `meta_init` objects, proto constants, template closures, shape constants and metas, const globals | immortal `malloc`, or pinned lines in `H` | never |
-| 1 | **heap `H`** | mutable globals, loop-carried state, tail-call arguments, dynamic escapes | `H` blocks (Immix lines) and `H` large objects | Micro-GC |
-| 2..254 | **region `R[d]`** | function and loop-iteration objects | slabs and large objects owned by `R[d]` | `RRESET` / `RPOP` |
+## 2. The proof
 
-`D` is the depth of the innermost open region (1 when none is open). Every live value has depth `<= D`.
+The proof is the last step of partial evaluation: it runs on the residual AST once `pe_fn` is done, before code is
+generated. PE has already resolved callees, inlined small functions and specialized closures, which is what lets
+the proof see known calls instead of unknown ones.
 
-## 3. Invariants
+**Sites.** A site is an allocation (a table literal `[…]`, `obj.new`, `grow`) or a **destination call**: a call
+to a known function (`n.proto` or `known_callee`) that builds values at its destination (§2.3). A site's
+**scope** is the innermost loop body containing it, or else the function body.
 
-- **I1 (depth):** `depth(child) <= depth(parent)` for every heap pointer. Published objects therefore
-  reach only published objects.
-- **I2 (placement):** a slab or large object owned by `R[d]` holds only objects of depth `d`. When an
-  object is promoted, its slab or large object moves to `H` with it.
-  - Consequence: an `H` block can hold **lodgers**, objects of depth `>= 2` that were neighbours of a
-    promoted object. They stay valid for as long as their region lives.
-- **I3 (frames):** a variable declared in scope `s` holds values of depth `<= depth(s)`. A variable
-  bounded to `H` (§7.4) holds depth `<= 1`.
-- **I4 (calls):** a call returns values of depth `<= dest`, where `dest` is the destination the caller
-  set (§5.3).
+### 2.1 Local sites
 
-## 4. Data structures (per thread)
+A site is **local** when every use of its value, along every flow, is *harmless*. A value flows from the site into
+the expressions and variables that receive it: `let`, `=`, the `if` arms, the last value of a block. Every use of
+every expression or variable it flows into must be harmless:
 
-```c
-typedef struct ObjHeader { uint8_t type, mark, flags, depth; uint32_t aux; } ObjHeader;
-enum { OF_LARGE = 1, OF_CT_FRESH = 4 };   /* OF_IMMORTAL disappears: depth == 0 says it                    */
-
-typedef struct Block {                    /* 32 KiB aligned: block_of(p) = p & ~32767                      */
-    struct Block *prev, *next;            /* in its owner's list                                           */
-    uint8_t  owner;                       /* 1 = H, 2..254 = R[owner]                                      */
-    uint8_t  state;                       /* H only: FREE / RECYCLABLE / FULL                              */
-    uint8_t  pinned;                      /* 1 if some line holds a published object                       */
-    uint8_t  marks[256];                  /* H only: 0 free, 1 marked, 2 published (pinned forever)        */
-} Block;                                  /* payload starts at line 3 (offset 384)                         */
-
-typedef struct Large {                    /* prefix of objects > 8 KiB (header has OF_LARGE)               */
-    struct Large *prev, *next; uint32_t size; uint8_t owner, pinned;
-} Large;
-
-typedef struct Region {
-    uint8_t *cur, *limit;                 /* bump cursor; NULL until the first allocation (lazy)           */
-    Block   *first;                       /* kept across RRESET                                            */
-    Block   *slabs;  Large *larges;       /* everything this region owns                                   */
-} Region;
-
-typedef struct AllocState { uint8_t *cur, *limit; uint8_t flags, depth; } AllocState; /* TLS, stencils */
-
-TLS AllocState g_alloc;                   /* the current allocation target: R[depth], or H when depth == 1 */
-TLS Region     R[255];                    /* R[2..D]                                                       */
-TLS uint8_t    D, skipped;                /* skipped: pushes merged into R[254] (§5.2)                     */
-TLS uint8_t    g_dest;                    /* destination passed to the next call (§5.3)                    */
-TLS Heap       H;                         /* Immix: blocks, free/recyclable lists, hole cursor, larges     */
-TLS Block     *pool;                      /* free slabs, shared by regions and H                           */
-```
-
-## 5. Runtime operations
-
-### 5.1 Allocation
-
-The inline fast path stays a bump and compare, with one header store (`ALLOC_TABLE`, `ALLOC_CLOSURE`,
-`ALLOC_GROW`):
-
-```c
-*(uint64_t*)&o->h = TYPE | (uint64_t)g_alloc.flags << 16 | (uint64_t)g_alloc.depth << 24 | (uint64_t)aux << 32;
-```
-
-- `g_alloc.flags` is `0` during normal execution and `OF_CT_FRESH` during `jit_comptime` (where `cur = limit = NULL`, `depth = 0`, and region ops are no-ops, so `ALLOC_*` never clobbers `OF_CT_FRESH`).
-
-The slow path `alloc_at(depth, size)` serves all three kinds of storage:
-- **`depth >= 2`:** bump in `R[depth]`. When the slab is full, take one from `pool`. Objects over 8 KiB
-  go on `R[depth].larges` with `OF_LARGE`. **It never collects.**
-- **`depth == 1`:** Immix in `H`, as today's allocator:
-  - small objects go into holes in recyclable blocks;
-  - medium objects go into an overflow block;
-  - large objects go on `H.larges` with `OF_LARGE`.
-
-  It runs the Micro-GC first when `H` blocks plus `H` large bytes exceed `heap_limit`. Large bytes count
-  toward the trigger, which closes today's large-object leak.
-- **`depth == 0`:** published allocation (`malloc`'d immortal, with comptime transactions as today).
-
-The C runtime calls `alloc_at` with an explicit depth. Results go at `dest`, buffers at their owner's
-depth, and temporaries at `D`.
-
-### 5.2 Regions
-
-```
-RPUSH:   if D == 254: skipped++                    // merging into the parent is always safe
-         else: D++; R[D] = {0}                     // lazy: no slab until the first allocation
-         target = D
-RRESET:  if skipped: nothing                       // the loop back-edge; equivalent to RPOP; RPUSH
-         else: if first == NULL and slabs != NULL: first = slabs
-               give R[D]'s slabs except first back to pool, free its larges,
-               g_alloc.cur = R[D].cur = first ? first + 384 : NULL
-               g_alloc.limit = R[D].limit = first ? first + 32768 : NULL   // steady state: one store
-RPOP:    if skipped: skipped--
-         else: give all of R[D]'s slabs back to pool, free its larges; D--
-         target = D
-```
-
-In debug and audit builds, every slab returned to the pool—and `[first + 384, old_cur)` on `RRESET`—is
-filled with `0xDD`, so stale headers read as an invalid type (§10). Every unpinned slab returned to `pool`
-has its `marks[0..255]` cleared to `0`.
-
-### 5.3 Targets and destinations
-
-- **`RAT src`** sets the allocation target, where `src` is:
-  - `CUR` (= `D`);
-  - `HEAP` (= 1);
-  - a register holding an int depth, or an object (if `!IS_PTR(v)`, falls back to `CUR`), in which case
-    its depth is used.
-
-  The depth is always clamped to `[1, D]` (never `0`: mutating a published object relies on `WB` in §8.3,
-  so `g_dest` and `g_alloc.depth` can never accidentally leak depth `0` into unrelated allocations).
-  Switching saves `g_alloc` into the old target's record and loads the new one; `RAT` to the current target
-  costs nothing.
-- **`DEST src`** sets `g_dest` just before a call. `src` takes the same forms as for `RAT` (clamped to
-  `[1, D]`).
-- **`RDEST r`** is the prologue of a function that uses its destination, before its `RPUSH`. It sets
-  `r := clamp(g_dest, 1, D)`. Clamping makes a stale `g_dest` harmless: at worst the value is placed
-  shallower than needed, never in a dead region and never at depth 0.
-- **Runtime-initiated calls** (`vm_call_meta`, `g_hook_call`, iteration callbacks, builtins calling back
-  into the VM) set `g_dest = D` before the call.
-- **Target discipline:** the target is `CUR` at every `RPUSH`, `RRESET`, `RPOP`, call, and `RET`, and the
-  verifier checks this. So a callee never depends on the incoming target, and a caller finds `CUR` again
-  after any call.
-- **Tail calls:** a function that makes another call before a `TAILCALL` snapshots `RDEST r_dest` in its
-  prologue and emits `DEST r_dest` before `TAILCALL`, preserving the caller's destination across tail calls.
-- **Call contract (I4):** a callee returns values of depth `<= dest`. It either allocates them at `DEST`,
-  or guards them (`RGUARD`) before `RET`. The generic builtin-call path guards builtin results the same
-  way.
-
-### 5.4 Write barrier and assignment guard
-
-```c
-WB(o, v):         if (IS_PTR(v) && depth(v) > depth(o))  vm_promote(v, depth(o) == 0 ? 0 : 1);
-RGUARD(v, bound): if (IS_PTR(v) && depth(v) > bound)     vm_promote(v, bound == 0 ? 0 : 1);
-```
-
-- `vm_promote` is `preserve_all`, so the fast path spills no registers.
-- Promotion always goes to `H` (or to published). Depth 1 is shallower than any parent of depth `>= 1`,
-  so I1 holds.
-- Never promoting into a region `R[d]` is deliberate: a slab moved into a long-lived region would keep its
-  dead neighbours alive with no collector to reclaim them.
-
-**Where they apply:**
-- **`WB`:** every pointer store into a heap object (`SETF`, `SETU`, grow set and push, table `ext`, shared
-  `var` cells, and the C runtime's stores through one macro). Mutable globals act as one object of
-  depth 1: `SETG` is `WB(globals, v)`.
-- **`RGUARD`:**
-  - assignments to a variable declared outside the innermost open region, with the variable's bound;
-  - `RET`, `RET_PASS` and multi-returns, with `dest`;
-  - tail-call arguments, with `HEAP`;
-  - unwinding (§5.6).
-- **Elision:** the compiler emits store and guard variants without the check only where §7.5 proves it
-  unnecessary.
-
-### 5.5 Promotion and publication
-
-```
-vm_promote(p, t):                       // t is 1 (H) or 0 (published); precondition depth(p) > t
-  depth(p) = t; push p
-  while the worklist is not empty:
-    o = pop
-    container = (o->flags & OF_LARGE) ? large_of(o) : block_of(o)
-    if container.owner >= 2:            // still owned by a region: move it to H, in O(1)
-        unlink it from R[owner]; link it into H (blocks as FULL until the next GC, or H.larges)
-        // check limit == (uint8_t*)B + 32768 (safe even when cur == limit at slab end!)
-        if g_alloc.depth == owner and g_alloc.limit == end(container): g_alloc.cur = g_alloc.limit = NULL
-        if R[owner].limit == end(container):                           R[owner].cur = R[owner].limit = NULL
-        if R[owner].first == container:                                R[owner].first = NULL
-    if t == 0: pin o's lines (marks = 2) or its Large; container.pinned = 1
-    for each child c of o: if depth(c) > t: depth(c) = t; push c
-```
-
-- The other objects in a moved slab keep their depth and stay valid as lodgers (I2). They die when their
-  region would have freed them, and the next Micro-GC reclaims their lines.
-- A moved block is `FULL` until a GC computes its line marks, so `H` never allocates over a lodger.
-- **Publishing** is `vm_promote(v, 0)`. It runs before the release store that makes `v` reachable from
-  shared structure: a proto constant, a shape, or an actor entry.
-
-### 5.6 Unwinding
-
-`NlRec` (`@.scope`) and the top-level handler save `D`, `skipped`, `g_dest`, and the target. Unwinding to a
-record does this:
-1. `RGUARD` the thrown value, `rec.target` (the return token), and the defers grow to the saved `D`.
-2. Restore `skipped = rec.skipped`, then `RPOP` down to the saved `D`.
-3. Restore `g_dest` and the target.
-
-### 5.7 Micro-GC (heap `H` only)
-
-```
-gc():
-  epoch++; in H blocks clear marks 1 → 0 (2 stays pinned)
-  roots: data_stack[0 .. fp+extent), registers (mask, rawmask), GcRoots chain, rets[1..nrets-1],
-         CallFrame closures, mutable globals (main thread)
-  visit(o): skip if depth(o) == 0 or mark == epoch
-            mark; if !(o->flags & OF_LARGE) and block_of(o)->owner == 1: mark its lines (keeps lodgers)
-            if (o->flags & OF_LARGE) and large_of(o)->owner == 1: mark it
-            push o                                           // region objects are traversed, never swept
-  sweep H only: blocks → FREE (clear marks, to pool) / RECYCLABLE / FULL; free unmarked, unpinned H larges
-  reset H.cur_block and H.over; if g_alloc.depth == 1: g_alloc.cur = g_alloc.limit = NULL
-  heap_limit = max(HEAP_MIN, 2 * (used_H_blocks * 32768 + live_H_large_bytes))
-```
-
-Region slabs are never marked or swept. Objects in regions are traversed only because they may point
-into `H`.
-
-## 6. Bytecode and verifier
-
-| Op | Meaning |
+| Harmless use of local value `v` | Why it is safe |
 |---|---|
-| `RPUSH` / `RRESET` / `RPOP` | Open a region, reset it at a loop back-edge, close it (§5.2). |
-| `RAT src` | Set the allocation target (§5.3). |
-| `DEST src` | Set the call destination (§5.3). |
-| `RDEST r` | Prologue: snapshot the clamped destination (§5.3). |
-| `RGUARD r, bound` | Promote `r` if it is deeper than `bound`, where `bound` is `HEAP` or a register (§5.4). |
-| store ops | Barriered by default; a no-barrier bit when §7.5 proves the barrier unnecessary. |
+| reading it: `v.f`, `v[i]`, `v.len`, `#v`, iteration over it | gives a value out, keeps nothing |
+| comparing it with a scalar literal: `v == nil`, `v != 0` | identity only: no hook can run (`v` has no metatable, and a scalar has none either) |
+| writing *into* it a value that is not local: `v.f = e`, `v[i] = e`, `v:push e` | `v` keeps `e` alive, not the reverse |
+| binding it to a variable declared in the site's scope or a scope inside it | that variable dies with the scope |
+| passing it to a known function whose parameter does not escape (§2.4), in a call that is not a tail call | the callee keeps nothing |
+| printing it (`print v`) | reads only |
 
-**The verifier checks:**
-- Regions are balanced on every path, like stack depth.
-- `RRESET` only occurs inside a loop.
-- `TAILCALL` is preceded by `RPOP` of the function's region (and `DEST r_dest` if `g_dest` was modified).
-- The target is `CUR` at every `RPUSH`, `RRESET`, `RPOP`, call, and `RET`.
+**Any other use escapes**, except returning (§2.2). That includes:
+- storing `v` anywhere: into another object (local or not), a global, an upvalue;
+- binding `v` to a variable declared in an enclosing scope;
+- capturing `v` in a closure;
+- passing `v` to an unknown or dynamic callee, a builtin, or a parameter that escapes;
+- setting `v`'s metatable, or using `v` as an operand that could call a hook;
+- comparing `v` with anything but a scalar literal: comparing two objects can run the *other* operand's `@eq` hook,
+  which receives `v`;
+- a type check (`v is T`, a typed `let` or parameter): a user type's `@check` hook receives `v`;
+- `str v` and any other builtin call;
+- passing `v` to a **tail call**: the frame and its scopes are gone before the callee runs;
+- using `v` as a table key.
 
-**The oracle** treats all six region ops as no-ops and allocates everything in `H`. Regions therefore never
-change program meaning, and the oracle checks that.
+A local allocation is placed on the function's `T`. A local destination call calls the callee's version whose
+destination is this function's `T` (§2.6). Either way the value is freed when its scope exits.
 
-**Tiers:**
-- `RRESET`, `RAT` to the same target, and `RPOP` of a region with at most one slab and no larges are
-  inline.
-- `RGUARD` and `WB` have inline fast paths.
-- Everything else calls the runtime.
+### 2.2 Destination sites (returning)
 
-## 7. Region inference (`lang.qz`)
+A site whose value is **returned** (a tail value, `return v`, a value of a multi-return), and whose other uses
+are all harmless, is a **destination site**. Its "scope" for the harmless rules is the whole function body. It is
+placed on the function's destination `D`:
+- **a destination allocation** is allocated at `D`;
+- **a destination call** calls the callee's version whose destination is this function's `D`.
 
-The inference is one pass over each function's residual AST after `pe_fn`, just before `gen()`. Its
-outputs are:
-- the target of every allocating node (`N_OBJ`, `N_ARR`, `N_FN` with upvalues, concat, and allocating
-  builtins);
-- the destination of every call;
-- the bound of every variable;
-- which functions and loops need a region;
-- which stores and guards can drop their check.
+In the heap version, a destination allocation is an ordinary GC object.
 
-**Inference only affects performance. Safety comes from §5.4 and §7.5.**
+### 2.3 Which functions build at their destination
 
-### 7.1 Depth sources
+A function **builds at its destination** if it has at least one destination site. Only calls to such functions are
+destination calls. A call to any other function, or to an unknown one, is not a site: its result is whatever the
+callee returned, a GC object or a value that already exists, never something on the caller's stacks.
 
-Within a function the sources are ordered:
+Returning something that is not a destination site (a parameter, a field read, a GC object) is always safe: the
+caller only uses it in harmless ways, which never extend a lifetime.
 
-```
-PUB(0) < HEAP(1) < DEST <= ENTRY < FN < LOOP_1 < LOOP_2 < ...      (loops nested in the function)
-OBJ(x) <= ub(x)                                                   (the current depth of object x)
-```
+### 2.4 Parameters that do not escape
 
-- `ENTRY` is `D` at function entry, the depth of the arguments.
-- `FN` is the function's region.
-- `LOOP_k` is the region of the k-th nested loop.
-- Merged regions (past depth 254) only turn `<` into `<=`, and every rule below uses `<=`.
+For each parameter `p` of a function `f`: `p` **does not escape** if every use of `p` inside `f` is harmless under
+§2.1 (with `f`'s body as `p`'s scope), and `p` is not returned. Summaries are computed bottom-up over the call
+graph. A parameter of a function in a recursive cycle escapes, and so does any parameter of a function without a
+summary. Destination sites are computed the same way, and a recursive cycle has none.
 
-A **region expression** is a set of sources that means their minimum, which `RAT` and `DEST` compute at
-runtime. Normalization:
-- drop every source that another source in the set dominates;
-- `HEAP` absorbs everything except `PUB`;
-- sets larger than 2 become `{HEAP}`.
+### 2.5 The two restrictions that keep it simple
 
-### 7.2 Upper bounds
+- **Locals are never stored into objects**, not even into other locals. So a read from any object never yields a
+  local value, and the analysis tracks no aliasing through fields. Nested literals (`[p = [x = 1]]`) make the inner
+  one escape. Because a local is never stored, it is also never given a metatable, so no hook ever sees it.
+- **No hoisting**, except through returns. A value never moves to an enclosing scope of the same function: if it
+  flows there, it escapes to the GC. A loop that keeps one object per iteration in an outer variable allocates
+  those objects on the GC, never piling them up on an outer scope. The only way a value outlives its scope is
+  being returned, into the caller's scope, which the caller has proven local itself.
 
-`ub(e)` is a static upper bound on the depth of `e`'s value. **Upper bounds are permanent, because
-promotion only lowers depths.**
+### 2.6 Destination by specialization
 
-| Expression | `ub` |
-|---|---|
-| constant, scalar | `PUB` |
-| allocation | its target |
-| variable `v` | `bound(v)` |
-| parameter | `ENTRY` |
-| field or element read `x.f`, `x[i]` | `ub(x)` (by I1) |
-| call | its `dest` (by I4) |
+A function that builds at its destination has up to three versions, one per destination: the **heap** version
+(the original), and the **`S0`** and **`S1`** versions. A version's destination and temporary stack are
+constants of its code.
 
-### 7.3 Flow constraints
+- **Making the versions.** A version is made after PE the same way `lift_fn` makes a lifted function: instantiate the
+  unevaluated body (`o.src`) with `ICtx`, run `pe_fn` on it, memoize it on the original. The proof then runs on it
+  too, so it may call other functions' versions in turn.
+- **Choosing a version.** A call site picks a version from the static facts it has: a local destination call takes
+  the version for the caller's `T`, a destination call that is a destination site takes the version for the
+  caller's `D`, and any other call takes the heap version.
+- **Unknown callers** (dynamic calls, hooks, other threads, the runtime) always reach the heap version, through
+  the function's ordinary closure. So the heap version is the only one that escapes, and it is correct for any
+  caller.
+- **The number of versions is bounded.** There are at most three per function, and only for functions that have
+  a destination site. A function in a recursive cycle has none (§2.4), so specialization always terminates.
 
-`e → p` means "`e`'s value flows into place `p`". It requires `target(e) ⊑ bound(p)`, and the constraint
-propagates through the allocation sites inside `e` (fields and elements of a constructor, the operands of
-a concat). Bounds start at the declaring scope and only decrease, so the fixpoint terminates.
+A probe confirmed the mechanism. Cloning every direct call's callee after `pe_fn` this way (550 clones over the 62
+`.qz` tests) passes the full suite.
 
-| Construct | Constraint |
-|---|---|
-| `let v = e` in scope `s` | `bound(v) = s` initially; `e → v` |
-| `v = e` | `e → v` |
-| `v = e` inside a loop nested within `v`'s scope | additionally `bound(v) ⊑ HEAP` |
-| `return e`, tail value | `e → DEST` |
-| `break e`, `for` expression result | `e → target(loop)` |
-| `x.f = e`, `x[i] = e`, push into `x` | `e → OBJ(x)` |
-| a closure capturing `u` | `u → closure` |
-| `G = e` (mutable global) | `e → HEAP` |
-| tail-call argument | `→ HEAP` |
-| call `f(a…)` | `dest(call)` = the call node's own target; arguments follow `f`'s summary (§7.4) |
+## 3. Runtime
 
-The loop rule is what stops `var s = init; for … do s = step(s) end` from accumulating ten million dead
-states in the function's region. Dead states go to `H`, where the Micro-GC reclaims them, while `step`'s
-temporaries are freed on every call.
+- **Stacks.** `S0` and `S1` per thread, over a per-thread slab pool. Slabs are never given to the GC heap, and
+  never freed while the thread lives.
+- **No runtime destination.** `D` and `T` are constants of each version (§2.6). There is no `g_dest`, no
+  destination op, and no frame slot for it.
+- **`SCOPE_ENTER` / `SCOPE_EXIT`.** Entering a scope saves `T`'s pointer in a frame slot; exiting restores it, one
+  store. A scope gets them only if one of its local sites, or a callee building at a destination it passes, can
+  allocate on `T`.
+- **Allocation.** `NEWOBJ_S`/`NEWGROW_S` take the stack, `S0` or `S1`, as an operand and bump on it. They are
+  used for local allocations (on `T`) and for destination allocations in the `S0`/`S1` versions (on `D`). In the
+  heap version, destination allocations are ordinary `NEWOBJ`/`NEWGROW`. A grow's buffer always comes from the
+  GC; stack objects may point to GC objects.
+- **GC roots.** At each collection the GC walks the live part of `S0` and `S1` (objects are contiguous, sizes come
+  from `obj_size`) and traces their fields as roots.
+- **The GC ignores stack objects.** `visit_obj` already skips objects in blocks the heap doesn't own, so a stale
+  register pointing at a popped object is harmless: its slab is still mapped, and never a heap block.
+- **Every exit restores.** `break`, `continue`, `return`, tail calls and fallthrough all execute `SCOPE_EXIT`.
+  `NlRec` saves and restores both stack pointers. The verifier checks that enter and exit balance on every path.
+- **Threads.** Each thread has its own stacks. Stack objects never cross threads, because passing to a builtin,
+  such as a send, escapes.
 
-The tail-call rule exists because the function's region pops before the call. A tail-recursive loop is a
-loop whose carried state is its arguments.
+**Cost.** A function with no sites compiles exactly as today. The added work is one store to enter a scope and
+one to leave it, in scopes that need them. Destinations cost nothing at run time; their price is code size, up
+to two extra versions of each function that builds at its destination.
 
-### 7.4 Callee summaries
+## 4. Why a scope exit never frees a reachable object
 
-A summary is computed bottom-up over the call graph, iterating to a fixpoint inside recursive cycles.
-For each parameter `p_i` it records where `p_i` flows. Values read out of `p_i` count as `p_i` itself, by
-I1.
+At the exit of a scope of a call, the objects it frees are those allocated on the call's `T` above the scope's
+mark. They come from its local sites, and from callees building at the destination it passed them. Each is
+unreachable:
 
-| `p_i` flows to | Caller constraint on argument `a_i` |
-|---|---|
-| `DEST` | `a_i → dest(call)` |
-| `HEAP` (global, tail call, unknown) | `a_i → HEAP` |
-| `OBJ(p_j)` | `a_i → OBJ(a_j)` |
-| nowhere | none: `a_i` stays in the caller's current region |
+- **No object points to it.** Locals and destination values are never stored (§2.5).
+- **No global, upvalue or closure holds it.** All of those escape (§2.1).
+- **No variable outside the scope holds it.** Binding to an enclosing scope's variable escapes; the scope's own
+  variables are dead.
+- **No caller holds it.** What reaches the caller is built on `D`, not `T` (§1).
+- **No callee keeps it.** Callees are known, and their parameter does not escape (§2.4).
+- **Registers holding it are dead.** If one is still a GC root, `visit_obj` ignores it (§3).
 
-Unknown callees add no constraint. If such a callee does make an argument escape, its own `WB` or `RGUARD`
-promotes it.
+**What a call builds on `D`** lives in the caller's scope. The caller called the version for its `T` only after
+proving that result local (§2.1), or the version for its own `D` only because the result is its own destination
+site (§2.2). So the same argument applies there, one level up. Any other caller reaches the heap version, which
+builds on the GC. Nothing a call leaves
+on `D` is freed by the call itself, because it only restores `T` (§1).
 
-### 7.5 Elision: when a check can be dropped
+**The GC** never frees a stack object, because it never marks or sweeps scope slabs. It never misses a GC object
+referenced from a stack, because it scans both stacks as roots.
 
-**Bounds can be trusted; exact depths cannot.** `ub` holds forever, but an object's exact depth can drop
-whenever a promotion reaches it. A promotion can reach an object only once that object is stored, passed,
-returned, captured or guarded. So an object's exact depth is known only while it is **fresh**: allocated,
-and since then held only in the frame's own slots and registers.
+## 5. Audit and tests
 
-| Check | Dropped when |
-|---|---|
-| `WB(o, v)` | `v` is a scalar or `PUB`; or `o` is fresh with target `T_o`, and `ub(v) ⊑ T_o` statically |
-| `RGUARD(e, p)` | `ub(e) ⊑ bound(p)` statically |
+- **`--gc-audit`:** popped stack memory is filled with `0xDD`. Any use of a freed object then hits an invalid type
+  tag, and the GC aborts if it reaches a poisoned object.
+- **The full suite, in every mode, in normal and audit modes.** The oracle ignores the scope and destination ops
+  and allocates everything on the GC, so scope allocation never changes program meaning.
+- **Per-feature tests** for:
+  - loop and function temporaries;
+  - constructors that return a new object, used locally by the caller (built in the caller's scope);
+  - pass-through returns (`fun f x = g x`);
+  - every escape rule (each must make the site a GC site);
+  - non-escaping parameters;
+  - `break`/`return` out of scopes, and unwinding.
+- **Measurements:** the share of allocations on the stacks (`--stats`), and time and memory against the current
+  GC on `bench/`. Code without sites must compile exactly as before.
 
-- Here "fresh" is the JIT's `fresh` fact, plus "allocated at a target the compiler knows".
-- Freshness alone is not enough: a fresh object allocated at `DEST` or `HEAP` is not in the innermost
-  region.
-- Virtual closures (`K_VCLO` in `jit.qz`): a `K_VCLO` allocated while `target != CUR` either records its
-  target depth or materializes eagerly, so delayed materialization after `RAT CUR` never allocates in the
-  wrong region.
-- Common cases that need no check: constructor initialization (`ALLOC` followed by `SETF` of values built
-  for it), stores of constants, and returning values allocated at `DEST`.
+## 6. Implementation steps
 
-### 7.6 Region placement
+1. Runtime: the two stacks, `SCOPE_ENTER`/`SCOPE_EXIT`, `NEWOBJ_S`/`NEWGROW_S`, the root scan in `gc_collect`,
+   `NlRec`, and audit poisoning.
+2. Verifier: balanced scopes. Oracle: the new ops as no-ops (stack allocations become GC allocations).
+3. `lang.qz`, after `pe_fn`: the proof (§2) with summaries, the versions per destination (§2.6), and emitting the ops
+   for sites and scopes.
+4. Tests, audit runs, and measurements (§5).
 
-- A function gets `RPUSH`/`RPOP` only if some allocation targets `FN`.
-- A loop gets `RPUSH` before it, `RRESET` on its back-edge and `RPOP` on every exit, only if some
-  allocation targets its `LOOP_k`.
-- A function snapshots `RDEST` only if some target, bound, `RGUARD`, or `TAILCALL` (after an earlier call)
-  mentions `DEST`.
-- Numeric code and pure functions emit none of this.
+## 7. Later, only if measurements ask for it
 
-## 8. Threads and publication
-
-Each thread owns its regions, its `H` and its slab pool. Objects of depth `>= 1` are never visible to
-another thread, and four rules guarantee that:
-
-1. **Messages are copied** (`WireVal`), and unpacked at the receiver's `dest`.
-2. **Shared structure holds only published values.** Proto constants and template closures are published
-   at registration, `meta_init` objects and comptime folds are allocated published, and const globals are
-   published when defined. A shape records a constant field (`shape_child_v`) only if the value is already
-   published; otherwise the field is simply not constant-specialized. `shape_set_meta` publishes the
-   metatable (`vm_promote(meta, 0)`) before recording it. `actor.spawn` publishes the entry closure.
-3. **Storing into a published object publishes the stored value**, by `WB` with `depth(o) == 0`. This is
-   memory-safe by I1. Its cost is a value that is never freed, and it only happens when code mutates a
-   folded constant.
-4. **Mutable globals belong to the main thread.** An actor that executes `GETG` or `SETG` on a mutable
-   global gets a runtime error (one TLS flag test).
-
-When an actor exits, its whole pool is freed: regions, `H` blocks and larges, except pinned blocks and
-larges.
-
-## 9. Why a pop never frees a reachable object
-
-`RPOP` and `RRESET` of `R[k]` free exactly the slabs and large objects that `R[k]` owns. By I2 these hold
-only objects of depth `k`. After the pop, nothing live can reach such an object:
-
-- **Heap objects** of depth `< k` point only to depth `< k` (I1, kept by `WB`).
-- **Frames:**
-  - Variables declared in `k` are dead.
-  - Variables declared outside `k` hold depth `<=` their scope's depth `< k` (I3, kept by `RGUARD` or
-    static proof).
-  - Return values hold depth `<= dest < k` (I4, guarded before `RPOP`).
-  - No temporary crosses a region boundary: the compiler treats one that would as an assignment to an
-    outer variable.
-- **Globals** hold depth `<= 1` (`WB`). Code and shapes hold depth 0.
-- **C frames** of builtins that call back into the VM hold values from before the call, of depth
-  `<= D_before < k`.
-- **Promoted objects** left `R[k]` together with their whole slab, so the pop does not free them.
-
-The Micro-GC frees only unmarked lines and larges in `H`. Everything reachable is marked, including
-lodgers, and pinned lines are never freed.
-
-## 10. Audit mode and tests
-
-Because elision and `RPOP` without operands rely on the compiler, an inference bug becomes a memory-safety
-bug. `--gc-audit` makes those bugs deterministic:
-- Every elided `WB` and `RGUARD` becomes a check that aborts on failure.
-- Freed slabs are poisoned with `0xDD`, so a stale pointer hits an invalid type tag, and the GC aborts if
-  it visits a poisoned object.
-- `gc_stress` runs a Micro-GC at every `H` slow-path allocation.
-
-Tests:
-- the full suite (`tests/run.sh`) in all modes against the oracle, in normal and audit modes;
-- regressions for the two bugs found in the current GC: an actor storing into a global, and growth from
-  large objects alone;
-- region-specific tests: loop-carried state, builders (`results:push(make(i))`), tail recursion, escapes
-  through unknown callees, and unwinding across regions.
-
-## 11. What goes away and what stays
-
-**Goes away:**
-- tracing the immortal registry on every collection under a global mutex;
-- proto, template-closure and `shape_trace` roots;
-- `owns_large`, `OF_IMMORTAL` and `Block.owner == heap` checks;
-- clearing line marks over the whole heap;
-- the cross-heap use-after-free with actors and globals.
-
-**Stays:**
-- the inline bump fast path;
-- `GcRoots` and the masks;
-- the mark stack and the epoch;
-- Immix for `H`;
-- `alloc_immortal` with comptime transactions.
-
-## 12. Costs and limits
-
-- **Inference is the main work.** Its precision decides how much memory reaches `H`, but never decides
-  correctness. Measure the fraction of bytes allocated in regions versus `H` on `bench/` and `tests/`;
-  don't assume it.
-- **The barrier.** An unproven pointer store costs two byte loads and a compare.
-- **One escape keeps a slab's dead neighbours** alive until the next Micro-GC. Inference exists to make
-  that rare.
-- **Destinations for unknown callees** are not inferred. Escapes through them are handled dynamically.
-- **No defragmentation**, as in today's GC. Regions don't need it, and `H` only holds what escapes.
-- **Depth is limited to 254.** Deeper nesting merges into `R[254]`: that is correct, but memory lives
-  longer.
-
-## 13. Implementation order
-
-1. `objs.h`: the header `depth` byte, `AllocState.depth`, and the depth in the `ALLOC_*` header store
-   (stencils regenerated).
-2. `boot/gc.qz`:
-   - `Block` and `Large` with owners, regions, the pool, and `alloc_at`;
-   - `RPUSH`/`RRESET`/`RPOP`, `vm_promote`, `WB`, `RGUARD`, publication;
-   - the Micro-GC on `H`, with the large-byte trigger.
-3. Barriers at every store site, in the JIT templates and the C runtime. Buffers allocated at their
-   owner's depth, results at `g_dest`, and runtime-initiated calls setting `g_dest = D`.
-4. Publication points and the actor rule for mutable globals.
-5. The six region ops in `gen/semantics.qz`, the verifier rules, the oracle no-ops, and `NlRec`
-   unwinding.
-6. Audit mode, then turn it on in `tests/run.sh`.
-7. Region inference in `lang.qz`: sources, `ub`, constraints, summaries, elision, placement.
-   - Until this lands, the front end can emit regions only around loop bodies, with every allocation at
-     `CUR` and every check kept. That is safe by §9, and a useful baseline for measuring the inference.
+- **Locals inside locals** (nested literals), with alias tracking through fields.
+- **Local closures**, which the JIT's virtual closures partly cover already.
+- **More stacks**, Goose's one growable value per stack, so grows extend in place instead of reallocating.

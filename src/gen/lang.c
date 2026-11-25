@@ -166,6 +166,11 @@ struct Var {
   int pkind;
   int seq;
   Var *pv;
+  int sa_gen;
+  int sa_sc;
+  Node **sa_sites;
+  int sa_n;
+  int sa_cap;
 };
 
 struct Node {
@@ -200,6 +205,14 @@ struct Node {
   int8_t mc;
   uint8_t ct_fail;
   uint8_t packed;
+  int sa_gen;
+  uint8_t sa_site;
+  uint8_t sa_k;
+  uint8_t sa_esc;
+  uint8_t sa_ret;
+  uint8_t sa_out;
+  uint8_t sa_tc;
+  int sa_sc;
 };
 
 typedef struct Upv {
@@ -260,6 +273,19 @@ struct Fn {
   Fn *origin;
   Var **capv;
   Fn *lifted;
+  int sa_state;
+  int sa_gen;
+  uint8_t sa_pesc[8];
+  Node *sa_pn[8];
+  int sa_builds;
+  int sa_D;
+  Fn *sa_ver[3];
+  int sa_on;
+  int sa_nsc;
+  uint8_t sa_scpar[256];
+  uint8_t sa_need[256];
+  int sa_nopen;
+  int sa_open[64];
 };
 
 typedef enum {
@@ -282,6 +308,14 @@ typedef struct ICtx {
   int capf;
   int fail;
 } ICtx;
+
+typedef enum {
+  SC_HARM = 0,
+  SC_ESC = 1,
+  SC_RET = 2,
+  SC_BIND = 3,
+  SC_ARG = 4,
+} SaCtx;
 
 static const char *intern_file(const char *p);
 __attribute__((format(printf, 2, 3))) __attribute__((noreturn)) static void lerr(int line, const char *fmt, ...);
@@ -446,6 +480,11 @@ static void pop(Fn *f, int k);
 static Val lit_val(Node *n);
 static void load_cell(Fn *f, Var *v);
 static void load_var(Fn *f, Var *v);
+static int sa_alloc_stack(Fn *f, Node *n);
+static void sa_enter(Fn *f, int slot);
+static void sa_exit(Fn *f, int slot);
+static void sa_exit_all(Fn *f);
+static int sa_loop_slot(Fn *f, Node *n);
 static void store_var(Fn *f, Var *v, Node *init);
 static void gen_hook(Fn *f, int hv, const char *hook, int flags, long v1, const char *s1, int t2);
 static void gen_hook_test(Fn *f, int t, const char *hook, int lstaged);
@@ -533,6 +572,35 @@ static Node *inst_node(ICtx *x, Node *n);
 static Var *capv_of(Fn *p, int i);
 static int body_is_literal(Fn *o);
 static Node *inline_call(Fn *F, Node *n, Fn *p, Fn *o, int once);
+static int sa_within(Fn *f, int vs, int ss);
+static int sa_var_ok(Var *v);
+static void sa_declare(Var *v);
+static void sa_add(Var *v, Node *st);
+static void sa_set(uint8_t *fl);
+static int sa_param_esc(Fn *c, int i);
+static void sa_mark(Node *st, int ctx, Var *v, Fn *c, int i);
+static void sa_mark_var(Var *w, int ctx, Var *v, Fn *c, int i);
+static void sa_apply(Node *e, int ctx, Var *v, Fn *c, int i);
+static void sa_esc(Node *e);
+static void sa_bind(Var *v, Node *e);
+static void sa_site(Node *n);
+static int sa_scalar_lit(Node *n);
+static Fn *sa_dest_callee(Node *n);
+static void sa_walk_kids(Node *n);
+static void sa_esc_kids(Node *n);
+static int sa_new_scope(void);
+static void sa_walk(Node *n);
+static Node *sa_last(Node *n);
+static void sa_tail(Node *n);
+static void sa_clear_tc(Node *n);
+static void sa_classify(Node *n);
+static void sa_analyze(Fn *f);
+static int sa_ready(Fn *c);
+static Fn *sa_version(Fn *c, int d);
+static void sa_rewrite(Node *n);
+static int sa_tstack(Fn *f);
+static void sa_prepare(Fn *f);
+static void sa_pass(Fn *m);
 static Node *settle(Fn *F, Node *r, int once);
 static Fn *lift_fn(Fn *o);
 static Node *fn_ref(Fn *f, int line);
@@ -612,6 +680,10 @@ static int capreach = 0;
 static int nthunks = 0;
 static Fn *main_fn = NULL;
 static int inline_depth = 0;
+static int sa_ctr = 0;
+static int sa_changed = 0;
+static int sa_cursc = 0;
+static Fn *sa_f = NULL;
 static const char *intern_file(const char *p) {
   if (p == NULL) {
     return "<input>";
@@ -5963,6 +6035,44 @@ static void load_var(Fn *f, Var *v) {
   }
 }
 
+static int sa_alloc_stack(Fn *f, Node *n) {
+  if ((f->sa_on == 0) || (n->sa_gen != f->sa_gen) || (n->sa_site == 0)) {
+    return -1;
+  }
+  if (n->sa_k == 1) {
+    return sa_tstack(f);
+  }
+  if ((n->sa_k == 2) && (f->sa_D != 0)) {
+    return f->sa_D - 1;
+  }
+  return -1;
+}
+
+static void sa_enter(Fn *f, int slot) {
+  asm_fn_op(f->fid, BC_SCOPE_ENTER, (int32_t)(slot * 2 + sa_tstack(f)));
+  f->sa_open[f->sa_nopen] = slot;
+  f->sa_nopen = f->sa_nopen + 1;
+}
+
+static void sa_exit(Fn *f, int slot) {
+  asm_fn_op(f->fid, BC_SCOPE_EXIT, (int32_t)(slot * 2 + sa_tstack(f)));
+}
+
+static void sa_exit_all(Fn *f) {
+  int i = f->sa_nopen - 1;
+  while (i >= 0) {
+    sa_exit(f, f->sa_open[i]);
+    i = i - 1;
+  }
+}
+
+static int sa_loop_slot(Fn *f, Node *n) {
+  if ((f->sa_on == 0) || (n->sa_gen != f->sa_gen) || (n->sa_sc <= 0) || (n->sa_sc > 255) || (f->sa_need[n->sa_sc] == 0)) {
+    return -1;
+  }
+  return temp(f);
+}
+
 static void store_var(Fn *f, Var *v, Node *init) {
   if (v->kind == V_NONE) {
     return;
@@ -6589,6 +6699,7 @@ static void gen_call(Fn *f, Node *n, int is_tail) {
     eval_args(f, n->v, m);
     if (n->n <= m) {
       if (is_tail != 0) {
+        sa_exit_all(f);
         asm_fn_op(f->fid, BC_TAILCALL_STATIC, (int32_t)asm_fn_const_fn(f->fid, n->proto->name));
       } else {
         asm_fn_op(f->fid, BC_CALL_STATIC, (int32_t)asm_fn_const_fn(f->fid, n->proto->name));
@@ -6607,6 +6718,7 @@ static void gen_call(Fn *f, Node *n, int is_tail) {
       eval_args(f, n->v + off, take);
       asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
       if ((is_tail != 0) && last) {
+        sa_exit_all(f);
         asm_fn_op(f->fid, BC_TAILCALL_S, (int32_t)take);
       } else {
         asm_fn_op(f->fid, BC_CALL_S, (int32_t)take);
@@ -6630,6 +6742,7 @@ static void gen_call(Fn *f, Node *n, int is_tail) {
       eval_args(f, n->v + i, 1);
       asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
       if ((is_tail != 0) && last) {
+        sa_exit_all(f);
         asm_fn_op(f->fid, BC_TAILCALL_S, 1);
       } else {
         asm_fn_op(f->fid, BC_CALL_S, 1);
@@ -6642,6 +6755,7 @@ static void gen_call(Fn *f, Node *n, int is_tail) {
     eval_args(f, n->v, n->n);
     gen(f, n->a, 1);
     if (is_tail != 0) {
+      sa_exit_all(f);
       asm_fn_op(f->fid, BC_TAILCALL_S, (int32_t)n->n);
     } else {
       asm_fn_op(f->fid, BC_CALL_S, (int32_t)n->n);
@@ -6655,6 +6769,7 @@ static void gen_call(Fn *f, Node *n, int is_tail) {
     eval_args(f, n->v, n->n);
     asm_fn_op(f->fid, BC_PUSH_L, (int32_t)t);
     if (is_tail != 0) {
+      sa_exit_all(f);
       asm_fn_op(f->fid, BC_TAILCALL_S, (int32_t)n->n);
     } else {
       asm_fn_op(f->fid, BC_CALL_S, (int32_t)n->n);
@@ -6844,15 +6959,26 @@ static void gen_loop_state_step(Fn *f, Node *n, int *sdsts, int le) {
 
 static void gen_loop_exec(Fn *f, Node *n) {
   if ((n->op == 0) && (HK_WHILE == 0)) {
+    int ls = sa_loop_slot(f, n);
     int lt = label();
     int le = label();
     put_label(f, lt);
     gen(f, n->a, 1);
     asm_fn_jmp(f->fid, BC_JF, (int)le + 1);
     pop(f, 1);
+    if (ls >= 0) {
+      sa_enter(f, ls);
+    }
     gen(f, n->b, 0);
+    if (ls >= 0) {
+      sa_exit(f, ls);
+      f->sa_nopen = f->sa_nopen - 1;
+    }
     asm_fn_jmp(f->fid, BC_JMP, (int)lt + 1);
     put_label(f, le);
+    if (ls >= 0) {
+      untemp(f, 1);
+    }
     return;
   }
   if (n->op == 0) {
@@ -6902,11 +7028,23 @@ static void gen_loop_exec(Fn *f, Node *n) {
   }
   int lt = label();
   int le = label();
+  int ls = sa_loop_slot(f, n);
   if (n->op == 1) {
     put_label(f, lt);
+    if (ls >= 0) {
+      sa_enter(f, ls);
+    }
     gen_loop_state_step(f, n, sdsts, le);
+    if (ls >= 0) {
+      sa_exit(f, ls);
+    }
     asm_fn_jmp(f->fid, BC_JMP, (int)lt + 1);
     put_label(f, le);
+    if (ls >= 0) {
+      sa_exit(f, ls);
+      f->sa_nopen = f->sa_nopen - 1;
+      untemp(f, 1);
+    }
     return;
   }
   int step_d = var_dst(n->step_var);
@@ -6972,6 +7110,9 @@ static void gen_loop_exec(Fn *f, Node *n) {
     }
   }
   put_label(f, lt);
+  if (ls >= 0) {
+    sa_enter(f, ls);
+  }
   load_var(f, n->st_var);
   asm_fn_opr(f->fid, BC_POP_R, 0, 0);
   pop(f, 1);
@@ -7036,8 +7177,16 @@ static void gen_loop_exec(Fn *f, Node *n) {
   } else {
     gen_loop_state_step(f, n, sdsts, le);
   }
+  if (ls >= 0) {
+    sa_exit(f, ls);
+  }
   asm_fn_jmp(f->fid, BC_JMP, (int)lt + 1);
   put_label(f, le);
+  if (ls >= 0) {
+    sa_exit(f, ls);
+    f->sa_nopen = f->sa_nopen - 1;
+    untemp(f, 1);
+  }
   if (stg) {
     untemp(f, 2);
   }
@@ -7070,6 +7219,10 @@ static void gen_over_tail(Fn *f, Node *n) {
     store_dst(f, var_dst(v));
   }
   untemp(f, total);
+  if (f->sa_nopen > 0) {
+    sa_exit(f, f->sa_open[0]);
+    asm_fn_op(f->fid, BC_SCOPE_ENTER, (int32_t)(f->sa_open[0] * 2 + sa_tstack(f)));
+  }
   asm_fn_jmp(f->fid, BC_JMP, (int)(f->over_lbl - 1) + 1);
 }
 
@@ -7456,10 +7609,16 @@ static void gen_arr(Fn *f, Node *n) {
       }
     }
   }
-  if (n->packed != 0) {
-    asm_fn_op(f->fid, BC_NEWGROW, (int32_t)GK_VAL);
+  int gks = (n->packed != 0) ? (int)GK_VAL : gk;
+  int stk = sa_alloc_stack(f, n);
+  if (stk >= 0) {
+    asm_fn_op(f->fid, BC_NEWGROW_S, (int32_t)(gks * 2 + stk));
   } else {
-    asm_fn_op(f->fid, BC_NEWGROW, (int32_t)gk);
+    if (n->packed != 0) {
+      asm_fn_op(f->fid, BC_NEWGROW, (int32_t)GK_VAL);
+    } else {
+      asm_fn_op(f->fid, BC_NEWGROW, (int32_t)gk);
+    }
   }
   push(f);
   for (int i = 0; i < n->n; i++) {
@@ -7495,7 +7654,12 @@ static void gen_obj(Fn *f, Node *n) {
       heavy[i] = heavy[i] + 1;
     }
   }
-  asm_fn_op(f->fid, BC_NEWOBJ, 0);
+  int stk = sa_alloc_stack(f, n);
+  if (stk >= 0) {
+    asm_fn_op(f->fid, BC_NEWOBJ_S, (int32_t)stk);
+  } else {
+    asm_fn_op(f->fid, BC_NEWOBJ, 0);
+  }
   push(f);
   for (int i = 0; i < n->n; i++) {
     asm_fn_op(f->fid, BC_DUP, 0);
@@ -7577,6 +7741,7 @@ static void gen_return_node(Fn *f, Node *n, int want) {
   }
   if (n->op == 1) {
     gen(f, n->c, 0);
+    sa_exit_all(f);
     asm_fn_op(f->fid, BC_RET_N, 0);
   } else {
     gen_tail(f, (n->a != NULL) ? n->a : &empty);
@@ -8051,6 +8216,7 @@ static void ret_top(Fn *f) {
   }
   asm_fn_opr(f->fid, BC_POP_R, 0, 0);
   pop(f, 1);
+  sa_exit_all(f);
   asm_fn_op(f->fid, BC_RET, 0);
 }
 
@@ -8063,6 +8229,7 @@ static void gen_tail(Fn *f, Node *n) {
           push(f);
           ret_top(f);
         } else {
+          sa_exit_all(f);
           asm_fn_op(f->fid, BC_RET_N, 0);
         }
         return;
@@ -8087,6 +8254,7 @@ static void gen_tail(Fn *f, Node *n) {
             push(f);
             ret_top(f);
           } else {
+            sa_exit_all(f);
             asm_fn_op(f->fid, BC_RET_N, 0);
           }
         }
@@ -8115,6 +8283,7 @@ static void gen_tail(Fn *f, Node *n) {
           push(f);
           ret_top(f);
         } else {
+          sa_exit_all(f);
           asm_fn_op(f->fid, BC_RET_N, 0);
         }
       }
@@ -8176,6 +8345,7 @@ static void gen_tail(Fn *f, Node *n) {
         asm_fn_opr(f->fid, BC_POP_R, 0, 0);
         pop(f, 1);
       }
+      sa_exit_all(f);
       asm_fn_op(f->fid, BC_RET_N, (int32_t)n->n);
       return;
     }
@@ -8203,6 +8373,7 @@ static void gen_tail(Fn *f, Node *n) {
           asm_fn_opr(f->fid, BC_POP_R, 0, 0);
           pop(f, 1);
         }
+        sa_exit_all(f);
         asm_fn_op(f->fid, BC_RET_N, (int32_t)n->nvars);
       } else {
         asm_fn_op(f->fid, BC_PUSH_NIL, 0);
@@ -8225,6 +8396,7 @@ static void gen_tail(Fn *f, Node *n) {
         if (n->n != 0) {
           eval_into(f, n->v, n->n, d);
         }
+        sa_exit_all(f);
         asm_fn_jmp(f->fid, BC_JMP, 0);
         return;
       }
@@ -8347,6 +8519,10 @@ static void finish_fn(Fn *f) {
     pop(f, 1);
   }
   asm_fn_bind(f->fid, 0);
+  f->sa_nopen = 0;
+  if ((f->sa_on != 0) && (f->sa_need[1] != 0)) {
+    sa_enter(f, temp(f));
+  }
   if (f->is_main != 0) {
     Node *b = f->body;
     if (b->n != 0) {
@@ -8378,6 +8554,7 @@ static void finish_fn(Fn *f) {
       }
     }
     asm_fn_opr(f->fid, BC_MOVI_R, 0, 0);
+    sa_exit_all(f);
     asm_fn_op(f->fid, BC_RET, 0);
   } else {
     gen_tail(f, f->body);
@@ -9488,6 +9665,733 @@ static Node *inline_call(Fn *F, Node *n, Fn *p, Fn *o, int once) {
   return r;
 }
 
+static int sa_within(Fn *f, int vs, int ss) {
+  int x = vs;
+  while (x != 0) {
+    if (x == ss) {
+      return 1;
+    }
+    x = (int)f->sa_scpar[x];
+  }
+  return 0;
+}
+
+static int sa_var_ok(Var *v) {
+  return (int)((v != NULL) && (v->kind == V_LOCAL) && (v->boxed == 0) && (v->sa_gen == sa_f->sa_gen));
+}
+
+static void sa_declare(Var *v) {
+  if ((v == NULL) || (v->kind != V_LOCAL) || (v->sa_gen == sa_f->sa_gen)) {
+    return;
+  }
+  v->sa_gen = sa_f->sa_gen;
+  v->sa_sc = sa_cursc;
+  v->sa_n = 0;
+}
+
+static void sa_add(Var *v, Node *st) {
+  for (int i = 0; i < v->sa_n; i++) {
+    if (v->sa_sites[i] == st) {
+      return;
+    }
+  }
+  if (v->sa_n == v->sa_cap) {
+    v->sa_cap = (v->sa_cap != 0) ? v->sa_cap * 2 : 4;
+    v->sa_sites = (Node **)realloc(v->sa_sites, sizeof(Node *) * (size_t)v->sa_cap);
+  }
+  v->sa_sites[v->sa_n] = st;
+  v->sa_n = v->sa_n + 1;
+  sa_changed = 1;
+}
+
+static void sa_set(uint8_t *fl) {
+  if (fl[0] == 0) {
+    fl[0] = 1;
+    sa_changed = 1;
+  }
+}
+
+static int sa_param_esc(Fn *c, int i) {
+  if ((c == NULL) || (i >= 8) || (i >= c->nparams)) {
+    return 1;
+  }
+  if (sa_ready(c) == 0) {
+    return 1;
+  }
+  return (int)c->sa_pesc[i];
+}
+
+static void sa_mark(Node *st, int ctx, Var *v, Fn *c, int i) {
+  switch (ctx) {
+    case SC_ESC: {
+      sa_set(&st->sa_esc);
+      break;
+    }
+    case SC_RET: {
+      sa_set(&st->sa_ret);
+      break;
+    }
+    case SC_BIND: {
+      if (sa_var_ok(v) == 0) {
+        sa_set(&st->sa_esc);
+        return;
+      }
+      sa_add(v, st);
+      if (sa_within(sa_f, v->sa_sc, st->sa_sc) == 0) {
+        sa_set(&st->sa_out);
+      }
+      break;
+    }
+    case SC_ARG: {
+      if (sa_param_esc(c, i) != 0) {
+        sa_set(&st->sa_esc);
+      }
+      break;
+    }
+    default: {
+    }
+  }
+}
+
+static void sa_mark_var(Var *w, int ctx, Var *v, Fn *c, int i) {
+  if ((w == NULL) || (w->sa_gen != sa_f->sa_gen)) {
+    return;
+  }
+  int j = 0;
+  while (j < w->sa_n) {
+    sa_mark(w->sa_sites[j], ctx, v, c, i);
+    j = j + 1;
+  }
+}
+
+static void sa_apply(Node *e, int ctx, Var *v, Fn *c, int i) {
+  if ((e == NULL) || (ctx == SC_HARM)) {
+    return;
+  }
+  switch (e->k) {
+    case N_OBJ: case N_ARR: case N_CALL: {
+      if ((e->sa_gen == sa_f->sa_gen) && (e->sa_site != 0)) {
+        sa_mark(e, ctx, v, c, i);
+      }
+      break;
+    }
+    case N_VAR: {
+      sa_mark_var(e->vr, ctx, v, c, i);
+      break;
+    }
+    case N_IF: {
+      sa_apply(e->b, ctx, v, c, i);
+      sa_apply(e->c, ctx, v, c, i);
+      break;
+    }
+    case N_SEQ: {
+      if (e->n > 0) {
+        sa_apply(e->v[e->n - 1], ctx, v, c, i);
+      }
+      break;
+    }
+    case N_LETIN: case N_MLETIN: {
+      sa_apply(e->b, ctx, v, c, i);
+      break;
+    }
+    case N_AND: case N_OR: {
+      sa_apply(e->a, ctx, v, c, i);
+      sa_apply(e->b, ctx, v, c, i);
+      break;
+    }
+    case N_TUPLE: {
+      for (int i_1 = 0; i_1 < e->n; i_1++) {
+        sa_apply(e->v[i_1], ctx, v, c, i);
+      }
+      break;
+    }
+    case N_LOOP: {
+      for (int i_1 = 0; i_1 < e->nvars; i_1++) {
+        sa_mark_var(e->vars[i_1], ctx, v, c, i);
+      }
+      break;
+    }
+    default: {
+    }
+  }
+}
+
+static void sa_esc(Node *e) {
+  sa_apply(e, SC_ESC, NULL, NULL, 0);
+}
+
+static void sa_bind(Var *v, Node *e) {
+  if (v == NULL) {
+    return;
+  }
+  if (v->kind == V_NONE) {
+    return;
+  }
+  sa_apply(e, SC_BIND, v, NULL, 0);
+}
+
+static void sa_site(Node *n) {
+  if (n->sa_gen != sa_f->sa_gen) {
+    n->sa_gen = sa_f->sa_gen;
+    n->sa_esc = 0;
+    n->sa_ret = 0;
+    n->sa_out = 0;
+    n->sa_k = 0;
+  }
+  n->sa_site = 1;
+  n->sa_sc = sa_cursc;
+}
+
+static int sa_scalar_lit(Node *n) {
+  return (int)((n != NULL) && ((n->k == N_INT) || (n->k == N_NUM) || (n->k == N_NIL) || (n->k == N_TRUE) || (n->k == N_FALSE)));
+}
+
+static Fn *sa_dest_callee(Node *n) {
+  Fn *c = n->proto;
+  if ((c == NULL) || (n->tail != 0) || ((n->juxt != 0) && (n->n > 1)) || (n->n != c->nparams) || (c->vararg != 0)) {
+    return NULL;
+  }
+  if ((sa_ready(c) == 0) || (c->sa_builds == 0)) {
+    return NULL;
+  }
+  return c;
+}
+
+static void sa_walk_kids(Node *n) {
+  sa_walk(n->a);
+  sa_walk(n->b);
+  sa_walk(n->c);
+  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    for (int i = 0; i < n->n; i++) {
+      sa_walk(n->v[i]);
+    }
+  }
+}
+
+static void sa_esc_kids(Node *n) {
+  sa_esc(n->a);
+  sa_esc(n->b);
+  sa_esc(n->c);
+  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    for (int i = 0; i < n->n; i++) {
+      sa_esc(n->v[i]);
+    }
+  }
+}
+
+static int sa_new_scope(void) {
+  Fn *f = sa_f;
+  if (f->sa_nsc >= 255) {
+    return 0;
+  }
+  f->sa_nsc = f->sa_nsc + 1;
+  f->sa_scpar[f->sa_nsc] = (uint8_t)sa_cursc;
+  return f->sa_nsc;
+}
+
+static void sa_walk(Node *n) {
+  if (n == NULL) {
+    return;
+  }
+  switch (n->k) {
+    case N_INT: case N_NUM: case N_NIL: case N_TRUE: case N_FALSE: case N_STR: case N_META_ROOT: case N_UNIT: {
+      return;
+    }
+    case N_VAR: case N_UPV: case N_CONST: case N_TEMP: case N_DISCARD: {
+      return;
+    }
+    case N_FN: {
+      for (int i = 0; i < n->proto->nupv; i++) {
+        Upv *u = &n->proto->upvs[i];
+        if (u->in_local != 0) {
+          sa_mark_var(u->src_var, SC_ESC, NULL, NULL, 0);
+        }
+      }
+      return;
+    }
+    case N_OBJ: case N_ARR: {
+      sa_site(n);
+      for (int i = 0; i < n->n; i++) {
+        sa_esc(n->v[i]);
+      }
+      sa_walk_kids(n);
+      return;
+    }
+    case N_CALL: {
+      if (sa_dest_callee(n) != NULL) {
+        sa_site(n);
+      }
+      Fn *c = n->proto;
+      int known = (int)((c != NULL) && (n->tail == 0) && (n->sa_tc == 0) && ((n->juxt == 0) || (n->n <= 1)) && (n->n <= c->nparams));
+      for (int i = 0; i < n->n; i++) {
+        if (known != 0) {
+          sa_apply(n->v[i], SC_ARG, NULL, c, i);
+        } else {
+          sa_esc(n->v[i]);
+        }
+      }
+      if ((n->a->k != N_VAR) || (n->a->vr == NULL) || (n->a->vr->kind != V_NONE)) {
+        sa_esc(n->a);
+      }
+      sa_walk_kids(n);
+      return;
+    }
+    case N_GETF: {
+      sa_walk_kids(n);
+      return;
+    }
+    case N_GETI: {
+      sa_esc(n->b);
+      sa_walk_kids(n);
+      return;
+    }
+    case N_SETF: {
+      if (strcmp(n->name, "@meta") == 0) {
+        sa_esc(n->a);
+      }
+      sa_esc(n->b);
+      sa_walk_kids(n);
+      return;
+    }
+    case N_SETI: {
+      sa_esc(n->b);
+      sa_esc(n->c);
+      sa_walk_kids(n);
+      return;
+    }
+    case N_PUSH: {
+      sa_esc(n->b);
+      sa_walk_kids(n);
+      return;
+    }
+    case N_BIN: {
+      if (((n->op == B_EQ) || (n->op == B_NE)) && ((sa_scalar_lit(n->a) != 0) || (sa_scalar_lit(n->b) != 0))) {
+      } else {
+        sa_esc(n->a);
+        sa_esc(n->b);
+      }
+      sa_walk_kids(n);
+      return;
+    }
+    case N_NOT: case N_PRINT: case N_IF: case N_SEQ: case N_AND: case N_OR: case N_TUPLE: {
+      sa_walk_kids(n);
+      return;
+    }
+    case N_LET: case N_LETIN: {
+      sa_walk(n->a);
+      sa_declare(n->vr);
+      sa_bind(n->vr, n->a);
+      if (n->k == N_LETIN) {
+        sa_walk(n->b);
+      }
+      return;
+    }
+    case N_ASSIGN: {
+      sa_walk(n->a);
+      if (n->op == 0) {
+        sa_bind(n->vr, n->a);
+      } else {
+        sa_esc(n->a);
+      }
+      return;
+    }
+    case N_MLET: case N_MLETIN: {
+      sa_walk(n->a);
+      for (int i = 0; i < n->nvars; i++) {
+        sa_declare(n->vars[i]);
+      }
+      if ((n->a->k == N_TUPLE) && (n->a->n >= n->nvars)) {
+        for (int i = 0; i < n->nvars; i++) {
+          if (n->vars[i] != NULL) {
+            sa_bind(n->vars[i], n->a->v[i]);
+          }
+        }
+      } else {
+        sa_esc(n->a);
+      }
+      if (n->k == N_MLETIN) {
+        sa_walk(n->b);
+      }
+      return;
+    }
+    case N_MASSIGN: {
+      sa_walk(n->a);
+      int tup = (int)((n->a->k == N_TUPLE) && (n->a->n >= n->n));
+      if (tup == 0) {
+        sa_esc(n->a);
+      }
+      for (int i = 0; i < n->n; i++) {
+        Node *l = n->v[i];
+        if (l->k == N_VAR) {
+          if (tup != 0) {
+            sa_bind(l->vr, n->a->v[i]);
+          }
+        } else {
+          if ((l->k == N_GETF) || (l->k == N_GETI)) {
+            if (tup != 0) {
+              sa_esc(n->a->v[i]);
+            }
+            sa_walk(l->a);
+            if (l->k == N_GETI) {
+              sa_esc(l->b);
+              sa_walk(l->b);
+            }
+          }
+        }
+      }
+      return;
+    }
+    case N_RETURN: {
+      if (n->op == 1) {
+        sa_walk(n->c);
+        return;
+      }
+      sa_walk(n->a);
+      if (n->a != NULL) {
+        if (sa_f->is_main != 0) {
+          sa_esc(n->a);
+        } else {
+          sa_apply(n->a, SC_RET, NULL, NULL, 0);
+        }
+      }
+      return;
+    }
+    case N_LOOP: {
+      if (n->op == 0) {
+        sa_walk(n->a);
+      }
+      for (int i = 0; i < n->n; i++) {
+        sa_walk(n->v[i]);
+      }
+      for (int i = 0; i < n->nvars; i++) {
+        sa_declare(n->vars[i]);
+        if (i < n->n) {
+          sa_bind(n->vars[i], n->v[i]);
+        }
+      }
+      if (n->op == 2) {
+        sa_walk(n->a);
+        if ((n->a->k == N_CALL) || (n->a->k == N_TUPLE)) {
+          sa_esc(n->a);
+        }
+      }
+      int outer = sa_cursc;
+      int ls = sa_new_scope();
+      if (ls == 0) {
+        sa_f->sa_state = 3;
+        return;
+      }
+      n->sa_gen = sa_f->sa_gen;
+      n->sa_sc = ls;
+      sa_cursc = ls;
+      for (int i = 0; i < n->nivars; i++) {
+        sa_declare(n->ivars[i]);
+      }
+      sa_declare(n->step_var);
+      sa_declare(n->st_var);
+      sa_walk(n->b);
+      if (n->nvars > 0) {
+        Node *last = sa_last(n->b);
+        if ((last != NULL) && (last->k == N_TUPLE)) {
+          for (int i = 0; i < n->nvars; i++) {
+            if (i < last->n) {
+              sa_bind(n->vars[i], last->v[i]);
+            }
+          }
+        } else {
+          sa_bind(n->vars[0], n->b);
+          for (int i = 1; i < n->nvars; i++) {
+            sa_esc(n->b);
+          }
+        }
+      }
+      sa_cursc = outer;
+      return;
+    }
+    default: {
+    }
+  }
+  sa_esc_kids(n);
+  sa_walk_kids(n);
+}
+
+static Node *sa_last(Node *n) {
+  Node *e = n;
+  while ((e != NULL) && ((e->k == N_SEQ) || (e->k == N_LETIN) || (e->k == N_MLETIN))) {
+    if (e->k == N_SEQ) {
+      e = (e->n > 0) ? e->v[e->n - 1] : NULL;
+    } else {
+      e = e->b;
+    }
+  }
+  return e;
+}
+
+static void sa_tail(Node *n) {
+  if (n == NULL) {
+    return;
+  }
+  switch (n->k) {
+    case N_SEQ: {
+      if (n->n > 0) {
+        sa_tail(n->v[n->n - 1]);
+      }
+      break;
+    }
+    case N_IF: {
+      sa_tail(n->b);
+      sa_tail(n->c);
+      break;
+    }
+    case N_LETIN: case N_MLETIN: {
+      sa_tail(n->b);
+      break;
+    }
+    case N_RETURN: {
+      if (n->op != 1) {
+        sa_tail(n->a);
+      }
+      break;
+    }
+    case N_CALL: {
+      if ((sa_f->ret_type == NULL) && (sa_f->is_main == 0)) {
+        n->sa_tc = 1;
+      }
+      break;
+    }
+    default: {
+    }
+  }
+}
+
+static void sa_clear_tc(Node *n) {
+  if ((n == NULL) || (n->k == N_FN)) {
+    return;
+  }
+  n->sa_tc = 0;
+  sa_clear_tc(n->a);
+  sa_clear_tc(n->b);
+  sa_clear_tc(n->c);
+  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    for (int i = 0; i < n->n; i++) {
+      sa_clear_tc(n->v[i]);
+    }
+  }
+}
+
+static void sa_classify(Node *n) {
+  if ((n == NULL) || (n->k == N_FN)) {
+    return;
+  }
+  if ((n->sa_gen == sa_f->sa_gen) && (n->sa_site != 0)) {
+    n->sa_k = (uint8_t)((n->sa_esc != 0) ? 0 : (n->sa_ret != 0) ? 2 : (n->sa_out != 0) ? 0 : 1);
+    if (n->sa_k == 1) {
+      sa_f->sa_need[n->sa_sc] = 1;
+    }
+    if (n->sa_k == 2) {
+      sa_f->sa_builds = 1;
+    }
+  }
+  sa_classify(n->a);
+  sa_classify(n->b);
+  sa_classify(n->c);
+  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    for (int i = 0; i < n->n; i++) {
+      sa_classify(n->v[i]);
+    }
+  }
+}
+
+static void sa_analyze(Fn *f) {
+  if ((f->sa_state != 0) || (f->body == NULL) || (f->state != 2)) {
+    return;
+  }
+  Fn *sf = sa_f;
+  int ssc = sa_cursc;
+  int sch = sa_changed;
+  sa_f = f;
+  f->sa_state = 1;
+  sa_ctr = sa_ctr + 1;
+  f->sa_gen = sa_ctr;
+  f->sa_nsc = 1;
+  f->sa_scpar[1] = 0;
+  f->sa_builds = 0;
+  for (int i = 0; i < 256; i++) {
+    f->sa_need[i] = 0;
+  }
+  sa_cursc = 1;
+  sa_clear_tc(f->body);
+  sa_tail(f->body);
+  for (int i = 0; i < f->nparams; i++) {
+    Var *p = f->params[i];
+    if ((p == NULL) || (i >= 8)) {
+      continue;
+    }
+    if (f->sa_pn[i] == NULL) {
+      f->sa_pn[i] = mk(N_UNIT, f->line);
+    }
+    Node *pn = f->sa_pn[i];
+    pn->sa_gen = f->sa_gen;
+    pn->sa_site = 1;
+    pn->sa_sc = 1;
+    pn->sa_esc = 0;
+    pn->sa_ret = 0;
+    pn->sa_out = 0;
+    p->sa_gen = f->sa_gen;
+    p->sa_sc = 1;
+    p->sa_n = 0;
+    if ((p->kind != V_LOCAL) || (p->boxed != 0)) {
+      pn->sa_esc = 1;
+    } else {
+      sa_add(p, pn);
+    }
+  }
+  int it = 0;
+  sa_changed = 1;
+  while ((sa_changed != 0) && (it < 50) && (f->sa_state == 1)) {
+    sa_changed = 0;
+    sa_cursc = 1;
+    f->sa_nsc = 1;
+    sa_walk(f->body);
+    if (f->is_main == 0) {
+      sa_apply(f->body, SC_RET, NULL, NULL, 0);
+    } else {
+      sa_esc(f->body);
+    }
+    it = it + 1;
+  }
+  if ((f->sa_state == 1) && (sa_changed == 0)) {
+    sa_classify(f->body);
+    for (int i = 0; i < f->nparams; i++) {
+      Node *pn = f->sa_pn[i];
+      f->sa_pesc[i] = (uint8_t)(((i < 8) && (pn != NULL) && (pn->sa_esc == 0) && (pn->sa_ret == 0) && (pn->sa_out == 0)) ? 0 : 1);
+    }
+    f->sa_state = 2;
+  } else {
+    for (int i = 0; i < 8; i++) {
+      f->sa_pesc[i] = 1;
+    }
+    f->sa_builds = 0;
+    f->sa_gen = 0;
+    f->sa_state = 3;
+  }
+  sa_f = sf;
+  sa_cursc = ssc;
+  sa_changed = sch;
+}
+
+static int sa_ready(Fn *c) {
+  if (c->sa_state == 0) {
+    sa_analyze(c);
+  }
+  return (int)(c->sa_state == 2);
+}
+
+static Fn *sa_version(Fn *c, int d) {
+  Fn *o = ((c->origin != NULL) && (c->sa_D != 0)) ? c->origin : c;
+  if (d == 0) {
+    return o;
+  }
+  if (o->sa_ver[d] != NULL) {
+    return o->sa_ver[d];
+  }
+  if ((o->src == NULL) || (o->nfv != 0) || (o->vararg != 0) || (o->over_last != NULL) || (o->is_main != 0)) {
+    return NULL;
+  }
+  Fn *l = new_fn(o->name);
+  l->file = o->file;
+  l->line = o->line;
+  l->done = 1;
+  l->parent = o->parent;
+  l->is_lambda = o->is_lambda;
+  l->origin = o;
+  ICtx x = {0};
+  x.root = o;
+  x.owner = l;
+  for (int i = 0; i < o->nparams; i++) {
+    l->params[i] = inst_var(&x, o->params[i]);
+  }
+  l->nparams = o->nparams;
+  l->openvar = inst_var(&x, o->openvar);
+  l->tokvar = inst_var(&x, o->tokvar);
+  l->defsvar = inst_var(&x, o->defsvar);
+  l->self = inst_var(&x, o->self);
+  l->body = inst_node(&x, o->src);
+  l->ret_type = inst_node(&x, o->src_ret);
+  int fail = x.fail;
+  ictx_free(&x);
+  if (fail != 0) {
+    l->dead = 1;
+    return NULL;
+  }
+  scan_uses(l->body, 0, 0);
+  scan_uses(l->ret_type, 0, 0);
+  for (int i = 0; i < l->nparams; i++) {
+    scan_uses(l->params[i]->type, 0, 0);
+  }
+  pe_fn(l);
+  l->sa_D = d;
+  o->sa_ver[d] = l;
+  return l;
+}
+
+static void sa_rewrite(Node *n) {
+  if ((n == NULL) || (n->k == N_FN)) {
+    return;
+  }
+  if ((n->k == N_CALL) && (n->sa_gen == sa_f->sa_gen) && (n->sa_site != 0) && (n->proto != NULL)) {
+    int d = (n->sa_k == 1) ? (sa_tstack(sa_f) + 1) : (n->sa_k == 2) ? sa_f->sa_D : 0;
+    Fn *ver = sa_version(n->proto, d);
+    if (ver == NULL) {
+      n->sa_k = 0;
+    } else {
+      if (ver != n->proto) {
+        n->proto = ver;
+        n->a = fn_ref(ver, n->line);
+      }
+    }
+  }
+  sa_rewrite(n->a);
+  sa_rewrite(n->b);
+  sa_rewrite(n->c);
+  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    for (int i = 0; i < n->n; i++) {
+      sa_rewrite(n->v[i]);
+    }
+  }
+}
+
+static int sa_tstack(Fn *f) {
+  return (f->sa_D == 1) ? 1 : 0;
+}
+
+static void sa_prepare(Fn *f) {
+  if ((f->state != 2) || (f->dead != 0) || (f->proto != NULL) || (f->sa_on != 0)) {
+    return;
+  }
+  sa_analyze(f);
+  if (f->sa_state != 2) {
+    return;
+  }
+  Fn *sf = sa_f;
+  sa_f = f;
+  sa_rewrite(f->body);
+  sa_f = sf;
+  f->sa_on = 1;
+}
+
+static void sa_pass(Fn *m) {
+  if (HK_ANY != 0) {
+    return;
+  }
+  sa_prepare(m);
+  int i = 0;
+  while (i < nfns) {
+    sa_prepare(fns[i]);
+    i = i + 1;
+  }
+}
+
 static Node *settle(Fn *F, Node *r, int once) {
   if (r->k == N_LETIN) {
     r->b = settle(F, r->b, once);
@@ -10229,6 +11133,7 @@ static ObjClosure *lang_compile_chunk(char *src, const char *chunk_name, Val env
   }
   scan_uses(m->body, 0, 0);
   pe_fn(m);
+  sa_pass(m);
   nreach = 0;
   for (int i = 0; i < nfns; i++) {
     if ((fns[i]->state == 2) && (fns[i]->dead == 0)) {
@@ -10445,6 +11350,7 @@ Program *lang_load(const char *path, FILE *qasm) {
   }
   scan_uses(m->body, 0, 0);
   pe_fn(m);
+  sa_pass(m);
   nreach = 0;
   for (int i = 0; i < nfns; i++) {
     if ((fns[i]->state == 2) && (fns[i]->dead == 0)) {

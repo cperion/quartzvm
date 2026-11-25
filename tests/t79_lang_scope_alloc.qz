@@ -1,0 +1,114 @@
+-- t79: scope allocation (GC.md): proven sites on the scope stacks, everything else on the GC. Each escape case uses
+--      the object after its scope ended: a site wrongly proven local would read poisoned memory under --gc-audit.
+
+fun vec(x, y) = [x = x, y = y]
+fun add(a, b) = vec(a.x + b.x, a.y + b.y)          -- pass-through: builds at its caller's destination
+fun len2(v) = v.x * v.x + v.y * v.y                 -- v does not escape
+fun keep_it(v) = [held = v]                         -- v escapes (stored)
+
+-- 1. loop temporaries and constructors used locally
+var total = 0
+var i = 0
+for i < 100000 do
+  let a = vec(i, 1)
+  let b = add(a, vec(2, 3))
+  total = total + len2(b)
+  i = i + 1
+end
+print total
+
+-- 2. function temporaries
+fun dist2(x1, y1, x2, y2) =
+  let d = vec(x2 - x1, y2 - y1)
+  len2(d)
+end
+print (dist2(1, 2, 4, 6))
+
+-- 3. escapes: each object is used after its scope
+var G = nil                                          -- a global
+var outer = nil                                      -- an outer variable
+var box = [v = nil]                                  -- stored into an object
+var list = grow ()                                   -- pushed into a grow
+var held = nil                                       -- through a parameter that escapes
+var clo = nil                                        -- captured by a closure
+i = 0
+for i < 1000 do
+  let a = vec(i, 1)
+  let b = vec(i, 2)
+  let c = vec(i, 3)
+  let d = vec(i, 4)
+  let e = vec(i, 5)
+  let k = vec(i, 6)
+  if i == 10 then G = a end
+  if i == 11 then outer = b end
+  if i == 12 then box.v = c end
+  if i == 13 then list:push d end
+  if i == 14 then held = keep_it(e) end
+  if i == 15 then clo = fun () do k.y end end
+  i = i + 1
+end
+print (G.x + outer.x + box.v.x + list[0].x + held.held.x + clo ())
+
+-- 4. a returned literal built in the caller's scope, and a returned one that escapes in the caller
+fun mk(n) = [n = n, sq = n * n]
+var s = 0
+i = 0
+for i < 1000 do
+  s = s + (mk i).sq
+  i = i + 1
+end
+print s
+let kept = for acc = nil, j = 0:
+  if j < 100 then mk(j), j + 1 end
+end
+print kept.n
+
+-- 5. nested loops: inner temporaries, an outer-iteration object read inside
+var t = 0
+var r = 0
+for r < 50 do
+  let row = vec(r, 0)
+  var c = 0
+  for c < 20 do
+    let cell = vec(c, row.x)
+    t = t + cell.x + cell.y
+    c = c + 1
+  end
+  r = r + 1
+end
+print t
+
+-- 6. `return` out of a loop scope, and a non-local return from a block
+fun first_big(n) =
+  var k = 0
+  for k < n do
+    let v = vec(k, k * 7)
+    if v.y > 300 then return mk(v.x) end
+    k = k + 1
+  end
+  nil
+end
+print ((first_big 1000).n)
+fun call1 blk = blk nil
+fun find_big n =
+  var k = 0
+  for k < n do
+    let v = vec(k, k * 7)
+    call1(do(z) if v.y > 300 then return v.x end)
+    k = k + 1
+  end
+  nil
+end
+print (find_big 1000)
+
+-- 7. comparisons and an iterator over a local grow
+var cmp = 0
+i = 0
+for i < 100 do
+  let g = [1, 2, 3]
+  let o = vec(i, i)
+  if o != nil and g != nil then cmp = cmp + 1 end
+  for x in g do cmp = cmp + x end
+  i = i + 1
+end
+print cmp
