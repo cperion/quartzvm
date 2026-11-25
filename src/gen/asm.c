@@ -3617,7 +3617,7 @@ void asm_pop_thunk(int mark) {
     if (p != NULL) {
       for (int i_1 = P.nprotos; i_1-- > 0; ) {
         if (P.protos[i_1] == p) {
-          for (int i_2 = i_1; i_2 < P.nprotos - 1; i_2++) {
+          for (int i_2 = i_1; i_2 < (P.nprotos - 1); i_2++) {
             P.protos[i_2] = P.protos[i_2 + 1];
             P.protos[i_2]->id = (uint16_t)i_2;
           }

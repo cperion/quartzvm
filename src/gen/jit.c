@@ -7017,7 +7017,8 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
           set_const(js, REG_T0 + (int)js->depth - 1 - 0, g_globals[ins.a]);
         } else {
           prep_write(js, REG_T0 + (int)js->depth - 1 - 0);
-          tile(UOP_LOAD_GLOBAL + REG_T0 + (int)js->depth - 1 - 0, (uint64_t)(uintptr_t)&g_globals[ins.a], 0, 0, 0, 0);
+          int op = (g_prog->gconst[ins.a] != 0) ? UOP_LOAD_GLOBAL : UOP_LOAD_GLOBAL_MUT;
+          tile(op + REG_T0 + (int)js->depth - 1 - 0, (uint64_t)(uintptr_t)&g_globals[ins.a], 0, 0, 0, 0);
           js->s[REG_T0 + (int)js->depth - 1 - 0] = dyn();
         }
         break;

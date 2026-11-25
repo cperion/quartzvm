@@ -3468,7 +3468,12 @@ c.unit jit = do
           if jit_ct_mode != 0 and ins.a != 0 then ct_emit_abandon (); c.ended = 1; break () end
           push_slot js
           if jit_nofacts == 0 and g_prog.gconst[ins.a] != 0 then set_const(js, TOS(js, 0), g_globals[ins.a])
-          else prep_write(js, TOS(js, 0)); tA(U1(UOP_LOAD_GLOBAL, TOS(js, 0)), uintptr (ref (g_globals[ins.a]))); js.s[TOS(js, 0)] = dyn () end
+          else
+            prep_write(js, TOS(js, 0))
+            let op = select(g_prog.gconst[ins.a] != 0, UOP_LOAD_GLOBAL, UOP_LOAD_GLOBAL_MUT)
+            tA(U1(op, TOS(js, 0)), uintptr (ref (g_globals[ins.a])))
+            js.s[TOS(js, 0)] = dyn ()
+          end
         end
         case(CLS_SETG) do
           if jit_ct_mode != 0 then ct_emit_abandon (); c.ended = 1; break () end

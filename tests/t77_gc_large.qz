@@ -1,0 +1,13 @@
+-- t77: large objects (> 8 KiB) count toward the collection trigger: this loop used to grow the heap without
+--      bound (8000 x 32 KiB buffers, ~260 MB) because only block counts triggered a collection
+var keep = grow ()
+var i = 0
+for i < 8000 do
+    let g = grow 4000
+    g:push i
+    if i % 1000 == 0 then keep:push g end
+    i = i + 1
+end
+print i
+print keep.len
+print keep[7][keep[7].len - 1]

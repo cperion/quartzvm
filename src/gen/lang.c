@@ -5562,7 +5562,7 @@ static void homes_seq(Fn *f, Node *n, unsigned *out_regs, int *out_nl) {
       unsigned av = 0;
       int lo = 0;
       int nl = 0;
-      for (int i_1 = i + 1; i_1 < last + 1; i_1++) {
+      for (int i_1 = i + 1; i_1 < (last + 1); i_1++) {
         av = av | sr[i_1];
         if (sl[i_1] > nl) {
           nl = sl[i_1];
@@ -5615,7 +5615,7 @@ static void homes_seq(Fn *f, Node *n, unsigned *out_regs, int *out_nl) {
         unsigned rt_all = 0;
         int lo = 0;
         int nl = 0;
-        for (int i_1 = i + 1; i_1 < last + 1; i_1++) {
+        for (int i_1 = i + 1; i_1 < (last + 1); i_1++) {
           av = av | sr[i_1];
           if (sl[i_1] > nl) {
             nl = sl[i_1];
@@ -6539,7 +6539,7 @@ static void eval_into_all(Fn *f, Node **a, int n, const int *dst) {
     }
   }
   int t0 = f->maxL + f->ntemp;
-  for (int i = 0; i < n - 1; i++) {
+  for (int i = 0; i < (n - 1); i++) {
     int t = temp(f);
     gen(f, a[i], 1);
     asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
@@ -6547,7 +6547,7 @@ static void eval_into_all(Fn *f, Node **a, int n, const int *dst) {
   }
   gen(f, a[n - 1], 1);
   store_dst(f, dst[n - 1]);
-  for (int i = 0; i < n - 1; i++) {
+  for (int i = 0; i < (n - 1); i++) {
     if (dst[i] == -9999) {
       continue;
     }

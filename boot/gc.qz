@@ -39,6 +39,7 @@ c.unit gc = do
     heap_limit = u32,
     epoch = u8,
     larges = ptr Large, nlarge = u32, caplarge = u32,
+    large_bytes = usize,           -- live large-object bytes: they count toward heap_limit like blocks
     mstack = ptr (ptr ObjHeader), msp = u32, mcap = u32,
     roots_top = ptr GcRoots,
     is_main = int,
@@ -48,6 +49,7 @@ c.unit gc = do
   export var (arr Val DATA_STACK_SLOTS) data_stack = undef
   export var (arr CallFrame CALL_STACK_DEPTH) call_stack = undef
   export tls_le var AllocState g_alloc = undef
+  export tls_le var u8 g_is_actor = 0      -- an actor thread: mutable globals belong to the main thread
   export tls var (ptr Val) t_data_stack = undef
   export tls var (ptr CallFrame) t_call_stack = undef
   tls var (ptr GcHeap) g_heap = null
@@ -66,7 +68,7 @@ c.unit gc = do
 
   -- Generation-time helpers
   fun block_of p = (ptr Block) ((uintptr p) & ~(uintptr (BLOCK_SIZE - 1)))
-  fun due h = h.nblocks >= h.heap_limit
+  fun due h = usize (h.nblocks) + h.large_bytes / usize BLOCK_SIZE >= usize (h.heap_limit)
   fun bump_alloc(a, sz) =
     if a.cur != null and a.cur + sz <= a.limit then
       let p = a.cur
@@ -166,7 +168,15 @@ c.unit gc = do
     oom_check h
     heap_init(h, 0, dslots)
     g_heap = h
+    g_is_actor = 1
     g_alloc.cur = null; g_alloc.limit = null
+  end
+
+  -- Only the main heap traces g_globals, so an actor's object stored in a global would be freed by the actor's
+  -- GC while still referenced (and a main-heap object read by an actor freed by the main GC): actors exchange
+  -- state through messages, not mutable globals.
+  noreturn export fun vm_error_actor_global(): void =
+    vm_error "actor: cannot access a mutable global (pass state via messages, or use a const global)"
   end
 
   export fun gc_thread_destroy(): void =
@@ -245,6 +255,7 @@ c.unit gc = do
     h.larges[h.nlarge].o = o
     h.larges[h.nlarge].size = usize size
     h.nlarge = h.nlarge + 1
+    h.large_bytes = h.large_bytes + usize size
     if h.is_main != 0 then gc_stats.large = gc_stats.large + 1 end
     o
   end
@@ -441,15 +452,19 @@ c.unit gc = do
       end
     end
     var u32 keep = 0
+    var usize live_large = 0
     for i in range(u32 0, h.nlarge) do
       if h.larges[i].o.mark == h.epoch then
+        live_large = live_large + h.larges[i].size
         h.larges[keep] = h.larges[i]; keep = keep + 1
       else
         free (h.larges[i].o)
       end
     end
     h.nlarge = keep
-    h.heap_limit = select(used * 2 > 64, used * 2, u32 64)
+    h.large_bytes = live_large
+    let live = used + u32 (live_large / usize BLOCK_SIZE)
+    h.heap_limit = select(live * 2 > 64, live * 2, u32 64)
     h.cur_block = null; h.cur_line = NLINES
     g_alloc.cur = null; g_alloc.limit = null
     h.over.cur = null; h.over.limit = null

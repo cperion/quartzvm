@@ -563,10 +563,11 @@ fun run_block blk =            -- a C block's body: a `return` in it is a C retu
 end
 fun select_c(c, a, b) = mk_expr(wrap_l(c, 21) .. " ? " .. wrap_l(a, 21) .. " : " .. wrap_l(b, 20), decay a._t, 20, false)
 fun for_head(r, lo, i) =
-  if r.down then emit ("for (" .. decl(lo._t, i) .. " = " .. code r.hi .. "; " .. i .. "-- > " .. lo._c .. "; ) {")
+  -- the bound is an operand of `<` / `>` (precedence 60): wrap it like any operand (a `?:` bound needs parens)
+  if r.down then emit ("for (" .. decl(lo._t, i) .. " = " .. code r.hi .. "; " .. i .. "-- > " .. wrap_r(lo, 60, true) .. "; ) {")
   else
     let step = if r.step == nil then i .. "++" else i .. " += " .. code r.step end
-    emit ("for (" .. decl(lo._t, i) .. " = " .. lo._c .. "; " .. i .. " < " .. code r.hi .. "; " .. step .. ") {")
+    emit ("for (" .. decl(lo._t, i) .. " = " .. lo._c .. "; " .. i .. " < " .. wrap_r(coerce r.hi, 60, true) .. "; " .. step .. ") {")
   end
   F.ind = F.ind + 1                                -- (its scope opened before naming i)
   lvalue(i, lo._t)

@@ -332,6 +332,7 @@ vm_bind("PTHREAD_MUTEX_INITIALIZER", c.lit(T_MUTEX, "PTHREAD_MUTEX_INITIALIZER")
 let GLOBAL_BINDS = [
   [ "g_vm", T_VmGlobals ],
   [ "g_alloc", T_AllocState ],
+  [ "g_is_actor", c.u8 ],
   [ "g_globals", c.ptr T_VAL ],
   [ "g_prog", c.ptr T_Program ],
   [ "g_r7", T_VAL ],
@@ -496,6 +497,7 @@ let FN_BINDS = [
   [ "gc_immortal_end",   fun (): c.void ],
   [ "gc_alloc",      fun (c.u32, c.ptr T_GcRoots): c.ptr c.void ],
   [ "gc_collect",    fun (c.ptr T_GcRoots): c.void ],
+  [ "vm_error_actor_global", fun (): c.void ],
   [ "gc_push_roots", fun (c.ptr T_GcRoots): c.void ],
   [ "gc_pop_roots",  fun (): c.void ],
   [ "gc_roots_mark", fun (): c.ptr T_GcRoots ],

@@ -49,6 +49,7 @@ struct GcHeap {
   Large *larges;
   uint32_t nlarge;
   uint32_t caplarge;
+  size_t large_bytes;
   ObjHeader **mstack;
   uint32_t msp;
   uint32_t mcap;
@@ -69,6 +70,7 @@ void gc_immortal_rollback(uint32_t mark);
 static void *alloc_immortal(uint32_t size);
 void gc_init(void);
 void gc_thread_init(void);
+__attribute__((noreturn)) void vm_error_actor_global(void);
 void gc_thread_destroy(void);
 static Block *new_block(GcHeap *h);
 static uint32_t obj_size(ObjHeader *h);
@@ -92,6 +94,7 @@ void gc_collect(GcRoots *roots);
 Val data_stack[DATA_STACK_SLOTS];
 CallFrame call_stack[CALL_STACK_DEPTH];
 __thread __attribute__((tls_model("local-exec"))) AllocState g_alloc;
+__thread __attribute__((tls_model("local-exec"))) uint8_t g_is_actor = 0;
 __thread Val *t_data_stack;
 __thread CallFrame *t_call_stack;
 static __thread GcHeap *g_heap = NULL;
@@ -202,8 +205,13 @@ void gc_thread_init(void) {
   }
   heap_init(h, 0, dslots);
   g_heap = h;
+  g_is_actor = 1;
   g_alloc.cur = NULL;
   g_alloc.limit = NULL;
+}
+
+__attribute__((noreturn)) void vm_error_actor_global(void) {
+  vm_error("actor: cannot access a mutable global (pass state via messages, or use a const global)");
 }
 
 void gc_thread_destroy(void) {
@@ -328,6 +336,7 @@ static void *alloc_large(GcHeap *h, uint32_t size) {
   h->larges[h->nlarge].o = o;
   h->larges[h->nlarge].size = (size_t)size;
   h->nlarge = h->nlarge + 1;
+  h->large_bytes = h->large_bytes + (size_t)size;
   if (h->is_main != 0) {
     gc_stats.large = gc_stats.large + 1;
   }
@@ -349,7 +358,7 @@ void *gc_alloc(uint32_t size, GcRoots *roots) {
     collected = 1;
   }
   if (size > MEDIUM_MAX) {
-    if ((collected == 0) && (roots != NULL) && (gc_enabled != 0) && (h->nblocks >= h->heap_limit)) {
+    if ((collected == 0) && (roots != NULL) && (gc_enabled != 0) && (((size_t)h->nblocks + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit)) {
       gc_collect(roots);
     }
     ObjHeader *o = (ObjHeader *)alloc_large(h, size);
@@ -409,7 +418,7 @@ void *gc_alloc(uint32_t size, GcRoots *roots) {
       h->cur_line = FIRST_LINE;
       continue;
     }
-    if ((collected == 0) && (roots != NULL) && (gc_enabled != 0) && (h->nblocks >= h->heap_limit) && (h->nfree == 0)) {
+    if ((collected == 0) && (roots != NULL) && (gc_enabled != 0) && (((size_t)h->nblocks + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit) && (h->nfree == 0)) {
       gc_collect(roots);
       collected = 1;
       continue;
@@ -473,7 +482,7 @@ static void mark_lines(ObjHeader *o, uint32_t size) {
   uintptr_t off = (uintptr_t)o - (uintptr_t)b;
   uint32_t l0 = (uint32_t)(off / (size_t)LINE_SIZE);
   uint32_t l1 = (uint32_t)((off + (size_t)size - 1) / (size_t)LINE_SIZE);
-  for (uint32_t i = l0; i < l1 + 1; i++) {
+  for (uint32_t i = l0; i < (l1 + 1); i++) {
     b->marks[i] = 1;
   }
 }
@@ -683,8 +692,10 @@ void gc_collect(GcRoots *roots) {
     }
   }
   uint32_t keep = 0;
+  size_t live_large = 0;
   for (uint32_t i = (uint32_t)0; i < h->nlarge; i++) {
     if (h->larges[i].o->mark == h->epoch) {
+      live_large = live_large + h->larges[i].size;
       h->larges[keep] = h->larges[i];
       keep = keep + 1;
     } else {
@@ -692,7 +703,9 @@ void gc_collect(GcRoots *roots) {
     }
   }
   h->nlarge = keep;
-  h->heap_limit = (used * 2 > 64) ? used * 2 : (uint32_t)64;
+  h->large_bytes = live_large;
+  uint32_t live = used + (uint32_t)(live_large / (size_t)BLOCK_SIZE);
+  h->heap_limit = (live * 2 > 64) ? live * 2 : (uint32_t)64;
   h->cur_block = NULL;
   h->cur_line = NLINES;
   g_alloc.cur = NULL;

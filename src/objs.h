@@ -161,6 +161,8 @@ typedef struct AllocState { uint8_t* cur; uint8_t* limit; } AllocState;
 /* Runtime symbols visible to stencils. */
 extern TLS_LE VmGlobals  g_vm;
 extern TLS_LE AllocState g_alloc;
+extern TLS_LE uint8_t    g_is_actor;
+__attribute__((noreturn)) void vm_error_actor_global(void);
 Val  VM_CC vm_resolve_tramp(VM_ARGS);
 Val  vm_prim2(int p, Val a, Val b);    /* generated: dyn binding time */
 Val  vm_prim1(int p, Val a);

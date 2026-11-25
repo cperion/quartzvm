@@ -290,11 +290,17 @@ static Val eval(ObjClosure *clo, Val *args, int nargs) {
         break;
       }
       case CLS_GETG: {
+        if ((g_is_actor != 0) && (g_prog->gconst[ins.a] == 0)) {
+          vm_error_actor_global();
+        }
         s[sp] = g_globals[ins.a];
         sp = sp + 1;
         break;
       }
       case CLS_SETG: {
+        if (g_is_actor != 0) {
+          vm_error_actor_global();
+        }
         sp = sp - 1;
         g_globals[ins.a] = s[sp];
         break;

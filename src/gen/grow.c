@@ -825,7 +825,7 @@ int type_prim_id(Val ty) {
     return -1;
   }
   ObjTable *t = (ObjTable *)AS_PTR(ty);
-  for (int i = 0; i < TY_VOID + 1; i++) {
+  for (int i = 0; i < (TY_VOID + 1); i++) {
     if (g_prim_types[i] == t) {
       return i;
     }
@@ -1695,7 +1695,7 @@ static Val io_str_find_fn(Val *a, int n, GcRoots *r) {
   const uint8_t *h = (const uint8_t *)hay->data;
   const uint8_t *p = (const uint8_t *)ndl->data;
   uint32_t lim = hay->len - ndl->len;
-  for (uint32_t i = (uint32_t)st; i < lim + 1; i++) {
+  for (uint32_t i = (uint32_t)st; i < (lim + 1); i++) {
     if ((h[i] == p[0]) && (memcmp(h + i, p, (size_t)ndl->len) == 0)) {
       return MKINT((int32_t)(int32_t)i);
     }

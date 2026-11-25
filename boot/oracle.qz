@@ -183,8 +183,14 @@ c.unit oracle = do
         end
         case CLS_PUSH_NRETS do push (mk_int (g_vm.nrets)) end
         case CLS_ITER       do s[sp - 1] = vm_iter_init(s[sp - 1], null, null, 0, 0, 0) end
-        case CLS_GETG       do push (g_globals[ins.a]) end
-        case CLS_SETG       do g_globals[ins.a] = pop () end
+        case CLS_GETG:
+          if g_is_actor != 0 and g_prog.gconst[ins.a] == 0 then vm_error_actor_global () end
+          push (g_globals[ins.a])
+        end
+        case CLS_SETG:
+          if g_is_actor != 0 then vm_error_actor_global () end
+          g_globals[ins.a] = pop ()
+        end
         case CLS_NEWOBJ     do push (mk_ptr (table_new_unrooted ())) end
         case CLS_GETF       do s[sp - 1] = vm_getf_m(u32 (ins.a), s[sp - 1], null, null, 0, 0, 0) end
         case CLS_SETF:

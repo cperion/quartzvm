@@ -1,0 +1,16 @@
+-- t76: an actor may not touch a mutable global: only the main heap traces g_globals, so an actor's object stored
+--      there would be freed by the actor's GC while still referenced (it used to be a use-after-free)
+var g = nil
+
+fun worker self =
+    g = [a = 1, b = 2]
+    var i = 0
+    for i < 200000 do
+        let junk = [x = i, y = i, z = i]
+        i = i + 1
+    end
+    g.a + g.b
+end
+
+let w = actor.spawn worker
+print (actor.join w)
