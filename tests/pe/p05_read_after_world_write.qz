@@ -1,4 +1,5 @@
--- After a write that runs only if a world-dependent condition holds, the read is emitted.
+-- After a write that runs only if a world-dependent condition holds, x.a is unknown. x's identity never escapes,
+-- so the field lives in a slot (PE.md 7.2): the residue neither builds x nor reads or writes it as a table.
 let x = [a = 1]
 if @.args.len > 5 then x.a = 5 end
 print x.a

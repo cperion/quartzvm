@@ -1,0 +1,6 @@
+-- x's identity escapes into the world (it is pushed into @.args). From then on unknown code may read and write it,
+-- so a later known write and read on x are emitted, in program order (PE.md 7.2).
+let x = [a = 1]
+@.args:push x
+x.a = 7
+print x.a

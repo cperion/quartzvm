@@ -1,3 +1,2 @@
 obj.set.s sym.a
 obj.get.s sym.a
-push.i 7

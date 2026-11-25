@@ -1,2 +1,3 @@
-obj.set.s sym.a
-obj.get.s sym.a
+!obj.new
+!obj.get
+!obj.set

@@ -15,13 +15,15 @@ It is not an analysis. Nothing is examined beforehand to be understood. Each ope
 
 ## 2. The tower
 
-The VM is a tower of interpreters. Each level's residue is the next level's program.
+The VM is a tower of interpreters. Each level residualizes: it runs what it knows and leaves a residue, and that
+residue is the next level's program. Nothing in the tower is "compiling to native code". The last residue is
+micro-ops, and running it is a separate choice: the micro-op interpreter, or stencils where the platform allows.
 
 ```
-AST ──lower──▶ stack wordcode ──▶ register micro-ops ──▶ native code
-               stack VM            register VM            stencils
-               (wordcode           (micro-op handlers,    (handler bodies with
-                handlers)           one shared ABI:        their operands patched in)
+AST ──lower──▶ stack wordcode ──▶ register micro-ops ──▶ run by Tier 1 (threaded interpreter)
+               stack VM            register VM             or by Tier 0 (stencils: handler bodies
+               (wordcode           (micro-op handlers,      with their operands patched in)
+                handlers)           one shared ABI:
                                     fp, ip, r0..r7, t0..t2, f0..f7)
 ```
 
@@ -32,9 +34,11 @@ AST ──lower──▶ stack wordcode ──▶ register micro-ops ──▶ n
   micro-ops means the stack VM cannot diverge in semantics from the register VM.
 - **Register VM.** Micro-ops are the instruction set of a second VM, which has its own interpreter: the
   threaded micro-op handlers (Tier 1).
-- **Native code.** A stencil is a register-VM handler with its operands (holes) filled in. Tier 0
-  (copy-and-patch) is the register interpreter partially evaluated on a micro-op program: decoding `ip` is known,
-  so it disappears.
+- **Running the residue.** Tier 1 interprets micro-ops. Tier 0 (copy-and-patch) runs them as stencils: a stencil
+  is a register-VM handler with its operands (holes) filled in, so Tier 0 is the register interpreter partially
+  evaluated on a micro-op program, with decoding `ip` gone. Tier 0 is used where the platform allows generating
+  executable code. What the compiler world calls "optimized code" is, here, simply the residue: what is left once
+  everything known has run.
 
 ## 3. The symbolic sibling
 
@@ -42,7 +46,11 @@ Each VM level has a symbolic sibling: the **same** interpreter, with the same ha
 same semantics, where a value is either
 
 - **known**: a real VM value, or
-- **unknown**: a reference to code already emitted.
+- **unknown**: its value exists only at runtime, in a residual slot.
+
+At level 1 an unknown value lives in the same slot in the residue as in the original code (a stack slot
+`t0..t2`, a register `r0..r7`, a local). A known value has no slot until an emitted op needs it, and then it is
+materialized there. So level 1 needs no register allocation. Fields that move into slots (7.2) get fresh locals.
 
 Each handler does what the real handler does when its inputs are known. That part is the real handler, never a
 reimplementation. When an input is unknown, it emits the operation:
@@ -58,8 +66,22 @@ CALL f: f known: enter f and keep evaluating, with whatever is known
         f unknown: emit the call
 ```
 
-`residue(v)` materializes what the evaluator knows. If `v` is known, it emits `v` as a constant. If `v` is
-unknown, it is the reference to the code already emitted for it.
+`residue(v)` materializes what the evaluator knows. If `v` is known, it emits `v` as a constant into its slot. If
+`v` is unknown, it is already in its slot.
+
+**Known inputs are not enough to run.** Each op in `gen/semantics.qz` carries its effect class as data:
+
+| effect | runs at compile time when its inputs are known and… |
+|---|---|
+| pure | always |
+| reads the heap | the object's field is known (7.2) |
+| writes the heap | the path runs once (7.3) and the object's identity has not escaped (7.2) |
+| allocates | always: a real object on a path that runs once, a virtual object otherwise (7.2) |
+| calls | the callee is known: the evaluator enters it |
+| may error | the error happens on a path that runs once; then it is a compile error. Otherwise the op is emitted |
+| world | never (§12) |
+
+An op runs when its inputs are known and its effect is allowed on the current path. Otherwise it is emitted.
 
 ## 4. Execution in its head: three traces
 
@@ -101,32 +123,35 @@ The residue of `g` is three multiplications. The comparisons, the subtractions, 
 ran in the evaluator's head and left nothing. `x * 1` stays, because `x` is unknown: the evaluator emits an
 operation on an unknown value, it does not rewrite it.
 
-### 4.2 Writes run in program order, until something unknown touches the object
+### 4.2 Writes run in program order; objects are virtual, field by field
 
 ```quartz
 let t = [n = 0]
 t.n = t.n + 5
-if dyn then t.n = 9 end          -- dyn is unknown
+if dyn then t.n = 9 end          -- dyn is unknown (it comes from the world)
 print t.n
 ```
 
 ```
 state / step                                      emitted
 ------------------------------------------------  ----------------------
-NEWOBJ: build table T in the heap (ran)
-t = T (known), T.n = 0
-t.n + 5 → 5; T.n = 5             (ran: a real write)
+NEWOBJ on a run-once path: table T, a real
+  compile-time object; field n = 0        (ran)
+t.n + 5 → 5; field n = 5         (ran: a real write)
 JF dyn: dyn unknown              →                jf dyn, L
-  then-path: t.n = 9; T reaches emitted code      setf T.n, 9
-             → T is unknown from here
-join: T is known on one path, emitted-to on the other → T unknown
-print t.n: T unknown             →                L: getf T.n; print
+  then-path (not run once): t.n = 9
+    → field n now lives in slot s                 push.i 9; pop.l s
+  else-path: field n is still 5
+join: field n is 5 on one path and in s on the
+  other → materialize 5 into s on the else-path   push.i 5; pop.l s
+  → field n is unknown, in slot s
+print t.n: field n is in s       →                L: push.l s; io.print
 ```
 
-The residue embeds the real table `T`, already holding `n = 5`: the first write happened at compile time. After
-the branch on `dyn`, the read of `T.n` is emitted, because at runtime the emitted write may run before it.
+The first write happened at compile time. After the branch on `dyn`, `t.n` is unknown, but it lives in a slot:
+the residue never builds or reads a table, because no code needed `T` itself, only its field (§7.2).
 
-### 4.3 A loop with an unknown condition
+### 4.3 A loop with an unknown condition (level 1)
 
 ```quartz
 fun count(i, n) = if i < n then count(i + 1, n) else i end
@@ -136,21 +161,32 @@ count(0, m)                      -- m unknown
 ```
 state / step                                      emitted
 ------------------------------------------------  ----------------------
-call count(0, m): enter, i = 0, n = unknown(m)
-i < n: n unknown                 →                L: lt i, m; jf → E
-  then-path: call count(i + 1, n): back to count's entry
-  join at count's entry: i was 0, now 1 → differs → i unknown
-  n is the same unknown on both paths → stays as is
-  i + 1: i unknown               →                add i, 1; jmp L
+call count(0, m): enter count; snapshot at the
+  entry (state, residue position)
+  entry state: i = 0, n = unknown(m)
+i < n: n unknown                 →                (lt 0, m; jf …)
+  then-path: count(i + 1, n) → i + 1 = 1: a
+    re-entry through residual control (i < n was
+    unknown), so the entry is a header (§6);
+    i was 0, now 1 → state differs
+  generalize the header state: i unknown
+  restore the snapshot: drop the residue and the
+    symbolic state since the header
+re-enter with i unknown: materialize 0 into i     push.i 0; pop.r i
+L: i < n: unknown                →                L: lt i, m; jf E
+  then-path: i + 1, back to the header: i
+    unknown, n unchanged → fits the header state  add i, 1; jmp L
   else-path: return i            →                E: ret i
 ```
 
-The recursion becomes one loop. `i` is unknown because it changes around the loop under a condition the
-evaluator cannot decide (§6).
+The recursion becomes one loop. The first evaluation, with `i = 0`, is discarded, because the state at the back
+edge did not fit the header state (§6). Level 1 could also keep it as a peeled first iteration without
+speculating; the design chooses a single generalized loop.
 
 ## 5. Why there are no optimization passes
 
-An optimization pass looks at code that has not run, and tries to predict what running it would do: which values
+("Optimized code" is the old name for what this design calls the residue.) An optimization pass looks at code
+that has not run, and tries to predict what running it would do: which values
 are constant, which branches are dead, which calls are worth inlining. It needs analyses to make those
 predictions, recognizers to find the patterns, heuristics and caps to limit the damage, and an order between
 passes that interact. Every one of those is an approximation of running the program.
@@ -166,8 +202,9 @@ a moment in the traces above:
 | inlining | `call pow` entered `pow` and kept evaluating (4.1) |
 | specialization on arguments | `pow(x, 3)` left only what depends on `x` (4.1) |
 | loop unrolling | the recursion on a known `e` ran out completely (4.1) |
-| executing initialization at compile time | the table and its first write exist before the program starts (4.2) |
-| loop generalization / widening | `i` differs at the join, so it is unknown (4.3) |
+| executing initialization at compile time | the table and its first write happened at compile time (4.2) |
+| scalar replacement / escape analysis | `t.n` lives in a slot and no table reaches the residue, because only its field was needed (4.2, 7.2) |
+| loop generalization / widening | `i` differs at the loop header, so it becomes unknown and the body is evaluated again (4.3) |
 
 None of these is built. They are the same thing: a handler with known inputs runs. That is why partial
 evaluation is the central mechanism, and why it is small. It is the interpreter that already exists, generated a
@@ -179,112 +216,226 @@ residue contains exactly the operations that could not run.
 
 ## 6. Remembering where paths meet
 
-The only extra state is at the points where paths join: after a branch on an unknown condition, and at a loop
-head or function entry reached again. A value that is the same on every incoming path stays known. A value that
-differs becomes unknown (4.2, 4.3). An argument passed along unchanged stays known. This is what the LBBV's
-back-edge materialization already does. It is evaluation state, not an analysis.
+The only extra state is at the points where paths join. Each level has its own policy there, because each level
+has its own source of knowledge (§8).
 
-## 7. What is known: the three bits
+**Level 1: one residue.** Level 1 never makes versions: what differs between paths depends on which way a runtime
+condition goes, which is a runtime fact.
+- **Forward joins** (after a branch on an unknown condition): values and fields that differ become unknown. A
+  value known on one incoming path is materialized into its slot on that path (4.2). The code after the join is
+  emitted once.
+- **Statically decided repetition keeps executing.** A loop whose condition is known at every iteration, or a
+  recursion decided by known values at every step, simply runs in the head: `pow(x, 3)` → `pow(x, 2)` →
+  `pow(x, 1)` → `pow(x, 0)` unrolls (4.1). Nothing is generalized. If such repetition never ends, compilation
+  never ends (§11).
+- **A residual cycle closes at a header.** A loop header or function entry acts as a header only for a back edge
+  or re-entry reached **through residual control flow**, that is, after crossing a branch on an unknown condition
+  since the header. That is the case in `count` (4.3), where the recursion passes through `i < n` with `n`
+  unknown. On entry the evaluator takes a snapshot, holding the symbolic state (slots, fields, escape flags,
+  materializations) and the residue position. When a back edge arrives with a state that fits the header state,
+  it emits the jump back. When it does not fit, the header state
+  is generalized (what differs becomes unknown), the snapshot is restored, and the body is evaluated again from
+  the generalized state (4.3). Restoring the snapshot undoes everything done since the header: residue, field
+  slots, escape flags, materializations, emitted errors.
+- **Termination**: generalization only turns known into unknown, and the state compared at a header is finite
+  (6.1). So the evaluation of a loop restarts a finite number of times.
 
-Three pieces of state say what the evaluator knows. Every handler tests them, and they change in exactly the
-places listed here.
+**Level 2: versions, at most 64 per block.** Level 2 runs lazily with runtime facts. Code at a join point is
+emitted once per state that execution actually reaches, as a version, and is never regenerated. A state that
+matches an existing version jumps to it. A state that does not match makes a new version. Each block gets at most
+64 versions. Past that, the state is widened to generic and the generic version is used, as the LBBV does today
+(`CAP = 64`, `widen_generic` in `boot/jit.qz`).
+
+### 6.1 The state compared at a header is finite
+
+- the slots: `t0..t2`, `r0..r7`, the locals;
+- the fields of objects that existed before the loop;
+- objects allocated inside the loop, identified by their allocation site (`pc` and call context). An object
+  allocated in the loop that is still referenced at the back edge has its identity materialized (it escapes,
+  7.2), so the header state never holds a growing set of virtual objects;
+- recursive contexts: a function entry is a header like a loop's when it is re-entered through residual control
+  flow, and a re-entry with a differing state generalizes there. Statically decided recursion is not a header (§6).
+
+The rule for objects allocated in a loop is the simplest one that keeps the state finite. It can be refined once
+tests show it costs something.
+
+## 7. What is known
+
+Three pieces of state say what the evaluator knows: `known` on each value, the fields of each object, and
+`once` on the path. Every handler tests them, and they change in exactly the places listed here. All three are
+evaluator state, so they are forked and joined with the path.
 
 ### 7.1 `known`, on each value
 
-A value (`Sym`) is known (it holds a real VM value) or unknown (it holds a reference to emitted code).
+A value (`Sym`) is known (it holds a real VM value) or unknown (its value exists only at runtime, in a residual
+slot; §3).
 
 It is unknown when it comes from:
 - an input nobody knows yet. When the evaluator enters a function body to emit it, the parameters are unknown:
   `s->loc[i] = unknown(param_slot(i))`;
 - the result of an emitted operation: `unknown(emit(...))`;
-- a read from something unknown (7.2).
+- a field that lives in a slot, or a field of an object whose identity escaped (7.2).
 
-At a join, a value that differs between the incoming paths becomes unknown (7.3).
+At a join, a value that differs between the incoming paths becomes unknown (§6).
 
-### 7.2 `OF_RESIDUAL`, on each object
+### 7.2 Objects are virtual, field by field
 
-Objects are real VM objects in the heap, and several values can point to the same one, so the bit lives in the
-object's header.
+Knowledge about an object is not all or nothing. For each object it knows, the evaluator's state holds:
+- each **field** as its own value: known, or unknown and living in a residual slot;
+- whether the object's **identity** has escaped.
 
-It is set by `residue`. Once a reference to an object is materialized into emitted code, that code can read or
-write the object at runtime. From then on its contents are unknown, and so are the contents of every object
-reachable from it:
+**Where objects come from.** On a path that runs once (7.3), `NEWOBJ` builds a real compile-time object, and its
+fields are mirrored in the state. On a path that does not run once (an emitted loop or function body, a branch
+on an unknown condition), every runtime execution must create a fresh object, so `NEWOBJ` builds a **virtual**
+object: it exists only in the evaluator's state.
 
-```c
-static uint32_t residue(SymVM* s, Sym x) {
-  if (!x.known) return x.res;
-  if (is_ptr(x.v)) mark_residual(x.v);           // the object and everything it reaches
-  return emit(s, BC_PUSH_K, add_const(s, x.v));
-}
-```
-
-Handlers that look inside an object test it:
+**Fields are used directly.** As long as the identity has not escaped, reads and writes go to the field:
 
 ```c
 static void sym_GETF(SymVM* s, uint32_t sym) {
   Sym o = spop(s);
-  if (o.known && !is_residual(o.v)) { spush(s, known(vm_getf(o.v, sym))); return; }   // read now
+  Obj* x = obj_of(s, o);                          // the evaluator's record for o, or null if o is unknown
+  if (x && !x->escaped) { spush(s, field(x, sym)); return; }      // known value, or unknown(its slot)
   spush(s, unknown(emit(s, BC_GETF, residue(s, o), sym)));
 }
-```
 
-### 7.3 `undecided`, on the path
-
-A path is decided when it runs no matter what happens at runtime. It is undecided when it runs only if a runtime
-condition holds. On an undecided path, pure computation still runs, but a write, or an error, cannot happen at
-compile time: at runtime the path might not run.
-
-- **Set by a branch on an unknown condition**, on both paths it continues:
-
-```c
-static void sym_JF(SymVM* s, int32_t target) {
-  Sym c = spop(s);
-  if (c.known) { if (is_falsy(c.v)) s->pc = target; return; }
-  emit_branch(s, BC_JF, residue(s, c), target);
-  SymVM taken = fork(s); taken.pc = target;
-  taken.undecided = 1; s->undecided = 1;
-  run_path(&taken);
-}
-```
-
-- **Tested by every write.** A write runs at compile time only on a decided path, into an object whose contents
-  are known. Otherwise it is emitted, and `residue` marks the object residual (as in 4.2):
-
-```c
 static void sym_SETF(SymVM* s, uint32_t sym) {
   Sym v = spop(s), o = spop(s);
-  if (o.known && !is_residual(o.v) && v.known && !s->undecided) {
-    vm_setf(o.v, sym, v.v);                       // a real write, at compile time
+  Obj* x = obj_of(s, o);
+  if (x && !x->escaped) {
+    if (s->once && v.known) {                     // run-once path: the write happens now
+      set_field(x, sym, v);
+      if (x->real) vm_setf(x->real, sym, v.v);    // a real compile-time object: the heap is written too
+    } else {
+      set_field(x, sym, unknown(emit_store_slot(s, field_slot(x, sym), residue(s, v))));   // the field lives in a slot
+    }
     return;
   }
   emit(s, BC_SETF, residue(s, o), residue(s, v), sym);
 }
 ```
 
-- **Restored at the join.** After the paths meet, the code runs either way, so `undecided` goes back to its
-  value before the branch. Values that differ become unknown (7.1):
+A field the residue touches therefore lives in a slot (a local), and no table is built or read for it (4.2).
+
+Heap ops always go through the object's record (`obj_of`), real objects included. A real compile-time object
+whose field moved into a slot still has a known reference, but its heap field is stale: reading the heap there
+would be wrong. A path that has no record at all skips the lookup with one test.
+
+**The identity escapes** when a reference to the object reaches code the evaluator cannot see:
+- an argument to an unknown callee, or to a world builtin (§12);
+- a store into another object whose identity escaped, or into a global;
+- a return to an unknown caller;
+- an identity comparison;
+- any other use of the reference itself, other than the field access above.
+
+Only then is the box needed, and `residue` materializes it:
 
 ```c
-static void join(SymVM* s, SymVM* other) {
-  for each slot i: if (!same(s->slot[i], other->slot[i])) s->slot[i] = unknown(emit_merge(s, other, i));
-  s->undecided = s->undecided_before_fork;
+static uint32_t residue_obj(SymVM* s, Obj* x) {
+  if (x->escaped) return x->res;
+  uint32_t r = x->real ? emit_const(s, x->real) : emit(s, BC_NEWOBJ);     // the compile-time object, or a fresh one
+  x->escaped = 1; x->res = r;                                              // identity first: a field that refers back
+                                                                           // to x gets r, so cycles end here
+  for each field f of x: {                                                 // then every field, known or not
+    if (is_obj(f.value)) residue_obj(s, obj_of(s, f.value));               // a reachable object escapes too, even when
+                                                                           // no store is emitted for this field
+    if (x->real == 0 || !f.value.known) emit_setf(s, r, f.sym, residue(s, f.value));
+  }
+  for each field f of x: f.value = unknown_field();                        // unknown code may change it from here on
+  return r;
 }
 ```
 
-One simplification: on an undecided path, every write to a known object is emitted, even to an object created on
-that same path. Telling the two apart would need each object to record when it was created relative to the
-branch. It only costs compile-time computation inside objects built in a branch.
+The identity is registered before the fields are walked, so materializing a cyclic graph terminates. Every
+object-valued field is walked, including known fields of a real object that need no store: an object reachable
+from an escaped one is reachable by unknown code, so it escapes too.
 
-## 8. The levels
+After the escape, every operation on the object is emitted, in program order, because unknown code can read and
+write it.
 
-1. **AST to wordcode.** The front end lowers the AST to wordcode plainly. The symbolic stack VM runs that
-   wordcode with what is known at compile time and emits residual wordcode. The front end does no partial
-   evaluation of its own.
-2. **Wordcode to micro-ops (lazy, at runtime).** The same symbolic stack VM runs lazily, when execution reaches
-   code, with runtime facts: values, types and shapes that exist only once the program runs. It emits register
-   micro-ops for what is still unknown. This is the LBBV's job, stated simply.
-3. **Micro-ops to native code.** The symbolic register VM runs micro-ops in its head and emits residual
-   micro-ops, or stencils for Tier 0, for what is unknown.
+**Aliases survive forks and joins.** Values refer to the evaluator's object records, not to copies. A fork
+copies the records together, so two values pointing to the same object still point to the same record on each
+path. A join merges records, not values: a field that differs between paths becomes unknown, in a slot. An object
+that escaped on one path is materialized at the join on the other path, and is escaped after it.
+
+### 7.3 `once`, on the path
+
+A path runs once when it runs exactly once at this point of compile-time execution. It does not run once:
+- after a branch on an unknown condition, on both paths it continues;
+- inside an emitted loop body;
+- inside an emitted function body.
+
+On a path that runs once, known code runs completely: allocations build real compile-time objects, and writes
+happen. On a path that does not run once, pure computation still runs, but nothing may happen only once at
+compile time for something that happens zero or many times at runtime:
+- allocations build virtual objects (7.2);
+- writes to fields of objects whose identity has not escaped go to slots (7.2);
+- writes to escaped objects, world operations (§12) and errors are emitted.
+
+- **Cleared by a branch on an unknown condition**, on both paths it continues:
+
+```c
+static void sym_JF(SymVM* s, int32_t target) {
+  Sym c = spop(s);
+  if (c.known) { if (is_falsy(c.v)) s->pc = target; return; }
+  emit_branch(s, BC_JF, residue(s, c), target);
+  s->once = 0;
+  push_pending(s, target);                         // the taken path: its state, evaluated later (9.1)
+}                                                  // evaluation continues on the fall-through path
+```
+
+- **Cleared on entry** to an emitted loop body or an emitted function body.
+- **Restored at the join, only if every path reaches it.** `once` goes back to its value before the branch only
+  when every path that left the branch arrives at the join normally. If any path can leave instead (a `return`, a
+  non-local exit, an error), the code after the join runs only when that path is not taken, so `once` stays
+  cleared: in `if dyn then return end; x.a = 5`, the write is emitted. A path that diverges at runtime does not
+  count as leaving: a compile-time write after it cannot be observed, and a compile-time error after it means the
+  program would not have reached that point anyway. Values and fields that differ become unknown (7.1, 7.2):
+
+```c
+static void join(SymVM* s, SymVM* other) {
+  for each slot and each field i: if (!same(s->v[i], other->v[i])) s->v[i] = unknown(emit_merge(s, other, i));
+  s->once = s->once_before_fork && every_path_arrived(s);
+}
+```
+
+## 8. The levels: two sources of knowledge
+
+The levels share one semantics and differ in where their knowledge comes from, and therefore in their policy at
+joins (§6).
+
+1. **AST to wordcode: what holds for every run.** The front end lowers the AST to wordcode plainly. The symbolic
+   stack VM runs that wordcode with compile-time knowledge: literals, results of known code, known callees and
+   arguments. All of it is the same on every execution, so specializing on it is safe (`pow(x, 3)`: 3 is 3 on
+   every run). Level 1 makes no versions (§6). Its residue is portable, generic wordcode. The front end does no
+   partial evaluation of its own.
+2. **Wordcode to micro-ops (lazy, at runtime): what holds for this run.** The same symbolic stack VM runs
+   lazily, when execution reaches code, with runtime knowledge (8.1). It makes versions, only for the states
+   execution reaches (§6), and emits register micro-ops for what is still unknown. This is the LBBV's job, stated
+   simply. Below, "the LBBV" means level 2, whatever implements it: today's hand-written LBBV until it is
+   replaced.
+3. **Micro-ops to residual micro-ops.** The symbolic register VM runs micro-ops in its head and emits residual
+   micro-ops for what is unknown. They run on Tier 1, or on Tier 0 as stencils where the platform allows.
+
+Consequences:
+- **Wordcode stays the generic ISA.** It never expresses fast paths or variants. The stack VM's handlers are
+  compositions of generic micro-ops (§9). Typed paths, shape caching and polymorphism belong to level 2.
+- **Specializing on what can change between runs never happens at level 1**, so level 1 never guesses which
+  states execution might reach. Generating versions eagerly would be that guess, and laziness exists to avoid it.
+- **Level 2 never re-derives what holds for every run.** Level 1 already folded it into the wordcode.
+
+### 8.1 Partial knowledge at level 2
+
+At level 2 a value can be partly known: its value unknown, but its tag (integer, double, table, …) or its shape
+known. Knowledge comes from peeking at the value the running program holds when the code is reached, and it is
+always protected by an emitted guard:
+- the guard checks the tag or shape at runtime. Past the guard, the tag or shape is known on that path, and the
+  value itself stays unknown;
+- a value that was peeked is never treated as a constant. Only its guarded tag or shape is known, because the
+  next execution may hold another value;
+- when a guard fails, execution leaves for the version made for the other tag or shape (§6, level 2).
+
+The design of level 2 (which facts to peek, guard placement, versions) is done with level 2.
 
 ## 9. Generated, not written
 
@@ -294,14 +445,79 @@ real handler (execution) and its symbolic sibling (partial execution):
 
 | | real handler | symbolic sibling |
 |---|---|---|
-| stack VM | the op's micro-op bodies assembled into one handler | runs that composition when its inputs are known, emits the wordcode op otherwise |
-| register VM | the micro-op handler (Tier 1); its stencil, with holes (Tier 0) | runs the micro-op when its inputs are known, emits it otherwise |
+| stack VM | the op's micro-op bodies assembled into one handler | the same composition wrapped in known checks: run it when its inputs are known, emit the wordcode op otherwise |
+| register VM | the micro-op handler (Tier 1); its stencil, with holes (Tier 0) | the micro-op wrapped in known checks: run it when its inputs are known, emit it otherwise |
 
 Execution and partial execution cannot drift apart, because they are the same definition.
 
 Today only the register VM is generated. The stack VM has no handlers: its semantics are spread across the
 runtime functions (`vm_prim2`, `vm_getf_m`, …), the LBBV's `compile` cases and the hand-written oracle. Making
 the wordcode ops compositions of micro-ops in `semantics.qz` is the first piece of work.
+
+### 9.1 The symbolic VM is micro-ops too
+
+A symbolic handler is a decorator around the real handler: it checks that the inputs are known and runs the real
+body, or it intercepts and emits. Each of those pieces is a micro-op:
+- **known check**: a tag test, like the existing guards. A symbolic value is one machine word: a known value is
+  the ordinary `Val`, and unknown is a reserved tag ("unknown, lives in residual slot *n*");
+- **real body**: the composition the real handler is made of, unchanged, because known values are real `Val`s;
+- **emit**: a call into the emitter runtime, like the existing `CALL_C` and `vm_*` calls.
+
+```
+sym ADD_S at depth 2:   if KNOWN(t0) && KNOWN(t1): <ADD_S composition on t0, t1>      -- ran
+                        else: t0 = emit(BC_ADD_S, residue(t0), residue(t1))           -- emitted
+                        NEXT
+```
+
+So the symbolic handlers are generated exactly like the real stack VM handlers: micro-op compositions from
+`semantics.qz`, with the same signature (`fp, ip, r0..r7, t0..t2` hold symbolic words). There is no hand-written
+symbolic VM. What remains hand-written is the small runtime the emit path calls: the emitter, snapshots and
+restores (§6), joins, object records (7.2), and the list of paths still to evaluate after a fork. That cold
+state is reached through TLS, like `g_vm`. Emitting, forks and joins touch it, and so do heap ops, which consult
+the object records (7.2). Arithmetic, locals and branches on known values do not. Open detail: the tag for
+virtual objects (7.2).
+
+### 9.2 Futamura all the way down
+
+From the start, the tower uses micro-ops to partially evaluate interpreters:
+- Tier 0 (copy-and-patch) is the register interpreter partially evaluated on a micro-op program (§2), Futamura's
+  first projection;
+- the LBBV partially evaluates programs over the register VM with runtime facts.
+
+The symbolic VM is one more micro-op program, so the tower runs it, and partially evaluates it, like any other.
+The projections stack by design:
+- **Threading is the specialization key.** Before *P*'s wordcode is evaluated, it is threaded, as the real stack
+  VM's loader does it: each instruction becomes its symbolic handler with its operands. The wordcode location is
+  then a code position, not a value in a register. Copy-and-patch on that threaded sequence removes the symbolic
+  interpreter's dispatch, as Tier 0 removes the register interpreter's. Versioning on knownness alone would not
+  do this: the LBBV never versions on values, and `ip` is a value.
+- **Known checks become versions.** BBV boundaries are the branches, and each known check is a branch. So the
+  LBBV versions the symbolic VM's handlers on the knownness of the registers, lazily, for the patterns evaluation
+  reaches. An op whose inputs are always known gets a version that is the real body with no check left. An op
+  whose inputs are never known gets a version that is pure emission. Mixed cases get both, behind a guard.
+- **What is versioned is the tag**, known or unknown (plus the types of known values), never the known value
+  itself. The same op evaluated many times in the head sees different known values, and a peeked value is never
+  a constant (8.1).
+- **No circularity.** The register VM's interpreter (Tier 1) runs any micro-op program, the symbolic VM
+  included, and Tier 0 removes its dispatch without the LBBV. The LBBV only adds versions on runtime facts.
+- **Tier 0 where the platform allows it.** Copy-and-patch is used wherever the platform permits generating
+  executable code, and can be turned off where it does not (an iPad, for instance). Then the symbolic VM runs on
+  the LBBV and Tier 1: the LBBV still versions away the known checks, threading still makes the wordcode location
+  a code position, and the threaded micro-op interpreter runs the result. Level 1 stays fast without Tier 0.
+
+Runtime specialization therefore has two uses:
+- it specializes **the user program** on runtime tags and shapes (level 2);
+- it specializes **the evaluator** on known versus unknown, while the evaluator runs level 1.
+
+The second does not break level 1's "no versions" rule (§6). The evaluator's own residue gets versions, and its
+output remains one generic wordcode residue.
+
+The result: the LBBV residualizing the symbolic VM while it evaluates a threaded program *P* yields residual
+micro-ops, run by Tier 1 or Tier 0, that, given *P*'s compile-time knowledge, emit *P*'s residue (*P*'s
+generating extension). Compile-time evaluation of code that is always known runs close to the speed of the real
+program, and code that is always unknown becomes a straight emitter. Known code runs on the real VM, through the
+same tiers as any program, without a sandbox, because what the real VM runs is the symbolic VM, whose own rules
+(known checks, `once`, effect classes, the world) govern every effect.
 
 ## 10. Correctness
 
@@ -310,24 +526,28 @@ compiler and one semantics, so the hand-written oracle (`boot/oracle.qz`) and th
 compares every mode against it go away. Every test states what it expects:
 
 - `.expect`: the program's output;
-- `.emit`: lines the residue must contain.
+- `.emit`: substrings the residue must contain, and `!`-prefixed ones it must not;
+- `.roundtrip`: `qvm` on the emitted `.qasm` must print the `.expect` too.
 
 Tests that have no `.expect` today, because they rely on the oracle's output, get one.
 
 ## 11. Consequences
 
-- Known code runs at full speed with no cap. If known code diverges, compilation diverges.
-- Objects built by known code live in the VM heap. The compile-time heap becomes the program's initial heap, and
-  residual code refers to those objects (4.2). Nothing is rolled back.
-- An object becomes residual when a reference to it, or to an object it is reachable from, reaches emitted
-  code (7.2). From then on, operations on it are emitted, because emitted code runs before later operations and
-  order must hold (4.2).
+- Known code runs in the symbolic VM, which itself runs on the VM tower and is residualized by it (9.2): close to
+  the speed of the residue the tower produces for real programs, with no cap and no sandbox. If known code
+  diverges, compilation diverges.
+- Objects built on a run-once path are real objects in the VM heap. Those whose identity escapes into the residue
+  are part of the program's initial heap. Nothing is rolled back.
+- Objects are virtual, field by field (7.2). A field the residue needs lives in a slot. The box is built, or the
+  compile-time object referenced, only when the object's identity escapes. From then on, operations on it are
+  emitted in program order.
 
 ## 12. The world, and known objects in `.qasm`
 
 - **Interfacing with the world is unknown.** I/O (`print`, files, FFI, actors) is always emitted, even with known
   arguments, as in 4.2. Its inputs may be known, but the world it acts on is not. Compiling, and `quartz emit`,
-  never perform the program's output.
+  never perform the program's output. Input from the world (`@.args`, files, time) is unknown at compile time and
+  read when the program runs.
 - **Known objects are written into `.qasm`.** Level 1's residue refers to objects in the compile-time heap
   (tables, grows, strings, closures, and the graph they form). `quartz emit` writes those objects into the `.qasm`
   file as data, and loading the file rebuilds them, so a program written by `quartz emit` and run by `qvm`
@@ -348,7 +568,8 @@ These fail with today's compiler, for the reason given:
 | `p01_alloc_loop_runs` | `run 1000`, which builds tables, leaves only `499500` | `run` is called and allocates |
 | `p02_specialize_pow` | `pow(x, 3)` leaves the multiplications, no call (4.1) | `pow` is called |
 | `p03_known_writes_in_order` | `Dog@get = Dog` runs before the method calls, which run too | runtime method lookups |
-| `p04_write_then_world` | 4.2: the table and its first write exist at compile time, the read after the world-dependent branch is emitted | the table is built at runtime |
+| `p04_write_then_world` | 4.2: the first write happens at compile time; after the world-dependent branch `t.n` lives in a slot, and no table is built or used | the table is built and used at runtime |
+| `p05_read_after_world_write` | after a world-dependent write, `x.a` lives in a slot; `x` is never built (7.2) | `x` is built, written and read as a table |
 | `p08_world_input_unknown` | `@.args.len` is read when the program runs | folded to the compile run's arguments |
 | `p09_known_objects_in_qasm` | known objects (`string`, the type `dbl`) are written into `.qasm` | written as `nil`; `qvm` fails |
 
@@ -357,6 +578,5 @@ breaking order and I/O once known code runs:
 
 | test | checks |
 |---|---|
-| `p05_read_after_world_write` | after a world-dependent write, the read is emitted |
-| `p06_write_after_world_write` | a known write after a world-dependent write is emitted, in order |
+| `p06_write_after_escape` | once `x`'s identity escapes (into the world), a later known write and read on it are emitted, in order (7.2) |
 | `p07_print_known` | `print` with a known argument stays in the residue |

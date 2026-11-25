@@ -1,5 +1,5 @@
--- PE.md 4.2. The table and its first write exist at compile time. The branch depends on the world
--- (@.args), so the write under it is emitted and the read after it is emitted too.
+-- PE.md 4.2. The table and its first write exist at compile time. The branch depends on the world (@.args), so
+-- after it t.n is unknown, but it lives in a slot: only the field is needed, so no table is built or read.
 let t = [n = 0]
 t.n = t.n + 5
 if @.args.len > 5 then t.n = 9 end
