@@ -1,0 +1,5 @@
+-- Once emitted code can touch x, a later known write to it is emitted too, so the order holds.
+let x = [a = 1]
+if @.args.len > 5 then x.a = 5 end
+x.a = 7
+print x.a

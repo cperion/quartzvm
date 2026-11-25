@@ -1,0 +1,13 @@
+-- A fully known call runs at compile time, including the tables it builds: only its result remains.
+fun vec(x, y) = [x = x, y = y]
+fun run n =
+  var total = 0
+  var i = 0
+  for i < n do
+    let a = vec(i, 1)
+    total = total + a.x
+    i = i + 1
+  end
+  total
+end
+print (run 1000)

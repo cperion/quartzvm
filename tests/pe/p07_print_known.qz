@@ -1,0 +1,2 @@
+-- Interfacing with the world is unknown: print with a known argument stays in the residue.
+print (6 * 7)

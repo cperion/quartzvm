@@ -1,0 +1,14 @@
+-- `Dog@get = Dog` is known code: it runs at compile time, in program order, before the method call,
+-- which then runs at compile time too.
+def Animal =
+  fun legs self = 4
+end
+Animal@get = Animal
+def Dog =
+  fun speak self = self.name .. ": woof"
+  @meta = [@get = Animal]
+end
+Dog@get = Dog
+let rex = [name = "Rex", @meta = Dog]
+print (rex:speak)
+print (rex:legs)

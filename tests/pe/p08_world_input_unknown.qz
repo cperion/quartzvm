@@ -1,0 +1,2 @@
+-- @.args comes from the world: it is unknown at compile time and must be read when the program runs.
+print @.args.len

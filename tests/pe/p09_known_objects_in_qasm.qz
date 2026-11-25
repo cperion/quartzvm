@@ -1,0 +1,8 @@
+-- The residue refers to known objects: the `string` table (given a method here) and the `dbl` type checked
+-- on `acc`. `quartz emit` writes them into the .qasm, and qvm on that file behaves like quartz on the source.
+string@get = string
+string.shout = fun (self) do self .. "!" end
+print ("hi":shout ())
+var acc: dbl = 0.0
+acc = acc + @.args.len
+print acc

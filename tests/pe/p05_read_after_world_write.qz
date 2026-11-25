@@ -1,0 +1,4 @@
+-- After a write that runs only if a world-dependent condition holds, the read is emitted.
+let x = [a = 1]
+if @.args.len > 5 then x.a = 5 end
+print x.a

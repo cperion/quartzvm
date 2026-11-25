@@ -1,0 +1,5 @@
+-- A call with one known argument: pow's comparisons, subtractions, branches and calls run in the
+-- evaluator's head; only the multiplications on the unknown x remain (PE.md 4.1).
+fun pow(b, e) = if e == 0 then 1 else b * pow(b, e - 1) end
+fun g x = pow(x, 3)
+print (g (@.args.len + 2))
