@@ -16,9 +16,13 @@ let QUARTZ_FE = [
   [ usage = "--no-pe", desc = "Disable Transition-1 partial evaluation & comptime",
     kind = "exact", flags = ["--no-pe"],
     action = fun (st, v) do c.set_ref(st.lang_nope, 1) end ],
-  [ usage = "--fuel=N", desc = "Max comptime ticks per expression (default: 2000000)",
-    kind = "prefix", prefix = "--fuel=",
-    action = fun (st, v) do c.set_ref(st.lang_fuel, st.atol v) end ]
+  [ usage = "--ct-tier=jit|interp", desc = "Tier for comptime evaluation (default: jit)" ],
+  [ usage = "--ct-jit", desc = "Comptime on Tier 0: copy-and-patch x86-64 JIT (default)",
+    kind = "exact", flags = ["--ct-tier=jit", "--ct-jit"],
+    action = fun (st, v) do c.set_ref(st.jit_ct_tier, 0) end ],
+  [ usage = "--ct-interp", desc = "Comptime on Tier 1: threaded micro-op interpreter",
+    kind = "exact", flags = ["--ct-tier=interp", "--ct-interp"],
+    action = fun (st, v) do c.set_ref(st.jit_ct_tier, 1) end ]
 ]
 
 let unit = CLI_SPEC.build [

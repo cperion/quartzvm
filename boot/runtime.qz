@@ -16,7 +16,6 @@ c.unit runtime = do
   export var (arr Val MAX_GLOBALS) g_globals = undef
   export var (ptr Program) g_prog = null
   export tls_le var Val g_r7 = undef
-  export tls var long g_ct_fuel = 0
 
   -- Generate x86-64 vm_resolve_tramp save/restore from the preserve_none register tables
   let SAVE_GPRS = [ "r13", "r14", "r15", "rdi", "rsi", "rdx", "rcx", "r8", "r9", "r11", "rax" ]
@@ -92,6 +91,11 @@ c.unit runtime = do
     vm_ct_abandon ()
   end
 
+  -- CT_CHECK micro-op body (both tiers): flags = is_raw | is_mut << 1
+  export fun vm_ct_verify(v: Val, flags: u32): void =
+    ct_verify_obj(v, int (flags & u32 1), int ((flags >> u32 1) & u32 1))
+  end
+
   -- Helper: define an exported preserve_none Tier-1 handler with all 20 VM_IARGS
   let v_dispatch = c.ext_var("vm_dispatch", ptr (fun (): Val))
   fun vm_ifn(name, body) =
@@ -122,28 +126,6 @@ c.unit runtime = do
     dispatch ()
   end)
 
-  vm_ifn("vm_ct_tick", fun (args, dispatch) do
-    g_ct_fuel = g_ct_fuel - 1
-    if g_ct_fuel < 0 then vm_ct_abandon () end
-    args[1] = args[1] + 1
-    dispatch ()
-  end)
-
-  vm_ifn("vm_ct_abandon_tramp", fun (args, dispatch) do
-    vm_ct_abandon ()
-    return V_NIL
-  end)
-
-  -- Emit both vm_ct_check_mut (is_mut=1) and vm_ct_check_read (is_mut=0) from ONE generator
-  for chk in [ [ name = "vm_ct_check_mut", mut = 1 ], [ name = "vm_ct_check_read", mut = 0 ] ] do
-    vm_ifn(chk.name, fun (args, dispatch) do
-      let code = args[1][1]
-      let v = pick_ireg(code >> 1, args)
-      ct_verify_obj(v, int (code & 1), chk.mut)
-      args[1] = args[1] + 2
-      dispatch ()
-    end)
-  end
 end
 
 write_cli_unit runtime

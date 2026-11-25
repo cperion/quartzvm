@@ -666,7 +666,6 @@ static int def_body = 0;
 static int in_loop_cond = 0;
 static Fn *deco_fn = NULL;
 int lang_nope = 0;
-long lang_fuel = 2000000;
 static const int BOP_PRIM_MAP[17] = { PRIM_ADD, PRIM_SUB, PRIM_MUL, PRIM_DIV, PRIM_LT, PRIM_LE, PRIM_GT, PRIM_GE, PRIM_EQ, PRIM_NE, PRIM_CONCAT, PRIM_MOD, PRIM_BAND, PRIM_BOR, PRIM_BXOR, PRIM_SHL, PRIM_SHR };
 static int ready_gen = 0;
 static Fn *rvisit[1024] = {0};
@@ -9118,7 +9117,7 @@ static int run_thunk(Fn *F, Node *n, Val *out, uint8_t *fresh_mask) {
   int mark = asm_mark();
   finish_fn(t);
   memo_reset(n);
-  int k = jit_comptime(t->proto->closure, lang_fuel, out, fresh_mask);
+  int k = jit_comptime(t->proto->closure, out, fresh_mask);
   asm_pop_thunk(mark);
   free(t);
   return k;

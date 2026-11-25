@@ -609,6 +609,9 @@ tpl2("LAZY_STUB", "",
   "g_vm.pending_stub = (void*)K64(); VM_MUSTTAIL return vm_resolve_tramp(VM_PASS);",
   "SPILL; const uint64_t* nip = (const uint64_t*)jit_resolve((void*)K64(), regs, fp); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
 tpl("ERROR_STACK", "", "vm_error_stack();")
+-- comptime sandbox (jit_comptime): AU = is_raw | is_mut << 1; abandoning longjmps out of the run
+tpl("CT_CHECK",    "d", "vm_ct_verify($D, AU); NEXT();")
+tpl("CT_ABANDON",  "",  "vm_ct_abandon();")
 
 -- 3b. Superinstructions
 tpl("FIELD_ADD_RI", "ds",

@@ -92,7 +92,7 @@ Each of these is an ordinary Quartz library or program built from the features a
 ```
 Quartz source (.qz)
    │
-   ▼  Transition 1 — `quartz` frontend (boot/lang.qz + embedded QuartzVM Tier-1 comptime)
+   ▼  Transition 1 — `quartz` frontend (boot/lang.qz + embedded QuartzVM comptime, Tier 0 by default)
       Lattice:  Fact (F_DYN, F_VAL, F_FN, F_VOBJ virtual records, F_CLO known closures)
       Reduces:  direct scalar folding (prim_fold1/2), dead branches/bindings, zero-capture V_NONE,
                 mixed static/dynamic record fields, known calls beta-reduced or lambda-lifted, pure comptime calls
@@ -160,7 +160,8 @@ regenerates `src/gen/` and the seeds byte for byte.
 | `run` / `emit` / `check` | Subcommands (`run` is default; `--emit-bc` / `--qasm` aliases `emit`) |
 | `--tier=jit\|interp\|oracle` | Select QuartzVM execution tier (`--jit`, `--interp`, `--oracle` shorthands) |
 | `-o FILE` | Write emitted residual wordcode (`.qasm`) to `FILE` |
-| `--no-pe`, `--fuel=N` | Disable Transition-1 PE, or set comptime fuel budget (default `2000000`) |
+| `--no-pe` | Disable Transition-1 PE (and comptime evaluation) |
+| `--ct-tier=jit\|interp` | Tier that runs comptime evaluation (`--ct-jit` default, `--ct-interp`) |
 | `--no-facts`, `--no-super` | Disable Tier-2 LBBV tile removal or peephole superinstruction fusion |
 | `--self-inline=N`, `--gc-stress` | Set recursive self-inline cap (default `4`), or force GC on every alloc |
 | `--uops`, `--profile-uops`, `--stats`, `--time`, `--dump FILE` | Inspection, profiling, and code-arena dump |
@@ -271,4 +272,4 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 | `boot/actor.qz` | Concurrent OS-thread VM actors, zero-copy `grow` slabs, declarative `extern` + JIT-erased C FFI |
 | `boot/micro.qz` | Unified GC-safe binary `Proto` builder (`@micro`) feeding `asm_register_proto` -> LBBV / Tier 0 / Tier 1 / oracle |
 | `boot/gc.qz` | Non-moving per-actor Immix collector + transactional `OF_CT_FRESH` immortal allocation |
-| `boot/shape.qz`, `boot/value.qz`, `boot/runtime.qz` | Lock-free cached hidden classes, `vm_dispatch`, resolver trampoline, pure-C Tier-1 comptime/profiling prefix handlers |
+| `boot/shape.qz`, `boot/value.qz`, `boot/runtime.qz` | Lock-free cached hidden classes, `vm_dispatch`, resolver trampoline, comptime sandbox check (`vm_ct_verify`), Tier-1 profiling prefix handler |

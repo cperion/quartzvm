@@ -117,12 +117,6 @@ c.unit jit = do
   raw.decl "#define RT_COUNT_X(n) + 1"
   raw.decl "static void* rt_addr[0 RT_SYM_LIST(RT_COUNT_X)];"
   raw.decl "static void rt_init_addrs(void) {\n  int i = 0;\n#define ADDR_OF(n) rt_addr[i++] = (void*)&n;\n  RT_SYM_LIST(ADDR_OF)\n#undef ADDR_OF\n}"
-  raw.decl "extern __thread long g_ct_fuel;"
-  raw.decl "extern void vm_ct_abandon(void);"
-  raw.decl "extern Val VM_CC vm_ct_tick(VM_IARGS);"
-  raw.decl "extern Val VM_CC vm_ct_abandon_tramp(VM_IARGS);"
-  raw.decl "extern Val VM_CC vm_ct_check_mut(VM_IARGS);"
-  raw.decl "extern Val VM_CC vm_ct_check_read(VM_IARGS);"
   raw.decl "extern Val VM_CC vm_prof_tramp(VM_IARGS);"
 
   let st_desc  = raw.lval(ptr (const StencilDesc), "st_desc")
@@ -138,6 +132,7 @@ c.unit jit = do
   export var int jit_trace       = 0
   export var int jit_ready       = 0
   export var int jit_self_inline = MAX_SELF_INLINE
+  export var int jit_ct_tier     = 0      -- tier for comptime runs: 0 = copy-and-patch JIT, 1 = interpreter
 
   -- Static state
   var (arr (const i8) 11) FHOME = [ 0, 1, 2, 3, 4, -1, -1, -1, 5, 6, 7 ]
@@ -171,7 +166,6 @@ c.unit jit = do
   var (arr Site 16) g_sites = zero
   var int g_nsites = 0
   var int jit_ct_mode = 0
-  var u64 ct_abandon_word = 0
   var (ptr (ptr VEnt)) ct_vtab = null
   var pthread_mutex_t jit_mu = PTHREAD_MUTEX_INITIALIZER
   var uintptr main_tls_base = 0
@@ -652,15 +646,7 @@ c.unit jit = do
     int (strcmp(p.name, "union") == 0 or strcmp(p.name, "extern") == 0 or strcmp(p.name, "@type.@call") == 0)
   end
 
-  static fun ct_emit_word(w: u64): void =
-    if dry != 0 then return end
-    ubuf_flush ()
-    if ecur[0] + 16 > eend[0] then fatal "code arena full" end
-    memcpy(ecur[0], ref w, 8)
-    ecur[0] = ecur[0] + 8
-  end
-  static fun ct_emit_tick(): void    = ct_emit_word (u64 (uintptr (ref vm_ct_tick)))
-  static fun ct_emit_abandon(): void = ct_emit_word (u64 (uintptr (ref vm_ct_abandon_tramp)))
+  static fun ct_emit_abandon(): void = t0(UOP_CT_ABANDON)
 
   static fun ct_const_ok(v: Val, is_mut: int): int =
     if not is_ptr v then return 1 end
@@ -700,10 +686,7 @@ c.unit jit = do
     if f.kind == K_TYPED and (f.tag == TG_INT or f.tag == TG_DBL or f.tag == TG_NIL or f.tag == TG_BOOL or (is_mut == 0 and f.tag == TG_CLOSURE)) then
       return
     end
-    let p = phys(js, slot)
-    let code = (u64 p << 1) | u64 (select(f.rep == REP_PTR, 1, 0))
-    ct_emit_word (u64 (uintptr (select(is_mut != 0, ref vm_ct_check_mut, ref vm_ct_check_read))))
-    ct_emit_word code
+    tA(U1(UOP_CT_CHECK, phys(js, slot)), select(f.rep == REP_PTR, 1, 0) | (is_mut << 1))
   end
 
   static fun write_reloc(P: ptr u8, kind: int, S: u64, add: i64): void =
@@ -3151,7 +3134,6 @@ c.unit jit = do
   static fun compile_call_s(c: ptr Ctx, nargs: int, next: u32, is_tail: int): void =
     let js = c.js; let top = TOS(js, 0); let f = fact(js, top)
     if jit_ct_mode != 0 then
-      ct_emit_tick ()
       if slot_tag f == TG_ACTOR then ct_emit_abandon (); c.ended = 1; return end
       ct_emit_guard(js, top, 0)
       if f.kind == K_CONST and val_tag (f.u.val) == TG_CLOSURE then
@@ -3354,12 +3336,10 @@ c.unit jit = do
         end
         case(CLS_JMP) do
           let t = u32 (i64 next + i64 (ins.a))
-          if jit_ct_mode != 0 and t <= pc then ct_emit_tick () end
           jump_to(c, t, int (t <= pc))
         end
         case(CLS_JF, CLS_JT) do
           let t = u32 (i64 next + i64 (ins.a))
-          if jit_ct_mode != 0 and t <= pc then ct_emit_tick () end
           let a = TOS(js, 0); let f = fact(js, a); let tg = slot_tag f
           var int truth = -1
           if jit_nofacts == 0 then
@@ -3379,7 +3359,6 @@ c.unit jit = do
           let clo = as_ptr(ObjClosure, P.consts[ins.a])
           let q = (ptr Proto) (clo.proto)
           if jit_ct_mode != 0 then
-            ct_emit_tick ()
             if q.cfunc != null and ct_cfunc_ok q == 0 then ct_emit_abandon (); c.ended = 1; break () end
             if q.cfunc != null then
               for i in range(0, int (q.nargs)) do if i < 8 then ct_emit_guard(js, i, 0) end end
@@ -3861,8 +3840,6 @@ c.unit jit = do
   end
 
   static fun jit_ct_hook_call(clo: ptr ObjClosure, args: ptr (const Val), nargs: int, fp: ptr Val, ext: u32): Val =
-    g_ct_fuel = g_ct_fuel - 1
-    if g_ct_fuel < 0 then vm_ct_abandon () end
     let q = (ptr Proto) (clo.proto)
     if q.cfunc != null then
       if strcmp(q.name, "union") == 0 then
@@ -3879,7 +3856,7 @@ c.unit jit = do
     jit_hook_call(clo, args, nargs, fp, ext)
   end
 
-  export fun jit_comptime(thunk: ptr ObjClosure, fuel: long, out: ptr Val, fresh_mask: ptr u8): int =
+  export fun jit_comptime(thunk: ptr ObjClosure, out: ptr Val, fresh_mask: ptr u8): int =
     jit_init (); ensure_micro_int (); grow_iter_proto ()
     if ct_vtab == null then ct_vtab = (ptr (ptr VEnt)) (calloc(usize CT_VCAP, sizeof (ptr VEnt)))
     else memset(ct_vtab, 0, usize CT_VCAP * sizeof (ptr VEnt)) end
@@ -3892,11 +3869,10 @@ c.unit jit = do
     var int n = 0
     if fresh_mask != null then fresh_mask[0] = 0 end
 
-    jit_tier = 1; jit_profile = 0; jit_trace = 0; jit_nofacts = 0; jit_ct_mode = 1
+    jit_tier = jit_ct_tier; jit_profile = 0; jit_trace = 0; jit_nofacts = 0; jit_ct_mode = 1
     vtab = ct_vtab; vcap_cur = CT_VCAP; vcache_ptr = null
-    error_stack_code = error_stack_int; error_type_code = error_type_int; error_bounds_code = error_bounds_int
-    ct_abandon_word = u64 (uintptr (ref vm_ct_abandon_tramp))
-    micro_load_builtins_ct (ref ct_abandon_word)
+    if jit_tier != 0 then error_stack_code = error_stack_int; error_type_code = error_type_int; error_bounds_code = error_bounds_int end
+    micro_load_builtins_ct ()
 
     for i in range(0, g_prog.nprotos) do
       let q = g_prog.protos[i]
@@ -3921,15 +3897,20 @@ c.unit jit = do
     let imm_mark = gc_immortal_mark (); let sh_mark = shape_count ()
     gc_enabled = 0; gc_immortal_begin (); gc_ct_fresh_begin ()
     g_err_quiet = 1; g_oracle_mode = 0; g_hook_call = jit_ct_hook_call; g_errjmp = ref jb
-    g_ct_fuel = fuel; gc_clear_roots ()
+    gc_clear_roots ()
 
     if setjmp jb == 0 then
       g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
       g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
       g_vm.cf = ref (t_call_stack[1]); g_vm.nrets = 1
       t_call_stack[1].fp = t_data_stack; t_call_stack[1].closure = thunk
-      g_r7 = V_NIL
-      let r = emit_vm_enter_tier1(t_data_stack, tp.entry, nil)
+      var Val r = 0
+      if jit_tier != 0 then
+        g_r7 = V_NIL
+        r = emit_vm_enter_tier1(t_data_stack, tp.entry, nil)
+      else
+        r = emit_vm_enter_tier0(tp.entry, t_data_stack, nil)
+      end
       let k = g_vm.nrets
       if k >= 1 and k <= 8 then
         out[0] = r

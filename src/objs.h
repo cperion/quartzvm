@@ -187,6 +187,8 @@ Val  vm_concat_fold(Val a, Val b);
 __attribute__((noreturn)) void vm_error_stack(void);
 __attribute__((noreturn)) void vm_error_type(void);
 __attribute__((noreturn)) void vm_error_bounds(void);
+__attribute__((noreturn)) void vm_ct_abandon(void);
+void vm_ct_verify(Val v, uint32_t flags);   /* flags: is_raw | is_mut << 1 */
 Val  vm_grow_geti(Val g, Val idx, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
 void vm_grow_seti(Val* regs, uint32_t gi, uint32_t ii, uint32_t vi, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
 void vm_grow_push(Val* regs, uint32_t gi, uint32_t vi, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);

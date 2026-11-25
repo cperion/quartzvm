@@ -291,7 +291,9 @@ c.unit micro = do
     end
   end
 
-  export fun micro_load_builtins_ct(abandon_entry: ptr void): void =
+  export fun micro_load_builtins_ct(): void =
+    var (arr u64 8) zhv = zero
+    let abandon_entry = jit_emit_raw(0, UOP_CT_ABANDON, zhv, null, null)
     for i in range(0, nbuiltins) do
       let p = builtin_protos[i]
       let ok = strcmp(p.name, "union") == 0 or strcmp(p.name, "extern") == 0 or strcmp(p.name, "@type.@call") == 0
@@ -299,7 +301,7 @@ c.unit micro = do
       var (arr u64 8) hv = zero
       hv[H_A] = u64 (p.nargs)
       hv[H_K64] = u64 (uintptr (p.cfunc))
-      p.entry = jit_emit_raw(1, UOP_CALL_C, hv, null, null)
+      p.entry = jit_emit_raw(0, UOP_CALL_C, hv, null, null)
     end
   end
 end

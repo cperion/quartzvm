@@ -321,7 +321,7 @@ let UOP_CONSTS = [
   "UOP_BLT_RR", "UOP_BLE_RR", "UOP_BGT_RR", "UOP_BGE_RR", "UOP_BEQ_RR", "UOP_BNE_RR",
   "UOP_BLT_RI", "UOP_BLE_RI", "UOP_BGT_RI", "UOP_BGE_RI", "UOP_BEQ_RI", "UOP_BNE_RI",
   "UOP_XBLT_FF", "UOP_XBLE_FF", "UOP_XBGT_FF", "UOP_XBGE_FF", "UOP_XBEQ_FF", "UOP_XBNE_FF",
-  "UOP_JMP", "UOP_RET", "UOP_CALL_C"
+  "UOP_JMP", "UOP_RET", "UOP_CALL_C", "UOP_CT_CHECK", "UOP_CT_ABANDON"
 ]
 for n in INT_CONSTS do vm_bind(n, c.lit(c.int, n)) end
 for n in BC_CONSTS  do vm_bind(n, c.lit(c.int, n)) end
@@ -364,8 +364,8 @@ let GLOBAL_BINDS = [
   [ "jit_tier", c.int ],
   [ "jit_ready", c.int ],
   [ "jit_self_inline", c.int ],
+  [ "jit_ct_tier", c.int ],
   [ "lang_nope", c.int ],
-  [ "lang_fuel", c.long ],
   [ "bc_base", c.ptr c.u8 ],
   [ "bc_info", c.ptr (c.const T_BcInfo) ],
   [ "stdin", c.ptr T_FILE ],

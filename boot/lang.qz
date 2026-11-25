@@ -4493,7 +4493,6 @@ c.unit lang = do
   -- Partial Evaluation, Comptime Thunks & Closure Conversion
   -- ==========================================================================
   export var int  lang_nope = 0
-  export var long lang_fuel = 2000000
 
   static fun fn_of_proto(p: ptr Proto): ptr Fn =
     for i in range(0, nfns) do if fns[i].proto == p then return fns[i] end end
@@ -4847,7 +4846,7 @@ c.unit lang = do
     let mark = asm_mark ()
     finish_fn t
     memo_reset n
-    let k = jit_comptime(t.proto.closure, lang_fuel, out, fresh_mask)
+    let k = jit_comptime(t.proto.closure, out, fresh_mask)
     asm_pop_thunk mark
     free t
     k

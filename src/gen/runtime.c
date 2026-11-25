@@ -8,17 +8,13 @@ _Static_assert(offsetof(VmGlobals, pending_stub) == 24, "tramp assumes pending_s
 extern void jit_prof_hit(const uint64_t *);
 __attribute__((noreturn)) void vm_ct_abandon(void);
 static void ct_verify_obj(Val v, int is_raw, int is_mut);
+void vm_ct_verify(Val v, uint32_t flags);
 __attribute__((preserve_none)) Val vm_prof_tramp(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7);
-__attribute__((preserve_none)) Val vm_ct_tick(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7);
-__attribute__((preserve_none)) Val vm_ct_abandon_tramp(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7);
-__attribute__((preserve_none)) Val vm_ct_check_mut(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7);
-__attribute__((preserve_none)) Val vm_ct_check_read(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7);
 
 __thread __attribute__((tls_model("local-exec"))) VmGlobals g_vm;
 Val g_globals[MAX_GLOBALS];
 Program *g_prog = NULL;
 __thread __attribute__((tls_model("local-exec"))) Val g_r7;
-__thread long g_ct_fuel = 0;
 __asm__(".text\n.globl vm_dispatch\n.type vm_dispatch,@function\nvm_dispatch:\n  jmp *(%r13)\n.size vm_dispatch, .-vm_dispatch\n.globl vm_tailcall_dyn\n.type vm_tailcall_dyn,@function\nvm_tailcall_dyn:\n  jmp *%rax\n.size vm_tailcall_dyn, .-vm_tailcall_dyn\n.globl vm_resolve_tramp\n.type vm_resolve_tramp,@function\nvm_resolve_tramp:\n  sub $0xa8, %rsp\n  movsd %xmm0, 96(%rsp)\n  movsd %xmm1, 104(%rsp)\n  movsd %xmm2, 112(%rsp)\n  movsd %xmm3, 120(%rsp)\n  movsd %xmm4, 128(%rsp)\n  movsd %xmm5, 136(%rsp)\n  movsd %xmm6, 144(%rsp)\n  movsd %xmm7, 152(%rsp)\n  mov %r13, 0(%rsp)\n  mov %r14, 8(%rsp)\n  mov %r15, 16(%rsp)\n  mov %rdi, 24(%rsp)\n  mov %rsi, 32(%rsp)\n  mov %rdx, 40(%rsp)\n  mov %rcx, 48(%rsp)\n  mov %r8, 56(%rsp)\n  mov %r9, 64(%rsp)\n  mov %r11, 72(%rsp)\n  mov %rax, 80(%rsp)\n  mov %fs:g_vm@TPOFF+24, %rdi\n  mov %rsp, %rsi\n  mov %r12, %rdx\n  call jit_resolve\n  mov %rax, %r10\n  movsd 96(%rsp), %xmm0\n  movsd 104(%rsp), %xmm1\n  movsd 112(%rsp), %xmm2\n  movsd 120(%rsp), %xmm3\n  movsd 128(%rsp), %xmm4\n  movsd 136(%rsp), %xmm5\n  movsd 144(%rsp), %xmm6\n  movsd 152(%rsp), %xmm7\n  mov 0(%rsp), %r13\n  mov 8(%rsp), %r14\n  mov 16(%rsp), %r15\n  mov 24(%rsp), %rdi\n  mov 32(%rsp), %rsi\n  mov 40(%rsp), %rdx\n  mov 48(%rsp), %rcx\n  mov 56(%rsp), %r8\n  mov 64(%rsp), %r9\n  mov 72(%rsp), %r11\n  mov 80(%rsp), %rax\n  add $0xa8, %rsp\n  jmp *%r10\n.size vm_resolve_tramp, .-vm_resolve_tramp\n");
 __attribute__((noreturn)) void vm_ct_abandon(void) {
   longjmp(*g_errjmp, 1);
@@ -89,127 +85,12 @@ static void ct_verify_obj(Val v, int is_raw, int is_mut) {
   vm_ct_abandon();
 }
 
+void vm_ct_verify(Val v, uint32_t flags) {
+  ct_verify_obj(v, (int)(flags & (uint32_t)1), (int)((flags >> (uint32_t)1) & (uint32_t)1));
+}
+
 __attribute__((preserve_none)) Val vm_prof_tramp(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7) {
   jit_prof_hit(ip);
-  __attribute__((musttail)) return vm_dispatch(fp, ip + 2, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, f0, f1, f2, f3, f4, f5, f6, f7);
-}
-
-__attribute__((preserve_none)) Val vm_ct_tick(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7) {
-  g_ct_fuel = g_ct_fuel - 1;
-  if (g_ct_fuel < 0) {
-    vm_ct_abandon();
-  }
-  __attribute__((musttail)) return vm_dispatch(fp, ip + 1, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, f0, f1, f2, f3, f4, f5, f6, f7);
-}
-
-__attribute__((preserve_none)) Val vm_ct_abandon_tramp(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7) {
-  vm_ct_abandon();
-  return V_NIL;
-}
-
-__attribute__((preserve_none)) Val vm_ct_check_mut(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7) {
-  const uint64_t code = ip[1];
-  Val res = t2;
-  switch (code >> 1) {
-    case 0: {
-      res = r0;
-      break;
-    }
-    case 1: {
-      res = r1;
-      break;
-    }
-    case 2: {
-      res = r2;
-      break;
-    }
-    case 3: {
-      res = r3;
-      break;
-    }
-    case 4: {
-      res = r4;
-      break;
-    }
-    case 5: {
-      res = r5;
-      break;
-    }
-    case 6: {
-      res = r6;
-      break;
-    }
-    case 7: {
-      res = g_r7;
-      break;
-    }
-    case 8: {
-      res = t0;
-      break;
-    }
-    case 9: {
-      res = t1;
-      break;
-    }
-    default: {
-      res = t2;
-    }
-  }
-  Val v = res;
-  ct_verify_obj(v, (int)(code & 1), 1);
-  __attribute__((musttail)) return vm_dispatch(fp, ip + 2, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, f0, f1, f2, f3, f4, f5, f6, f7);
-}
-
-__attribute__((preserve_none)) Val vm_ct_check_read(Val *fp, const uint64_t *ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7) {
-  const uint64_t code = ip[1];
-  Val res = t2;
-  switch (code >> 1) {
-    case 0: {
-      res = r0;
-      break;
-    }
-    case 1: {
-      res = r1;
-      break;
-    }
-    case 2: {
-      res = r2;
-      break;
-    }
-    case 3: {
-      res = r3;
-      break;
-    }
-    case 4: {
-      res = r4;
-      break;
-    }
-    case 5: {
-      res = r5;
-      break;
-    }
-    case 6: {
-      res = r6;
-      break;
-    }
-    case 7: {
-      res = g_r7;
-      break;
-    }
-    case 8: {
-      res = t0;
-      break;
-    }
-    case 9: {
-      res = t1;
-      break;
-    }
-    default: {
-      res = t2;
-    }
-  }
-  Val v = res;
-  ct_verify_obj(v, (int)(code & 1), 0);
   __attribute__((musttail)) return vm_dispatch(fp, ip + 2, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, f0, f1, f2, f3, f4, f5, f6, f7);
 }
 

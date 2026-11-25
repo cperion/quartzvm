@@ -85,8 +85,8 @@ fun build_cli cfg =
         use_oracle = use_oracle, show_stats = show_stats, show_time = show_time,
         dump_path = dump_path,
         jit_tier = jit_tier, jit_nofacts = jit_nofacts, jit_nosuper = jit_nosuper,
-        jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline,
-        gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope, lang_fuel = lang_fuel,
+        jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline, jit_ct_tier = jit_ct_tier,
+        gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope,
         atoi = atoi, atol = atol
       ]
 

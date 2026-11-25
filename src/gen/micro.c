@@ -48,7 +48,7 @@ ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn);
 void vm_set_field(ObjTable *t, const char *name, Val v);
 ObjTable *micro_init(void);
 void micro_load_builtins(void);
-void micro_load_builtins_ct(void *abandon_entry);
+void micro_load_builtins_ct(void);
 
 static MBuilder *builders = NULL;
 static int nbuilders = 0;
@@ -459,7 +459,9 @@ void micro_load_builtins(void) {
   }
 }
 
-void micro_load_builtins_ct(void *abandon_entry) {
+void micro_load_builtins_ct(void) {
+  uint64_t zhv[8] = {0};
+  uint8_t *abandon_entry = jit_emit_raw(0, UOP_CT_ABANDON, zhv, NULL, NULL);
   for (int i = 0; i < nbuiltins; i++) {
     Proto *p = builtin_protos[i];
     bool ok = (strcmp(p->name, "union") == 0) || (strcmp(p->name, "extern") == 0) || (strcmp(p->name, "@type.@call") == 0);
@@ -470,7 +472,7 @@ void micro_load_builtins_ct(void *abandon_entry) {
     uint64_t hv[8] = {0};
     hv[H_A] = (uint64_t)p->nargs;
     hv[H_K64] = (uint64_t)(uintptr_t)p->cfunc;
-    p->entry = jit_emit_raw(1, UOP_CALL_C, hv, NULL, NULL);
+    p->entry = jit_emit_raw(0, UOP_CALL_C, hv, NULL, NULL);
   }
 }
 

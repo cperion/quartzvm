@@ -116,7 +116,6 @@ Program* asm_finish(const char* entry);
 /* Quartz (.qz, lang.c): compile, partially evaluating and residualizing into wordcode.
    qasm: also print the residual assembly text. */
 extern int  lang_nope;
-extern long lang_fuel;
 Program* lang_load(const char* path, FILE* qasm);
 uint32_t shape_child(uint32_t shape, uint32_t sym, int tag);
 int      shape_find(uint32_t shape, uint32_t sym);
@@ -221,11 +220,12 @@ extern int jit_nosuper;
 extern int jit_profile;
 extern int jit_trace;
 extern int jit_tier;            /* 0 = copy-and-patch, 1 = interpreter (same micro-op program) */
+extern int jit_ct_tier;         /* tier for comptime (jit_comptime) runs; default 0 */
 extern int jit_ready;           /* 1 after jit_init() */
-/* Main-VM comptime execution (Tier-1 threaded micro-op VM, transactional GC & fuel):
-   Runs a 0-argument closure with a fuel budget; returns number of results (1..8 in out[],
+/* Main-VM comptime execution (Tier-1 threaded micro-op VM, transactional GC):
+   Runs a 0-argument closure to completion; returns number of results (1..8 in out[],
    with fresh_mask bit i set if out[i] was allocated during this run), or 0 if abandoned. */
-int  jit_comptime(ObjClosure* thunk, long fuel, Val out[8], uint8_t* fresh_mask);
+int  jit_comptime(ObjClosure* thunk, Val out[8], uint8_t* fresh_mask);
 void jit_init(void);
 void jit_load(Program* p);
 void jit_attach_proto(Proto* q);
@@ -241,7 +241,7 @@ int      jit_inline_frames(const void* sp, const Proto** out, int max);
 /* micro.c */
 ObjTable* micro_init(void);
 void      micro_load_builtins(void);
-void      micro_load_builtins_ct(void* abandon_entry);
+void      micro_load_builtins_ct(void);
 ObjClosure* vm_mk_builtin(const char* name, int nargs, BuiltinFn fn);
 void        vm_set_field(ObjTable* t, const char* name, Val v);
 uint32_t  asm_intern_sym(const char* s);

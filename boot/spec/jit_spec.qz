@@ -92,7 +92,6 @@ let JIT_GLOBALS = [
   [ "prim_commut", c.ptr (c.const c.u8) ],
   [ "prim_cmp",    c.ptr (c.const c.u8) ],
   [ "st_code",     c.ptr (c.const c.u8) ],
-  [ "g_ct_fuel",   c.long ],
   [ "gb_push_fn",  MODEL.T_BuiltinFn ]
 ]
 for g in JIT_GLOBALS do jbind(g[0], c.ext_var(g[0], g[1])) end
@@ -126,12 +125,12 @@ let JIT_FNS = [
   [ "asm_intern_sym",    fun (c.cstr): c.u32 ],
   [ "grow_iter_proto",   fun (): c.ptr T_Proto ],
   [ "micro_load_builtins",    fun (): c.void ],
-  [ "micro_load_builtins_ct", fun (c.ptr c.u64): c.void ]
+  [ "micro_load_builtins_ct", fun (): c.void ]
 ]
 for f in JIT_FNS do jbind(f[0], c.ext_fn(f[0], f[1])) end
 
 -- Opaque pointers to VM_CC trampolines (addresses passed to VM/tier-1 dispatch)
-for tr in ["vm_dispatch", "vm_prof_tramp", "vm_ct_tick", "vm_ct_abandon_tramp", "vm_ct_check_mut", "vm_ct_check_read"] do
+for tr in ["vm_dispatch", "vm_prof_tramp"] do
   jbind(tr, c.ext_var(tr, c.u8))
 end
 

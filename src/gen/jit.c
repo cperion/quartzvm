@@ -278,8 +278,6 @@ static uint64_t fnv(const uint8_t *b, size_t n);
 static uint8_t *vlookup(const JitState *k);
 static void vinsert(const JitState *k, uint8_t *code);
 static int ct_cfunc_ok(Proto *p);
-static void ct_emit_word(uint64_t w);
-static void ct_emit_tick(void);
 static void ct_emit_abandon(void);
 static int ct_const_ok(Val v, int is_mut);
 static void ct_emit_guard(JitState *js, int slot, int is_mut);
@@ -425,7 +423,7 @@ Val jit_run_closure(ObjClosure *clo, const Val *args, int nargs);
 Val jit_run(Program *p);
 static int ct_deep_ok(Val v, int d);
 static Val jit_ct_hook_call(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32_t ext);
-int jit_comptime(ObjClosure *thunk, long fuel, Val *out, uint8_t *fresh_mask);
+int jit_comptime(ObjClosure *thunk, Val *out, uint8_t *fresh_mask);
 int jit_inline_frames(const void *sp, const Proto **out, int cap);
 void jit_dump(const char *path);
 void jit_print_stats(FILE *f);
@@ -449,12 +447,6 @@ static void rt_init_addrs(void) {
   RT_SYM_LIST(ADDR_OF)
 #undef ADDR_OF
 }
-extern __thread long g_ct_fuel;
-extern void vm_ct_abandon(void);
-extern Val VM_CC vm_ct_tick(VM_IARGS);
-extern Val VM_CC vm_ct_abandon_tramp(VM_IARGS);
-extern Val VM_CC vm_ct_check_mut(VM_IARGS);
-extern Val VM_CC vm_ct_check_read(VM_IARGS);
 extern Val VM_CC vm_prof_tramp(VM_IARGS);
 int jit_nofacts = 0;
 int jit_nosuper = 0;
@@ -463,6 +455,7 @@ int jit_tier = 0;
 int jit_trace = 0;
 int jit_ready = 0;
 int jit_self_inline = MAX_SELF_INLINE;
+int jit_ct_tier = 0;
 static const int8_t FHOME[11] = { 0, 1, 2, 3, 4, -1, -1, -1, 5, 6, 7 };
 static const int guard_of_tag[9] = { 0, UOP_GUARD_INT, UOP_GUARD_DBL, UOP_GUARD_NIL, UOP_GUARD_BOOL, UOP_GUARD_CLOSURE, UOP_GUARD_TABLE, UOP_GUARD_GROW, UOP_GUARD_ACTOR };
 static const int sym_of_opbit[8] = { H_A, H_B, H_C, H_K64, H_K64B, H_TARGET, H_BAIL, H_BAIL2 };
@@ -498,7 +491,6 @@ static uint8_t *micro_int_end = NULL;
 static Site g_sites[16] = {0};
 static int g_nsites = 0;
 static int jit_ct_mode = 0;
-static uint64_t ct_abandon_word = 0;
 static VEnt **ct_vtab = NULL;
 static pthread_mutex_t jit_mu = PTHREAD_MUTEX_INITIALIZER;
 static uintptr_t main_tls_base = 0;
@@ -1323,24 +1315,8 @@ static int ct_cfunc_ok(Proto *p) {
   return (int)((strcmp(p->name, "union") == 0) || (strcmp(p->name, "extern") == 0) || (strcmp(p->name, "@type.@call") == 0));
 }
 
-static void ct_emit_word(uint64_t w) {
-  if (dry != 0) {
-    return;
-  }
-  ubuf_flush();
-  if ((ecur[0] + 16) > eend[0]) {
-    fatal("code arena full");
-  }
-  memcpy(ecur[0], &w, 8);
-  ecur[0] = ecur[0] + 8;
-}
-
-static void ct_emit_tick(void) {
-  ct_emit_word((uint64_t)(uintptr_t)&vm_ct_tick);
-}
-
 static void ct_emit_abandon(void) {
-  ct_emit_word((uint64_t)(uintptr_t)&vm_ct_abandon_tramp);
+  tile(UOP_CT_ABANDON, 0, 0, 0, 0, 0);
 }
 
 static int ct_const_ok(Val v, int is_mut) {
@@ -1408,10 +1384,7 @@ static void ct_emit_guard(JitState *js, int slot, int is_mut) {
   if ((f->kind == K_TYPED) && ((f->tag == TG_INT) || (f->tag == TG_DBL) || (f->tag == TG_NIL) || (f->tag == TG_BOOL) || ((is_mut == 0) && (f->tag == TG_CLOSURE)))) {
     return;
   }
-  int p = phys(js, slot);
-  uint64_t code = ((uint64_t)p << 1) | (uint64_t)((f->rep == REP_PTR) ? 1 : 0);
-  ct_emit_word((uint64_t)(uintptr_t)((is_mut != 0) ? &vm_ct_check_mut : &vm_ct_check_read));
-  ct_emit_word(code);
+  tile(UOP_CT_CHECK + phys(js, slot), (uint64_t)(((f->rep == REP_PTR) ? 1 : 0) | (is_mut << 1)), 0, 0, 0, 0);
 }
 
 static void write_reloc(uint8_t *P, int kind, uint64_t S, int64_t add) {
@@ -6357,7 +6330,6 @@ static void compile_call_s(Ctx *c, int nargs, uint32_t next, int is_tail) {
   int top = REG_T0 + (int)js->depth - 1 - 0;
   Slot *f = fact(js, top);
   if (jit_ct_mode != 0) {
-    ct_emit_tick();
     if (slot_tag(f) == TG_ACTOR) {
       ct_emit_abandon();
       c->ended = 1;
@@ -6781,17 +6753,11 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
       }
       case CLS_JMP: {
         uint32_t t = (uint32_t)((int64_t)next + (int64_t)ins.a);
-        if ((jit_ct_mode != 0) && (t <= pc)) {
-          ct_emit_tick();
-        }
         jump_to(c, t, (int)(t <= pc));
         break;
       }
       case CLS_JF: case CLS_JT: {
         uint32_t t = (uint32_t)((int64_t)next + (int64_t)ins.a);
-        if ((jit_ct_mode != 0) && (t <= pc)) {
-          ct_emit_tick();
-        }
         int a = REG_T0 + (int)js->depth - 1 - 0;
         Slot *f = fact(js, a);
         int tg = slot_tag(f);
@@ -6820,7 +6786,6 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         ObjClosure *clo = (ObjClosure *)AS_PTR(P->consts[ins.a]);
         Proto *q = (Proto *)clo->proto;
         if (jit_ct_mode != 0) {
-          ct_emit_tick();
           if ((q->cfunc != NULL) && (ct_cfunc_ok(q) == 0)) {
             ct_emit_abandon();
             c->ended = 1;
@@ -7692,10 +7657,6 @@ static int ct_deep_ok(Val v, int d) {
 }
 
 static Val jit_ct_hook_call(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32_t ext) {
-  g_ct_fuel = g_ct_fuel - 1;
-  if (g_ct_fuel < 0) {
-    vm_ct_abandon();
-  }
   Proto *q = (Proto *)clo->proto;
   if (q->cfunc != NULL) {
     if (strcmp(q->name, "union") == 0) {
@@ -7726,7 +7687,7 @@ static Val jit_ct_hook_call(ObjClosure *clo, const Val *args, int nargs, Val *fp
   return jit_hook_call(clo, args, nargs, fp, ext);
 }
 
-int jit_comptime(ObjClosure *thunk, long fuel, Val *out, uint8_t *fresh_mask) {
+int jit_comptime(ObjClosure *thunk, Val *out, uint8_t *fresh_mask) {
   jit_init();
   ensure_micro_int();
   grow_iter_proto();
@@ -7756,7 +7717,7 @@ int jit_comptime(ObjClosure *thunk, long fuel, Val *out, uint8_t *fresh_mask) {
   if (fresh_mask != NULL) {
     fresh_mask[0] = 0;
   }
-  jit_tier = 1;
+  jit_tier = jit_ct_tier;
   jit_profile = 0;
   jit_trace = 0;
   jit_nofacts = 0;
@@ -7764,11 +7725,12 @@ int jit_comptime(ObjClosure *thunk, long fuel, Val *out, uint8_t *fresh_mask) {
   vtab = ct_vtab;
   vcap_cur = CT_VCAP;
   vcache_ptr = NULL;
-  error_stack_code = error_stack_int;
-  error_type_code = error_type_int;
-  error_bounds_code = error_bounds_int;
-  ct_abandon_word = (uint64_t)(uintptr_t)&vm_ct_abandon_tramp;
-  micro_load_builtins_ct(&ct_abandon_word);
+  if (jit_tier != 0) {
+    error_stack_code = error_stack_int;
+    error_type_code = error_type_int;
+    error_bounds_code = error_bounds_int;
+  }
+  micro_load_builtins_ct();
   for (int i = 0; i < g_prog->nprotos; i++) {
     Proto *q = g_prog->protos[i];
     if ((q->cfunc != NULL) || (q->code == NULL)) {
@@ -7806,7 +7768,6 @@ int jit_comptime(ObjClosure *thunk, long fuel, Val *out, uint8_t *fresh_mask) {
   g_oracle_mode = 0;
   g_hook_call = jit_ct_hook_call;
   g_errjmp = &jb;
-  g_ct_fuel = fuel;
   gc_clear_roots();
   if (setjmp(jb) == 0) {
     g_vm.cf_limit = &t_call_stack[(int)CALL_STACK_DEPTH - 1];
@@ -7815,8 +7776,13 @@ int jit_comptime(ObjClosure *thunk, long fuel, Val *out, uint8_t *fresh_mask) {
     g_vm.nrets = 1;
     t_call_stack[1].fp = t_data_stack;
     t_call_stack[1].closure = thunk;
-    g_r7 = V_NIL;
-    Val r = (Val)((IFunc)vm_dispatch)(t_data_stack, (const uint64_t *)tp->entry, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0);
+    Val r = 0;
+    if (jit_tier != 0) {
+      g_r7 = V_NIL;
+      r = (Val)((IFunc)vm_dispatch)(t_data_stack, (const uint64_t *)tp->entry, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0);
+    } else {
+      r = (Val)((VmFunc)(tp->entry))(t_data_stack, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0);
+    }
     uint32_t k = g_vm.nrets;
     if ((k >= 1) && (k <= 8)) {
       out[0] = r;
