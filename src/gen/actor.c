@@ -111,7 +111,6 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots);
 ObjTable *actor_init(void);
 
 int g_multithreaded = 0;
-int g_oracle_mode = 0;
 static __thread ActorBox *t_self_box = NULL;
 static __thread ActorBox *t_last_reply = NULL;
 static ActorBox *main_box = NULL;
@@ -644,13 +643,7 @@ static void *actor_thread_main(void *arg) {
   ObjActor *self_obj = actor_new((uint32_t)ACT_VM, 0, 0, NULL, box, NULL);
   Val argv[1] = { MKPTR(self_obj) };
   Proto *p = box->entry_clo->proto;
-  Val t;
-  if (g_oracle_mode != 0) {
-    t = oracle_call_closure(box->entry_clo, argv, (int)p->nargs);
-  } else {
-    t = jit_run_closure(box->entry_clo, argv, (int)p->nargs);
-  }
-  Val res = t;
+  Val res = jit_run_closure(box->entry_clo, argv, (int)p->nargs);
   WireVal wres = wire_pack(res);
   pthread_mutex_lock(&box->mu);
   box->result = wres;

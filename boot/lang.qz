@@ -6137,8 +6137,7 @@ c.unit lang = do
     var (ptr char) buf = (ptr char) (malloc cap)
     if buf == null then vm_error "out of memory" end
     for forever do
-      let chunk = if g_oracle_mode != 0 then oracle_call_closure(reader, null, 0)
-                  else jit_run_closure(reader, null, 0) end
+      let chunk = jit_run_closure(reader, null, 0)
       if chunk == V_NIL then break () end
       if not (is_str chunk) then free buf; vm_error "@load reader must return string or nil" end
       let g = as_ptr(ObjGrow, chunk)

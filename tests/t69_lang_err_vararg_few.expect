@@ -1,0 +1,1 @@
+tests/t69_lang_err_vararg_few.qz:2: 'f' takes at least 2 arguments, given 1

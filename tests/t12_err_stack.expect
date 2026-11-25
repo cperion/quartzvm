@@ -1,0 +1,4 @@
+error: stack overflow
+  at f (tests/t12_err_stack.qasm:14)
+  ... (repeated)
+  at main (tests/t12_err_stack.qasm:14)

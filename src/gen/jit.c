@@ -7436,7 +7436,7 @@ static void ensure_micro_int(void) {
 }
 
 uint8_t *jit_emit_raw(int force_interp, int id, const uint64_t *hv, Site *target_site, Site *bail_site) {
-  int use_int = (int)((force_interp != 0) || (jit_tier != 0) || (jit_ready == 0) || (g_oracle_mode != 0));
+  int use_int = (int)((force_interp != 0) || (jit_tier != 0) || (jit_ready == 0));
   uint64_t hv9[9] = {0};
   memcpy(hv9, hv, 8 * sizeof(uint64_t));
   g_nsites = 0;
@@ -7518,6 +7518,10 @@ void jit_load(Program *p) {
 }
 
 void jit_attach_proto(Proto *q) {
+  if (svm_on != 0) {
+    q->entry = svm_thread(q);
+    return;
+  }
   if (jit_ready == 0) {
     return;
   }
@@ -7711,7 +7715,6 @@ int jit_comptime(ObjClosure *thunk, Val *out, uint8_t *fresh_mask) {
   jmp_buf jb;
   jmp_buf *saved_jb = g_errjmp;
   Val (*saved_hook)(ObjClosure *, const Val *, int, Val *, uint32_t) = g_hook_call;
-  int saved_mode = g_oracle_mode;
   int saved_gc = gc_enabled;
   int n = 0;
   if (fresh_mask != NULL) {
@@ -7765,7 +7768,6 @@ int jit_comptime(ObjClosure *thunk, Val *out, uint8_t *fresh_mask) {
   gc_immortal_begin();
   gc_ct_fresh_begin();
   g_err_quiet = 1;
-  g_oracle_mode = 0;
   g_hook_call = jit_ct_hook_call;
   g_errjmp = &jb;
   gc_clear_roots();
@@ -7842,7 +7844,6 @@ int jit_comptime(ObjClosure *thunk, Val *out, uint8_t *fresh_mask) {
   st = saved_st;
   g_errjmp = saved_jb;
   g_hook_call = saved_hook;
-  g_oracle_mode = saved_mode;
   g_err_quiet = 0;
   gc_enabled = saved_gc;
   return n;

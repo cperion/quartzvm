@@ -2,7 +2,7 @@
 --
 -- Exposes a minimal, GC-safe binary wordcode Proto builder feeding `asm_register_proto` ->
 -- QuartzVM's unified verifier, liveness analyzer, LBBV compiler, 8-op superinstruction fuser,
--- and inliner (Tier 0 JIT, Tier 1 threaded interpreter, and `--oracle`).
+-- and inliner (Tier 0 JIT, Tier 1 threaded interpreter), or the stack VM's loader (`--tier=stack`).
 --
 -- High-level staged Quartz (`staged fun`, `staged.jit`, `staged.text`, `@if`/`@while`/`@for`/
 -- `@let`/`@assign`/`@sig`/`@named`) lives in pure Quartz in `lib/staged.qz`.

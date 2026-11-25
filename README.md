@@ -3,7 +3,7 @@
 A fast x86-64 VM, JIT, and programming language in which **execution is tiling and optimization is tile removal**, built from *Tile Removal: Unifying a preserve_none Virtual Machine with Single-Pass Partial-Evaluation Copy-and-Patch Compilation*.
 
 The repository builds two cleanly separated executables:
-- **`quartzvm` (`qvm`)** — the standalone **QuartzVM** bytecode engine. Executes Quartz-DSL stack wordcode (`.qasm` — a strict valid-Quartz DSL subset with zero string names) on Tier 0 (copy-and-patch x86-64 JIT), Tier 1 (threaded micro-op interpreter), or the independent reference test oracle. Links **zero** frontend code.
+- **`quartzvm` (`qvm`)** — the standalone **QuartzVM** bytecode engine. Executes Quartz-DSL stack wordcode (`.qasm` — a strict valid-Quartz DSL subset with zero string names) on Tier 0 (copy-and-patch x86-64 JIT), Tier 1 (threaded micro-op interpreter), or the stack VM (wordcode handlers generated from the micro-op templates). Links **zero** frontend code.
 - **`quartz`** — the **Quartz** language CLI (`run`, `emit`, `check`). Compiles `.qz` source via **Transition-1 Partial Evaluation & Residualization**, embedding **QuartzVM** to execute pure compile-time expressions (`jit_comptime`) and run the resulting residual wordcode (or emit it directly to `.qasm` for `qvm`).
 
 ---
@@ -110,7 +110,7 @@ Quartz source (.qz)
                   ├── Tier 0 (`--tier=jit`):    94,182 copy-and-patch x86-64 stencils (293 templates)
                   └── Tier 1 (`--tier=interp`): threaded micro-op interpreter from the same templates
 
-   (Independent test oracle: `boot/oracle.qz` — pure reference wordcode interpreter, never called by PE or JIT)
+   (Stack VM: `boot/svm.qz` threads wordcode into handlers assembled from the micro-op templates, `--tier=stack`)
 ```
 
 ---
@@ -147,18 +147,18 @@ regenerates `src/gen/` and the seeds byte for byte.
 ```bash
 ./quartz examples/tour.qz                       # run on Tier 0 JIT (default)
 ./quartz run --tier=interp examples/tour.qz     # run on Tier 1 threaded interpreter
-./quartz run --tier=oracle examples/tour.qz     # run on reference test oracle
+./quartz run --tier=stack examples/tour.qz      # run on the stack VM
 ./quartz emit examples/tour.qz                  # print residual stack wordcode to stdout
 ./quartz emit examples/tour.qz -o tour.qasm     # emit residual wordcode to a file
 ./quartz check examples/tour.qz                 # parse, partially evaluate & verify only
-./quartz --no-pe --tier=oracle examples/tour.qz # bypass Transition-1 PE (differential check)
+./quartz --no-pe examples/tour.qz               # bypass Transition-1 PE
 ./quartz --uops --stats --time examples/raymarch.qz
 ```
 
 | Option | Description |
 |---|---|
 | `run` / `emit` / `check` | Subcommands (`run` is default; `--emit-bc` / `--qasm` aliases `emit`) |
-| `--tier=jit\|interp\|oracle` | Select QuartzVM execution tier (`--jit`, `--interp`, `--oracle` shorthands) |
+| `--tier=jit\|interp\|stack` | Select QuartzVM execution tier (`--jit`, `--interp`, `--stack` shorthands) |
 | `-o FILE` | Write emitted residual wordcode (`.qasm`) to `FILE` |
 | `--no-pe` | Disable Transition-1 PE (and comptime evaluation) |
 | `--ct-tier=jit\|interp` | Tier that runs comptime evaluation (`--ct-jit` default, `--ct-interp`) |
@@ -172,7 +172,7 @@ regenerates `src/gen/` and the seeds byte for byte.
 ./qvm tests/t16_paper_trace.qasm                # run wordcode on Tier 0 JIT
 ./qvm --uops tests/t16_paper_trace.qasm         # print residual 3-address micro-ops
 ./qvm --tier=interp --stats bench/fib.qasm      # run on Tier 1 interpreter with stats
-./qvm --tier=oracle tests/t16_paper_trace.qasm  # run on reference bytecode oracle
+./qvm --tier=stack tests/t16_paper_trace.qasm   # run on the stack VM
 ```
 
 `.qasm` is a **valid Quartz DSL subset** (zero string names — every function, global, local, and label is a lexical `<head> <name> = ...` / `let` binding, fields use `sym.<field>`, folded expressions use curried S-expressions `(add (mul r0 3) r1)` with bare atoms, and `block`/`loop`/`when`/`branch` provide structured control flow). The exact same code runs standalone on `./qvm` or inside `./quartz` with Quartz `for`/`if`/`fun` as compile-time macros (see [examples/qasm_dsl.qz](examples/qasm_dsl.qz)):
@@ -240,7 +240,6 @@ Measured with `luajit bench/awfy/run.lua` (best of 3 full process runs, ms; high
 
 make test                          # 521 differential checks, in parallel (qvm on .qasm, quartz on .qz)
 luajit tests/fuzz_lang.lua 300     # Quartz front-end fuzzer vs a reference evaluator
-luajit tests/fuzz.lua 500          # QuartzVM bytecode fuzzer (JIT + Tier-1 vs oracle)
 bench/run.sh                       # microbenchmarks vs Lua 5.4 & C -O2
 luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 ```
@@ -267,9 +266,9 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 | `boot/lang.qz` | Quartz front end: lexer, parser, Transition-1 unified PE (`Fact` lattice: `F_VAL`, `F_FN`, `F_VOBJ`, `F_CLO`; known calls beta-reduced or lambda-lifted), embedded `jit_comptime()`, inner-to-outer register homes, residual wordcode emitter |
 | `boot/jit.qz` | Transition-2 LBBV compiler over unified `Slot` lattice, `KShape`, shape-epoch preservation, `F2I`/`I2F` constructor tiling, `BINOP+POP_R` 3-address fusion, `jit_comptime()`, Tier-0 & Tier-1 emitters |
 | `boot/asm.qz` | Quartz-DSL `.qasm` reader/lowerer (valid `.qz` DSL subset, zero strings), incremental comptime thunk assembly/pop, load-time verifier & backward liveness (`live`, `ret_live`, `shape_pure`) |
-| `boot/oracle.qz` | Pure independent reference bytecode interpreter (`--tier=oracle`, tests only) |
+| `boot/svm.qz` | The stack VM's loader: threads wordcode into the handlers generated in `svm_gen.c` from `gen/semantics.qz` (`--tier=stack`) |
 | `boot/grow.qz` | Auto-specializing `grow` buffer + JIT-inlined `@iter`, first-class types, `union`, `string`, root `__meta` |
 | `boot/actor.qz` | Concurrent OS-thread VM actors, zero-copy `grow` slabs, declarative `extern` + JIT-erased C FFI |
-| `boot/micro.qz` | Unified GC-safe binary `Proto` builder (`@micro`) feeding `asm_register_proto` -> LBBV / Tier 0 / Tier 1 / oracle |
+| `boot/micro.qz` | Unified GC-safe binary `Proto` builder (`@micro`) feeding `asm_register_proto` -> LBBV / Tier 0 / Tier 1 / stack VM |
 | `boot/gc.qz` | Non-moving per-actor Immix collector + transactional `OF_CT_FRESH` immortal allocation |
 | `boot/shape.qz`, `boot/value.qz`, `boot/runtime.qz` | Lock-free cached hidden classes, `vm_dispatch`, resolver trampoline, comptime sandbox check (`vm_ct_verify`), Tier-1 profiling prefix handler |

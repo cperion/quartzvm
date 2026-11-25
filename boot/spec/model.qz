@@ -286,7 +286,9 @@ let INT_CONSTS = [
   "CLS_NEWCLO", "CLS_SETU", "CLS_GETU", "CLS_PRINT",
   "CLS_SCOPE_ENTER", "CLS_SCOPE_EXIT", "CLS_NEWOBJ_S", "CLS_NEWGROW_S",
   "PROT_READ", "PROT_WRITE", "PROT_EXEC", "MAP_PRIVATE", "MAP_ANONYMOUS", "CLOCK_MONOTONIC",
-  "SEEK_SET", "SEEK_END", "RTLD_LAZY", "INT32_MAX", "INT32_MIN"
+  "SEEK_SET", "SEEK_END", "RTLD_LAZY", "INT32_MAX", "INT32_MIN",
+  "SVK_NONE", "SVK_NLOC", "SVK_A", "SVK_CONST", "SVK_TARGET", "SVK_GLOBAL", "SVK_PROTO", "SVK_NUPV",
+  "SVS_NONE", "SVS_A", "SVS_A1", "SVS_AUDIT", "SVS_GCONST", "SVS_VARARG", "SVS_A0"
 ]
 let BC_CONSTS = [
   "BC_NOP", "BC_EXT", "BC_PUSH_R", "BC_POP_R", "BC_INC_R", "BC_DEC_R", "BC_ADD_RI",
@@ -356,7 +358,7 @@ let GLOBAL_BINDS = [
   [ "g_arrow_meta", c.ptr T_ObjTable ],
   [ "g_union_meta", c.ptr T_ObjTable ],
   [ "g_multithreaded", c.int ],
-  [ "g_oracle_mode", c.int ],
+  [ "svm_on", c.int ],
   [ "jit_nofacts", c.int ],
   [ "jit_nosuper", c.int ],
   [ "jit_profile", c.int ],
@@ -538,10 +540,8 @@ let FN_BINDS = [
   [ "lang_load",     fun (c.cstr, c.ptr T_FILE): c.ptr T_Program ],
   [ "jit_comptime",  fun (c.ptr T_ObjClosure, c.long, c.ptr T_VAL, c.ptr c.u8): c.int ],
   [ "vm_set_args",   fun (c.int, c.ptr (c.ptr c.char)): c.void ],
-  [ "oracle_run",    fun (c.ptr T_Program): c.void ],
-  [ "oracle_call_closure", fun (c.ptr T_ObjClosure, c.ptr (c.const T_VAL), c.int): T_VAL ],
-  [ "oracle_state_save",    fun (c.ptr c.int, c.ptr c.u32): c.void ],
-  [ "oracle_state_restore", fun (c.int, c.u32): c.void ],
+  [ "svm_thread",    fun (c.ptr T_Proto): c.ptr c.void ],
+  [ "svm_load",      fun (c.ptr T_Program): c.void ],
   [ "micro_init",    fun (): c.ptr T_ObjTable ],
   [ "actor_init",    fun (): c.ptr T_ObjTable ],
   [ "vm_extern_init", fun (): c.ptr T_ObjTable ],

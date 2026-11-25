@@ -181,7 +181,7 @@ end
 
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
-local MODES = { "", "--no-facts", "--gc-stress", "--interp", "--oracle" }
+local MODES = { "", "--no-facts", "--gc-stress", "--interp", "--tier=stack" }
 local n = tonumber(arg[1]) or 300
 math.randomseed(tonumber(arg[2]) or 1)
 local dir = arg[0]:match("^(.*)/[^/]*$") or "."

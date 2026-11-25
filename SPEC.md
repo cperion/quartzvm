@@ -28,7 +28,7 @@ This document is normative. See **[SYNTAX.md](SYNTAX.md)** for the complete Quar
 | Inlining via `fp_bias` (including capturing & virtual closures), shape & proto inline caches | Polymorphic IC dispatch beyond guard chains |
 | Non-moving per-actor Immix mark-region GC with line recycling | Concurrent / generational GC |
 | Interpreter tier over the same micro-op program (whole-program mode) | Mixing tiers within one run |
-| Reference bytecode interpreter (test oracle only) | |
+| Stack VM: wordcode handlers generated from the micro-op templates (`--tier=stack`) | |
 
 ---
 
@@ -38,8 +38,8 @@ This document is normative. See **[SYNTAX.md](SYNTAX.md)** for the complete Quar
   1. **Value primitives** (`ADD SUB MUL DIV LT LE GT GE EQ NE NEG NOT`) as ordered rules over operand classes (`INT`, `DBL`, `NUM`, `SAME`, `ANY`). Each rule has a C kernel string, and the generator pastes that string into three binding-time products:
      - **const:** `prim_fold2/1`, C functions the JIT runs at compile time to fold constants.
      - **typed:** 3-address tiles, plus `prim_select`, which picks the rule and its tiles from operand tags.
-     - **dyn:** `vm_prim2/1`, the same rules dispatched on runtime tags. Generic tiles and the oracle use these.
-  2. **The bytecode table:** name, banking, operand kind, stack effect, register reads and writes, class, primitive, and fixed immediate. The assembler, verifier, oracle and partial evaluator all consume it.
+     - **dyn:** `vm_prim2/1`, the same rules dispatched on runtime tags. Generic tiles use these, and so does the stack VM, whose handlers are built from generic tiles.
+  2. **The bytecode table:** name, banking, operand kind, stack effect, register reads and writes, class, primitive, and fixed immediate. Each op also carries its effect class (`eff`). The assembler, verifier, stack VM generator and partial evaluator all consume it.
   3. **The micro-op templates:** prim-derived ones plus control, memory, object and call templates.
 - **Products of `gen`:** `st_jit_N.c` (JIT stencils), `st_int_N.c` (interpreter handlers), `int_table.c` (handler addresses), `sem_gen.h/.c` (tables and functions). The extractor parses the stencil objects' ELF with `string.unpack` and writes `stencils_gen.h` (descriptors and holes) and `stencils.bin` (code, pulled in with `.incbin`).
 - **Stencils** are compiled with `clang-22 -O3 -fno-pic -mcmodel=small -ffunction-sections -fno-asynchronous-unwind-tables -fno-stack-protector -fcf-protection=none -fno-jump-tables -fomit-frame-pointer -fno-vectorize -fno-slp-vectorize`, split into 16 chunks and built in parallel.
@@ -443,12 +443,12 @@ Two binaries are built (`make`):
 
 1. **Standalone QuartzVM (`quartzvm`, shorthand symlink `qvm`)** — executes stack wordcode (`.qasm`), never links the front end (`boot/lang.qz`):
    ```
-   qvm [--tier=jit|interp|oracle] [--no-facts] [--no-super] [--self-inline=N] [--gc-stress]
+   qvm [--tier=jit|interp|stack] [--no-facts] [--no-super] [--self-inline=N] [--gc-stress]
        [--uops] [--profile-uops] [--stats] [--time] [--dump FILE] <file.qasm>
    ```
 2. **Quartz language CLI (`quartz`)** — compiles `.qz` via Transition-1 PE + embedded QuartzVM comptime, and runs, emits residual wordcode, or verifies:
    ```
-   quartz [run|emit|check] [--tier=jit|interp|oracle] [--emit-bc|-o FILE] [--no-pe] [--ct-tier=jit|interp]
+   quartz [run|emit|check] [--tier=jit|interp|stack] [--emit-bc|-o FILE] [--no-pe] [--ct-tier=jit|interp]
           [--no-facts] [--no-super] [--self-inline=N] [--gc-stress]
           [--uops] [--profile-uops] [--stats] [--time] [--dump FILE] <file.qz>
    ```
@@ -458,7 +458,7 @@ Two binaries are built (`make`):
 | `run` (default) | Compile `.qz` and execute on QuartzVM (`quartz` only). |
 | `emit` / `--emit-bc` / `--qasm` | Compile `.qz` and emit residual stack wordcode (`.qasm`) to stdout or `-o FILE`. |
 | `check` | Parse, partially evaluate, and verify wordcode without executing. |
-| `--tier=jit\|interp\|oracle` | Select execution tier (shorthands `--jit`, `--interp`, `--oracle`). |
+| `--tier=jit\|interp\|stack` | Select execution tier (shorthands `--jit`, `--interp`, `--stack`). |
 | `--no-pe` | Disable Transition-1 PE & comptime. Comptime evaluation is unbounded: closed pure code that diverges makes compilation diverge. |
 | `--ct-tier=jit\|interp` | Tier that runs comptime evaluation: `jit` (tier 0, default) or `interp` (tier 1). Same results on both. |
 | `--no-facts` | Turns Tier-2 tile removal off: everything DYN, generic tiles, no inlining, no fusion. |
@@ -472,15 +472,20 @@ Two binaries are built (`make`):
 
 ## 14. Verification
 
-- **Differential tests** (`tests/run.sh`): 25 `.qasm` (on standalone `qvm`) and 34 `.qz` (on `quartz`) programs × 7 modes, plus `.expect` checks (**436 checks**, all passing):
-  - JIT, JIT `--no-facts`, JIT `--gc-stress`, JIT `--no-facts --gc-stress`;
-  - interp, interp `--no-facts`, interp `--gc-stress`.
+- **Tests** (`tests/run.sh`): 26 `.qasm` (on standalone `qvm`) and 53 `.qz` (on `quartz`) programs × 14 modes (**1106 checks**, all passing):
+  - JIT, JIT `--no-facts`, JIT `--gc-stress`, JIT `--no-facts --gc-stress`, JIT `--gc-audit`, JIT `--gc-audit --gc-stress`;
+  - interp, interp `--no-facts`, interp `--gc-stress`, interp `--gc-audit`;
+  - stack, stack `--gc-stress`, stack `--gc-audit`, stack `--gc-audit --gc-stress`.
 
-  Every output must equal the bytecode oracle's.
+  Every output must equal the test's `.expect` (there is no oracle: each test states what it expects). Tests named
+  `*_err*` must exit with an error. A `.emit` file lists substrings the residue must (or, with `!`, must not)
+  contain, and a `.roundtrip` marker requires `qvm` on the emitted `.qasm` to print the `.expect` too.
   - **Coverage:** folding, overflow continuations, NaN and -0.0, inlining, recursion, dynamic calls, flat closures (`t23_closure.qasm`, `t32_lang_closure.qz`: multi-level captures, currying, capturing trailing blocks, tail and non-tail recursive capturing locals, polymorphic `CALL_S` proto guard chains, GC churn), shapes, guard chains, the version cap, Immix collection and line recycling, EXT operands, the paper's §7 trace, edge-split branches over a deep stack, raw-int, raw-pointer and double-bank representations, typed shapes (tag widening, aliases, ext fields, sibling shapes), register windows (registers read after inlined, recursive non-inlined and dynamic calls, in every representation, with a raw pointer across a collecting callee; shape facts across callees that change the caller's object through an argument, a global, and real recursive calls, and across a shape-pure call), and the three runtime errors.
-- **Differential fuzzing** (`tests/fuzz.lua`): random verified programs, each run on the JIT, JIT `--no-facts`, JIT `--gc-stress`, interp, and interp `--gc-stress`, against the oracle. Generated programs read r1..r7 after calls (register windows). **2,500 programs × 5 modes on the final build, 0 mismatches.**
 
 ### 14.1 Benchmarks (best of 7, ms; `bench/run.sh`)
+
+Recorded when the reference interpreter (the oracle, since removed) was a tier; `bench/run.sh` now reports the stack
+VM in that column.
 
 ```
 bench      jit  nofacts  interp  oracle  lua5.4    C-O2  (ms)
@@ -532,7 +537,7 @@ The micro-op layer is a flat, register-addressed 3-address machine. Register ope
 - **`vm_dispatch`** is the one-instruction asm thunk `jmp *(%r13)`. Clang can't emit an indirect tail call with 12 pinned arguments, so every handler tail-calls it directly.
 - **r7:** `ip` takes a register, so r7 is the global `g_r7` in tier 1 (the reduced register file you chose).
 - **Same program, two backends:** the partial evaluator emits the identical micro-op program for both tiers. Only the emitter differs: copy and patch a stencil, or write the handler address and operand words.
-- **Use:** today the tier runs whole programs (`--interp`). It serves as a second oracle at the micro-op level and as a compact form of the residual code (`--stats` reports bytes per bytecode word). Running cold code in tier 1 and hot code in tier 0 within one run isn't built yet.
+- **Use:** today the tier runs whole programs (`--interp`). It serves as a compact form of the residual code (`--stats` reports bytes per bytecode word). Running cold code in tier 1 and hot code in tier 0 within one run isn't built yet.
 
 ---
 
@@ -571,7 +576,7 @@ The micro-op layer is a flat, register-addressed 3-address machine. Register ope
 - Lazy peeking (deferring compilation until runtime values are visible).
 - The per-instruction version cap.
 - Double-only (`D…`) tiles.
-- Globals, `CALL_S`, the bytecode oracle, the interpreter tier, `--uops`, and the GC itself (the paper names none of these).
+- Globals, `CALL_S`, the stack VM, the interpreter tier, `--uops`, and the GC itself (the paper names none of these).
 - The Quartz (`.qz`) source language (§17), requested; the paper's front end is hand-written wordcode.
 - Constant fields in shapes (§9.1) and constant locals (§7.1), requested with opened vocabularies.
 - Flat closures (`NEWCLO`/`SETU`/`GETU`, `FACT_CLOSURE`, `GUARD_PROTO`, `CALL_CLO`, inlined closure slots) and non-moving per-actor Immix GC (§11, isolated `__thread` heaps + `RK_TPOFF32` local-exec TLS stencils).
@@ -648,17 +653,17 @@ print using shapes do square 3 + cube 2 end   -- bare do: an opened vocabulary; 
   - **Direct scalar folding (`F_VAL`):** `N_BIN`, `N_NEG`, `N_IF`, and dead loops fold directly via the shared `prim_fold1`/`prim_fold2` functions (zero thunk overhead); immutable `let` bindings of known scalars/functions need no storage (`V_NONE`, zero captures). Mutable string literals/concats are only baked as shared immortal `N_CONST` when `once == 1` (top-level outside loops).
   - **Virtual records (`F_VOBJ`):** provably unescaped, unmutated `def … end` tables without `@meta` track per-field facts even in mixed static+dynamic records (folding `m.pi` and `m.fn` while residualizing only dynamic fields); pure all-known non-escaping tables are eliminated completely (zero `NEWOBJ`/`SETF`).
   - **Known calls (`F_FN`, `F_CLO`):** a call whose callee is known (a named function, a function literal, a `let`-bound closure) is partially evaluated one stage at a time from the callee's unevaluated body (snapshot when parsing ends): a body that is a function literal is beta-reduced into the caller, so partial and full applications of curried functions build no closures; a body reading outer locals is called through its lambda-lifted version (those locals as leading parameters, memoized per function), so a curried self tail call is a loop; constant applications fold at comptime. No curry special case.
-  - **Main-VM comptime (`jit_comptime`):** closed expressions requiring VM execution (`union`, `extern`, top-level constructors, pure function calls) run on **the main VM, on the tier chosen by `--ct-tier` (default: tier 0, copy-and-patch)**. The sandbox is two micro-op templates in `gen/semantics.qz`, so both tiers get them: `CT_CHECK` (emitted by the LBBV only where it cannot prove a value fresh or immutable; calls `vm_ct_verify` in `runtime.c`) and `CT_ABANDON`. Comptime may read only objects that cannot change before runtime and may mutate only objects it allocated; anything else abandons the fold and the code stays residual. Allocation uses transactional `OF_CT_FRESH` immortal GC commit/rollback, and thunks are cleaned up with `asm_pop_thunk`. `oracle.c` stays 100% pure as an independent test oracle.
-- **Honest nested currying & proper `TAILCALL`:** `fun f a b (c: T): R = body` and `do(a)(b)(c) expr` parse directly as honest nested functions (zero parser worker transformation). Tail-position calls emit `TAILCALL_STATIC` / `TAILCALL_S` (reusing `fp` and `g_vm.cf` with O(1) stack across JIT via `vm_tailcall_dyn`, Tier-1 interp, and `--oracle`). On Tier-0 JIT, curried self tail-calls (`count (i + 1) (acc + 2)`) inline the outer stage into a zero-alloc `K_VCLO` and tail-jump directly back to the inner stage's unboxed entry version (`TAILCALL_VCLO`).
+  - **Main-VM comptime (`jit_comptime`):** closed expressions requiring VM execution (`union`, `extern`, top-level constructors, pure function calls) run on **the main VM, on the tier chosen by `--ct-tier` (default: tier 0, copy-and-patch)**. The sandbox is two micro-op templates in `gen/semantics.qz`, so both tiers get them: `CT_CHECK` (emitted by the LBBV only where it cannot prove a value fresh or immutable; calls `vm_ct_verify` in `runtime.c`) and `CT_ABANDON`. Comptime may read only objects that cannot change before runtime and may mutate only objects it allocated; anything else abandons the fold and the code stays residual. Allocation uses transactional `OF_CT_FRESH` immortal GC commit/rollback, and thunks are cleaned up with `asm_pop_thunk`.
+- **Honest nested currying & proper `TAILCALL`:** `fun f a b (c: T): R = body` and `do(a)(b)(c) expr` parse directly as honest nested functions (zero parser worker transformation). Tail-position calls emit `TAILCALL_STATIC` / `TAILCALL_S` (reusing `fp` and `g_vm.cf` with O(1) stack across JIT via `vm_tailcall_dyn`, Tier-1 interp, and the stack VM). On Tier-0 JIT, curried self tail-calls (`count (i + 1) (acc + 2)`) inline the outer stage into a zero-alloc `K_VCLO` and tail-jump directly back to the inner stage's unboxed entry version (`TAILCALL_VCLO`).
 - **Closures & `var`:** a function or block that references enclosing locals emits `NEWCLO @f` + `SETU i` for each captured variable (or enclosing upvalue) and reads them with `GETU i`. Capturing a `let` copies its value (free); capturing a `var` automatically boxes that `var` in a 1-field cell `{v = init}` shared across closures. Uncaptured `var`s stay in registers/locals with zero allocation. A local `let f = with …` that captures becomes a local variable holding the closure; self tail calls still compile to `JMP TOP`, and non-tail recursive references capture `f` itself via a self-upvalue (`DUP; DUP; SETU`).
-- **Meta layer (`@`) and `@micro`:** `o@meta` is stored in `Shape.meta` (traced by `shape_trace`), so reading `o@meta` folds to `CONST`, writing a constant metatable emits `SET_SHAPE`, and constant hook closures (`@add..@ne`, `@neg`, `@call`) inline directly into the caller via `GUARD_SHAPE_K` + `IFrame` (`ret_dst`). `@micro` exposes verified micro-op construction via `Proto.cfunc` (`CALL_C`), producing callable `ObjClosure*`s targeting tier 0 (JIT stencils) or tier 1 (interpreter handlers, also runnable from `--oracle`).
+- **Meta layer (`@`) and `@micro`:** `o@meta` is stored in `Shape.meta` (traced by `shape_trace`), so reading `o@meta` folds to `CONST`, writing a constant metatable emits `SET_SHAPE`, and constant hook closures (`@add..@ne`, `@neg`, `@call`) inline directly into the caller via `GUARD_SHAPE_K` + `IFrame` (`ret_dst`). `@micro` exposes verified micro-op construction via `Proto.cfunc` (`CALL_C`), producing callable `ObjClosure*`s targeting tier 0 (JIT stencils) or tier 1 (interpreter handlers, also run by the stack VM).
 - **Inner-to-outer variable homes:** with register windows a call overwrites only its argument registers `r0..r(m-1)` and `r0`. Innermost loops claim registers first (floats preferring double-home registers `r0..r4` → `f0..f4`, non-floats preferring `r5..r7`); outer locals and parameters take remaining free registers `r<k>` with `k ≥` every call arity bound in scope, spilling to frame locals only when no register is free. Self tail calls aren't calls: they evaluate the new arguments and `JMP` to the function's start, so a loop's variables stay in registers.
 - **Scratch discipline (the verifier's rules):** the scratch stack never exceeds 3 and is empty at every call. An operand that would overflow it, or that contains a call while values are pending, is evaluated into a temporary local. Operands that only read variables may be reordered, deepest first; one call-containing argument is evaluated first, straight into its destination, when the others only read variables.
 - **Peepholes:** `x ± k` with small k is `ADD_SI`/`SUB_SI`; a literal bound to a register is `MOVI_R`/`MOVK_R`. In a self tail call, an argument equal to its own parameter costs nothing, and `p ± k` into `p`'s register is an in-place `ADD_RI` after the other arguments have read the old value.
 
 ### 17.3 Verification and results
 
-- `tests/t30–t61*.qz` (t32: flat closures, currying, recursion; t36: lambdas and brackets; t37: `@` meta layer, operator/call inlining, `@get`/`@set`/`@sym`; t38: `var` including captured shared cells + `for`; t39: `@micro` staged DSL across all tiers; t40: root `@` meta, primitive `grow`, strings, `..`/`@concat`/`@str`, `@micro` grow ops; t41: concurrent VM actors, JIT-erased VM→C FFI, C struct actors, and C→VM producer thread; t42: first-class global types & callable constructors, progressive typing `(a: T): Ret`/`is T`/`@check`, bodyless `fun` signatures, `@micro` struct params, and declarative `extern`; t43: `union` + switch via application, wildcard `_`, reusable handler tables, recursive AST unions, structural `@eq`/`@str`, and JIT-inlined polymorphic dispatch; t44: Lua/Microbe `o:m` methods, chaining, multi-hop `@get` prototype folding/inlining, and string methods; t45: compile-time folded strings surviving collections, §11; t46–t48: parenthesized parameter lists `(a: T, b): Ret`, their return check, and `fun name(…)`; t49–t53: symmetric currying & parameter rules (`fun vol a b c`, `do(a)(b)`); t54–t57: the call rule — unary juxtaposition, `f(a, b)`, methods, constructors, and the rejected forms; t58: multi-return `0..8`, `RET_PASS`, multi-`let`/`var`/parallel swap, pure 0-value termination, unified `for`, general `@iter` on tables & `grow`, and `VRet` virtual-register edge cases; t60: Transition-1 unified PE — scalar folding, `F_VOBJ` virtual records, partially evaluated known calls, main-VM `jit_comptime` purity/mutability boundaries, and `--no-pe` equivalence; t61: proper O(1)-stack `TAILCALL` across mutual recursion, dynamic/closure ping-pong, honest nested 3-stage curried tail recursion, multi-return forwarding, inlined tail calls, and `@call` hooks): each output must equal its `.expect` file on the oracle and the oracle's output in every mode (**436 checks** in `tests/run.sh`).
+- `tests/t30–t61*.qz` (t32: flat closures, currying, recursion; t36: lambdas and brackets; t37: `@` meta layer, operator/call inlining, `@get`/`@set`/`@sym`; t38: `var` including captured shared cells + `for`; t39: `@micro` staged DSL across all tiers; t40: root `@` meta, primitive `grow`, strings, `..`/`@concat`/`@str`, `@micro` grow ops; t41: concurrent VM actors, JIT-erased VM→C FFI, C struct actors, and C→VM producer thread; t42: first-class global types & callable constructors, progressive typing `(a: T): Ret`/`is T`/`@check`, bodyless `fun` signatures, `@micro` struct params, and declarative `extern`; t43: `union` + switch via application, wildcard `_`, reusable handler tables, recursive AST unions, structural `@eq`/`@str`, and JIT-inlined polymorphic dispatch; t44: Lua/Microbe `o:m` methods, chaining, multi-hop `@get` prototype folding/inlining, and string methods; t45: compile-time folded strings surviving collections, §11; t46–t48: parenthesized parameter lists `(a: T, b): Ret`, their return check, and `fun name(…)`; t49–t53: symmetric currying & parameter rules (`fun vol a b c`, `do(a)(b)`); t54–t57: the call rule — unary juxtaposition, `f(a, b)`, methods, constructors, and the rejected forms; t58: multi-return `0..8`, `RET_PASS`, multi-`let`/`var`/parallel swap, pure 0-value termination, unified `for`, general `@iter` on tables & `grow`, and `VRet` virtual-register edge cases; t60: Transition-1 unified PE — scalar folding, `F_VOBJ` virtual records, partially evaluated known calls, main-VM `jit_comptime` purity/mutability boundaries, and `--no-pe` equivalence; t61: proper O(1)-stack `TAILCALL` across mutual recursion, dynamic/closure ping-pong, honest nested 3-stage curried tail recursion, multi-return forwarding, inlined tail calls, and `@call` hooks): each output must equal its `.expect` file in every mode (`tests/run.sh`).
 - `examples/`: `tour.qz`, plus seven larger programs — `turtle.qz` (Logo/fractal geometry), `raymarch.qz` (3D SDF CSG & raymarcher, 1,536 rays), `pipeline.qz` (push-based stream/query transducers), `autodiff.qz` (`@`-meta dual-number AD + Newton + 2D Rosenbrock GD using ordinary `+ - * /`), `micro_dsl.qz` (a staged `micro` DSL written in Quartz on `@micro` + `@` metas), `markup.qz` (a Markaby-style document builder: one opened-block document rendered as HTML or as Markdown by swapping the vocabulary), and `actors.qz` (parallel 4-actor numerical integration + 200k JIT-erased C `hypot` calls + zero-copy `grow(f64)` to C + C physics struct actor + external C thread streaming events back into a VM actor).
 - `tests/fuzz_lang.lua`: random programs (calls in every operand position, up to 5 arguments, lets, ifs, objects, self tail loops) are evaluated by a reference evaluator and run by `quartz` in 5 modes. **7,800+ programs, 0 mismatches** (4,500 of them after register windows).
 - **Benchmarks** (`bench/*.qz`, column `jit-qz` of `bench/run.sh`, best of 7 ms; hand-written `.qasm` in parentheses): fib 17 (18), loop 57 (50), dbl 84 (84), field 41 (39), inline 58 (85), alloc 42 (41). Before register windows inline was 112; register windows took it to 64, liveness to 58.
@@ -705,7 +710,7 @@ with a message.
 `fun f(a, rest...) = …` (also anonymous `fun (xs...) do … end` and `do(xs...) e`): the last parameter receives
 the arguments from there on as a list (possibly empty). `f(a, xs...)` spreads a list as the last arguments
 (`@.apply(f, a, xs)`). A static call is packed by the compiler; a dynamic call by the VM where it checks arity
-(`vm_pack_varargs`: oracle call paths and the hook callers). A variadic function's proto is ordinary (its
+(`vm_pack_varargs`: the hook callers). A variadic function's proto is ordinary (its
 `nargs` counts the rest parameter) with `vararg = 1` in its header (`func f = [params = 2, vararg = 1]`); the
 JIT's known-arity fast paths skip such protos, and a program with a variadic function routes dynamic calls
 through the generic call (as a program with metatables does). Programs without one are unaffected. A known
@@ -742,7 +747,7 @@ A function with `defer` or with a block that returns is a *scope*: its body runs
 `@.scope(token, defers, fun () do body end)`; `defer s` pushes `fun () do s end` onto `defers`; a block's
 `return e` is `@.return_to(token, e)`, which jumps (setjmp/longjmp) to the innermost catch record that is its
 target, has defers to run, or is a trap; that record restores the VM state saved at its entry (call frames,
-GC roots, the oracle's depth and locals, `g_r7`), runs its defers and returns, or forwards the return outward.
+GC roots, `g_r7`), runs its defers and returns, or forwards the return outward.
 `@.trap_return(f, arg)` catches any return passing through it (`[returned, value]`): a code generator's
 blocks use it (in `lib/c.qz`, a `return` inside `case`/`scope` is a C return and generation goes on). Inside a
 staged construct a block's `return` is that construct's phase 3, as in the function itself. Functions with

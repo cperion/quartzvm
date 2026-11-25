@@ -89,8 +89,6 @@ Program* asm_load(const char* path);   /* assemble + verify a .qasm file; exits 
 int vm_pack_varargs(Proto* q, Val* regs, int nargs);   /* a call to q with nargs arguments in regs: the count q takes */
 GcRoots* gc_roots_mark(void);                          /* unwinding (@.scope): the GC root chain at a catch point */
 void     gc_roots_reset(GcRoots* p);
-void     oracle_state_save(int* depth, uint32_t* lsp);
-void     oracle_state_restore(int depth, uint32_t lsp);
 Proto*   asm_register_proto(Proto* p); /* register + verify + attach runtime bytecode proto */
 /* Incremental & direct binary assembly (lang.c): */
 void     asm_begin(const char* path);                      /* the program and its meta root */
@@ -173,7 +171,7 @@ void      vm_set_args(int argc, char** argv);
 Proto*    grow_iter_proto(void);
 
 /* actor.c */
-extern int g_multithreaded, g_oracle_mode;
+extern int g_multithreaded;
 ObjTable* actor_init(void);
 Val       vm_extern_fn(Val* a, int n, GcRoots* roots);
 Val       vm_extern_path_fn(Val* a, int n, GcRoots* roots);
@@ -210,9 +208,10 @@ void  gc_sstack_reset(uint8_t** saved);
 typedef struct { uint64_t collections, bytes_alloc, blocks, max_blocks, large; } GcStats;
 extern GcStats gc_stats;
 
-/* oracle.c — reference interpreter. Test oracle only; never used by compiler or JIT. */
-void oracle_run(Program* p);
-Val  oracle_call_closure(ObjClosure* clo, const Val* args, int nargs);
+/* svm.c — the stack VM's loader (handlers in svm_gen.c, generated from gen/semantics.qz) */
+extern int svm_on;
+void* svm_thread(Proto* p);
+void  svm_load(Program* p);
 
 /* jit.c / runtime.c / micro.c */
 extern int jit_nofacts;

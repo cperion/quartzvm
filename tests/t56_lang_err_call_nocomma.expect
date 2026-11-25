@@ -1,0 +1,1 @@
+tests/t56_lang_err_call_nocomma.qz:3: call arguments are separated by commas: f(a, b)

@@ -1,4 +1,4 @@
-CC      = clang-22
+CC      = clang
 NCHUNK  = 16
 STFLAGS = -O3 -fno-pic -mcmodel=small -ffunction-sections -fno-asynchronous-unwind-tables \
           -fno-stack-protector -fcf-protection=none -fno-jump-tables -fomit-frame-pointer \
@@ -9,14 +9,14 @@ RTFLAGS = $(CFLAGS) -fno-pic -fno-stack-protector -fcf-protection=none -Isrc -Ib
 LDFLAGS = -no-pie -rdynamic -lm -pthread -ldl
 # The VM and Quartz front end are generated from boot/*.qz (lib/c.qz mixed-stage C DSL) into
 # src/gen/ for cold-start builds; run `make bootstrap` to regenerate src/gen/*.c from boot/*.qz.
-VM_MODS = shape gc runtime value grow oracle micro actor asm jit
+VM_MODS = shape gc runtime value grow svm micro actor asm jit
 BOOT_MODS = $(VM_MODS) lang qvm_main quartz_main
-VM_OBJS = $(patsubst %,build/vm_%.o,$(VM_MODS)) build/sem_gen.o build/int_table.o
+VM_OBJS = $(patsubst %,build/vm_%.o,$(VM_MODS)) build/sem_gen.o build/int_table.o build/svm_gen.o
 CHUNKS  = $(shell seq 0 $$(($(NCHUNK)-1)))
 JITO    = $(foreach i,$(CHUNKS),build/st_jit_$(i).o)
 INTO    = $(foreach i,$(CHUNKS),build/st_int_$(i).o)
 
-all: quartzvm qvm quartz build/c_actor_plugin.so
+all: quartzvm qvm quartz build/c_actor_plugin.so build/svm_stencils_gen.h
 
 build/c_actor_plugin.so: tests/c_actor_plugin.c src/tilevm_actor.h
 	@mkdir -p build
@@ -30,10 +30,10 @@ build/.gen: gen/semantics.qz lib/c.qz
 	@if [ -x ./quartz ]; then \
 		./quartz gen/semantics.qz gen build $(NCHUNK); \
 	else \
-		cp src/gen/seed/sem_gen.c src/gen/seed/sem_gen.h src/gen/seed/int_table.c src/gen/seed/st_jit_*.c src/gen/seed/st_int_*.c build/; \
+		cp src/gen/seed/sem_gen.c src/gen/seed/sem_gen.h src/gen/seed/int_table.c src/gen/seed/svm_gen.c src/gen/seed/st_svm.c src/gen/seed/st_jit_*.c src/gen/seed/st_int_*.c build/; \
 	fi
 	@touch $@
-build/sem_gen.h build/sem_gen.c build/int_table.c $(JITO:.o=.c) $(INTO:.o=.c): build/.gen ; @:
+build/sem_gen.h build/sem_gen.c build/int_table.c build/svm_gen.c build/st_svm.c $(JITO:.o=.c) $(INTO:.o=.c): build/.gen ; @:
 
 build/st_jit_%.o: build/st_jit_%.c src/objs.h
 	$(CC) $(STFLAGS) -c $< -o $@
@@ -47,12 +47,25 @@ build/stencils_gen.h: $(JITO) gen/semantics.qz lib/c.qz
 		cp src/gen/seed/stencils_gen.h src/gen/seed/stencils.bin build/; \
 	fi
 
+# the stack VM's handlers as stencils (Tier 0's convention): extracted like the micro-op stencils, loaded by
+# nothing yet (gen/semantics.qz §4b)
+build/st_svm.o: build/st_svm.c src/objs.h build/sem_gen.h
+	$(CC) $(STFLAGS) -c $< -o $@
+build/svm_stencils_gen.h: build/st_svm.o gen/semantics.qz lib/c.qz
+	@if [ -x ./quartz ]; then \
+		./quartz gen/semantics.qz extract-svm build/svm_stencils_gen.h build/svm_stencils.bin build/st_svm.o; \
+	else \
+		cp src/gen/seed/svm_stencils_gen.h src/gen/seed/svm_stencils.bin build/; \
+	fi
+
 build/vm_%.o: src/gen/%.c src/*.h build/stencils_gen.h build/sem_gen.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 build/sem_gen.o: build/sem_gen.c src/objs.h build/sem_gen.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 build/int_table.o: build/int_table.c src/objs.h build/sem_gen.h
 	$(CC) $(RTFLAGS) -c $< -o $@
+build/svm_gen.o: build/svm_gen.c src/*.h build/sem_gen.h
+	$(CC) $(ITFLAGS) -c $< -o $@
 build/lang.o: src/gen/lang.c src/*.h build/sem_gen.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 
@@ -74,9 +87,9 @@ bootstrap-vm: bootstrap
 
 # Refresh the cold-start seeds (src/gen/seed/) from the stencils and tables ./quartz generated in build/:
 # after changing gen/semantics.qz or src/objs.h, so a build without ./quartz matches.
-seed: build/stencils_gen.h build/sem_gen.c
-	cp build/sem_gen.c build/sem_gen.h build/int_table.c build/st_jit_*.c build/st_int_*.c \
-	   build/stencils_gen.h build/stencils.bin src/gen/seed/
+seed: build/stencils_gen.h build/svm_stencils_gen.h build/sem_gen.c
+	cp build/sem_gen.c build/sem_gen.h build/int_table.c build/svm_gen.c build/st_svm.c build/st_jit_*.c build/st_int_*.c \
+	   build/stencils_gen.h build/stencils.bin build/svm_stencils_gen.h build/svm_stencils.bin src/gen/seed/
 
 test: quartzvm qvm quartz build/c_actor_plugin.so
 	./tests/run.sh

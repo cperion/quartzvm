@@ -1,0 +1,2 @@
+error: actor: cannot access a mutable global (pass state via messages, or use a const global)
+  at worker (tests/t76_gc_actor_global_err.qz:5)

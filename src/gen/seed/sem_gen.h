@@ -532,4 +532,14 @@ enum {
 };
 
 extern const BcInfo bc_info[BC__COUNT];
+/* the stack VM (svm_gen.c): operand kinds the loader computes, and the facts that pick a variant */
+enum { SVK_NONE, SVK_NLOC, SVK_A, SVK_CONST, SVK_TARGET, SVK_GLOBAL, SVK_PROTO, SVK_NUPV };
+enum { SVS_NONE, SVS_A, SVS_A1, SVS_AUDIT, SVS_GCONST, SVS_VARARG, SVS_A0 };
+enum { SVM_NV = 9 };
+extern const void* const svm_fn[];
+extern const uint8_t svm_nops[];
+extern const uint8_t svm_opk[][4];
+extern const uint16_t svm_index[BC__COUNT][4][SVM_NV];
+extern const uint16_t svm_entry[SVM_NV];
+extern const uint8_t svm_sel[BC__COUNT];
 #endif

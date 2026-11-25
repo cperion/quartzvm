@@ -19,11 +19,11 @@ static double now_s(void) {
 }
 
 static void show_usage(FILE *f) {
-  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|check] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (Transition-1 PE + comptime) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  check                      Parse, partially evaluate, and verify bytecode without running\n\nExecution tier (for `run`):\n  --tier=jit|interp|oracle   Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --oracle                   Reference bytecode interpreter (test oracle)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted residual wordcode to FILE\n  --no-pe                    Disable Transition-1 partial evaluation & comptime\n  --ct-tier=jit|interp       Tier for comptime evaluation (default: jit)\n  --ct-jit                   Comptime on Tier 0: copy-and-patch x86-64 JIT (default)\n  --ct-interp                Comptime on Tier 1: threaded micro-op interpreter\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  -h, --help                 Show this help\n");
+  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|check] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (Transition-1 PE + comptime) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  check                      Parse, partially evaluate, and verify bytecode without running\n\nExecution tier (for `run`):\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted residual wordcode to FILE\n  --no-pe                    Disable Transition-1 partial evaluation & comptime\n  --ct-tier=jit|interp       Tier for comptime evaluation (default: jit)\n  --ct-jit                   Comptime on Tier 0: copy-and-patch x86-64 JIT (default)\n  --ct-interp                Comptime on Tier 1: threaded micro-op interpreter\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  -h, --help                 Show this help\n");
 }
 
 int main(int argc, char **argv) {
-  int use_oracle = 0;
+  int use_stack = 0;
   int show_stats = 0;
   int show_time = 0;
   const char *path = NULL;
@@ -73,19 +73,19 @@ int main(int argc, char **argv) {
     }
     bool cond = strcmp(a, "--tier=jit") == 0;
     if (cond || (strcmp(a, "--jit") == 0)) {
-      use_oracle = 0;
+      use_stack = 0;
       jit_tier = 0;
       continue;
     }
     bool cond_1 = strcmp(a, "--tier=interp") == 0;
     if (cond_1 || (strcmp(a, "--interp") == 0)) {
-      use_oracle = 0;
+      use_stack = 0;
       jit_tier = 1;
       continue;
     }
-    bool cond_2 = strcmp(a, "--tier=oracle") == 0;
-    if (cond_2 || (strcmp(a, "--oracle") == 0)) {
-      use_oracle = 1;
+    bool cond_2 = strcmp(a, "--tier=stack") == 0;
+    if (cond_2 || (strcmp(a, "--stack") == 0)) {
+      use_stack = 1;
       continue;
     }
     bool cond_3 = strcmp(a, "--emit-bc") == 0;
@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
     if (cond_13) {
       jit_profile = 1;
       jit_tier = 1;
-      use_oracle = 0;
+      use_stack = 0;
       continue;
     }
     bool cond_14 = strcmp(a, "--stats") == 0;
@@ -167,7 +167,7 @@ int main(int argc, char **argv) {
       continue;
     }
     if (strncmp(a, "--tier=", (size_t)7) == 0) {
-      fprintf(stderr, "quartz: unknown tier '%s' (expected jit, interp, or oracle)\n", a + 7);
+      fprintf(stderr, "quartz: unknown tier '%s' (expected jit, interp, or stack)\n", a + 7);
       return 2;
     }
     if (a[0] == '-') {
@@ -207,24 +207,24 @@ int main(int argc, char **argv) {
   gc_set_loading(0);
   gc_enabled = 1;
   double t0 = now_s();
-  if (use_oracle != 0) {
-    oracle_run(prog);
+  jit_init();
+  if (use_stack != 0) {
+    svm_load(prog);
   } else {
-    jit_init();
     jit_load(prog);
-    jit_run(prog);
   }
+  jit_run(prog);
   double t1 = now_s();
   if (show_time != 0) {
     fprintf(stderr, "time: %.3f s\n", t1 - t0);
   }
-  if ((show_stats != 0) && (use_oracle == 0)) {
+  if ((show_stats != 0) && (use_stack == 0)) {
     jit_print_stats(stderr);
   }
-  if ((jit_profile != 0) && (use_oracle == 0)) {
+  if ((jit_profile != 0) && (use_stack == 0)) {
     jit_print_profile(stderr);
   }
-  if ((dump_path != NULL) && (use_oracle == 0)) {
+  if ((dump_path != NULL) && (use_stack == 0)) {
     jit_dump(dump_path);
   }
   return 0;

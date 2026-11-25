@@ -3679,7 +3679,7 @@ c.unit jit = do
   end
 
   export fun jit_emit_raw(force_interp: int, id: int, hv: ptr (const u64), target_site: ptr Site, bail_site: ptr Site): ptr u8 =
-    let use_int = int (force_interp != 0 or jit_tier != 0 or jit_ready == 0 or g_oracle_mode != 0)
+    let use_int = int (force_interp != 0 or jit_tier != 0 or jit_ready == 0)
     var (arr u64 9) hv9 = zero; memcpy(hv9, hv, 8 * sizeof u64)
     g_nsites = 0
     var (ptr u8) p = null
@@ -3731,6 +3731,7 @@ c.unit jit = do
   end
 
   export fun jit_attach_proto(q: ptr Proto): void =
+    if svm_on != 0 then q.entry = svm_thread q; return end
     if jit_ready == 0 then return end
     pthread_mutex_lock (ref jit_mu)
     var JitState k = undef; entry_key(ref k, q, null)
@@ -3865,7 +3866,7 @@ c.unit jit = do
     let saved_err_stack = error_stack_code; let saved_err_type = error_type_code; let saved_err_bounds = error_bounds_code
     let saved_vtab = vtab; let saved_st = st
     var jmp_buf jb = undef; let saved_jb = g_errjmp; let saved_hook = g_hook_call
-    let saved_mode = g_oracle_mode; let saved_gc = gc_enabled
+    let saved_gc = gc_enabled
     var int n = 0
     if fresh_mask != null then fresh_mask[0] = 0 end
 
@@ -3896,7 +3897,7 @@ c.unit jit = do
 
     let imm_mark = gc_immortal_mark (); let sh_mark = shape_count ()
     gc_enabled = 0; gc_immortal_begin (); gc_ct_fresh_begin ()
-    g_err_quiet = 1; g_oracle_mode = 0; g_hook_call = jit_ct_hook_call; g_errjmp = ref jb
+    g_err_quiet = 1; g_hook_call = jit_ct_hook_call; g_errjmp = ref jb
     gc_clear_roots ()
 
     if setjmp jb == 0 then
@@ -3938,7 +3939,7 @@ c.unit jit = do
     code_cur = saved_code_cur; stub_cur = saved_stub_cur; micro_int_cur = saved_micro_int_cur
     error_stack_code = saved_err_stack; error_type_code = saved_err_type; error_bounds_code = saved_err_bounds
     jit_tier = saved_tier; jit_profile = saved_profile; jit_trace = saved_trace; jit_nofacts = saved_nofacts
-    st = saved_st; g_errjmp = saved_jb; g_hook_call = saved_hook; g_oracle_mode = saved_mode
+    st = saved_st; g_errjmp = saved_jb; g_hook_call = saved_hook
     g_err_quiet = 0; gc_enabled = saved_gc
     n
   end

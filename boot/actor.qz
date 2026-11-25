@@ -19,7 +19,6 @@ c.unit actor = do
   include std.dlfcn
 
   export var int g_multithreaded = 0
-  export var int g_oracle_mode   = 0
 
   enum WireKind = [ W_SCALAR = 0, W_GROW_RAW = 1, W_GROW_VALS = 2, W_TABLE = 3, W_ACTOR = 4 ]
   struct WireVal = [ kind = u8, aux = u8, len = u32, shape = u32, scalar = Val, buf = ptr void ]
@@ -424,8 +423,7 @@ c.unit actor = do
     let self_obj = actor_new(u32 ACT_VM, 0, 0, null, box, null)
     var (arr Val 1) argv = [ mk_ptr self_obj ]
     let p = box.entry_clo.proto
-    let res = if g_oracle_mode != 0 then oracle_call_closure(box.entry_clo, argv, int (p.nargs))
-              else jit_run_closure(box.entry_clo, argv, int (p.nargs)) end
+    let res = jit_run_closure(box.entry_clo, argv, int (p.nargs))
     let wres = wire_pack res
     with_lock(box.mu, fun () do box.result = wres; box.done = 1 end)
     gc_thread_destroy ()

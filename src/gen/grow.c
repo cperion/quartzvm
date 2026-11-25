@@ -14,8 +14,6 @@ struct NlRec {
   Val v;
   Val target;
   int trap;
-  int odepth;
-  uint32_t olsp;
   uint8_t *sstk[2];
   jmp_buf jb;
   CallFrame *cf;
@@ -1327,7 +1325,6 @@ static void nl_enter(NlRec *rec, Val token, Val defers, int trap) {
   rec->roots = gc_roots_mark();
   rec->r7 = g_r7;
   gc_sstack_mark(rec->sstk);
-  oracle_state_save(&rec->odepth, &rec->olsp);
   rec->prev = nl_top;
   nl_top = rec;
 }
@@ -1337,7 +1334,6 @@ static void nl_restore(NlRec *rec) {
   gc_roots_reset(rec->roots);
   g_r7 = rec->r7;
   gc_sstack_reset(rec->sstk);
-  oracle_state_restore(rec->odepth, rec->olsp);
   nl_top = rec->prev;
 }
 

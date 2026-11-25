@@ -74,7 +74,7 @@ fun build_cli cfg =
     end
 
     export fun main(argc: int, argv: ptr (ptr char)): int =
-      var int use_oracle = 0
+      var int use_stack  = 0
       var int show_stats = 0
       var int show_time  = 0
       var cstr path      = null
@@ -82,7 +82,7 @@ fun build_cli cfg =
       var int first_arg  = 1
 
       let st = [
-        use_oracle = use_oracle, show_stats = show_stats, show_time = show_time,
+        use_stack = use_stack, show_stats = show_stats, show_time = show_time,
         dump_path = dump_path,
         jit_tier = jit_tier, jit_nofacts = jit_nofacts, jit_nosuper = jit_nosuper,
         jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline, jit_ct_tier = jit_ct_tier,
@@ -128,7 +128,7 @@ fun build_cli cfg =
           end
         end
         if strncmp(a, "--tier=", usize 7) == 0 then
-          fprintf(stderr, cfg.prog .. ": unknown tier '%s' (expected jit, interp, or oracle)\n", a + 7)
+          fprintf(stderr, cfg.prog .. ": unknown tier '%s' (expected jit, interp, or stack)\n", a + 7)
           return 2
         end
         if a[0] == char "-" then
@@ -167,19 +167,15 @@ fun build_cli cfg =
       gc_enabled = 1
 
       let t0 = now_s ()
-      if use_oracle != 0 then
-        oracle_run prog
-      else
-        jit_init ()
-        jit_load prog
-        jit_run prog
-      end
+      jit_init ()
+      if use_stack != 0 then svm_load prog else jit_load prog end
+      jit_run prog
       let t1 = now_s ()
 
       if show_time != 0 then fprintf(stderr, "time: %.3f s\n", t1 - t0) end
-      if show_stats != 0 and use_oracle == 0 then jit_print_stats stderr end
-      if jit_profile != 0 and use_oracle == 0 then jit_print_profile stderr end
-      if dump_path != null and use_oracle == 0 then jit_dump dump_path end
+      if show_stats != 0 and use_stack == 0 then jit_print_stats stderr end
+      if jit_profile != 0 and use_stack == 0 then jit_print_profile stderr end
+      if dump_path != null and use_stack == 0 then jit_dump dump_path end
       0
     end
   end
@@ -188,16 +184,16 @@ end
 
 -- Shared VM tier/optimizer/inspection option sections
 let SHARED_TIER_ITEMS = [
-  [ usage = "--tier=jit|interp|oracle", desc = "Select execution tier (default: jit)" ],
+  [ usage = "--tier=jit|interp|stack", desc = "Select execution tier (default: jit)" ],
   [ usage = "--jit",    desc = "Tier 0: copy-and-patch x86-64 JIT (default)",
     kind = "exact", flags = ["--tier=jit", "--jit"],
-    action = fun (st, v) do c.set_ref(st.use_oracle, 0); c.set_ref(st.jit_tier, 0) end ],
+    action = fun (st, v) do c.set_ref(st.use_stack, 0); c.set_ref(st.jit_tier, 0) end ],
   [ usage = "--interp", desc = "Tier 1: threaded micro-op interpreter",
     kind = "exact", flags = ["--tier=interp", "--interp"],
-    action = fun (st, v) do c.set_ref(st.use_oracle, 0); c.set_ref(st.jit_tier, 1) end ],
-  [ usage = "--oracle", desc = "Reference bytecode interpreter (test oracle)",
-    kind = "exact", flags = ["--tier=oracle", "--oracle"],
-    action = fun (st, v) do c.set_ref(st.use_oracle, 1) end ]
+    action = fun (st, v) do c.set_ref(st.use_stack, 0); c.set_ref(st.jit_tier, 1) end ],
+  [ usage = "--stack",  desc = "Stack VM: wordcode handlers assembled from micro-ops (no LBBV)",
+    kind = "exact", flags = ["--tier=stack", "--stack"],
+    action = fun (st, v) do c.set_ref(st.use_stack, 1) end ]
 ]
 let SHARED_OPT_ITEMS = [
   [ usage = "--no-facts",      desc = "Disable LBBV tile removal (all DYN, generic tiles)",
@@ -225,7 +221,7 @@ let SHARED_INSPECT_ITEMS = [
     action = fun (st, v) do
       c.set_ref(st.jit_profile, 1)
       c.set_ref(st.jit_tier, 1)
-      c.set_ref(st.use_oracle, 0)
+      c.set_ref(st.use_stack, 0)
     end ],
   [ usage = "--stats",        desc = "Print JIT and GC statistics",
     kind = "exact", flags = ["--stats"],

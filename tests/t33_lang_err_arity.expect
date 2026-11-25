@@ -1,0 +1,1 @@
+tests/t33_lang_err_arity.qz:2: 'f' takes 2 arguments: call it f(a, b…), or curry it (fun f a b do … end)

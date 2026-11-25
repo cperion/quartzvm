@@ -353,6 +353,13 @@ from an escaped one is reachable by unknown code, so it escapes too.
 After the escape, every operation on the object is emitted, in program order, because unknown code can read and
 write it.
 
+**Scope allocation keeps the region proof's decision.** The region proof (`GC.md`) runs before wordcode and marks
+some allocations `NEWOBJ_S`/`NEWGROW_S`, on a scope stack between `SCOPE_ENTER` and `SCOPE_EXIT`. The evaluator
+treats an `_S` allocation like `NEWOBJ`: a real object on a path that runs once, a virtual object otherwise. When
+its identity escapes into the residue, the residue allocates it with the same `_S` op and stack operand, and
+`SCOPE_ENTER`/`SCOPE_EXIT` pass through unchanged. The proof stays valid: partial evaluation only removes
+allocations or moves their fields into slots, it never makes an object outlive its scope.
+
 **Aliases survive forks and joins.** Values refer to the evaluator's object records, not to copies. A fork
 copies the records together, so two values pointing to the same object still point to the same record on each
 path. A join merges records, not values: a field that differs between paths becomes unknown, in a slot. An object
@@ -474,8 +481,13 @@ So the symbolic handlers are generated exactly like the real stack VM handlers: 
 symbolic VM. What remains hand-written is the small runtime the emit path calls: the emitter, snapshots and
 restores (§6), joins, object records (7.2), and the list of paths still to evaluate after a fork. That cold
 state is reached through TLS, like `g_vm`. Emitting, forks and joins touch it, and so do heap ops, which consult
-the object records (7.2). Arithmetic, locals and branches on known values do not. Open detail: the tag for
-virtual objects (7.2).
+the object records (7.2). Arithmetic, locals and branches on known values do not.
+
+A virtual object (7.2) is a second reserved tag, "virtual object *n*", whose payload indexes the evaluator's
+object records. `GETF` and `SETF` test the tag and go to the record. Any other use of the value is a use of the
+reference itself, so the object escapes and is materialized first (7.2). A real compile-time object stays an
+ordinary pointer, and its record is found by lookup. Neither reserved tag reaches the heap or the residue:
+`residue` materializes before anything is emitted.
 
 ### 9.2 Futamura all the way down
 

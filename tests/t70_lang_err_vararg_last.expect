@@ -1,0 +1,1 @@
+tests/t70_lang_err_vararg_last.qz:1: the rest parameter comes last: (a, b, rest...)

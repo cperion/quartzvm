@@ -11248,13 +11248,7 @@ static Val lang_load_fn(Val *a, int n, GcRoots *roots) {
     vm_error("out of memory");
   }
   for (;;) {
-    Val t;
-    if (g_oracle_mode != 0) {
-      t = oracle_call_closure(reader, NULL, 0);
-    } else {
-      t = jit_run_closure(reader, NULL, 0);
-    }
-    Val chunk = t;
+    Val chunk = jit_run_closure(reader, NULL, 0);
     if (chunk == V_NIL) {
       break;
     }

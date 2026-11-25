@@ -174,8 +174,8 @@ referenced from a stack, because it scans both stacks as roots.
 
 - **`--gc-audit`:** popped stack memory is filled with `0xDD`. Any use of a freed object then hits an invalid type
   tag, and the GC aborts if it reaches a poisoned object.
-- **The full suite, in every mode, in normal and audit modes.** The oracle ignores the scope and destination ops
-  and allocates everything on the GC, so scope allocation never changes program meaning.
+- **The full suite, in every mode, in normal and audit modes.** Every mode must print each test's `.expect`, so
+  scope allocation never changes program meaning.
 - **Per-feature tests** for:
   - loop and function temporaries;
   - constructors that return a new object, used locally by the caller (built in the caller's scope);

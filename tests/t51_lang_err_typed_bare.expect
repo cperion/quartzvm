@@ -1,0 +1,1 @@
+tests/t51_lang_err_typed_bare.qz:2: a typed parameter goes in parentheses: fun (x: T) do … end

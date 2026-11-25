@@ -1,0 +1,1 @@
+tests/t55_lang_err_juxt_multi.qz:3: 'f' takes 2 arguments: call it f(a, b…), or curry it (fun f a b do … end)
