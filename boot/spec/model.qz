@@ -372,6 +372,8 @@ let GLOBAL_BINDS = [
   [ "jit_ready", c.int ],
   [ "jit_self_inline", c.int ],
   [ "lang_nope", c.int ],
+  [ "sym_pe_budget", c.int ],
+  [ "sym_pe_rec", c.int ],
   [ "bc_base", c.ptr c.u8 ],
   [ "bc_info", c.ptr (c.const T_BcInfo) ],
   [ "stdin", c.ptr T_FILE ],

@@ -1,784 +1,483 @@
-# QuartzVM (`qvm`) & Quartz (`quartz`) — Specification v6
+# QuartzVM (`qvm`) & Quartz (`quartz`) — Architecture and Specification
 
-**QuartzVM (`quartzvm` / `qvm`)** is a VM + JIT for x86-64 built from the paper *Tile Removal: Unifying a preserve_none Virtual Machine with Single-Pass Partial-Evaluation Copy-and-Patch Compilation*. **Quartz (`quartz`)** is its companion language CLI, which performs Transition-1 Partial Evaluation & Residualization into stack wordcode (embedding QuartzVM for pure compile-time execution) and executes or emits residual wordcode directly.
+Quartz is a small, dynamically typed, lexically scoped language implemented across two staging transitions over **QuartzVM (`qvm`)**, a self-hosted virtual machine built from declarative specifications (`boot/spec/` and `gen/semantics.qz`), a subset-C compiler (`lib/c.qz`), a two-mode stack VM (`sv_*` concrete + `ss_*` symbolic), a single-pass Lazy Basic-Block Versioning (LBBV) JIT, and a copy-and-patch native stencil generator.
 
-Every executable unit in QuartzVM shares one `preserve_none` signature (12 GPRs + all 8 hardware `xmm0..xmm7` float registers). A single-pass, partial-evaluating LBBV compiler reads stack wordcode and writes a **residual 3-address micro-op program**. Execution is a tiling of that program; optimization is tile removal.
-
-The same micro-op program has two backends, both built from the same templates (§15):
-
-- **tier 0, JIT:** 94,182 Clang-compiled copy-and-patch stencils across 293 templates.
-- **tier 1, interpreter:** threaded handlers. Embedded `jit_comptime` runs on either tier (`--ct-tier`, default tier 0).
-
-There is no IR beyond the residual micro-op stream, no register allocator, no assembler, and no deoptimizer.
-
-This document is normative. See **[SYNTAX.md](SYNTAX.md)** for the complete Quartz language syntax reference. **§16 lists every place this implementation departs from the paper, and why.**
+`SPEC.md` is the normative architectural specification of the current codebase, unifying the VM core, the symbolic stack-VM partial evaluator (originally in `PE.md`), the region/scope-stack allocation model (`GC.md`), the LBBV JIT, and the Quartz frontend and staging system.
 
 ---
 
-## 0. Scope
+## 1. Two-Transition Staging Architecture
 
-| In | Out (later) |
-|---|---|
-| x86-64 Linux, Clang ≥ 19 (built with clang-22), Lua 5.4 staging host | ARM64, macOS (`MAP_JIT`), W^X |
-| Hand-written wordcode via a text assembler, and Quartz (`.qz`, §17) | Modules, varargs |
-| int32 / double / nil / bool / flat closures / shaped objects / `grow` & strings / actors + `@` metatables | |
-| Multiple return values (`0..8`), virtual extra returns (`VRet`), pure 0-value termination, `@iter` protocol | |
-| Fact lattice (`CONST` / `SHAPE` / `CLOSURE` / `VCLO` / `TYPED` / `DYN`), `ABS_ALIAS`, lazy peeking, guard chains | Loop-invariant code motion |
-| Statically bound stack slots (`t[depth]`), 3-address micro-ops + 8-op superinstruction fusion, runtime `@micro` emitter | |
-| Inlining via `fp_bias` (including capturing & virtual closures), shape & proto inline caches | Polymorphic IC dispatch beyond guard chains |
-| Non-moving per-actor Immix mark-region GC with line recycling | Concurrent / generational GC |
-| Interpreter tier over the same micro-op program (whole-program mode) | Mixing tiers within one run |
-| Stack VM: wordcode handlers generated from the micro-op templates (`--tier=stack`) | |
-
----
-
-## 1. Toolchain and staging host
-
-- **Staging host:** `gen/semantics.qz` (pure Quartz importing `lib/c.qz`; `./quartz` regenerates all stencils and tables in `build/`, and a fresh checkout without `./quartz` copies them from `src/gen/seed/`, refreshed with `make seed`). It defines, once:
-  1. **Value primitives** (`ADD SUB MUL DIV LT LE GT GE EQ NE NEG NOT`) as ordered rules over operand classes (`INT`, `DBL`, `NUM`, `SAME`, `ANY`). Each rule has a C kernel string, and the generator pastes that string into three binding-time products:
-     - **const:** `prim_fold2/1`, C functions the JIT runs at compile time to fold constants.
-     - **typed:** 3-address tiles, plus `prim_select`, which picks the rule and its tiles from operand tags.
-     - **dyn:** `vm_prim2/1`, the same rules dispatched on runtime tags. Generic tiles use these, and so does the stack VM, whose handlers are built from generic tiles.
-  2. **The bytecode table:** name, banking, operand kind, stack effect, register reads and writes, class, primitive, and fixed immediate. Each op also carries its effect class (`eff`). The assembler, verifier, stack VM generator and partial evaluator all consume it.
-  3. **The micro-op templates:** prim-derived ones plus control, memory, object and call templates.
-- **Products of `gen`:** `st_jit_N.c` (JIT stencils), `st_int_N.c` (interpreter handlers), `int_table.c` (handler addresses), `sem_gen.h/.c` (tables and functions). The extractor parses the stencil objects' ELF with `string.unpack` and writes `stencils_gen.h` (descriptors and holes) and `stencils.bin` (code, pulled in with `.incbin`).
-- **Stencils** are compiled with `clang-22 -O3 -fno-pic -mcmodel=small -ffunction-sections -fno-asynchronous-unwind-tables -fno-stack-protector -fcf-protection=none -fno-jump-tables -fomit-frame-pointer -fno-vectorize -fno-slp-vectorize`, split into 16 chunks and built in parallel.
-- **Runtime:** `-no-pie -fno-pic`, so runtime text and globals sit below 4 GB. The arena is mapped within ±2 GB of runtime text (hints from 1 GB upward, `MAP_FIXED_NOREPLACE`), because stencils reach helpers and `g_vm`/`g_alloc` with `rel32`.
-- **Stack alignment:** C *calls* into VM code, so `rsp ≡ 8 (mod 16)` at every tile and handler entry. All transitions are jumps.
-
----
-
-## 2. Machine model and ABI
-
-```c
-#define VM_FARGS double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7
-#define VM_ARGS  Val* fp, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val r7, Val t0, Val t1, Val t2, VM_FARGS
-#define VM_IARGS Val* fp, const uint64_t* ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, VM_FARGS
-```
-
-On x86-64, `preserve_none` passes exactly **12** integer arguments in registers (verified: the 13th goes to the C stack). Double arguments travel separately in `xmm0..xmm7` (verified with clang-22: the 9th double spills to the stack), so the **8-register double bank `f0..f7`** costs no GPRs.
-
-| Tier | fp | (ip) | r0 | r1 | r2 | r3 | r4 | r5 | r6 | r7 | t0 | t1 | t2 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| JIT | r12 | – | r13 | r14 | r15 | rdi | rsi | rdx | rcx | r8 | r9 | r11 | rax |
-| interp | r12 | r13 | r14 | r15 | rdi | rsi | rdx | rcx | r8 | `g_r7` (memory) | r9 | r11 | rax |
-
-| Double bank | f0 | f1 | f2 | f3 | f4 | f5 | f6 | f7 |
-|---|---|---|---|---|---|---|---|---|
-| x86 | xmm0 | xmm1 | xmm2 | xmm3 | xmm4 | xmm5 | xmm6 | xmm7 |
-| home of | r0 | r1 | r2 | r3 | r4 | t0 | t1 | t2 |
-
-- **Fixed double homes, no allocator:** a slot whose fact is `TYPED(DBL)` keeps its value in its f-home (§7.8). `r0..r4` and `t0..t2` all have dedicated f-homes (`f0..f7`); only `r5..r7` have no home and keep doubles in GPRs.
-- **Free for Clang:** `rbx`, `rbp`, `r10`, and `xmm8–15`.
-- **Slot index** i (0..10) is the position after `fp`; it indexes `regs[11]` arrays in both tiers.
-
-| Bank | Regs | Rules (paper §2.1) |
-|---|---|---|
-| Control | fp (+ ip in the interpreter) | `fp` changes only at non-inlined CALL/RET; `cf` lives in `g_vm.cf`. |
-| ABI & state | r0..r7 | Args 1–8 in, result in r0. **Register windows:** r1..r7 survive every CALL (each frame has its own window; §8). At entry, `r<k>` for k ≥ nargs is dead. |
-| Scratchpad | t0..t2 | Stack slot k lives in `t[k]`, statically (§7.1). Dead across CALL and RET (depth must be 0). |
-
----
-
-## 3. Values (NaN-boxing)
-
-`Val` is `uint64_t`; `tag(v) = v >> 48`.
-
-| tag(v) | Meaning | Payload |
-|---|---|---|
-| `0x7FF9` | special | `0` nil, `1` false, `2` true |
-| `0x7FFA` | int32 | low 32 bits |
-| `0xFFFC` | `Obj*` | low 48 bits |
-| anything else | double | IEEE-754 bits |
-
-- **NaN rule (MUST):** every NaN is either `0x7FF8000000000000` (from the runtime, assembler and folding, which canonicalize) or `0xFFF8…` (the SSE default NaN, or a sign-flipped canonical NaN). SSE arithmetic only propagates an input NaN or produces the default NaN, so **tiles never canonicalize**. Neither pattern collides with a tag. All NaNs print as `nan`.
-- `is_ptr(v) := tag(v) == 0xFFFC`. Truthiness: only nil and false are falsy.
-- Semantics, defined by the rules in `gen/semantics.qz`:
-  - int ⊕ int gives an int32, or falls through to double on overflow. Any double operand gives a double. `DIV` always gives a double.
-  - Comparisons are numeric across int and double.
-  - `EQ`/`NE`: numbers compare numerically; the same non-numeric tag compares bits; different type categories are a literal false/true, decided from the types alone.
-
----
-
-## 4. Wordcode
-
-Each instruction is a `uint16_t`: `op = w >> 8`, `a = w & 0xFF`. Register-banked opcodes take 8 consecutive opcode numbers (`BASE + k`). `EXT hi` widens the next operand to 16 bits; the assembler emits it automatically.
-
-Names marked **(paper)** are the paper's. The paper names only a subset, so the rest extrapolate its conventions: `_S` takes stack operands, `_SI` takes a stack operand plus an immediate, `_R` is register-banked.
-
-| Opcode | Operand | Effect |
-|---|---|---|
-| `NOP`, `EXT` | –, hi | |
-| `PUSH_R` (paper) ×8 | – | push R[k] |
-| `POP_R` (paper) ×8 | – | R[k] = pop |
-| `INC_R` (paper) ×8, `DEC_R` ×8 | – | R[k] ±= 1 |
-| `ADD_RI` ×8 | i8 | R[k] += i8 |
-| `MOVI_R` ×8, `MOVK_R` ×8 | i8, k | R[k] = int / K[k] |
-| `LDL_R` ×8, `STL_R` ×8 | n | R[k] = L[n] / L[n] = R[k] |
-| `PUSH_L`, `POP_L` | n | push L[n] / L[n] = pop |
-| `PUSH_I`, `PUSH_K`, `PUSH_NIL/TRUE/FALSE` | i8, k, – | push |
-| `DUP`, `DROP`, `SWAP` | – | |
-| `ADD_S` (paper), `SUB_S`, `MUL_S`, `DIV_S` | – | tos0 = tos1 op tos0 |
-| `ADD_SI`, `SUB_SI`, `MUL_SI` (paper) | i8 | tos0 = tos0 op i8 |
-| `LT_S LE_S GT_S GE_S EQ_S NE_S` | – | tos0 = tos1 op tos0 (bool) |
-| `NEG_S`, `NOT_S` | – | unary on tos0 |
-| `JMP`, `JF`, `JT` | off | branch (JF/JT pop) |
-| `CALL_STATIC` (paper) | k | call K[k] (a closure); args in R; depth must be 0 |
-| `CALL_S` | nargs | callee = pop; depth must be 0 after the pop |
-| `TAILCALL_STATIC` | k | O(1)-stack tail call to K[k] (reuses `fp` and `g_vm.cf`, forwards multi-returns); depth must be 0 |
-| `TAILCALL_S` | nargs | O(1)-stack tail call to popped callee (reuses `fp` and `g_vm.cf`, forwards multi-returns); depth must be 0 after the pop |
-| `RET` (paper) | – | return 1 value (`R[0]`, sets `g_vm.nrets = 1`); depth must be 0 |
-| `RET_N` | n (0..8) | return `n` values (`R[0]` + `R[1..n-1]` into `g_vm.rets[1..n-1]`, sets `g_vm.nrets = n`); `n = 0` sets `R[0] = nil, nrets = 0`; depth must be 0 |
-| `RET_PASS` | – | tail-forward `R[0]`, `g_vm.nrets`, and `g_vm.rets[1..nrets-1]` unchanged; depth must be 0 |
-| `GET_RET` | k (0..7) | push return value `k` (`R[0]` if `k == 0`, else `g_vm.rets[k]` if `k < g_vm.nrets`, else `nil`) |
-| `PUSH_NRETS` | – | push `g_vm.nrets` as int32 |
-| `ITER` | – | resolve iterable on `tos0` into `(step, state)` (`tos0 = step`, `rets[1] = state`, `nrets = 2`): closure → `(fn, nil)`; table/grow with `@meta.@iter` → calls `@iter(v)`; standard `grow` → built-in `@grow_iter` |
-| `GETG`, `SETG` | g | globals (`SETG` on a const global is a load error) |
-| `NEWOBJ`, `GETF`, `SETF` | –, sym, sym | shaped objects |
-| `NEWGROW`, `GETI`, `SETI`, `PUSH` | kind, –, –, – | `grow` buffers (`u8`/`i32`/`f64`/`val`) |
-| `CHECK`, `IS` | –, – | runtime type assertion / predicate (first-class types, struct tables, unions, `@check`) |
-| `NEWCLO`, `SETU`, `GETU` | k, i, i | flat closures: allocate closure for `K[k]`, write `clo->upv[i]`, push `cf->closure->upv[i]` |
-| `PRINT` | – | pop and print |
-
-- **Constants are per proto** (paper: `cf->closure->proto->consts`). Literals are numbers, `nil`/`true`/`false`, `sym.<field>` (interned symbol ID, including `sym.@meta`), `"str"` (string `grow(u8)`), function names, const global names, or `(ct k)` (in-process comptime constant).
-- **Quartz-DSL `.qasm` assembly syntax (valid `.qz` DSL subset, zero string names):** `.qasm` is a strict syntactic subset of Quartz (`.qz`) opened-vocabulary DSL code (`--` line comments, `module: ... end`), parsed standalone by `boot/asm.qz` (zero front-end dependency) AND runnable natively inside `.qz` (see [examples/qasm_dsl.qz](examples/qasm_dsl.qz)) where Quartz `for`/`if`/`fun` act as hygienic compile-time macros:
-  - **Declarations (all lexical `<head> <name> = <args>` / `let` bindings, zero strings):** `global g = 0`, `const k = 10`, `proto f = 1` / `proto f = [params = 1, upvs = 2]`, `define f [locals = M]: ... end`, `func f = [params = N, locals = M, upvs = K]: ... end`, `local x = ()`, `label top = ()`, `entry main`.
-  - **Dual folded + flat stack forms & bare atoms:** folded expressions use curried juxtaposition (`(add (mul r0 3) r1)`, `(sub.i r0 1)`, `(obj.get pt sym.x)`, `(clo.new affine [r0, r1])`, `(ret (add a r0))`) with bare atoms in expression position (`r0..r7` → `PUSH_R`, named local → `PUSH_L`, `-128..127` → `PUSH_I`, `nil`/`true`/`false` → `PUSH_NIL/TRUE/FALSE`, `sym.f` / const / function / other literal → `PUSH_K`, and `ret r0` → bare `RET`). Flat stack-popping forms use fixed-arity `.s` / `()` (`add.s ()`, `sub.si 1`, `dup ()`, `drop ()`, `swap ()`, `obj.new ()`, `obj.get.s sym.x`, `obj.set.s sym.x`, `ret.s ()`, `ret.pass ()`, `io.print.s ()`).
-  - **Structured control flow & labels:** `block exit: ... end`, `loop top: ... end`, `when cond: ... end`, `branch cond (do ... end) (do ... end)`, `br top`, `br_if lbl cond`, `br_unless lbl cond`, plus explicit `bind L` / `jmp L` / `jt L` / `jf L`.
-- **Verifier (MUST pass before compilation):**
-  - Stack depth is consistent at every join, within 0..3 (the paper's `tos_depth` range), and 0 at CALL and RET (`RET`, `RET_N`, `RET_PASS`).
-  - Register definedness: an 8-bit forward dataflow, intersected at joins. Reading a dead register is a load error. A CALL defines r0 and leaves r1..r7 as they were (register windows, §8). The verifier also records each function's register write mask (`wmask`), per-pc 8-bit register liveness (`live`), and per-pc 8-bit multi-return liveness (`ret_live`: bit 0 = `nrets`, bits 1..7 = `rets[1..7]`), and the loader computes shape purity.
-  - Branch targets are instruction starts. Indices are in range (`GETU` < `proto->nupv`). A `CALL_STATIC` callee is a 0-upvalue closure; a proto with `nupv > 0` may only be referenced by `NEWCLO` (never leaked via `PUSH_K`, `MOVK_R`, or global initializers).
-
----
-
-## 5. Frames
-
-`CallFrame { fp, closure }`. **The return address lives on the native stack:** VM calls are real x86 `call`/`ret` (§8), so the CPU's return-stack predictor works.
-
-- **Call:** a non-inlined call pushes a CallFrame, sets `fp += 8·(fp_bias + nlocals(innermost))`, and executes a native `call`.
-- **Prologue:** `PROLOGUE_n` (straight-line for n ≤ 8; a loop above that) checks the stack limit and nil-initializes the locals.
-- **Return:** `RET` is `g_vm.cf--; ret` with r0 in rax.
-- **After the call:** the call tile reloads `fp` from the callee's CallFrame and moves rax into r0. Every other register is re-created as undefined (`__asm__("" : "=r"(…))`), so Clang keeps nothing alive across the call.
-- **Top level:** the entry function's `RET` returns straight to C.
-- **Errors** `longjmp` out.
-
----
-
-## 6. Facts
-
-### 6.1 Lattice (paper §4.1)
-
-`FACT_CONST(Val)` ⊑ `FACT_VCLO(id)` / `FACT_SHAPE(id)` / `FACT_CLOSURE(proto)` / `FACT_TYPED(tag)` ⊑ `FACT_DYN`.
-
-`FACT_DEAD` lies outside the lattice. It marks a register whose content is meaningless: r1..r7 after a call, unused args, and scratch slots above depth that nothing aliases (and no virtual closure or virtual return references). A dead register is never read, never materialized, and never a GC root.
-
-`BbvContext = { depth, ltag[16] (the paper's fp_tags), lvclo[16], lisc/lval[16], reg[11], clo_slot, clo_vclo, clo_const, last_nrets, ret[8], vclos[8] }`. Each `reg` entry carries its fact and its representation (§7.8); `clo_slot` names the frame slot holding the active inlined capturing closure (or `0xFF` to read `g_vm.cf->closure`); `clo_vclo` / `vclos[8]` track up to 8 unallocated virtual closures (up to 8 upvalues each: `VU_CONST`, `VU_REG`, `VU_SLOT`, `VU_VCLO`) that stay unallocated when inlined or passed via `CALL_VCLO` and only materialize on escape; `last_nrets` / `ret[8]` track virtual extra return values (`VR_MEM`, `VR_CONST`, `VR_REG`, `VR_VCLO`) across inlined multi-return calls and `ITER`.
-
-`FACT_TYPED(tag)` uses the value tags (INT, DBL, NIL, BOOL, TABLE, CLOSURE, GROW, ACTOR). A field load gives `TYPED(field tag)` straight from the shape (§9). `FACT_CLOSURE(proto)` records a closure's immutable `Proto*` (produced by `NEWCLO` or a `GUARD_PROTO` peek), survives every call unchanged, and enables inlining and representation-specialized direct calls on capturing closures. `FACT_SHAPE(id)` also records `grow` element kind (`GK_U8`/`GK_I32`/`GK_F64`/`GK_VAL`) when `tag == TG_GROW`.
-
-### 6.2 Version keys
-
-- **Shared versions** are keyed by `(proto, pc, inline_stack, fp_bias, BbvContext)`. Aliases are flushed before the lookup. Scratch slots at or above depth are scrubbed to **DEAD**; the paper says DYN, but DYN would make junk registers GC roots.
-- **Private continuations** (PEEK/OVERFLOW) start from a full JitState snapshot, aliases included.
-
-### 6.3 Soundness invariant (MUST)
-
-No compiled assumption can become false while code relying on it is reachable:
-
-- **S1. CONST sources:** literals, proto constants, const globals, and folds of CONSTs. A mutable global is never CONST.
-- **S2. SHAPE:**
-  - A shape-transitioning `SETF` (new field, or a mismatched tag widening a field to ANY) sets the target's shape and widens every other SHAPE to `TYPED(TABLE)`.
-  - A `SETF` whose value tag matches the field tag (or the field is ANY) keeps all shapes.
-  - Non-inlined calls and generic helpers widen every SHAPE, except a call to a **shape-pure** function (no `SETF`, no `CALL_S`, static callees shape-pure; a fixpoint computed at load), which can change no shape.
-  - Facts saved in inline frames (§8) are widened together with the registers, so restoring them at the inline RET is sound.
-- **S3.** `ltag` changes only by stores to that local.
-- **S4.** Peeked facts are guarded before use.
-- **S6. Constant fields:** see §9.1.
-- **S5. Field tags:** every object on shape *s* holds, in each field *i*, a value whose tag is `field_tag(s, i)`, or the field is ANY. The runtime store path (`table_set`) and the compiled `SETF` keep this by the same rule (§9), so a `GUARD_SHAPE` alone justifies the typed fact on a load.
-
-Under S1–S4, no assumption is ever invalidated.
-
----
-
-## 7. The single-pass compiler
-
-### 7.1 State, aliases and the stack slots
-
-**Disjoint-Set invariant (MUST, paper §4.2):** `ABS_ALIAS(src)` names a physical register whose slot is Live (DYN, TYPED or SHAPE). It never names an ALIAS, a CONST or a DEAD slot.
-
-- **assign(dst ← src):** 0 bytes. A CONST is copied; `ALIAS(x)` is copied as `ALIAS(x)`; a Live src gives `ALIAS(src)`. If src is `ALIAS(dst)`, this is a no-op.
-- **evict(dst):** if any slots alias dst, emit one `MOV_RR first, dst` and retarget the rest. This runs before any tile physically writes dst. It also runs before an *assign* changes the state of a Live, aliased dst. The paper doesn't say what happens there, and leaving the aliases in place would break the invariant (§16, item 9).
-- **Constant locals:** for locals `0..15` (`NLOC = 16`, tracked via `uint16_t lisc` bitmask) the compiler also remembers a CONST stored there (the store still happens, so memory stays valid for the GC and for bails); reading the local gives the constant. Part of version keys and inline frames; cleared at back-edges (`materialize_consts`) so mutable loop counters keep their `ltag` without cloning per constant value.
-- **Liveness** (from the verifier: for each pc, the registers read later on some path, `live`, plus `ret_live` for `nrets` and `rets[1..7]`). At every block exit (and immediately after instructions when `ret_live` drops to 0), dead extra returns and registers dead at the target(s) are dropped before the flush, so an alias or extra return nobody reads costs no `MOV` or memory store, and version keys only hold live state. A dead register that others still alias (or a live `VClo`/`VRet` references) is kept alive until freed. Inside inlined code, a caller's register counts as live if the caller reads it after the call and no callee in between writes it.
-- **Virtual extra returns (`VRet`):** when an inlined callee executes `RET_N n` (or `ITER` sees a known closure), live extra returns `1..n-1` are recorded in `js->ret[1..n-1]` as `VR_CONST`, `VR_VCLO`, or `VR_REG(p)` (keeping the physical register and its unboxed representation `REP_INT`/`REP_PTR`/`REP_F` and `K_SHAPE` intact). `GET_RET k` aliases the register, returns the constant, or hands back the `K_VCLO` with zero emitted instructions; `PUSH_NRETS` folds `last_nrets` to a constant. If a `VR_REG(p)` register is about to be overwritten (`prep_write` or `reload_window`), `evict_vrets` relocates it to a free `r1..r7` (avoiding registers being reloaded) and only spills to `g_vm.rets[]` + `g_vm.nrets` (`flush_vrets`) if all 7 are busy, on `widen_generic`, before escaping `RET_PASS`, or before a generic helper that could run a metamethod.
-- **flush** (block exit, non-inlined call, back-edge): every ALIAS becomes a `MOV_RR`. CONSTs are materialized with `MOV_IMM` at back-edges, for call arguments, and before entering a generic version. Cycle-free by the invariant.
-
-**Static stack binding: stack slot k is register `t[k]`; `TOS(p) = t[depth-1-p]`.** (v4, at your request: this replaces the Ertl tos0-top cache restored in v2.)
-
-- **push:** `depth++`; the new value goes into `t[depth-1]`. Nothing moves.
-- **pop:** `depth--`; the slot above the new depth stays Live if something aliases it, otherwise it becomes DEAD.
-- **binary op:** `TOS(1) ← TOS(1) op TOS(0)`, then pop. The result lands where the left operand was.
-- **`POP_R k`:** `R[k] = ALIAS(TOS(0))`, then pop, exactly as in the paper's trace.
-- **`DUP`:** push, then `TOS(0) = ALIAS(TOS(1))`, 0 bytes.
-- Because a slot's register never depends on how deep the stack was when the value was pushed, there are no shift MOVs and no shift-induced evictions.
-
-### 7.2 Three-address residual code (paper §3)
-
-A binary primitive `dst = a p b` (for `ADD_S`: `dst = TOS(0)`, `a = TOS(1)`, `b = TOS(0)`):
-
-1. Both CONST: fold with `prim_fold2`. 0 bytes.
-2. Otherwise establish tags (known, or peeked and guarded; §7.4), and `prim_select` picks the rule.
-   - **`lit` rules** (e.g. `EQ` across different type categories) fold from the types alone.
-3. Operand forms:
-   - `RR(dst, ra, rb)` with both operands in registers.
-   - `RI`/`RK(dst, ra, imm)` with a CONST b.
-   - A CONST a uses the commuted form, or the mirrored comparison: `RI(dst, rb, imm=a)`.
-   - Other CONST operands are materialized into their own slot's register, whose content is dead.
-4. Aliases among the dying operands aren't evicted; other aliases of dst are. When the next bytecode instruction is a non-branch-target `POP_R k` (and `k` has an f-home when emitting double-bank tiles), the compiler fuses `BINOP_S`/`BINOP_SI` + `POP_R k` directly into 3-address destination `r<k>`, skipping the intermediate `t[depth]` write and copy. Overflowing int tiles bail to an OVERFLOW continuation.
-
-Your worked trace reproduces verbatim (`tests/t16_paper_trace.qasm`, `--uops`): `ADD_S` on `CONST(33)` and `ALIAS(r1)` emits exactly `ADD_RI t0, r1, 33`, and the call, `INC_R`, `RET`, `MUL_SI`, both `PUSH_R` and the `POP_R` emit nothing.
-
-### 7.3 Bail safety (MUST)
-
-- A tile that can bail writes no register on its bail path.
-- Earlier tiles of the same instruction write only registers that are dead in the pre-instruction state.
-- So a bail re-executes the instruction from the pre-instruction JitState with no repair. Guards come first.
-
-### 7.4 Lazy peeking, guards, chains
-
-- **Defer:** when an instruction needs the tag or shape of a DYN/TYPED slot, compilation stops at a PEEK stub.
-- **Resolve:** when the stub runs, the resolver sees the real register values. It emits `GUARD_<tag>` / `GUARD_SHAPE` and compiles the rest from the pre-instruction state with the slot refined.
-- **Chains:** the guard bails to a sibling PEEK stub, forming a chain.
-- **Overflow:** OVERFLOW stubs re-execute the instruction skipping int rules (`prim_select(..., skip_iovf)`).
-- **Cap:** continuations count against the version cap of their pc.
-
-### 7.5 Branches
-
-- **Fused compare + JF/JT** (when the JF/JT isn't a branch target): `B<cc>_RR` or `B<cc>_RI` for ints (JF uses the int negation `prim_ineg`; a CONST left operand uses `prim_mirror`). For doubles, `FB<cc>_RR` / `FBN<cc>_RR` (negated, because with NaN `!(a<b)` is not `a>=b`). BITS/generic comparisons compute a bool and branch on truthiness.
-- **Edge splitting:** the branch reads its condition registers *before* the pops. A dry run of pops plus flush finds every register they would write. If one of them is a condition register, the branch is emitted first and each edge does its own pops and flush; the taken edge does this in an adapter in the stub arena.
-- **In-place resolution:** if a stub's only referrer is a `JMP` whose end is the arena cursor, the resolver rewinds over it and compiles the target there.
-- **Back-edges** widen CONST to TYPED and materialize. A fallthrough into a branch target ends the block.
-
-### 7.6 Widening & unified power-of-two JIT caps
-
-All compiler caps share four clean power-of-two tiers:
-
-- **`4`:** `MAX_INLINE_DEPTH` (max nested inline frames), `MAX_SELF_INLINE` (default max self-recursive unroll depth).
-- **`8`:** `MAX_VCLOS` (live virtual closures), `MAX_VCLO_UPVS` (upvalues per virtual closure), `UBUF_CAP` (peephole superinstruction fusion window).
-- **`16`:** `NLOC` (tracked frame locals for `ltag`/`lisc`/`lvclo`), `MAX_STUB_SITES` (max branch sites per stub).
-- **`64`:** `CAP` (versions + continuations per bytecode pc), `MAX_INLINE_WORDS` (max callee bytecode words to inline).
-
-On a miss at `CAP`, every slot widens to DYN (an adapter materializes CONSTs, virtual closures, and virtual extra returns first), routed to one generic version. At a capped pc, an instruction that would need to peek uses a generic tile instead.
-
-### 7.8 Representations (unboxed registers)
-
-The fact fixes *which* value a Live register holds; the representation fixes *how* it holds it:
-
-| rep | Allowed for | Register content |
-|---|---|---|
-| BOX | any fact | NaN-boxed `Val` in the GPR |
-| INT | TYPED(INT) | raw int32, zero-extended, in the GPR |
-| PTR | TYPED(TABLE/CLOSURE), SHAPE, CLOSURE | raw object pointer in the GPR |
-| F | TYPED(DBL), slots with an f-home | raw double in the slot's f-home (GPR content dead) |
-
-- **Representation is part of the version key.** A loop-carried int stays raw across the back-edge, and back-edge materialization of CONSTs uses the preferred representations (raw int; double in its home), so the loop compiles once.
-- **Producers:**
-  - Int tiles accept BOX or INT inputs (they read the low 32 bits) and produce INT.
-  - Double-bank tiles (`X<op>_FFF/_FFK`, `X<cmp>_GFF`, `XB<cc>_FF`, `XNEG_FF`) produce F.
-  - `ALLOC_TABLE` and `ALLOC_CLOSURE` produce PTR.
-  - Memory loads produce BOX.
-- **Boxing is tile removal in reverse:** a value is boxed only where it leaves registers.
-  - Stores box on the way (`STORE_FP_I/_P/_F`; the register keeps its representation).
-  - Values are boxed for dynamic call arguments and the return value, for generic helpers, `PRINT`, `SETG`, bit comparisons, field *values*, and `SETU` values.
-  - Field and closure objects are unboxed in place (`UNBOX_PTR`), so a loop over one object masks the pointer once.
-  - Inlined calls keep everything unboxed.
-- **In-place changes are value-preserving:**
-  - The conversions are `BOX_INT`, `BOX_PTR`, `UNBOX_PTR`, `G2F` and `F2G`.
-  - Aliases share their source's representation.
-  - A conversion inside an instruction also updates the pre-instruction snapshot and drops that instruction's pending bail stubs, so a later bail resumes from the converted state (bail safety, §7.3).
-- **Placing double operands:** a boxed double with a free f-home moves there in place and stays. An int or constant operand is converted (`I2F`, `FMOV_IMM`) into a free f register: any f register whose home slot isn't currently rep F. If none is free, or the destination has no home, the GPR tiles (`F<op>_RR`, `D<op>_RR`) on boxed values are used.
-- **GC:** at a safepoint, BOX registers go in the live mask and PTR registers in the raw mask. The non-moving GC marks raw pointers without modifying registers. INT and F registers are never roots.
-
-### 7.7 Stubs
-
-- Kinds: EDGE, PEEK, OVERFLOW, RETURN, ENTRY, ERR_CALL, ERR_ARITY. A resolved stub caches its result.
-- **Tier 0:** `LAZY_STUB` stores its `StubInfo*` and jumps to the asm `vm_resolve_tramp`, which spills, calls `jit_resolve`, reloads and jumps.
-- **Tier 1:** the `LAZY_STUB` handler calls `jit_resolve` directly.
-- The JIT never allocates GC objects.
-
----
-
-## 8. Calls and inlining (paper §5)
-
-- **CALL_STATIC** pushes a frame and executes a native `call` to an entry version keyed by the argument facts **and representations** (v4). Arguments are not boxed: a raw int, a raw pointer or a double in its home (`f0..f4` for `r0..r4`) is passed as it is, and the callee's entry version is compiled for exactly those representations. CONST arguments are materialized unboxed. DYN arguments are boxed (there is nothing to unbox to). The entry key is computed after the arguments are materialized. Execution falls through into the reloads of the saved window (below), then into the return continuation: a shared version with r0 DYN (boxed) and r1..r7 as reloaded. **RET stays boxed.**
-- **CALL_S** resolves its callee in four tiers:
-  0. **Primitive type constructors (`int x`, `dbl x`):** when the callee is `FACT_CONST(T_INT)` or `FACT_CONST(T_DBL)` (with 1 argument) and the argument tag is known numeric, the compiler directly emits `F2I` (for `int` on `DBL`, trapping on NaN/out-of-range), `I2F` (for `dbl` on `INT`), or an identity move (0 tiles when already the target type), completely bypassing `CALL_META` and shape widening.
-  1. `FACT_CONST(clo)` or `FACT_CLOSURE(proto)` with matching arity: inlined if eligible, otherwise a direct representation-specialized `CALL_STATIC` (0-upvalue or constant closure) or `CALL_CLO` (runtime capturing closure, setting `cf->closure = clo` from a register).
-  2. `DYN` / `TYPED(CLOSURE)` below the version cap: lazy-peeks the callee's `Proto*`, emits `GUARD_CLOSURE` (if needed) + `GUARD_PROTO(_P)` (bailing to a sibling peek stub for polymorphic call sites), refines the slot to `FACT_CLOSURE(proto)`, and dispatches through (1).
-  3. Generic fallback (at the cap, `--no-facts`, non-closure, or arity mismatch): `GUARD_CLOSURE`, `GUARD_ARITY` (bails go to error stubs), then `CALL_DYN`, a native indirect `call` through `proto->entry` with boxed arguments.
-- **Tier 1:** the interpreter does the same with a native `call vm_dispatch` from the call handler, and the `RET` handler returns to it.
-- **Stack checks** bail to a shared `ERROR_STACK` tile.
-- **Register windows** (requested; §16, item 10). The register file is the top frame's window: a call gives the callee a fresh window, and the caller's r1..r7 are there again after the call. r0 carries the first argument in and the result out. Cost rules:
-  - **Only runtime values that are read later are saved.** A CONST register is a fact and survives as one; DEAD registers, and registers the caller never reads after the call (liveness, §7.1), are skipped and become DEAD.
-  - **Non-inlined calls & shape-epoch preservation:** (`CALL_STATIC`, `CALL_CLO`, `CALL_DYN`) store every Live `r1..r7` just above the caller's locals (`STORE_FP_*` box on the way to memory), and the callee's frame starts after them, so the call tile's callee-frame offset is per site. After the call they are reloaded eagerly — using direct `LOAD_FP_P` (raw `REP_PTR`) for known pointers and `LOAD_FP_F` (raw `REP_F`) for doubles with an f-home, or `LOAD_FP` (`REP_BOX`) otherwise. For shape-impure callees, any surviving `K_SHAPE` (table or `grow` kind) is preserved without re-guarding each object via a single GC-safe **shape epoch** slot (`SAVE_EPOCH_FP` before the call, `CHECK_EPOCH_FP` after, bailing to a widened fallback stub only if `g_vm.shape_epoch` changed; only non-fresh shape/grow-kind transitions execute `BUMP_EPOCH`). `FACT_CLOSURE` always survives.
-  - **Inlined calls** save only the caller's Live registers that the callee writes: its write mask `wmask`, computed by the verifier. Saves go between the two frames (`fp_bias` grows by their count). When inlining a capturing closure (`q->nupv > 0`), one additional slot right after the saved registers holds its boxed `ObjClosure*` (recorded in `js->clo_slot`, saved/restored in `IFrame.clo_slot`), so `GETU` inside the inlined body emits `LOAD_FP_UPV` instead of reading `g_vm.cf->closure`. Registers the callee doesn't write keep their facts, aliases and representations through the inlined body at no cost. The inline frame records the saved and CONST facts, and is part of the version key. Saved facts are widened in step with the registers (S2), so at the inline RET they are restored exactly, SHAPE included: a field read on a reloaded object needs no new shape guard.
-  - **No stale slots:** a call site writes exactly the slots it saves, so the GC (which scans every data-stack slot below the frame top, §11) never sees a value left by an earlier frame, and no prologue nil-fills a save area.
-  - **Eager reload**, not lazy: a lazy "value is in slot k" fact would touch every register read in the compiler; measured cost is a few loads per non-inlined call.
-- **Inlining** (known `Proto*`, ≤ 64 words, depth < 4, bias ≤ 255). **Recursive calls are inlined too** (v4): a proto may appear at most `jit_self_inline` times (default 4, `--self-inline=N`) on the inline stack, counting the outer function; beyond that the call is a direct `CALL_STATIC` / `CALL_CLO` to the shared entry version.
-  - **CALL:** push `{ret_pc, proto, fp_bias, ltag}` and set `fp_bias += nlocals(caller)`. The only output is `STORE_FP_IMM nil` per callee local (GC safety).
-  - **Inline RET:** saved registers are reloaded, CONST ones get their facts back, other registers the callee wrote become DEAD; restore the frame.
-  - Frame accesses patch `8·(fp_bias + slot)`.
-
----
-
-## 9. Objects and shapes
-
-- `ObjTable { header(shape in aux), ext, slot[4] }` (48 B); `ObjArray`; `ObjClosure { header(nupv in aux), proto, upv[] }` (16 + 8·nupv B).
-- **A global transition tree of typed shapes** (v4). A shape is a path of `(sym, tag)` edges from the root; each field records the tag of the values it holds, or `ANY`. Transition key: `(parent, sym, tag)`.
-- **Store rule** (identical in `table_set` and in compiled `SETF`), for value tag *v*:
-  - **New field:** transition to `child(s, sym, v)`.
-  - **Existing field, tag == v or ANY:** stay on *s* (fast path, plain `SET_FIELD`).
-  - **Existing field, tag != v:** transition to the sibling `widen(s, i)`, the shape with the same path but field *i* set to ANY (compiled as `SET_FIELD_ADD`: the store and the shape write).
-- **Loads:** `GET_FIELD` on `FACT_SHAPE(s)` gives `FACT_TYPED(field_tag(s, i))` with no type guard; an ANY field gives DYN. An absent field folds to CONST nil.
-- **Fast paths:** `GET_FIELD` / `GET_FIELD_EXT` / `SET_FIELD` / `SET_FIELD_EXT` / `SET_FIELD_ADD`, with field offsets and shape ids patched into instruction immediates. An ext-array field whose shape changes takes the generic helper.
-- **Allocation:** `NEWOBJ` is `ALLOC_TABLE` (an Immix bump allocation) with fact `SHAPE(0)`.
-
-### 9.1 Constant fields (requested with opened vocabularies)
-
-- A field may also record a **constant closure**. Invariant (S6): every object on a shape whose field i is constant v holds exactly v in field i.
-- **Store rule** (identical in `table_set` and in compiled `SETF`): a new field stored with a closure goes to the constant child for that closure, unless a constant child for a different closure already exists, in which case it goes to the plain child; so there are at most two children per (shape, field, tag) and shapes cannot explode when many closures are stored. Storing anything but v into a constant field moves to the sibling where the field is plain (tag kept if it matches, otherwise ANY).
-- **Loads:** `GET_FIELD` on `SHAPE(s)` with a constant field gives `CONST(v)` with no load. A call through it is then a static call, inlined like any other: a vocabulary's words cost nothing compiled.
-- **Compiled stores** need the stored closure at compile time to know the new shape; when it is not a CONST, the store goes through `GENERIC_SETF` and the runtime decides.
-- Only closures become constants. Because the GC is non-moving (§11) and traces constant shape fields (`shape_trace`), both 0-upvalue and capturing closures may be constant fields and embedded in compiled code without moving or dangling.
-
----
-
-## 10. Micro-op templates & superinstruction fusion
-
-**293 templates generate 94,182 variants** over 11 GPRs and 8 f registers (spec strings like `"Df Af Bf"` select the bank per argument):
-
-| Args | Variants per template | Used by |
-|---|---|---|
-| `das` | 1,331 | 3-address binary primitives, `grow` indexed loads/stores |
-| `Df Af Bf` | 512 | double-bank 3-address arithmetic (`X<op>_FFF`) |
-| `da` / `ds` | 121 | immediate/unary primitives, moves, fused branches, fields, superinstructions |
-| `d` | 11 | single-register guards, boxing, loads/stores |
-
-The JIT tier is **4.90 MB** (`5,135,025` bytes) of machine code across 16 stencil chunks.
-
-| Family (from rules) | Tiles |
-|---|---|
-| int overflow / wrapping rules | `ADD_RR` `ADD_RI` `SUB_RR` `SUB_RI` `MUL_RR` `MUL_RI`, `NEG_R`; bail-free wrapping `WADD/WSUB/WMUL_RR/_RI`, `WNEG_R` (for `@micro`) |
-| double rules | `X<op>_FFF` `X<op>_FFK` (double bank `f0..f7`), `F<op>_RR` `F<op>_RK` (boxed int-or-double, GPR fallback), `D<op>_RR` `D<op>_RK` (boxed doubles) |
-| double compare (bank) | `X<cc>_GFF` (bool), `XB<cc>_FF`, `XBN<cc>_FF` |
-| representations & casts | `BOX_INT` `BOX_PTR` `UNBOX_PTR` `G2F` `F2G` `FMOV` `FMOV_IMM` `I2F` `F2I` `LOAD_FP_P/_F` `STORE_FP_I/_P/_F` |
-| int compare | `<cc>_RR`, `<cc>_RI` (bool result); `B<cc>_RR`, `B<cc>_RI` (fused branch, e.g. the paper's `BLT_RI`) |
-| double compare | `F<cc>_RR`; `FB<cc>_RR`, `FBN<cc>_RR` |
-| bits / not | `EQ_BITS_RR`, `NE_BITS_RR`, `FNEG_R`, `NOT_R` |
-| generic (dyn) | `GENERIC2` `GENERIC2_K` `GENERIC1` `GENERIC_GETF` `GENERIC_SETF` `GENERIC_GETI` `GENERIC_SETI` `GENERIC_PUSH` `GENERIC_CHECK` `GENERIC_IS` `GENERIC_SETU` `GENERIC_ITER` `CALL_META` |
-| movement / guards / epoch | `MOV_RR` `MOV_IMM` `SWAP_RR` `LOAD_FP` `STORE_FP` `STORE_FP_IMM`, `BUMP_EPOCH` `SAVE_EPOCH_FP` `CHECK_EPOCH_FP`, `GUARD_INT/DBL/NIL/BOOL/CLOSURE/TABLE/GROW/ACTOR(_K)/SHAPE(_P/_K)/PROTO(_P)/ARITY/GROW_STD_ITER` |
-| objects / `grow` / closures / globals | `GET_FIELD(_EXT)` `SET_FIELD(_EXT/_ADD)` `SET_SHAPE` `ALLOC_TABLE` `ALLOC_GROW` `GROW_LEN` `GROW_GET/SET/PUSH_U8/I32/F64/VAL` `GROW_SET_VAL_K` `ALLOC_CLOSURE` `LOAD_UPV` `LOAD_FP_UPV` `COPY_FP_FIELD` `LOAD_GLOBAL` `STORE_GLOBAL(_K)` |
-| multi-return | `RET_0` `RET_PASS` `RET_2..RET_8` `STORE_RET(_K/_I/_P/_F)` `STORE_NRETS` `LOAD_RET` `LOAD_NRETS` |
-| control & FFI | `JMP` `BR_TRUTHY` `BR_FALSY` `CALL_STATIC` `CALL_CLO` `CALL_DYN` `TAILCALL_STATIC` `TAILCALL_CLO` `TAILCALL_DYN` `CALL_C` `CALL_FFI_*` `CALL_CSTRUCT` `RET` `PROLOGUE_0..8` `PROLOGUE` `LAZY_STUB` `ERROR_STACK` `ERROR_TYPE` `ERROR_BOUNDS` |
-| superinstructions (peephole window `UBUF_CAP = 8`) | Back-end-agnostic 2- and 3-op fusions emitted directly by `uop_try_fuse()` for both JIT and `--interp` (e.g. `MOV_RR_JMP`, `ADD_RI_MOV`, `LOAD_FP_ADD_RR`, `LOAD_FP_UNBOX_PTR`, `GUARD_INT_INT`, `G2F_XMUL_FFF`, `I2F_XADD_FFF`, `XADD_FFF_F2G`, …); disabled with `--no-super` |
-
-- **Holes (tier 0):**
-  - `HOLE_NEXT/TARGET/BAIL` are `rel32`.
-  - `HOLE_A/B/C` are `R_X86_64_32/32S` immediates or displacements.
-  - `HOLE_K64/K64B` are `movabs` via inline asm (`R_X86_64_64`).
-  - Runtime symbols can be PC32, 32, 32S or 64.
-  - A relocation against `.rodata` or a section symbol is a build error.
-- **Strip rule (MUST):** strip the last 5 bytes only if they are `E9` plus a PC32 relocation to `HOLE_NEXT` at `len-4`.
-- **Branch inversion:** the C compiler may lay out `if (c) EXIT(); NEXT();` so the common path takes a branch: `jcc NEXT; jmp EXIT` at the tail, or `jcc +5; jmp EXIT` mid-stencil (clang 22 does both for every guard, compare-and-branch and overflow check). The extractor rewrites the first form to `j!cc EXIT` (5 bytes shorter; NEXT falls through) and the second to `j!cc EXIT; nop` (same length, so no offsets move). It does this only if no internal branch can target the removed `jmp`, checked by scanning every byte for a branch encoding (unrelocated displacements only), so a false match just leaves the stencil as it was. On `bench/loop` this takes the loop from 4 taken branches per iteration to 1 (194 → 71 ms).
-- **Operands (tier 1):** a handler address word, then one operand word each, in the order A, B, C, K64, K64B, TARGET, BAIL. The generator derives each template's layout from its body.
-
----
-
-## 11. GC: Non-moving Immix mark-region
-
-- **Layout:** 32 KB blocks, 128 B lines. Lines 0–2 hold the block header and line marks.
-  - **Small** objects are bump-allocated into holes.
-  - **Medium** objects (≤ 8 KB) use an overflow block.
-  - **Large** objects are malloc'd and swept.
-- **Non-moving:** objects never relocate (no evacuation, forwarding pointers, or pin set). Compiled code and constant shape fields can hold closure pointers directly as long as they are traced as roots.
-- **Allocation fast path:** in the `ALLOC_TABLE` and `ALLOC_CLOSURE` tiles. The slow path spills all 11 GPRs into `regs[]`, calls `vm_alloc_slow(size, regs, fp, extent, livemask, rawmask)`, and reloads them. Clang saves and restores the f registers around the call itself. In tier 1, `regs[7]` is `g_r7`.
-- **Roots:**
-  - Registers in the live mask: Live slots in BOX representation only, never ALIAS, CONST or DEAD.
-  - Registers in the raw mask: raw pointers (PTR), marked in place without rewriting.
-  - `data_stack[0 .. fp + extent)` (including saved register windows and inlined closure slots).
-  - CallFrame closures and `g_vm.rets[1 .. g_vm.nrets - 1]`.
-  - Globals, every proto's template closure and constants, and constant closure fields in shapes (`shape_trace`).
-  - The fields of every immortal object (below).
-- **Immortal objects:** an object the compiler creates while folding (a `CONCAT` of two constant strings) becomes a CONST baked into the shared code arena, so no actor heap may own or free it. The JIT folds inside `gc_immortal_begin/end`; there `gc_alloc` mallocs the object outside Immix with `OF_IMMORTAL` and records it in a global registry. `visit_obj` skips immortal objects; every collection traces their fields instead, because a folded string is still mutable (`s << v` can widen it to `val` and store heap values). Buffers that `grow_reserve`/`grow_widen` give an immortal grow are immortal too. Header initialization goes through `OBJ_INIT`, which keeps the allocator's flags (`OF_LARGE`, `OF_IMMORTAL`).
-- **Precision:** frames are nil-initialized and pointers are recognized by `tag == 0xFFFC`. Tracing visits table `ext` and inline slots, array elements, and closure `upv[0..aux-1]`.
-- **Collection:**
-  1. Epoch marking with exact line spans.
-  2. A line-granular sweep into free and recyclable lists.
-  3. Heap limit = 2 × used blocks (minimum 64).
-
----
-
-## 12. Limits
-
-| | |
-|---|---|
-| Args / return values per call | 8 / 0..8 |
-| Scratch depth | 3 |
-| Locals per function | 255 (inlined region including bias ≤ 255; 16 tracked in `BbvContext`) |
-| Upvalues per closure | 255 (8 per virtual closure `K_VCLO`, max 8 live) |
-| Constants per proto / globals / symbols | 65,535 |
-| Branch range | ±32,767 words |
-| Inline depth / self-inline / callee size | 4 / 4 / 64 words |
-| Versions per pc | 64 |
-| Superinstruction fusion window | 8 ops |
-| Data stack / call stack | 1 M slots / 64 K frames |
-| Code arena + stub arena | 256 MB + 64 MB RWX, shared across actor threads via TLS |
-
----
-
-## 13. Command line
-
-Two binaries are built (`make`):
-
-1. **Standalone QuartzVM (`quartzvm`, shorthand symlink `qvm`)** — executes stack wordcode (`.qasm`), never links the front end (`boot/lang.qz`):
-   ```
-   qvm [--tier=jit|interp|stack] [--no-facts] [--no-super] [--self-inline=N] [--gc-stress]
-       [--uops] [--profile-uops] [--stats] [--time] [--dump FILE] <file.qasm>
-   ```
-2. **Quartz language CLI (`quartz`)** — compiles `.qz` via Transition-1 PE + embedded QuartzVM comptime, and runs, emits residual wordcode, or verifies:
-   ```
-   quartz [run|emit|check] [--tier=jit|interp|stack] [--emit-bc|-o FILE] [--no-pe] [--ct-tier=jit|interp]
-          [--no-facts] [--no-super] [--self-inline=N] [--gc-stress]
-          [--uops] [--profile-uops] [--stats] [--time] [--dump FILE] <file.qz>
-   ```
-
-| Command / Flag | Effect |
-|---|---|
-| `run` (default) | Compile `.qz` and execute on QuartzVM (`quartz` only). |
-| `emit` / `--emit-bc` / `--qasm` | Compile `.qz` and emit residual stack wordcode (`.qasm`) to stdout or `-o FILE`. |
-| `check` | Parse, partially evaluate, and verify wordcode without executing. |
-| `--tier=jit\|interp\|stack` | Select execution tier (shorthands `--jit`, `--interp`, `--stack`). |
-| `--no-pe` | Disable Transition-1 PE & comptime. Comptime evaluation is unbounded: closed pure code that diverges makes compilation diverge. |
-| `--ct-tier=jit\|interp` | Tier that runs comptime evaluation: `jit` (tier 0, default) or `interp` (tier 1). Same results on both. |
-| `--no-facts` | Turns Tier-2 tile removal off: everything DYN, generic tiles, no inlining, no fusion. |
-| `--no-super` | Disables the peephole superinstruction fusion pass (`uop_try_fuse`). |
-| `--profile-uops` | Runs tier 1 and prints top executed micro-ops and adjacent pairs to stderr. |
-| `--self-inline=N` | Maximum occurrences of one proto on the inline stack (default 4; 1 = no recursive inlining). |
-| `--gc-stress` | Forces GC collection at every allocation. |
-| `--uops` / `--stats` / `--time` / `--dump FILE` | Print residual micro-ops, JIT/GC stats, execution time, or dump the compiled code arena. |
-
----
-
-## 14. Verification
-
-- **Tests** (`tests/run.sh`): 26 `.qasm` (on standalone `qvm`) and 53 `.qz` (on `quartz`) programs × 14 modes (**1106 checks**, all passing):
-  - JIT, JIT `--no-facts`, JIT `--gc-stress`, JIT `--no-facts --gc-stress`, JIT `--gc-audit`, JIT `--gc-audit --gc-stress`;
-  - interp, interp `--no-facts`, interp `--gc-stress`, interp `--gc-audit`;
-  - stack, stack `--gc-stress`, stack `--gc-audit`, stack `--gc-audit --gc-stress`.
-
-  Every output must equal the test's `.expect` (there is no oracle: each test states what it expects). Tests named
-  `*_err*` must exit with an error. A `.emit` file lists substrings the residue must (or, with `!`, must not)
-  contain, and a `.roundtrip` marker requires `qvm` on the emitted `.qasm` to print the `.expect` too.
-  - **Coverage:** folding, overflow continuations, NaN and -0.0, inlining, recursion, dynamic calls, flat closures (`t23_closure.qasm`, `t32_lang_closure.qz`: multi-level captures, currying, capturing trailing blocks, tail and non-tail recursive capturing locals, polymorphic `CALL_S` proto guard chains, GC churn), shapes, guard chains, the version cap, Immix collection and line recycling, EXT operands, the paper's §7 trace, edge-split branches over a deep stack, raw-int, raw-pointer and double-bank representations, typed shapes (tag widening, aliases, ext fields, sibling shapes), register windows (registers read after inlined, recursive non-inlined and dynamic calls, in every representation, with a raw pointer across a collecting callee; shape facts across callees that change the caller's object through an argument, a global, and real recursive calls, and across a shape-pure call), and the three runtime errors.
-
-### 14.1 Benchmarks (best of 7, ms; `bench/run.sh`)
-
-Recorded when the reference interpreter (the oracle, since removed) was a tier; `bench/run.sh` now reports the stack
-VM in that column.
+Compilation and execution form a tower of small, well-separated representations:
 
 ```
-bench      jit  nofacts  interp  oracle  lua5.4    C-O2  (ms)
-fib         19       86      77     264     108       8
-loop        52     1210     190    2110     627      33
-dbl         85      832     109    1768     490      82
-field       42     1190     414    1914     551      17
-inline      81     1383     929    4252    2054      33
-alloc       45      616     135    1132     790      70
+  Source (.qz)
+      │  [boot/lang.qz]  lex, parse, resolve, AST lowering, sa_* scope proof
+      ▼
+  Wordcode Protos (in memory or .qasm)
+      │
+      ├──► Transition 1: Symbolic Stack VM  [boot/sym.qz + gen/semantics.qz (ss_*)]
+      │       Interprets the stack VM symbolically on Tier 1:
+      │       • known words      = ordinary runtime Val values
+      │       • unknown words    = SYM_U(loc) (0x7FFC)
+      │       • virtual objects  = SYM_V(id)  (0x7FFD)
+      │       Traces, constant-folds, beta-reduces, specializes cyclic calls,
+      │       and serializes surviving compile-time heap graphs to residual bytecode.
+      │       (Default for `quartz emit`; opt-in via `--pe` for `quartz run`.)
+      ▼
+  Residual Wordcode (.qasm text or direct Proto graph in memory)
+      │  [boot/asm.qz]   lex/parse (if .qasm), verify, thread, shape fixpoint
+      ▼
+  Transition 2: Execution Tiers  [qvm / runtime]
+      ├── --tier=stack  : Direct threaded stack VM (`sv_*` handlers or SVM stencils)
+      ├── --tier=interp : LBBV-compiled micro-ops on Tier 1 switchless dispatcher
+      └── --tier=jit    : LBBV-compiled micro-ops lowered to x86-64 copy-and-patch
+                          machine code (`stencils.bin`, default)
 ```
 
-**v4 simplifications, A/B against the v3 build on the same machine (best of 9, JIT ms):**
+### Design Principles
 
-| | v3 | v4 | estimate | what moved it |
-|---|---|---|---|---|
-| fib | 32 | 19 | ~15 | recursive inlining, default cap 4 (cap 1/2/3/4 = 32/21/20/18 ms; code 1.0/2.3/5.0/10.6 KB), plus unboxed static-call args |
-| inline | 95 | 81–85 | ~55 | static stack binding removed the shift MOVs |
-| field | 46 | 42 | ~25 | typed shapes removed the load guard |
-| alloc | 36 | 43 | — | **regression**, see below |
-| loop, dbl | 52, 84 | 52–56, 84 | — | unchanged (noise) |
-
-- **Field doesn't reach ~25:** the guard was cheap. The loop is bound by the loop-carried dependency through memory (`GET_FIELD → ADD → BOX → SET_FIELD → GET_FIELD`), i.e. store-to-load forwarding every iteration. Closing that needs the field kept in a register across the loop (scalar replacement), which this design doesn't have.
-- **Inline doesn't reach ~55:** its counter lives in a local because r1..r7 are dead after any CALL, inlined ones included (§16, item 10), and `POP_R`'s alias still costs one `MOV_RR` when the next push writes that t register.
-- **Alloc regresses:** its `prev` field holds nil, then a table, then nil. Under typed shapes, that is a genuine tag mismatch: the third store widens the field to ANY and writes the shape header (`SET_FIELD_ADD` instead of `SET_FIELD`), and two extra shapes exist. Workloads that store values of different types into the same field pay a shape write at the change.
-
-| | JIT | LuaJIT 2.1 (same machine) | C -O2 |
-|---|---|---|---|
-| int loop | 52 | 55 | 33 |
-| double loop | 85 | 81 | 82 |
-| allocation | 45 | 388 | 70 |
-| field | 42 | 29 | 17 |
-| fib | 19 | 19 | 8 |
-| inlined call | 81 | 54 | 33 |
-
-- **Are We Fast Yet (`bench/awfy/run.lua`, all 14 benchmarks vs LuaJIT 2.1, best of 3 full process runs):**
-  - **Quartz Tier-1 (`--tier=interp`)** reaches **0.99×** geomean of `luajit -joff` (beating LuaJIT `-joff` on 7/14: `sieve` 1.55×, `mandelbrot` 1.36×, `cd` 1.31×, `json` 1.25×, `havlak` 1.21×, `bounce` 1.19×, `permute` 1.06×).
-  - **Quartz Tier-0 JIT (`--tier=jit`)** reaches **1.23×** geomean of `luajit` (beating LuaJIT on 8/14: `cd` 3.62×, `storage` 2.22×, `havlak` 1.80×, `json` 1.58×, `towers` 1.53×, `list` 1.46×, `queens` 1.14×, `bounce` 1.11×). See [README.md](README.md) for the full per-benchmark table.
-
-## 15. The interpreter tier
-
-The micro-op layer is a flat, register-addressed 3-address machine. Register operands are baked into the opcode, so there are about 40k opcodes, addressed directly by handler address. Each JIT stencil is that machine's handler with its operands patched in and its dispatch removed. The generator also compiles every template with different hole macros:
-
-```c
-#define NEXT()   do { ip += N; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define A32      ((int32_t)ip[1])        /* operands are words after the handler address */
-#define TARGET() do { ip = (const uint64_t*)ip[k]; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-```
-
-- **`vm_dispatch`** is the one-instruction asm thunk `jmp *(%r13)`. Clang can't emit an indirect tail call with 12 pinned arguments, so every handler tail-calls it directly.
-- **r7:** `ip` takes a register, so r7 is the global `g_r7` in tier 1 (the reduced register file you chose).
-- **Same program, two backends:** the partial evaluator emits the identical micro-op program for both tiers. Only the emitter differs: copy and patch a stencil, or write the handler address and operand words.
-- **Use:** today the tier runs whole programs (`--interp`). It serves as a compact form of the residual code (`--stats` reports bytes per bytecode word). Running cold code in tier 1 and hot code in tier 0 within one run isn't built yet.
+1. **Single source of semantics (`gen/semantics.qz`).** Every primitive (`PRIMS`, 20 ops), every wordcode instruction (`BC`, 76 entries / 139 encoded opcodes grouped into 51 `CLS_*` classes), every micro-op family (`317` `UopBase` families expanding to `103,076` concrete templates/stencils), every concrete stack-VM handler (`484` `sv_*` handlers + `970` stack-VM stencils), and every symbolic stack-VM sibling (`ss_*` handlers + `svm_sym_leader`/`svm_sym_exit`) is generated from one Quartz program (`gen/semantics.qz`).
+2. **One symbolic VM per VM.** Partial evaluation does **not** live in an ad-hoc AST abstract interpreter or separate AST JIT. Transition 1 runs a symbolic sibling (`ss_*`) of the stack VM (`sv_*`) on Tier 1 directly over `Val` words. All pure arithmetic, shape/table/grow mechanics, closure creation, metatable lookup, and tail calls reuse the concrete runtime (`prim_fold*`, `table_get`, `table_set`, `ObjShape`, `ObjGrow`, etc.).
+3. **Bytecode is statically scoped and register-partitioned.** Every `.qasm` function passes a static single-pass verifier (`boot/asm.qz`) guaranteeing bounded expression stack depth (`0..3`), balanced lexical scope enter/exit depth (`sdep`), immutable closed-over captures (`fresh`), and exact operand/return liveness (`live`, `ret_live`).
+4. **Type and allocation specialization without profiling feedback.** Transition 2 specializes blocks solely via Lazy Basic-Block Versioning (LBBV) driven by runtime observations and stub-triggered recompilation, guarded by typed + constant object shapes (`shape_epoch`), without a separate tracing loop profiler.
 
 ---
 
-## 16. Departures from the paper (complete list)
+## 2. Build, Bootstrap, and Repository Layout
 
-**Forced by the platform:**
+| Path | Role |
+| :--- | :--- |
+| [`Makefile`](file:///home/cperion_ext/dev/quartzvm/Makefile) | Builds `quartzvm`, `qvm`, `quartz`, `build/c_actor_plugin.so`, and generated C/stencil artifacts (`bootstrap`, `seed`, `test`, `clean`) |
+| [`src/objs.h`](file:///home/cperion_ext/dev/quartzvm/src/objs.h), [`src/vm.h`](file:///home/cperion_ext/dev/quartzvm/src/vm.h), [`src/tilevm_actor.h`](file:///home/cperion_ext/dev/quartzvm/src/tilevm_actor.h) | Hand-written C headers defining the ABI, value tagging, object headers, VM globals, and C->VM actor FFI |
+| [`boot/spec/model.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/model.qz) | Single-source struct & GC schema (`OBJECTS`, `PRIM_TYPES`, `IARG_NAMES`, `VM` & `MODEL` vocabularies) |
+| [`boot/spec/cli_spec.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/cli_spec.qz) | Shared CLI flags and help printer for `qvm` and `quartz` |
+| [`boot/spec/jit_spec.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/jit_spec.qz) | `JIT_VOCAB` micro-op encoders (`U1`..`UGFFF`), store helpers, and declarative 2/3/4-op superinstruction fusion rules |
+| [`boot/spec/lang_spec.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/lang_spec.qz) | Quartz tokens, 22 keywords, 13 builtins, 10 compiler hooks (`@if`..`@sig`), 43 AST node kinds, unary/binary folds |
+| [`gen/semantics.qz`](file:///home/cperion_ext/dev/quartzvm/gen/semantics.qz) | Generates `sem_gen.{c,h}`, `int_table.c`, `st_int_*.c`, `st_jit_*.c`, `stencils_gen.h`/`stencils.bin`, `svm_gen.c`, `st_svm.c`, `svm_stencils_gen.h`/`svm_stencils.bin` |
+| [`boot/shape.qz`](file:///home/cperion_ext/dev/quartzvm/boot/shape.qz) | Typed + constant hidden-class shape tree (`MAX_SHAPES = 65536`) and widening |
+| [`boot/gc.qz`](file:///home/cperion_ext/dev/quartzvm/boot/gc.qz) | Per-actor Immix mark-region allocator, TLS scope stacks `g_sstk[2]`, thread roots |
+| [`boot/runtime.qz`](file:///home/cperion_ext/dev/quartzvm/boot/runtime.qz) | TLS VM globals (`g_vm`, `g_alloc`, `g_r7`), dispatcher entrypoints, profiler/stub trampolines |
+| [`boot/value.qz`](file:///home/cperion_ext/dev/quartzvm/boot/value.qz) | Diagnostics (`vm_error`), inline frame formatting, primitive fallback, property/metatable dispatch, `type_matches` |
+| [`boot/grow.qz`](file:///home/cperion_ext/dev/quartzvm/boot/grow.qz) | `ObjGrow` dynamic typed vectors, strings, first-class types & unions, iterators, `NlRec` (`return`/`defer`), `@.apply`/`@.io`/`@.args` |
+| [`boot/actor.qz`](file:///home/cperion_ext/dev/quartzvm/boot/actor.qz) | Isolated actor threads, `WireVal`/`ActorBox` mailboxes, typed `extern` FFI (`d->d`..`gi->d`), `CLayout` C structs |
+| [`boot/micro.qz`](file:///home/cperion_ext/dev/quartzvm/boot/micro.qz) | `@micro` runtime Proto builder and `vm_mk_builtin` |
+| [`boot/svm.qz`](file:///home/cperion_ext/dev/quartzvm/boot/svm.qz) | Stack VM loader, direct-threading (`svm_thread`), symbolic-threading (`svm_thread_sym`, `SymCode`) |
+| [`boot/sym.qz`](file:///home/cperion_ext/dev/quartzvm/boot/sym.qz) | Symbolic Stack VM runtime (`sym_rt`, `sym_run`, `sym_run_chunk`), virtual heap, trace specialization, rollback |
+| [`boot/asm.qz`](file:///home/cperion_ext/dev/quartzvm/boot/asm.qz) | `.qasm` assembler, static verifier, bytecode serializer (`asm_dump`), `shape_pure` fixpoint (`asm_finish`) |
+| [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) | LBBV JIT compiler (`Slot`, `VClo`, `VRet`, `KShape`, superinstruction window, lazy stubs, epoch guards, Tier 0/1 emitters) |
+| [`boot/lang.qz`](file:///home/cperion_ext/dev/quartzvm/boot/lang.qz) | Quartz lexer, Pratt/recursive parser, resolver, AST lowering, `sa_*` scope-allocation pass, `@load*` chunk compiler |
+| [`boot/qvm_main.qz`](file:///home/cperion_ext/dev/quartzvm/boot/qvm_main.qz), [`boot/quartz_main.qz`](file:///home/cperion_ext/dev/quartzvm/boot/quartz_main.qz) | Executable entrypoints (`qvm` and `quartz`) |
+| [`lib/c.qz`](file:///home/cperion_ext/dev/quartzvm/lib/c.qz), [`lib/qasm.qz`](file:///home/cperion_ext/dev/quartzvm/lib/qasm.qz), [`lib/staged.qz`](file:///home/cperion_ext/dev/quartzvm/lib/staged.qz) | Self-hosted subset-C emitter, dual-backend `.qasm` DSL (`qasm.text`/`qasm.jit`), and typed multi-stage Quartz (`staged`) |
+| `src/gen/seed/` | Pre-generated seed C and stencil files for Stage 0 compilation without a pre-existing `quartz` binary |
 
-1. `preserve_none` needs Clang ≥ 19. It *passes* arguments in registers; it doesn't preserve them. x86-64 has 12 argument registers.
-2. The 10-register machine became 12 pinned registers (`fp, r0..r7, t0..t2`), with `ip` and `cf` unpinned (agreed). The interpreter tier pins `ip` and moves r7 to memory (chosen).
-3. Indirect transfers are native `call`s (tier 0 CALL_DYN) and the `vm_dispatch` thunk (tier 1), because Clang can't emit an indirect tail call with every tail-call register pinned.
-4. Error checks in call and prologue tiles are bails to shared error code, so no hot tile keeps a stack frame open.
-5. **NaN-box tags:** nil/bool are `0x7FF9` and int is `0x7FFA`. The paper's `0x7FF8` is the canonical NaN, so a NaN would read as nil.
-6. **Pointer test:** `tag == 0xFFFC`, not a sign check, because negative doubles have bit 63 set.
+### Build Pipeline
 
-**Semantic choices the paper left open:**
-
-7. int32 overflow promotes to double, so int tiles have an overflow bail; the paper calls its trace's tile "guardless". `DIV` always gives a double.
-8a. **The register file grew an 8-register double bank** (`f0..f7` in `xmm0..7`, with fixed homes `r0..r4` and `t0..t2`), and **registers carry a representation** (boxed, raw int, raw pointer, double in its home), chosen by facts and part of version keys (§7.8). Both were requested to close the performance gap.
-8b. **VM calls are native `call`/`ret`.** The return address moved from the CallFrame to the native stack (requested).
-8. **Scrubbing:** dead scratch slots become `FACT_DEAD`, not DYN, so junk registers are never GC roots.
-9. **Eviction on assign:** when an assign changes the state of a Live, aliased slot, its aliases are evicted (one MOV). The paper only says to evict before a tile writes the register; leaving the aliases would break the Disjoint-Set invariant.
-10. **Register windows: r1..r7 survive every CALL** (requested; §8). The paper states a caller-saved ABI, but its own §7 trace reads r1 after `CALL_STATIC`; the trace is now valid as written, and `t16` runs it unchanged, giving the paper's residual `ADD_RI t0, r1, 33`. Saving is done by the compiler: live registers around non-inlined calls, and only the registers an inlined callee writes.
-11. **Edge splitting** when a flush would overwrite a branch's condition register. (With static stack binding, pops no longer move values, but the flush at a block exit still can.)
-12. **Branch stubs** live in a separate stub arena; in-place resolution rewinds over the trailing `JMP` instead of overwriting a stub placed after the `jcc`. The resulting layout is the same.
-13. **Constant materialization:** a CONST operand that has to be in a register goes into its own dead slot register rather than a temporary. There are no temporaries.
-
-**v4 changes you requested (each changes the paper's design):**
-
-14. **Static stack binding** (`t[depth]`) replaces the paper's Ertl tos0-top cache (§7.1).
-15. **Typed shapes:** field tags in the shape tree, guard-free typed loads, widening sibling transitions (§9, S5). The paper's shapes carry no types. The tag set is the VM's value tags (INT, DBL, NIL, BOOL, TABLE, CLOSURE) plus ANY, not the four-way INT/DBL/PTR/ANY you sketched: a single PTR tag would leave TABLE vs CLOSURE to a guard on load, and the full set fits the 3 bits.
-16. **Recursive inlining**, capped at 4 occurrences per proto. The paper excludes recursion from inlining.
-17. **Representation-carrying static-call entry keys.** The paper's calls pass boxed values; dynamic calls and RET still do.
-
-**Additions (not in the paper):**
-
-- Lazy peeking (deferring compilation until runtime values are visible).
-- The per-instruction version cap.
-- Double-only (`D…`) tiles.
-- Globals, `CALL_S`, the stack VM, the interpreter tier, `--uops`, and the GC itself (the paper names none of these).
-- The Quartz (`.qz`) source language (§17), requested; the paper's front end is hand-written wordcode.
-- Constant fields in shapes (§9.1) and constant locals (§7.1), requested with opened vocabularies.
-- Flat closures (`NEWCLO`/`SETU`/`GETU`, `FACT_CLOSURE`, `GUARD_PROTO`, `CALL_CLO`, inlined closure slots) and non-moving per-actor Immix GC (§11, isolated `__thread` heaps + `RK_TPOFF32` local-exec TLS stencils).
-- Primitive `grow` (`NEWGROW`/`GETI`/`SETI`/`PUSH`, auto-specializing `u8`/`i32`/`f64`/`val` tracked via `K_SHAPE`), strings (`"..."` as `grow(u8)` with `@meta = string`), `..` (`@concat`) & `@str`, first-class types as values & callable constructors (`CHECK`/`IS`, progressive typing with BBV fact narrowing/erasure, bodyless `fun (…): Ret` signatures, `union` + switch-via-application with JIT-inlined variant dispatchers, declarative `extern`), `@` meta hooks (`@check`, `@iter`, `@micro`, …), and unified `actor` concurrency + JIT-erased C FFI (`CALL_FFI_*` / `CALL_CSTRUCT` / `tilevm_actor.h`).
-- Virtual closures (`K_VCLO`, `CALL_VCLO`, up to 8 live / 8 upvalues) with lazy materialization on escape; 8-op peephole superinstruction fusion (`uop_try_fuse`, shared by JIT and `--interp`); multiple return values (`0..8`, `RET_N`/`RET_PASS`/`GET_RET`/`PUSH_NRETS`/`ITER`) with virtual extra returns (`VRet`) driven by backward `ret_live` liveness; shape-epoch preservation across calls (`SAVE_EPOCH_FP` / `CHECK_EPOCH_FP` / `BUMP_EPOCH` + direct `LOAD_FP_P`/`LOAD_FP_F`); direct `F2I`/`I2F` primitive constructor tiling; 3-address `BINOP+POP_R` destination fusion; immediate `GROW_SET_VAL_K`; and Transition-1 unified PE (`F_VAL`, `F_FN`, `F_VOBJ`, `F_CLO`; known calls beta-reduced or lambda-lifted) backed by embedded QuartzVM `jit_comptime()` (tier 0 by default, `--ct-tier=interp` for tier 1).
+- **`make` / default build:** Compiles `src/gen/seed/*.c` plus `boot/*.qz` (which are compiled to C via the seed or `make bootstrap`) with Clang (`-O2 -fno-strict-aliasing`, `-ffreestanding`/tail-call friendly flags in `STFLAGS`/`ITFLAGS`/`RTFLAGS`, `-no-pie -rdynamic -lm -pthread -ldl`), producing `quartz`, `qvm`, `quartzvm` (symlink/build alias), `build/c_actor_plugin.so`, and `build/svm_stencils_gen.h`.
+- **`make bootstrap`:** Uses `./quartz` to compile `gen/semantics.qz` and `boot/*.qz` (`lib/c.qz`) into `build/`, splits the template tables across `NCHUNK = 16` translation units (`st_int_0..15.c`, `st_jit_0..15.c`), compiles them with Clang to ELF `.o` objects, extracts raw x86-64 machine code stencils (`extract` -> `stencils_gen.h`/`stencils.bin`; `extract-svm` -> `svm_stencils_gen.h`/`svm_stencils.bin`), and links the fresh binaries.
+- **`make seed`:** Copies the regenerated artifacts from `build/` into `src/gen/seed/`.
 
 ---
 
-## 17. Quartz (`.qz`)
+## 3. Machine Model and Calling Convention
 
-A sharp, Microbe-inspired language compiled by `boot/lang.qz` (generated to `src/gen/lang.c`) into the `.qasm` assembly text of §4, which is then assembled and verified like any hand-written `.qasm` file (see **[SYNTAX.md](SYNTAX.md)** for the full syntax reference). `quartz run prog.qz` (or `quartz prog.qz`) compiles and runs it; `quartz emit prog.qz -o prog.qasm` emits the residual wordcode assembly directly for standalone `qvm prog.qasm`.
+QuartzVM targets **x86-64 Linux (SysV / ELF64)**.
 
-### 17.1 Syntax
+### Custom Register Calling Convention (`VM_CC`)
 
-Microbe's syntax (the inspiration). `fun` makes functions, `def` makes tables. **One symmetric rule for parameters (mirroring call syntax):** a parenthesized comma list is one uncurried stage (`fun (a, b) do … end`, `fun (n: int): int do … end`, `fun () do … end`, called `f(a, b)` / `f()`), while space-separated parameters or stages are curried (`fun add a b do … end`, `fun scale(k: dbl) v do … end`, `do(a)(b) a + b`, called `add 2 3` / `scale 2.5 4.0`; explicit `fun a fun b` is also accepted). **One sugar for names:** the name goes right after `fun` (`fun name a b …` ≡ `let name = fun a b …`, `fun name(…) …` ≡ `let name = fun (…) …`).
+Both Tier 1 threaded micro-op handlers and Tier 0 copy-and-patch native stencils share Clang's `preserve_none` calling convention (`VM_CC`), keeping VM state resident in hardware registers across transitions with guaranteed tail calls (`VM_MUSTTAIL`):
+
+- **Architectural VM register file:**
+  - **11 GP register slots (`NREGS = 11`):** `r[0..7]` are the 8 architectural GP value registers exposed to bytecode (`r0..r7`); `r[8..10]` (`REG_T0 = 8`..`10`) are VM-internal temporary registers used by LBBV lowering and superinstructions.
+  - **8 SSE/XMM floating-point slots (`NFREGS = 8`):** `f0..f7` hold unboxed IEEE-754 `double` values (`REP_F`).
+- **Pinned interpreter state (`VM_ARGS` / `VM_IARGS`):** Pointers to the `regs` array (or pinned GPR register banks inside `preserve_none` templates), current `pc`/micro-op pointer, `fp` (frame pointer into `CallFrame[]`), `sp` (top of `Val` data stack), `globals`, `nrets` (multiple return count), `fregs` (FP bank for `VM_IARGS`), and TLS globals (`g_vm`, `g_alloc`, `g_r7`).
+- **Scope allocator slow-path preservation:** Stack-and-region runtime helpers invoked from compiled code (notably `vm_salloc`) use `__attribute__((preserve_all))` so fast-path registers do not require caller spilling around slow-path slab allocation.
+
+---
+
+## 4. Value Representation and Symbolic Words
+
+Every runtime value `Val` is an **unsigned 64-bit NaN-boxed word** (`uint64_t`):
+
+| Word Pattern (Upper 16 bits / Value) | Tag Constant | Meaning |
+| :--- | :--- | :--- |
+| `<= CANON_NAN` (`0x7FF8000000000000`) or negative quiet IEEE floats | *(unboxed)* | IEEE-754 `double` (`NaN` canonicalized to `CANON_NAN`) |
+| `0x7FF9_0000_0000_xxxx` | `TAG_SPECIAL` (`0x7FF9`) | Singleton constants: `nil`, `false`, `true`, `void` |
+| `0x7FFA_0000_xxxx_xxxx` | `TAG_INT` (`0x7FFA`) | Signed 32-bit integer (`int32_t`) in low 32 bits |
+| `0xFFFC_xxxx_xxxx_xxxx` | `TAG_PTR` (`0xFFFC`) | 48-bit heap pointer (`ObjHeader *`) in low 48 bits |
+| `0x7FFC_xxxx_xxxx_xxxx` | `SYM_TAG_U` (`0x7FFC`) | **Symbolic Unknown word** (`SYM_U(loc)`, Transition 1 PE only) |
+| `0x7FFD_xxxx_xxxx_xxxx` | `SYM_TAG_V` (`0x7FFD`) | **Symbolic Virtual Object** (`SYM_V(id)`, Transition 1 PE only) |
+
+Additional runtime/symbolic sentinel:
+- `SYM_RETS` (`0x10000`) marks variable/unknown multi-return counts inside the symbolic VM.
+
+**Properties:**
+1. Concrete runtime values (`TAG_SPECIAL`, `TAG_INT`, `TAG_PTR`, `double`) never collide with `SYM_TAG_U` or `SYM_TAG_V`.
+2. Symbolic words never leak into Tier 0/Tier 2 user execution: before Transition 2, `boot/sym.qz` ensures every surviving virtual object is either eliminated (if dead/non-escaping) or materialized as a real heap constant in residual bytecode (`data` / `set.*`), and every unknown word lives purely as a stack/register/local slot manipulated by generated residual instructions.
+
+---
+
+## 5. Wordcode Format, `.qasm` Assembly, and Static Verifier
+
+### 5.1 Instruction Encoding (`BC` and `u32` Words)
+
+Every function (`Proto`) compiles to a stream of 32-bit unsigned bytecode words (`uint32_t *code`, length `ncode`). Word encoding reserves the low 8 bits (`[0..7]`) for the opcode (allowing **139** concrete opcode values across **76** `BC_*` definitions—`9` register-banked instructions expanding across `8` register variants `0..7` plus `67` unbanked opcodes—grouped into **51** `CLS_*` classes in [`src/gen/seed/sem_gen.h`](file:///home/cperion_ext/dev/quartzvm/src/gen/seed/sem_gen.h)). Immediate operands (`K` constants, register indices `A`/`B`, local slots, jump targets `T`, global indices, proto indices, arity/counts) pack either into upper bits of the instruction word or into trailing 32-bit words as defined by [`gen/semantics.qz`](file:///home/cperion_ext/dev/quartzvm/gen/semantics.qz).
+
+Every `BC` entry carries a static effect signature `eff`:
+- **`""` (pure):** Stack/register/local dataflow, arithmetic (`ADD_S`, `SUB_S`, `MUL_S`, `DIV_S`, comparisons, `CONCAT_S`, bitwise `% & | ^ << >> ~`), local/register moves, constants (`PUSH_K`, `PUSH_I`, literals), control-flow jumps (`JMP`, `JF`, `JT`). Note: division by zero raises a runtime error even though `DIV_S` is tagged pure for constant-folding (`prim_fold2` returns failure on error, letting the VM trap/residualize cleanly).
+- **`r` (heap/state read):** `GETG`, `GETU`, `GETF`, `GETI`, `CHECK`, `IS`, `ITER`, `GET_RET`, `PUSH_NRETS`.
+- **`w` (heap write):** `SETG`, `SETU`, `SETF`, `SETI`, `PUSH`.
+- **`a` (allocation / scope):** `NEWOBJ`, `NEWGROW`, `NEWCLO`, `NEWOBJ_S`, `NEWGROW_S`, `SCOPE_ENTER`, `SCOPE_EXIT`.
+- **`c` (call / transfer):** `CALL_STATIC`, `CALL_S`, `TAILCALL_STATIC`, `TAILCALL_S`, `RET`, `RET_N`, `RET_PASS`.
+- **`W` (world / observable I/O):** `PRINT` (and calls to non-pure builtins).
+
+### 5.2 Complete Instruction Groups (`BC` — 76 Entries)
+
+| Category | Instructions |
+| :--- | :--- |
+| **Control / Meta** | `NOP`, `EXT` |
+| **Banked Reg Ops (`r0..r7`)** | `PUSH_R`, `POP_R`, `INC_R`, `DEC_R`, `ADD_RI`, `MOVI_R`, `MOVK_R`, `LDL_R`, `STL_R` |
+| **Locals & Stack** | `PUSH_L`, `POP_L`, `PUSH_I`, `PUSH_K`, `PUSH_NIL`, `PUSH_TRUE`, `PUSH_FALSE`, `DUP`, `DROP`, `SWAP` |
+| **Binary Stack Ops** | `ADD_S`, `SUB_S`, `MUL_S`, `DIV_S`, `LT_S`, `LE_S`, `GT_S`, `GE_S`, `EQ_S`, `NE_S`, `CONCAT_S`, `MOD_S`, `BAND_S`, `BOR_S`, `BXOR_S`, `SHL_S`, `SHR_S` |
+| **Stack-Imm & Unary Ops** | `ADD_SI`, `SUB_SI`, `MUL_SI`, `NEG_S`, `NOT_S`, `BNOT_S` |
+| **Branches** | `JMP`, `JF`, `JT` |
+| **Calls & Returns** | `CALL_STATIC`, `CALL_S`, `TAILCALL_STATIC`, `TAILCALL_S`, `RET`, `RET_N`, `RET_PASS`, `GET_RET`, `PUSH_NRETS` |
+| **Iteration & Types** | `ITER`, `CHECK`, `IS` |
+| **Globals & Upvalues** | `GETG`, `SETG`, `NEWCLO`, `SETU`, `GETU` |
+| **Tables & Grows** | `NEWOBJ`, `GETF`, `SETF`, `NEWGROW`, `GETI`, `SETI`, `PUSH` |
+| **Scope Stack Allocation** | `SCOPE_ENTER`, `SCOPE_EXIT`, `NEWOBJ_S`, `NEWGROW_S` |
+| **I/O** | `PRINT` |
+
+### 5.3 Quartz-DSL `.qasm` Assembly Format & Serialization
+
+`.qasm` is both the human-readable/editable IR format accepted by `qvm` and emitted by `quartz --emit-bc`/`--qasm` (and `lib/qasm.qz`), and the wire serialization format for partially evaluated heaps (`asm_dump` / `asm_load`):
+
+- **Module directives:** `module: <name>`, `entry <func>`, `global <name> [= <const>]`, `const <id> = <lit>`.
+- **Serialized compile-time heap graph (from Transition 1 PE):**
+  - `data table <id>` — allocates an immortal constant table.
+  - `data grow <id> [<kind> <elem>...]` — allocates a constant grow array (`val`, `u8`, `i32`, `f64`).
+  - `data clo <id> <proto> [<nupv>]` — allocates an immortal closure over `<proto>`.
+  - `data path <id> <base> <segment>...` — reconstructs shared references across known object graphs.
+  - `set.field <id> <key> <val>`, `set.meta <id> <meta>`, `set.grow <id> <idx> <val>`, `set.upv <id> <idx> <val>` — populates fields, metatables, elements, and immutable upvalues (supporting cyclic object graphs via forward declarations + `set.*` backpatching).
+- **Functions & Prototypes:**
+  - `proto <name> = [params = P, locals = L, upvs = U, vararg = ...]`
+  - `define <name>: ... end` or combined `func <name> = [...]: ... end`
+- **Mnemonics (`boot/asm.qz`):** Nested/flat forms such as `mov.i r0 1`, `add.s ()`, `add.si 1`, `call.static f (a, ...)`, `scope.enter.s0` / `scope.enter.s1`, `scope.exit.s0` / `scope.exit.s1`, `obj.new.s0` / `obj.new.s1`, `grow.new.s0` / `grow.new.s1`, `bind TOP`, `label L:`, `L:` targets, `jt L`, `jf L`, `jmp L`.
+
+### 5.4 Static Verifier Guarantees (`boot/asm.qz`)
+
+Before execution or JIT compilation, every `Proto` is statically verified:
+1. **Stack discipline (`0 <= sd <= 3`):** Each instruction's stack effect must match uniformly at every merge point (`label`), keeping evaluation stack depth `sd` within `[0, 3]` and equal to `0` at every `RET*` / `TAILCALL*`.
+2. **Scope stack discipline (`sdep`):** Tracks active region marks per stack (`S0`, `S1`); every path entering a scope must balance `SCOPE_ENTER` with `SCOPE_EXIT` before branch merges, and `sdep == 0` at every `RET*` and `TAILCALL*` (guaranteeing no leaked scope slabs across returns or tail calls).
+3. **Register initialization (`defmask`):** Tracks an 8-bit `defmask` over `r0..r7` across basic blocks; reading an uninitialized register is rejected statically.
+4. **Immutable capture (`fresh`):** `SETU` targets must only reference freshly created closures prior to publication/escaping, preserving upvalue immutability.
+5. **Exact liveness (`live`, `ret_live`):** Computes backward liveness of registers/locals across CFG edges so the LBBV JIT never propagates dead slots across block boundaries or tail calls, and records `ret_live` masks for multi-return producers.
+6. **Whole-program purity (`shape_pure`):** `asm_finish` computes the fixed point of which prototypes are free of side effects, consumed by the optimizer and verifier.
+
+---
+
+## 6. Runtime Frames and Stacks
+
+Every invocation uses a compact `CallFrame` entry on the per-thread call stack (`CALL_STACK_DEPTH = 65,536` frames on the main thread; `4,096` frames on spawned actors) backed by a separate `Val` data stack (`DATA_STACK_SLOTS = 1,048,576` slots on main; `65,536` on actors):
+
+- **Saved state per call:** Caller `Proto*`, saved continuation/PC, caller register window (`r0..r7`, saved around calls/spills), `nrets` & overflow return buffer for multi-return values (`RET_N`, `RET_PASS`, `GET_RET`), base index into the data stack (`fp->base`), optional vararg frame count, and current `ObjClosure*` (for upvalue resolution via `GETU`).
+- **Inline frames (`jit_inline_frames`):** When Tier 0/Tier 2 self-inlines or call-inlines callees (`MAX_INLINE_DEPTH = 4`, `MAX_SELF_INLINE = 4`), `InlineSpan` metadata maps native machine PCs back to virtual call frames so runtime stack traces (`vm_error`) remain faithful without materializing physical frames on fast paths.
+
+---
+
+## 7. Transition 1: Scope Allocation & Symbolic Stack VM Partial Evaluation
+
+Transition 1 executes in [`boot/lang.qz`](file:///home/cperion_ext/dev/quartzvm/boot/lang.qz) (`sa_pass`) followed by [`boot/sym.qz`](file:///home/cperion_ext/dev/quartzvm/boot/sym.qz) (`sym_run` / `sym_run_chunk`) when `quartz emit` runs (unless `--no-pe` is passed) or when `quartz run`/`check` is invoked with `--pe` (or `--pe-budget` / `--pe-rec`).
+
+### 7.1 AST Scope Allocation Analysis & Specialization (`sa_pass` in `boot/lang.qz`)
+
+Right after AST lowering and before bytecode emission, `sa_pass` proves which `table` (`N_TABLE`) and `grow` (`N_GROW`) allocations never escape their enclosing function scope:
+
+- **Two region stacks (`S0`, `S1`):**
+  - **`S0` (inner/body scope):** Non-escaping temporary objects whose lifetime ends cleanly before or at function exit (`SCOPE_ENTER`/`SCOPE_EXIT` bank `0`).
+  - **`S1` (return/destination scope):** Destination-passed or caller-borrowed objects (`sa_version`) whose allocation belongs to a caller-supplied region (`bank 1`).
+- **Conservative escape analysis (`sa_analyze`):** Tracks every local variable and temporary node, marking allocations as escaping if assigned to a `var`, stored into a global, field (`SETF`), grow array (`SETI`/`PUSH`), closure capture, non-local `return`/`defer` exit, loop-carried outer reference (unless safely scoped per loop body), or dynamic call not proven non-escaping. Loops that contain non-escaping allocations receive their own inner `SCOPE_ENTER`/`SCOPE_EXIT` pair so temporary objects inside tight loops never accumulate memory until function exit.
+- **Destination specialization (`sa_version`):** Functions that allocate and return a freshly constructed `table` or `grow` can be cloned into a caller-destination variant taking an explicit pre-allocated target or `S1` region, keeping allocations off the Immix GC heap.
+
+### 7.2 Partial Evaluation via Symbolic Stack VM
+
+Quartz's partial evaluator realizes the classic Futamura projection directly on bytecode:
 
 ```
-fun fib(n: int): int do                    -- ≡ let fib = fun (n: int): int do … end
-  if n < 2 then n else fib (n - 1) + fib (n - 2) end
-end
-fun double x do x * 2 end                  -- one bare parameter
-fun add a b do a + b end                   -- curried: add 2 3, or (add 2) 3
-fun clamp(x, lo, hi) do … end              -- several parameters: called clamp(x, 0, 10)
-def p = x = 3, y = 4 end                   -- def: a table (`def name = … end`); short form: `[x = 3, y = 4]`
-def shapes =
-  fun square x = x * x
-  fun cube x = x * x * x
-end
-fun using v block do block v end           -- curried: `using shapes do … end` needs no parentheses
-print using shapes do square 3 + cube 2 end   -- bare do: an opened vocabulary; compiles to 17
+Source (.qz) ──► plain lowering ──► Wordcode Protos
+                                          │
+                                          ▼
+                          Symbolic Stack VM  [ss_* + sym_rt]
+                     (the symbolic sibling of Stack VM sv_*)
+                                          │
+                                          ▼
+                   Residual Wordcode + Serialized Constant Objects
 ```
 
-| Form | Meaning |
-|---|---|
-| `fun a b do lines end`, `fun (a: T, b): Ret do lines end` | an anonymous function. Parentheses group one uncurried stage (comma-separated, optional `: T` and `): Ret`, `fun () do … end` takes none); space-separated parameters/stages (or chained `fun`) are curried. A colon ending the line opens the body like `do` (`fun x:`, `(n: int): int:`). A *named* function is a definition and takes `=` instead: `fun name a b = expr`, or `=` ending the line, then lines, then `end` |
-| `fun name a b …`, `fun name(…) …` | named-function sugar: `let name = fun a b …` / `let name = fun (…) …` (bodies, signatures like `fun sqrt(dbl): dbl` in `extern`, curried chains like `fun vol a b c do … end`, table entries, `… in … end`). The parenthesis touches the name; with a space, `fun a (b: int)` has `a` as stage 1 and `(b: int)` as stage 2 |
-| `[let\|var] <word> <name> <args…> [: T] = <expr>` | the declaration rule: `let <name> = <word> <args…> (<expr>)` [checked as `T`]. The word is one atom (a name, `a.b`, a parenthesized expression); the name follows it; the arguments are atoms, or a comma list touching the name (`route home("/", get) = …` applies `route("/", get)`); the right-hand side is one expression, as in `let` (`int y = f 3 + 1` checks `f 3 + 1`). `=` marks every definition; a block without `=` is a lambda being passed. Works for types and constructors (`int n = 3.9`, `var int count = 0`), `union Shape = […]`, `extern libm "libm.so.6" = def … end`, DSL words (`export gc_alloc (ptr void) = do … end`), `grow g = ()` (`= ()` calls the word with no arguments), `… in … end`, and table entries (`BinOp hypot = dbl`). A word whose metatable has `@named` receives the declared name first (`word.@named(word, "name")` replaces it; evaluated once; folded when the word is known). A function-literal initializer sees its own name (recursion). `fun name <params> = body` is the same rule with `fun` as the word: its arguments are parameters; words before it decorate the function (`memo fun fib(n) = …` ≡ `let fib = memo (fun (n) …)`) |
-| `fun (T1, T2): Ret` | a bodyless first-class function signature value (optional documentary names `fun (x: dbl, y: dbl): dbl`, `fun (): int`); lowers to `[@meta = @.arrow, in = ..., out = Ret]` and composes in functions (`fun BinOp T = fun (T, T): T`) and `extern` specs |
-| `def x = e, y = e end` | a table (entries separated by `,` or newlines); `def end` is empty |
-| `do(a, b) e`, `do(a)(b) e` | a lambda: comma-separated parameters in parentheses **touching** `do`, one expression for body (no `end`); touching stage chains `do(a)(b)` and `do(a) do(b)` parse as honest nested curried functions just like `fun a b`; as an argument it goes last or in parentheses |
-| `[x = e, y = e]`, `[]` | a short table (Microbe-style; the same value and shapes as `def x = e, y = e end`; `[]` is an empty table). Struct types are ordinary tables of type values (`let Vec2 = [x = dbl, y = dbl]`). `{}` is free |
-| `do lines end` | a function of one parameter, **opened**: inside, a name nothing binds is that parameter's field (Microbe §5). Lexical names first |
-| a colon ending a line | `do`: after a function's parameters it opens the body; after an expression it is a trailing opened block (`using shapes:` … `end`) |
-| `fun a b do … end`, `fun name a b = …` | curried: space-separated stages (an anonymous chain may also chain `fun`: `fun a fun b do … end`) parse directly as honest nested functions linked by `curry` (no parser worker rewriting); Transition-1 partially evaluates calls of known code one stage at a time (a literal body is beta-reduced, a body reading outer locals is called lambda-lifted), so known applications build no closures and curried self tail calls loop; dynamic ones use Transition-2 `K_VCLO` + hardware `TAILCALL` |
-| `endall` | closes every open block, back to the top level |
-| `let x [: T] = e` / `var x [: T] = e` | `let` is immutable (default); `var` is mutable (`x = e`, re-checking `: T` on assignment). Multi-binding (`let a, b = f()`, `let a: int, b: int = … in … end`, `_` discard) and parallel multi-assignment (`a, b = b, a`, `o.x, o.y = o.y, o.x`, `g[i], g[j] = g[j], g[i]`) unpack 0..8 values with `nil` padding for missing slots. Before `fun`/`def`, `=` may be dropped (`let shapes def …`, table entries `k fun …`). `fun f …` / `let f = fun …` / `let f = do(…)` binds `f` before the body |
-| `e1, e2, …` | bare-comma multi-value expression (up to 8 values) in function return position, loop body tail, or RHS of multi-`let`/`var`/multi-assign; tail calls forward all return values via `RET_PASS` |
-| `let x = e in lines end` | names a value for the body only (works for `var`, `fun`, multi-`let`/`var`, and word declarations too) |
-| `v is T` | runtime type test returning a boolean (`int`, `dbl`, `bool`, `str`, `grow`, `table`, `actor`, `val`, struct tables `[x = dbl, y = dbl]`, unions, or custom `@check` hooks) |
-| `int`, `dbl`, `bool`, `str`, `grow`, `table`, `ptr`, `val`, `void`, `union`, `actor`, `extern` | pre-bound global type/module values (shadowable by local `let`/`var`). Primitive types are also callable constructors via juxtaposition (`int 3.9`, `dbl 42`, `str 123`, `bool nil`, `grow ()`, `grow 5`) |
-| `union Shape = […]` | tagged union value describing variant payload shapes (`T`, `[T1, T2]`, `[f = T]`, `void`). Construction (`Shape.V x y`) and switching (`v def fun V(x, y) = …; fun _() = … end`) are both plain application, lowering to verified runtime bytecode protos that JIT-inline via BBV shape guards; supports `is Shape`, `is Shape.V`, `@str`, and structural `@eq` |
-| `for` (unified) | four forms sharing one keyword and pure 0-value termination (no `break` keyword): (1) while: `for cond do … end` / `for cond: … end` (value `nil`); (2) stateful: `for a = e1, b = e2: … end` (body yields next `a, b`, or 0 values to stop & return current `a, b`); (3) iterator: `for x, y in iter: … end`; (4) stateful iterator fold: `for acc = e0, x, y in iter: … end` (stops when either `iter` or the body yields 0 values, returning `acc`). `iter` may be a multi-return `(step, init)` expression, a closure `(fn, nil)`, any table/class with `@meta.@iter`, or a `grow` (built-in JIT-inlined `@grow_iter`). `nil` is 1 value, not a stop signal |
-| `f x`, `f(a, b)`, `f ()` / `f()` | **juxtaposition applies one argument**: `f a b` is `(f a) b`; an argument is an atom (`f (g x)`), and a trailing `fun … end`, `do … end` or line-ending colon block is one. **Several arguments go in a comma-separated list touching the callee**, `f(a, b)`, whose arguments are full expressions; `f ()` and `f()` call with none. Parentheses always hold a comma list (parameters, arguments, signatures, lambdas). To call with several arguments and no parentheses, curry the function: `fun add a b = …` makes `add 2 3` two unary applications. Constructors follow the same rule (`Shape.Rect(3.0, 4.0)`, `Vec2(3.0, 4.0)`); `extern path spec` is curried, so its declaration is `extern libm "libm.so.6" = def … end` |
-| `if c then lines else lines end` | an expression; without `else`, the missing branch produces **0 values** in a function tail (unless `: Ret` is declared) or stateful/fold `for` body (stopping the loop cleanly), and `nil` in single-value expression position |
-| `o.x`, `o.x = e` | fields (typed shapes, §9); `o@meta`, `o@add`, `o@check`, `o@iter`, etc. drop `.` when `@` touches the receiver |
-| `o:m a`, `o:m(a, b)`, `o:m ()`, `o:m` | Lua/Microbe method calls: evaluates `o` once and calls `(o.m) o …` with one juxtaposed argument or a parenthesized list (supports chaining `v:neg:scale 3.0`, `v:scale(2):len2`, and trailing colon blocks `o:apply: … end`); prototype methods on `@meta.@get` fold to constants and JIT-inline |
-| `[e1, e2, …]`, `grow ()`, `g[i]`, `g[i] = e`, `g << e` | `grow` primitive: contiguous non-moving Immix buffer auto-specializing on element kind (`u8` / `i32` / `f64` / `val`); positional `[e1, e2, …]` and `grow ()` create grows; `g[i]` (touching `[`), `g[i] = e`, `g << e`, and `g.len` compile to specialized unboxed JIT tiles |
-| `"…"`, `a .. b` | string literals (`grow(u8)` with `@meta = string`); `..` right-associative concatenation (`@concat` on tables/`grow`s, compile-time folded on constant strings/scalars); `print` honors `@str` |
-| `@` meta hooks & `@micro` | `@` stays strictly for the meta/hook namespace (`@meta`, `@add..@ne`, `@neg`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@sym`, `@micro`). `@micro` is a verified runtime micro-op emitter (`begin`, `param` accepting first-class types/struct tables, `op/opi`, `shape`, `alloc`, `getf/setf`, `grow_*`, `label/br`, `ret`, `finish`), compiling directly to tier-0 stencils or tier-1 handlers |
-| `actor` & `extern` | unified Actor + C FFI (`actor.spawn`, `self`, `send`, `recv`, `try_recv`, `ask`, `reply`, `join`, `c_open`, `c_fn`, `c_struct`; declarative `extern "libm.so.6" libm = def fun sqrt(dbl): dbl end`): OS-thread VM actors with isolated Immix heaps and flat shaped wire frames, JIT-erased unboxed VM→C calls (`CALL_FFI_*`), and C→VM messaging via `src/tilevm_actor.h` |
-| `print e` | a form: prints the whole expression (invoking `@str` if defined); its value is nil |
-| `+ - * / ..  == != < <= > >=`, `-x` | infix with the usual precedence (`..` between `+ -` and comparisons, right-associative); application binds tighter; comparisons do not chain |
-| `nil true false`, `42`, `1.5`, `"hi"` | literals; `--` comments; newlines (or `;`) end lines |
+The interpreter loop IS the concrete stack VM (`sv_*`) with a generated symbolic sibling (`ss_*`). Because every VM instruction handler in `gen/semantics.qz` is built from modular micro-op compositions, generating `ss_*` alongside `sv_*` requires zero duplicated language semantics.
 
-- **Telling forms apart:** `do(` with the parenthesis touching is a lambda; `do` followed by a space or newline is an opened block (so `do (x) … end` is a block whose first line is `(x)`). `g[i]` with `[` touching is indexing; `f [1, 2]` with a space passes a `grow` literal to `f`. `a@meta` touching is meta-field access; `f @grow` with a space passes `@.grow`. After `fun`, one name then `do` (or a line-ending colon, or another `fun`) is a bare parameter; two names (`fun name x`) or a name touching `(` (`fun name(…)`) is a named function. A line-ending colon right after a function's parameters is its `do`; after anything else it is an opened block. `def` always makes a table.
-- **Boundaries of an application:** a newline, `end`, `endall`, `then`, `else`, `in`, `)`, `,`, `=`, and infix operators. A newline right after an infix operator, `=`, `,` or `(` does not end the expression. `-1` touching its operand after a space is a negative atom (`f -1`); write `n - 1` to subtract.
-- **Arity:** juxtaposition needs a known callee whose first stage takes exactly one parameter (each further argument applies the next curried stage); a parenthesized call passes exactly its arguments. Both are compile errors for known functions; calls through values check arity at run time.
-- **Names:** top-level functions are bound before the top level's lines (mutual recursion). Top-level values are globals. Functions, lambdas, and opened blocks capture enclosing locals and parameters lexically at any nesting depth (flat capture-by-value, exact because `let` bindings are immutable; mutable shared state uses tables). In nested opened blocks, lexical names (including captured locals) resolve before the innermost block's vocabulary.
-- **Truth:** only `nil` and `false` are false (the VM's rule, §3); comparisons give booleans.
+### 7.3 Symbolic Values
 
-### 17.2 Compilation (Transition-1 Partial Evaluation & Residualization)
+Every data-stack slot, register `r0..r7`, local `l[k]`, upvalue, global, and table field inside Transition 1 holds a single 64-bit `Val`:
 
-- **Unified PE lattice (`Fact`, mirroring Transition-2 `Slot` in `jit.c`):** one pass over the AST evaluates statically known values and emits residual stack wordcode only for dynamic expressions (`--no-pe` disables Transition-1 PE for differential verification):
-  - **Direct scalar folding (`F_VAL`):** `N_BIN`, `N_NEG`, `N_IF`, and dead loops fold directly via the shared `prim_fold1`/`prim_fold2` functions (zero thunk overhead); immutable `let` bindings of known scalars/functions need no storage (`V_NONE`, zero captures). Mutable string literals/concats are only baked as shared immortal `N_CONST` when `once == 1` (top-level outside loops).
-  - **Virtual records (`F_VOBJ`):** provably unescaped, unmutated `def … end` tables without `@meta` track per-field facts even in mixed static+dynamic records (folding `m.pi` and `m.fn` while residualizing only dynamic fields); pure all-known non-escaping tables are eliminated completely (zero `NEWOBJ`/`SETF`).
-  - **Known calls (`F_FN`, `F_CLO`):** a call whose callee is known (a named function, a function literal, a `let`-bound closure) is partially evaluated one stage at a time from the callee's unevaluated body (snapshot when parsing ends): a body that is a function literal is beta-reduced into the caller, so partial and full applications of curried functions build no closures; a body reading outer locals is called through its lambda-lifted version (those locals as leading parameters, memoized per function), so a curried self tail call is a loop; constant applications fold at comptime. No curry special case.
-  - **Main-VM comptime (`jit_comptime`):** closed expressions requiring VM execution (`union`, `extern`, top-level constructors, pure function calls) run on **the main VM, on the tier chosen by `--ct-tier` (default: tier 0, copy-and-patch)**. The sandbox is two micro-op templates in `gen/semantics.qz`, so both tiers get them: `CT_CHECK` (emitted by the LBBV only where it cannot prove a value fresh or immutable; calls `vm_ct_verify` in `runtime.c`) and `CT_ABANDON`. Comptime may read only objects that cannot change before runtime and may mutate only objects it allocated; anything else abandons the fold and the code stays residual. Allocation uses transactional `OF_CT_FRESH` immortal GC commit/rollback, and thunks are cleaned up with `asm_pop_thunk`.
-- **Honest nested currying & proper `TAILCALL`:** `fun f a b (c: T): R = body` and `do(a)(b)(c) expr` parse directly as honest nested functions (zero parser worker transformation). Tail-position calls emit `TAILCALL_STATIC` / `TAILCALL_S` (reusing `fp` and `g_vm.cf` with O(1) stack across JIT via `vm_tailcall_dyn`, Tier-1 interp, and the stack VM). On Tier-0 JIT, curried self tail-calls (`count (i + 1) (acc + 2)`) inline the outer stage into a zero-alloc `K_VCLO` and tail-jump directly back to the inner stage's unboxed entry version (`TAILCALL_VCLO`).
-- **Closures & `var`:** a function or block that references enclosing locals emits `NEWCLO @f` + `SETU i` for each captured variable (or enclosing upvalue) and reads them with `GETU i`. Capturing a `let` copies its value (free); capturing a `var` automatically boxes that `var` in a 1-field cell `{v = init}` shared across closures. Uncaptured `var`s stay in registers/locals with zero allocation. A local `let f = with …` that captures becomes a local variable holding the closure; self tail calls still compile to `JMP TOP`, and non-tail recursive references capture `f` itself via a self-upvalue (`DUP; DUP; SETU`).
-- **Meta layer (`@`) and `@micro`:** `o@meta` is stored in `Shape.meta` (traced by `shape_trace`), so reading `o@meta` folds to `CONST`, writing a constant metatable emits `SET_SHAPE`, and constant hook closures (`@add..@ne`, `@neg`, `@call`) inline directly into the caller via `GUARD_SHAPE_K` + `IFrame` (`ret_dst`). `@micro` exposes verified micro-op construction via `Proto.cfunc` (`CALL_C`), producing callable `ObjClosure*`s targeting tier 0 (JIT stencils) or tier 1 (interpreter handlers, also run by the stack VM).
-- **Inner-to-outer variable homes:** with register windows a call overwrites only its argument registers `r0..r(m-1)` and `r0`. Innermost loops claim registers first (floats preferring double-home registers `r0..r4` → `f0..f4`, non-floats preferring `r5..r7`); outer locals and parameters take remaining free registers `r<k>` with `k ≥` every call arity bound in scope, spilling to frame locals only when no register is free. Self tail calls aren't calls: they evaluate the new arguments and `JMP` to the function's start, so a loop's variables stay in registers.
-- **Scratch discipline (the verifier's rules):** the scratch stack never exceeds 3 and is empty at every call. An operand that would overflow it, or that contains a call while values are pending, is evaluated into a temporary local. Operands that only read variables may be reordered, deepest first; one call-containing argument is evaluated first, straight into its destination, when the others only read variables.
-- **Peepholes:** `x ± k` with small k is `ADD_SI`/`SUB_SI`; a literal bound to a register is `MOVI_R`/`MOVK_R`. In a self tail call, an argument equal to its own parameter costs nothing, and `p ± k` into `p`'s register is an in-place `ADD_RI` after the other arguments have read the old value.
+| Tag | Meaning | Representation |
+| :--- | :--- | :--- |
+| Anything else | **Known** | Exact concrete Quartz `Val` (int, double, nil, bool, string, proto, closure, concrete table/grow) |
+| `SYM_TAG_U` (`0x7FFC`) | **Unknown** | `SYM_U(loc)` — payload carries location / provenance (`U_HERE`, `LOC_NRETS`, `LOC_HEAP`, or specific binding) |
+| `SYM_TAG_V` (`0x7FFD`) | **Virtual Object** | `SYM_V(id)` — payload `id` indexes the symbolic VM's virtual object table (`Rec`: table fields, metatable, grow elements, closure proto/upvalues, `once` provenance, `oid` identity, optional scope markers `sop`/`scid`) |
 
-### 17.3 Verification and results
+### 7.4 How `ss_*` Works (Two Cases Per Instruction)
 
-- `tests/t30–t61*.qz` (t32: flat closures, currying, recursion; t36: lambdas and brackets; t37: `@` meta layer, operator/call inlining, `@get`/`@set`/`@sym`; t38: `var` including captured shared cells + `for`; t39: `@micro` staged DSL across all tiers; t40: root `@` meta, primitive `grow`, strings, `..`/`@concat`/`@str`, `@micro` grow ops; t41: concurrent VM actors, JIT-erased VM→C FFI, C struct actors, and C→VM producer thread; t42: first-class global types & callable constructors, progressive typing `(a: T): Ret`/`is T`/`@check`, bodyless `fun` signatures, `@micro` struct params, and declarative `extern`; t43: `union` + switch via application, wildcard `_`, reusable handler tables, recursive AST unions, structural `@eq`/`@str`, and JIT-inlined polymorphic dispatch; t44: Lua/Microbe `o:m` methods, chaining, multi-hop `@get` prototype folding/inlining, and string methods; t45: compile-time folded strings surviving collections, §11; t46–t48: parenthesized parameter lists `(a: T, b): Ret`, their return check, and `fun name(…)`; t49–t53: symmetric currying & parameter rules (`fun vol a b c`, `do(a)(b)`); t54–t57: the call rule — unary juxtaposition, `f(a, b)`, methods, constructors, and the rejected forms; t58: multi-return `0..8`, `RET_PASS`, multi-`let`/`var`/parallel swap, pure 0-value termination, unified `for`, general `@iter` on tables & `grow`, and `VRet` virtual-register edge cases; t60: Transition-1 unified PE — scalar folding, `F_VOBJ` virtual records, partially evaluated known calls, main-VM `jit_comptime` purity/mutability boundaries, and `--no-pe` equivalence; t61: proper O(1)-stack `TAILCALL` across mutual recursion, dynamic/closure ping-pong, honest nested 3-stage curried tail recursion, multi-return forwarding, inlined tail calls, and `@call` hooks): each output must equal its `.expect` file in every mode (`tests/run.sh`).
-- `examples/`: `tour.qz`, plus seven larger programs — `turtle.qz` (Logo/fractal geometry), `raymarch.qz` (3D SDF CSG & raymarcher, 1,536 rays), `pipeline.qz` (push-based stream/query transducers), `autodiff.qz` (`@`-meta dual-number AD + Newton + 2D Rosenbrock GD using ordinary `+ - * /`), `micro_dsl.qz` (a staged `micro` DSL written in Quartz on `@micro` + `@` metas), `markup.qz` (a Markaby-style document builder: one opened-block document rendered as HTML or as Markdown by swapping the vocabulary), and `actors.qz` (parallel 4-actor numerical integration + 200k JIT-erased C `hypot` calls + zero-copy `grow(f64)` to C + C physics struct actor + external C thread streaming events back into a VM actor).
-- `tests/fuzz_lang.lua`: random programs (calls in every operand position, up to 5 arguments, lets, ifs, objects, self tail loops) are evaluated by a reference evaluator and run by `quartz` in 5 modes. **7,800+ programs, 0 mismatches** (4,500 of them after register windows).
-- **Benchmarks** (`bench/*.qz`, column `jit-qz` of `bench/run.sh`, best of 7 ms; hand-written `.qasm` in parentheses): fib 17 (18), loop 57 (50), dbl 84 (84), field 41 (39), inline 58 (85), alloc 42 (41). Before register windows inline was 112; register windows took it to 64, liveness to 58.
-  - **loop:** the micro-op loop is identical to the hand-written one (two `ADD_RI`s and a fused compare-and-branch); the remaining 10% is unexplained, probably code placement.
-  - **inline:** with register windows `go`'s counter and accumulator stay in r2 and r1 across the inlined `add3`, which writes only r0, so nothing is saved: 112 → 64 ms. The hand-written `bench/inline.qasm` predates the change and keeps its counter in a frame local (87); rewritten with the counter in r1 it runs in 59. With liveness, the dead copy of `add3`'s result into r0 is gone; the loop is `ADD_RI t0, r1, 3`, `ADD_RI r2, r2, 1`, `MOV_RR r1, t0`, `JMP`.
+For every bytecode instruction in `gen/semantics.qz`, the generated `ss_*` sibling dispatches automatically on the tags of its runtime inputs:
 
-### 17.5 Staging hooks
+1. **Known case + locally handled forms:**
+   - **Pure instructions (`eff == ""`):** If all popped/read inputs are **known** (neither `SYM_TAG_U` nor `SYM_TAG_V`), the handler executes the **exact concrete micro-operation** (e.g., `prim_fold2` / `prim_fold1`) and pushes the concrete `Val`. Nothing is emitted!
+   - **Data movement (`PUSH_*`, `POP_*`, `MOV*`, `LDL`, `STL`, `DUP`, `DROP`, `SWAP`, jumps with known target/predicate):** Operates directly on the abstract registers/stack/locals whether slots hold known, unknown, or virtual values—preserving identities across local moves without touching residual code until necessary.
+   - **Fallback / residualizing cases (`SYM_RT`):** Whenever an instruction encounters `SYM_U`, `SYM_V`, a heap/world effect (`r`, `w`, `a`, `W`), a branch on an unknown value, or a control transfer (`c`), the stencil jumps via `vm_sym_jmp` to `sym_rt()` in [`boot/sym.qz`](file:///home/cperion_ext/dev/quartzvm/boot/sym.qz).
 
-Code generators (the C DSL) are Quartz programs run at compile time over **symbolic values**: a symbolic
-value is a table whose metatable defines staging hooks, and the ordinary constructs then emit code instead
-of computing. Known values still compute, so unrolling, specialization and macros need no separate API.
+### 7.5 Virtual Objects (`SYM_V`), `once`, Reads/Writes, and The Heap Rule
 
-| construct | hook calls, in order |
-|---|---|
-| `if c then a else b end` | `c.@if(c, 0, nil)`, `a`, `c.@if(c, 1, va)` (only with an `else`), `b`, `c.@if(c, 2, vb)` → the if's value |
-| `for c do body end` | `c.@while(c, 0, nil)`, `body` once, `c.@while(c, 2, nil)` |
-| `for x in e do body end` | `x = e.@for(e, 0, nil)` (more variables: further results), `body` once, `e.@for(e, 2, nil)` |
-| `return v` inside a staged construct | that construct's hook with phase 3 and `v`; generation goes on after that branch |
-| `not v` | `v.@not(v)` |
-| `a and b`, `a or b` | `a.@and(a, b)`, `a.@or(a, b)` |
-| `let x = v`, `var x = v`, word declarations | `x` binds `v.@let(v, "x", is_var)` (`is_var` true for `var`; not for literals, tables and functions written in place) |
-| `x = e` on a `let` name or a word-declared name (`var u32 m = 0`) | `x.@assign(x, e)` (a `let` without the hook: "immutable" error; a word-declared `var`: plain assignment) |
-| a call result dropped as a statement | `v.@discard(v)` |
+A virtual object `SYM_V(id)` models a compile-time allocated `table`, `grow`, or `closure` before deciding whether it vanishes (scalar-replaced) or escapes to runtime:
 
-The compiler runs a staged construct's parts in order and calls the hook between them: branch and loop
-code is shared with the normal path (a hidden local holds the staged value or nil), no closure is created,
-and the hook call saves and restores the scratch stack and r0..r2 around itself (functions define r0..r2 at
-entry). **A construct whose hook name appears nowhere in the program (imports included) compiles exactly as
-before**: hooks are fields written literally, so the compiler knows statically which ones can exist, and
-programs that define none pay nothing.
+- **Provenance (`once` & `oid`):**
+  - `once == 1` objects (allocated on a straight-line / non-looping path in `RF_MAIN`, e.g., top-level module tables, constructor templates, vtables) have unique known runtime identity. Unknown reads/writes against a `once == 1` table preserve known-field facts as long as no dynamic unknown-key aliasing or escape invalidates them.
+  - `once == 0` objects (allocated inside loops or `RF_GENERIC` bodies) cannot maintain singleton field identity across iterations cleanly when unknown writes occur.
+- **Concrete-key field/index operations (`GETF`, `SETF`, `GETI`, `SETI`, `PUSH`):**
+  - Read (`GETF`/`GETI`) of a known field on a non-escaped `SYM_V` with a known key directly returns its recorded symbolic/known `Val` (no residual instruction!).
+  - Write (`SETF`/`SETI`/`PUSH`) of a known key on a non-escaped `SYM_V` updates its virtual record in place **only if** that mutation does not cross a world escape or if it can still be folded/materialized cleanly.
+- **Materialization & Escaping (`mat_rec`, `escape_real`, `escape_globals`):**
+  - If a virtual object is stored into a global (`SETG`), passed to a world effect (`PRINT`, unknown builtin call), returned across a residual boundary (`RET`), captured by an escaped closure (`SETU`), accessed with an unknown dynamic key/index (`SYM_U`), or survives into a residualized branch/join:
+    - If `escape_real` fires for an object with pending mutations at runtime (on a live code path rather than constant `RF_MAIN` initialization), `sym_rt` materializes the allocation (`NEWOBJ`/`NEWGROW`/`NEWCLO` + `SETF`/`SETI`/`SETU` replay) into residual bytecode before the escaping operation, and sets its slot to `SYM_U(LOC_HEAP)`.
+    - If a purely static known object survives untouched to program entry / residual constants (e.g. a known lookup table or module struct constructed during `RF_MAIN`), it is **materialized into the residual constant heap** and serialized in `.qasm` as `data table` / `data grow` / `data clo` + `set.*`!
+- **World / I/O (`eff` containing `W`):**
+  - `PRINT` always emits `PRINT` (known argument materialized with `PUSH_K`/`PUSH_I`/etc., unknown argument left on stack). World effects never vanish and invalidate non-immortal mutable aliasing if exposed (`write_then_world`: a `SETF` before `PRINT` stays visible in order; if the object hasn't escaped prior to `PRINT`, only escaping writes flush).
+- **Scoped virtual objects (`CLS_SCOPE_EXIT`):**
+  - Each virtual object remembers its allocating scope ID (`scid`). On `SCOPE_EXIT`, virtual objects scoped to the exiting block are reclaimed or invalidated so they can never dangle past `SCOPE_EXIT`.
 
-**`@sig`.** A decorator before `fun` (`export fun f(p: T): R = …`) whose metatable has `@sig` is told the
-function's signature first, like `@named` tells the name: `deco.@sig(deco, [name = "f", params = ["p"],
-types = [T], ret = R])` replaces it; the types are evaluated where the function is defined. A code generator
-uses it to stage the function on symbolic parameters. Type annotations (`p: T`, `): R`) accept a word
-applied to atoms: `p: ptr Body`, `xs: arr u8 4`.
+### 7.6 Control Flow: Branches, Joins, `Catch` Speculation, and Loop Headers
 
-`return [e]` (§17.1) is optional: a function's last value is its result, `return` leaves early. It is a
-statement; inside a block it returns from the enclosing `fun` (§17.5.2). `@.error(msg)` raises a runtime error
-with a message.
+The symbolic VM evaluates programs over a CFG worklist (`run_worklist` in `boot/sym.qz`):
 
-### 17.5.1 Variadic functions
+1. **Known branch (`JF` / `JT` on a concrete value):** Follows only the taken branch, pruning dead paths completely (constant folding conditionals, polymorphic dispatch on known types, etc.).
+2. **Unknown branch (`JF` / `JT` on `SYM_U`):** Emits the conditional branch, saves a snapshot (`Catch`) of virtual heap / state, explores the fallthrough path up to join/exit, then **rolls back** to the branch point and explores the target path cleanly.
+3. **Control-flow joins (`merge` / `fits`):**
+   - At a forward join target, `merge` compares incoming abstract states (`regs`, stack, `locals`, and virtual records).
+   - Identical known values stay known (`x` on both arms = `x`).
+   - Differing values widen to `SYM_U` (emitting `MOVK` / `PUSH_K` materializations on the arm(s) that carried known values prior to the join so runtime SSA/stack agrees at the merge point!).
+4. **Loop headers & termination (`header_enter` / `back_edge`):**
+   - **Rule (`RF_MAIN` vs `RF_SPEC` vs `RF_GENERIC`):**
+     - **Level 1 (`header_enter` / `back_edge` with `Header` generalization):** When entering a loop header (`sym.qz` + `SymCode.hdr` marked by `svm_thread_sym`), the symbolic VM snapshots its header state `Hdr`. On reaching a backward branch (`back_edge`) whose state differs from `Hdr`: if the header state still carried known loop induction variables (`i = 0`, `m` unknown), the symbolic VM **generalizes the varying slots to `SYM_U` at the header and rewinds (`longjmp` / `reenter`)** back to the header, re-evaluating the loop body **once** against unknown loop-carried state so cyclic code with unknown bounds always terminates in one generalized residue.
+     - **Completely known loop (e.g. `for i in 1..10` with concrete body):** If every step preserves concrete known values (`pow(x, 3)` unrolling: `k = 3`, `k = 2`, `k = 1`, `k = 0`), the backward branch condition is known and unrolls cleanly without needing a residual loop!
+     - **Level 2 (`RF_SPEC` function specialization):** Calls whose arguments contain at least one known value (or constant closure/table/type) are specialized per distinct argument tuple `(proto, known_args)`—even if the callee contains loops (`proto_has_loop` checks loops, specialization cap prevents explosion)—creating a dedicated residual `Proto` (e.g., specializing `pow(x, 3)` on known `n = 3` into `x * x * x`). Functions called with all-unknown arguments or exceeding specialization budget fall back to `RF_GENERIC` (`once = 0`).
+     - **Re-entry convergence (`enter` / `reenter`):** If a specialized entry is re-entered with incompatible argument shapes/knownness (or recursive cycles), `reenter` widens conflicting parameters into `U` and restarts the trace for that specialization cleanly.
 
-`fun f(a, rest...) = …` (also anonymous `fun (xs...) do … end` and `do(xs...) e`): the last parameter receives
-the arguments from there on as a list (possibly empty). `f(a, xs...)` spreads a list as the last arguments
-(`@.apply(f, a, xs)`). A static call is packed by the compiler; a dynamic call by the VM where it checks arity
-(`vm_pack_varargs`: the hook callers). A variadic function's proto is ordinary (its
-`nargs` counts the rest parameter) with `vararg = 1` in its header (`func f = [params = 2, vararg = 1]`); the
-JIT's known-arity fast paths skip such protos, and a program with a variadic function routes dynamic calls
-through the generic call (as a program with metatables does). Programs without one are unaffected. A known
-callee taking any number of arguments (a variadic function, a builtin with `nargs = 255` such as `@.apply`) is
-called through the generic call in every program: the JIT's exact-arity guard is only for exact arities.
+### 7.7 Builtins and Runtime Chunk Compilation (`@loadstring` / `@loadfile` / `@load`)
 
-Argument lists keep their values as passed: a list the compiler packs is `grow.new boxed` (`GK_VAL`, as in
-`vm_pack_varargs`), never the number-widening kind of a list literal, so `f(1, 9, 0.5)` gives a rest list holding
-the int 9.
+- **`try_builtin` (`boot/sym.qz`):** Pure builtins (`q.pure != 0`, e.g. math functions or pure helpers) called with all-known arguments inside `once != 0 && RF_MAIN` execute **at compile time** (`@env`, `staged`, pure constant computations). Impure builtins (`@io.open`, actor spawns, random, non-pure C calls) always residualize.
+- **`sym_run_chunk` (`boot/lang.qz` + `boot/sym.qz`):** Dynamically compiled Quartz code (`@loadstring`, `@loadfile`, `@load`) runs through the exact same pipeline (`sa_pass` -> `assemble_reach` -> `sym_run_chunk`) before returning its entry closure at runtime.
 
-### 17.5.1.1 More than 8 parameters
+### 7.8 Concrete Traces Illustrating Symbolic Execution
 
-The VM passes 8 arguments (`r0..r7`); the language takes up to 255 parameters and arguments. A stage with more
-than 8 parameters keeps its first 7 in registers and receives the rest as a list in its 8th parameter: its proto
-has `nargs = 8` and `over = N` (the list's length; header `func f = [params = 8, over = N]`), and is not variadic,
-so the generic-call routing of variadic programs does not apply. On entry the function checks that the 8th value
-is a list of N and unpacks it into the parameters (with their type checks). A known call packs the arguments past
-the 7th (`check_call`); a call of an unknown callee with more than 8 arguments is `@.apply(f, [a…])`, which packs
-for an `over` callee and reports wrong arity otherwise; a method's receiver counts as a parameter. A self tail
-call assigns the parameters directly and jumps past the unpacking: it is a loop without a list. A lambda-lifted
-function (§17.2, known calls) whose captures and parameters exceed 8 uses the same layout. A rest parameter cannot follow
-more than 8 parameters.
+- **`pow(x, 3)`:** Called from `main` with `r0 = SYM_U(arg0)` (`x`), `r1 = 3` (known). `RF_SPEC` creates `pow$k1=3`. Loop unrolls statically while `r1` is known (`3 -> 2 -> 1 -> 0`); the 3 multiplications against `SYM_U` emit `MUL_S` over `x * x * x`, returning a residual specialization with zero loop overhead.
+- **`write_then_world(x)`:** Allocates `t = [ a = 10 ]` (`SYM_V`), prints `"hi"` (`PRINT`, `eff = W`), reads `t.a` (`10`), updates `t.a = 20`, calls unknown external function `f(t)` (`t` escapes -> `mat_rec` emits `NEWOBJ`, `SETF a 20`, `CALL_S`). Unobserved dead writes vanish; writes observed before/at world interaction remain ordered.
+- **`count(0, m)` (`0` known, `m` unknown):** Enters loop header with `i = 0`. First body iteration reaches `i < m` (`SYM_U`), branches, increments `i` to `1`, hits `back_edge`. Since `i` changed (`0 != 1`), `back_edge` generalizes `i` at the loop header to `SYM_U` and rewinds once; the second pass produces the compact residual loop `for i < m`.
+- **Continuation-threaded semantic adapters (`SYNTAX.md §12`):** Expressing guest-language/VM handlers as `op(..., nxt)` closures paired with a guarded self-tail combinator (`while_op`) lets `RF_SPEC` + closure beta-reduction collapse the dispatch loop, operand decoding, and static stack pointers into one residual `tailcall step__s1` loop without emitting cyclic `SYM_V` closures. See [SYNTAX.md §12](SYNTAX.md#12-partial-evaluation-frontend-adapters--avoiding-slow-paths) for slow-path avoidance rules.
 
-### 17.5.2 Non-local `return` and `defer`
+### 7.9 Three-Artifact Correctness Verification (`tests/pe/`)
 
-`return e` leaves the innermost **`fun`**: blocks (`do … end`, a trailing `:`, `do(x) e`) are transparent, so a
-block's `return` unwinds every frame up to its function (library functions like `each`, builtins calling
-back) and that function returns `e`. Calling an escaped block that returns, after its function returned, is
-an error. `defer s` (a statement, or `defer do … end`) runs when the innermost `fun` exits — normally, by
-`return`, or by a non-local return unwinding through it — last deferred first; names are captured as in
-closures. So cleanup lives in the library function: `fun with_mutex m blk = lock m; defer unlock m; blk nil`.
+Verification of Transition 1 does **not** rely on an AST oracle interpreter. Every test case (`p01`..`p09` in [`tests/pe/`](file:///home/cperion_ext/dev/quartzvm/tests/pe/run.sh)) states its own ground truth via three orthogonal artifacts:
+1. **`.expect`:** Exact expected output when executing `quartz <file.qz>` (and in [`tests/run.sh`](file:///home/cperion_ext/dev/quartzvm/tests/run.sh), across all 14 Tier 0 / Tier 1 / Stack VM / `--no-facts` / `--gc-stress` / `--gc-audit` combinations).
+2. **`.emit`:** Substring assertions (and `!`-prefixed forbidden substrings, with optional `$` end-of-line anchors) checked against `quartz emit <file.qz>` verifying expected residualization (`pow` loop eliminated, constant arithmetic folded away, dead allocations removed, known structures emitted as `data` / `set.*`).
+3. **`.roundtrip`:** `quartz emit <file.qz>` output fed back into standalone `qvm` (`qvm <emitted.qasm>`), proving `.qasm` serialization of known objects and residual protos runs identically to `.expect` end-to-end without `boot/lang.qz`.
 
-A function with `defer` or with a block that returns is a *scope*: its body runs as
-`@.scope(token, defers, fun () do body end)`; `defer s` pushes `fun () do s end` onto `defers`; a block's
-`return e` is `@.return_to(token, e)`, which jumps (setjmp/longjmp) to the innermost catch record that is its
-target, has defers to run, or is a trap; that record restores the VM state saved at its entry (call frames,
-GC roots, `g_r7`), runs its defers and returns, or forwards the return outward.
-`@.trap_return(f, arg)` catches any return passing through it (`[returned, value]`): a code generator's
-blocks use it (in `lib/c.qz`, a `return` inside `case`/`scope` is a C return and generation goes on). Inside a
-staged construct a block's `return` is that construct's phase 3, as in the function itself. Functions with
-neither compile as before. Errors still end the program and do not run defers.
+---
 
-### 17.6 `lib/c.qz`: C as staged Quartz
+## 8. Object System, Hidden Shapes, Grows, Types, and Actors
 
-`import lib.c` gives `c`. `c.unit gc = do … end` generates `gc.c` (`c.header vm = do … end`: `vm.h` with a
-guard); the block's unknown names are the unit's own names (enum members), then the C words below, else an
-error. A unit's value has `text` and `write(dir)`. Declarations are pending until bound, so decorators apply
-first; C function bodies are staged when the unit closes (recursion, mutual recursion, automatic prototypes).
-The library itself never binds a C value with `let`/`var` nor compares one with `==` (the hooks would emit C).
+All heap objects share a compact `ObjHeader` (kind `OBJ_*`, flags `OF_LARGE`, `OF_IMMORTAL`, mark/color metadata, plus kind-specific layout defined in [`boot/spec/model.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/model.qz) and [`src/objs.h`](file:///home/cperion_ext/dev/quartzvm/src/objs.h)).
 
-| group | words |
-|---|---|
-| preprocessor | `include std.sys.mman` (`<sys/mman.h>`), `include local.vm` (`"vm.h"`), `define K = 64`, `static_assert(c, "msg")` |
-| types | `void bool char schar uchar short ushort int uint long ulong llong ullong i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 usize isize uintptr intptr cstr`; `ptr T`, `const T`, `volatile T`, `restrict T`, `arr T n`, `flex T`; a Quartz signature `fun (A, B): R` is a function type, `variadic (fun (cstr): int)` |
-| type declarations | `struct S = [f = T, _ = union [ … ]]` (`_`: an anonymous member), `union U = [ … ]`, `enum E = [A = 0, B = 1]` or a computed list of `[name = "A", val = 0]` (members are unit names, `E.A`, `E["A"]`), `type V = u64`, `type T = opaque`, `struct S = forward` then `complete S [ … ]`, `struct S = extern [ … ]` (a header's record: fields known, nothing emitted) |
-| storage | `var T x = e` (unit level: `static`), `let T x = e` (a const object: `const char *const names[4]`), `= undef` (no initializer), `= zero` (`{0}`), `= [f = 1]` / `= [1, 2]` (initializer lists), `extern var T x = undef` |
-| functions | a C function is a `fun` with a decorator: `static fun`, `export fun`, `inline fun` (`static inline`); `extern f = fun (A): R` declares one; an undecorated `fun` is a generation-time helper (its uses inline into the C) |
-| decorators | `export static inline extern tls tls_le noreturn noinline cold hot used`, `aligned(16)`, `section("s")`, `attr("…")`, `cname("sym")` (a C symbol other than the Quartz name) |
-| expressions | operators, `p.f` (`->` through pointers), `p[i]`, `T e` (cast), `T [f = 1]` (compound literal), `char "a"`, `null`, `ref x`, `deref p`, `sizeof T`/`sizeof e`, `alignof T`, `offsetof S.f`, `select(c, a, b)`, `atomic.load/store/add/cas/fence`, `musttail(f(x))` (with `return`), `leave v` (a C `return` from a generation-time helper) |
-| statements | `if`, `for c do`, `for i in range(a, b[, step])`, `for i in down(hi, lo)`, `for forever do`, `return`, `x = e`, call statements; `switch x:` with `case 1:` / `case(2, 3):` / `default:` blocks (`fallthrough ()`), `break ()`, `continue ()`, `label l = undef` / `goto l` / `place l`, `scope do … end`, `asm "…"` |
-| escapes | `raw.expr(T, "…")`, `raw.stmt "…"`, `raw.decl "…"`, `raw.type "…"` |
+### 8.1 Object Kinds (`OBJ_*`)
 
-C function values, `range` and `case` take any number of arguments as ordinary variadic Quartz functions.
-See `tests/t67_lang_c_unit.qz` for every word and the C it generates.
+| Kind | Constant | Size / Inline Layout & Semantics |
+| :--- | :--- | :--- |
+| **Closure** | `OBJ_CLOSURE = 1` | `Proto *p`, `uint16_t nupv`, flexible trailing `Val upv[]`. Upvalues are immutable after construction (`SETU` on `fresh` closures only). |
+| **Table** | `OBJ_TABLE = 2` | `TABLE_SIZE = 80` bytes total (`ObjHeader`, `uint32_t shape`, `ObjTable *meta`, overflow `ObjArray *arr`, plus `TABLE_INLINE = 8` inline `Val slot[8]` slots). Tables double as structs, dictionaries, objects (with `meta` delegation up to 16 hops in `proto_get`), and namespaces. |
+| **Raw** | `OBJ_RAW = 3` | Variable-length opaque/byte payload: interned/UTF-8 immutable strings (`str`), binary byte slabs, C-struct metadata (`CStructSpec`), or `extern` `dlopen` handle wrappers. |
+| **Grow** | `OBJ_GROW = 4` | `GROW_SIZE = 40` bytes (`ObjHeader`, `kind`, `len`, `cap`, `data` pointer). Monotonically widened dynamic array: `GK_EMPTY (0) -> GK_U8 (1) -> GK_I32 (2) -> GK_F64 (3) -> GK_VAL (4)`. Any kind transition widens the backing buffer (`grow_widen`) and bumps `g_vm.shape_epoch`. |
+| **Array** | `OBJ_ARRAY = 5` | Backing storage array for overflow table slots (`slot >= 8`) or `ObjGrow` `Val` buffers. |
+| **Actor** | `OBJ_ACTOR = 6` | `ACTOR_SIZE = 32` bytes + isolated thread/mailbox pointer (`ActorBox`), mutex/condvar synchronized queue of deep-copied `WireVal` messages. |
 
-### 17.4 Differences from Microbe (the inspiration)
+### 8.2 Typed + Constant Shape Tree (`boot/shape.qz`)
 
-- **Functions are `fun`, tables are `def`** (`fun x do … end`, `fun (a, b) do … end`, `def x = 1 end`) instead of `|a b| … end` and arrows; short forms are `do(a, b) e` lambdas and `[x = 1]` tables. Currying is a `fun` chain (`fun a fun b do … end`) instead of `|a|b|`. Types are progressive (`fun (n: int): int`). `endall` is new.
-- **Loops & iteration:** unified `for` (while, stateful `for a = e1, b = e2:`, iterator `for x, y in iter:`, and stateful fold `for acc = 0, x in iter:`) with pure 0-value termination (empty branch stops, no `break` keyword) and general `@iter` protocol.
-- **Not yet, because the VM lacks them:** modules, `eval`, varargs.
-- **The VM's semantics, not Microbe's:** `nil`/`false` are false and comparisons give booleans (Microbe: only 0 is false, comparisons give 1/0). Integers are int32, promoting to double on overflow (Microbe: 48 bits). `print` answers nil (Microbe: 0). `fun` and `def` are keywords.
+- **`MAX_SHAPES = 65536`:** Global monotonic tree of hidden shapes indexed by `uint32_t shape_id`.
+- **Shape transitions track both field name, property index/kind, and narrow value/constant tags:**
+  - `TG_CLOSURE`, `TG_ACTOR`, and `@get` meta entries (`SYM_AT_GET`) can bind the exact constant `Proto*`, `Actor`, or metatable property directly in the shape (`shape_child_v`), enabling **direct monomorphic method and closure call devirtualization** guarded by a single shape check!
+  - Mutations that violate a shape's narrowed field tag widen via `shape_widen` to a more general shape and bump **`g_vm.shape_epoch`**, invalidating cached in-flight shape assumptions in LBBV code (`CHECK_EPOCH_FP`).
+  - Lookup hot paths use a thread-local hash cache (`sfind_cache[1024]`).
+
+### 8.3 First-Class Types, Structs, Unions, and Non-Local `return`/`defer` (`boot/value.qz`, `boot/grow.qz`)
+
+- **First-class types:** Primitive type constructors (`val`, `int`, `dbl`, `nil`, `bool`, `fn`, `table`, `grow`, `actor`, `str`, `void`), structural table types (`[ x = int, y = int ]`), arrow signatures (`int -> int`), custom predicate types (`@check` metatable hook), and disjoint unions (`union(A, B, ...)` producing tagged constructors + pattern/type matching dispatchers). Checked via `CHECK` (`is_type` error) and tested via `IS` (`is`).
+- **Non-local `return` & `defer` (`NlRec`):** Implemented via `setjmp`/`longjmp` chains anchored to frames (`@.trap_return`), saving and restoring both the data stack, call frame depth, and scope stack marks (`NlRec.sstk` + `gc_sstack_mark/reset`) while executing pending `defer` blocks in LIFO order before unwinding!
+
+### 8.4 Isolated Actors and C FFI (`boot/actor.qz`, [`src/tilevm_actor.h`](file:///home/cperion_ext/dev/quartzvm/src/tilevm_actor.h))
+
+- **Zero shared mutable heap:** Spawned actors initialize their own `gc_thread_init` heap, TLS `g_vm` / `g_alloc` / `g_sstk[2]`, data stack (`65536` slots), and call stack (`4096` frames). Reading or writing module globals from a non-main actor raises `vm_error_actor_global` (`g_is_actor != 0`).
+- **Message passing:** `WireVal` deep-serializes primitives, strings, tables, grows, and functions (by `Proto` + serializable state) into lock-protected `ActorBox` queues (`:send`, `:recv`, `:try_recv`).
+- **Typed `extern` FFI:** Direct native signatures without `libffi` overhead (`d->d`, `dd->d`, `i->i`, `ii->i`, `g->d`, `gi->d` via `CALL_FFI_*`) plus dynamic `CStructSpec` layouts (`MAX_CFIELDS = 16`, supporting `i` int32 and `d` double fields via `CALL_CSTRUCT`) and C->VM actor injection (`tilevm_send_int`, `tilevm_send_dbl`, `tilevm_send_bytes`, `tilevm_send_f64_buf`, `tilevm_send_cstruct`).
+
+---
+
+## 9. Transition 2: Execution Tiers
+
+Every loaded `Proto` executes cleanly under three user-selectable tiers (`--tier=jit|interp|stack`), plus Tier 1 execution inside Transition 1 (`boot/sym.qz`).
+
+### 9.1 Stack VM (`--tier=stack`, `boot/svm.qz` + `gen/semantics.qz`)
+
+- Direct-threaded VM (`svm_thread`) mapping each bytecode word + operands into direct handler pointers (`svm_fn[484]` `sv_*` handlers in `src/gen/seed/svm_gen.c`) or extracted native stack-VM stencils (`SVM_ST_COUNT = 970` stencils, `213,710` code bytes).
+- **Symbolic threading (`svm_thread_sym`):** Populates `SymCode` arrays for every `Proto`, sets `SYMC_LEADER` (`0x80000000u`) on jump/loop targets, replaces backward branches with `svm_sym_rt_fn` traps so `back_edge` fires cleanly without runtime overhead inside straight-line sequences, and compiles `sv_*`'s exact sibling `ss_*` handlers.
+
+### 9.2 Single-Pass LBBV Compiler (`boot/jit.qz`)
+
+Lazy Basic-Block Versioning compiles micro-ops **lazily per reachable `(bc_pc, context)` version** up to `CAP = 64` versions per basic block header (`MAX_STUB_SITES = 16`, `NLOC = 16` tracked locals, `UBUF_CAP = 8` peephole window):
+
+- **Unified Slot Lattice (`Slot`):** Every VM register (`r0..r7`), tracked local (`l0..l15`), temporary expression, and return value carries a static `RepKind` and specialization state (`K_DEAD..K_ALIAS`):
+  - `REP_BOX`: NaN-boxed 64-bit `Val` in GPR
+  - `REP_INT`: Unboxed signed 32-bit `int` in GPR (skipping NaN-tag/untag until escape/join)
+  - `REP_PTR`: Raw 48-bit `ObjHeader*` pointer in GPR (`UNBOX_PTR` omitted across chained field/grow ops)
+  - `REP_F`: Unboxed IEEE-754 `double` in SSE/XMM `f0..f7` (`G2F` / `F2G` / `XADD_FFF` / `XMUL_FFK` etc.)
+- **Known Constants, Virtual Closures, and Virtual Returns (`KShape`, `VClo`, `VRet`):**
+  - `KShape` (`MAX_KSHAPES = 8`): Tracks up to 8 live known object shape IDs (and known constant `Proto*`) per version so chained field reads/writes (`GET_FIELD`, `SET_FIELD`, `GET_FIELD_EXT`, `SET_FIELD_ADD`) execute as raw struct-offset loads/stores with zero shape re-checks!
+  - `VClo` (`MAX_VCLOS = 8`, `MAX_VCLO_UPVS = 8`): Delays heap closure allocation until actual escape; if invoked or field-inlined locally, the closure allocation never happens.
+  - `VRet`: Multi-return values passed directly in known register slots without pushing/popping the data stack when callee and caller agree.
+- **Shape-Epoch Invalidation (`SAVE_EPOCH_FP`, `CHECK_EPOCH_FP`, `BUMP_EPOCH`):**
+  - Instead of guarding every field/grow pointer inside a loop or across non-aliasing calls, compiled blocks record `g_vm.shape_epoch` in the frame (`SAVE_EPOCH_FP`). Any helper/callee call or operation capable of triggering `table_set` shape change or `grow_widen` increments `shape_epoch`, and a single `CHECK_EPOCH_FP` guard jumps to a lazy stub (`StubKind`) if shapes widened dynamically.
+- **Function Inlining (`MAX_INLINE_DEPTH = 4`, `MAX_SELF_INLINE = 4`, `MAX_INLINE_WORDS = 64`):**
+  - Small static/known-closure callees and bounded self-recursive calls (`--self-inline=N`, default `4`) inline directly into the caller's LBBV context, inheriting caller known types, `REP_INT`/`REP_F` unboxing, and virtual closures, while recording `InlineSpan` metadata for error stack traces (`vm_error`).
+- **Lazy OSR Stubs (`UOP_LAZY_STUB`):**
+  - Untaken guard/branch paths emit tiny cold stubs instead of eagerly compiling cold paths. When first executed at runtime, the stub calls back into `jit.qz` to compile the continuation block specialized to the exact observed types/shapes/representations and patches the branch directly (`Patch` cache).
+- **Superinstruction Fusion (`boot/spec/jit_spec.qz` + `PendingOp`):**
+  - A sliding window (`UBUF_CAP = 8`) in `boot/jit.qz` matches 2-, 3-, and 4-micro-op idioms generated in `gen/semantics.qz` (e.g., `ADD_RI_INC_MOV_JMP`, `BGE_RR_JMP`, `UNBOX_PTR_GET_FIELD`, `GET_FIELD_G2F`, `G2F_XMUL_FFK`, `XADD_FFK_DIV_K`, `BOX_INT_RET`) into single native stencils.
+
+### 9.3 Tier 1 (`--tier=interp`) vs Tier 0 Copy-and-Patch (`--tier=jit`)
+
+Both tiers execute the **exact same LBBV micro-op stream**:
+- **Tier 1 (`--tier=interp`, `st_int_*.c`):** Emits an array of `(handler_fn, packed_immediates)` words executed by `vm_dispatch` via direct `preserve_none` tail-call chaining (`int_table.c` + `st_int_0..15.c`).
+- **Tier 0 (`--tier=jit`, `st_jit_*.c` -> `stencils.bin`):** Emits native x86-64 machine code by copying pre-compiled ELF64 stencils into a contiguous **256 MB RWX code mmap** + **64 MB RWX stub mmap** allocated within ±2 GB (enabling 32-bit PC-relative calls/jumps and TLS relocations):
+  - **ELF64 Binary Stencil Extractor (`gen/semantics.qz` §6):** Compiles `st_jit_*.c` and `st_svm.c` with Clang, inspects ELF `.o` sections, validates `.rodata` safety, strips trailing `E9 <NEXT>` tail-call jumps so contiguous stencils fall through straight-line, inverts mid-stencil / tail conditional jumps to patch direct jump targets, resolves `RK_TPOFF32` thread-local offsets (`g_vm`, `g_alloc`, `g_sstk`, `g_r7`, `g_is_actor`) relative to `main_tls_base`, and writes `ST_COUNT = 103,076` JIT stencils (`5,609,652` code bytes) + `SVM_ST_COUNT = 970` stack-VM stencils (`213,710` code bytes).
+
+---
+
+## 10. Memory Management: Per-Actor Immix GC & Scope Stacks (`S0`/`S1`)
+
+QuartzVM pairs a per-actor **Immix mark-region collector** ([`boot/gc.qz`](file:///home/cperion_ext/dev/quartzvm/boot/gc.qz)) with **two lexical scope stacks (`S0`, `S1`)** for deterministic zero-GC temporary allocations.
+
+### 10.1 Immix Collector (`boot/gc.qz`)
+
+- **Blocks & Lines:** `BLOCK_SIZE = 32,768` B (`32` KiB), `LINE_SIZE = 128` B, `NLINES = 256` lines per block, reserving metadata in lines `0..2` (`FIRST_LINE = 3`).
+- **Size classes:** Normal allocations (`<= MEDIUM_MAX = 8,192` B) bump-allocate inside recyclable free lines of Immix blocks; allocations `> 8,192` B go directly to an `OF_LARGE` malloc block list swept on collection.
+- **Immortal objects (`OF_IMMORTAL`):** Bootstrapped builtins, constant strings, shapes, protos, and `.qasm` `data` graphs carry `OF_IMMORTAL` and are never reclaimed or scanned for reclamation.
+- **Roots (`gc_collect`):** Scans TLS/active registers (`g_r7`, `GcRoots`), live data stack slots `[0..sp)`, call frames, globals (`g_globals`), per-actor roots, active virtual object roots if GC fires during compilation (`sym_gc_roots`), and live entries in scope stacks `g_sstk[2]`.
+- **Debug Mode (`--gc-stress`):** Forces a collection cycle on allocations to expose missing root registrations immediately.
+
+### 10.2 Lexical Scope Stacks (`S0`, `S1`)
+
+| Mechanism | Description |
+| :--- | :--- |
+| **Per-thread slabs** | `g_sstk[0]` (`S0`, inner function/loop scope) and `g_sstk[1]` (`S1`, destination-passed return scope) are bump-pointer stacks built from chained `32,768`-byte `SSlab` blocks (`boot/gc.qz`). |
+| **Bytecode ops** | `SCOPE_ENTER bank`, `SCOPE_EXIT bank`, `NEWOBJ_S bank`, `NEWGROW_S bank` (plus LBBV ops `SCOPE_ENTER_{0,1}`, `SCOPE_EXIT_{0,1}`, `SCOPE_EXIT_AUD_{0,1}`, `ALLOC_TABLE_S{0,1}`, `ALLOC_GROW_S{0,1}`). |
+| **O(1) allocation & free** | `SCOPE_ENTER` saves the current slab cursor; `NEWOBJ_S` / `NEWGROW_S` bump-allocate directly in the slab (falling back to `vm_salloc` on slab overflow); `SCOPE_EXIT` restores the cursor in O(1) without touching the Immix heap. |
+| **Safe scanning & unwinding** | GC traces objects inside `g_sstk[2]` (`sstack_trace`) up to each stack's live top pointer (`top`) so any surviving reference from a scoped object into the Immix heap stays rooted; non-local `return`/`defer` unwinds (`NlRec`) save/restore both scope cursors cleanly. |
+| **Audit mode (`--gc-audit`)** | Emits `SCOPE_EXIT_AUD_{0,1}` -> `vm_sexit_audit`, which immediately overwrites freed slab slices with `0xDD` (decimal `221`) to catch any use-after-scope bug deterministically. |
+
+---
+
+## 11. Quartz Language (`.qz`) Frontend & Staged Metaprogramming
+
+[`boot/lang.qz`](file:///home/cperion_ext/dev/quartzvm/boot/lang.qz) and [`boot/spec/lang_spec.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/lang_spec.qz) implement the full frontend:
+
+- **Lexicon & Operators:** **22 keywords** (`let`, `var`, `in`, `do`, `end`, `endall`, `def`, `fun`, `if`, `then`, `else`, `for`, `is`, `and`, `or`, `not`, `nil`, `true`, `false`, `print`, `return`, `defer`), **13 reserved builtins** (`int`, `dbl`, `bool`, `str`, `table`, `ptr`, `val`, `void`, `grow`, `actor`, `extern`, `union`, `string`), **17 binary operators** (`+ - * / < <= > >= == != .. % & | ^ << >>`), unary `-`, `not`, `~`, and **`@`-prefixed compiler intrinsics** (`@error`, `@io`, `@args`, `@fields`, `@sym_name`, `@apply`, `@micro`, `@env`, `@loadstring`, `@loadfile`, `@load`, `@trap_return`, etc.).
+- **Type & Function Annotations:** Optional typed bindings (`let int x = 1`, `fun add(int a, int b): int = ...`), variadic functions (`over` / varargs packed with `vm_pack_varargs`), typed struct constructors/checks, and method syntax `obj:m(x)` (`@call`, `@get`, `@set`, `@named`, `@iter`, `@check`, plus operator metamethods `@add`, `@sub`, `@mul`, `@div`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@concat`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`).
+- **Compiler Staging Hooks (`HOOKS`):** User tables/values can define lexical/AST-level staging hooks `@if`, `@while`, `@for`, `@not`, `@let`, `@assign`, `@discard`, `@and`, `@or`, `@sig` plus `@named` field naming.
+- **First-Class Libraries (`lib/`):**
+  - [`lib/c.qz`](file:///home/cperion_ext/dev/quartzvm/lib/c.qz): Subset-C compiler embedded in Quartz that translates typed Quartz (`static fun`, `struct`, `ptr`, fixed arrays, bitfields/enums, `extern`) to C—used directly by `make bootstrap` to compile `gen/semantics.qz` and `boot/*.qz` cleanly.
+  - [`lib/qasm.qz`](file:///home/cperion_ext/dev/quartzvm/lib/qasm.qz): Dual-backend Quartz DSL producing either standalone `.qasm` text (`qasm.text`) or live JIT-compiled `@micro` prototypes (`qasm.jit`).
+  - [`lib/staged.qz`](file:///home/cperion_ext/dev/quartzvm/lib/staged.qz): First-class multi-stage programming (`staged fun`, `staged.jit`, `staged.text`, `staged.file`) building hygienic residual `.qz` modules over symbolic terms (`TM`) and compiling live at runtime via `@loadstring`.
+- **Dynamic Compilation:** `@loadstring(src[, env])`, `@loadfile(path[, env])`, `@load(...)`, and `@env` run `lang_compile_chunk` (including `sa_pass` and `sym_run_chunk`), seamlessly invoking Transition 1 PE + Transition 2 LBBV JIT at runtime.
+
+---
+
+## 12. Limits and Built-in Capacities
+
+| Resource | Limit | Source |
+| :--- | :--- | :--- |
+| Main thread data stack | `1,048,576` `Val` slots (`DATA_STACK_SLOTS`) | [`src/vm.h`](file:///home/cperion_ext/dev/quartzvm/src/vm.h) |
+| Main thread call stack | `65,536` frames (`CALL_STACK_DEPTH`) | [`src/vm.h`](file:///home/cperion_ext/dev/quartzvm/src/vm.h) |
+| Actor thread stacks | `65,536` data slots, `4,096` call frames | [`boot/gc.qz`](file:///home/cperion_ext/dev/quartzvm/boot/gc.qz) |
+| Globals | `65,536` (`MAX_GLOBALS`) | [`src/vm.h`](file:///home/cperion_ext/dev/quartzvm/src/vm.h) |
+| Shapes | `65,536` (`MAX_SHAPES`) | [`boot/shape.qz`](file:///home/cperion_ext/dev/quartzvm/boot/shape.qz) |
+| Inline table fields | `8` slots (`TABLE_INLINE`, `80` B header+inline) | [`src/objs.h`](file:///home/cperion_ext/dev/quartzvm/src/objs.h) |
+| Prototype metatable chain | `16` hops (`proto_get`) | [`boot/value.qz`](file:///home/cperion_ext/dev/quartzvm/boot/value.qz) |
+| JIT block versions | `64` (`CAP`) per basic block header | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
+| JIT stub sites per version | `16` (`MAX_STUB_SITES`) | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
+| JIT tracked locals / shapes / vclos | `16` locals (`NLOC`), `8` `KShape`s, `8` `VClo`s (`8` upvs each) | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
+| JIT inlining | Depth `4` (`MAX_INLINE_DEPTH`), self-inline `4` (`MAX_SELF_INLINE`), body `64` words | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
+| JIT RWX mmaps | `256` MB code + `64` MB stubs (within ±2 GB) | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
+| Immix block & scope slab | `32,768` B (`256 × 128` B lines, `MEDIUM_MAX = 8,192` B) | [`boot/gc.qz`](file:///home/cperion_ext/dev/quartzvm/boot/gc.qz) |
+| C struct FFI fields | `16` (`MAX_CFIELDS`, `i` and `d`) | [`boot/actor.qz`](file:///home/cperion_ext/dev/quartzvm/boot/actor.qz) |
+
+---
+
+## 13. Command-Line Interface (`boot/spec/cli_spec.qz`)
+
+### `qvm [options] <file.qasm>`
+Runs verified `.qasm` assembly directly in Transition 2.
+
+### `quartz [run|emit|check] [options] <file.qz>`
+- **`run` (default):** Compiles `.qz` (plain lowering by default for immediate Tier 0 LBBV JIT execution; pass `--pe` to run Transition 1 symbolic partial evaluation first) and executes on QuartzVM.
+- **`emit`:** Runs Transition 1 partial evaluation by default and emits portable residual `.qasm` to stdout or `-o FILE` (`--emit-bc` / `--qasm` are shorthand flags for `emit`; pass `--no-pe` for the plain lowering).
+- **`check`:** Parses, lowers, and verifies bytecode without running (pass `--pe` to check partially evaluated residue).
+- **`--pe` / `--no-pe`:** Explicitly enable or disable Transition 1 symbolic VM partial evaluation.
+- **`--pe-budget=N`:** Maximum PE loop/recursion unroll steps per function trace before generalizing (implies `--pe` unless `--no-pe` was set; `-1` = unlimited, default `-1`).
+- **`--pe-rec=N`:** Maximum active same-`Proto` recursive inline depth during PE before generalizing (implies `--pe` unless `--no-pe` was set; `-1` = unlimited, default `8`).
+
+### Shared Runtime Flags (both `qvm` and `quartz`)
+
+| Flag | Behavior |
+| :--- | :--- |
+| `--tier=jit\|interp\|stack`, `--jit`, `--interp`, `--stack` | Select Tier 0 copy-and-patch JIT (default), Tier 1 LBBV micro-op interpreter, or direct Stack VM |
+| `--no-facts` | Disable LBBV cross-block fact propagation (for baseline benchmarking/debugging) |
+| `--no-super` | Disable LBBV superinstruction fusion |
+| `--self-inline=N` | Set self-recursion inline depth (`0..MAX_SELF_INLINE`, default `4`) |
+| `--gc-stress` | Collect on every allocation (`gc_collect` stress test) |
+| `--gc-audit` | Enable poison-on-exit (`0xDD`) auditing of `S0`/`S1` scope stacks |
+| `--uops` | Dump lowered LBBV micro-ops before execution |
+| `--profile-uops` | Count and print executed micro-op frequencies |
+| `--stats` | Print JIT compilation statistics (versions, stubs, bytes, epochs) |
+| `--time` | Print phase timings (compile / JIT / run) |
+| `--dump FILE` | Dump disassembled/resolved `.qasm` to `FILE` |
+| `-h`, `--help` | Print command help |
+
+---
+
+## 14. Verification & Test Suite
+
+| Suite | Coverage | Location |
+| :--- | :--- | :--- |
+| **VM & Language (`make test`)** | `26` `.qasm` VM tests + `53` `.qz` language/library/actor/FFI/scope-stack tests checked against `.expect` across `14` execution configurations (Tier 0 JIT / Tier 1 `--interp` / `--tier=stack` combined with `--no-facts`, `--gc-stress`, and `--gc-audit`, plus `.emit` and `.roundtrip` checks) | [`tests/run.sh`](file:///home/cperion_ext/dev/quartzvm/tests/run.sh) |
+| **Symbolic PE Acceptance (`tests/pe/run.sh`)** | `9` focused partial-evaluation acceptance suites (`p01_alloc_loop_runs` through `p09_known_objects_in_qasm`) validating `.expect`, `.emit`, and `.roundtrip` invariants | [`tests/pe/run.sh`](file:///home/cperion_ext/dev/quartzvm/tests/pe/run.sh) |
+| **Microbenchmarks & AWFY** | Native comparisons against LuaJIT (`alloc`, `dbl`, `fib`, `field`, `inline`, `loop`, `nbody`, `quicksort`, `sieve`, `spectral`, `trees`, `closures`, `dispatch`, `matmul`, plus 15 Are-We-Fast-Yet benchmarks in `bench/awfy/`) | [`bench/run.sh`](file:///home/cperion_ext/dev/quartzvm/bench/run.sh) |
+
+---
+
+## 15. Departures from the Chevalier-Boisvert & Feeley LBBV Paper
+
+QuartzVM retains the core lazy basic-block versioning insight of Chevalier-Boisvert & Feeley (ECOOP 2015) while departing substantially in seven areas:
+
+1. **Whole-VM single-pass LBBV:** Whereas the paper targets intra-procedural JS type specialization, `boot/jit.qz` integrates LBBV directly with NaN-boxing, `REP_BOX`/`REP_INT`/`REP_PTR`/`REP_F` representation unboxing, known shape chains (`KShape`), delayed virtual closures (`VClo`), multi-return register passing (`VRet`), and cross-call inlining in a single pass without a separate SSA IR.
+2. **Copy-and-patch native generation from declarative semantics:** Instead of hand-written assembler templates, Tier 0 native stencils (`103,076` JIT stencils + `970` stack-VM stencils) and Tier 1 handlers are extracted automatically from one C/Quartz semantic specification (`gen/semantics.qz`), complete with TLS offset patching and tail-jump elimination.
+3. **Combined Symbolic Stack VM in Transition 1:** Constant folding, specialization across call graphs, closure beta-reduction, dead-allocation elimination, and loop-bound unrolling happen *prior* to LBBV in a symbolic sibling (`ss_*`) of the stack VM (`boot/sym.qz`), eliminating separate AST-level partial evaluators or multi-tier baseline profilers.
+4. **Static register allocation + scope stacks (`S0`/`S1`) before bytecode emission:** `boot/lang.qz` lowers expressions into verified register homes (`r0..r7` + stack) and inserts explicit `SCOPE_ENTER`/`SCOPE_EXIT`/`NEWOBJ_S`/`NEWGROW_S` instructions (`S0`/`S1`) proven escape-free statically, offloading short-lived objects from Immix GC.
+5. **Typed & constant shape tree with `shape_epoch`:** Hidden shapes track field value tags and constant closures/metatables (`shape_child_v`) rather than property names alone, backed by cheap frame-level epoch checks (`CHECK_EPOCH_FP`).
+6. **Superinstruction fusion (`PendingOp`):** Adjacent micro-ops are fused declaratively via `boot/spec/jit_spec.qz` rules over an 8-op peephole buffer before Tier 0/Tier 1 emission.
+7. **Self-hosted VM & C backend:** Every VM subsystem (`boot/*.qz`, `gen/semantics.qz`, `boot/spec/*.qz`) is written in typed Quartz compiled via [`lib/c.qz`](file:///home/cperion_ext/dev/quartzvm/lib/c.qz), with no hand-written `.c` implementation files in `src/`.

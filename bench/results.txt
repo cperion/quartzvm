@@ -1,7 +1,7 @@
-bench      jit  nofacts  interp  oracle  lua5.4    C-O2  (ms)
-fib         32       88     115     266     113       8
-loop        52     1202     190    2139     636      33
-dbl         86      844     111    1782     507      82
-field       47     1127     473    1829     563      17
-inline      96     1301    1019    4166    2035      32
-alloc       36      368     145     826     782      81
+bench      jit jit-qz  nofacts  interp   stack  lua5.1    C-O2  (ms)
+fib         16     15      153      66     233     159       9
+loop        56     56     2149     146    2264     863      33
+dbl         97     94     1466      95    1721     569      89
+field       43     46     1822     108    2031    1100      18
+inline      85     65     2310     233    3278    2260      33
+alloc       54     55     1203      58    1365     989      64

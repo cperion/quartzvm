@@ -397,7 +397,9 @@ static void wrap_scope(Fn *f, int line);
 static Node *parse_expr(void);
 static int at_stop(const char *s1, const char *s2);
 static Node *parse_assign(Node *e);
+static Node *parse_stmt_ex(int allow_decl, int allow_comma);
 static Node *parse_stmt(void);
+static Node *parse_inline_stmt(void);
 static Node *parse_lines(const char *stop1, const char *stop2);
 static Node *parse_fn_sig(int line);
 static int nlogical(Fn *f);
@@ -583,6 +585,7 @@ static int gcount = 0;
 static int nbound = 0;
 static int def_body = 0;
 static int in_loop_cond = 0;
+static int comma_depth = 0;
 static Fn *deco_fn = NULL;
 int lang_nope = 0;
 static Fn **reach = NULL;
@@ -1127,7 +1130,7 @@ static void lex_into(const char *src, const char *cur_path, int *cap_p) {
         t.k = TK_OP;
         strcpy(t.s, "-");
         char prev = (s == src) ? (char)32 : s[-1];
-        bool p_ok = (prev == (char)32) || (prev == (char)9) || (prev == (char)10) || (prev == (char)40) || (prev == (char)91) || (prev == (char)44);
+        bool p_ok = (prev == (char)32) || (prev == (char)9) || (prev == (char)10) || (prev == (char)13) || (prev == (char)40) || (prev == (char)91) || (prev == (char)44) || (prev == (char)59) || (prev == (char)61);
         t.negatom = (int)(p_ok && (s[1] != (char)0) && (isspace((int)(uint8_t)s[1]) == 0));
         s = s + 1;
         break;
@@ -1172,7 +1175,7 @@ static void lex_into(const char *src, const char *cur_path, int *cap_p) {
         t.k = TK_OP;
         strcpy(t.s, "~");
         char prev = (s == src) ? (char)32 : s[-1];
-        bool p_ok = (prev == (char)32) || (prev == (char)9) || (prev == (char)10) || (prev == (char)40) || (prev == (char)91) || (prev == (char)44);
+        bool p_ok = (prev == (char)32) || (prev == (char)9) || (prev == (char)10) || (prev == (char)13) || (prev == (char)40) || (prev == (char)91) || (prev == (char)44) || (prev == (char)59) || (prev == (char)61);
         t.negatom = (int)(p_ok && (s[1] != (char)0) && (isspace((int)(uint8_t)s[1]) == 0));
         s = s + 1;
         break;
@@ -2380,6 +2383,9 @@ static int is_table_entry(int p) {
   if ((is_fn_def_any(p) != 0) || (is_def_table_any(p) != 0) || (is_head_def_any(p) != 0)) {
     return 1;
   }
+  if ((tk[p].k == TK_OP) && (strcmp(tk[p].s, ".") == 0) && (tk[p + 1].k == TK_ID)) {
+    return 1;
+  }
   if ((tk[p].k != TK_ID) && (tk[p].k != TK_META)) {
     return 0;
   }
@@ -2579,27 +2585,34 @@ static Node *parse_primary(void) {
   if (isop("(") != 0) {
     int saved_lc = in_loop_cond;
     in_loop_cond = 0;
+    int saved_cd = comma_depth;
+    comma_depth = comma_depth + 1;
     pos = pos + 1;
     skip_nl();
     if (isop(")") != 0) {
       pos = pos + 1;
       in_loop_cond = saved_lc;
+      comma_depth = saved_cd;
       return mk(N_UNIT, line);
     }
     Node *e = parse_expr();
     skip_nl();
     expect_op(")");
     in_loop_cond = saved_lc;
+    comma_depth = saved_cd;
     return e;
   }
   if (isop("[") != 0) {
     int saved_lc = in_loop_cond;
     in_loop_cond = 0;
+    int saved_cd = comma_depth;
+    comma_depth = comma_depth + 1;
     pos = pos + 1;
     skip_nl();
     if ((isop("]") != 0) || (is_table_entry(pos) != 0)) {
       Node *o = parse_entries(line, 1);
       in_loop_cond = saved_lc;
+      comma_depth = saved_cd;
       return o;
     }
     Node *a = mk(N_ARR, line);
@@ -2619,6 +2632,7 @@ static Node *parse_primary(void) {
     }
     expect_op("]");
     in_loop_cond = saved_lc;
+    comma_depth = saved_cd;
     return a;
   }
   const char *got = (t->k == TK_NL) ? "end of line" : (t->k == TK_EOF) ? "end of file" : t->s;
@@ -2639,6 +2653,8 @@ static void check_dup_field(Node *o, int line) {
 }
 
 static Node *parse_entries(int line, int brackets) {
+  int saved_cd = comma_depth;
+  comma_depth = comma_depth + 1;
   skip_nl();
   Node *o = mk(N_OBJ, line);
   while ((brackets != 0) ? (isop("]") == 0) : ((iskw("end") == 0) && (iskw("endall") == 0))) {
@@ -2690,9 +2706,25 @@ static Node *parse_entries(int line, int brackets) {
       skip_nl();
       continue;
     }
+    if ((isop(".") != 0) && (tk[pos + 1].k == TK_ID)) {
+      int fline = tk[pos + 1].line;
+      o->v = (Node **)realloc(o->v, sizeof(Node *) * (size_t)(o->n + 1));
+      o->names = (NameBuf *)realloc(o->names, sizeof(NameBuf) * (size_t)(o->n + 1));
+      snprintf(o->names[o->n].s, 48, "%s", tk[pos + 1].s);
+      check_dup_field(o, fline);
+      pos = pos + 2;
+      o->v[o->n] = resolve(o->names[o->n].s, fline);
+      o->n = o->n + 1;
+      skip_nl();
+      if (isop(",") != 0) {
+        pos = pos + 1;
+      }
+      skip_nl();
+      continue;
+    }
     bool has_eq = (tk[pos + 1].k == TK_OP) && (strcmp(tk[pos + 1].s, "=") == 0);
     if (((peek()->k != TK_ID) && (peek()->k != TK_META)) || !has_eq) {
-      lerr(peek()->line, "a table entry is `name = value`, `fun name … = …`, `def name = … end`, or `word name … = …`");
+      lerr(peek()->line, "a table entry is `name = value`, `.name`, `fun name … = …`, `def name = … end`, or `word name … = …`");
     }
     o->v = (Node **)realloc(o->v, sizeof(Node *) * (size_t)(o->n + 1));
     o->names = (NameBuf *)realloc(o->names, sizeof(NameBuf) * (size_t)(o->n + 1));
@@ -2714,6 +2746,7 @@ static Node *parse_entries(int line, int brackets) {
   } else {
     expect_end();
   }
+  comma_depth = saved_cd;
   return o;
 }
 
@@ -2796,6 +2829,8 @@ static Node *parse_call_args(Node *head) {
   int line = peek()->line;
   int saved_lc = in_loop_cond;
   in_loop_cond = 0;
+  int saved_cd = comma_depth;
+  comma_depth = comma_depth + 1;
   pos = pos + 1;
   skip_nl();
   Node *c = mk(N_CALL, line);
@@ -2832,6 +2867,7 @@ static Node *parse_call_args(Node *head) {
   }
   pos = pos + 1;
   in_loop_cond = saved_lc;
+  comma_depth = saved_cd;
   if (spread != 0) {
     Node *ap = mk(N_CALL, line);
     ap->a = mk(N_GETF, line);
@@ -3310,8 +3346,11 @@ static Node *parse_if(int line) {
 }
 
 static Node *parse_multi_expr(void) {
+  int saved_cd = comma_depth;
+  comma_depth = comma_depth + 1;
   Node *first = parse_expr();
   if (isop(",") == 0) {
+    comma_depth = saved_cd;
     return first;
   }
   Node *t = mk(N_TUPLE, first->line);
@@ -3327,6 +3366,7 @@ static Node *parse_multi_expr(void) {
     t->v[t->n] = parse_expr();
     t->n = t->n + 1;
   }
+  comma_depth = saved_cd;
   return t;
 }
 
@@ -3356,6 +3396,8 @@ static Node *parse_loop(int line) {
   Node *n = mk(N_LOOP, line);
   int saved_lc = in_loop_cond;
   in_loop_cond = 1;
+  int saved_cd = comma_depth;
+  comma_depth = comma_depth + 1;
   if ((is_loop_state_bind(pos) != 0) || (is_loop_iter_head(pos) != 0)) {
     NameBuf snames[8] = {0};
     Node *stypes[8] = {0};
@@ -3417,6 +3459,7 @@ static Node *parse_loop(int line) {
       n->op = 1;
     }
     in_loop_cond = saved_lc;
+    comma_depth = saved_cd;
     if ((iskw("do") != 0) || (colon_block() != 0)) {
       pos = pos + 1;
     } else {
@@ -3460,6 +3503,7 @@ static Node *parse_loop(int line) {
   n->op = 0;
   n->a = parse_expr();
   in_loop_cond = saved_lc;
+  comma_depth = saved_cd;
   if ((iskw("do") != 0) || (colon_block() != 0)) {
     pos = pos + 1;
   } else {
@@ -3733,6 +3777,8 @@ static Node *parse_head_decl(char *name, int bindk, Var **out) {
   pos = pos + 1;
   Node *c = named_head(head, name, line);
   if ((isop("(") != 0) && (peek()->sp == 0)) {
+    int saved_cd = comma_depth;
+    comma_depth = comma_depth + 1;
     Node *k = mk(N_CALL, line);
     k->a = c;
     pos = pos + 1;
@@ -3756,6 +3802,7 @@ static Node *parse_head_decl(char *name, int bindk, Var **out) {
     }
     pos = pos + 1;
     c = k;
+    comma_depth = saved_cd;
   }
   Node *call = mk(N_CALL, line);
   call->a = c;
@@ -4298,7 +4345,11 @@ static Node *parse_assign(Node *e) {
     ma->v = (Node **)malloc(sizeof(Node *));
     ma->v[0] = e;
     ma->n = 1;
-    ma->a = parse_multi_expr();
+    if (comma_depth == 0) {
+      ma->a = parse_multi_expr();
+    } else {
+      ma->a = parse_expr();
+    }
     return ma;
   }
   if (e->k == N_GETF) {
@@ -4353,33 +4404,35 @@ static Node *parse_assign(Node *e) {
   return NULL;
 }
 
-static Node *parse_stmt(void) {
-  if (iskw("return") != 0) {
-    return parse_return();
-  }
-  if (iskw("defer") != 0) {
-    return parse_defer();
-  }
-  if (iskw("let") != 0) {
-    return parse_let(1, 0);
-  }
-  if (iskw("var") != 0) {
-    return parse_let(1, 1);
-  }
-  if (is_fn_def(pos) != 0) {
-    return parse_fn_def(1);
-  }
-  if (is_def_table(pos) != 0) {
-    return parse_def_table(1);
-  }
-  if (decorated_fun(pos) != 0) {
-    return parse_decorated(1);
-  }
-  if (is_head_def(pos) != 0) {
-    return parse_head_def(1, 0);
+static Node *parse_stmt_ex(int allow_decl, int allow_comma) {
+  if (allow_decl != 0) {
+    if (iskw("return") != 0) {
+      return parse_return();
+    }
+    if (iskw("defer") != 0) {
+      return parse_defer();
+    }
+    if (iskw("let") != 0) {
+      return parse_let(1, 0);
+    }
+    if (iskw("var") != 0) {
+      return parse_let(1, 1);
+    }
+    if (is_fn_def(pos) != 0) {
+      return parse_fn_def(1);
+    }
+    if (is_def_table(pos) != 0) {
+      return parse_def_table(1);
+    }
+    if (decorated_fun(pos) != 0) {
+      return parse_decorated(1);
+    }
+    if (is_head_def(pos) != 0) {
+      return parse_head_def(1, 0);
+    }
   }
   Node *e = parse_expr();
-  if (isop(",") != 0) {
+  if ((allow_comma != 0) && (isop(",") != 0)) {
     Node *t = mk(N_TUPLE, e->line);
     t->v = (Node **)malloc(sizeof(Node *) * 8);
     t->v[t->n] = e;
@@ -4423,7 +4476,17 @@ static Node *parse_stmt(void) {
   return e;
 }
 
+static Node *parse_stmt(void) {
+  return parse_stmt_ex(1, 1);
+}
+
+static Node *parse_inline_stmt(void) {
+  return parse_stmt_ex(0, (int)(comma_depth == 0));
+}
+
 static Node *parse_lines(const char *stop1, const char *stop2) {
+  int saved_cd = comma_depth;
+  comma_depth = 0;
   Node *seq = mk(N_SEQ, peek()->line);
   Var *saved = scope;
   for (;;) {
@@ -4451,6 +4514,7 @@ static Node *parse_lines(const char *stop1, const char *stop2) {
     lerr(peek()->line, "missing '%s'", stop1);
   }
   scope = saved;
+  comma_depth = saved_cd;
   return seq;
 }
 
@@ -4759,7 +4823,7 @@ static Node *parse_fn(Fn *f_in, int line) {
       } else {
         Node *sq = mk(N_SEQ, line);
         sq->v = (Node **)malloc(sizeof(Node *));
-        sq->v[0] = parse_expr();
+        sq->v[0] = parse_inline_stmt();
         sq->n = 1;
         f->body = sq;
       }
@@ -4827,7 +4891,7 @@ static Node *parse_lambda(Fn *f_in, int line) {
       body_expr = parse_lambda(NULL, peek()->line);
       f->curry = body_expr->proto;
     } else {
-      body_expr = parse_expr();
+      body_expr = parse_inline_stmt();
     }
   }
   Node *sq = mk(N_SEQ, line);
@@ -4897,6 +4961,9 @@ static void prescan(void) {
       }
     }
     linestart = 0;
+    if ((i > 0) && (tk[i - 1].k == TK_OP) && ((strcmp(tk[i - 1].s, ".") == 0) || ((strcmp(tk[i - 1].s, ":") == 0) && (t->sp == 0)))) {
+      continue;
+    }
     if (block_opener(i, depth, lhdr, &nlh) != 0) {
       depth = depth + 1;
       continue;
@@ -9717,6 +9784,7 @@ static void reset_compiler(const char *path) {
   nbound = 0;
   def_body = 0;
   in_loop_cond = 0;
+  comma_depth = 0;
   deco_fn = NULL;
   nreach = 0;
 }

@@ -1,0 +1,35 @@
+-- t81: `.name` table field shorthand (expands to `name = name`)
+let x, y = 3, 4
+let p = [.x, .y]
+print(p.x * 10 + p.y)                    -- 34
+
+let z = 5
+let q = [.x, y = 10, .z]
+print(q.x + q.y + q.z)                  -- 18
+
+def R = .x, .y end
+print(R.x + R.y)                         -- 7
+
+def M =
+  .x
+  .z
+  sub = [.x, .y]
+end
+print(M.x + M.z + M.sub.x + M.sub.y)    -- 15
+
+fun pack(a, b) = [.a, .b]
+let t = pack(11, 22)
+print(t.a + t.b)                         -- 33
+
+-- Works with mutable var / closure capture and trailing comma
+var c = 100
+fun snap() = [.c, ]
+let s = snap()
+c = 200
+print s.c                                -- 100
+
+-- Works with opened blocks (vocab fields)
+let vocab = [alpha = 7, beta = 8]
+fun with_v body = body vocab
+let out = with_v do [.alpha, .beta] end
+print(out.alpha + out.beta)              -- 15

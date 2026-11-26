@@ -78,6 +78,9 @@ typedef struct Hdr {
   int lbl;
   uint32_t epoch;
   int resid;
+  int iters;
+  int frozen;
+  int rmut;
   St snap;
   St g;
   int mark;
@@ -135,6 +138,7 @@ struct Frame {
   RFn *spec;
   St entry;
   int mark;
+  int rmut;
   int nrsv;
   uint64_t loc_used[4];
   CallFrame *cf;
@@ -173,6 +177,8 @@ struct Catch {
   Val *regs;
 };
 
+static int budget_hit(void);
+static void budget_trip(void);
 static int real_id(ObjHeader *h);
 static void rec_copy(Rec *dst, Rec *src);
 static void st_free(St *s);
@@ -252,6 +258,7 @@ static const uint64_t *next_path(void);
 static const uint64_t *path_end(int kind);
 static const uint64_t *at_leader(uint32_t pc);
 static void hdr_free(Hdr *h);
+static void header_enter_n(uint32_t pc, int iters, int frozen);
 static void header_enter(uint32_t pc);
 static const uint64_t *back_edge(uint32_t target);
 static void fork(uint32_t target, uint32_t pc, int jt, int d);
@@ -259,6 +266,8 @@ static Frame *new_frame(Frame *parent, Proto *q, Val *fp);
 static void free_frame(Frame *fr);
 static Val run_frame(Frame *fr, Val *cregs);
 static Frame *active(Proto *q, Val cw);
+static int proto_depth(Proto *q);
+static Frame *clean_outer_active(Proto *q, Val cw);
 static RFn *new_rfn(int kind, Proto *q, int fid, Proto *proto);
 static RFn *rfn_any(Proto *q);
 static RFn *rfn_of(Proto *q, int kind);
@@ -271,6 +280,7 @@ static int args_fit(Val *e, Val *args, int n);
 static Val call_emit(Val cw, int32_t k, Val *args, int n, int tail, int hook);
 static int nothing_known(Proto *q, Val cw, Val *args, int n);
 static int pack_vararg(Proto *q, Val *args, int n);
+static Val emit_widened_call(Val *base_args, Proto *q, Val cw, Val *args, int n, int tail, int hook);
 static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook);
 static Val reenter(Frame *a, Proto *q, Val cw, Val *args, int n, int tail, int hook);
 static void unwind_frames(Frame *target);
@@ -311,6 +321,8 @@ static void sym_reset(void);
 void sym_run(Program *prog);
 void sym_run_chunk(Proto *entry);
 
+int sym_pe_budget = -1;
+int sym_pe_rec = 8;
 static St L = {0};
 static Frame *S_fr = NULL;
 static Val *S_regs = NULL;
@@ -334,6 +346,8 @@ static int S_rd = 0;
 static int S_rlive = 255;
 static int S_after_live = 255;
 static int S_noreturn = 0;
+static int S_rf_steps = 0;
+static int S_real_mut = 0;
 static RealId *S_rids = NULL;
 static int S_nrids = 0;
 static int S_caprids = 0;
@@ -348,6 +362,15 @@ static int S_call_sv[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 static uintptr_t *S_seen = NULL;
 static uint32_t S_seencap = 0;
 static uint32_t S_nseen = 0;
+static int budget_hit(void) {
+  return (int)((sym_pe_budget >= 0) && (S_rf_steps >= sym_pe_budget));
+}
+
+static void budget_trip(void) {
+  L.once = 0;
+  S_once0[L.oid] = 0;
+}
+
 static int real_id(ObjHeader *h) {
   for (int i = 0; i < S_nrids; i++) {
     if (S_rids[i].h == h) {
@@ -1921,7 +1944,12 @@ static const uint64_t *next_path(void) {
   join_at(lo, taken, k, 0);
   free(taken);
   if (fr->sc->hdr[lo] != 0) {
-    header_enter(lo);
+    if (budget_hit() != 0) {
+      budget_trip();
+      header_enter_n(lo, 0, 1);
+    } else {
+      header_enter(lo);
+    }
   }
   return ip_instr(fr, lo);
 }
@@ -1975,7 +2003,12 @@ static const uint64_t *at_leader(uint32_t pc) {
     free(taken);
   }
   if (fr->sc->hdr[pc] != 0) {
-    header_enter(pc);
+    if (budget_hit() != 0) {
+      budget_trip();
+      header_enter_n(pc, 0, 1);
+    } else {
+      header_enter(pc);
+    }
   }
   return ip_instr(fr, pc);
 }
@@ -1989,7 +2022,7 @@ static void hdr_free(Hdr *h) {
   free(h->pend);
 }
 
-static void header_enter(uint32_t pc) {
+static void header_enter_n(uint32_t pc, int iters, int frozen) {
   Frame *fr = S_fr;
   int at = fr->nhdr;
   for (int i = 0; i < fr->nhdr; i++) {
@@ -2015,6 +2048,9 @@ static void header_enter(uint32_t pc) {
   h->pc = pc;
   h->epoch = L.epoch;
   h->resid = 0;
+  h->iters = iters;
+  h->frozen = frozen;
+  h->rmut = S_real_mut;
   h->mark = asm_fn_mark(fr->rf->fid);
   loc_save(h->loc_used);
   h->lbl = new_lbl();
@@ -2036,9 +2072,14 @@ static void header_enter(uint32_t pc) {
   h->left = S_left[L.oid];
 }
 
+static void header_enter(uint32_t pc) {
+  header_enter_n(pc, 0, 0);
+}
+
 static const uint64_t *back_edge(uint32_t target) {
   Frame *fr = S_fr;
   Val *regs = S_regs;
+  S_rf_steps = S_rf_steps + 1;
   int d = (int)fr->proto->depth[target];
   S_rlive = (int)fr->proto->ret_live[target];
   int hi = -1;
@@ -2047,8 +2088,23 @@ static const uint64_t *back_edge(uint32_t target) {
       hi = i;
     }
   }
-  if ((hi < 0) || ((L.epoch == fr->hdr[hi].epoch) && (fr->hdr[hi].resid == 0))) {
-    header_enter(target);
+  if (hi < 0) {
+    if (budget_hit() != 0) {
+      budget_trip();
+      header_enter_n(target, 0, 1);
+    } else {
+      header_enter(target);
+    }
+    return ip_instr(fr, target);
+  }
+  if ((L.epoch == fr->hdr[hi].epoch) && (fr->hdr[hi].resid == 0) && (fr->hdr[hi].frozen == 0)) {
+    int ni = fr->hdr[hi].iters + 1;
+    if (budget_hit() != 0) {
+      budget_trip();
+      header_enter_n(target, ni, 1);
+    } else {
+      header_enter_n(target, ni, 0);
+    }
     return ip_instr(fr, target);
   }
   Hdr *h = &fr->hdr[hi];
@@ -2056,6 +2112,12 @@ static const uint64_t *back_edge(uint32_t target) {
     stub(&h->g, d, 1);
     e_jmp(BC_JMP, h->lbl);
     return path_end(END_LOOP);
+  }
+  if (S_real_mut != h->rmut) {
+    int ni = h->iters + 1;
+    budget_trip();
+    header_enter_n(target, ni, 1);
+    return ip_instr(fr, target);
   }
   St a = {0};
   st_capture(&a, regs);
@@ -2179,6 +2241,36 @@ static Frame *active(Proto *q, Val cw) {
     f = f->parent;
   }
   return NULL;
+}
+
+static int proto_depth(Proto *q) {
+  int c = 0;
+  Frame *f = S_fr;
+  while (f != NULL) {
+    if (f->proto == q) {
+      c = c + 1;
+    }
+    if (f->top != 0) {
+      return c;
+    }
+    f = f->parent;
+  }
+  return c;
+}
+
+static Frame *clean_outer_active(Proto *q, Val cw) {
+  Frame *best = NULL;
+  Frame *f = S_fr;
+  while (f != NULL) {
+    if ((f->proto == q) && (f->clo == cw) && (f->norestart == 0) && (S_real_mut == f->rmut) && (asm_fn_mark(f->rf->fid) == f->mark)) {
+      best = f;
+    }
+    if (f->top != 0) {
+      return best;
+    }
+    f = f->parent;
+  }
+  return best;
 }
 
 static RFn *new_rfn(int kind, Proto *q, int fid, Proto *proto) {
@@ -2319,6 +2411,15 @@ static Val call_emit(Val cw, int32_t k, Val *args, int n, int tail, int hook) {
     escape(cw);
   }
   escape_globals();
+  if (SYM_IS_U(cw)) {
+    int i = 0;
+    while (i < L.nrec) {
+      if ((L.rec[i].real != NULL) && (L.rec[i].escaped == 0)) {
+        escape_real(L.rec[i].real);
+      }
+      i = i + 1;
+    }
+  }
   for (int i = 0; i < n; i++) {
     if (hook == 0) {
       e_reg_input(regs, i);
@@ -2405,6 +2506,39 @@ static int pack_vararg(Proto *q, Val *args, int n) {
   return fixed + 1;
 }
 
+static Val emit_widened_call(Val *base_args, Proto *q, Val cw, Val *args, int n, int tail, int hook) {
+  int is_tt = (int)((tail != 0) && (hook == 0) && ((S_fr->top != 0) || (S_fr->top_tail != 0)));
+  if ((q->nupv == 0) && IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE)) {
+    if (q->vararg == 0) {
+      Val e[8];
+      if (base_args != NULL) {
+        merge_words(base_args, args, e, n);
+      } else {
+        for (int i = 0; i < n; i++) {
+          e[i] = SYM_U((uint32_t)U_HERE);
+        }
+      }
+      RFn *sp = find_spec(q, cw, e, n);
+      if (sp == NULL) {
+        sp = new_spec(q, cw, e, n);
+      }
+      return call_emit(MKPTR(sp->proto->closure), 1, args, n, is_tt, hook);
+    }
+    RFn *g = rfn_of(q, RF_GENERIC);
+    if (g == NULL) {
+      int fid = asm_fn_reopen(q);
+      if (fid >= 0) {
+        g = new_rfn(RF_GENERIC, q, fid, q);
+      }
+    }
+    if (g != NULL) {
+      return call_emit(MKPTR(g->proto->closure), 1, args, n, is_tt, hook);
+    }
+  }
+  int32_t static_k = (IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE) && (((ObjClosure *)AS_PTR(cw))->h.aux == 0)) ? (int32_t)1 : (int32_t)-1;
+  return call_emit(cw, static_k, args, n, is_tt, hook);
+}
+
 static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
   Frame *caller = S_fr;
   Val *regs = S_regs;
@@ -2412,6 +2546,21 @@ static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
   Frame *a = active(q, cw);
   if ((a != NULL) && (L.epoch != a->entry_epoch)) {
     return reenter(a, q, cw, args, n, tail, hook);
+  }
+  int pd = proto_depth(q);
+  if (pd > 0) {
+    S_rf_steps = S_rf_steps + 1;
+  }
+  if ((pd > 0) && (((sym_pe_rec >= 0) && (pd >= sym_pe_rec)) || (budget_hit() != 0) || (SYM_IS_V(cw) && (L.once == 0) && (caller->top != 0) && (caller->proto == q) && (L.epoch != caller->entry_epoch)))) {
+    Frame *ca = clean_outer_active(q, cw);
+    if ((ca != NULL) && ((ca->top != 0) || ((q->nupv == 0) && (q->vararg == 0) && IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE)))) {
+      return reenter(ca, q, cw, args, n, tail, hook);
+    }
+    budget_trip();
+    return emit_widened_call((a != NULL) ? a->args : NULL, q, cw, args, n, tail, hook);
+  }
+  if ((sym_pe_budget == 0) && (L.once != 0) && (proto_has_loop(q) != 0)) {
+    budget_trip();
   }
   if (nothing_known(q, cw, args, n) != 0) {
     RFn *g = rfn_any(q);
@@ -2446,6 +2595,7 @@ static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
   fr->entry_epoch = L.epoch;
   fr->nargs = n;
   fr->mark = mark;
+  fr->rmut = S_real_mut;
   fr->nrsv = S_nrsv;
   loc_save(fr->loc_used);
   fr->top_tail = is_tt;
@@ -2578,7 +2728,11 @@ static Val reenter(Frame *a, Proto *q, Val cw, Val *args, int n, int tail, int h
   }
   Val e[8];
   merge_words(a->args, args, e, n);
-  a->spec = new_spec(q, cw, e, n);
+  RFn *sp = find_spec(q, cw, e, n);
+  if (sp == NULL) {
+    sp = new_spec(q, cw, e, n);
+  }
+  a->spec = sp;
   longjmp(a->jb, 1);
   return V_NIL;
 }
@@ -2955,7 +3109,34 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
     if ((tq->cfunc == NULL) && ((int)tq->nargs == n) && (tq->vararg == 0) && (nothing_known(tq, cw, args, n) == 0)) {
       Frame *ta = active(tq, cw);
       if ((ta == NULL) || (L.epoch == ta->entry_epoch)) {
-        return tail_replace(regs, tq, cw, n);
+        if (budget_hit() != 0) {
+          budget_trip();
+          Frame *fr = S_fr;
+          if ((fr->proto == tq) && (fr->clo == cw) && (fr->norestart == 0) && (tq->nupv == 0) && (tq->vararg == 0) && (asm_fn_mark(fr->rf->fid) == fr->mark) && (S_real_mut == fr->rmut)) {
+            reenter(fr, tq, cw, args, n, 0, 0);
+            return path_end(END_LEFT);
+          }
+          Val r = emit_widened_call(NULL, tq, cw, args, n, tail, 0);
+          if (is_tt != 0) {
+            return path_end(END_LEFT);
+          }
+          if (S_noreturn != 0) {
+            S_noreturn = 0;
+            return next_path();
+          }
+          regs[0] = r;
+          for (int i = 0; i < 3; i++) {
+            set_t(regs, i, V_NIL);
+          }
+          S_rd = 0;
+          if (tail != 0) {
+            return do_return(regs, CLS_RET_PASS, 0);
+          }
+          return nxt;
+        } else {
+          S_rf_steps = S_rf_steps + 1;
+          return tail_replace(regs, tq, cw, n);
+        }
       }
     }
   }
@@ -3333,6 +3514,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
       if (setjmp(cx.jb) == 0) {
         Val ov = o;
         table_set_slot(&ov, sym, v, NULL, NULL, 0, 0);
+        S_real_mut = S_real_mut + 1;
         catch_done(&cx);
         set_t(regs, d - 1, V_NIL);
         set_t(regs, d - 2, V_NIL);
@@ -3340,7 +3522,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
       }
       catch_fail(&cx);
     }
-    if ((sym != SYM_META) && ((absent == 0) || (meta_chain_clean(o) != 0))) {
+    if ((sym != SYM_META) && ((ri < 0) || (L.rec[ri].escaped == 0)) && ((absent == 0) || (meta_chain_clean(o) != 0))) {
       int id = real_rec_ensure((ObjHeader *)AS_PTR(o));
       if (SYM_IS_U(v)) {
         Rec *rr = &L.rec[id];
@@ -3362,6 +3544,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
     if (setjmp(cx.jb) == 0) {
       Val ov = o;
       table_set_slot(&ov, sym, v, NULL, NULL, 0, 0);
+      S_real_mut = S_real_mut + 1;
       catch_done(&cx);
       set_t(regs, d - 1, V_NIL);
       set_t(regs, d - 2, V_NIL);
@@ -3427,8 +3610,10 @@ static const uint64_t *op_grow(Val *regs, int d, int cls, const uint64_t *nxt) {
       } else {
         if (cls == CLS_SETI) {
           grow_seti_raw(g, i, t_of(regs, d - 1), NULL);
+          S_real_mut = S_real_mut + 1;
         } else {
           grow_push_raw(g, i, NULL);
+          S_real_mut = S_real_mut + 1;
         }
       }
       catch_done(&cx);
@@ -3730,6 +3915,7 @@ static const uint64_t *op_rt(uint32_t pc) {
       }
       if ((L.once != 0) && !SYM_IS_U(v) && !SYM_IS_V(v) && (gw_find((uint32_t)a) < 0)) {
         g_globals[a] = v;
+        S_real_mut = S_real_mut + 1;
         set_t(regs, d - 1, V_NIL);
         return nxt;
       }
@@ -3792,6 +3978,7 @@ static const uint64_t *op_rt(uint32_t pc) {
       if (IS_PTR(c) && (((ObjHeader *)AS_PTR(c))->type == OBJ_CLOSURE)) {
         if ((L.once != 0) && (rf()->kind == RF_MAIN) && !SYM_IS_U(v) && !SYM_IS_V(v)) {
           vm_setu((uint32_t)a, c, v);
+          S_real_mut = S_real_mut + 1;
           set_t(regs, d - 1, V_NIL);
           set_t(regs, d - 2, V_NIL);
           return nxt;
@@ -3870,6 +4057,17 @@ static const uint64_t *op_rt(uint32_t pc) {
         int kept = 0;
         for (int i = 0; i < L.nrec; i++) {
           if ((L.rec[i].real == NULL) && (L.rec[i].scid == closed)) {
+            Val dead_v = SYM_V((uint32_t)(uint32_t)L.rec[i].id);
+            for (int i_1 = 0; i_1 < NREGS_SYM; i_1++) {
+              if (regs[i_1] == dead_v) {
+                regs[i_1] = V_NIL;
+              }
+            }
+            for (int i_1 = 0; i_1 < fr->nslot; i_1++) {
+              if (fr->fp[i_1] == dead_v) {
+                fr->fp[i_1] = V_NIL;
+              }
+            }
             free(L.rec[i].f);
           } else {
             L.rec[kept] = L.rec[i];
@@ -3998,6 +4196,7 @@ static void eval_rf(RFn *r) {
   Proto *q = r->orig;
   if (setjmp(r->jb) != 0) {
   }
+  S_rf_steps = 0;
   asm_fn_rewind(r->fid, 0);
   r->nlbl = 0;
   r->max_loc = 0;

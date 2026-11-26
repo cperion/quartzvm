@@ -25,7 +25,7 @@ Quartz uses a small set of clean spacing rules (same family as Microbe / Ruby):
 
 | Form | Meaning |
 |---|---|
-| `do(a, b) expr` (no space before `(`) | Short lambda |
+| `do(a, b) stmt` (no space before `(`) | Short lambda (single expression or assignment) |
 | `do (x) … end` (space before `(`) | Opened block whose first line is `(x)` |
 | `g[i]` (no space before `[`) | Indexing into `grow` `g` |
 | `f [1, 2]` (space before `[`) | Calling `f` with a `grow` literal argument |
@@ -124,7 +124,7 @@ Quartz's parameter rule mirrors its call rule **1-to-1**:
 - **Space-separated stages = curried:** `fun vol a b c = a * b * c` ↔ called `vol 2 3 4`
 - **Mixed stages:** `fun scale(k: dbl) v = v * k` ↔ `scale 2.5 4.0`, `fun clamp(lo: int, hi: int) x = …` ↔ `clamp(0, 10) x`
 
-A body after a mid-line `=` is one expression; an `=` ending the line opens lines closed by `end`.
+A body after a mid-line `=` (and `do(params) …`) is one inline expression or assignment (such as `o.x = v`, plus tuple returns / parallel assignments `a, b = b, a` outside comma-separated lists); an `=` ending the line opens lines closed by `end`.
 
 ### Named, Anonymous, Typed & Short Forms
 ```quartz
@@ -240,8 +240,11 @@ def Point =
   fun norm self = self.x * self.x + self.y * self.y
 end
 
--- Bracket literal form
+-- Bracket literal form (and `.name` shorthand ≡ `name = name`)
 let p = [x = 3.0, y = 4.0, @meta = Point]
+let x, y = 3.0, 4.0
+let q = [.x, .y, @meta = Point]   -- ≡ [x = x, y = y, @meta = Point]
+def Pair = .x, .y end             -- also works in `def` tables
 
 -- Field & meta access
 let a = p.x
@@ -387,10 +390,55 @@ end
 demo:write "build"                           -- build/demo.c
 ```
 
-## 12. Partial Evaluation & Residualization at Compile Time
+## 12. Partial Evaluation, Frontend Adapters & Avoiding Slow Paths
 
-When `quartz` compiles a `.qz` file (Transition 1), it evaluates everything statically known before emitting stack wordcode:
-- **Scalar ops & branches:** folded directly via `prim_fold1`/`prim_fold2`; dead branches are arity-checked and dropped.
-- **Virtual records (`F_VOBJ`) & known calls:** mixed static+dynamic records and calls of known functions and closures (`F_FN`, `F_CLO`) specialize cleanly without unnecessary heap allocations.
-- **Embedded QuartzVM comptime (`jit_comptime`):** closed pure computations (`union`, `extern`, constant metatables, pure user functions) run on the embedded QuartzVM (Tier 0 JIT by default, `--ct-tier=interp` for Tier 1), unbounded (closed pure code that diverges makes compilation diverge), with transactional GC rollback. Impure operations (printing, mutating globals/pre-existing objects, actors/FFI) cleanly stay residual.
-- Use `quartz emit file.qz` to inspect the exact residual wordcode, or `quartz --no-pe file.qz` to run without Transition-1 PE.
+Transition 1 is the **symbolic stack VM** ([SPEC.md §7](SPEC.md#7-transition-1-scope-allocation--symbolic-stack-vm-partial-evaluation)): the stack VM's generated symbolic sibling (`ss_*`, from [`gen/semantics.qz`](gen/semantics.qz)) walks the plain-lowered wordcode in program order. One rule: **known code runs, unknown code is emitted.**
+
+- **Known values are ordinary `Val`s.** Pure operations whose inputs are all known execute at compile time and emit nothing; unknowns are `SYM_U`, and unescaped compile-time allocations are virtual `SYM_V` records.
+- **Reads, writes and calls on known objects run too** — field sets, `grow`s, and closures included. Only when unknown code touches a `SYM_V` object (global store, dynamic key, world effect, escaped return, cyclic self-capture) does PE materialize it (`NEWOBJ`/`SETF` at the escape point, or static `data`/`set.*` in `.qasm`).
+- **Branches & loops:** a known branch takes only its arm; an unknown branch emits `JT`/`JF`, explores both arms, and widens differing slots at the join. Known loops unroll; loops with unknown carried state generalize at the header (`Hdr`) and emit one clean loop. Known calls specialize per known-argument tuple (`RF_SPEC`).
+- **World effects** (`print`, I/O, actors/FFI, impure builtins) always stay residual, in order.
+
+### Writing Fast Interpreters & Language Adapters with PE
+
+Because Quartz passes up to `8` parameters directly in `r0..r7` with O(1) proper `TAILCALL` (matching QuartzVM's `preserve_none` register topology), a **frontend/DSL adapter** (e.g. a bytecode VM, Wasm-like stack machine, AST evaluator, or query engine) needs no bespoke compiler backend. Write generic instruction handlers as continuation-passing closures (`op(..., nxt)`):
+
+```quartz
+fun while_op(cond_fn, body_fn, after_fn) =
+  fun step(st) =
+    if cond_fn(st) then body_fn(step)(st) else after_fn(st) end
+  end
+  step
+end
+
+fun op_add(dst, a, b, nxt)  = fun (st) do st[dst] = st[a] + st[b]; nxt(st) end
+fun op_addi(dst, a, k, nxt) = fun (st) do st[dst] = st[a] + k;     nxt(st) end
+fun op_ret(r)               = fun (st) do st[r] end
+
+let guest = while_op(
+  fun (st) do st[0] > 0 end,
+  fun (back) do op_add(1, 1, 0, op_addi(0, 0, -1, back)) end,
+  op_ret 1
+)
+-- With `quartz emit` / `--pe`, PE specializes `step` (`step__s1`) against the known
+-- handler graph and erases `while_op`, `op_add`, `op_addi`, `op_ret`, and even
+-- compile-time stack pointers (`sp`) into one flat `tailcall step__s1` loop.
+```
+
+Notice the split CLI defaults fit this workflow directly:
+- **`quartz run` / `check` (`--no-pe` default):** instant startup for everyday `.qz` code; LBBV handles runtime specialization.
+- **`quartz emit` (PE on by default) / `quartz run --pe`:** run Transition-1 PE ahead of time to burn away semantic adapters and emit lean standalone `.qasm` for `qvm`.
+
+### Slow-Path Traps to Avoid
+
+1. **Flat `for` dispatch loops over a mutable `pc` (`let ins = prog[pc]; pc = ins.b`):**
+   - At a `for` header with dynamic jumps, Transition-1 generalizes varying loop-carried slots (`pc` → `SYM_U`) so `prog[pc]` indexing and `op == ...` branches remain residual. Write guest control flow with continuation-threaded combinators (`op(..., nxt)` + `while_op`) instead when targeting `--pe`/`emit`.
+2. **Cyclic self-capturing closures or mutable jump globals (`var loop_fn = nil`):**
+   - Passing `loop` unconditionally into a combinator *inside `loop`'s own body* (`fun loop(s) = step(loop)(s)`) builds a cyclic self-upvalue closure (`set.upv _k i _k`), forcing PE to materialize the closure at runtime instead of specializing its body. Put the branch/guard inside `step` (`if cond_fn(...) then body_fn(step)(...) else after_fn(...) end`) as in `while_op` above, and avoid `var` globals on hot jump targets (`LOAD_GLOBAL_MUT` defeats constant/closure tracking in LBBV).
+3. **Widening typed buffers with `SYM_U` (`[SYM_U, 0]`):**
+   - Pushing an unknown runtime value into an initially unspecialized `grow` literal during PE widens its element kind to `grow val` (boxed slots). Use `grow.i32` / `grow.f64` / `grow.u8` (or a `[0, 0, ...]` literal initialized with known defaults before storing dynamic runtime inputs) so LBBV keeps emitting unboxed `GROW_GET_I32`/`GROW_SET_I32`/`GROW_GET_F64`.
+4. **String-key indexing (`st["r0"]`) on hot VM state tables:**
+   - Dynamic string subscripting on tables (`t[k]`) goes through generic `GETI`/`SETI` table lookup rather than cached field offsets (`t.r0`) or integer-indexed `grow` (`st[0]`). Store VM state in scalar parameters (`r0..r7` when fixed), `.field` table accesses, or `grow.i32`/`grow.f64`.
+5. **Unlimited compile-time unrolling on huge constant bounds (`--pe-budget`, `--pe-rec`):**
+   - `--pe-budget=-1` (the default when `--pe`/`emit` is enabled) executes fully known loops at compile time; feed unknown inputs via `@.args`/I/O or pass `--pe-budget=N` when large constant inputs shouldn't unroll statically. If deep combinator chains exceed the `8`-level recursive specialization cap, raise `--pe-rec=N` (e.g. `--pe-rec=32`).
+   - **Always verify the residue:** `quartz emit file.qz` shows immediately whether your combinators collapsed into a clean `step__s1` loop (`tailcall step__s1`) or leaked residual `clo` / `tailcall_s` dispatches, and `quartz --stats --time` confirms LBBV version/stub counts.

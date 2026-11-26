@@ -4379,9 +4379,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       if (('A' <= lookahead && lookahead <= 'Z') ||
           lookahead == '_' ||
           ('a' <= lookahead && lookahead <= 'z')) ADVANCE(64);
-      if (lookahead != 0 &&
-          lookahead != 0x17f &&
-          lookahead != 0x212a) ADVANCE(65);
+      if (lookahead != 0) ADVANCE(65);
       END_STATE();
     case 2:
       if (lookahead == '-') ADVANCE(67);
@@ -4798,9 +4796,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
           lookahead != '\t' &&
           lookahead != '\n' &&
           lookahead != '"' &&
-          lookahead != '\\' &&
-          lookahead != 0x17f &&
-          lookahead != 0x212a) ADVANCE(65);
+          lookahead != '\\') ADVANCE(65);
       END_STATE();
     case 63:
       ACCEPT_TOKEN(sym_string_content);
@@ -4808,9 +4804,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       if (lookahead != 0 &&
           lookahead != '\n' &&
           lookahead != '"' &&
-          lookahead != '\\' &&
-          lookahead != 0x17f &&
-          lookahead != 0x212a) ADVANCE(65);
+          lookahead != '\\') ADVANCE(65);
       END_STATE();
     case 64:
       ACCEPT_TOKEN(sym_string_content);
@@ -4821,18 +4815,14 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       if (lookahead != 0 &&
           lookahead != '\n' &&
           lookahead != '"' &&
-          lookahead != '\\' &&
-          lookahead != 0x17f &&
-          lookahead != 0x212a) ADVANCE(65);
+          lookahead != '\\') ADVANCE(65);
       END_STATE();
     case 65:
       ACCEPT_TOKEN(sym_string_content);
       if (lookahead != 0 &&
           lookahead != '\n' &&
           lookahead != '"' &&
-          lookahead != '\\' &&
-          lookahead != 0x17f &&
-          lookahead != 0x212a) ADVANCE(65);
+          lookahead != '\\') ADVANCE(65);
       END_STATE();
     case 66:
       ACCEPT_TOKEN(sym_escape_sequence);
@@ -4840,9 +4830,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
     case 67:
       ACCEPT_TOKEN(sym_comment);
       if (lookahead != 0 &&
-          lookahead != '\n' &&
-          lookahead != 0x17f &&
-          lookahead != 0x212a) ADVANCE(67);
+          lookahead != '\n') ADVANCE(67);
       END_STATE();
     default:
       return false;

@@ -409,7 +409,8 @@ c.unit lang = do
           strcpy(t.s, op_str)
           if op_str == "-" or op_str == "~" then
             let prev = select(s == src, char 32, s[-1])
-            let p_ok = prev == char 32 or prev == char 9 or prev == char 10 or prev == char 40 or prev == char 91 or prev == char 44
+            let p_ok = prev == char 32 or prev == char 9 or prev == char 10 or prev == char 13 or
+              prev == char 40 or prev == char 91 or prev == char 44 or prev == char 59 or prev == char 61
             t.negatom = int (p_ok and s[1] != char 0 and isspace(int (u8 (s[1]))) == 0)
           end
           s = s + op_len
@@ -800,6 +801,7 @@ c.unit lang = do
   -- ==========================================================================
   var int def_body = 0
   var int in_loop_cond = 0
+  var int comma_depth = 0
   var (ptr Fn) deco_fn = null
 
   static fun colon_block(): int =
@@ -1070,6 +1072,7 @@ c.unit lang = do
 
   static fun is_table_entry(p: int): int =
     if is_fn_def_any p != 0 or is_def_table_any p != 0 or is_head_def_any p != 0 then return 1 end
+    if tk[p].k == TK_OP and strcmp(tk[p].s, ".") == 0 and tk[p + 1].k == TK_ID then return 1 end
     if tk[p].k != TK_ID and tk[p].k != TK_META then return 0 end
     if tk[p + 1].k == TK_OP and strcmp(tk[p + 1].s, "=") == 0 then return 1 end
     int (tk[p + 1].k == TK_KW and (strcmp(tk[p + 1].s, "def") == 0 or strcmp(tk[p + 1].s, "fun") == 0))
@@ -1193,18 +1196,20 @@ c.unit lang = do
     end
     if isop "(" != 0 then
       let saved_lc = in_loop_cond; in_loop_cond = 0
+      let saved_cd = comma_depth; comma_depth = comma_depth + 1
       pos = pos + 1; skip_nl ()
-      if isop ")" != 0 then pos = pos + 1; in_loop_cond = saved_lc; return mk(N_UNIT, line) end
+      if isop ")" != 0 then pos = pos + 1; in_loop_cond = saved_lc; comma_depth = saved_cd; return mk(N_UNIT, line) end
       let e = parse_expr (); skip_nl (); expect_op ")"
-      in_loop_cond = saved_lc
+      in_loop_cond = saved_lc; comma_depth = saved_cd
       return e
     end
     if isop "[" != 0 then
       let saved_lc = in_loop_cond; in_loop_cond = 0
+      let saved_cd = comma_depth; comma_depth = comma_depth + 1
       pos = pos + 1; skip_nl ()
       if isop "]" != 0 or is_table_entry pos != 0 then
         let o = parse_entries(line, 1)
-        in_loop_cond = saved_lc
+        in_loop_cond = saved_lc; comma_depth = saved_cd
         return o
       end
       let a = mk(N_ARR, line)
@@ -1216,7 +1221,7 @@ c.unit lang = do
         else if isop "]" == 0 then lerr(peek().line, "expected ',' or ']' in grow literal") end end
       end
       expect_op "]"
-      in_loop_cond = saved_lc
+      in_loop_cond = saved_lc; comma_depth = saved_cd
       return a
     end
     let got = select(t.k == TK_NL, "end of line", select(t.k == TK_EOF, "end of file", t.s))
@@ -1237,6 +1242,7 @@ c.unit lang = do
   end
 
   static fun parse_entries(line: int, brackets: int): ptr Node =
+    let saved_cd = comma_depth; comma_depth = comma_depth + 1
     skip_nl ()
     let o = mk(N_OBJ, line)
     for select(brackets != 0, isop "]" == 0, iskw "end" == 0 and iskw "endall" == 0) do
@@ -1279,9 +1285,22 @@ c.unit lang = do
         skip_nl ()
         continue ()
       end
+      if isop "." != 0 and tk[pos + 1].k == TK_ID then
+        let fline = tk[pos + 1].line
+        o.v = (ptr (ptr Node)) (realloc(o.v, sizeof (ptr Node) * usize (o.n + 1)))
+        o.names = (ptr NameBuf) (realloc(o.names, sizeof NameBuf * usize (o.n + 1)))
+        snprintf(o.names[o.n].s, 48, "%s", tk[pos + 1].s)
+        check_dup_field(o, fline)
+        pos = pos + 2
+        o.v[o.n] = resolve(o.names[o.n].s, fline); o.n = o.n + 1
+        skip_nl ()
+        if isop "," != 0 then pos = pos + 1 end
+        skip_nl ()
+        continue ()
+      end
       let has_eq = tk[pos + 1].k == TK_OP and strcmp(tk[pos + 1].s, "=") == 0
       if (peek().k != TK_ID and peek().k != TK_META) or not has_eq then
-        lerr(peek().line, "a table entry is `name = value`, `fun name … = …`, `def name = … end`, or `word name … = …`")
+        lerr(peek().line, "a table entry is `name = value`, `.name`, `fun name … = …`, `def name = … end`, or `word name … = …`")
       end
       o.v = (ptr (ptr Node)) (realloc(o.v, sizeof (ptr Node) * usize (o.n + 1)))
       o.names = (ptr NameBuf) (realloc(o.names, sizeof NameBuf * usize (o.n + 1)))
@@ -1294,6 +1313,7 @@ c.unit lang = do
       skip_nl ()
     end
     if brackets != 0 then skip_nl (); expect_op "]" else expect_end () end
+    comma_depth = saved_cd
     o
   end
 
@@ -1351,6 +1371,7 @@ c.unit lang = do
   static fun parse_call_args(head: ptr Node): ptr Node =
     let line = peek().line
     let saved_lc = in_loop_cond; in_loop_cond = 0
+    let saved_cd = comma_depth; comma_depth = comma_depth + 1
     pos = pos + 1; skip_nl ()
     let c = mk(N_CALL, line); c.a = head
     var int spread = 0
@@ -1372,7 +1393,7 @@ c.unit lang = do
       end
     end
     pos = pos + 1
-    in_loop_cond = saved_lc
+    in_loop_cond = saved_lc; comma_depth = saved_cd
     if spread != 0 then
       let ap = mk(N_CALL, line)
       ap.a = mk(N_GETF, line); ap.a.a = mk(N_META_ROOT, line); snprintf(ap.a.name, 48, "apply")
@@ -1631,8 +1652,9 @@ c.unit lang = do
   end
 
   static fun parse_multi_expr(): ptr Node =
+    let saved_cd = comma_depth; comma_depth = comma_depth + 1
     let first = parse_expr ()
-    if isop "," == 0 then return first end
+    if isop "," == 0 then comma_depth = saved_cd; return first end
     let t = mk(N_TUPLE, first.line)
     t.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * 8))
     t.v[t.n] = first; t.n = t.n + 1
@@ -1641,6 +1663,7 @@ c.unit lang = do
       pos = pos + 1; skip_nl ()
       t.v[t.n] = parse_expr (); t.n = t.n + 1
     end
+    comma_depth = saved_cd
     t
   end
 
@@ -1665,6 +1688,7 @@ c.unit lang = do
   static fun parse_loop(line: int): ptr Node =
     let n = mk(N_LOOP, line)
     let saved_lc = in_loop_cond; in_loop_cond = 1
+    let saved_cd = comma_depth; comma_depth = comma_depth + 1
     if is_loop_state_bind pos != 0 or is_loop_iter_head pos != 0 then
       var (arr NameBuf 8) snames = zero
       var (arr (ptr Node) 8) stypes = zero
@@ -1703,7 +1727,7 @@ c.unit lang = do
       else
         n.op = 1
       end
-      in_loop_cond = saved_lc
+      in_loop_cond = saved_lc; comma_depth = saved_cd
       if iskw "do" != 0 or colon_block () != 0 then pos = pos + 1
       else lerr(peek().line, "expected `do` or `:` after loop header") end
       let saved_scope = scope
@@ -1734,7 +1758,7 @@ c.unit lang = do
       return n
     end
     n.op = 0; n.a = parse_expr ()
-    in_loop_cond = saved_lc
+    in_loop_cond = saved_lc; comma_depth = saved_cd
     if iskw "do" != 0 or colon_block () != 0 then pos = pos + 1
     else lerr(peek().line, "expected `do` or `:` after loop condition") end
     lines_depth = lines_depth + 1
@@ -1885,6 +1909,7 @@ c.unit lang = do
     snprintf(name, 48, "%s", peek().s); pos = pos + 1
     var (ptr Node) c = named_head(head, name, line)
     if isop "(" != 0 and peek().sp == 0 then
+      let saved_cd = comma_depth; comma_depth = comma_depth + 1
       let k = mk(N_CALL, line); k.a = c; pos = pos + 1; skip_nl ()
       for isop ")" == 0 do
         if k.n == 255 then lerr(peek().line, "more than 255 arguments") end
@@ -1894,6 +1919,7 @@ c.unit lang = do
         else if isop ")" == 0 then lerr(peek().line, "arguments are separated by commas: name(a, b)") end end
       end
       pos = pos + 1; c = k
+      comma_depth = saved_cd
     end
     let call = mk(N_CALL, line); call.a = c; call.juxt = 1
     for isop "=" == 0 and not (isop ":" != 0 and colon_block () == 0) do
@@ -2197,7 +2223,8 @@ c.unit lang = do
     if e.k == N_DISCARD then
       pos = pos + 1; skip_nl ()
       let ma = mk(N_MASSIGN, line)
-      ma.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node))); ma.v[0] = e; ma.n = 1; ma.a = parse_multi_expr ()
+      ma.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node))); ma.v[0] = e; ma.n = 1
+      if comma_depth == 0 then ma.a = parse_multi_expr () else ma.a = parse_expr () end
       return ma
     end
     if e.k == N_GETF then
@@ -2229,17 +2256,19 @@ c.unit lang = do
     null
   end
 
-  static fun parse_stmt(): ptr Node =
-    if iskw "return" != 0 then return parse_return () end
-    if iskw "defer" != 0 then return parse_defer () end
-    if iskw "let" != 0 then return parse_let(1, 0) end
-    if iskw "var" != 0 then return parse_let(1, 1) end
-    if is_fn_def pos != 0 then return parse_fn_def 1 end
-    if is_def_table pos != 0 then return parse_def_table 1 end
-    if decorated_fun pos != 0 then return parse_decorated 1 end
-    if is_head_def pos != 0 then return parse_head_def(1, 0) end
+  static fun parse_stmt_ex(allow_decl: int, allow_comma: int): ptr Node =
+    if allow_decl != 0 then
+      if iskw "return" != 0 then return parse_return () end
+      if iskw "defer" != 0 then return parse_defer () end
+      if iskw "let" != 0 then return parse_let(1, 0) end
+      if iskw "var" != 0 then return parse_let(1, 1) end
+      if is_fn_def pos != 0 then return parse_fn_def 1 end
+      if is_def_table pos != 0 then return parse_def_table 1 end
+      if decorated_fun pos != 0 then return parse_decorated 1 end
+      if is_head_def pos != 0 then return parse_head_def(1, 0) end
+    end
     let e = parse_expr ()
-    if isop "," != 0 then
+    if allow_comma != 0 and isop "," != 0 then
       let t = mk(N_TUPLE, e.line)
       t.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * 8))
       t.v[t.n] = e; t.n = t.n + 1
@@ -2269,7 +2298,16 @@ c.unit lang = do
     e
   end
 
+  static fun parse_stmt(): ptr Node =
+    parse_stmt_ex(1, 1)
+  end
+
+  static fun parse_inline_stmt(): ptr Node =
+    parse_stmt_ex(0, int (comma_depth == 0))
+  end
+
   static fun parse_lines(stop1: cstr, stop2: cstr): ptr Node =
+    let saved_cd = comma_depth; comma_depth = 0
     let seq = mk(N_SEQ, peek().line)
     let saved = scope
     for forever do
@@ -2287,7 +2325,7 @@ c.unit lang = do
       end
     end
     if peek().k == TK_EOF and stop1 != null then lerr(peek().line, "missing '%s'", stop1) end
-    scope = saved
+    scope = saved; comma_depth = saved_cd
     seq
   end
 
@@ -2470,7 +2508,7 @@ c.unit lang = do
         if peek().k == TK_NL or peek().k == TK_EOF then
           f.body = parse_lines("end", null); expect_end ()
         else
-          let sq = mk(N_SEQ, line); sq.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node))); sq.v[0] = parse_expr (); sq.n = 1
+          let sq = mk(N_SEQ, line); sq.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node))); sq.v[0] = parse_inline_stmt (); sq.n = 1
           f.body = sq
         end
       else
@@ -2510,7 +2548,7 @@ c.unit lang = do
       if lambda_ahead pos != 0 then
         pos = pos + 1; body_expr = parse_lambda(null, peek().line); f.curry = body_expr.proto
       else
-        body_expr = parse_expr ()
+        body_expr = parse_inline_stmt ()
       end
     end
     let sq = mk(N_SEQ, line); sq.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node))); sq.v[0] = body_expr; sq.n = 1
@@ -2557,6 +2595,10 @@ c.unit lang = do
         end
       end
       linestart = 0
+      if i > 0 and tk[i - 1].k == TK_OP and
+         (strcmp(tk[i - 1].s, ".") == 0 or (strcmp(tk[i - 1].s, ":") == 0 and t.sp == 0)) then
+        continue ()
+      end
       if block_opener(i, depth, lhdr, ref nlh) != 0 then depth = depth + 1; continue () end
       if t.k == TK_KW and strcmp(t.s, "end") == 0 then depth = depth - 1; continue () end
       if t.k == TK_KW and strcmp(t.s, "endall") == 0 then depth = 0; nlh = 0; continue () end
@@ -5212,7 +5254,7 @@ c.unit lang = do
     nimported = 0; endall_seen = 0
     fns = null; nfns = 0
     scope = null; cur = null; lines_depth = 0; nlabels = 0
-    nbound = 0; def_body = 0; in_loop_cond = 0; deco_fn = null
+    nbound = 0; def_body = 0; in_loop_cond = 0; comma_depth = 0; deco_fn = null
     nreach = 0
   end
 

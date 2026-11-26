@@ -29,6 +29,8 @@ fun build_cli cfg =
     include std.time
 
     extern var int jit_self_inline = undef
+    extern var int sym_pe_budget   = undef
+    extern var int sym_pe_rec      = undef
 
     static fun now_s(): f64 =
       var timespec ts = undef
@@ -87,15 +89,17 @@ fun build_cli cfg =
         jit_tier = jit_tier, jit_nofacts = jit_nofacts, jit_nosuper = jit_nosuper,
         jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline,
         gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope,
+        sym_pe_budget = sym_pe_budget, sym_pe_rec = sym_pe_rec,
         atoi = atoi, atol = atol
       ]
 
       if cfg.is_quartz then
         var int mode = 0
+        var int pe_override = -1
         var cstr out_path = null
         var int script_argc = 0
         var (ptr (ptr char)) script_argv = null
-        st.mode = mode; st.out_path = out_path
+        st.mode = mode; st.pe_override = pe_override; st.out_path = out_path
         st.script_argc = script_argc; st.script_argv = script_argv
         if first_arg < argc then
           if strcmp(argv[first_arg], "run") == 0 then mode = 0; first_arg = first_arg + 1
@@ -163,6 +167,11 @@ fun build_cli cfg =
       end
       gc_enabled = 0
       gc_set_loading 1
+      if cfg.is_quartz then
+        if st.pe_override == 1 then lang_nope = 0
+        else if st.pe_override == 0 then lang_nope = 1
+        else lang_nope = select(st.mode == 1, 0, 1) end end
+      end
       let prog = if cfg.is_quartz then lang_load(path, st.qasm_out) else asm_load path end
       if cfg.is_quartz then
         if st.qasm_out != null and st.qasm_out != stdout then fclose (st.qasm_out) end

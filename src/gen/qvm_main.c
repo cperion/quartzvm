@@ -8,6 +8,8 @@
 #include <time.h>
 
 extern int jit_self_inline;
+extern int sym_pe_budget;
+extern int sym_pe_rec;
 static double now_s(void);
 static void show_usage(FILE *f);
 int main(int argc, char **argv);

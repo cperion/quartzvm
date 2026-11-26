@@ -1,0 +1,75 @@
+-- t80: unified inline statements after mid-line `=` (`fun ... = ...`) and `do(...) ...`
+var acc = 0
+fun add_acc n = acc = acc + n
+add_acc 4
+add_acc 6
+print acc                               -- 10
+
+fun set_x(o, v) = o.x = v
+fun set_0(g, v) = g[0] = v
+fun set_curried o v = o.y = v
+let pt = [x = 0, y = 0]
+set_x(pt, 12)
+set_curried pt 30
+print(pt.x + pt.y)                      -- 42
+
+let arr = [1, 2]
+set_0(arr, 99)
+print arr[0]                            -- 99
+
+var sa = 1; var sb = 2
+fun swap_ab() = sa, sb = sb, sa
+swap_ab()
+print(sa * 10 + sb)                     -- 21
+
+fun pair x = x, x + 1
+let p1, p2 = pair 5
+print(p1 + p2)                          -- 11
+
+var sum = 0
+let bump = do(x) sum = sum + x
+bump 7
+bump 8
+print sum                               -- 15
+
+let mk_pair = do(x) x, x * 2
+let m1, m2 = mk_pair 4
+print(m1 + m2)                          -- 12
+
+fun apply(v, f) = f v
+let box = [v = 0]
+apply(box, do(b) b.v = 77)
+print box.v                             -- 77
+
+let rec = [each = fun (self, fn) do fn(self) end, v = 25]
+var got = 0
+rec:each do(r) got = r.v
+print got                               -- 25
+
+def M = fun set_v(o, x) = o.v = x, tag = 3 end
+let tbl = [fun set_v(o, x) = o.v = x, fn2 = do(o) o.v = 11, tag = 5]
+M.set_v(box, 10)
+let b1 = box.v + M.tag
+tbl.set_v(box, 20)
+let b2 = box.v
+tbl.fn2(box)
+print(b1 + b2 + box.v + tbl.tag)        -- 13 + 20 + 11 + 5 = 49
+
+fun neg_eq() = acc=-5
+neg_eq()
+print acc                               -- -5
+
+-- prescan skips keywords after `.` and `:` (must still hoist `hoisted_ok`)
+fun caller() = hoisted_ok()
+fun touch(o) = if o.end == nil then 123 else 0 end
+fun hoisted_ok() = 123
+let h_obj = []
+print(caller() + touch(h_obj))          -- 246
+
+-- let-in expression + return multi-value inside comma containers
+let li = fun inc(o) = o.v = o.v + 1 in inc(box); box.v end
+print li                                -- 12
+
+let pack = [f = fun () do return 3, 4 end, k = 1]
+let k1, k2 = pack.f()
+print(k1 + k2 + pack.k)                 -- 8

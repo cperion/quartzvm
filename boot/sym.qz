@@ -44,6 +44,9 @@ c.unit sym = do
   define LOC_HEAP  = lit(u32, "0x20000u")    -- unknown field or global living in the heap
   define NREGS_SYM = 11
 
+  export var int sym_pe_budget = -1          -- max cumulative loop/tail/rec steps per RFn trace (-1 = unlimited)
+  export var int sym_pe_rec    = 8           -- max active same-Proto recursive inline depth (-1 = unlimited)
+
   enum RecKind = [ RK_TABLE = 1, RK_GROW = 2, RK_CLO = 3 ]
   enum RfKind  = [ RF_MAIN = 1, RF_GENERIC = 2, RF_SPEC = 3 ]
   enum EndKind = [ END_LEFT = 1, END_LOOP = 2 ]
@@ -66,6 +69,7 @@ c.unit sym = do
   struct Pend = [ pc = u32, lbl = int, st = St ]
   struct Hdr = [
     pc = u32, lbl = int, epoch = u32, resid = int,
+    iters = int, frozen = int, rmut = int,
     snap = St, g = St, mark = int, loc_used = arr u64 4,
     npend = int, pend = ptr Pend, alive = int, left = int
   ]
@@ -84,7 +88,7 @@ c.unit sym = do
     nret = int, capret = int, ret = ptr Pend,
     nhdr = int, caphdr = int, hdr = ptr Hdr,
     entry_epoch = u32, nargs = int, args = arr Val 8, spec = ptr RFn,
-    entry = St, mark = int, nrsv = int, loc_used = arr u64 4, cf = ptr CallFrame,
+    entry = St, mark = int, rmut = int, nrsv = int, loc_used = arr u64 4, cf = ptr CallFrame,
     noreturn = int, alive = int, left = int, rlive = int, norestart = int,
     jb = jmp_buf
   ]
@@ -112,6 +116,13 @@ c.unit sym = do
   var int S_rlive = 255
   var int S_after_live = 255
   var int S_noreturn = 0
+  var int S_rf_steps = 0
+  var int S_real_mut = 0
+
+  static fun budget_hit(): int = int (sym_pe_budget >= 0 and S_rf_steps >= sym_pe_budget)
+  static fun budget_trip(): void =
+    L.once = 0; S_once0[L.oid] = 0
+  end
 
   -- stable record id per real heap object so two paths referencing the same real object share one id
   struct RealId = [ h = ptr ObjHeader, id = int ]
@@ -1009,7 +1020,9 @@ c.unit sym = do
     fr.npend = keep
     join_at(lo, taken, k, 0)
     free taken
-    if fr.sc.hdr[lo] != 0 then header_enter lo end
+    if fr.sc.hdr[lo] != 0 then
+      if budget_hit () != 0 then budget_trip (); header_enter_n(lo, 0, 1) else header_enter lo end
+    end
     ip_instr(fr, lo)
   end
 
@@ -1044,7 +1057,9 @@ c.unit sym = do
       join_at(pc, taken, k, 1)
       free taken
     end
-    if fr.sc.hdr[pc] != 0 then header_enter pc end
+    if fr.sc.hdr[pc] != 0 then
+      if budget_hit () != 0 then budget_trip (); header_enter_n(pc, 0, 1) else header_enter pc end
+    end
     ip_instr(fr, pc)
   end
 
@@ -1054,7 +1069,7 @@ c.unit sym = do
     free (h.pend)
   end
 
-  static fun header_enter(pc: u32): void =
+  static fun header_enter_n(pc: u32, iters: int, frozen: int): void =
     let fr = S_fr
     var int at = fr.nhdr
     for i in range(0, fr.nhdr) do if fr.hdr[i].pc == pc then at = i end end
@@ -1067,6 +1082,7 @@ c.unit sym = do
     let h = ref (fr.hdr[fr.nhdr]); fr.nhdr = fr.nhdr + 1
     memset(h, 0, sizeof Hdr)
     h.pc = pc; h.epoch = L.epoch; h.resid = 0
+    h.iters = iters; h.frozen = frozen; h.rmut = S_real_mut
     h.mark = asm_fn_mark (fr.rf.fid)
     loc_save (h.loc_used)
     h.lbl = new_lbl (); e_bind (h.lbl)
@@ -1081,14 +1097,22 @@ c.unit sym = do
     h.alive = S_alive[L.oid]; h.left = S_left[L.oid]
   end
 
+  static fun header_enter(pc: u32): void = header_enter_n(pc, 0, 0)
+
   static fun back_edge(target: u32): ptr (const u64) =
     let fr = S_fr; let regs = S_regs
+    S_rf_steps = S_rf_steps + 1
     let d = int (fr.proto.depth[target])
     S_rlive = int (fr.proto.ret_live[target])
     var int hi = -1
     for i in range(0, fr.nhdr) do if fr.hdr[i].pc == target then hi = i end end
-    if hi < 0 or (L.epoch == fr.hdr[hi].epoch and fr.hdr[hi].resid == 0) then
-      header_enter target
+    if hi < 0 then
+      if budget_hit () != 0 then budget_trip (); header_enter_n(target, 0, 1) else header_enter target end
+      return ip_instr(fr, target)
+    end
+    if L.epoch == fr.hdr[hi].epoch and fr.hdr[hi].resid == 0 and fr.hdr[hi].frozen == 0 then
+      let ni = fr.hdr[hi].iters + 1
+      if budget_hit () != 0 then budget_trip (); header_enter_n(target, ni, 1) else header_enter_n(target, ni, 0) end
       return ip_instr(fr, target)
     end
     let h = ref (fr.hdr[hi])
@@ -1096,6 +1120,12 @@ c.unit sym = do
       stub(ref (h.g), d, 1)
       e_jmp(BC_JMP, h.lbl)
       return path_end END_LOOP
+    end
+    if S_real_mut != h.rmut then
+      let ni = h.iters + 1
+      budget_trip ()
+      header_enter_n(target, ni, 1)
+      return ip_instr(fr, target)
     end
     -- generalize header state & rewind (PE.md §4.3, §6)
     var St a = zero
@@ -1188,6 +1218,30 @@ c.unit sym = do
     null
   end
 
+  static fun proto_depth(q: ptr Proto): int =
+    var int c = 0
+    var (ptr Frame) f = S_fr
+    for f != null do
+      if f.proto == q then c = c + 1 end
+      if f.top != 0 then return c end
+      f = f.parent
+    end
+    c
+  end
+
+  static fun clean_outer_active(q: ptr Proto, cw: Val): ptr Frame =
+    var (ptr Frame) best = null
+    var (ptr Frame) f = S_fr
+    for f != null do
+      if f.proto == q and f.clo == cw and f.norestart == 0 and S_real_mut == f.rmut and asm_fn_mark (f.rf.fid) == f.mark then
+        best = f
+      end
+      if f.top != 0 then return best end
+      f = f.parent
+    end
+    best
+  end
+
   static fun new_rfn(kind: int, q: ptr Proto, fid: int, proto: ptr Proto): ptr RFn =
     let r = (ptr RFn) (calloc(1, sizeof RFn)); oom_check r
     r.kind = kind; r.orig = q; r.fid = fid; r.proto = proto
@@ -1268,6 +1322,13 @@ c.unit sym = do
     for i in range(0, n) do escape (args[i]) end
     if k < 0 then escape cw end
     escape_globals ()
+    if is_u cw then
+      var int i = 0
+      for i < L.nrec do
+        if L.rec[i].real != null and L.rec[i].escaped == 0 then escape_real (L.rec[i].real) end
+        i = i + 1
+      end
+    end
     for i in range(0, n) do
       if hook == 0 then e_reg_input(regs, i) else e_load_reg(i, args[i]) end
     end
@@ -1321,11 +1382,44 @@ c.unit sym = do
     fixed + 1
   end
 
+  static fun emit_widened_call(base_args: ptr Val, q: ptr Proto, cw: Val, args: ptr Val, n: int, tail: int, hook: int): Val =
+    let is_tt = int (tail != 0 and hook == 0 and (S_fr.top != 0 or S_fr.top_tail != 0))
+    if q.nupv == 0 and is_obj(cw, OBJ_CLOSURE) then
+      if q.vararg == 0 then
+        var (arr Val 8) e = undef
+        if base_args != null then merge_words(base_args, args, e, n)
+        else for i in range(0, n) do e[i] = mk_u U_HERE end end
+        var (ptr RFn) sp = find_spec(q, cw, e, n)
+        if sp == null then sp = new_spec(q, cw, e, n) end
+        return call_emit(mk_ptr (sp.proto.closure), 1, args, n, is_tt, hook)
+      end
+      var (ptr RFn) g = rfn_of(q, RF_GENERIC)
+      if g == null then
+        let fid = asm_fn_reopen q
+        if fid >= 0 then g = new_rfn(RF_GENERIC, q, fid, q) end
+      end
+      if g != null then return call_emit(mk_ptr (g.proto.closure), 1, args, n, is_tt, hook) end
+    end
+    let static_k = select(is_obj(cw, OBJ_CLOSURE) and (as_ptr(ObjClosure, cw)).h.aux == 0, i32 1, i32 (-1))
+    call_emit(cw, static_k, args, n, is_tt, hook)
+  end
+
   static fun enter(q: ptr Proto, cw: Val, args: ptr Val, n: int, tail: int, hook: int): Val =
     let caller = S_fr; let regs = S_regs
     S_noreturn = 0
     let a = active(q, cw)
     if a != null and L.epoch != a.entry_epoch then return reenter(a, q, cw, args, n, tail, hook) end
+    let pd = proto_depth q
+    if pd > 0 then S_rf_steps = S_rf_steps + 1 end
+    if pd > 0 and ((sym_pe_rec >= 0 and pd >= sym_pe_rec) or budget_hit () != 0 or (is_v cw and L.once == 0 and caller.top != 0 and caller.proto == q and L.epoch != caller.entry_epoch)) then
+      let ca = clean_outer_active(q, cw)
+      if ca != null and (ca.top != 0 or (q.nupv == 0 and q.vararg == 0 and is_obj(cw, OBJ_CLOSURE))) then
+        return reenter(ca, q, cw, args, n, tail, hook)
+      end
+      budget_trip ()
+      return emit_widened_call(select(a != null, a.args, null), q, cw, args, n, tail, hook)
+    end
+    if sym_pe_budget == 0 and L.once != 0 and proto_has_loop q != 0 then budget_trip () end
     if nothing_known(q, cw, args, n) != 0 then
       var (ptr RFn) g = rfn_any q
       if g == null then
@@ -1349,7 +1443,7 @@ c.unit sym = do
     let rd0 = S_rd
     let mark = asm_fn_mark (caller.rf.fid)
     let fr = new_frame(caller, q, caller.fp + caller.nslot)
-    fr.clo = cw; fr.entry_epoch = L.epoch; fr.nargs = n; fr.mark = mark; fr.nrsv = S_nrsv
+    fr.clo = cw; fr.entry_epoch = L.epoch; fr.nargs = n; fr.mark = mark; fr.rmut = S_real_mut; fr.nrsv = S_nrsv
     loc_save (fr.loc_used)
     fr.top_tail = is_tt
     fr.rlive = select(hook != 0, 255, S_after_live)
@@ -1433,7 +1527,9 @@ c.unit sym = do
     if not (is_obj(cw, OBJ_CLOSURE)) then return call_emit(cw, -1, args, n, is_tt, hook) end
     var (arr Val 8) e = undef
     merge_words(a.args, args, e, n)
-    a.spec = new_spec(q, cw, e, n)
+    var (ptr RFn) sp = find_spec(q, cw, e, n)
+    if sp == null then sp = new_spec(q, cw, e, n) end
+    a.spec = sp
     longjmp(a.jb, 1)
     V_NIL
   end
@@ -1660,7 +1756,27 @@ c.unit sym = do
       let tq = (as_ptr(ObjClosure, cw)).proto
       if tq.cfunc == null and int (tq.nargs) == n and tq.vararg == 0 and nothing_known(tq, cw, args, n) == 0 then
         let ta = active(tq, cw)
-        if ta == null or L.epoch == ta.entry_epoch then return tail_replace(regs, tq, cw, n) end
+        if ta == null or L.epoch == ta.entry_epoch then
+          if budget_hit () != 0 then
+            budget_trip ()
+            let fr = S_fr
+            if fr.proto == tq and fr.clo == cw and fr.norestart == 0 and tq.nupv == 0 and tq.vararg == 0 and asm_fn_mark (fr.rf.fid) == fr.mark and S_real_mut == fr.rmut then
+              reenter(fr, tq, cw, args, n, 0, 0)
+              return path_end END_LEFT
+            end
+            let r = emit_widened_call(null, tq, cw, args, n, tail, 0)
+            if is_tt != 0 then return path_end END_LEFT end
+            if S_noreturn != 0 then S_noreturn = 0; return next_path () end
+            regs[0] = r
+            for j in range(0, 3) do set_t(regs, j, V_NIL) end
+            S_rd = 0
+            if tail != 0 then return do_return(regs, CLS_RET_PASS, 0) end
+            return nxt
+          else
+            S_rf_steps = S_rf_steps + 1
+            return tail_replace(regs, tq, cw, n)
+          end
+        end
       end
     end
     var Val r = 0; var int done = 0
@@ -1905,11 +2021,12 @@ c.unit sym = do
         if setjmp (cx.jb) == 0 then
           var Val ov = o
           table_set_slot(ref ov, sym, v, null, null, 0, 0)
+          S_real_mut = S_real_mut + 1
           catch_done(ref cx); set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, V_NIL); return nxt
         end
         catch_fail(ref cx)
       end
-      if sym != SYM_META and (absent == 0 or meta_chain_clean o != 0) then
+      if sym != SYM_META and (ri < 0 or L.rec[ri].escaped == 0) and (absent == 0 or meta_chain_clean o != 0) then
         let id = real_rec_ensure (as_hdr o)
         if is_u v then
           let rr = ref (L.rec[id]); let fi = fld_find(rr, sym)
@@ -1926,6 +2043,7 @@ c.unit sym = do
       if setjmp (cx.jb) == 0 then
         var Val ov = o
         table_set_slot(ref ov, sym, v, null, null, 0, 0)
+        S_real_mut = S_real_mut + 1
         catch_done(ref cx); set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, V_NIL); return nxt
       end
       catch_fail(ref cx)
@@ -1964,8 +2082,8 @@ c.unit sym = do
       if setjmp (cx.jb) == 0 then
         var Val r = V_NIL
         if cls == CLS_GETI then r = grow_geti_raw(g, i, null)
-        else if cls == CLS_SETI then grow_seti_raw(g, i, t_of(regs, d - 1), null)
-        else grow_push_raw(g, i, null) end end
+        else if cls == CLS_SETI then grow_seti_raw(g, i, t_of(regs, d - 1), null); S_real_mut = S_real_mut + 1
+        else grow_push_raw(g, i, null); S_real_mut = S_real_mut + 1 end end
         catch_done(ref cx)
         for j in range(d - npop, d) do set_t(regs, j, V_NIL) end
         if cls == CLS_GETI then put_out(regs, d - 2, r) end
@@ -2139,7 +2257,7 @@ c.unit sym = do
         let v = t_of(regs, d - 1)
         if rf().kind != RF_MAIN then emit_same(regs, d, op, a, 1, 0); return nxt end
         if L.once != 0 and is_known v and gw_find (u32 a) < 0 then
-          g_globals[a] = v; set_t(regs, d - 1, V_NIL); return nxt
+          g_globals[a] = v; S_real_mut = S_real_mut + 1; set_t(regs, d - 1, V_NIL); return nxt
         end
         if is_u v then
           let gi = gw_find (u32 a)
@@ -2174,7 +2292,7 @@ c.unit sym = do
         var Val c = t_of(regs, d - 2); let v = t_of(regs, d - 1)
         if is_obj(c, OBJ_CLOSURE) then
           if L.once != 0 and rf().kind == RF_MAIN and is_known v then
-            vm_setu(u32 a, c, v); set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, V_NIL); return nxt
+            vm_setu(u32 a, c, v); S_real_mut = S_real_mut + 1; set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, V_NIL); return nxt
           end
           c = virtualize_clo c
         end
@@ -2217,7 +2335,11 @@ c.unit sym = do
           -- objects scoped to this exited scope are dead (GC.md §2): drop them so later joins won't materialize them
           var int kept = 0
           for i in range(0, L.nrec) do
-            if L.rec[i].real == null and L.rec[i].scid == closed then free (L.rec[i].f)
+            if L.rec[i].real == null and L.rec[i].scid == closed then
+              let dead_v = mk_v (u32 (L.rec[i].id))
+              for k in range(0, NREGS_SYM) do if regs[k] == dead_v then regs[k] = V_NIL end end
+              for s in range(0, fr.nslot) do if fr.fp[s] == dead_v then fr.fp[s] = V_NIL end end
+              free (L.rec[i].f)
             else L.rec[kept] = L.rec[i]; kept = kept + 1 end
           end
           L.nrec = kept
@@ -2296,6 +2418,7 @@ c.unit sym = do
     r.done = 1
     let q = r.orig
     if setjmp (r.jb) != 0 then nil end
+    S_rf_steps = 0
     asm_fn_rewind(r.fid, 0); r.nlbl = 0; r.max_loc = 0
     for i in range(0, 4) do r.loc_used[i] = 0 end
     st_free(ref L)

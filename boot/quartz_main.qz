@@ -13,9 +13,24 @@ let QUARTZ_FE = [
   [ usage = "-o FILE", desc = "Write emitted residual wordcode to FILE",
     kind = "next", flags = ["-o", "--output"],
     action = fun (st, v) do c.set_ref(st.out_path, v) end ],
-  [ usage = "--no-pe", desc = "Emit the plain lowering: do not run the symbolic VM (partial evaluation)",
+  [ usage = "--pe", desc = "Run Transition 1 symbolic PE (default for `emit`; implied by --pe-budget/--pe-rec)",
+    kind = "exact", flags = ["--pe"],
+    action = fun (st, v) do c.set_ref(st.pe_override, 1) end ],
+  [ usage = "--no-pe", desc = "Emit/run the plain lowering without Transition 1 PE (default for `run`/`check`)",
     kind = "exact", flags = ["--no-pe"],
-    action = fun (st, v) do c.set_ref(st.lang_nope, 1) end ]
+    action = fun (st, v) do c.set_ref(st.pe_override, 0) end ],
+  [ usage = "--pe-budget=N", desc = "Max PE loop/rec unroll steps per function (implies --pe; default: -1, unlimited)",
+    kind = "prefix", prefix = "--pe-budget=",
+    action = fun (st, v) do
+      c.set_ref(st.sym_pe_budget, st.atoi v)
+      if st.pe_override < 0 then c.set_ref(st.pe_override, 1) end
+    end ],
+  [ usage = "--pe-rec=N", desc = "Max PE recursive inline depth (implies --pe; -1 = unlimited, default: 8)",
+    kind = "prefix", prefix = "--pe-rec=",
+    action = fun (st, v) do
+      c.set_ref(st.sym_pe_rec, st.atoi v)
+      if st.pe_override < 0 then c.set_ref(st.pe_override, 1) end
+    end ]
 ]
 
 let unit = CLI_SPEC.build [
