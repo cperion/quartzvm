@@ -53,7 +53,7 @@ c.unit grow_mod = do
   fun slot_of(t, i) = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
   fun reg_builtins(tbl, prefix, specs) =
     for s in specs do
-      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn))))
+      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), if s.world == true then 0 else 1 end)))
     end
   end
   fun as_i64_arg v = select(is_int v, i64 (as_int v), i64 (val_todbl v))
@@ -917,21 +917,29 @@ c.unit grow_mod = do
     trap = int,
     sstk = arr (ptr u8) 2,                    -- the scope stacks at the catch point (GC.md §3)
     jb = jmp_buf, cf = ptr CallFrame, roots = ptr GcRoots, r7 = Val,
-    prev = ptr NlRec
+    sym = ptr void, prev = ptr NlRec
   ]
   tls var (ptr NlRec) nl_top = null
+  let sym_nl_save    = c.ext_fn("sym_nl_save",    fun (): c.ptr c.void)
+  let sym_nl_restore = c.ext_fn("sym_nl_restore", fun (c.ptr c.void): c.void)
+  export fun vm_nl_mark(): ptr void = (ptr void) nl_top
+  export fun vm_nl_reset(p: ptr void): void =
+    nl_top = (ptr NlRec) p
+  end
 
   static fun nl_enter(rec: ptr NlRec, token: Val, defers: Val, trap: int): void =
     memset(rec, 0, sizeof NlRec)
     rec.token = token; rec.defers = defers; rec.trap = trap
     rec.cf = g_vm.cf; rec.roots = gc_roots_mark (); rec.r7 = g_r7
     gc_sstack_mark (rec.sstk)
+    rec.sym = sym_nl_save ()
     rec.prev = nl_top; nl_top = rec
   end
   static fun nl_restore(rec: ptr NlRec): void =
     g_vm.cf = rec.cf; gc_roots_reset (rec.roots); g_r7 = rec.r7
     gc_sstack_reset (rec.sstk)
     nl_top = rec.prev
+    sym_nl_restore (rec.sym)
   end
   static fun nl_pending(rec: ptr NlRec): int =
     int (is_obj(rec.defers, OBJ_GROW) and (as_ptr(ObjGrow, rec.defers)).len > 0)
@@ -1322,10 +1330,10 @@ c.unit grow_mod = do
       [ name = "append",       nargs = 2, fn = io_append_fn ],
       [ name = "append_byte",  nargs = 2, fn = io_append_byte_fn ],
       [ name = "append_slice", nargs = 4, fn = io_append_slice_fn ],
-      [ name = "read",         nargs = 1, fn = io_read_fn ],
-      [ name = "write",        nargs = 2, fn = io_write_fn ],
-      [ name = "eprint",       nargs = 1, fn = io_eprint_fn ],
-      [ name = "exit",         nargs = 1, fn = io_exit_fn ],
+      [ name = "read",         nargs = 1, fn = io_read_fn,   world = true ],
+      [ name = "write",        nargs = 2, fn = io_write_fn,  world = true ],
+      [ name = "eprint",       nargs = 1, fn = io_eprint_fn, world = true ],
+      [ name = "exit",         nargs = 1, fn = io_exit_fn,   world = true ],
       [ name = "str_find",     nargs = 3, fn = io_str_find_fn ],
       [ name = "str_sub",      nargs = 3, fn = io_str_sub_fn ],
       [ name = "str_replace",  nargs = 3, fn = io_str_replace_fn ],
@@ -1351,14 +1359,14 @@ c.unit grow_mod = do
     ])
     g_arrow_meta = table_new_unrooted ()
 
-    g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, BuiltinFn union_fallback_fn)
-    g_union_check_clo    = vm_mk_builtin("@union.@check",   2, BuiltinFn union_check_fn)
-    g_variant_check_clo  = vm_mk_builtin("@variant.@check", 2, BuiltinFn variant_check_fn)
-    g_variant_str_clo    = vm_mk_builtin("@variant.@str",   1, BuiltinFn variant_str_fn)
-    g_variant_eq_clo     = vm_mk_builtin("@variant.@eq",    2, BuiltinFn variant_eq_fn)
+    g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, BuiltinFn union_fallback_fn, 1)
+    g_union_check_clo    = vm_mk_builtin("@union.@check",   2, BuiltinFn union_check_fn, 1)
+    g_variant_check_clo  = vm_mk_builtin("@variant.@check", 2, BuiltinFn variant_check_fn, 1)
+    g_variant_str_clo    = vm_mk_builtin("@variant.@str",   1, BuiltinFn variant_str_fn, 1)
+    g_variant_eq_clo     = vm_mk_builtin("@variant.@eq",    2, BuiltinFn variant_eq_fn, 1)
     g_union_meta = table_new_unrooted ()
     vm_set_field(g_union_meta, "@check", mk_ptr g_union_check_clo)
-    vm_set_field(g_union_meta, "@str",   mk_ptr (vm_mk_builtin("@union.@str", 1, BuiltinFn union_str_fn)))
+    vm_set_field(g_union_meta, "@str",   mk_ptr (vm_mk_builtin("@union.@str", 1, BuiltinFn union_str_fn, 1)))
 
     fun attach_type_ns(ns, id_val, name_s) =
       var Val nsv = mk_ptr ns
@@ -1377,8 +1385,8 @@ c.unit grow_mod = do
     vm_set_field(root, "type",   mk_ptr g_type_meta)
     vm_set_field(root, "arrow",  mk_ptr g_arrow_meta)
     vm_set_field(root, "extern_lib", mk_ptr (vm_extern_init ()))
-    vm_set_field(root, "extern", mk_ptr (vm_mk_builtin("extern", 1, BuiltinFn vm_extern_path_fn)))
-    vm_set_field(root, "union",  mk_ptr (vm_mk_builtin("union",  1, BuiltinFn vm_union_fn)))
+    vm_set_field(root, "extern", mk_ptr (vm_mk_builtin("extern", 1, BuiltinFn vm_extern_path_fn, 0)))
+    vm_set_field(root, "union",  mk_ptr (vm_mk_builtin("union",  1, BuiltinFn vm_union_fn, 1)))
     reg_builtins(root, "@.", [
       [ name = "sym_name",    nargs = 1,   fn = vm_sym_name_fn ],
       [ name = "fields",      nargs = 1,   fn = vm_fields_fn ],

@@ -102,14 +102,7 @@ let JIT_FNS = [
   [ "prim_ineg",     fun (c.int): c.int ],
   [ "uop_format",    fun (c.int, c.ptr c.char, c.usize): c.void ],
   [ "vm_error_stack", fun (): c.void ],
-  [ "vm_ct_abandon",  fun (): c.void ],
   [ "gc_clear_roots", fun (): c.void ],
-  [ "gc_immortal_mark",     fun (): c.u32 ],
-  [ "gc_immortal_commit",   fun (c.u32): c.void ],
-  [ "gc_immortal_rollback", fun (c.u32): c.void ],
-  [ "gc_ct_fresh_begin",    fun (): c.void ],
-  [ "gc_ct_fresh_end",      fun (): c.void ],
-  [ "gc_is_ct_fresh",       fun (T_VAL): c.int ],
   [ "shape_meta",        fun (c.u32): c.ptr T_ObjTable ],
   [ "shape_find",        fun (c.u32, c.u32): c.int ],
   [ "shape_field_const", fun (c.u32, c.int, c.ptr T_VAL): c.int ],
@@ -124,8 +117,7 @@ let JIT_FNS = [
   [ "shape_count",       fun (): c.u32 ],
   [ "asm_intern_sym",    fun (c.cstr): c.u32 ],
   [ "grow_iter_proto",   fun (): c.ptr T_Proto ],
-  [ "micro_load_builtins",    fun (): c.void ],
-  [ "micro_load_builtins_ct", fun (): c.void ]
+  [ "micro_load_builtins",    fun (): c.void ]
 ]
 for f in JIT_FNS do jbind(f[0], c.ext_fn(f[0], f[1])) end
 

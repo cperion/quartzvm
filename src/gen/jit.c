@@ -83,7 +83,6 @@ typedef enum {
 #define UBUF_CAP 8
 #define MAX_INLINE_DEPTH 4
 #define MAX_SELF_INLINE 4
-#define CT_VCAP 512u
 typedef struct JitStats {
   uint64_t versions;
   uint64_t stubs;
@@ -277,10 +276,6 @@ static size_t ser(const JitState *k, uint8_t *b);
 static uint64_t fnv(const uint8_t *b, size_t n);
 static uint8_t *vlookup(const JitState *k);
 static void vinsert(const JitState *k, uint8_t *code);
-static int ct_cfunc_ok(Proto *p);
-static void ct_emit_abandon(void);
-static int ct_const_ok(Val v, int is_mut);
-static void ct_emit_guard(JitState *js, int slot, int is_mut);
 static void write_reloc(uint8_t *P, int kind, uint64_t S, int64_t add);
 static void patch_site(const Site *s, const void *target);
 static void add_site(uint8_t *P, int kind, int sym, int32_t add, uint8_t *insn, int is_jmp);
@@ -421,9 +416,6 @@ void jit_attach_proto(Proto *q);
 static Val jit_hook_call(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32_t ext);
 Val jit_run_closure(ObjClosure *clo, const Val *args, int nargs);
 Val jit_run(Program *p);
-static int ct_deep_ok(Val v, int d);
-static Val jit_ct_hook_call(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32_t ext);
-int jit_comptime(ObjClosure *thunk, Val *out, uint8_t *fresh_mask);
 int jit_inline_frames(const void *sp, const Proto **out, int cap);
 void jit_dump(const char *path);
 void jit_print_stats(FILE *f);
@@ -455,7 +447,6 @@ int jit_tier = 0;
 int jit_trace = 0;
 int jit_ready = 0;
 int jit_self_inline = MAX_SELF_INLINE;
-int jit_ct_tier = 0;
 static const int8_t FHOME[11] = { 0, 1, 2, 3, 4, -1, -1, -1, 5, 6, 7 };
 static const int guard_of_tag[9] = { 0, UOP_GUARD_INT, UOP_GUARD_DBL, UOP_GUARD_NIL, UOP_GUARD_BOOL, UOP_GUARD_CLOSURE, UOP_GUARD_TABLE, UOP_GUARD_GROW, UOP_GUARD_ACTOR };
 static const int sym_of_opbit[8] = { H_A, H_B, H_C, H_K64, H_K64B, H_TARGET, H_BAIL, H_BAIL2 };
@@ -464,7 +455,6 @@ static uint8_t *jmeta_cur = NULL;
 static uint8_t *jmeta_end = NULL;
 static VEnt **vtab = NULL;
 static uint32_t vcap = 1u << 16;
-static uint32_t vcap_cur = 1u << 16;
 static const JitState *vcache_ptr = NULL;
 static uint64_t vcache_hash = 0;
 static size_t vcache_len = 0;
@@ -481,17 +471,12 @@ static uint8_t **eend = &code_end;
 static int dry = 0;
 static uint32_t dry_writes = 0;
 static uint8_t *error_stack_code = NULL;
-static uint8_t *error_stack_int = NULL;
 static uint8_t *error_type_code = NULL;
-static uint8_t *error_type_int = NULL;
 static uint8_t *error_bounds_code = NULL;
-static uint8_t *error_bounds_int = NULL;
 static uint8_t *micro_int_cur = NULL;
 static uint8_t *micro_int_end = NULL;
 static Site g_sites[16] = {0};
 static int g_nsites = 0;
-static int jit_ct_mode = 0;
-static VEnt **ct_vtab = NULL;
 static pthread_mutex_t jit_mu = PTHREAD_MUTEX_INITIALIZER;
 static uintptr_t main_tls_base = 0;
 static PendingOp ubuf[8] = {0};
@@ -1273,7 +1258,7 @@ static uint64_t fnv(const uint8_t *b, size_t n) {
 static uint8_t *vlookup(const JitState *k) {
   size_t n = ser(k, vcache_buf);
   uint64_t h = fnv(vcache_buf, n);
-  VEnt *e = vtab[h & (uint64_t)(vcap_cur - 1)];
+  VEnt *e = vtab[h & (uint64_t)(vcap - 1)];
   while (e != NULL) {
     if (((size_t)e->klen == n) && (memcmp(e->key, vcache_buf, n) == 0)) {
       vcache_ptr = NULL;
@@ -1302,89 +1287,13 @@ static void vinsert(const JitState *k, uint8_t *code) {
   e->code = code;
   e->klen = (uint16_t)n;
   memcpy(e->key, vcache_buf, n);
-  uint32_t idx = (uint32_t)(h & (uint64_t)(vcap_cur - 1));
+  uint32_t idx = (uint32_t)(h & (uint64_t)(vcap - 1));
   e->next = vtab[idx];
   vtab[idx] = e;
   st.versions = st.versions + 1;
   if (jit_profile != 0) {
     prof_next_leader = 1;
   }
-}
-
-static int ct_cfunc_ok(Proto *p) {
-  return (int)((strcmp(p->name, "union") == 0) || (strcmp(p->name, "extern") == 0) || (strcmp(p->name, "@type.@call") == 0));
-}
-
-static void ct_emit_abandon(void) {
-  tile(UOP_CT_ABANDON, 0, 0, 0, 0, 0);
-}
-
-static int ct_const_ok(Val v, int is_mut) {
-  if (!IS_PTR(v)) {
-    return 1;
-  }
-  ObjHeader *o = (ObjHeader *)AS_PTR(v);
-  if ((o->flags & OF_CT_FRESH) != 0) {
-    ObjTable *m = NULL;
-    if (o->type == OBJ_TABLE) {
-      m = shape_meta(o->aux);
-    } else {
-      if (o->type == OBJ_GROW) {
-        m = ((ObjGrow *)o)->meta;
-      }
-    }
-    if ((m == NULL) || (m == g_type_meta) || (m == g_union_meta) || (m == g_arrow_meta)) {
-      return 1;
-    }
-    for (int i = 0; i < 16; i++) {
-      if (m == NULL) {
-        break;
-      }
-      if ((m->h.flags & OF_CT_FRESH) == 0) {
-        return 0;
-      }
-      Val g = table_get(m, SYM_AT_GET);
-      if (!(IS_PTR(g) && (((ObjHeader *)AS_PTR(g))->type == OBJ_TABLE))) {
-        return 1;
-      }
-      ObjTable *gt = (ObjTable *)AS_PTR(g);
-      if ((gt->h.flags & OF_CT_FRESH) == 0) {
-        return 0;
-      }
-      m = shape_meta(gt->h.aux);
-    }
-    return (int)(m == NULL);
-  }
-  if (is_mut != 0) {
-    return 0;
-  }
-  if ((o == (ObjHeader *)AS_PTR(g_globals[0])) || (o->type == OBJ_CLOSURE)) {
-    return 1;
-  }
-  if (o->type == OBJ_TABLE) {
-    ObjTable *m = shape_meta(o->aux);
-    if ((m == g_type_meta) || (m == g_union_meta) || (m == g_arrow_meta)) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-static void ct_emit_guard(JitState *js, int slot, int is_mut) {
-  Slot *f = fact(js, slot);
-  if (f->kind == K_CONST) {
-    if (ct_const_ok(f->u.val, is_mut) == 0) {
-      ct_emit_abandon();
-    }
-    return;
-  }
-  if (f->kind == K_VCLO) {
-    return;
-  }
-  if ((f->kind == K_TYPED) && ((f->tag == TG_INT) || (f->tag == TG_DBL) || (f->tag == TG_NIL) || (f->tag == TG_BOOL) || ((is_mut == 0) && (f->tag == TG_CLOSURE)))) {
-    return;
-  }
-  tile(UOP_CT_CHECK + phys(js, slot), (uint64_t)(((f->rep == REP_PTR) ? 1 : 0) | (is_mut << 1)), 0, 0, 0, 0);
 }
 
 static void write_reloc(uint8_t *P, int kind, uint64_t S, int64_t add) {
@@ -1549,7 +1458,7 @@ static uint8_t *emit_at(uint8_t **curp, uint8_t *endp, int id, const uint64_t *h
       g_sites[i].insn_end = curp[0];
     }
   }
-  if ((cur_inline_n != 0) && (jit_ct_mode == 0) && (curp == &code_cur)) {
+  if ((cur_inline_n != 0) && (curp == &code_cur)) {
     inline_span_record((uintptr_t)p, (uintptr_t)curp[0]);
   }
   return p;
@@ -6281,11 +6190,6 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
     return;
   }
   if ((ptag == TG_ACTOR) && (is_p == 0)) {
-    if (jit_ct_mode != 0) {
-      ct_emit_abandon();
-      c->ended = 1;
-      return;
-    }
     ObjActor *act = (ObjActor *)AS_PTR(c->peek[r]);
     if (((act->h.aux == (uint32_t)ACT_CFN) && ((int)act->sig_id >= FFI_D_D) && ((int)act->sig_id <= FFI_GI_D) && ((int)act->nargs == nargs)) || ((act->h.aux == (uint32_t)ACT_CSTRUCT) && (nargs == 1))) {
       tile(UOP_GUARD_ACTOR_K + r, 0, 0, 0, (uint64_t)MKPTR(act), 0);
@@ -6329,43 +6233,6 @@ static void compile_call_s(Ctx *c, int nargs, uint32_t next, int is_tail) {
   JitState *js = c->js;
   int top = REG_T0 + (int)js->depth - 1 - 0;
   Slot *f = fact(js, top);
-  if (jit_ct_mode != 0) {
-    if (slot_tag(f) == TG_ACTOR) {
-      ct_emit_abandon();
-      c->ended = 1;
-      return;
-    }
-    ct_emit_guard(js, top, 0);
-    if ((f->kind == K_CONST) && (val_tag(f->u.val) == TG_CLOSURE)) {
-      Proto *q = (Proto *)((ObjClosure *)AS_PTR(f->u.val))->proto;
-      if ((q->cfunc == gb_push_fn) && (nargs == 2)) {
-        ct_emit_guard(js, 0, 1);
-        ct_emit_guard(js, 1, 0);
-      } else {
-        if ((q->cfunc != NULL) && (ct_cfunc_ok(q) == 0)) {
-          ct_emit_abandon();
-          c->ended = 1;
-          return;
-        } else {
-          if (q->cfunc != NULL) {
-            for (int i = 0; i < nargs; i++) {
-              if (i < 8) {
-                ct_emit_guard(js, i, 0);
-              }
-            }
-          }
-        }
-      }
-    } else {
-      if (((f->kind == K_CONST) && (type_prim_id(f->u.val) >= 0)) || (slot_tag(f) != TG_CLOSURE)) {
-        for (int i = 0; i < nargs; i++) {
-          if (i < 8) {
-            ct_emit_guard(js, i, 0);
-          }
-        }
-      }
-    }
-  }
   if ((jit_nofacts == 0) && (f->kind == K_CONST) && (val_tag(f->u.val) == TG_CLOSURE)) {
     ObjClosure *clo = (ObjClosure *)AS_PTR(f->u.val);
     Proto *q = (Proto *)clo->proto;
@@ -6686,10 +6553,6 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
       }
       case CLS_BINOP_S: {
         int p = (int)bi->prim;
-        if ((jit_ct_mode != 0) && (p != PRIM_CONCAT)) {
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 1, 0);
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 0, 0);
-        }
         if ((jit_nofacts == 0) && (next < P->ncode) && (P->leader[next] == 0)) {
           Ins nx = bc_decode(P->code, next);
           int ncls = (int)bc_info[nx.op].cls;
@@ -6698,7 +6561,7 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
             compare_branch(c, p, (int)(ncls == CLS_JT), (uint32_t)((int64_t)after + (int64_t)nx.a), after);
             break;
           }
-          if ((ncls == CLS_POP_R) && (prim_cmp[p] == 0) && (p != PRIM_CONCAT) && (jit_ct_mode == 0)) {
+          if ((ncls == CLS_POP_R) && (prim_cmp[p] == 0) && (p != PRIM_CONCAT)) {
             int a = REG_T0 + (int)js->depth - 1 - 1;
             int b = REG_T0 + (int)js->depth - 1 - 0;
             int ta = slot_tag(fact(js, a));
@@ -6722,10 +6585,7 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         break;
       }
       case CLS_BINOP_SI: {
-        if (jit_ct_mode != 0) {
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 0, 0);
-        }
-        if ((jit_nofacts == 0) && (jit_ct_mode == 0) && (prim_cmp[bi->prim] == 0) && (next < P->ncode) && (P->leader[next] == 0)) {
+        if ((jit_nofacts == 0) && (prim_cmp[bi->prim] == 0) && (next < P->ncode) && (P->leader[next] == 0)) {
           Ins nx = bc_decode(P->code, next);
           if ((int)bc_info[nx.op].cls == CLS_POP_R) {
             int a = REG_T0 + (int)js->depth - 1 - 0;
@@ -6745,9 +6605,6 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         break;
       }
       case CLS_UNOP_S: {
-        if (jit_ct_mode != 0) {
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 0, 0);
-        }
         prim1(c, (int)bi->prim, REG_T0 + (int)js->depth - 1 - 0, REG_T0 + (int)js->depth - 1 - 0, next);
         break;
       }
@@ -6785,20 +6642,6 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         int is_tail = (int)(cls == CLS_TAILCALL_STATIC);
         ObjClosure *clo = (ObjClosure *)AS_PTR(P->consts[ins.a]);
         Proto *q = (Proto *)clo->proto;
-        if (jit_ct_mode != 0) {
-          if ((q->cfunc != NULL) && (ct_cfunc_ok(q) == 0)) {
-            ct_emit_abandon();
-            c->ended = 1;
-            break;
-          }
-          if (q->cfunc != NULL) {
-            for (int i = 0; i < (int)q->nargs; i++) {
-              if (i < 8) {
-                ct_emit_guard(js, i, 0);
-              }
-            }
-          }
-        }
         call_known(c, clo, q, -1, next, is_tail);
         break;
       }
@@ -6910,9 +6753,6 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
       }
       case CLS_ITER: {
         int top = REG_T0 + (int)js->depth - 1 - 0;
-        if (jit_ct_mode != 0) {
-          ct_emit_guard(js, top, 0);
-        }
         Slot *f = fact(js, top);
         int tg = slot_tag(f);
         if ((jit_nofacts == 0) && (tg == 0)) {
@@ -6972,11 +6812,6 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         break;
       }
       case CLS_GETG: {
-        if ((jit_ct_mode != 0) && (ins.a != 0)) {
-          ct_emit_abandon();
-          c->ended = 1;
-          break;
-        }
         push_slot(js);
         if ((jit_nofacts == 0) && (g_prog->gconst[ins.a] != 0)) {
           set_const(js, REG_T0 + (int)js->depth - 1 - 0, g_globals[ins.a]);
@@ -6989,11 +6824,6 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         break;
       }
       case CLS_SETG: {
-        if (jit_ct_mode != 0) {
-          ct_emit_abandon();
-          c->ended = 1;
-          break;
-        }
         int a = REG_T0 + (int)js->depth - 1 - 0;
         Slot *f = fact(js, a);
         f->fresh = 0;
@@ -7021,19 +6851,10 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         break;
       }
       case CLS_GETF: {
-        if (jit_ct_mode != 0) {
-          const char *sname = (const char *)g_prog->syms[ins.a];
-          if ((strcmp(sname, "len") != 0) && (strcmp(sname, "cap") != 0)) {
-            ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 0, 0);
-          }
-        }
         getf(c, (uint32_t)ins.a);
         break;
       }
       case CLS_SETF: {
-        if (jit_ct_mode != 0) {
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 1, 1);
-        }
         setf(c, (uint32_t)ins.a);
         break;
       }
@@ -7042,7 +6863,7 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         push_slot(js);
         prep_write(js, REG_T0 + (int)js->depth - 1 - 0);
         js->s[REG_T0 + (int)js->depth - 1 - 0] = dead();
-        int op = (jit_ct_mode != 0) ? UOP_ALLOC_TABLE : (sk == 0) ? UOP_ALLOC_TABLE_S0 : UOP_ALLOC_TABLE_S1;
+        int op = (sk == 0) ? UOP_ALLOC_TABLE_S0 : UOP_ALLOC_TABLE_S1;
         tile(op + REG_T0 + (int)js->depth - 1 - 0, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)0, (uint64_t)0);
         js->s[REG_T0 + (int)js->depth - 1 - 0] = mk(K_SHAPE, TG_TABLE, 0, 0);
         js->s[REG_T0 + (int)js->depth - 1 - 0].rep = REP_PTR;
@@ -7059,7 +6880,7 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         push_slot(js);
         prep_write(js, REG_T0 + (int)js->depth - 1 - 0);
         js->s[REG_T0 + (int)js->depth - 1 - 0] = dead();
-        int op = (jit_ct_mode != 0) ? UOP_ALLOC_GROW : (sk == 0) ? UOP_ALLOC_GROW_S0 : UOP_ALLOC_GROW_S1;
+        int op = (sk == 0) ? UOP_ALLOC_GROW_S0 : UOP_ALLOC_GROW_S1;
         tile(op + REG_T0 + (int)js->depth - 1 - 0, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)(uint64_t)gk, (uint64_t)0);
         js->s[REG_T0 + (int)js->depth - 1 - 0] = mk(K_SHAPE, TG_GROW, gk, 0);
         js->s[REG_T0 + (int)js->depth - 1 - 0].rep = REP_PTR;
@@ -7073,16 +6894,14 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
       case CLS_SCOPE_ENTER: case CLS_SCOPE_EXIT: {
         int sk = (int)(ins.a & 1);
         uint32_t slot = (uint32_t)(ins.a >> 1);
-        if (jit_ct_mode == 0) {
-          uint64_t off = fpoff(js, slot);
-          if (cls == CLS_SCOPE_ENTER) {
-            tile((sk == 0) ? UOP_SCOPE_ENTER_0 : UOP_SCOPE_ENTER_1, (uint64_t)off, 0, 0, 0, 0);
+        uint64_t off = fpoff(js, slot);
+        if (cls == CLS_SCOPE_ENTER) {
+          tile((sk == 0) ? UOP_SCOPE_ENTER_0 : UOP_SCOPE_ENTER_1, (uint64_t)off, 0, 0, 0, 0);
+        } else {
+          if (gc_audit != 0) {
+            tile((sk == 0) ? UOP_SCOPE_EXIT_AUD_0 : UOP_SCOPE_EXIT_AUD_1, (uint64_t)off, 0, 0, 0, 0);
           } else {
-            if (gc_audit != 0) {
-              tile((sk == 0) ? UOP_SCOPE_EXIT_AUD_0 : UOP_SCOPE_EXIT_AUD_1, (uint64_t)off, 0, 0, 0, 0);
-            } else {
-              tile((sk == 0) ? UOP_SCOPE_EXIT_0 : UOP_SCOPE_EXIT_1, (uint64_t)off, 0, 0, 0, 0);
-            }
+            tile((sk == 0) ? UOP_SCOPE_EXIT_0 : UOP_SCOPE_EXIT_1, (uint64_t)off, 0, 0, 0, 0);
           }
         }
         if (slot < (uint32_t)NLOC) {
@@ -7105,39 +6924,22 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         break;
       }
       case CLS_GETI: {
-        if (jit_ct_mode != 0) {
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 1, 0);
-        }
         geti(c, next);
         break;
       }
       case CLS_SETI: {
-        if (jit_ct_mode != 0) {
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 2, 1);
-        }
         seti(c, next);
         break;
       }
       case CLS_PUSH: {
-        if (jit_ct_mode != 0) {
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 1, 1);
-        }
         gpush(c);
         break;
       }
       case CLS_CHECK: {
-        if (jit_ct_mode != 0) {
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 1, 0);
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 0, 0);
-        }
         check_type(c);
         break;
       }
       case CLS_IS: {
-        if (jit_ct_mode != 0) {
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 1, 0);
-          ct_emit_guard(js, REG_T0 + (int)js->depth - 1 - 0, 0);
-        }
         is_type(c);
         break;
       }
@@ -7258,11 +7060,6 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         break;
       }
       case CLS_PRINT: {
-        if (jit_ct_mode != 0) {
-          ct_emit_abandon();
-          c->ended = 1;
-          break;
-        }
         int a = REG_T0 + (int)js->depth - 1 - 0;
         if (g_prog->has_meta != 0) {
           flush_vrets_for_hook(js);
@@ -7429,10 +7226,6 @@ static void ensure_micro_int(void) {
   size_t sz = (size_t)4 << 20;
   micro_int_cur = (uint8_t *)malloc(sz);
   micro_int_end = micro_int_cur + sz;
-  uint64_t hv[9] = {0};
-  error_stack_int = emit_int(&micro_int_cur, micro_int_end, UOP_ERROR_STACK, hv, 0);
-  error_type_int = emit_int(&micro_int_cur, micro_int_end, UOP_ERROR_TYPE, hv, 0);
-  error_bounds_int = emit_int(&micro_int_cur, micro_int_end, UOP_ERROR_BOUNDS, hv, 0);
 }
 
 uint8_t *jit_emit_raw(int force_interp, int id, const uint64_t *hv, Site *target_site, Site *bail_site) {
@@ -7627,226 +7420,6 @@ Val jit_run(Program *p) {
   }
   fflush(stdout);
   return r;
-}
-
-static int ct_deep_ok(Val v, int d) {
-  if (!IS_PTR(v)) {
-    return 1;
-  }
-  if (type_prim_id(v) >= 0) {
-    return 1;
-  }
-  ObjHeader *o = (ObjHeader *)AS_PTR(v);
-  if (o->type == OBJ_CLOSURE) {
-    return 1;
-  }
-  if (o->type == OBJ_TABLE) {
-    ObjTable *m = shape_meta(o->aux);
-    if ((m == g_type_meta) || (m == g_union_meta) || (m == g_arrow_meta)) {
-      return 1;
-    }
-    if ((d > 8) || (ct_const_ok(v, 0) == 0)) {
-      return 0;
-    }
-    ObjTable *t = (ObjTable *)o;
-    uint32_t nf = shape_nfields(t->h.aux);
-    for (uint32_t i = (uint32_t)0; i < nf; i++) {
-      if (ct_deep_ok((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE], d + 1) == 0) {
-        return 0;
-      }
-    }
-    return 1;
-  }
-  return ct_const_ok(v, 0);
-}
-
-static Val jit_ct_hook_call(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32_t ext) {
-  Proto *q = (Proto *)clo->proto;
-  if (q->cfunc != NULL) {
-    if (strcmp(q->name, "union") == 0) {
-      if ((nargs != 1) || (ct_deep_ok(args[0], 0) == 0)) {
-        vm_ct_abandon();
-      }
-    } else {
-      if (strcmp(q->name, "extern") == 0) {
-        if ((nargs != 1) || !(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_GROW)) || (((ObjGrow *)AS_PTR(args[0]))->h.aux != GK_U8) || (gc_is_ct_fresh(args[0]) == 0)) {
-          vm_ct_abandon();
-        }
-      } else {
-        if (strcmp(q->name, "@type.@call") == 0) {
-          if ((nargs < 1) || (type_prim_id(args[0]) < 0)) {
-            vm_ct_abandon();
-          }
-          for (int i = 1; i < nargs; i++) {
-            if (ct_const_ok(args[i], 0) == 0) {
-              vm_ct_abandon();
-            }
-          }
-        } else {
-          vm_ct_abandon();
-        }
-      }
-    }
-  }
-  return jit_hook_call(clo, args, nargs, fp, ext);
-}
-
-int jit_comptime(ObjClosure *thunk, Val *out, uint8_t *fresh_mask) {
-  jit_init();
-  ensure_micro_int();
-  grow_iter_proto();
-  if (ct_vtab == NULL) {
-    ct_vtab = (VEnt **)calloc((size_t)CT_VCAP, sizeof(VEnt *));
-  } else {
-    memset(ct_vtab, 0, (size_t)CT_VCAP * sizeof(VEnt *));
-  }
-  int saved_tier = jit_tier;
-  int saved_profile = jit_profile;
-  int saved_trace = jit_trace;
-  int saved_nofacts = jit_nofacts;
-  uint8_t *saved_code_cur = code_cur;
-  uint8_t *saved_stub_cur = stub_cur;
-  uint8_t *saved_micro_int_cur = micro_int_cur;
-  uint8_t *saved_err_stack = error_stack_code;
-  uint8_t *saved_err_type = error_type_code;
-  uint8_t *saved_err_bounds = error_bounds_code;
-  VEnt **saved_vtab = vtab;
-  JitStats saved_st = st;
-  jmp_buf jb;
-  jmp_buf *saved_jb = g_errjmp;
-  Val (*saved_hook)(ObjClosure *, const Val *, int, Val *, uint32_t) = g_hook_call;
-  int saved_gc = gc_enabled;
-  int n = 0;
-  if (fresh_mask != NULL) {
-    fresh_mask[0] = 0;
-  }
-  jit_tier = jit_ct_tier;
-  jit_profile = 0;
-  jit_trace = 0;
-  jit_nofacts = 0;
-  jit_ct_mode = 1;
-  vtab = ct_vtab;
-  vcap_cur = CT_VCAP;
-  vcache_ptr = NULL;
-  if (jit_tier != 0) {
-    error_stack_code = error_stack_int;
-    error_type_code = error_type_int;
-    error_bounds_code = error_bounds_int;
-  }
-  micro_load_builtins_ct();
-  for (int i = 0; i < g_prog->nprotos; i++) {
-    Proto *q = g_prog->protos[i];
-    if ((q->cfunc != NULL) || (q->code == NULL)) {
-      continue;
-    }
-    if (q->nver != NULL) {
-      memset(q->nver, 0, (size_t)q->ncode);
-    }
-    JitState k;
-    entry_key(&k, q, NULL);
-    StubInfo *si = new_stub(SK_ENTRY, &k);
-    si->entry_proto = q;
-    q->entry = si->code;
-  }
-  Proto *tp = (Proto *)thunk->proto;
-  ObjHeader *lit_strs[64] = {0};
-  int nlit_strs = 0;
-  for (uint32_t i = (uint32_t)0; i < tp->nconsts; i++) {
-    Val v = tp->consts[i];
-    if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8)) {
-      ObjHeader *o = (ObjHeader *)AS_PTR(v);
-      if (((o->flags & OF_CT_FRESH) == 0) && (nlit_strs < 64)) {
-        o->flags = o->flags | (uint8_t)OF_CT_FRESH;
-        lit_strs[nlit_strs] = o;
-        nlit_strs = nlit_strs + 1;
-      }
-    }
-  }
-  uint32_t imm_mark = gc_immortal_mark();
-  uint32_t sh_mark = shape_count();
-  gc_enabled = 0;
-  gc_immortal_begin();
-  gc_ct_fresh_begin();
-  g_err_quiet = 1;
-  g_hook_call = jit_ct_hook_call;
-  g_errjmp = &jb;
-  gc_clear_roots();
-  if (setjmp(jb) == 0) {
-    g_vm.cf_limit = &t_call_stack[(int)CALL_STACK_DEPTH - 1];
-    g_vm.stack_limit = t_data_stack + (int)DATA_STACK_SLOTS - 1024;
-    g_vm.cf = &t_call_stack[1];
-    g_vm.nrets = 1;
-    t_call_stack[1].fp = t_data_stack;
-    t_call_stack[1].closure = thunk;
-    Val r = 0;
-    if (jit_tier != 0) {
-      g_r7 = V_NIL;
-      r = (Val)((IFunc)vm_dispatch)(t_data_stack, (const uint64_t *)tp->entry, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0);
-    } else {
-      r = (Val)((VmFunc)(tp->entry))(t_data_stack, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0);
-    }
-    uint32_t k = g_vm.nrets;
-    if ((k >= 1) && (k <= 8)) {
-      out[0] = r;
-      for (uint32_t i = (uint32_t)1; i < k; i++) {
-        out[i] = g_vm.rets[i];
-      }
-      uint8_t fm = 0;
-      for (uint32_t i = (uint32_t)0; i < k; i++) {
-        if (gc_is_ct_fresh(out[i]) != 0) {
-          fm = fm | (uint8_t)((uint32_t)1 << i);
-        }
-      }
-      if (fresh_mask != NULL) {
-        fresh_mask[0] = fm;
-      }
-      n = (int)k;
-    }
-  }
-  gc_ct_fresh_end();
-  gc_immortal_end();
-  for (int i = 0; i < nlit_strs; i++) {
-    lit_strs[i]->flags = lit_strs[i]->flags & (uint8_t)~OF_CT_FRESH;
-  }
-  if (n > 0) {
-    gc_immortal_commit(imm_mark);
-  } else {
-    if (shape_count() == sh_mark) {
-      gc_immortal_rollback(imm_mark);
-    } else {
-      gc_immortal_commit(imm_mark);
-    }
-  }
-  for (int i = 0; i < g_prog->nprotos; i++) {
-    Proto *q = g_prog->protos[i];
-    if ((q->cfunc != NULL) || (q->code == NULL)) {
-      continue;
-    }
-    q->entry = NULL;
-    if (q->nver != NULL) {
-      memset(q->nver, 0, (size_t)q->ncode);
-    }
-  }
-  jit_ct_mode = 0;
-  vtab = saved_vtab;
-  vcap_cur = vcap;
-  vcache_ptr = NULL;
-  code_cur = saved_code_cur;
-  stub_cur = saved_stub_cur;
-  micro_int_cur = saved_micro_int_cur;
-  error_stack_code = saved_err_stack;
-  error_type_code = saved_err_type;
-  error_bounds_code = saved_err_bounds;
-  jit_tier = saved_tier;
-  jit_profile = saved_profile;
-  jit_trace = saved_trace;
-  jit_nofacts = saved_nofacts;
-  st = saved_st;
-  g_errjmp = saved_jb;
-  g_hook_call = saved_hook;
-  g_err_quiet = 0;
-  gc_enabled = saved_gc;
-  return n;
 }
 
 int jit_inline_frames(const void *sp, const Proto **out, int cap) {

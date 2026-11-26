@@ -109,42 +109,13 @@ typedef enum {
   B_SHR = 16,
 } BinOp;
 
-typedef enum {
-  F_DYN = 0,
-  F_FN = 1,
-  F_VAL = 2,
-  F_VOBJ = 3,
-  F_CLO = 4,
-} FactKind;
-
 typedef struct NameBuf {
   char s[48];
 } NameBuf;
 
 typedef struct Fn Fn;
 typedef struct Node Node;
-typedef struct Fact Fact;
-typedef struct VObjField VObjField;
-typedef struct VObj VObj;
 typedef struct Var Var;
-struct VObjField {
-  char name[48];
-  Fact *fact;
-};
-
-struct VObj {
-  VObjField *fields;
-  int nfields;
-};
-
-struct Fact {
-  int k;
-  Fn *fn;
-  Val val;
-  Node *lit;
-  VObj *vobj;
-};
-
 struct Var {
   char name[48];
   Fn *fn;
@@ -155,15 +126,13 @@ struct Var {
   int boxed;
   int worded;
   int selfref;
-  Fact fact;
+  Fn *sfn;
+  Val cval;
   int top;
-  uint8_t non_getf_use;
-  uint8_t non_call_use;
   uint8_t is_float;
   Node *type;
   char gname[48];
   Var *next;
-  int pkind;
   int seq;
   Var *pv;
   int sa_gen;
@@ -203,7 +172,6 @@ struct Node {
   int8_t nd;
   int8_t eff;
   int8_t mc;
-  uint8_t ct_fail;
   uint8_t packed;
   int sa_gen;
   uint8_t sa_site;
@@ -244,7 +212,6 @@ struct Fn {
   int sd;
   int done;
   int is_main;
-  int is_thunk;
   int is_lambda;
   int vararg;
   int is_defer;
@@ -262,17 +229,10 @@ struct Fn {
   int state;
   int coded;
   int dead;
-  int ready;
-  int rmark;
   Proto *proto;
   Node *src;
   Node *src_ret;
-  Var **fv;
-  int nfv;
-  int fv_bad;
   Fn *origin;
-  Var **capv;
-  Fn *lifted;
   int sa_state;
   int sa_gen;
   uint8_t sa_pesc[8];
@@ -339,17 +299,13 @@ static void expect_end(void);
 static const char *lerr_file_for(int line);
 static Node *mk(int k, int line);
 static int is_lit(Node *n);
-static Node *copy_lit(Node *l, int line);
-static Node *val_to_node(Val v, int line);
-static int is_val(Node *n);
 static int is_qasm_res(const char *s);
 static int name_taken(const char *s);
 static Fn *new_fn(const char *hint);
 static Var *bind(const char *name, int kind);
 static void unlink_var(Var *v);
 static Var *bind_detached(const char *name);
-static Var *bind_known(const char *name, Fact fact);
-static Fact fn_fact(Fn *f);
+static Var *bind_fn(const char *name, Fn *f);
 static Var *bind_binding(const char *name, int top, const char *tag);
 static Var *known_fn_var(Fn *f);
 static int capture_idx(Fn *f, Var *v, int line);
@@ -525,53 +481,23 @@ static void gen(Fn *f, Node *n, int want);
 static void ret_top(Fn *f);
 static void gen_tail(Fn *f, Node *n);
 static void finish_fn(Fn *f);
-static Fn *fn_of_proto(Proto *p);
-static Node *residual(Val v, int line);
 static void declare_global(Var *v);
-static int is_scalar_lit(Node *n);
-static Val scalar_val(Node *n);
-static int bop_to_prim(int op);
-static Node *mk_fn_ref(Fn *f, int line);
-static void scan_uses(Node *n, int in_getf_recv, int in_call_head);
-static Fact *fact_of_node(Node *n);
-static void bind_value(Var *v, Node *init_in, int once);
-static int deps_ready(Node *n);
-static int fn_ready(Fn *f);
-static int node_ready(Node *n);
-static void cb_add(Var *v);
-static int cb_has(Var *v);
-static void collect_binders(Node *n);
-static int refs_closed(Node *n);
-static int closed(Node *n);
+static void bind_value(Var *v, Node *init);
 static void reach_node(Node *n);
 static void reach_fn(Fn *f);
 static void assemble_reach(void);
-static void memo_reset(Node *n);
-static int run_thunk(Fn *F, Node *n, Val *out, uint8_t *fresh_mask);
-static int candidate(Node *n);
-static int child_failed(Node *n);
-static Node *attempt(Fn *F, Node *n, int once);
 static Fn *known_callee(Node *h);
-static void check_dead(Node *n);
-static void pe_vars(Fn *F, Var **vs, int n);
-static Node *pe_getf(Node *n);
+static void lower_vars(Fn *F, Var **vs, int n);
 static void snap_var(Var *v);
 static Node *snap_node(Node *n);
 static void snap_fn(Fn *f);
 static int in_region(Fn *f_in, Fn *root);
-static int runtime_local(Var *v);
-static void fv_add(Fn *root, Var *v);
-static void fv_scan(Fn *root, Node *n);
-static void fv_scan_fn(Fn *root, Fn *f);
 static void ictx_put_var(ICtx *x, Var *k, Var *v);
 static void ictx_free(ICtx *x);
 static Fn *inst_owner(ICtx *x, Fn *f);
 static Var *inst_var(ICtx *x, Var *v);
 static Fn *inst_fn(ICtx *x, Fn *n);
 static Node *inst_node(ICtx *x, Node *n);
-static Var *capv_of(Fn *p, int i);
-static int body_is_literal(Fn *o);
-static Node *inline_call(Fn *F, Node *n, Fn *p, Fn *o, int once);
 static int sa_within(Fn *f, int vs, int ss);
 static int sa_var_ok(Var *v);
 static void sa_declare(Var *v);
@@ -601,20 +527,13 @@ static void sa_rewrite(Node *n);
 static int sa_tstack(Fn *f);
 static void sa_prepare(Fn *f);
 static void sa_pass(Fn *m);
-static Node *settle(Fn *F, Node *r, int once);
-static Fn *lift_fn(Fn *o);
 static Node *fn_ref(Fn *f, int line);
-static Fn *known_code(Node *h);
 static void resolve_call(Node *n);
-static int count_uses(Node *n, Var *v);
-static Node *sink_let(Node *h);
-static Node *finish_call(Fn *F, Node *c, int once, int as_head);
-static Node *pe_call(Fn *F, Node *n, int once, int as_head);
-static Node *pe(Fn *F, Node *n, int once);
+static Node *lower(Fn *F, Node *n);
 static void conv(Fn *F, Node *n);
 static void convert(Fn *F);
 static void self_fix(Fn *F);
-static void pe_fn(Fn *F);
+static void lower_fn(Fn *F);
 static void reset_compiler(const char *path);
 static void bind_env(Val env);
 static ObjClosure *lang_compile_chunk(char *src, const char *chunk_name, Val env);
@@ -666,19 +585,9 @@ static int def_body = 0;
 static int in_loop_cond = 0;
 static Fn *deco_fn = NULL;
 int lang_nope = 0;
-static const int BOP_PRIM_MAP[17] = { PRIM_ADD, PRIM_SUB, PRIM_MUL, PRIM_DIV, PRIM_LT, PRIM_LE, PRIM_GT, PRIM_GE, PRIM_EQ, PRIM_NE, PRIM_CONCAT, PRIM_MOD, PRIM_BAND, PRIM_BOR, PRIM_BXOR, PRIM_SHL, PRIM_SHR };
-static int ready_gen = 0;
-static Fn *rvisit[1024] = {0};
-static int nrvisit = 0;
-static Var **cb = NULL;
-static int ncb = 0;
-static int capcb = 0;
 static Fn **reach = NULL;
 static int nreach = 0;
 static int capreach = 0;
-static int nthunks = 0;
-static Fn *main_fn = NULL;
-static int inline_depth = 0;
 static int sa_ctr = 0;
 static int sa_changed = 0;
 static int sa_cursc = 0;
@@ -1439,42 +1348,6 @@ static int is_lit(Node *n) {
   return (int)(n->k <= N_STR);
 }
 
-static Node *copy_lit(Node *l, int line) {
-  Node *n = mk(l->k, line);
-  n->i = l->i;
-  n->d = l->d;
-  n->str = l->str;
-  n->slen = l->slen;
-  return n;
-}
-
-static Node *val_to_node(Val v, int line) {
-  if (IS_INT(v)) {
-    Node *n = mk(N_INT, line);
-    n->i = (int64_t)AS_INT(v);
-    return n;
-  }
-  if (v == V_NIL) {
-    return mk(N_NIL, line);
-  }
-  if (v == V_TRUE) {
-    return mk(N_TRUE, line);
-  }
-  if (v == V_FALSE) {
-    return mk(N_FALSE, line);
-  }
-  if (IS_DBL(v)) {
-    Node *n = mk(N_NUM, line);
-    n->d = val_todbl(v);
-    return n;
-  }
-  return NULL;
-}
-
-static int is_val(Node *n) {
-  return (int)((is_lit(n) != 0) || (n->k == N_CONST));
-}
-
 static int is_qasm_res(const char *s) {
   switch (s[0]) {
     case (char)109: {
@@ -1826,7 +1699,6 @@ static Var *bind(const char *name, int kind) {
   snprintf(v->name, 48, "%s", name);
   v->fn = cur;
   v->kind = kind;
-  v->pkind = kind;
   v->next = scope;
   scope = v;
   nbound = nbound + 1;
@@ -1850,17 +1722,10 @@ static Var *bind_detached(const char *name) {
   return v;
 }
 
-static Var *bind_known(const char *name, Fact fact) {
+static Var *bind_fn(const char *name, Fn *f) {
   Var *v = bind(name, V_NONE);
-  v->fact = fact;
+  v->sfn = f;
   return v;
-}
-
-static Fact fn_fact(Fn *f) {
-  Fact r = {0};
-  r.k = F_FN;
-  r.fn = f;
-  return r;
 }
 
 static Var *bind_binding(const char *name, int top, const char *tag) {
@@ -1876,7 +1741,7 @@ static Var *bind_binding(const char *name, int top, const char *tag) {
 static Var *known_fn_var(Fn *f) {
   Var *s = scope;
   while (s != NULL) {
-    if ((s->kind == V_NONE) && (s->fact.k == F_FN) && (s->fact.fn == f)) {
+    if ((s->kind == V_NONE) && (s->sfn == f)) {
       return s;
     }
     s = s->next;
@@ -3717,7 +3582,7 @@ static Node *parse_let(int allow_stmt, int is_var) {
     } else {
       f = new_fn(name);
       f->nparams = -1;
-      v = bind_known(name, fn_fact(f));
+      v = bind_fn(name, f);
     }
     f->self = v;
     init = lam ? parse_lambda(f, line) : parse_fn(f, line);
@@ -3762,7 +3627,7 @@ static Node *parse_fn_def(int allow_stmt) {
   } else {
     f = new_fn(name);
     f->nparams = -1;
-    v = bind_known(name, fn_fact(f));
+    v = bind_fn(name, f);
   }
   f->self = v;
   def_body = 1;
@@ -3783,7 +3648,7 @@ static Node *parse_fn_def(int allow_stmt) {
 }
 
 static Node *named_head(Node *head, const char *name, int line) {
-  if ((is_lit(head) != 0) || (head->k == N_FN) || ((head->k == N_VAR) && (head->vr->kind == V_NONE) && (head->vr->fact.k == F_FN))) {
+  if ((is_lit(head) != 0) || (head->k == N_FN) || ((head->k == N_VAR) && (head->vr->kind == V_NONE) && (head->vr->sfn != NULL))) {
     return head;
   }
   Node *nm = mk(N_STR, line);
@@ -3966,7 +3831,6 @@ static Node *copy_node(Node *n) {
   c->nd = -1;
   c->eff = -1;
   c->mc = -1;
-  c->ct_fail = 0;
   if (n->k == N_FN) {
     return c;
   }
@@ -5019,7 +4883,7 @@ static void prescan(void) {
       if (is_let_fn || (is_fn_def(i) != 0)) {
         Var *v = scope;
         while (v != NULL) {
-          if ((v->kind == V_NONE) && (v->fact.k == F_FN) && (strcmp(v->name, tk[i + 1].s) == 0)) {
+          if ((v->kind == V_NONE) && (v->sfn != NULL) && (strcmp(v->name, tk[i + 1].s) == 0)) {
             lerr(t->line, "top-level function '%s' defined twice", v->name);
           }
           v = v->next;
@@ -5028,7 +4892,7 @@ static void prescan(void) {
         f->nparams = -1;
         f->file = t->file;
         f->line = t->line;
-        bind_known(tk[i + 1].s, fn_fact(f));
+        bind_fn(tk[i + 1].s, f);
         tk[i + 1].pre = (void *)f;
       }
     }
@@ -6010,14 +5874,10 @@ static void load_cell(Fn *f, Var *v) {
       break;
     }
     case V_NONE: {
-      if (v->fact.k == F_FN) {
-        asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_fn(f->fid, v->fact.fn->name));
+      if (v->sfn != NULL) {
+        asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_fn(f->fid, v->sfn->name));
       } else {
-        if (v->fact.lit != NULL) {
-          gen(f, v->fact.lit, 1);
-          return;
-        }
-        asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_val(f->fid, v->fact.val));
+        asm_fn_op(f->fid, BC_PUSH_K, (int32_t)asm_fn_const_val(f->fid, v->cval));
       }
       break;
     }
@@ -8561,34 +8421,6 @@ static void finish_fn(Fn *f) {
   f->proto = asm_fn_finish(f->fid, f->maxL + f->maxtemp);
 }
 
-static Fn *fn_of_proto(Proto *p) {
-  for (int i = 0; i < nfns; i++) {
-    if (fns[i]->proto == p) {
-      return fns[i];
-    }
-  }
-  return NULL;
-}
-
-static Node *residual(Val v, int line) {
-  Node *n = val_to_node(v, line);
-  if (n != NULL) {
-    return n;
-  }
-  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_CLOSURE)) {
-    ObjClosure *c = (ObjClosure *)AS_PTR(v);
-    Fn *q = fn_of_proto(c->proto);
-    if ((q != NULL) && (q->nupv == 0) && (c == c->proto->closure)) {
-      Node *fn_n = mk(N_FN, line);
-      fn_n->proto = q;
-      return fn_n;
-    }
-  }
-  Node *cn = mk(N_CONST, line);
-  cn->val = v;
-  return cn;
-}
-
 static void declare_global(Var *v) {
   if ((v->kind != V_GLOBAL) || (v->top == 2)) {
     return;
@@ -8597,426 +8429,24 @@ static void declare_global(Var *v) {
   asm_global(v->gname);
 }
 
-static int is_scalar_lit(Node *n) {
-  if (n->k == N_INT) {
-    return (int)((n->i >= (int64_t)INT32_MIN) && (n->i <= (int64_t)INT32_MAX));
-  }
-  return (int)((n->k == N_NUM) || (n->k == N_NIL) || (n->k == N_TRUE) || (n->k == N_FALSE));
-}
-
-static Val scalar_val(Node *n) {
-  switch (n->k) {
-    case N_INT: {
-      return MKINT((int32_t)(int32_t)n->i);
-    }
-    case N_NUM: {
-      return val_mkdbl(n->d);
-    }
-    case N_TRUE: {
-      return V_TRUE;
-    }
-    case N_FALSE: {
-      return V_FALSE;
-    }
-    default: {
-      return V_NIL;
-    }
-  }
-  return V_NIL;
-}
-
-static int bop_to_prim(int op) {
-  return BOP_PRIM_MAP[op];
-}
-
-static Node *mk_fn_ref(Fn *f, int line) {
-  Node *n = mk(N_FN, line);
-  n->proto = f;
-  return n;
-}
-
-static void scan_uses(Node *n, int in_getf_recv, int in_call_head) {
-  if (n == NULL) {
-    return;
-  }
-  switch (n->k) {
-    case N_VAR: {
-      if (n->vr != NULL) {
-        if (in_getf_recv == 0) {
-          n->vr->non_getf_use = 1;
-        }
-        if (in_call_head == 0) {
-          n->vr->non_call_use = 1;
-        }
-      }
-      return;
-    }
-    case N_ASSIGN: {
-      if (n->vr != NULL) {
-        n->vr->non_getf_use = 1;
-        n->vr->non_call_use = 1;
-      }
-      scan_uses(n->a, 0, 0);
-      return;
-    }
-    case N_GETF: {
-      scan_uses(n->a, 1, 0);
-      return;
-    }
-    case N_CALL: {
-      scan_uses(n->a, 0, 1);
-      for (int i = 0; i < n->n; i++) {
-        scan_uses(n->v[i], 0, 0);
-      }
-      return;
-    }
-    case N_FN: {
-      Fn *q = n->proto;
-      for (int i = 0; i < q->nparams; i++) {
-        scan_uses(q->params[i]->type, 0, 0);
-      }
-      scan_uses(q->ret_type, 0, 0);
-      scan_uses(q->body, 0, 0);
-      return;
-    }
-    case N_LOOP: case N_MLET: case N_MLETIN: {
-      for (int i = 0; i < n->nvars; i++) {
-        if (n->vars[i] != NULL) {
-          scan_uses(n->vars[i]->type, 0, 0);
-        }
-      }
-      for (int i = 0; i < n->nivars; i++) {
-        if (n->ivars[i] != NULL) {
-          scan_uses(n->ivars[i]->type, 0, 0);
-        }
-      }
-      break;
-    }
-    default: {
-    }
-  }
-  scan_uses(n->a, 0, 0);
-  scan_uses(n->b, 0, 0);
-  scan_uses(n->c, 0, 0);
-  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    for (int i = 0; i < n->n; i++) {
-      scan_uses(n->v[i], 0, 0);
-    }
-  }
-}
-
-static Fact *fact_of_node(Node *n) {
-  Fact *f = (Fact *)calloc(1, sizeof(Fact));
-  if ((is_scalar_lit(n) != 0) || (n->k == N_CONST)) {
-    f->k = F_VAL;
-    f->lit = (is_scalar_lit(n) != 0) ? n : NULL;
-    f->val = (n->k == N_CONST) ? n->val : (Val)0;
-    return f;
-  }
-  if ((n->k == N_FN) && (n->proto != NULL) && (n->proto->state == 2) && (n->proto->nupv == 0) && (n->proto->is_thunk == 0)) {
-    f->k = F_FN;
-    f->fn = n->proto;
-    return f;
-  }
-  if ((n->k == N_VAR) && (n->vr != NULL) && (n->vr->kind == V_NONE)) {
-    f[0] = n->vr->fact;
-    return f;
-  }
-  f->k = F_DYN;
-  return f;
-}
-
-static void bind_value(Var *v, Node *init_in, int once) {
-  Node *init = init_in;
+static void bind_value(Var *v, Node *init) {
   if (is_float_expr(init) != 0) {
     v->is_float = 1;
   }
-  if ((lang_nope == 0) && (once != 0) && (v->is_var == 0) && (init->k == N_STR)) {
-    gc_immortal_begin();
-    Node *c = mk(N_CONST, init->line);
-    c->val = MKPTR(grow_from_str(init->str, init->slen, NULL));
-    gc_immortal_end();
-    init = c;
-  }
-  if ((lang_nope == 0) && (v->is_var == 0) && ((is_scalar_lit(init) != 0) || (init->k == N_CONST))) {
+  if ((v->is_var == 0) && (v->kind != V_NONE) && (init->k == N_FN) && (init->proto->state == 2) && (init->proto->nupv == 0)) {
     v->kind = V_NONE;
-    memset(&v->fact, 0, sizeof(Fact));
-    v->fact.k = F_VAL;
-    v->fact.lit = (is_scalar_lit(init) != 0) ? init : NULL;
-    v->fact.val = (init->k == N_CONST) ? init->val : (Val)0;
+    v->sfn = init->proto;
     return;
-  }
-  if ((v->is_var == 0) && (v->kind != V_NONE) && (init->k == N_FN) && (init->proto->state == 2) && (init->proto->nupv == 0) && (init->proto->is_thunk == 0)) {
-    v->kind = V_NONE;
-    v->fact = fn_fact(init->proto);
-    return;
-  }
-  if ((lang_nope == 0) && (v->is_var == 0) && (init->k == N_FN) && (init->proto->state == 2) && (init->proto->nupv != 0) && (init->proto->is_thunk == 0)) {
-    memset(&v->fact, 0, sizeof(Fact));
-    v->fact.k = F_CLO;
-    v->fact.fn = init->proto;
-    declare_global(v);
-    return;
-  }
-  if ((lang_nope == 0) && (v->is_var == 0) && (v->non_getf_use == 0) && (init->k == N_OBJ)) {
-    int has_meta = 0;
-    for (int i = 0; i < init->n; i++) {
-      if (strcmp(init->names[i].s, "@meta") == 0) {
-        has_meta = 1;
-        break;
-      }
-    }
-    if (has_meta == 0) {
-      VObj *vo = (VObj *)calloc(1, sizeof(VObj));
-      vo->nfields = init->n;
-      vo->fields = (VObjField *)calloc((size_t)((init->n != 0) ? init->n : 1), sizeof(VObjField));
-      int all_known = 1;
-      for (int i = 0; i < init->n; i++) {
-        snprintf(vo->fields[i].name, 48, "%s", init->names[i].s);
-        vo->fields[i].fact = fact_of_node(init->v[i]);
-        if (vo->fields[i].fact->k == F_DYN) {
-          all_known = 0;
-        }
-      }
-      memset(&v->fact, 0, sizeof(Fact));
-      v->fact.k = F_VOBJ;
-      v->fact.vobj = vo;
-      if ((all_known != 0) && (has_eff(init) == 0)) {
-        v->kind = V_NONE;
-        return;
-      }
-    }
   }
   declare_global(v);
-}
-
-static int deps_ready(Node *n) {
-  if (n == NULL) {
-    return 1;
-  }
-  switch (n->k) {
-    case N_VAR: {
-      if ((n->vr != NULL) && (n->vr->kind == V_NONE) && (n->vr->fact.k == F_FN)) {
-        return (int)((fn_ready(n->vr->fact.fn) != 0) && (n->vr->fact.fn->nupv == 0));
-      }
-      return 1;
-    }
-    case N_FN: {
-      return fn_ready(n->proto);
-    }
-    case N_CALL: {
-      if ((n->proto != NULL) && !((fn_ready(n->proto) != 0) && (n->proto->nupv == 0))) {
-        return 0;
-      }
-      break;
-    }
-    case N_LOOP: case N_MLET: case N_MLETIN: {
-      for (int i = 0; i < n->nvars; i++) {
-        if ((n->vars[i] != NULL) && (deps_ready(n->vars[i]->type) == 0)) {
-          return 0;
-        }
-      }
-      for (int i = 0; i < n->nivars; i++) {
-        if ((n->ivars[i] != NULL) && (deps_ready(n->ivars[i]->type) == 0)) {
-          return 0;
-        }
-      }
-      break;
-    }
-    default: {
-    }
-  }
-  if ((deps_ready(n->a) == 0) || (deps_ready(n->b) == 0) || (deps_ready(n->c) == 0)) {
-    return 0;
-  }
-  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    for (int i = 0; i < n->n; i++) {
-      if (deps_ready(n->v[i]) == 0) {
-        return 0;
-      }
-    }
-  }
-  return 1;
-}
-
-static int fn_ready(Fn *f) {
-  if (f->ready != 0) {
-    return 1;
-  }
-  if ((f->state != 2) || (f->dead != 0) || (f->is_thunk != 0)) {
-    return 0;
-  }
-  if (f->rmark == ready_gen) {
-    return 1;
-  }
-  f->rmark = ready_gen;
-  if (nrvisit < 1024) {
-    rvisit[nrvisit] = f;
-    nrvisit = nrvisit + 1;
-  }
-  int ok = (int)((deps_ready(f->body) != 0) && (deps_ready(f->ret_type) != 0));
-  for (int i = 0; i < f->nparams; i++) {
-    if (ok == 0) {
-      break;
-    }
-    ok = deps_ready(f->params[i]->type);
-  }
-  return ok;
-}
-
-static int node_ready(Node *n) {
-  ready_gen = ready_gen + 1;
-  nrvisit = 0;
-  int ok = deps_ready(n);
-  if ((ok != 0) && (nrvisit < 1024)) {
-    for (int i = 0; i < nrvisit; i++) {
-      rvisit[i]->ready = 1;
-    }
-  }
-  return ok;
-}
-
-static void cb_add(Var *v) {
-  if (v == NULL) {
-    return;
-  }
-  if (ncb == capcb) {
-    capcb = (capcb != 0) ? capcb * 2 : 32;
-    cb = (Var **)realloc(cb, sizeof(Var *) * (size_t)capcb);
-  }
-  cb[ncb] = v;
-  ncb = ncb + 1;
-}
-
-static int cb_has(Var *v) {
-  for (int i = 0; i < ncb; i++) {
-    if (cb[i] == v) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-static void collect_binders(Node *n) {
-  if (n == NULL) {
-    return;
-  }
-  switch (n->k) {
-    case N_LET: case N_LETIN: {
-      cb_add(n->vr);
-      break;
-    }
-    case N_MLET: case N_MLETIN: {
-      for (int i = 0; i < n->nvars; i++) {
-        cb_add(n->vars[i]);
-      }
-      break;
-    }
-    case N_LOOP: {
-      for (int i = 0; i < n->nvars; i++) {
-        cb_add(n->vars[i]);
-      }
-      for (int i = 0; i < n->nivars; i++) {
-        cb_add(n->ivars[i]);
-      }
-      cb_add(n->step_var);
-      cb_add(n->st_var);
-      break;
-    }
-    case N_FN: {
-      Fn *q = n->proto;
-      for (int i = 0; i < q->nparams; i++) {
-        cb_add(q->params[i]);
-      }
-      collect_binders(q->body);
-      return;
-    }
-    default: {
-    }
-  }
-  collect_binders(n->a);
-  collect_binders(n->b);
-  collect_binders(n->c);
-  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    for (int i = 0; i < n->n; i++) {
-      collect_binders(n->v[i]);
-    }
-  }
-}
-
-static int refs_closed(Node *n) {
-  if (n == NULL) {
-    return 1;
-  }
-  switch (n->k) {
-    case N_VAR: case N_UPV: case N_ASSIGN: {
-      Var *v = n->vr;
-      if (v == NULL) {
-        return 0;
-      }
-      if ((cb_has(v) == 0) && (v->kind != V_NONE)) {
-        return 0;
-      }
-      break;
-    }
-    case N_PRINT: {
-      return 0;
-    }
-    case N_FN: {
-      Fn *q = n->proto;
-      for (int i = 0; i < q->nupv; i++) {
-        if ((q->upvs[i].orig == NULL) || (cb_has(q->upvs[i].orig) == 0)) {
-          return 0;
-        }
-      }
-      for (int i = 0; i < q->nparams; i++) {
-        if (refs_closed(q->params[i]->type) == 0) {
-          return 0;
-        }
-      }
-      return (int)((refs_closed(q->body) != 0) && (refs_closed(q->ret_type) != 0));
-    }
-    case N_LOOP: case N_MLET: case N_MLETIN: {
-      for (int i = 0; i < n->nvars; i++) {
-        if ((n->vars[i] != NULL) && (refs_closed(n->vars[i]->type) == 0)) {
-          return 0;
-        }
-      }
-      for (int i = 0; i < n->nivars; i++) {
-        if ((n->ivars[i] != NULL) && (refs_closed(n->ivars[i]->type) == 0)) {
-          return 0;
-        }
-      }
-      break;
-    }
-    default: {
-    }
-  }
-  if ((refs_closed(n->a) == 0) || (refs_closed(n->b) == 0) || (refs_closed(n->c) == 0)) {
-    return 0;
-  }
-  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    for (int i = 0; i < n->n; i++) {
-      if (refs_closed(n->v[i]) == 0) {
-        return 0;
-      }
-    }
-  }
-  return 1;
-}
-
-static int closed(Node *n) {
-  ncb = 0;
-  collect_binders(n);
-  return (int)((refs_closed(n) != 0) && (node_ready(n) != 0));
 }
 
 static void reach_node(Node *n) {
   if (n == NULL) {
     return;
   }
-  if ((n->k == N_VAR) && (n->vr != NULL) && (n->vr->kind == V_NONE) && (n->vr->fact.k == F_FN)) {
-    reach_fn(n->vr->fact.fn);
+  if ((n->k == N_VAR) && (n->vr != NULL) && (n->vr->kind == V_NONE) && (n->vr->sfn != NULL)) {
+    reach_fn(n->vr->sfn);
   }
   if (n->k == N_FN) {
     reach_fn(n->proto);
@@ -9085,202 +8515,22 @@ static void assemble_reach(void) {
   nreach = 0;
 }
 
-static void memo_reset(Node *n) {
-  if ((n == NULL) || (n->k == N_FN)) {
-    return;
-  }
-  n->hc = -1;
-  n->nd = -1;
-  n->eff = -1;
-  n->mc = -1;
-  memo_reset(n->a);
-  memo_reset(n->b);
-  memo_reset(n->c);
-  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    for (int i = 0; i < n->n; i++) {
-      memo_reset(n->v[i]);
-    }
-  }
-}
-
-static int run_thunk(Fn *F, Node *n, Val *out, uint8_t *fresh_mask) {
-  Fn *t = (Fn *)calloc(1, sizeof(Fn));
-  snprintf(t->name, 40, "__ct_%d", nthunks);
-  nthunks = nthunks + 1;
-  t->parent = F;
-  t->is_thunk = 1;
-  t->state = 2;
-  t->body = n;
-  nreach = 0;
-  reach_node(n);
-  assemble_reach();
-  int mark = asm_mark();
-  finish_fn(t);
-  memo_reset(n);
-  int k = jit_comptime(t->proto->closure, out, fresh_mask);
-  asm_pop_thunk(mark);
-  free(t);
-  return k;
-}
-
-static int candidate(Node *n) {
-  switch (n->k) {
-    case N_BIN: case N_NEG: case N_NOT: case N_BNOT: case N_AND: case N_OR: case N_GETF: case N_GETI: {
-    }
-    case N_CALL: case N_OBJ: case N_ARR: case N_CHECK: case N_IS: case N_LETIN: case N_MLETIN: case N_LOOP: {
-    }
-    case N_IF: {
-      return 1;
-    }
-    case N_SEQ: {
-      return (int)(n->n > 0);
-    }
-    default: {
-      return 0;
-    }
-  }
-  return 0;
-}
-
-static int child_failed(Node *n) {
-  if (n->k == N_IF) {
-    return (int)((n->a != NULL) && (n->a->ct_fail != 0));
-  }
-  if (((n->a != NULL) && (n->a->ct_fail != 0)) || ((n->b != NULL) && (n->b->ct_fail != 0)) || ((n->c != NULL) && (n->c->ct_fail != 0))) {
-    return 1;
-  }
-  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 28))) != (uint64_t)0)) {
-    for (int i = 0; i < n->n; i++) {
-      if (n->v[i]->ct_fail != 0) {
-        return 1;
-      }
-    }
-  }
-  return 0;
-}
-
-static Node *attempt(Fn *F, Node *n, int once) {
-  if ((lang_nope != 0) || (L_runtime != 0)) {
-    return n;
-  }
-  if ((candidate(n) == 0) || (has_return(n) != 0)) {
-    return n;
-  }
-  if (child_failed(n) != 0) {
-    n->ct_fail = 1;
-    return n;
-  }
-  if (closed(n) == 0) {
-    return n;
-  }
-  Val out[8] = {0};
-  uint8_t fm = 0;
-  int k = run_thunk(F, n, out, &fm);
-  if ((once == 0) && (fm != 0)) {
-    k = 0;
-  }
-  for (int i = 0; i < k; i++) {
-    if ((((uint32_t)fm & ((uint32_t)1 << (uint32_t)i)) != 0) && (val_tag(out[i]) == TG_GROW) && (((ObjGrow *)AS_PTR(out[i]))->meta != g_string_meta)) {
-      k = 0;
-      break;
-    }
-  }
-  if (k == 0) {
-    n->ct_fail = 1;
-    return n;
-  }
-  if (k == 1) {
-    return residual(out[0], n->line);
-  }
-  Node *t = mk(N_TUPLE, n->line);
-  t->v = (Node **)malloc(sizeof(Node *) * (size_t)k);
-  for (int i = 0; i < k; i++) {
-    t->v[t->n] = residual(out[i], n->line);
-    t->n = t->n + 1;
-  }
-  return t;
-}
-
 static Fn *known_callee(Node *h) {
-  if ((h->k == N_VAR) && (h->vr != NULL) && (h->vr->kind == V_NONE) && (h->vr->fact.k == F_FN)) {
-    return h->vr->fact.fn;
+  if ((h->k == N_VAR) && (h->vr != NULL) && (h->vr->kind == V_NONE) && (h->vr->sfn != NULL)) {
+    return h->vr->sfn;
   }
-  if ((h->k == N_FN) && (h->proto->state == 2) && (h->proto->nupv == 0) && (h->proto->is_thunk == 0)) {
+  if ((h->k == N_FN) && (h->proto->state == 2) && (h->proto->nupv == 0)) {
     return h->proto;
   }
   return NULL;
 }
 
-static void check_dead(Node *n) {
-  if (n == NULL) {
-    return;
-  }
-  if ((n->k == N_CALL) && (n->proto == NULL)) {
-    Fn *p = known_callee(n->a);
-    if (p != NULL) {
-      n->proto = p;
-      check_call(n);
-      n->proto = NULL;
-    }
-  }
-  if (n->k == N_FN) {
-    check_dead(n->proto->body);
-    return;
-  }
-  check_dead(n->a);
-  check_dead(n->b);
-  check_dead(n->c);
-  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    for (int i = 0; i < n->n; i++) {
-      check_dead(n->v[i]);
-    }
-  }
-}
-
-static void pe_vars(Fn *F, Var **vs, int n) {
+static void lower_vars(Fn *F, Var **vs, int n) {
   for (int i = 0; i < n; i++) {
     if ((vs[i] != NULL) && (vs[i]->type != NULL)) {
-      vs[i]->type = pe(F, vs[i]->type, 0);
+      vs[i]->type = lower(F, vs[i]->type);
     }
   }
-}
-
-static Node *pe_getf(Node *n) {
-  if ((lang_nope == 0) && (n->a->k == N_VAR) && (n->a->vr != NULL) && (n->a->vr->fact.k == F_VOBJ)) {
-    VObj *vo = n->a->vr->fact.vobj;
-    for (int i = 0; i < vo->nfields; i++) {
-      if (strcmp(vo->fields[i].name, n->name) != 0) {
-        continue;
-      }
-      Fact *ff = vo->fields[i].fact;
-      if (ff->k == F_VAL) {
-        return (ff->lit != NULL) ? copy_lit(ff->lit, n->line) : residual(ff->val, n->line);
-      }
-      if (ff->k == F_FN) {
-        return mk_fn_ref(ff->fn, n->line);
-      }
-      return n;
-    }
-    return mk(N_NIL, n->line);
-  }
-  if ((lang_nope == 0) && (n->a->k == N_OBJ) && (has_eff(n->a) == 0)) {
-    int has_meta = 0;
-    for (int i = 0; i < n->a->n; i++) {
-      if (strcmp(n->a->names[i].s, "@meta") == 0) {
-        has_meta = 1;
-        break;
-      }
-    }
-    if (has_meta == 0) {
-      for (int i = 0; i < n->a->n; i++) {
-        if (strcmp(n->a->names[i].s, n->name) == 0) {
-          return n->a->v[i];
-        }
-      }
-      return mk(N_NIL, n->line);
-    }
-  }
-  return NULL;
 }
 
 static void snap_var(Var *v) {
@@ -9305,7 +8555,6 @@ static Node *snap_node(Node *n) {
   c->nd = -1;
   c->eff = -1;
   c->mc = -1;
-  c->ct_fail = 0;
   snap_var(n->vr);
   if (n->k == N_FN) {
     return c;
@@ -9364,77 +8613,6 @@ static int in_region(Fn *f_in, Fn *root) {
   return 0;
 }
 
-static int runtime_local(Var *v) {
-  if (v->pkind == V_LOCAL) {
-    return 1;
-  }
-  return (int)((v->pkind == V_NONE) && (v->fact.k == F_FN) && (v->fact.fn != NULL) && (v->fact.fn->nfv != 0));
-}
-
-static void fv_add(Fn *root, Var *v) {
-  if ((v == NULL) || (v->fn == NULL) || (runtime_local(v) == 0) || (in_region(v->fn, root) != 0)) {
-    return;
-  }
-  for (int i = 0; i < root->nfv; i++) {
-    if (root->fv[i] == v) {
-      return;
-    }
-  }
-  root->fv = (Var **)realloc(root->fv, sizeof(Var *) * (size_t)(root->nfv + 1));
-  int k = root->nfv;
-  while ((k > 0) && (root->fv[k - 1]->seq > v->seq)) {
-    root->fv[k] = root->fv[k - 1];
-    k = k - 1;
-  }
-  root->fv[k] = v;
-  root->nfv = root->nfv + 1;
-  if ((v->is_var != 0) || (v->selfref != 0)) {
-    root->fv_bad = 1;
-  }
-}
-
-static void fv_scan(Fn *root, Node *n) {
-  if (n == NULL) {
-    return;
-  }
-  fv_add(root, n->vr);
-  if (n->k == N_FN) {
-    fv_scan_fn(root, n->proto);
-    return;
-  }
-  if (((n->k == N_LET) || (n->k == N_LETIN)) && (n->vr != NULL) && (n->vr->pv != NULL)) {
-    fv_scan(root, n->vr->pv->type);
-  }
-  fv_scan(root, n->a);
-  fv_scan(root, n->b);
-  fv_scan(root, n->c);
-  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    for (int i = 0; i < n->n; i++) {
-      fv_scan(root, n->v[i]);
-    }
-  }
-  for (int i = 0; i < n->nvars; i++) {
-    if ((n->vars[i] != NULL) && (n->vars[i]->pv != NULL)) {
-      fv_scan(root, n->vars[i]->pv->type);
-    }
-  }
-  for (int i = 0; i < n->nivars; i++) {
-    if ((n->ivars[i] != NULL) && (n->ivars[i]->pv != NULL)) {
-      fv_scan(root, n->ivars[i]->pv->type);
-    }
-  }
-}
-
-static void fv_scan_fn(Fn *root, Fn *f) {
-  for (int i = 0; i < f->nparams; i++) {
-    if (f->params[i]->pv != NULL) {
-      fv_scan(root, f->params[i]->pv->type);
-    }
-  }
-  fv_scan(root, f->src);
-  fv_scan(root, f->src_ret);
-}
-
 static void ictx_put_var(ICtx *x, Var *k, Var *v) {
   if (x->nv == x->capv) {
     x->capv = (x->capv != 0) ? x->capv * 2 : 16;
@@ -9484,8 +8662,8 @@ static Var *inst_var(ICtx *x, Var *v) {
   ictx_put_var(x, v, w);
   w->fn = inst_owner(x, v->fn);
   w->type = inst_node(x, v->pv->type);
-  if ((w->fact.k == F_FN) && (w->fact.fn != NULL) && (in_region(w->fact.fn, x->root) != 0)) {
-    w->fact.fn = inst_fn(x, w->fact.fn);
+  if ((w->sfn != NULL) && (in_region(w->sfn, x->root) != 0)) {
+    w->sfn = inst_fn(x, w->sfn);
   }
   return w;
 }
@@ -9533,13 +8711,6 @@ static Fn *inst_fn(ICtx *x, Fn *n) {
   }
   c->body = inst_node(x, n->src);
   c->ret_type = inst_node(x, n->src_ret);
-  Fn *o = c->origin;
-  if (o->nfv != 0) {
-    c->capv = (Var **)malloc(sizeof(Var *) * (size_t)o->nfv);
-    for (int i = 0; i < o->nfv; i++) {
-      c->capv[i] = inst_var(x, o->fv[i]);
-    }
-  }
   return c;
 }
 
@@ -9553,7 +8724,6 @@ static Node *inst_node(ICtx *x, Node *n) {
   c->nd = -1;
   c->eff = -1;
   c->mc = -1;
-  c->ct_fail = 0;
   c->vr = inst_var(x, n->vr);
   if (n->k == N_FN) {
     c->proto = inst_fn(x, n->proto);
@@ -9586,82 +8756,6 @@ static Node *inst_node(ICtx *x, Node *n) {
   c->step_var = inst_var(x, n->step_var);
   c->st_var = inst_var(x, n->st_var);
   return c;
-}
-
-static Var *capv_of(Fn *p, int i) {
-  if ((p->origin != NULL) && (p->capv != NULL)) {
-    return p->capv[i];
-  }
-  Fn *o = (p->origin != NULL) ? p->origin : p;
-  return o->fv[i];
-}
-
-static int body_is_literal(Fn *o) {
-  Node *b = o->src;
-  return (int)((b != NULL) && (o->src_ret == NULL) && (o->tokvar == NULL) && (b->k == N_SEQ) && (b->n == 1) && (b->v[0]->k == N_FN));
-}
-
-static Node *inline_call(Fn *F, Node *n, Fn *p, Fn *o, int once) {
-  ICtx x = {0};
-  x.root = o;
-  x.owner = F;
-  for (int i = 0; i < o->nfv; i++) {
-    ictx_put_var(&x, o->fv[i], capv_of(p, i));
-  }
-  Var *pvs[8] = {0};
-  Node *inits[8] = {0};
-  int nb = 0;
-  for (int i = 0; i < o->nparams; i++) {
-    Var *pm = o->params[i];
-    Node *a = n->v[i];
-    if (pm->pv == NULL) {
-      x.fail = 1;
-      break;
-    }
-    if ((pm->pv->type == NULL) && (a->k == N_VAR) && (a->vr != NULL) && (a->vr->is_var == 0) && (a->vr->selfref == 0)) {
-      ictx_put_var(&x, pm, a->vr);
-    } else {
-      Var *v = inst_var(&x, pm);
-      Node *init = a;
-      if (v->type != NULL) {
-        Node *chk = mk(N_CHECK, a->line);
-        chk->a = a;
-        chk->b = pe(F, v->type, 0);
-        init = chk;
-        v->type = NULL;
-      }
-      pvs[nb] = v;
-      inits[nb] = init;
-      nb = nb + 1;
-    }
-  }
-  Node *r = NULL;
-  if (x.fail == 0) {
-    Node *body = inst_node(&x, o->src);
-    if (x.fail == 0) {
-      r = body->v[0];
-    }
-  }
-  ictx_free(&x);
-  if (r == NULL) {
-    return NULL;
-  }
-  scan_uses(r, 0, 0);
-  for (int i = 0; i < nb; i++) {
-    bind_value(pvs[i], inits[i], once);
-  }
-  int i = nb - 1;
-  while (i >= 0) {
-    if (pvs[i]->kind != V_NONE) {
-      Node *l = mk(N_LETIN, n->line);
-      l->vr = pvs[i];
-      l->a = inits[i];
-      l->b = r;
-      r = l;
-    }
-    i = i - 1;
-  }
-  return r;
 }
 
 static int sa_within(Fn *f, int vs, int ss) {
@@ -10294,7 +9388,7 @@ static Fn *sa_version(Fn *c, int d) {
   if (o->sa_ver[d] != NULL) {
     return o->sa_ver[d];
   }
-  if ((o->src == NULL) || (o->nfv != 0) || (o->vararg != 0) || (o->over_last != NULL) || (o->is_main != 0)) {
+  if ((o->src == NULL) || (o->nupv != 0) || (o->vararg != 0) || (o->over_last != NULL) || (o->is_main != 0)) {
     return NULL;
   }
   Fn *l = new_fn(o->name);
@@ -10323,12 +9417,7 @@ static Fn *sa_version(Fn *c, int d) {
     l->dead = 1;
     return NULL;
   }
-  scan_uses(l->body, 0, 0);
-  scan_uses(l->ret_type, 0, 0);
-  for (int i = 0; i < l->nparams; i++) {
-    scan_uses(l->params[i]->type, 0, 0);
-  }
-  pe_fn(l);
+  lower_fn(l);
   l->sa_D = d;
   o->sa_ver[d] = l;
   return l;
@@ -10391,117 +9480,19 @@ static void sa_pass(Fn *m) {
   }
 }
 
-static Node *settle(Fn *F, Node *r, int once) {
-  if (r->k == N_LETIN) {
-    r->b = settle(F, r->b, once);
-    return r;
-  }
-  return pe(F, r, once);
-}
-
-static Fn *lift_fn(Fn *o) {
-  if (o->lifted != NULL) {
-    return o->lifted;
-  }
-  Fn *l = new_fn(o->name);
-  l->file = o->file;
-  l->line = o->line;
-  l->done = 1;
-  l->parent = main_fn;
-  l->is_lambda = o->is_lambda;
-  ICtx x = {0};
-  x.root = o;
-  x.owner = l;
-  int total = o->nfv + o->nparams;
-  Var **lp = (Var **)malloc(sizeof(Var *) * (size_t)total);
-  for (int i = 0; i < o->nfv; i++) {
-    Var *fv = o->fv[i];
-    Var *p = (Var *)arena_alloc(sizeof(Var));
-    snprintf(p->name, 48, "%s", fv->name);
-    p->fn = l;
-    p->kind = V_LOCAL;
-    p->pkind = V_LOCAL;
-    ictx_put_var(&x, fv, p);
-    lp[i] = p;
-  }
-  for (int i = 0; i < o->nparams; i++) {
-    lp[o->nfv + i] = inst_var(&x, o->params[i]);
-  }
-  if (total <= 8) {
-    for (int i = 0; i < total; i++) {
-      l->params[i] = lp[i];
-    }
-    l->nparams = total;
-  } else {
-    for (int i = 0; i < 7; i++) {
-      l->params[i] = lp[i];
-    }
-    l->nover = total - 7;
-    l->over = (Var **)malloc(sizeof(Var *) * (size_t)l->nover);
-    for (int i = 0; i < l->nover; i++) {
-      l->over[i] = lp[7 + i];
-    }
-    Var *hv = (Var *)arena_alloc(sizeof(Var));
-    snprintf(hv->name, 48, "%s", "\x01" "over");
-    hv->fn = l;
-    hv->kind = V_LOCAL;
-    hv->pkind = V_LOCAL;
-    l->params[7] = hv;
-    l->nparams = 8;
-  }
-  free(lp);
-  l->openvar = inst_var(&x, o->openvar);
-  l->tokvar = inst_var(&x, o->tokvar);
-  l->defsvar = inst_var(&x, o->defsvar);
-  l->body = inst_node(&x, o->src);
-  l->ret_type = inst_node(&x, o->src_ret);
-  int fail = x.fail;
-  ictx_free(&x);
-  if (fail != 0) {
-    l->dead = 1;
-    o->fv_bad = 1;
-    return NULL;
-  }
-  over_prologue(l, o->line);
-  o->lifted = l;
-  scan_uses(l->body, 0, 0);
-  scan_uses(l->ret_type, 0, 0);
-  for (int i = 0; i < l->nparams; i++) {
-    scan_uses(l->params[i]->type, 0, 0);
-  }
-  pe_fn(l);
-  return l;
-}
-
 static Node *fn_ref(Fn *f, int line) {
   Var *v = (Var *)arena_alloc(sizeof(Var));
   snprintf(v->name, 48, "%s", f->name);
   v->kind = V_NONE;
-  v->pkind = V_NONE;
-  v->fact = fn_fact(f);
+  v->sfn = f;
   Node *n = mk(N_VAR, line);
   n->vr = v;
   return n;
 }
 
-static Fn *known_code(Node *h) {
-  if (h->k == N_FN) {
-    return h->proto;
-  }
-  if ((h->k == N_VAR) && (h->vr != NULL) && (h->vr->is_var == 0)) {
-    if ((h->vr->kind == V_NONE) && (h->vr->fact.k == F_FN)) {
-      return h->vr->fact.fn;
-    }
-    if (h->vr->fact.k == F_CLO) {
-      return h->vr->fact.fn;
-    }
-  }
-  return NULL;
-}
-
 static void resolve_call(Node *n) {
   if (n->a->k == N_FN) {
-    pe_fn(n->a->proto);
+    lower_fn(n->a->proto);
   }
   if (n->proto == NULL) {
     n->proto = known_callee(n->a);
@@ -10526,409 +9517,89 @@ static void resolve_call(Node *n) {
   }
 }
 
-static int count_uses(Node *n, Var *v) {
-  if (n == NULL) {
-    return 0;
-  }
-  if (n->k == N_FN) {
-    Fn *q = n->proto;
-    if (q->state == 2) {
-      for (int i = 0; i < q->nupv; i++) {
-        if (q->upvs[i].orig == v) {
-          return 2;
-        }
-      }
-      return 0;
-    }
-    return (count_uses(q->body, v) != 0) ? 2 : 0;
-  }
-  int c = (n->vr == v) ? 1 : 0;
-  if ((n->k == N_ASSIGN) && (n->vr == v)) {
-    c = 2;
-  }
-  c = c + count_uses(n->a, v) + count_uses(n->b, v) + count_uses(n->c, v);
-  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    for (int i = 0; i < n->n; i++) {
-      c = c + count_uses(n->v[i], v);
-    }
-  }
-  return c;
-}
-
-static Node *sink_let(Node *h) {
-  Node *c = h->b;
-  Var *v = h->vr;
-  if ((c->k != N_CALL) || (v->kind != V_LOCAL) || (v->is_var != 0) || (v->selfref != 0) || (v->type != NULL)) {
-    return h;
-  }
-  if ((has_eff(h->a) != 0) || (has_call(h->a) != 0) || (count_uses(c, v) != 1)) {
-    return h;
-  }
-  for (int i = 0; i < c->n; i++) {
-    if ((c->v[i]->k == N_VAR) && (c->v[i]->vr == v)) {
-      c->v[i] = h->a;
-      c->hc = -1;
-      c->nd = -1;
-      c->eff = -1;
-      c->mc = -1;
-      return c;
-    }
-  }
-  return h;
-}
-
-static Node *finish_call(Fn *F, Node *c, int once, int as_head) {
-  Node *r = pe_call(F, c, once, as_head);
-  if (r != c) {
-    return r;
-  }
-  return attempt(F, c, once);
-}
-
-static Node *pe_call(Fn *F, Node *n, int once, int as_head) {
-  if ((lang_nope != 0) || (n->proto != NULL)) {
-    resolve_call(n);
-    return n;
-  }
-  Node *h = n->a;
-  if (h->k == N_LETIN) {
-    n->a = h->b;
-    h->b = finish_call(F, n, once, as_head);
-    h->hc = -1;
-    h->nd = -1;
-    h->eff = -1;
-    h->mc = -1;
-    return sink_let(h);
-  }
-  if ((h->k == N_SEQ) && (h->n > 0)) {
-    n->a = h->v[h->n - 1];
-    h->v[h->n - 1] = finish_call(F, n, once, as_head);
-    h->hc = -1;
-    h->nd = -1;
-    h->eff = -1;
-    h->mc = -1;
-    return h;
-  }
-  Fn *p = known_code(h);
-  if (p == NULL) {
-    resolve_call(n);
-    return n;
-  }
-  Fn *o = (p->origin != NULL) ? p->origin : p;
-  if ((o->src == NULL) || (o->vararg != 0) || (o->nparams < 0)) {
-    resolve_call(n);
-    return n;
-  }
-  n->proto = o;
-  check_call(n);
-  n->proto = NULL;
-  int take = (n->juxt != 0) ? ((n->n == 0) ? 0 : 1) : n->n;
-  if (n->n > take) {
-    Node *inner = mk(N_CALL, n->line);
-    inner->a = n->a;
-    inner->juxt = n->juxt;
-    inner->n = take;
-    inner->v = (Node **)malloc(sizeof(Node *) * (size_t)((take != 0) ? take : 1));
-    for (int i = 0; i < take; i++) {
-      inner->v[i] = n->v[i];
-    }
-    n->a = finish_call(F, inner, once, 1);
-    for (int i = take; i < n->n; i++) {
-      n->v[i - take] = n->v[i];
-    }
-    n->n = n->n - take;
-    return finish_call(F, n, once, as_head);
-  }
-  if ((body_is_literal(o) != 0) && (inline_depth < 64)) {
-    inline_depth = inline_depth + 1;
-    Node *r = inline_call(F, n, p, o, once);
-    inline_depth = inline_depth - 1;
-    if (r != NULL) {
-      if (as_head != 0) {
-        return r;
-      }
-      return settle(F, r, once);
-    }
-  }
-  if (o->nfv == 0) {
-    if (p != o) {
-      n->a = fn_ref(o, n->line);
-    }
-    if (o->state == 0) {
-      pe_fn(o);
-    }
-    n->proto = o;
-    return n;
-  }
-  if (o->fv_bad == 0) {
-    Fn *l = lift_fn(o);
-    if (l != NULL) {
-      Node **nv = (Node **)malloc(sizeof(Node *) * (size_t)(o->nfv + n->n));
-      for (int i = 0; i < o->nfv; i++) {
-        Node *r = mk(N_VAR, n->line);
-        r->vr = capv_of(p, i);
-        nv[i] = pe(F, r, once);
-      }
-      for (int i = 0; i < n->n; i++) {
-        nv[o->nfv + i] = n->v[i];
-      }
-      n->v = nv;
-      n->n = o->nfv + n->n;
-      n->juxt = 0;
-      n->a = fn_ref(l, n->line);
-      n->proto = l;
-      if (l->nover != 0) {
-        n->packed = 0;
-        check_call(n);
-      }
-      return n;
-    }
-  }
-  resolve_call(n);
-  return n;
-}
-
-static Node *pe(Fn *F, Node *n, int once) {
+static Node *lower(Fn *F, Node *n) {
   if (n == NULL) {
     return NULL;
   }
   switch (n->k) {
-    case N_INT: case N_NUM: case N_NIL: case N_TRUE: case N_FALSE: case N_STR: case N_META_ROOT: case N_UNIT: {
-    }
-    case N_DISCARD: case N_CONST: case N_UPV: case N_TEMP: {
-      return n;
-    }
-    case N_VAR: {
-      Var *v = n->vr;
-      if ((v->kind == V_NONE) && (v->fact.k == F_VAL)) {
-        return (v->fact.lit != NULL) ? copy_lit(v->fact.lit, n->line) : residual(v->fact.val, n->line);
-      }
-      return n;
-    }
     case N_FN: {
-      pe_fn(n->proto);
+      lower_fn(n->proto);
       return n;
     }
     case N_SEQ: {
       int out = 0;
       for (int i = 0; i < n->n; i++) {
-        Node *it = pe(F, n->v[i], once);
-        if (i < (n->n - 1)) {
-          if ((it->k == N_LET) && (it->vr != NULL) && (it->vr->kind == V_NONE)) {
-            continue;
-          }
-          if ((is_val(it) != 0) || (it->k == N_FN) || ((it->k == N_SEQ) && (it->n == 0))) {
-            continue;
-          }
+        Node *it = lower(F, n->v[i]);
+        if ((i < (n->n - 1)) && (it->k == N_LET) && (it->vr != NULL) && (it->vr->kind == V_NONE)) {
+          continue;
         }
         n->v[out] = it;
         out = out + 1;
       }
       n->n = out;
-      if ((F->is_main != 0) && (n == F->body)) {
-        return n;
-      }
-      break;
+      return n;
     }
     case N_LET: {
-      if ((lang_nope == 0) && (n->vr->is_var == 0) && (n->vr->non_getf_use == 0) && (n->a->k == N_OBJ)) {
-        for (int i = 0; i < n->a->n; i++) {
-          n->a->v[i] = pe(F, n->a->v[i], once);
-        }
-      } else {
-        n->a = pe(F, n->a, once);
-      }
-      bind_value(n->vr, n->a, once);
+      n->a = lower(F, n->a);
+      bind_value(n->vr, n->a);
       return n;
     }
     case N_LETIN: {
-      if ((lang_nope == 0) && (n->vr->is_var == 0) && (n->vr->non_getf_use == 0) && (n->a->k == N_OBJ)) {
-        for (int i = 0; i < n->a->n; i++) {
-          n->a->v[i] = pe(F, n->a->v[i], once);
-        }
-      } else {
-        n->a = pe(F, n->a, once);
-      }
-      bind_value(n->vr, n->a, once);
-      n->b = pe(F, n->b, once);
+      n->a = lower(F, n->a);
+      bind_value(n->vr, n->a);
+      n->b = lower(F, n->b);
       if (n->vr->kind == V_NONE) {
         return n->b;
       }
-      break;
+      return n;
     }
     case N_MLET: case N_MLETIN: {
-      n->a = pe(F, n->a, once);
-      pe_vars(F, n->vars, n->nvars);
+      n->a = lower(F, n->a);
+      lower_vars(F, n->vars, n->nvars);
       for (int i = 0; i < n->nvars; i++) {
         if (n->vars[i] != NULL) {
           declare_global(n->vars[i]);
         }
       }
-      if (n->k == N_MLET) {
-        return n;
-      }
-      n->b = pe(F, n->b, once);
-      break;
-    }
-    case N_IF: {
-      n->a = pe(F, n->a, once);
-      if ((lang_nope == 0) && (is_val(n->a) != 0)) {
-        bool truthy = (n->a->k != N_NIL) && (n->a->k != N_FALSE);
-        check_dead(truthy ? n->c : n->b);
-        if (truthy) {
-          return pe(F, n->b, once);
-        }
-        return (n->c != NULL) ? pe(F, n->c, once) : mk(N_SEQ, n->line);
-      }
-      n->b = pe(F, n->b, once);
-      n->c = pe(F, n->c, once);
-      break;
+      n->b = lower(F, n->b);
+      return n;
     }
     case N_LOOP: {
-      for (int i = 0; i < n->n; i++) {
-        n->v[i] = pe(F, n->v[i], once);
-      }
-      pe_vars(F, n->vars, n->nvars);
-      pe_vars(F, n->ivars, n->nivars);
-      n->a = pe(F, n->a, (n->op == 2) ? once : 0);
-      n->b = pe(F, n->b, 0);
-      if ((lang_nope == 0) && (n->op == 0) && ((n->a->k == N_NIL) || (n->a->k == N_FALSE))) {
-        return mk(N_NIL, n->line);
-      }
-      break;
-    }
-    case N_GETF: {
-      n->a = pe(F, n->a, once);
-      Node *r = pe_getf(n);
-      if (r != NULL) {
-        return r;
-      }
-      break;
-    }
-    case N_NEG: {
-      n->a = pe(F, n->a, once);
-      if ((lang_nope == 0) && (is_scalar_lit(n->a) != 0)) {
-        Val r = 0;
-        if (prim_fold1(PRIM_NEG, scalar_val(n->a), &r) != 0) {
-          Node *rn = val_to_node(r, n->line);
-          if (rn != NULL) {
-            return rn;
-          }
-        }
-      }
-      break;
-    }
-    case N_NOT: {
-      n->a = pe(F, n->a, once);
-      if ((lang_nope == 0) && (is_scalar_lit(n->a) != 0)) {
-        Val r = 0;
-        if (prim_fold1(PRIM_NOT, scalar_val(n->a), &r) != 0) {
-          Node *rn = val_to_node(r, n->line);
-          if (rn != NULL) {
-            return rn;
-          }
-        }
-      }
-      break;
-    }
-    case N_BNOT: {
-      n->a = pe(F, n->a, once);
-      if ((lang_nope == 0) && (is_scalar_lit(n->a) != 0)) {
-        Val r = 0;
-        if (prim_fold1(PRIM_BNOT, scalar_val(n->a), &r) != 0) {
-          Node *rn = val_to_node(r, n->line);
-          if (rn != NULL) {
-            return rn;
-          }
-        }
-      }
-      break;
-    }
-    case N_AND: {
-      n->a = pe(F, n->a, once);
-      if ((lang_nope == 0) && (is_val(n->a) != 0)) {
-        if ((n->a->k == N_NIL) || (n->a->k == N_FALSE)) {
-          check_dead(n->b);
-          return n->a;
-        }
-        if (is_scalar_lit(n->a) != 0) {
-          return pe(F, n->b, once);
-        }
-      }
-      n->b = pe(F, n->b, once);
-      break;
-    }
-    case N_OR: {
-      n->a = pe(F, n->a, once);
-      if ((lang_nope == 0) && (is_val(n->a) != 0)) {
-        if ((n->a->k == N_NIL) || (n->a->k == N_FALSE)) {
-          return pe(F, n->b, once);
-        }
-        if (is_scalar_lit(n->a) != 0) {
-          check_dead(n->b);
-          return n->a;
-        }
-      }
-      n->b = pe(F, n->b, once);
-      break;
-    }
-    case N_BIN: {
-      n->a = pe(F, n->a, once);
-      n->b = pe(F, n->b, once);
-      if ((lang_nope == 0) && (n->op != B_CONCAT) && (is_scalar_lit(n->a) != 0) && (is_scalar_lit(n->b) != 0)) {
-        Val r = 0;
-        if (prim_fold2(bop_to_prim(n->op), scalar_val(n->a), scalar_val(n->b), &r) != 0) {
-          Node *rn = val_to_node(r, n->line);
-          if (rn != NULL) {
-            return rn;
-          }
-        }
-      }
+      lower_vars(F, n->vars, n->nvars);
+      lower_vars(F, n->ivars, n->nivars);
       break;
     }
     case N_CALL: {
       if (n->a->k != N_FN) {
-        n->a = pe(F, n->a, once);
+        n->a = lower(F, n->a);
       }
       for (int i = 0; i < n->n; i++) {
-        n->v[i] = pe(F, n->v[i], once);
+        n->v[i] = lower(F, n->v[i]);
       }
-      return finish_call(F, n, once, 0);
-    }
-    case N_OBJ: case N_ARR: case N_TUPLE: case N_MASSIGN: {
-      n->a = pe(F, n->a, once);
-      for (int i = 0; i < n->n; i++) {
-        n->v[i] = pe(F, n->v[i], once);
-      }
-      if (n->k == N_MASSIGN) {
-        return n;
-      }
-      break;
+      resolve_call(n);
+      return n;
     }
     case N_HASSIGN: {
-      n->a = pe(F, n->a, once);
-      n->b = pe(F, n->b, once);
+      n->a = lower(F, n->a);
+      n->b = lower(F, n->b);
       if ((is_lit(n->a) != 0) || (n->a->k == N_FN)) {
         lerr(n->line, "'%s' is immutable (a `let` name: declare it with `var`)", n->vr->name);
       }
-      if (n->c != NULL) {
-        n->c = pe(F, n->c, once);
-      }
-      return n;
-    }
-    case N_ASSIGN: case N_SETF: case N_SETI: case N_PUSH: case N_PRINT: {
-      n->a = pe(F, n->a, once);
-      n->b = pe(F, n->b, once);
-      n->c = pe(F, n->c, once);
+      n->c = lower(F, n->c);
       return n;
     }
     default: {
-      n->a = pe(F, n->a, once);
-      n->b = pe(F, n->b, once);
-      n->c = pe(F, n->c, once);
     }
   }
-  return attempt(F, n, once);
+  n->a = lower(F, n->a);
+  n->b = lower(F, n->b);
+  n->c = lower(F, n->c);
+  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    for (int i = 0; i < n->n; i++) {
+      n->v[i] = lower(F, n->v[i]);
+    }
+  }
+  return n;
 }
 
 static void conv(Fn *F, Node *n) {
@@ -10992,27 +9663,27 @@ static void convert(Fn *F) {
 
 static void self_fix(Fn *F) {
   Var *v = F->self;
-  if ((v == NULL) || (F->nupv == 0) || (v->kind != V_NONE) || (v->fact.k != F_FN) || (v->fact.fn != F)) {
+  if ((v == NULL) || (F->nupv == 0) || (v->kind != V_NONE) || (v->sfn != F)) {
     return;
   }
   v->kind = V_LOCAL;
-  v->fact.k = F_DYN;
+  v->sfn = NULL;
   mark_tail(F, F->body);
   fix_self_refs(F, F, v, F->body);
 }
 
-static void pe_fn(Fn *F) {
+static void lower_fn(Fn *F) {
   if (F->state != 0) {
     return;
   }
   F->state = 1;
   for (int i = 0; i < F->nparams; i++) {
     if (F->params[i]->type != NULL) {
-      F->params[i]->type = pe(F, F->params[i]->type, 0);
+      F->params[i]->type = lower(F, F->params[i]->type);
     }
   }
-  F->ret_type = pe(F, F->ret_type, 0);
-  F->body = pe(F, F->body, F->is_main);
+  F->ret_type = lower(F, F->ret_type);
+  F->body = lower(F, F->body);
   convert(F);
   self_fix(F);
   F->state = 2;
@@ -11047,12 +9718,7 @@ static void reset_compiler(const char *path) {
   def_body = 0;
   in_loop_cond = 0;
   deco_fn = NULL;
-  ready_gen = 0;
-  nrvisit = 0;
-  ncb = 0;
   nreach = 0;
-  inline_depth = 0;
-  main_fn = NULL;
 }
 
 static void bind_env(Val env) {
@@ -11067,9 +9733,7 @@ static void bind_env(Val env) {
     const char *sname = ((g_prog != NULL) && (sym < g_prog->nsyms)) ? (const char *)g_prog->syms[sym] : (const char *)"";
     if (sname[0] != (char)0) {
       Var *v = bind(sname, V_NONE);
-      v->fact.k = F_VAL;
-      v->fact.lit = NULL;
-      v->fact.val = (i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE];
+      v->cval = (i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE];
     }
   }
 }
@@ -11077,7 +9741,7 @@ static void bind_env(Val env) {
 static ObjClosure *lang_compile_chunk(char *src, const char *chunk_name, Val env) {
   if (L_compiling != 0) {
     free(src);
-    vm_error("@loadstring cannot run during compilation/comptime");
+    vm_error("@loadstring cannot run during compilation");
   }
   if ((env != V_NIL) && !(IS_PTR(env) && (((ObjHeader *)AS_PTR(env))->type == OBJ_TABLE))) {
     free(src);
@@ -11110,28 +9774,10 @@ static ObjClosure *lang_compile_chunk(char *src, const char *chunk_name, Val env
       lerr(0, "internal: function '%s' never defined", fns[i]->name);
     }
   }
-  main_fn = m;
   for (int i = 0; i < nfns; i++) {
     snap_fn(fns[i]);
   }
-  int fv_changed = 1;
-  while (fv_changed != 0) {
-    fv_changed = 0;
-    for (int i = 0; i < nfns; i++) {
-      int before = fns[i]->nfv;
-      fv_scan_fn(fns[i], fns[i]);
-      if (fns[i]->nfv != before) {
-        fv_changed = 1;
-      }
-    }
-  }
-  for (int i = 0; i < nfns; i++) {
-    if ((fns[i]->nfv + nlogical(fns[i])) > 255) {
-      fns[i]->fv_bad = 1;
-    }
-  }
-  scan_uses(m->body, 0, 0);
-  pe_fn(m);
+  lower_fn(m);
   sa_pass(m);
   nreach = 0;
   for (int i = 0; i < nfns; i++) {
@@ -11141,6 +9787,9 @@ static ObjClosure *lang_compile_chunk(char *src, const char *chunk_name, Val env
   }
   reach_fn(m);
   assemble_reach();
+  if (lang_nope == 0) {
+    sym_run_chunk(m->proto);
+  }
   ObjClosure *clo = m->proto->closure;
   free(src);
   L_chunk_buf = NULL;
@@ -11299,9 +9948,9 @@ Program *lang_load(const char *path, FILE *qasm) {
   fclose(fp);
   asm_begin(path);
   ObjTable *meta_root = (ObjTable *)AS_PTR(g_globals[0]);
-  vm_set_field(meta_root, "loadstring", MKPTR(vm_mk_builtin("@loadstring", 255, (BuiltinFn)lang_loadstring_fn)));
-  vm_set_field(meta_root, "loadfile", MKPTR(vm_mk_builtin("@loadfile", 255, (BuiltinFn)lang_loadfile_fn)));
-  vm_set_field(meta_root, "load", MKPTR(vm_mk_builtin("@load", 255, (BuiltinFn)lang_load_fn)));
+  vm_set_field(meta_root, "loadstring", MKPTR(vm_mk_builtin("@loadstring", 255, (BuiltinFn)lang_loadstring_fn, 0)));
+  vm_set_field(meta_root, "loadfile", MKPTR(vm_mk_builtin("@loadfile", 255, (BuiltinFn)lang_loadfile_fn, 0)));
+  vm_set_field(meta_root, "load", MKPTR(vm_mk_builtin("@load", 255, (BuiltinFn)lang_load_fn, 0)));
   lex(src, path);
   scan_hooks();
   Fn *m = (Fn *)calloc(1, sizeof(Fn));
@@ -11321,28 +9970,10 @@ Program *lang_load(const char *path, FILE *qasm) {
       lerr(0, "internal: function '%s' never defined", fns[i]->name);
     }
   }
-  main_fn = m;
   for (int i = 0; i < nfns; i++) {
     snap_fn(fns[i]);
   }
-  int fv_changed = 1;
-  while (fv_changed != 0) {
-    fv_changed = 0;
-    for (int i = 0; i < nfns; i++) {
-      int before = fns[i]->nfv;
-      fv_scan_fn(fns[i], fns[i]);
-      if (fns[i]->nfv != before) {
-        fv_changed = 1;
-      }
-    }
-  }
-  for (int i = 0; i < nfns; i++) {
-    if ((fns[i]->nfv + nlogical(fns[i])) > 255) {
-      fns[i]->fv_bad = 1;
-    }
-  }
-  scan_uses(m->body, 0, 0);
-  pe_fn(m);
+  lower_fn(m);
   sa_pass(m);
   nreach = 0;
   for (int i = 0; i < nfns; i++) {
@@ -11353,6 +9984,10 @@ Program *lang_load(const char *path, FILE *qasm) {
   reach_fn(m);
   assemble_reach();
   Program *p = asm_finish("main");
+  if (lang_nope == 0) {
+    sym_run(p);
+    p = asm_finish("main");
+  }
   L_compiling = 0;
   if (qasm != NULL) {
     fprintf(qasm, "-- generated from %s\n", path);

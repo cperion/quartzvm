@@ -19,6 +19,7 @@ struct NlRec {
   CallFrame *cf;
   GcRoots *roots;
   Val r7;
+  void *sym;
   NlRec *prev;
 };
 
@@ -78,6 +79,8 @@ static int unpack_variant_types(Val sv, Val *out_pty);
 Val vm_union_fn(Val *a, int n, GcRoots *roots);
 Proto *grow_iter_proto(void);
 Val vm_iter_init(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
+void *vm_nl_mark(void);
+void vm_nl_reset(void *p);
 static void nl_enter(NlRec *rec, Val token, Val defers, int trap);
 static void nl_restore(NlRec *rec);
 static int nl_pending(NlRec *rec);
@@ -799,23 +802,23 @@ static Val gb_collect(Val *a, int n, GcRoots *r) {
 ObjTable *grow_init(void) {
   ObjTable *sm = table_new_unrooted();
   g_string_meta = sm;
-  vm_set_field(sm, "@concat", MKPTR(vm_mk_builtin("@string.@concat", 2, (BuiltinFn)str_at_concat)));
-  vm_set_field(sm, "@str", MKPTR(vm_mk_builtin("@string.@str", 1, (BuiltinFn)str_at_str)));
-  vm_set_field(sm, "@eq", MKPTR(vm_mk_builtin("@string.@eq", 2, (BuiltinFn)str_at_eq)));
-  vm_set_field(sm, "@ne", MKPTR(vm_mk_builtin("@string.@ne", 2, (BuiltinFn)str_at_ne)));
-  vm_set_field(sm, "@lt", MKPTR(vm_mk_builtin("@string.@lt", 2, (BuiltinFn)str_at_lt)));
-  vm_set_field(sm, "@le", MKPTR(vm_mk_builtin("@string.@le", 2, (BuiltinFn)str_at_le)));
-  vm_set_field(sm, "@gt", MKPTR(vm_mk_builtin("@string.@gt", 2, (BuiltinFn)str_at_gt)));
-  vm_set_field(sm, "@ge", MKPTR(vm_mk_builtin("@string.@ge", 2, (BuiltinFn)str_at_ge)));
+  vm_set_field(sm, "@concat", MKPTR(vm_mk_builtin("@string.@concat", 2, (BuiltinFn)str_at_concat, 1)));
+  vm_set_field(sm, "@str", MKPTR(vm_mk_builtin("@string.@str", 1, (BuiltinFn)str_at_str, 1)));
+  vm_set_field(sm, "@eq", MKPTR(vm_mk_builtin("@string.@eq", 2, (BuiltinFn)str_at_eq, 1)));
+  vm_set_field(sm, "@ne", MKPTR(vm_mk_builtin("@string.@ne", 2, (BuiltinFn)str_at_ne, 1)));
+  vm_set_field(sm, "@lt", MKPTR(vm_mk_builtin("@string.@lt", 2, (BuiltinFn)str_at_lt, 1)));
+  vm_set_field(sm, "@le", MKPTR(vm_mk_builtin("@string.@le", 2, (BuiltinFn)str_at_le, 1)));
+  vm_set_field(sm, "@gt", MKPTR(vm_mk_builtin("@string.@gt", 2, (BuiltinFn)str_at_gt, 1)));
+  vm_set_field(sm, "@ge", MKPTR(vm_mk_builtin("@string.@ge", 2, (BuiltinFn)str_at_ge, 1)));
   ObjTable *t = table_new_unrooted();
   g_grow_ns = t;
-  vm_set_field(t, "u8", MKPTR(vm_mk_builtin("@grow.u8", 1, (BuiltinFn)gb_u8)));
-  vm_set_field(t, "i32", MKPTR(vm_mk_builtin("@grow.i32", 1, (BuiltinFn)gb_i32)));
-  vm_set_field(t, "f64", MKPTR(vm_mk_builtin("@grow.f64", 1, (BuiltinFn)gb_f64)));
-  vm_set_field(t, "val", MKPTR(vm_mk_builtin("@grow.val", 1, (BuiltinFn)gb_val)));
-  vm_set_field(t, "push", MKPTR(vm_mk_builtin("@grow.push", 2, (BuiltinFn)gb_push_fn)));
-  vm_set_field(t, "pop", MKPTR(vm_mk_builtin("@grow.pop", 1, (BuiltinFn)gb_pop)));
-  vm_set_field(t, "collect", MKPTR(vm_mk_builtin("@grow.collect", 0, (BuiltinFn)gb_collect)));
+  vm_set_field(t, "u8", MKPTR(vm_mk_builtin("@grow.u8", 1, (BuiltinFn)gb_u8, 1)));
+  vm_set_field(t, "i32", MKPTR(vm_mk_builtin("@grow.i32", 1, (BuiltinFn)gb_i32, 1)));
+  vm_set_field(t, "f64", MKPTR(vm_mk_builtin("@grow.f64", 1, (BuiltinFn)gb_f64, 1)));
+  vm_set_field(t, "val", MKPTR(vm_mk_builtin("@grow.val", 1, (BuiltinFn)gb_val, 1)));
+  vm_set_field(t, "push", MKPTR(vm_mk_builtin("@grow.push", 2, (BuiltinFn)gb_push_fn, 1)));
+  vm_set_field(t, "pop", MKPTR(vm_mk_builtin("@grow.pop", 1, (BuiltinFn)gb_pop, 1)));
+  vm_set_field(t, "collect", MKPTR(vm_mk_builtin("@grow.collect", 0, (BuiltinFn)gb_collect, 1)));
   return t;
 }
 
@@ -1316,6 +1319,14 @@ Val vm_iter_init(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_
   return V_NIL;
 }
 
+void *vm_nl_mark(void) {
+  return (void *)nl_top;
+}
+
+void vm_nl_reset(void *p) {
+  nl_top = (NlRec *)p;
+}
+
 static void nl_enter(NlRec *rec, Val token, Val defers, int trap) {
   memset(rec, 0, sizeof(NlRec));
   rec->token = token;
@@ -1325,6 +1336,7 @@ static void nl_enter(NlRec *rec, Val token, Val defers, int trap) {
   rec->roots = gc_roots_mark();
   rec->r7 = g_r7;
   gc_sstack_mark(rec->sstk);
+  rec->sym = sym_nl_save();
   rec->prev = nl_top;
   nl_top = rec;
 }
@@ -1335,6 +1347,7 @@ static void nl_restore(NlRec *rec) {
   g_r7 = rec->r7;
   gc_sstack_reset(rec->sstk);
   nl_top = rec->prev;
+  sym_nl_restore(rec->sym);
 }
 
 static int nl_pending(NlRec *rec) {
@@ -1876,31 +1889,31 @@ static Val io_bshr_fn(Val *a, int n, GcRoots *r) {
 
 static ObjTable *io_init(void) {
   ObjTable *io = table_new_unrooted();
-  vm_set_field(io, "buf", MKPTR(vm_mk_builtin("@.io.buf", 0, (BuiltinFn)io_buf_fn)));
-  vm_set_field(io, "append", MKPTR(vm_mk_builtin("@.io.append", 2, (BuiltinFn)io_append_fn)));
-  vm_set_field(io, "append_byte", MKPTR(vm_mk_builtin("@.io.append_byte", 2, (BuiltinFn)io_append_byte_fn)));
-  vm_set_field(io, "append_slice", MKPTR(vm_mk_builtin("@.io.append_slice", 4, (BuiltinFn)io_append_slice_fn)));
-  vm_set_field(io, "read", MKPTR(vm_mk_builtin("@.io.read", 1, (BuiltinFn)io_read_fn)));
-  vm_set_field(io, "write", MKPTR(vm_mk_builtin("@.io.write", 2, (BuiltinFn)io_write_fn)));
-  vm_set_field(io, "eprint", MKPTR(vm_mk_builtin("@.io.eprint", 1, (BuiltinFn)io_eprint_fn)));
-  vm_set_field(io, "exit", MKPTR(vm_mk_builtin("@.io.exit", 1, (BuiltinFn)io_exit_fn)));
-  vm_set_field(io, "str_find", MKPTR(vm_mk_builtin("@.io.str_find", 3, (BuiltinFn)io_str_find_fn)));
-  vm_set_field(io, "str_sub", MKPTR(vm_mk_builtin("@.io.str_sub", 3, (BuiltinFn)io_str_sub_fn)));
-  vm_set_field(io, "str_replace", MKPTR(vm_mk_builtin("@.io.str_replace", 3, (BuiltinFn)io_str_replace_fn)));
-  vm_set_field(io, "to_int", MKPTR(vm_mk_builtin("@.io.to_int", 1, (BuiltinFn)io_to_int_fn)));
-  vm_set_field(io, "to_upper", MKPTR(vm_mk_builtin("@.io.to_upper", 1, (BuiltinFn)io_to_upper_fn)));
-  vm_set_field(io, "cstr", MKPTR(vm_mk_builtin("@.io.cstr", 2, (BuiltinFn)io_cstr_fn)));
-  vm_set_field(io, "hash", MKPTR(vm_mk_builtin("@.io.hash", 1, (BuiltinFn)io_hash_fn)));
-  vm_set_field(io, "u16", MKPTR(vm_mk_builtin("@.io.u16", 2, (BuiltinFn)io_u16_fn)));
-  vm_set_field(io, "u32", MKPTR(vm_mk_builtin("@.io.u32", 2, (BuiltinFn)io_u32_fn)));
-  vm_set_field(io, "i32", MKPTR(vm_mk_builtin("@.io.i32", 2, (BuiltinFn)io_i32_fn)));
-  vm_set_field(io, "u64", MKPTR(vm_mk_builtin("@.io.u64", 2, (BuiltinFn)io_u64_fn)));
-  vm_set_field(io, "i64", MKPTR(vm_mk_builtin("@.io.i64", 2, (BuiltinFn)io_i64_fn)));
-  vm_set_field(io, "band", MKPTR(vm_mk_builtin("@.io.band", 2, (BuiltinFn)io_band_fn)));
-  vm_set_field(io, "bor", MKPTR(vm_mk_builtin("@.io.bor", 2, (BuiltinFn)io_bor_fn)));
-  vm_set_field(io, "bxor", MKPTR(vm_mk_builtin("@.io.bxor", 2, (BuiltinFn)io_bxor_fn)));
-  vm_set_field(io, "bshl", MKPTR(vm_mk_builtin("@.io.bshl", 2, (BuiltinFn)io_bshl_fn)));
-  vm_set_field(io, "bshr", MKPTR(vm_mk_builtin("@.io.bshr", 2, (BuiltinFn)io_bshr_fn)));
+  vm_set_field(io, "buf", MKPTR(vm_mk_builtin("@.io.buf", 0, (BuiltinFn)io_buf_fn, 1)));
+  vm_set_field(io, "append", MKPTR(vm_mk_builtin("@.io.append", 2, (BuiltinFn)io_append_fn, 1)));
+  vm_set_field(io, "append_byte", MKPTR(vm_mk_builtin("@.io.append_byte", 2, (BuiltinFn)io_append_byte_fn, 1)));
+  vm_set_field(io, "append_slice", MKPTR(vm_mk_builtin("@.io.append_slice", 4, (BuiltinFn)io_append_slice_fn, 1)));
+  vm_set_field(io, "read", MKPTR(vm_mk_builtin("@.io.read", 1, (BuiltinFn)io_read_fn, 0)));
+  vm_set_field(io, "write", MKPTR(vm_mk_builtin("@.io.write", 2, (BuiltinFn)io_write_fn, 0)));
+  vm_set_field(io, "eprint", MKPTR(vm_mk_builtin("@.io.eprint", 1, (BuiltinFn)io_eprint_fn, 0)));
+  vm_set_field(io, "exit", MKPTR(vm_mk_builtin("@.io.exit", 1, (BuiltinFn)io_exit_fn, 0)));
+  vm_set_field(io, "str_find", MKPTR(vm_mk_builtin("@.io.str_find", 3, (BuiltinFn)io_str_find_fn, 1)));
+  vm_set_field(io, "str_sub", MKPTR(vm_mk_builtin("@.io.str_sub", 3, (BuiltinFn)io_str_sub_fn, 1)));
+  vm_set_field(io, "str_replace", MKPTR(vm_mk_builtin("@.io.str_replace", 3, (BuiltinFn)io_str_replace_fn, 1)));
+  vm_set_field(io, "to_int", MKPTR(vm_mk_builtin("@.io.to_int", 1, (BuiltinFn)io_to_int_fn, 1)));
+  vm_set_field(io, "to_upper", MKPTR(vm_mk_builtin("@.io.to_upper", 1, (BuiltinFn)io_to_upper_fn, 1)));
+  vm_set_field(io, "cstr", MKPTR(vm_mk_builtin("@.io.cstr", 2, (BuiltinFn)io_cstr_fn, 1)));
+  vm_set_field(io, "hash", MKPTR(vm_mk_builtin("@.io.hash", 1, (BuiltinFn)io_hash_fn, 1)));
+  vm_set_field(io, "u16", MKPTR(vm_mk_builtin("@.io.u16", 2, (BuiltinFn)io_u16_fn, 1)));
+  vm_set_field(io, "u32", MKPTR(vm_mk_builtin("@.io.u32", 2, (BuiltinFn)io_u32_fn, 1)));
+  vm_set_field(io, "i32", MKPTR(vm_mk_builtin("@.io.i32", 2, (BuiltinFn)io_i32_fn, 1)));
+  vm_set_field(io, "u64", MKPTR(vm_mk_builtin("@.io.u64", 2, (BuiltinFn)io_u64_fn, 1)));
+  vm_set_field(io, "i64", MKPTR(vm_mk_builtin("@.io.i64", 2, (BuiltinFn)io_i64_fn, 1)));
+  vm_set_field(io, "band", MKPTR(vm_mk_builtin("@.io.band", 2, (BuiltinFn)io_band_fn, 1)));
+  vm_set_field(io, "bor", MKPTR(vm_mk_builtin("@.io.bor", 2, (BuiltinFn)io_bor_fn, 1)));
+  vm_set_field(io, "bxor", MKPTR(vm_mk_builtin("@.io.bxor", 2, (BuiltinFn)io_bxor_fn, 1)));
+  vm_set_field(io, "bshl", MKPTR(vm_mk_builtin("@.io.bshl", 2, (BuiltinFn)io_bshl_fn, 1)));
+  vm_set_field(io, "bshr", MKPTR(vm_mk_builtin("@.io.bshr", 2, (BuiltinFn)io_bshr_fn, 1)));
   return io;
 }
 
@@ -1910,17 +1923,17 @@ ObjTable *meta_init(void) {
   ObjTable *gr = grow_init();
   ObjTable *act = actor_init();
   g_type_meta = table_new_unrooted();
-  vm_set_field(g_type_meta, "@str", MKPTR(vm_mk_builtin("@type.@str", 1, (BuiltinFn)type_at_str)));
-  vm_set_field(g_type_meta, "@call", MKPTR(vm_mk_builtin("@type.@call", 255, (BuiltinFn)type_at_call)));
+  vm_set_field(g_type_meta, "@str", MKPTR(vm_mk_builtin("@type.@str", 1, (BuiltinFn)type_at_str, 1)));
+  vm_set_field(g_type_meta, "@call", MKPTR(vm_mk_builtin("@type.@call", 255, (BuiltinFn)type_at_call, 1)));
   g_arrow_meta = table_new_unrooted();
-  g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, (BuiltinFn)union_fallback_fn);
-  g_union_check_clo = vm_mk_builtin("@union.@check", 2, (BuiltinFn)union_check_fn);
-  g_variant_check_clo = vm_mk_builtin("@variant.@check", 2, (BuiltinFn)variant_check_fn);
-  g_variant_str_clo = vm_mk_builtin("@variant.@str", 1, (BuiltinFn)variant_str_fn);
-  g_variant_eq_clo = vm_mk_builtin("@variant.@eq", 2, (BuiltinFn)variant_eq_fn);
+  g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, (BuiltinFn)union_fallback_fn, 1);
+  g_union_check_clo = vm_mk_builtin("@union.@check", 2, (BuiltinFn)union_check_fn, 1);
+  g_variant_check_clo = vm_mk_builtin("@variant.@check", 2, (BuiltinFn)variant_check_fn, 1);
+  g_variant_str_clo = vm_mk_builtin("@variant.@str", 1, (BuiltinFn)variant_str_fn, 1);
+  g_variant_eq_clo = vm_mk_builtin("@variant.@eq", 2, (BuiltinFn)variant_eq_fn, 1);
   g_union_meta = table_new_unrooted();
   vm_set_field(g_union_meta, "@check", MKPTR(g_union_check_clo));
-  vm_set_field(g_union_meta, "@str", MKPTR(vm_mk_builtin("@union.@str", 1, (BuiltinFn)union_str_fn)));
+  vm_set_field(g_union_meta, "@str", MKPTR(vm_mk_builtin("@union.@str", 1, (BuiltinFn)union_str_fn, 1)));
   Val nsv = MKPTR(gr);
   table_set_slot(&nsv, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(gr, "id", MKINT((int32_t)TY_GROW));
@@ -1938,15 +1951,15 @@ ObjTable *meta_init(void) {
   vm_set_field(root, "type", MKPTR(g_type_meta));
   vm_set_field(root, "arrow", MKPTR(g_arrow_meta));
   vm_set_field(root, "extern_lib", MKPTR(vm_extern_init()));
-  vm_set_field(root, "extern", MKPTR(vm_mk_builtin("extern", 1, (BuiltinFn)vm_extern_path_fn)));
-  vm_set_field(root, "union", MKPTR(vm_mk_builtin("union", 1, (BuiltinFn)vm_union_fn)));
-  vm_set_field(root, "sym_name", MKPTR(vm_mk_builtin("@.sym_name", 1, (BuiltinFn)vm_sym_name_fn)));
-  vm_set_field(root, "fields", MKPTR(vm_mk_builtin("@.fields", 1, (BuiltinFn)vm_fields_fn)));
-  vm_set_field(root, "error", MKPTR(vm_mk_builtin("@.error", 1, (BuiltinFn)vm_error_builtin)));
-  vm_set_field(root, "scope", MKPTR(vm_mk_builtin("@.scope", 3, (BuiltinFn)vm_scope_builtin)));
-  vm_set_field(root, "return_to", MKPTR(vm_mk_builtin("@.return_to", 2, (BuiltinFn)vm_return_to_builtin)));
-  vm_set_field(root, "trap_return", MKPTR(vm_mk_builtin("@.trap_return", 2, (BuiltinFn)vm_trap_return_builtin)));
-  vm_set_field(root, "apply", MKPTR(vm_mk_builtin("@.apply", 255, (BuiltinFn)vm_apply_builtin)));
+  vm_set_field(root, "extern", MKPTR(vm_mk_builtin("extern", 1, (BuiltinFn)vm_extern_path_fn, 0)));
+  vm_set_field(root, "union", MKPTR(vm_mk_builtin("union", 1, (BuiltinFn)vm_union_fn, 1)));
+  vm_set_field(root, "sym_name", MKPTR(vm_mk_builtin("@.sym_name", 1, (BuiltinFn)vm_sym_name_fn, 1)));
+  vm_set_field(root, "fields", MKPTR(vm_mk_builtin("@.fields", 1, (BuiltinFn)vm_fields_fn, 1)));
+  vm_set_field(root, "error", MKPTR(vm_mk_builtin("@.error", 1, (BuiltinFn)vm_error_builtin, 1)));
+  vm_set_field(root, "scope", MKPTR(vm_mk_builtin("@.scope", 3, (BuiltinFn)vm_scope_builtin, 1)));
+  vm_set_field(root, "return_to", MKPTR(vm_mk_builtin("@.return_to", 2, (BuiltinFn)vm_return_to_builtin, 1)));
+  vm_set_field(root, "trap_return", MKPTR(vm_mk_builtin("@.trap_return", 2, (BuiltinFn)vm_trap_return_builtin, 1)));
+  vm_set_field(root, "apply", MKPTR(vm_mk_builtin("@.apply", 255, (BuiltinFn)vm_apply_builtin, 1)));
   vm_set_field(root, "io", MKPTR(io_init()));
   ObjGrow *argv_g = grow_new((uint8_t)GK_VAL, (g_script_argc > 0) ? (uint32_t)g_script_argc : (uint32_t)1, NULL, NULL);
   for (int i = 0; i < g_script_argc; i++) {

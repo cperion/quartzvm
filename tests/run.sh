@@ -31,7 +31,13 @@ residue() {                      # the .emit and .roundtrip checks of one .qz fi
     while IFS= read -r line; do
       [ -z "$line" ] && continue
       if [ "${line:0:1}" == "!" ]; then
-        grep -qF -- "${line:1}" "$D/$k.qasm" && echo "FAIL $t [emit]: residue contains '${line:1}'" >> "$D/$k.r"
+        pat="${line:1}"
+        if [ "${pat: -1}" == "$" ]; then
+          p="${pat%?}"
+          awk -v s="$p" 'index($0, s) && substr($0, length($0)-length(s)+1) == s { f=1 } END { exit !f }' "$D/$k.qasm" && echo "FAIL $t [emit]: residue contains '$p'" >> "$D/$k.r"
+        else
+          grep -qF -- "$pat" "$D/$k.qasm" && echo "FAIL $t [emit]: residue contains '$pat'" >> "$D/$k.r"
+        fi
       else
         grep -qF -- "$line" "$D/$k.qasm" || echo "FAIL $t [emit]: residue lacks '$line'" >> "$D/$k.r"
       fi

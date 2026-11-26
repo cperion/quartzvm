@@ -65,7 +65,6 @@ c.unit gc = do
   var GcHeap main_heap = undef
   var int g_loading = 0
   tls var int t_immortal = 0
-  tls var int t_ct_fresh = 0
   var (ptr (ptr ObjHeader)) g_immortals = null
   var u32 g_nimmortal = 0
   var u32 g_capimmortal = 0
@@ -75,6 +74,7 @@ c.unit gc = do
   export var int gc_stress = 0
   export var int gc_audit = 0              -- poison freed scope-stack memory (GC.md §5)
   export var GcStats gc_stats = zero
+  export var (ptr (fun (ptr (fun (Val): void)): void)) g_gc_extra_roots = null
 
   -- Generation-time helpers
   fun block_of p = (ptr Block) ((uintptr p) & ~(uintptr (BLOCK_SIZE - 1)))
@@ -111,6 +111,10 @@ c.unit gc = do
     h.data_slots = data_slots
   end
 
+  export fun gc_due(): int =
+    let h = g_heap
+    int (due h and (h.nfree == 0 or h.large_bytes / usize BLOCK_SIZE >= usize (h.heap_limit)))
+  end
   export fun gc_set_loading(v: int): void =
     g_loading = v
   end
@@ -120,35 +124,11 @@ c.unit gc = do
   export fun gc_immortal_end(): void =
     t_immortal = t_immortal - 1
   end
-  export fun gc_ct_fresh_begin(): void =
-    t_ct_fresh = t_ct_fresh + 1
-  end
-  export fun gc_ct_fresh_end(): void =
-    t_ct_fresh = t_ct_fresh - 1
-  end
-
-  export fun gc_immortal_mark(): u32 =
-    with_lock_ret(g_immortal_lock, fun () do g_nimmortal end)
-  end
-  export fun gc_immortal_commit(mark: u32): void =
-    with_lock(g_immortal_lock, fun () do
-      for i in range(mark, g_nimmortal) do
-        g_immortals[i].flags = g_immortals[i].flags & u8 (~OF_CT_FRESH)
-      end
-    end)
-  end
-  export fun gc_immortal_rollback(mark: u32): void =
-    with_lock(g_immortal_lock, fun () do
-      for i in range(mark, g_nimmortal) do free (g_immortals[i]) end
-      g_nimmortal = mark
-    end)
-  end
-
   static fun alloc_immortal(size: u32): ptr void =
     let o = (ptr ObjHeader) (aligned_alloc(16, usize ((size + 15) & ~(u32 15))))
     oom_check o
     o.mark = 0
-    o.flags = u8 (OF_IMMORTAL | select(t_ct_fresh != 0, OF_CT_FRESH, u32 0))
+    o.flags = u8 OF_IMMORTAL
     with_lock(g_immortal_lock, fun () do
       if g_nimmortal == g_capimmortal then
         g_capimmortal = select(g_capimmortal != 0, g_capimmortal * 2, u32 64)
@@ -508,6 +488,7 @@ c.unit gc = do
       for i in range(u32 0, g_nimmortal) do push_mark(h, g_immortals[i]) end
     end)
     sstack_trace ()
+    if g_gc_extra_roots != null then g_gc_extra_roots visit_val end
 
     -- Mark-stack trace: generated directly from MODEL.OBJECTS!
     for h.msp != 0 do

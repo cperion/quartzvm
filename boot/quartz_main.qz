@@ -2,7 +2,7 @@
 import boot.spec.cli_spec
 
 let QUARTZ_CMDS = [
-  [ usage = "run    (default)", desc = "Compile (Transition-1 PE + comptime) and execute on QuartzVM" ],
+  [ usage = "run    (default)", desc = "Compile (lowering + partial evaluation) and execute on QuartzVM" ],
   [ usage = "emit",             desc = "Emit residual stack wordcode (.qasm) to stdout or -o FILE" ],
   [ usage = "check",            desc = "Parse, partially evaluate, and verify bytecode without running" ]
 ]
@@ -13,16 +13,9 @@ let QUARTZ_FE = [
   [ usage = "-o FILE", desc = "Write emitted residual wordcode to FILE",
     kind = "next", flags = ["-o", "--output"],
     action = fun (st, v) do c.set_ref(st.out_path, v) end ],
-  [ usage = "--no-pe", desc = "Disable Transition-1 partial evaluation & comptime",
+  [ usage = "--no-pe", desc = "Emit the plain lowering: do not run the symbolic VM (partial evaluation)",
     kind = "exact", flags = ["--no-pe"],
-    action = fun (st, v) do c.set_ref(st.lang_nope, 1) end ],
-  [ usage = "--ct-tier=jit|interp", desc = "Tier for comptime evaluation (default: jit)" ],
-  [ usage = "--ct-jit", desc = "Comptime on Tier 0: copy-and-patch x86-64 JIT (default)",
-    kind = "exact", flags = ["--ct-tier=jit", "--ct-jit"],
-    action = fun (st, v) do c.set_ref(st.jit_ct_tier, 0) end ],
-  [ usage = "--ct-interp", desc = "Comptime on Tier 1: threaded micro-op interpreter",
-    kind = "exact", flags = ["--ct-tier=interp", "--ct-interp"],
-    action = fun (st, v) do c.set_ref(st.jit_ct_tier, 1) end ]
+    action = fun (st, v) do c.set_ref(st.lang_nope, 1) end ]
 ]
 
 let unit = CLI_SPEC.build [

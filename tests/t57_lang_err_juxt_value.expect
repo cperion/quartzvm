@@ -1,1 +1,2 @@
-tests/t57_lang_err_juxt_value.qz:3: 'fun' takes 2 arguments: call it fun(a, b…), or curry it (fun fun a b do … end)
+error: wrong number of arguments to fun (expected 2, got 1)
+  at main (tests/t57_lang_err_juxt_value.qz:1)

@@ -67,14 +67,10 @@ struct GcHeap {
 };
 
 static void heap_init(GcHeap *h, int is_main, uint32_t data_slots);
+int gc_due(void);
 void gc_set_loading(int v);
 void gc_immortal_begin(void);
 void gc_immortal_end(void);
-void gc_ct_fresh_begin(void);
-void gc_ct_fresh_end(void);
-uint32_t gc_immortal_mark(void);
-void gc_immortal_commit(uint32_t mark);
-void gc_immortal_rollback(uint32_t mark);
 static void *alloc_immortal(uint32_t size);
 void gc_init(void);
 void gc_thread_init(void);
@@ -118,7 +114,6 @@ static __thread GcHeap *g_heap = NULL;
 static GcHeap main_heap;
 static int g_loading = 0;
 static __thread int t_immortal = 0;
-static __thread int t_ct_fresh = 0;
 static ObjHeader **g_immortals = NULL;
 static uint32_t g_nimmortal = 0;
 static uint32_t g_capimmortal = 0;
@@ -127,12 +122,18 @@ int gc_enabled = 1;
 int gc_stress = 0;
 int gc_audit = 0;
 GcStats gc_stats = {0};
+void (*g_gc_extra_roots)(void (*)(Val)) = NULL;
 static void heap_init(GcHeap *h, int is_main, uint32_t data_slots) {
   memset(h, 0, sizeof(GcHeap));
   h->heap_limit = 64;
   h->epoch = 1;
   h->is_main = is_main;
   h->data_slots = data_slots;
+}
+
+int gc_due(void) {
+  GcHeap *h = g_heap;
+  return (int)((((size_t)h->nblocks + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit) && ((h->nfree == 0) || (h->large_bytes / (size_t)BLOCK_SIZE >= (size_t)h->heap_limit)));
 }
 
 void gc_set_loading(int v) {
@@ -147,38 +148,6 @@ void gc_immortal_end(void) {
   t_immortal = t_immortal - 1;
 }
 
-void gc_ct_fresh_begin(void) {
-  t_ct_fresh = t_ct_fresh + 1;
-}
-
-void gc_ct_fresh_end(void) {
-  t_ct_fresh = t_ct_fresh - 1;
-}
-
-uint32_t gc_immortal_mark(void) {
-  pthread_mutex_lock(&g_immortal_lock);
-  uint32_t r = g_nimmortal;
-  pthread_mutex_unlock(&g_immortal_lock);
-  return r;
-}
-
-void gc_immortal_commit(uint32_t mark) {
-  pthread_mutex_lock(&g_immortal_lock);
-  for (uint32_t i = mark; i < g_nimmortal; i++) {
-    g_immortals[i]->flags = g_immortals[i]->flags & (uint8_t)~OF_CT_FRESH;
-  }
-  pthread_mutex_unlock(&g_immortal_lock);
-}
-
-void gc_immortal_rollback(uint32_t mark) {
-  pthread_mutex_lock(&g_immortal_lock);
-  for (uint32_t i = mark; i < g_nimmortal; i++) {
-    free(g_immortals[i]);
-  }
-  g_nimmortal = mark;
-  pthread_mutex_unlock(&g_immortal_lock);
-}
-
 static void *alloc_immortal(uint32_t size) {
   ObjHeader *o = (ObjHeader *)aligned_alloc(16, (size_t)((size + 15) & ~(uint32_t)15));
   if (o == NULL) {
@@ -186,7 +155,7 @@ static void *alloc_immortal(uint32_t size) {
     exit(3);
   }
   o->mark = 0;
-  o->flags = (uint8_t)(OF_IMMORTAL | ((t_ct_fresh != 0) ? OF_CT_FRESH : (uint32_t)0));
+  o->flags = (uint8_t)OF_IMMORTAL;
   pthread_mutex_lock(&g_immortal_lock);
   if (g_nimmortal == g_capimmortal) {
     g_capimmortal = (g_capimmortal != 0) ? g_capimmortal * 2 : (uint32_t)64;
@@ -777,6 +746,9 @@ void gc_collect(GcRoots *roots) {
   }
   pthread_mutex_unlock(&g_immortal_lock);
   sstack_trace();
+  if (g_gc_extra_roots != NULL) {
+    g_gc_extra_roots(visit_val);
+  }
   while (h->msp != 0) {
     h->msp = h->msp - 1;
     ObjHeader *o = h->mstack[h->msp];

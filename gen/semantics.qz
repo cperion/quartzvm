@@ -613,9 +613,6 @@ tpl2("LAZY_STUB", "",
   "g_vm.pending_stub = (void*)K64(); VM_MUSTTAIL return vm_resolve_tramp(VM_PASS);",
   "SPILL; const uint64_t* nip = (const uint64_t*)jit_resolve((void*)K64(), regs, fp); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
 tpl("ERROR_STACK", "", "vm_error_stack();")
--- comptime sandbox (jit_comptime): AU = is_raw | is_mut << 1; abandoning longjmps out of the run
-tpl("CT_CHECK",    "d", "vm_ct_verify($D, AU); NEXT();")
-tpl("CT_ABANDON",  "",  "vm_ct_abandon();")
 
 -- 3b. Superinstructions
 tpl("FIELD_ADD_RI", "ds",
@@ -1052,6 +1049,88 @@ fun sv_depth_ok(b, d) =
   if d < po or d - po + pu > 3 then false else if fixed then d == po else true end end
 end
 
+-- ---- The symbolic sibling (PE.md §9.1): the same compositions, wrapped in known checks ----
+-- A symbolic handler holds symbolic words in the same registers. Its known check is a tag test; its body is the
+-- real composition (moves, constants, branches on known values); anything else, and any move of an unknown value
+-- (which the residue must repeat), goes to the evaluator's runtime (boot/sym.qz). Templates used only here:
+let SV_TSEEN = sdict_new 64
+fun svtpl(name, args, body, interp) =
+  sdict_set(SV_TSEEN, name, [ name = name, args = args, body = body, interp = interp, spec = nil, nv = 0, chunk = 0 ])
+end
+svtpl("SYM_CHK",  "d",  "if (__builtin_expect(SYM_IS_U($D), 0)) BAIL(); NEXT();", nil)
+svtpl("SYM_CHK2", "ds", "if (__builtin_expect(SYM_IS_U($D) && SYM_IS_U($S), 0)) BAIL(); NEXT();", nil)
+svtpl("SYM_PRIM2", "das",
+  "Val _a = $A, _b = $B, _r;\n" ..
+  "  if (SYM_IS_U(_a) || SYM_IS_V(_a) || SYM_IS_U(_b) || SYM_IS_V(_b) || " ..
+  "((A32 == PRIM_EQ || A32 == PRIM_NE) && (IS_PTR(_a) || IS_PTR(_b))) || " ..
+  "!prim_fold2(A32, _a, _b, &_r)) BAIL();\n" ..
+  "  $D = _r; NEXT();", nil)
+svtpl("SYM_PRIM2_K", "da",
+  "Val _a = $A, _r;\n" ..
+  "  if (SYM_IS_U(_a) || SYM_IS_V(_a) || " ..
+  "((A32 == PRIM_EQ || A32 == PRIM_NE) && IS_PTR(_a)) || " ..
+  "!prim_fold2(A32, _a, K64(), &_r)) BAIL();\n" ..
+  "  $D = _r; NEXT();", nil)
+svtpl("SYM_PRIM1", "da",
+  "Val _a = $A, _r;\n" ..
+  "  if (SYM_IS_U(_a) || SYM_IS_V(_a) || " ..
+  "(A32 == PRIM_NOT && IS_PTR(_a)) || " ..
+  "!prim_fold1(A32, _a, &_r)) BAIL();\n" ..
+  "  $D = _r; NEXT();", nil)
+svtpl("SYM_RT", "",
+  "SPILL; uintptr_t _here; __asm__(\"lea (%%rip), %0\" : \"=r\"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;\n  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);",
+  "SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }\n  VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
+svtpl("SYM_EXIT", "", "return r0;", nil)
+
+-- the moved value's register after a move: an unknown value is moved in the residue too
+fun ss_moved(b, d, k) =
+  let c = b.cls
+  if (c == "push_r" or c == "push_l" or c == "dup") then SV_T[d]
+  else if (c == "pop_r" or c == "ldl" or c == "stl") then k
+  else if c == "pop_l" then SV_T[d - 1]
+  else nil end end end
+end
+fun ss_pieces(b, d, k, real) =
+  let ps = grow ()
+  let c = b.cls
+  let mv = ss_moved(b, d, k)
+  if mv != nil then
+    for p in real do ps:push p end
+    sv_last (sv_bail(sv_add(ps, "SYM_CHK", [ D = mv ], [ ]), "rt"))
+    sv_lbl(sv_add(ps, "SYM_RT", [ ], [ ]), "rt")
+  else if (c == "push_i" or c == "push_k" or c == "push_lit" or c == "movi" or c == "movk" or c == "nop" or c == "jmp") then
+    for p in real do ps:push p end
+  else if c == "drop" then
+    sv_last (sv_bail(sv_add(ps, "SYM_CHK", [ D = SV_T[d - 1] ], [ ]), "rt"))
+    sv_lbl(sv_add(ps, "SYM_RT", [ ], [ ]), "rt")
+  else if c == "swap" then
+    for p in real do ps:push p end
+    sv_last (sv_bail(sv_add(ps, "SYM_CHK2", [ D = SV_T[d - 2], S = SV_T[d - 1] ], [ ]), "rt"))
+    sv_lbl(sv_add(ps, "SYM_RT", [ ], [ ]), "rt")
+  else if (c == "jf" or c == "jt") then
+    sv_bail(sv_add(ps, "SYM_CHK", [ D = SV_T[d - 1] ], [ ]), "rt")
+    for p in real do ps:push p end
+    sv_last (ps[ps.len - 1])
+    sv_lbl(sv_add(ps, "SYM_RT", [ ], [ ]), "rt")
+  else if (c == "binop_s" and b.prim != "CONCAT") then
+    sv_last (sv_bail(sv_add(ps, "SYM_PRIM2", [ D = SV_T[d - 2], A = SV_T[d - 2], B = SV_T[d - 1] ], [ A = "PRIM_" .. b.prim ]), "rt"))
+    sv_lbl(sv_add(ps, "SYM_RT", [ ], [ ]), "rt")
+  else if c == "binop_si" then
+    sv_last (sv_bail(sv_add(ps, "SYM_PRIM2_K", [ D = SV_T[d - 1], A = SV_T[d - 1] ], [ A = "PRIM_" .. b.prim, K = "MKINT((int32_t){a})" ]), "rt"))
+    sv_lbl(sv_add(ps, "SYM_RT", [ ], [ ]), "rt")
+  else if c == "reg_prim" then
+    let imm = if b.imm != nil then "MKINT(" .. str b.imm .. ")" else "MKINT((int32_t){a})" end
+    sv_last (sv_bail(sv_add(ps, "SYM_PRIM2_K", [ D = k, A = k ], [ A = "PRIM_" .. b.prim, K = imm ]), "rt"))
+    sv_lbl(sv_add(ps, "SYM_RT", [ ], [ ]), "rt")
+  else if c == "unop_s" then
+    sv_last (sv_bail(sv_add(ps, "SYM_PRIM1", [ D = SV_T[d - 1], A = SV_T[d - 1] ], [ A = "PRIM_" .. b.prim ]), "rt"))
+    sv_lbl(sv_add(ps, "SYM_RT", [ ], [ ]), "rt")
+  else
+    sv_add(ps, "SYM_RT", [ ], [ ])
+  end end end end end end end end end
+  ps
+end
+
 -- ============================================================================
 -- 5. C Code Generation (`gen BUILD_DIR NCHUNKS`)
 -- ============================================================================
@@ -1186,11 +1265,14 @@ fun sv_hole(e, what) = if e == nil then "__svm_unbound_" .. what else "(" .. e .
 
 -- one handler: the pieces of `ps` in order, each in its own block with its holes bound. `jit`: as a stencil
 -- (Tier 0's convention, template bodies, holes); otherwise threaded (Tier 1's convention, operands after ip).
-fun sv_emit_handler(f, name, ps, jit) =
+-- `fixed_ops`: when non-nil (for symbolic siblings), pre-seed operand slots to match the real handler exactly.
+fun sv_emit_handler(f, name, ps, jit, fixed_ops) =
   let ops = sv_ops jit
+  if fixed_ops != nil then for kd in fixed_ops do sv_slot(ops, kd) end end
   let bound = grow ()
   for p in ps:
-    let t = sdict_get(T_SEEN, p.t)
+    var t = sdict_get(T_SEEN, p.t)
+    if t == nil then t = sdict_get(SV_TSEEN, p.t) end
     if t == nil then die ("stack VM: no template " .. p.t) end
     let body = if (jit == false and t.interp != nil) then t.interp else t.body end
     let h = p.h
@@ -1264,7 +1346,7 @@ fun sv_each cb =
                   cd.f(b, d, k, v, ps)
                   let nm = "sv_" .. b.name .. "_d" .. str d .. (if b.bank == true then "_r" .. str k else "" end) ..
                            (if cd.nv > 1 then "_v" .. str v else "" end)
-                  cb(nm, ps, code, d, v, cd.sel)
+                  cb(nm, ps, code, d, v, cd.sel, b, k)
                   v + 1
                 end
               end
@@ -1280,7 +1362,7 @@ fun sv_each cb =
     if v <= 8 then
       let ps = grow ()
       sv_entry(v, ps)
-      cb("sv_ENTRY_" .. str v, ps, nil, 0, v, "SVS_NONE")
+      cb("sv_ENTRY_" .. str v, ps, nil, 0, v, "SVS_NONE", nil, 0)
       v + 1
     end
   end
@@ -1308,10 +1390,19 @@ fun svm_gen dir =
   let sel = buf_new ()
   let ent = buf_new ()
   let seen_sel = sdict_new 256
-  sv_each(fun (nm, ps, code, d, v, sl) do
-    opks:push (sv_emit_handler(f, nm, ps, false))
-    sv_emit_handler(fs, "st_" .. nm, ps, true)
+  let snames = grow ()
+  sv_each(fun (nm, ps, code, d, v, sl, b, k) do
+    let ok = sv_emit_handler(f, nm, ps, false, nil)
+    opks:push ok
+    sv_emit_handler(fs, "st_" .. nm, ps, true, nil)
     names:push nm
+    -- its symbolic sibling: pre-seeded with the real handler's exact operand slots
+    let sps = if b == nil then ps else ss_pieces(b, d, k, ps) end
+    let snm = "ss" .. IO.str_sub(nm, 2, nm.len - 2)
+    let sok = sv_emit_handler(f, snm, sps, false, ok)
+    if sok.len != ok.len then die ("stack VM: symbolic " .. snm .. " added operands") end
+    sv_emit_handler(fs, "st_" .. snm, sps, true, ok)
+    snames:push snm
     if code == nil then buf_put(ent, str names.len .. ", ")
     else
       buf_put(idx, "  [" .. code .. "][" .. str d .. "][" .. str v .. "] = " .. str names.len .. ",\n")
@@ -1321,9 +1412,22 @@ fun svm_gen dir =
       end
     end
   end)
+  -- the evaluator's own handlers: a leader (where paths may meet) and the exit from a nested evaluation
+  let lp = grow ()
+  sv_add(lp, "SYM_RT", [ ], [ ])
+  sv_emit_handler(f, "ss_LEADER", lp, false, nil)
+  sv_emit_handler(fs, "st_ss_LEADER", lp, true, nil)
+  let xp = grow ()
+  sv_add(xp, "SYM_EXIT", [ ], [ ])
+  sv_emit_handler(f, "ss_EXIT", xp, false, nil)
+  sv_emit_handler(fs, "st_ss_EXIT", xp, true, nil)
   buf_put(f, "const void* const svm_fn[] = {\n")
   for nm in names do buf_put(f, "  (const void*)" .. nm .. ",\n") end
-  buf_put(f, "};\nconst uint8_t svm_nops[] = {")
+  buf_put(f, "};\nconst void* const svm_sym_fn[] = {\n")
+  for nm in snames do buf_put(f, "  (const void*)" .. nm .. ",\n") end
+  buf_put(f, "};\nconst void* const svm_sym_leader = (const void*)ss_LEADER;\nconst void* const svm_sym_exit = (const void*)ss_EXIT;\n")
+  buf_put(f, "const int svm_nhandlers = " .. str names.len .. ";\n")
+  buf_put(f, "const uint8_t svm_nops[] = {")
   for o in opks do buf_put(f, str o.len .. ",") end
   buf_put(f, "};\nconst uint8_t svm_opk[][4] = {\n")
   for o in opks:
@@ -1503,6 +1607,7 @@ fun run_gen(dir, nchunks) =
     raw.decl "enum { SVS_NONE, SVS_A, SVS_A1, SVS_AUDIT, SVS_GCONST, SVS_VARARG, SVS_A0 };"
     raw.decl "enum { SVM_NV = 9 };"
     raw.decl "extern const void* const svm_fn[];\nextern const uint8_t svm_nops[];\nextern const uint8_t svm_opk[][4];"
+    raw.decl "extern const void* const svm_sym_fn[];\nextern const void* const svm_sym_leader;\nextern const void* const svm_sym_exit;\nextern const int svm_nhandlers;"
     raw.decl "extern const uint16_t svm_index[BC__COUNT][4][SVM_NV];\nextern const uint16_t svm_entry[SVM_NV];\nextern const uint8_t svm_sel[BC__COUNT];"
   end
   sem_gen:write dir
@@ -1998,7 +2103,10 @@ else if (cmd == "extract" or cmd == "extract-svm") then
     end
     run_extract(args[1], args[2], objs, keys, "", "")
   else
-    sv_each(fun (nm, ps, code, d, v, sl) do keys:push ("st_" .. nm) end)
+    sv_each(fun (nm, ps, code, d, v, sl, b, k) do keys:push ("st_" .. nm) end)
+    sv_each(fun (nm, ps, code, d, v, sl, b, k) do keys:push ("st_ss" .. IO.str_sub(nm, 2, nm.len - 2)) end)
+    keys:push "st_ss_LEADER"
+    keys:push "st_ss_EXIT"
     run_extract(args[1], args[2], objs, keys, "SVM_", "svm_")
   end
 else

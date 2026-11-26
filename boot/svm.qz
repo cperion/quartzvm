@@ -21,12 +21,16 @@ c.unit svm = do
   raw.decl "static inline int svm_nops_of(int h) { return (int)svm_nops[h]; }"
   raw.decl "static inline int svm_opk_of(int h, int i) { return (int)svm_opk[h][i]; }"
   raw.decl "static inline uint64_t svm_fn_of(int h) { return (uint64_t)(uintptr_t)svm_fn[h]; }"
+  raw.decl "static inline uint64_t svm_sym_fn_of(int h) { return (uint64_t)(uintptr_t)svm_sym_fn[h]; }"
+  raw.decl "static inline uint64_t svm_sym_rt_fn(void) { return (uint64_t)(uintptr_t)svm_sym_leader; }"
   let svm_handler       = c.ext_fn("svm_handler",       fun (c.int, c.int, c.int): c.int)
   let svm_entry_handler = c.ext_fn("svm_entry_handler", fun (c.int): c.int)
   let svm_sel_of        = c.ext_fn("svm_sel_of",        fun (c.int): c.int)
   let svm_nops_of       = c.ext_fn("svm_nops_of",       fun (c.int): c.int)
   let svm_opk_of        = c.ext_fn("svm_opk_of",        fun (c.int, c.int): c.int)
   let svm_fn_of         = c.ext_fn("svm_fn_of",         fun (c.int): c.u64)
+  let svm_sym_fn_of     = c.ext_fn("svm_sym_fn_of",     fun (c.int): c.u64)
+  let svm_sym_rt_fn     = c.ext_fn("svm_sym_rt_fn",     fun (): c.u64)
   let micro_load_builtins = c.ext_fn("micro_load_builtins", fun (): c.void)
   let grow_iter_proto     = c.ext_fn("grow_iter_proto",     fun (): c.ptr T_Proto)
 
@@ -54,6 +58,7 @@ c.unit svm = do
     h
   end
 
+  -- pos: pc -> the word a branch to that pc lands on
   static fun operand(p: ptr Proto, kind: int, ins: Ins, next: u32, code: ptr u64, pos: ptr u32): u64 =
     if kind == SVK_NLOC   then return u64 (p.nlocals) end
     if kind == SVK_A      then return u64 (i64 (ins.a)) end
@@ -66,8 +71,8 @@ c.unit svm = do
     0
   end
 
+  -- the operands of handler h at code[at] (the handler word itself is the caller's)
   static fun put(code: ptr u64, at: u32, h: int, p: ptr Proto, ins: Ins, next: u32, pos: ptr u32): void =
-    code[at] = svm_fn_of h
     for i in range(0, svm_nops_of h) do
       code[at + u32 1 + u32 i] = operand(p, svm_opk_of(h, i), ins, next, code, pos)
     end
@@ -91,16 +96,80 @@ c.unit svm = do
     let code = (ptr u64) (malloc (sizeof u64 * usize at))
     oom_check code
     var Ins none = zero
-    put(code, 0, eh, p, none, 0, pos)
+    code[0] = svm_fn_of eh; put(code, 0, eh, p, none, 0, pos)
     pc = 0
     for pc < n do
       let ins = bc_decode(p.code, pc)
       let next = pc + u32 (ins.len)
-      put(code, pos[pc], handler(p, pc, ins), p, ins, next, pos)
+      let h = handler(p, pc, ins)
+      code[pos[pc]] = svm_fn_of h; put(code, pos[pc], h, p, ins, next, pos)
       pc = next
     end
     free pos
     (ptr void) code
+  end
+
+  static fun branch_target(p: ptr Proto, pc: u32, ins: Ins): i64 =
+    let cls = int (bc_info[ins.op].cls)
+    if p.depth[pc] == 255 or (cls != CLS_JMP and cls != CLS_JF and cls != CLS_JT) then return -1 end
+    i64 pc + i64 (ins.len) + i64 (ins.a)
+  end
+
+  -- thread a proto for the symbolic VM (PE.md §9.2): the symbolic handlers (same operand layouts), a leader
+  -- word before each branch target, and a backward branch handed to the runtime (it is where a loop header is
+  -- met again). Cached on the proto.
+  export fun svm_thread_sym(p: ptr Proto): ptr SymCode =
+    if p.sym != null then return p.sym end
+    let n = p.ncode
+    let sc = (ptr SymCode) (calloc(1, sizeof SymCode)); oom_check sc
+    sc.at = (ptr u32) (malloc (sizeof u32 * usize (n + 1))); oom_check (sc.at)
+    sc.hid = (ptr i16) (calloc(usize (n + 1), sizeof i16)); oom_check (sc.hid)
+    sc.hdr = (ptr u8) (calloc(usize (n + 1), 1)); oom_check (sc.hdr)
+    let hpos = (ptr u32) (malloc (sizeof u32 * usize (n + 1))); oom_check hpos
+    for i in range(u32 0, n + 1) do sc.at[i] = lit(u32, "~0u") end
+    var u32 pc = 0
+    for pc < n do
+      let ins = bc_decode(p.code, pc)
+      let t = branch_target(p, pc, ins)
+      if t >= 0 and t <= i64 pc then sc.hdr[t] = 1 end
+      pc = pc + u32 (ins.len)
+    end
+    let eh = svm_entry_handler (int (p.nargs))
+    var u32 w = u32 1 + u32 (svm_nops_of eh)
+    pc = 0
+    for pc < n do
+      let ins = bc_decode(p.code, pc)
+      sc.at[pc] = w
+      if p.leader[pc] != 0 then w = w + 1 end
+      hpos[pc] = w
+      let h = handler(p, pc, ins)
+      sc.hid[pc] = i16 h
+      w = w + u32 1 + u32 (svm_nops_of h)
+      pc = pc + u32 (ins.len)
+    end
+    sc.n = w
+    sc.code = (ptr u64) (malloc (sizeof u64 * usize w)); oom_check (sc.code)
+    sc.rev = (ptr u32) (calloc(usize w, sizeof u32)); oom_check (sc.rev)
+    var Ins none = zero
+    sc.code[0] = svm_sym_fn_of eh; put(sc.code, 0, eh, p, none, 0, sc.at)
+    pc = 0
+    for pc < n do
+      let ins = bc_decode(p.code, pc)
+      let next = pc + u32 (ins.len)
+      if p.leader[pc] != 0 then
+        sc.code[sc.at[pc]] = svm_sym_rt_fn ()
+        sc.rev[sc.at[pc]] = (pc + u32 1) | SYMC_LEADER
+      end
+      let h = int (sc.hid[pc])
+      let t = branch_target(p, pc, ins)
+      sc.code[hpos[pc]] = select(t >= 0 and t <= i64 pc, svm_sym_rt_fn (), svm_sym_fn_of h)
+      put(sc.code, hpos[pc], h, p, ins, next, sc.at)
+      sc.rev[hpos[pc]] = pc + u32 1
+      pc = next
+    end
+    free hpos
+    p.sym = sc
+    sc
   end
 
   -- load a program onto the stack VM: builtins get their Tier 1 entries, every proto is threaded (a proto

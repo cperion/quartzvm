@@ -85,7 +85,7 @@ fun build_cli cfg =
         use_stack = use_stack, show_stats = show_stats, show_time = show_time,
         dump_path = dump_path,
         jit_tier = jit_tier, jit_nofacts = jit_nofacts, jit_nosuper = jit_nosuper,
-        jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline, jit_ct_tier = jit_ct_tier,
+        jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline,
         gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope,
         atoi = atoi, atol = atol
       ]
@@ -156,6 +156,11 @@ fun build_cli cfg =
 
       bc_init ()
       gc_init ()
+      if cfg.is_quartz then
+        if st.mode == 0 then jit_init () end
+      else
+        jit_init ()
+      end
       gc_enabled = 0
       gc_set_loading 1
       let prog = if cfg.is_quartz then lang_load(path, st.qasm_out) else asm_load path end
@@ -167,7 +172,6 @@ fun build_cli cfg =
       gc_enabled = 1
 
       let t0 = now_s ()
-      jit_init ()
       if use_stack != 0 then svm_load prog else jit_load prog end
       jit_run prog
       let t1 = now_s ()

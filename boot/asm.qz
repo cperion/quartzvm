@@ -31,7 +31,6 @@ c.unit asm_mod = do
   var u32 sym_ht_cap = 0
   var u32 sym_cap = 0
   var (ptr Val) sym_str_cache = null
-  var (ptr (fun (u32, ptr int): Val)) g_konst = null
 
   struct Lit   = [ kind = int, v = Val, name = arr char 40 ]
   struct Label = [ name = arr char 40, item = int, id = int ]
@@ -42,7 +41,9 @@ c.unit asm_mod = do
     labels = ptr Label, nlabels = int, caplabels = int,
     lbl_item = ptr int, nlbl = int, caplbl = int,
     lits = ptr Lit, nlits = u32, caplits = u32,
-    proto = ptr Proto, shell = int, linked = int, vararg = int, over = int
+    proto = ptr Proto, shell = int, linked = int, vararg = int, over = int,
+    nmap = ptr int, capnmap = int,        -- a numbered label -> its slot + 1
+    lend = arr int 16, nlend = int        -- the labels bound where the next item goes
   ]
   var (ptr FnSrc) fns = null
   var int nfns = 0
@@ -55,6 +56,22 @@ c.unit asm_mod = do
   var (ptr GBind) gb = null
   var int ngb = 0
   var (arr char 40) entry_name = "main"
+
+  -- built-in heap objects from meta_init(), snapshotted at asm_begin (PE.md §12)
+  struct MetaObj = [ h = ptr ObjHeader, parent = int, sym = u32, shape0 = u32 ]
+  var (ptr MetaObj) meta_objs = null
+  var int nmeta_objs = 0
+  var int capmeta_objs = 0
+
+  -- declarative compile-time heap objects in `.qasm` (`data` and `set.*`, PE.md §12)
+  enum DataKind = [ DK_TABLE = 0, DK_GROW = 1, DK_CLO = 2, DK_PATH = 3 ]
+  enum SetKind  = [ SK_FIELD = 0, SK_META = 1, SK_GROW = 2, SK_UPV = 3 ]
+  struct DataDecl = [ g = u32, kind = int, arg = int, base = Lit, sym = u32, line = int ]
+  struct DataSet  = [ kind = int, obj = Lit, sym = u32, idx = u32, val = Lit, vals = ptr Lit, nvals = int, line = int ]
+  var (ptr DataDecl) ddecls = null
+  var int nddecls = 0
+  var (ptr DataSet) dsets = null
+  var int ndsets = 0
 
   enum QTokKind = [ QT_EOF = 0, QT_NL = 1, QT_ID = 2, QT_META = 3, QT_NUM = 4, QT_STR = 5, QT_PUNCT = 6 ]
   struct QTok = [ k = int, line = int, s = ptr char ]
@@ -208,10 +225,6 @@ c.unit asm_mod = do
     id
   end
 
-  export fun asm_set_consts(get: ptr (fun (u32, ptr int): Val)): void =
-    g_konst = get
-  end
-
   static fun parse_lit_str(s: cstr): Lit =
     var Lit l = [ kind = 0, v = V_NIL, name = "" ]
     if strcmp(s, "nil") == 0 then l.v = V_NIL
@@ -359,8 +372,11 @@ c.unit asm_mod = do
   end
 
   static fun intern_lbl_num(f: ptr FnSrc, num: int): int =
-    for j in range(0, f.nlabels) do
-      if f.labels[j].item == num then return f.labels[j].id end
+    if num >= 0 and num < f.capnmap and f.nmap[num] != 0 then return f.nmap[num] - 1 end
+    if num < 0 then
+      for j in range(0, f.nlabels) do
+        if f.labels[j].name[0] == 0 and f.labels[j].item == num then return f.labels[j].id end
+      end
     end
     if f.nlabels == f.caplabels then
       f.caplabels = select(f.caplabels != 0, f.caplabels * 2, 16)
@@ -370,6 +386,16 @@ c.unit asm_mod = do
     f.labels[f.nlabels].name[0] = 0
     f.labels[f.nlabels].item = num
     f.labels[f.nlabels].id = slot
+    if num >= 0 then
+      if num >= f.capnmap then
+        var int nc = select(f.capnmap != 0, f.capnmap, 64)
+        for nc <= num do nc = nc * 2 end
+        f.nmap = (ptr int) (realloc(f.nmap, sizeof int * usize nc))
+        for k in range(f.capnmap, nc) do f.nmap[k] = 0 end
+        f.capnmap = nc
+      end
+      f.nmap[num] = slot + 1
+    end
     f.nlabels = f.nlabels + 1
     slot
   end
@@ -388,6 +414,7 @@ c.unit asm_mod = do
       f.items = (ptr PbItem) (realloc(f.items, sizeof PbItem * usize (f.capitems)))
     end
     let it = ref (f.items[f.nitems]); f.nitems = f.nitems + 1
+    f.nlend = 0
     it.op = op; it.a = a; it.kind = kind; it.lbl = lbl_slot; it.is_long = 0; it.pos = 0
     if kind == ARG_I and (a < -128 or a > 127) then
       if a < -32768 or a > 32767 then die("immediate %d out of range (use a constant)", int a) end
@@ -907,15 +934,6 @@ c.unit asm_mod = do
       var Lit l = [ kind = 0, v = mk_int (i32 (intern_sym (n.s))), name = "" ]
       return l
     end
-    if n.k == QN_CALL and n.nkids == 2 and n.kids[0].k == QN_ATOM and strcmp(n.kids[0].s, "ct") == 0 then
-      var int ok = 0
-      let k = ulong (parse_int (q_need_atom(n.kids[1], "ct index")))
-      if g_konst == null then die("unknown comptime constant (ct %lu)", k) end
-      let v = g_konst(u32 k, ref ok)
-      if ok == 0 then die("unknown comptime constant (ct %lu)", k) end
-      var Lit l = [ kind = 0, v = v, name = "" ]
-      return l
-    end
     parse_lit_str (q_need_atom(n, "literal"))
   end
   static fun grow_kind_of(s: cstr): int =
@@ -1262,6 +1280,46 @@ c.unit asm_mod = do
     if p.mutates_upv != 0 then P.upv_immutable = 0 end
   end
 
+  static fun meta_obj_find(h: ptr ObjHeader): int =
+    for i in range(0, nmeta_objs) do if meta_objs[i].h == h then return i end end
+    -1
+  end
+  static fun meta_obj_add(h: ptr ObjHeader, parent: int, sym: u32): int =
+    let idx = meta_obj_find h
+    if idx >= 0 then return idx end
+    if nmeta_objs == capmeta_objs then
+      capmeta_objs = select(capmeta_objs != 0, capmeta_objs * 2, 128)
+      meta_objs = (ptr MetaObj) (realloc(meta_objs, sizeof MetaObj * usize capmeta_objs)); oom_check meta_objs
+    end
+    let i = nmeta_objs; nmeta_objs = nmeta_objs + 1
+    meta_objs[i].h = h; meta_objs[i].parent = parent; meta_objs[i].sym = sym
+    meta_objs[i].shape0 = select(h.type == OBJ_TABLE, h.aux, u32 0)
+    i
+  end
+  fun asm_slot_of(t, i) = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
+  static fun snapshot_meta_root(root: ptr ObjTable): void =
+    nmeta_objs = 0
+    meta_obj_add((ptr ObjHeader) root, -1, 0)
+    var int qi = 0
+    for qi < nmeta_objs do
+      let h = meta_objs[qi].h
+      if h.type == OBJ_TABLE then
+        let t = obj_as(ObjTable, h)
+        let sh = t.h.aux
+        for i in range(u32 0, shape_nfields sh) do
+          let v = asm_slot_of(t, i)
+          if is_ptr v and not (is_str v) then meta_obj_add(as_hdr v, qi, shape_field_sym(sh, int i)) end
+        end
+        let mt = shape_meta sh
+        if mt != null then meta_obj_add((ptr ObjHeader) mt, qi, SYM_META) end
+      else if h.type == OBJ_GROW then
+        let g = obj_as(ObjGrow, h)
+        if g.meta != null then meta_obj_add((ptr ObjHeader) (g.meta), qi, SYM_META) end
+      end end
+      qi = qi + 1
+    end
+  end
+
   export fun asm_begin(path: cstr): void =
     g_path = path
     if g_begun != 0 then return end
@@ -1274,7 +1332,9 @@ c.unit asm_mod = do
       "@not", "@and", "@or"
     ] do intern_sym sym_nm end
     let gm = add_global("__meta", 1)
-    g_globals[gm] = mk_ptr (meta_init ())
+    let root = meta_init ()
+    g_globals[gm] = mk_ptr root
+    snapshot_meta_root root
     P.upv_immutable = 1
     g_prog = ref P
   end
@@ -1353,6 +1413,39 @@ c.unit asm_mod = do
         f.shell = 0
         emit_block(f, body); return
       end
+      if strcmp(kw, "set.field") == 0 then
+        if st.nkids != 4 then die "set.field obj sym.f val" end
+        dsets = (ptr DataSet) (realloc(dsets, sizeof DataSet * usize (ndsets + 1)))
+        let ds = ref (dsets[ndsets]); ndsets = ndsets + 1; memset(ds, 0, sizeof DataSet)
+        ds.kind = SK_FIELD; ds.obj = q_parse_lit (st.kids[1])
+        ds.sym = intern_sym (q_need_sym(st.kids[2], "set.field"))
+        ds.val = q_parse_lit (st.kids[3]); ds.line = g_line; return
+      end
+      if strcmp(kw, "set.meta") == 0 then
+        if st.nkids != 3 then die "set.meta obj meta" end
+        dsets = (ptr DataSet) (realloc(dsets, sizeof DataSet * usize (ndsets + 1)))
+        let ds = ref (dsets[ndsets]); ndsets = ndsets + 1; memset(ds, 0, sizeof DataSet)
+        ds.kind = SK_META; ds.obj = q_parse_lit (st.kids[1]); ds.val = q_parse_lit (st.kids[2]); ds.line = g_line
+        P.has_meta = 1; return
+      end
+      if strcmp(kw, "set.grow") == 0 then
+        if st.nkids != 3 or st.kids[2].k != QN_LIST then die "set.grow obj [v0, ...]" end
+        dsets = (ptr DataSet) (realloc(dsets, sizeof DataSet * usize (ndsets + 1)))
+        let ds = ref (dsets[ndsets]); ndsets = ndsets + 1; memset(ds, 0, sizeof DataSet)
+        ds.kind = SK_GROW; ds.obj = q_parse_lit (st.kids[1]); ds.line = g_line
+        let ls = st.kids[2]; ds.nvals = ls.nkids
+        ds.vals = (ptr Lit) (malloc (sizeof Lit * usize (select(ds.nvals > 0, ds.nvals, 1))))
+        for i in range(0, ds.nvals) do ds.vals[i] = q_parse_lit (ls.kids[i]) end
+        return
+      end
+      if strcmp(kw, "set.upv") == 0 then
+        if st.nkids != 4 then die "set.upv clo idx val" end
+        dsets = (ptr DataSet) (realloc(dsets, sizeof DataSet * usize (ndsets + 1)))
+        let ds = ref (dsets[ndsets]); ndsets = ndsets + 1; memset(ds, 0, sizeof DataSet)
+        ds.kind = SK_UPV; ds.obj = q_parse_lit (st.kids[1])
+        ds.idx = u32 (parse_int (q_need_atom(st.kids[2], "upv index")))
+        ds.val = q_parse_lit (st.kids[3]); ds.line = g_line; return
+      end
       die("unknown top-level form '%s'", kw)
     end
     if st.k == QN_BIND then
@@ -1360,6 +1453,27 @@ c.unit asm_mod = do
       let rhs = st.kids[0]
       if rhs.k != QN_CALL or rhs.kids[0].k != QN_ATOM then die("invalid top-level declaration for '%s'", name) end
       let kw = cstr (rhs.kids[0].s)
+      if strcmp(kw, "data") == 0 then
+        if rhs.nkids < 2 then die("data %s = ...", name) end
+        let g = add_global(name, 1)
+        ddecls = (ptr DataDecl) (realloc(ddecls, sizeof DataDecl * usize (nddecls + 1)))
+        let dd = ref (ddecls[nddecls]); nddecls = nddecls + 1; memset(dd, 0, sizeof DataDecl)
+        dd.g = g; dd.line = g_line
+        let fk = q_need_atom(rhs.kids[1], "data kind")
+        if strcmp(fk, "table") == 0 then dd.kind = DK_TABLE
+        else if strcmp(fk, "grow") == 0 then
+          if rhs.nkids != 3 then die "data <name> = grow <kind>" end
+          dd.kind = DK_GROW; dd.arg = grow_kind_of (q_need_atom(rhs.kids[2], "grow kind"))
+        else if strcmp(fk, "clo") == 0 then
+          if rhs.nkids != 3 then die "data <name> = clo <fn>" end
+          dd.kind = DK_CLO; dd.base = q_parse_lit (rhs.kids[2])
+        else if strcmp(fk, "path") == 0 then
+          if rhs.nkids != 4 then die "data <name> = path <base> sym.<f>" end
+          dd.kind = DK_PATH; dd.base = q_parse_lit (rhs.kids[2])
+          dd.sym = intern_sym (q_need_sym(rhs.kids[3], "path"))
+        else die("unknown data form '%s'", fk) end end end end
+        return
+      end
       if strcmp(kw, "global") == 0 or strcmp(kw, "const") == 0 then
         let isconst = int (kw[0] == char "c")
         if rhs.nkids != 2 then die("%s %s = <init>", kw, name) end
@@ -1445,13 +1559,68 @@ c.unit asm_mod = do
     let f = ref (fns[i])
     f.nargs = nargs; f.nupv = nupv; f.vararg = vararg; f.over = over
     f.shell = 0; f.linked = 0
-    f.nitems = 0; f.nlabels = 0; f.nlbl = 0; f.nlits = 0
+    f.nitems = 0; f.nlabels = 0; f.nlbl = 0; f.nlits = 0; f.nlend = 0
+    for k in range(0, f.capnmap) do f.nmap[k] = 0 end
     make_proto i
     i
   end
 
+  -- rebuild the function of an existing proto (its residue, PE.md §8): the same Proto, relinked by
+  -- asm_fn_finish; -1 if the proto was not assembled here
+  export fun asm_fn_reopen(p: ptr Proto): int =
+    for i in range(0, nfns) do
+      if fns[i].proto == p and fns[i].shell == 0 then
+        let f = ref (fns[i])
+        f.linked = 0; f.nitems = 0; f.nlabels = 0; f.nlbl = 0; f.nlits = 0; f.nlend = 0
+        for k in range(0, f.capnmap) do f.nmap[k] = 0 end
+        return i
+      end
+    end
+    -1
+  end
+
+  export fun asm_fn_proto(fid: int): ptr Proto = fns[fid].proto
+
+  -- the function assembled for a proto, or -1
+  export fun asm_fn_of(p: ptr Proto): int =
+    for i in range(0, nfns) do if fns[i].proto == p and fns[i].shell == 0 then return i end end
+    -1
+  end
+  -- a function's constants (the values; a constant naming a function is resolved when it is linked)
+  export fun asm_fn_nconsts(fid: int): int = int (fns[fid].nlits)
+  export fun asm_fn_const_at(fid: int, i: int): Val =
+    select(fns[fid].lits[i].kind == 0, fns[fid].lits[i].v, V_NIL)
+  end
+  export fun asm_fn_uses_global(fid: int, g: u32): int =
+    let f = ref (fns[fid])
+    for i in range(0, f.nitems) do
+      let op = f.items[i].op
+      if (op == BC_GETG or op == BC_SETG) and u32 (f.items[i].a) == g then return 1 end
+    end
+    0
+  end
+  -- a proto leaves the program (nothing reaches it)
+  export fun asm_drop_proto(p: ptr Proto): void =
+    for i in range(0, P.nprotos) do
+      if P.protos[i] == p then
+        for k in range(i, P.nprotos - 1) do P.protos[k] = P.protos[k + 1]; P.protos[k].id = u16 k end
+        P.nprotos = P.nprotos - 1
+        return
+      end
+    end
+  end
+
+  -- the items emitted so far, and dropping those after (labels bound past the mark are bound again)
+  export fun asm_fn_mark(fid: int): int = fns[fid].nitems
+  export fun asm_fn_rewind(fid: int, mark: int): void =
+    fns[fid].nitems = mark; fns[fid].nlend = 0
+  end
+
   export fun asm_fn_op(fid: int, op: int, a: i32): void =
     let f = ref (fns[fid])
+    if op == BC_SCOPE_EXIT and f.nlend == 0 and f.nitems > 0 and f.items[f.nitems - 1].op == BC_SCOPE_ENTER and f.items[f.nitems - 1].a == a then
+      f.nitems = f.nitems - 1; return
+    end
     if op == BC_GETG and a == 0 then P.has_meta_root = 1 end
     if op == BC_SETF and a == i32 SYM_META then P.has_meta = 1 end
     add_item_raw(f, op, a, int (bc_info[op].kind), -1)
@@ -1470,7 +1639,19 @@ c.unit asm_mod = do
   export fun asm_fn_bind(fid: int, lbl: int): void =
     let f = ref (fns[fid])
     let slot = intern_lbl_num(f, lbl)
+    -- a jump to the next item is no jump: it goes, and the labels bound to it or just after it land here
+    if f.nitems > 0 and f.items[f.nitems - 1].op == BC_JMP and f.items[f.nitems - 1].lbl == slot then
+      let was = f.nitems
+      f.nitems = f.nitems - 1
+      if f.nlend >= 16 then
+        for j in range(0, f.nlbl) do if f.lbl_item[j] == was then f.lbl_item[j] = f.nitems end end
+      else
+        for j in range(0, f.nlend) do f.lbl_item[f.lend[j]] = f.nitems end
+      end
+    end
     f.lbl_item[slot] = f.nitems
+    if f.nlend < 16 then f.lend[f.nlend] = slot end
+    f.nlend = f.nlend + 1
   end
 
   export fun asm_fn_const_val(fid: int, v: Val): u32 =
@@ -1491,7 +1672,7 @@ c.unit asm_mod = do
     f.proto
   end
 
-  -- Disassemble any verified Program to clean, valid standalone `.qasm`
+  -- Disassemble any verified Program to clean, valid standalone `.qasm` (including known heap objects, PE.md §12)
   static fun dump_str_lit(out: ptr FILE, s: cstr, len: u32): void =
     fputc(int (char "\""), out)
     for i in range(u32 0, len) do
@@ -1507,6 +1688,69 @@ c.unit asm_mod = do
       end
     end
     fputc(int (char "\""), out)
+  end
+
+  -- collected compile-time heap objects for asm_dump
+  struct DumpObj = [ h = ptr ObjHeader, mi = int, id = int ]
+  var (ptr DumpObj) d_objs = null
+  var int nd_objs = 0
+  var int capd_objs = 0
+
+  static fun d_find(h: ptr ObjHeader): int =
+    for i in range(0, nd_objs) do if d_objs[i].h == h then return i end end
+    -1
+  end
+  static fun d_name(out: ptr FILE, idx: int): void =
+    if d_objs[idx].h == as_hdr (g_globals[0]) then fputs("__meta", out); return end
+    fprintf(out, "_k%d", d_objs[idx].id)
+  end
+  static fun d_collect(v: Val): void =
+    if not (is_ptr v) or is_str v then return end
+    let h = as_hdr v
+    if h.type == OBJ_CLOSURE then
+      let cl = obj_as(ObjClosure, h)
+      if cl.h.aux == 0 and cl.proto.cfunc == null then return end
+    end
+    if d_find h >= 0 then return end
+    let mi = meta_obj_find h
+    if mi >= 0 and meta_objs[mi].parent >= 0 then
+      d_collect (mk_ptr (meta_objs[meta_objs[mi].parent].h))
+    end
+    if d_find h >= 0 then return end
+    if nd_objs == capd_objs then
+      capd_objs = select(capd_objs != 0, capd_objs * 2, 64)
+      d_objs = (ptr DumpObj) (realloc(d_objs, sizeof DumpObj * usize capd_objs)); oom_check d_objs
+    end
+    let idx = nd_objs; nd_objs = nd_objs + 1
+    d_objs[idx].h = h; d_objs[idx].mi = mi; d_objs[idx].id = idx
+    if mi >= 0 then
+      -- only walk added/changed fields of a mutated built-in table (never `__meta` itself)
+      if h != as_hdr (g_globals[0]) and h.type == OBJ_TABLE and h.aux != meta_objs[mi].shape0 then
+        let t = obj_as(ObjTable, h); let sh = t.h.aux
+        for i in range(u32 0, shape_nfields sh) do
+          let sym = shape_field_sym(sh, int i)
+          let fv = asm_slot_of(t, i)
+          if shape_find(meta_objs[mi].shape0, sym) >= 0 and is_ptr fv and meta_obj_find (as_hdr fv) >= 0 then continue () end
+          d_collect fv
+        end
+        let mt = shape_meta sh
+        if mt != null then d_collect (mk_ptr mt) end
+      end
+      return
+    end
+    if h.type == OBJ_TABLE then
+      let t = obj_as(ObjTable, h); let sh = t.h.aux
+      for i in range(u32 0, shape_nfields sh) do d_collect (asm_slot_of(t, i)) end
+      let mt = shape_meta sh
+      if mt != null then d_collect (mk_ptr mt) end
+    else if h.type == OBJ_GROW then
+      let g = obj_as(ObjGrow, h)
+      if g.meta != null then d_collect (mk_ptr (g.meta)) end
+      if g.h.aux == GK_VAL then for i in range(u32 0, g.len) do d_collect (((ptr Val) (g.data))[i]) end end
+    else if h.type == OBJ_CLOSURE then
+      let cl = obj_as(ObjClosure, h)
+      for i in range(u32 0, cl.h.aux) do d_collect (cl.upv[i]) end
+    end end end
   end
 
   static fun dump_const(out: ptr FILE, v: Val): void =
@@ -1526,18 +1770,44 @@ c.unit asm_mod = do
     end
     if is_obj(v, OBJ_CLOSURE) then
       let cl = as_ptr(ObjClosure, v)
-      fputs(cl.proto.name, out); return
+      if cl.h.aux == 0 and cl.proto.cfunc == null then fputs(cl.proto.name, out); return end
     end
-    var (arr char 64) d = zero
-    vm_format(v, d, sizeof d)
-    fprintf(out, "nil -- [[comptime: %s]]", d)
+    if is_ptr v then
+      let idx = d_find (as_hdr v)
+      if idx >= 0 then d_name(out, idx); return end
+    end
+    fputs("nil", out)
   end
 
   export fun asm_dump(prog: ptr Program, out: ptr FILE): void =
-    fputs("module:\n", out)
-    for i in range(u32 1, prog.nglobals) do
-      fprintf(out, "  global %s = nil\n", prog.gnames[i])
+    nd_objs = 0
+    -- mark which mutable globals are actually referenced by the residue
+    let gused = (ptr u8) (calloc(usize (select(prog.nglobals > 0, prog.nglobals, u32 1)), 1)); oom_check gused
+    for i in range(0, prog.nprotos) do
+      let q = prog.protos[i]
+      if q.cfunc != null or q.code == null or q.name[0] == char "@" then continue () end
+      var u32 pc = 0
+      for pc < q.ncode do
+        let ins = bc_decode(q.code, pc)
+        if (ins.op == BC_GETG or ins.op == BC_SETG) and u32 (ins.a) < prog.nglobals then gused[ins.a] = 1 end
+        pc = pc + u32 (ins.len)
+      end
     end
+    -- collect every known heap object referenced by constants, used globals, or mutated built-in tables
+    for i in range(0, nmeta_objs) do
+      let h = meta_objs[i].h
+      if h.type == OBJ_TABLE and h.aux != meta_objs[i].shape0 and h != as_hdr (g_globals[0]) then
+        d_collect (mk_ptr h)
+      end
+    end
+    for i in range(u32 1, prog.nglobals) do if gused[i] != 0 then d_collect (g_globals[i]) end end
+    for i in range(0, prog.nprotos) do
+      let q = prog.protos[i]
+      if q.cfunc != null or q.code == null or q.name[0] == char "@" then continue () end
+      for k in range(u32 0, q.nconsts) do d_collect (q.consts[k]) end
+    end
+    let (arr cstr 5) gk_names = [ "val", "u8", "i32", "f64", "boxed" ]
+    fputs("module:\n", out)
     for i in range(0, prog.nprotos) do
       let q = prog.protos[i]
       if q.cfunc != null or q.code == null or q.name[0] == char "@" then continue () end
@@ -1553,7 +1823,72 @@ c.unit asm_mod = do
       end
       fprintf(out, "  proto %s = %s\n", q.name, spec)
     end
-    let (arr cstr 5) gk_names = [ "val", "u8", "i32", "f64", "boxed" ]
+    -- Pass 1: declare compile-time heap objects & built-in paths
+    for i in range(0, nd_objs) do
+      let h = d_objs[i].h
+      if h == as_hdr (g_globals[0]) then continue () end
+      fputs("  data ", out); d_name(out, i); fputs(" = ", out)
+      if d_objs[i].mi >= 0 then
+        let pi = d_find (meta_objs[meta_objs[d_objs[i].mi].parent].h)
+        fputs("path ", out); d_name(out, pi)
+        fprintf(out, " sym.%s\n", prog.syms[meta_objs[d_objs[i].mi].sym])
+      else if h.type == OBJ_TABLE then fputs("table ()\n", out)
+      else if h.type == OBJ_GROW then fprintf(out, "grow %s\n", gk_names[select(h.aux < 5, h.aux, u32 0)])
+      else if h.type == OBJ_CLOSURE then fprintf(out, "clo %s\n", (obj_as(ObjClosure, h)).proto.name)
+      else fputs("table ()\n", out) end end end end
+    end
+    -- Pass 2: populate fields, metas, grow elements, closure upvalues
+    for i in range(0, nd_objs) do
+      let h = d_objs[i].h
+      if h == as_hdr (g_globals[0]) then continue () end
+      let mi = d_objs[i].mi
+      if mi >= 0 and not (h.type == OBJ_TABLE and h.aux != meta_objs[mi].shape0) then continue () end
+      if h.type == OBJ_TABLE then
+        let t = obj_as(ObjTable, h); let sh = t.h.aux
+        let mt = shape_meta sh
+        if mt != null then
+          fputs("  set.meta ", out); d_name(out, i); fputc(32, out); dump_const(out, mk_ptr mt); fputc(10, out)
+        end
+        for fi in range(u32 0, shape_nfields sh) do
+          let sym = shape_field_sym(sh, int fi)
+          let fv = asm_slot_of(t, fi)
+          if mi >= 0 and shape_find(meta_objs[mi].shape0, sym) >= 0 and is_ptr fv and meta_obj_find (as_hdr fv) >= 0 then
+            continue ()
+          end
+          fputs("  set.field ", out); d_name(out, i)
+          fprintf(out, " sym.%s ", prog.syms[sym]); dump_const(out, fv); fputc(10, out)
+        end
+      else if h.type == OBJ_GROW then
+        let g = obj_as(ObjGrow, h)
+        if g.meta != null then
+          fputs("  set.meta ", out); d_name(out, i); fputc(32, out); dump_const(out, mk_ptr (g.meta)); fputc(10, out)
+        end
+        if g.len > 0 then
+          fputs("  set.grow ", out); d_name(out, i); fputs(" [", out)
+          for gi in range(u32 0, g.len) do
+            if gi > 0 then fputs(", ", out) end
+            if g.h.aux == GK_U8 then fprintf(out, "%u", u32 (((ptr u8) (g.data))[gi]))
+            else if g.h.aux == GK_I32 then fprintf(out, "%d", int (((ptr i32) (g.data))[gi]))
+            else if g.h.aux == GK_F64 then dump_const(out, val_mkdbl (((ptr f64) (g.data))[gi]))
+            else dump_const(out, ((ptr Val) (g.data))[gi]) end end end
+          end
+          fputs("]\n", out)
+        end
+      else if h.type == OBJ_CLOSURE then
+        let cl = obj_as(ObjClosure, h)
+        for ui in range(u32 0, cl.h.aux) do
+          fputs("  set.upv ", out); d_name(out, i)
+          fprintf(out, " %u ", ui); dump_const(out, cl.upv[ui]); fputc(10, out)
+        end
+      end end end
+    end
+    for i in range(u32 1, prog.nglobals) do
+      if gused[i] == 0 then continue () end
+      fprintf(out, "  global %s = ", prog.gnames[i])
+      dump_const(out, g_globals[i])
+      fputc(10, out)
+    end
+    free gused
     for i in range(0, prog.nprotos) do
       let q = prog.protos[i]
       if q.cfunc != null or q.code == null or q.name[0] == char "@" then continue () end
@@ -1663,32 +1998,6 @@ c.unit asm_mod = do
     last
   end
 
-  export fun asm_mark(): int = nfns
-
-  export fun asm_pop_thunk(mark: int): void =
-    if mark < 0 or mark >= nfns then return end
-    for i in down(nfns, mark) do
-      let p = fns[i].proto
-      if p != null then
-        for j in down(P.nprotos, 0) do
-          if P.protos[j] == p then
-            for k in range(j, P.nprotos - 1) do
-              P.protos[k] = P.protos[k + 1]; P.protos[k].id = u16 k
-            end
-            P.nprotos = P.nprotos - 1
-            break ()
-          end
-        end
-      end
-      free (fns[i].items); free (fns[i].labels); free (fns[i].lbl_item); free (fns[i].lits)
-      if p != null then
-        free (p.code); free (p.depth); free (p.leader); free (p.nver)
-        free (p.live); free (p.ret_live); free (p.consts); free p
-      end
-    end
-    nfns = mark
-  end
-
   export fun asm_finish(entry: cstr): ptr Program =
     P.entry = null
     let e = find_src entry
@@ -1732,15 +2041,41 @@ c.unit asm_mod = do
     let first = parse_str src
     free src
     for i in range(first, nfns) do make_proto i end
+    -- reconstruct known compile-time heap objects (PE.md §12)
+    gc_immortal_begin ()
+    for i in range(0, nddecls) do
+      let dd = ref (ddecls[i]); g_line = dd.line
+      if dd.kind == DK_TABLE then g_globals[dd.g] = mk_ptr (table_new_unrooted ())
+      else if dd.kind == DK_GROW then g_globals[dd.g] = mk_ptr (grow_new(u8 (dd.arg), 0, null, null))
+      else if dd.kind == DK_CLO then
+        let fi = find_src (dd.base.name)
+        if fi < 0 then die("unknown function '%s' in data clo", dd.base.name) end
+        g_globals[dd.g] = mk_ptr (closure_new_upv (fns[fi].proto))
+      else
+        let base = resolve_lit (ref (dd.base))
+        g_globals[dd.g] = vm_getf(dd.sym, base)
+      end end end
+    end
+    for i in range(0, ndsets) do
+      let ds = ref (dsets[i]); g_line = ds.line
+      var Val ov = resolve_lit (ref (ds.obj))
+      if ds.kind == SK_FIELD then table_set_slot(ref ov, ds.sym, resolve_lit (ref (ds.val)), null, null, 0, 0)
+      else if ds.kind == SK_META then table_set_slot(ref ov, SYM_META, resolve_lit (ref (ds.val)), null, null, 0, 0)
+      else if ds.kind == SK_GROW then
+        for k in range(0, ds.nvals) do grow_push_raw(ov, resolve_lit (ref (ds.vals[k])), null) end
+      else vm_setu(ds.idx, ov, resolve_lit (ref (ds.val))) end end end
+    end
+    gc_immortal_end ()
     for j in range(0, ngb) do
       g_line = gb[j].line
-      if gb[j].l.kind == 2 or (gb[j].l.kind == 3 and find_src (gb[j].l.name) < 0) then
-        die "a global cannot be initialized from another global"
-      end
+      if gb[j].l.kind == 2 then
+        let g = find_global (gb[j].l.name)
+        if g < 0 or P.gconst[g] == 0 then die "a global cannot be initialized from another mutable global" end
+      else if gb[j].l.kind == 3 and find_src (gb[j].l.name) < 0 then
+        let g = find_global (gb[j].l.name)
+        if g < 0 or P.gconst[g] == 0 then die "a global cannot be initialized from another global" end
+      end end
       g_globals[gb[j].g] = resolve_lit (ref (gb[j].l))
-      if is_obj(g_globals[gb[j].g], OBJ_CLOSURE) and (as_ptr(ObjClosure, g_globals[gb[j].g])).proto.nupv > 0 then
-        die "global cannot be initialized with a closure that requires upvalues"
-      end
     end
     g_line = 0
     for i in range(first, nfns) do link_fn i end

@@ -59,7 +59,6 @@ c.unit jit = do
   define UBUF_CAP         = 8
   define MAX_INLINE_DEPTH = 4
   define MAX_SELF_INLINE  = 4
-  define CT_VCAP          = lit(u32, "512u")
 
   struct JitStats = [
     versions = u64, stubs = u64, peeks = u64, overflows = u64, inlined = u64,
@@ -132,7 +131,6 @@ c.unit jit = do
   export var int jit_trace       = 0
   export var int jit_ready       = 0
   export var int jit_self_inline = MAX_SELF_INLINE
-  export var int jit_ct_tier     = 0      -- tier for comptime runs: 0 = copy-and-patch JIT, 1 = interpreter
 
   -- Static state
   var (arr (const i8) 11) FHOME = [ 0, 1, 2, 3, 4, -1, -1, -1, 5, 6, 7 ]
@@ -145,7 +143,6 @@ c.unit jit = do
   var (ptr u8) jmeta_end = null
   var (ptr (ptr VEnt)) vtab = null
   var u32 vcap = lit(u32, "1u << 16")
-  var u32 vcap_cur = lit(u32, "1u << 16")
   var (ptr (const JitState)) vcache_ptr = null
   var u64 vcache_hash = 0
   var usize vcache_len = 0
@@ -159,14 +156,12 @@ c.unit jit = do
   var (ptr (ptr u8)) eend = ref code_end
   var int dry = 0
   var u32 dry_writes = 0
-  var (ptr u8) error_stack_code = null; var (ptr u8) error_stack_int = null
-  var (ptr u8) error_type_code  = null; var (ptr u8) error_type_int  = null
-  var (ptr u8) error_bounds_code = null; var (ptr u8) error_bounds_int = null
+  var (ptr u8) error_stack_code = null
+  var (ptr u8) error_type_code  = null
+  var (ptr u8) error_bounds_code = null
   var (ptr u8) micro_int_cur = null; var (ptr u8) micro_int_end = null
   var (arr Site 16) g_sites = zero
   var int g_nsites = 0
-  var int jit_ct_mode = 0
-  var (ptr (ptr VEnt)) ct_vtab = null
   var pthread_mutex_t jit_mu = PTHREAD_MUTEX_INITIALIZER
   var uintptr main_tls_base = 0
   var (arr PendingOp 8) ubuf = zero
@@ -618,7 +613,7 @@ c.unit jit = do
   static fun vlookup(k: ptr (const JitState)): ptr u8 =
     let n = ser(k, vcache_buf)
     let h = fnv(vcache_buf, n)
-    var (ptr VEnt) e = vtab[h & u64 (vcap_cur - 1)]
+    var (ptr VEnt) e = vtab[h & u64 (vcap - 1)]
     for e != null do
       if usize (e.klen) == n and memcmp(e.key, vcache_buf, n) == 0 then vcache_ptr = null; return e.code end
       e = e.next
@@ -633,62 +628,15 @@ c.unit jit = do
     else n = ser(k, vcache_buf); h = fnv(vcache_buf, n) end
     let e = (ptr VEnt) (jit_alloc (sizeof VEnt + n))
     e.code = code; e.klen = u16 n; memcpy(e.key, vcache_buf, n)
-    let idx = u32 (h & u64 (vcap_cur - 1))
+    let idx = u32 (h & u64 (vcap - 1))
     e.next = vtab[idx]; vtab[idx] = e
     st.versions = st.versions + 1
     if jit_profile != 0 then prof_next_leader = 1 end
   end
 
   -- ==========================================================================
-  -- Comptime Sandbox Guards & Two-Backend Emission (Tier-0 JIT & Tier-1 Interp)
+  -- Two-Backend Emission (Tier-0 JIT & Tier-1 Interp)
   -- ==========================================================================
-  static fun ct_cfunc_ok(p: ptr Proto): int =
-    int (strcmp(p.name, "union") == 0 or strcmp(p.name, "extern") == 0 or strcmp(p.name, "@type.@call") == 0)
-  end
-
-  static fun ct_emit_abandon(): void = t0(UOP_CT_ABANDON)
-
-  static fun ct_const_ok(v: Val, is_mut: int): int =
-    if not is_ptr v then return 1 end
-    let o = as_hdr v
-    if (o.flags & OF_CT_FRESH) != 0 then
-      var (ptr ObjTable) m = null
-      if o.type == OBJ_TABLE then m = shape_meta (o.aux)
-      else if o.type == OBJ_GROW then m = ((ptr ObjGrow) o).meta end end
-      if m == null or m == g_type_meta or m == g_union_meta or m == g_arrow_meta then return 1 end
-      for hop in range(0, 16) do
-        if m == null then break () end
-        if (m.h.flags & OF_CT_FRESH) == 0 then return 0 end
-        let g = table_get(m, SYM_AT_GET)
-        if not is_obj(g, OBJ_TABLE) then return 1 end
-        let gt = as_ptr(ObjTable, g)
-        if (gt.h.flags & OF_CT_FRESH) == 0 then return 0 end
-        m = shape_meta (gt.h.aux)
-      end
-      return int (m == null)
-    end
-    if is_mut != 0 then return 0 end
-    if o == as_hdr (g_globals[0]) or o.type == OBJ_CLOSURE then return 1 end
-    if o.type == OBJ_TABLE then
-      let m = shape_meta (o.aux)
-      if m == g_type_meta or m == g_union_meta or m == g_arrow_meta then return 1 end
-    end
-    0
-  end
-
-  static fun ct_emit_guard(js: ptr JitState, slot: int, is_mut: int): void =
-    let f = fact(js, slot)
-    if f.kind == K_CONST then
-      if ct_const_ok(f.u.val, is_mut) == 0 then ct_emit_abandon () end
-      return
-    end
-    if f.kind == K_VCLO then return end
-    if f.kind == K_TYPED and (f.tag == TG_INT or f.tag == TG_DBL or f.tag == TG_NIL or f.tag == TG_BOOL or (is_mut == 0 and f.tag == TG_CLOSURE)) then
-      return
-    end
-    tA(U1(UOP_CT_CHECK, phys(js, slot)), select(f.rep == REP_PTR, 1, 0) | (is_mut << 1))
-  end
-
   static fun write_reloc(P: ptr u8, kind: int, S: u64, add: i64): void =
     switch (kind):
       case(RK_ABS64, RK_WORD) do
@@ -807,7 +755,7 @@ c.unit jit = do
     for i in range(0, g_nsites) do
       if g_sites[i].insn_end == null and g_sites[i].insn == p then g_sites[i].insn_end = curp[0] end
     end
-    if cur_inline_n != 0 and jit_ct_mode == 0 and curp == ref code_cur then
+    if cur_inline_n != 0 and curp == ref code_cur then
       inline_span_record(uintptr p, uintptr (curp[0]))
     end
     p
@@ -3106,7 +3054,6 @@ c.unit jit = do
       call_dyn(c, nargs, next, is_tail); return
     end
     if ptag == TG_ACTOR and is_p == 0 then
-      if jit_ct_mode != 0 then ct_emit_abandon (); c.ended = 1; return end
       let act = as_ptr(ObjActor, c.peek[r])
       if (act.h.aux == u32 ACT_CFN and int (act.sig_id) >= FFI_D_D and int (act.sig_id) <= FFI_GI_D and int (act.nargs) == nargs) or
          (act.h.aux == u32 ACT_CSTRUCT and nargs == 1) then
@@ -3133,20 +3080,6 @@ c.unit jit = do
 
   static fun compile_call_s(c: ptr Ctx, nargs: int, next: u32, is_tail: int): void =
     let js = c.js; let top = TOS(js, 0); let f = fact(js, top)
-    if jit_ct_mode != 0 then
-      if slot_tag f == TG_ACTOR then ct_emit_abandon (); c.ended = 1; return end
-      ct_emit_guard(js, top, 0)
-      if f.kind == K_CONST and val_tag (f.u.val) == TG_CLOSURE then
-        let q = (ptr Proto) ((as_ptr(ObjClosure, f.u.val)).proto)
-        if q.cfunc == gb_push_fn and nargs == 2 then ct_emit_guard(js, 0, 1); ct_emit_guard(js, 1, 0)
-        else if q.cfunc != null and ct_cfunc_ok q == 0 then ct_emit_abandon (); c.ended = 1; return
-        else if q.cfunc != null then
-          for i in range(0, nargs) do if i < 8 then ct_emit_guard(js, i, 0) end end
-        end end end
-      else if (f.kind == K_CONST and type_prim_id (f.u.val) >= 0) or slot_tag f != TG_CLOSURE then
-        for i in range(0, nargs) do if i < 8 then ct_emit_guard(js, i, 0) end end
-      end end
-    end
     if jit_nofacts == 0 and f.kind == K_CONST and val_tag (f.u.val) == TG_CLOSURE then
       let clo = as_ptr(ObjClosure, f.u.val); let q = (ptr Proto) (clo.proto)
       if int (q.nargs) == nargs and q.vararg == 0 then
@@ -3295,14 +3228,13 @@ c.unit jit = do
         end
         case(CLS_BINOP_S) do
           let p = int (bi.prim)
-          if jit_ct_mode != 0 and p != PRIM_CONCAT then ct_emit_guard(js, TOS(js, 1), 0); ct_emit_guard(js, TOS(js, 0), 0) end
           if jit_nofacts == 0 and next < P.ncode and P.leader[next] == 0 then
             let nx = bc_decode(P.code, next); let ncls = int (bc_info[nx.op].cls)
             if prim_cmp[p] != 0 and (ncls == CLS_JF or ncls == CLS_JT) then
               let after = next + u32 (nx.len)
               compare_branch(c, p, int (ncls == CLS_JT), u32 (i64 after + i64 (nx.a)), after); break ()
             end
-            if ncls == CLS_POP_R and prim_cmp[p] == 0 and p != PRIM_CONCAT and jit_ct_mode == 0 then
+            if ncls == CLS_POP_R and prim_cmp[p] == 0 and p != PRIM_CONCAT then
               let a = TOS(js, 1); let b = TOS(js, 0)
               let ta = slot_tag (fact(js, a)); let tb = slot_tag (fact(js, b))
               if (ta == TG_INT or ta == TG_DBL) and (tb == TG_INT or tb == TG_DBL) then
@@ -3316,8 +3248,7 @@ c.unit jit = do
           if c.ended == 0 and c.jumped == 0 then pop_slot js end
         end
         case(CLS_BINOP_SI) do
-          if jit_ct_mode != 0 then ct_emit_guard(js, TOS(js, 0), 0) end
-          if jit_nofacts == 0 and jit_ct_mode == 0 and prim_cmp[bi.prim] == 0 and next < P.ncode and P.leader[next] == 0 then
+          if jit_nofacts == 0 and prim_cmp[bi.prim] == 0 and next < P.ncode and P.leader[next] == 0 then
             let nx = bc_decode(P.code, next)
             if int (bc_info[nx.op].cls) == CLS_POP_R then
               let a = TOS(js, 0); let ta = slot_tag (fact(js, a))
@@ -3331,7 +3262,6 @@ c.unit jit = do
           prim2(c, int (bi.prim), TOS(js, 0), TOS(js, 0), -1, mk_int (ins.a), 0)
         end
         case(CLS_UNOP_S) do
-          if jit_ct_mode != 0 then ct_emit_guard(js, TOS(js, 0), 0) end
           prim1(c, int (bi.prim), TOS(js, 0), TOS(js, 0), next)
         end
         case(CLS_JMP) do
@@ -3358,12 +3288,6 @@ c.unit jit = do
           let is_tail = int (cls == CLS_TAILCALL_STATIC)
           let clo = as_ptr(ObjClosure, P.consts[ins.a])
           let q = (ptr Proto) (clo.proto)
-          if jit_ct_mode != 0 then
-            if q.cfunc != null and ct_cfunc_ok q == 0 then ct_emit_abandon (); c.ended = 1; break () end
-            if q.cfunc != null then
-              for i in range(0, int (q.nargs)) do if i < 8 then ct_emit_guard(js, i, 0) end end
-            end
-          end
           call_known(c, clo, q, -1, next, is_tail)
         end
         case(CLS_CALL_S, CLS_TAILCALL_S) do
@@ -3418,7 +3342,6 @@ c.unit jit = do
         end
         case(CLS_ITER) do
           var int top = TOS(js, 0)
-          if jit_ct_mode != 0 then ct_emit_guard(js, top, 0) end
           var (ptr Slot) f = fact(js, top); var int tg = slot_tag f
           if jit_nofacts == 0 and tg == 0 then tg = want_tag(c, top); if tg == 0 then break () end; f = fact(js, top) end
           if jit_nofacts == 0 and tg == TG_CLOSURE then clear_vrets js; js.last_nrets = 2; js.ret[1] = cnst V_NIL; break () end
@@ -3444,7 +3367,6 @@ c.unit jit = do
           widen_shapes(js, -1); js.s[top] = dyn (); clear_vrets js
         end
         case(CLS_GETG) do
-          if jit_ct_mode != 0 and ins.a != 0 then ct_emit_abandon (); c.ended = 1; break () end
           push_slot js
           if jit_nofacts == 0 and g_prog.gconst[ins.a] != 0 then set_const(js, TOS(js, 0), g_globals[ins.a])
           else
@@ -3455,7 +3377,6 @@ c.unit jit = do
           end
         end
         case(CLS_SETG) do
-          if jit_ct_mode != 0 then ct_emit_abandon (); c.ended = 1; break () end
           let a = TOS(js, 0); let f = fact(js, a); f.fresh = 0
           if f.kind == K_CONST then tAK(UOP_STORE_GLOBAL_K, uintptr (ref (g_globals[ins.a])), f.u.val)
           else to_box(c, a); tA(U1(UOP_STORE_GLOBAL, phys(js, a)), uintptr (ref (g_globals[ins.a]))) end
@@ -3468,18 +3389,14 @@ c.unit jit = do
           if jit_nofacts != 0 then box_reg(js, TOS(js, 0)); js.s[TOS(js, 0)] = dyn () end
         end
         case(CLS_GETF) do
-          if jit_ct_mode != 0 then
-            let sname = cstr (g_prog.syms[ins.a])
-            if strcmp(sname, "len") != 0 and strcmp(sname, "cap") != 0 then ct_emit_guard(js, TOS(js, 0), 0) end
-          end
           getf(c, u32 (ins.a))
         end
-        case(CLS_SETF) do if jit_ct_mode != 0 then ct_emit_guard(js, TOS(js, 1), 1) end; setf(c, u32 (ins.a)) end
+        case(CLS_SETF) do setf(c, u32 (ins.a)) end
         case(CLS_NEWOBJ_S) do
-          -- a scope-stack table (GC.md); in a comptime run it is a GC (published) allocation like any other
+          -- a scope-stack table (GC.md)
           let sk = int (ins.a & 1)
           push_slot js; prep_write(js, TOS(js, 0)); js.s[TOS(js, 0)] = dead ()
-          let op = select(jit_ct_mode != 0, UOP_ALLOC_TABLE, select(sk == 0, UOP_ALLOC_TABLE_S0, UOP_ALLOC_TABLE_S1))
+          let op = select(sk == 0, UOP_ALLOC_TABLE_S0, UOP_ALLOC_TABLE_S1)
           tGC(U1(op, TOS(js, 0)), js, 0, 0)
           js.s[TOS(js, 0)] = mk(K_SHAPE, TG_TABLE, 0, 0); js.s[TOS(js, 0)].rep = REP_PTR; js.s[TOS(js, 0)].fresh = 1
           if jit_nofacts != 0 then box_reg(js, TOS(js, 0)); js.s[TOS(js, 0)] = dyn () end
@@ -3487,19 +3404,17 @@ c.unit jit = do
         case(CLS_NEWGROW_S) do
           let sk = int (ins.a & 1); let gk = u32 (ins.a >> 1)
           push_slot js; prep_write(js, TOS(js, 0)); js.s[TOS(js, 0)] = dead ()
-          let op = select(jit_ct_mode != 0, UOP_ALLOC_GROW, select(sk == 0, UOP_ALLOC_GROW_S0, UOP_ALLOC_GROW_S1))
+          let op = select(sk == 0, UOP_ALLOC_GROW_S0, UOP_ALLOC_GROW_S1)
           tGC(U1(op, TOS(js, 0)), js, u64 gk, 0)
           js.s[TOS(js, 0)] = mk(K_SHAPE, TG_GROW, gk, 0); js.s[TOS(js, 0)].rep = REP_PTR; js.s[TOS(js, 0)].fresh = 1
           if jit_nofacts != 0 then box_reg(js, TOS(js, 0)); js.s[TOS(js, 0)] = dyn () end
         end
         case(CLS_SCOPE_ENTER, CLS_SCOPE_EXIT) do
           let sk = int (ins.a & 1); let slot = u32 (ins.a >> 1)
-          if jit_ct_mode == 0 then
-            let off = fpoff(js, slot)
-            if cls == CLS_SCOPE_ENTER then tA(select(sk == 0, UOP_SCOPE_ENTER_0, UOP_SCOPE_ENTER_1), off)
-            else if gc_audit != 0 then tA(select(sk == 0, UOP_SCOPE_EXIT_AUD_0, UOP_SCOPE_EXIT_AUD_1), off)
-            else tA(select(sk == 0, UOP_SCOPE_EXIT_0, UOP_SCOPE_EXIT_1), off) end end
-          end
+          let off = fpoff(js, slot)
+          if cls == CLS_SCOPE_ENTER then tA(select(sk == 0, UOP_SCOPE_ENTER_0, UOP_SCOPE_ENTER_1), off)
+          else if gc_audit != 0 then tA(select(sk == 0, UOP_SCOPE_EXIT_AUD_0, UOP_SCOPE_EXIT_AUD_1), off)
+          else tA(select(sk == 0, UOP_SCOPE_EXIT_0, UOP_SCOPE_EXIT_1), off) end end
           if slot < u32 NLOC then js.loc[slot] = dyn () end     -- holds a raw cursor, written by the stencil
         end
         case(CLS_NEWGROW) do
@@ -3508,11 +3423,11 @@ c.unit jit = do
           js.s[TOS(js, 0)] = mk(K_SHAPE, TG_GROW, u32 (ins.a), 0); js.s[TOS(js, 0)].rep = REP_PTR; js.s[TOS(js, 0)].fresh = 1
           if jit_nofacts != 0 then box_reg(js, TOS(js, 0)); js.s[TOS(js, 0)] = dyn () end
         end
-        case(CLS_GETI)  do if jit_ct_mode != 0 then ct_emit_guard(js, TOS(js, 1), 0) end; geti(c, next) end
-        case(CLS_SETI)  do if jit_ct_mode != 0 then ct_emit_guard(js, TOS(js, 2), 1) end; seti(c, next) end
-        case(CLS_PUSH)  do if jit_ct_mode != 0 then ct_emit_guard(js, TOS(js, 1), 1) end; gpush c end
-        case(CLS_CHECK) do if jit_ct_mode != 0 then ct_emit_guard(js, TOS(js, 1), 0); ct_emit_guard(js, TOS(js, 0), 0) end; check_type c end
-        case(CLS_IS)    do if jit_ct_mode != 0 then ct_emit_guard(js, TOS(js, 1), 0); ct_emit_guard(js, TOS(js, 0), 0) end; is_type c end
+        case(CLS_GETI)  do geti(c, next) end
+        case(CLS_SETI)  do seti(c, next) end
+        case(CLS_PUSH)  do gpush c end
+        case(CLS_CHECK) do check_type c end
+        case(CLS_IS)    do is_type c end
         case(CLS_NEWCLO) do
           let q = (ptr Proto) ((as_ptr(ObjClosure, P.consts[ins.a])).proto)
           if jit_nofacts == 0 and q.nupv <= MAX_VCLO_UPVS and extent js + 16 < 255 then
@@ -3577,7 +3492,6 @@ c.unit jit = do
           js.s[TOS(js, 0)] = dyn ()
         end
         case(CLS_PRINT) do
-          if jit_ct_mode != 0 then ct_emit_abandon (); c.ended = 1; break () end
           let a = TOS(js, 0)
           if g_prog.has_meta != 0 then flush_vrets_for_hook js end
           to_box(c, a)
@@ -3672,10 +3586,6 @@ c.unit jit = do
     if micro_int_cur != null then return end
     let sz = usize 4 << 20
     micro_int_cur = (ptr u8) (malloc sz); micro_int_end = micro_int_cur + sz
-    var (arr u64 9) hv = zero
-    error_stack_int  = emit_int(ref micro_int_cur, micro_int_end, UOP_ERROR_STACK,  hv, 0)
-    error_type_int   = emit_int(ref micro_int_cur, micro_int_end, UOP_ERROR_TYPE,   hv, 0)
-    error_bounds_int = emit_int(ref micro_int_cur, micro_int_end, UOP_ERROR_BOUNDS, hv, 0)
   end
 
   export fun jit_emit_raw(force_interp: int, id: int, hv: ptr (const u64), target_site: ptr Site, bail_site: ptr Site): ptr u8 =
@@ -3820,128 +3730,6 @@ c.unit jit = do
       r = emit_vm_enter_tier0(p.entry.entry, t_data_stack, nil)
     end
     fflush stdout; r
-  end
-
-  static fun ct_deep_ok(v: Val, d: int): int =
-    if not is_ptr v then return 1 end
-    if type_prim_id v >= 0 then return 1 end
-    let o = as_hdr v
-    if o.type == OBJ_CLOSURE then return 1 end
-    if o.type == OBJ_TABLE then
-      let m = shape_meta (o.aux)
-      if m == g_type_meta or m == g_union_meta or m == g_arrow_meta then return 1 end
-      if d > 8 or ct_const_ok(v, 0) == 0 then return 0 end
-      let t = (ptr ObjTable) o; let nf = shape_nfields (t.h.aux)
-      for i in range(u32 0, nf) do
-        if ct_deep_ok(select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE]), d + 1) == 0 then return 0 end
-      end
-      return 1
-    end
-    ct_const_ok(v, 0)
-  end
-
-  static fun jit_ct_hook_call(clo: ptr ObjClosure, args: ptr (const Val), nargs: int, fp: ptr Val, ext: u32): Val =
-    let q = (ptr Proto) (clo.proto)
-    if q.cfunc != null then
-      if strcmp(q.name, "union") == 0 then
-        if nargs != 1 or ct_deep_ok(args[0], 0) == 0 then vm_ct_abandon () end
-      else if strcmp(q.name, "extern") == 0 then
-        if nargs != 1 or not is_obj(args[0], OBJ_GROW) or (as_ptr(ObjGrow, args[0])).h.aux != GK_U8 or gc_is_ct_fresh (args[0]) == 0 then
-          vm_ct_abandon ()
-        end
-      else if strcmp(q.name, "@type.@call") == 0 then
-        if nargs < 1 or type_prim_id (args[0]) < 0 then vm_ct_abandon () end
-        for i in range(1, nargs) do if ct_const_ok(args[i], 0) == 0 then vm_ct_abandon () end end
-      else vm_ct_abandon () end end end
-    end
-    jit_hook_call(clo, args, nargs, fp, ext)
-  end
-
-  export fun jit_comptime(thunk: ptr ObjClosure, out: ptr Val, fresh_mask: ptr u8): int =
-    jit_init (); ensure_micro_int (); grow_iter_proto ()
-    if ct_vtab == null then ct_vtab = (ptr (ptr VEnt)) (calloc(usize CT_VCAP, sizeof (ptr VEnt)))
-    else memset(ct_vtab, 0, usize CT_VCAP * sizeof (ptr VEnt)) end
-    let saved_tier = jit_tier; let saved_profile = jit_profile; let saved_trace = jit_trace; let saved_nofacts = jit_nofacts
-    let saved_code_cur = code_cur; let saved_stub_cur = stub_cur; let saved_micro_int_cur = micro_int_cur
-    let saved_err_stack = error_stack_code; let saved_err_type = error_type_code; let saved_err_bounds = error_bounds_code
-    let saved_vtab = vtab; let saved_st = st
-    var jmp_buf jb = undef; let saved_jb = g_errjmp; let saved_hook = g_hook_call
-    let saved_gc = gc_enabled
-    var int n = 0
-    if fresh_mask != null then fresh_mask[0] = 0 end
-
-    jit_tier = jit_ct_tier; jit_profile = 0; jit_trace = 0; jit_nofacts = 0; jit_ct_mode = 1
-    vtab = ct_vtab; vcap_cur = CT_VCAP; vcache_ptr = null
-    if jit_tier != 0 then error_stack_code = error_stack_int; error_type_code = error_type_int; error_bounds_code = error_bounds_int end
-    micro_load_builtins_ct ()
-
-    for i in range(0, g_prog.nprotos) do
-      let q = g_prog.protos[i]
-      if q.cfunc != null or q.code == null then continue () end
-      if q.nver != null then memset(q.nver, 0, usize (q.ncode)) end
-      var JitState k = undef; entry_key(ref k, q, null)
-      let si = new_stub(SK_ENTRY, ref k); si.entry_proto = q; q.entry = si.code
-    end
-
-    let tp = (ptr Proto) (thunk.proto)
-    var (arr (ptr ObjHeader) 64) lit_strs = zero; var int nlit_strs = 0
-    for i in range(u32 0, tp.nconsts) do
-      let v = tp.consts[i]
-      if is_obj(v, OBJ_GROW) and (as_ptr(ObjGrow, v)).h.aux == GK_U8 then
-        let o = as_hdr v
-        if (o.flags & OF_CT_FRESH) == 0 and nlit_strs < 64 then
-          o.flags = o.flags | u8 OF_CT_FRESH; lit_strs[nlit_strs] = o; nlit_strs = nlit_strs + 1
-        end
-      end
-    end
-
-    let imm_mark = gc_immortal_mark (); let sh_mark = shape_count ()
-    gc_enabled = 0; gc_immortal_begin (); gc_ct_fresh_begin ()
-    g_err_quiet = 1; g_hook_call = jit_ct_hook_call; g_errjmp = ref jb
-    gc_clear_roots ()
-
-    if setjmp jb == 0 then
-      g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
-      g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
-      g_vm.cf = ref (t_call_stack[1]); g_vm.nrets = 1
-      t_call_stack[1].fp = t_data_stack; t_call_stack[1].closure = thunk
-      var Val r = 0
-      if jit_tier != 0 then
-        g_r7 = V_NIL
-        r = emit_vm_enter_tier1(t_data_stack, tp.entry, nil)
-      else
-        r = emit_vm_enter_tier0(tp.entry, t_data_stack, nil)
-      end
-      let k = g_vm.nrets
-      if k >= 1 and k <= 8 then
-        out[0] = r
-        for i in range(u32 1, k) do out[i] = g_vm.rets[i] end
-        var u8 fm = 0
-        for i in range(u32 0, k) do if gc_is_ct_fresh (out[i]) != 0 then fm = fm | u8 (u32 1 << i) end end
-        if fresh_mask != null then fresh_mask[0] = fm end
-        n = int k
-      end
-    end
-
-    gc_ct_fresh_end (); gc_immortal_end ()
-    for i in range(0, nlit_strs) do lit_strs[i].flags = lit_strs[i].flags & u8 (~OF_CT_FRESH) end
-    if n > 0 then gc_immortal_commit imm_mark
-    else if shape_count () == sh_mark then gc_immortal_rollback imm_mark
-    else gc_immortal_commit imm_mark end end
-
-    for i in range(0, g_prog.nprotos) do
-      let q = g_prog.protos[i]
-      if q.cfunc != null or q.code == null then continue () end
-      q.entry = null
-      if q.nver != null then memset(q.nver, 0, usize (q.ncode)) end
-    end
-    jit_ct_mode = 0; vtab = saved_vtab; vcap_cur = vcap; vcache_ptr = null
-    code_cur = saved_code_cur; stub_cur = saved_stub_cur; micro_int_cur = saved_micro_int_cur
-    error_stack_code = saved_err_stack; error_type_code = saved_err_type; error_bounds_code = saved_err_bounds
-    jit_tier = saved_tier; jit_profile = saved_profile; jit_trace = saved_trace; jit_nofacts = saved_nofacts
-    st = saved_st; g_errjmp = saved_jb; g_hook_call = saved_hook
-    g_err_quiet = 0; gc_enabled = saved_gc
-    n
   end
 
   export fun jit_inline_frames(sp: ptr (const void), out: ptr (ptr (const Proto)), cap: int): int =

@@ -44,11 +44,10 @@ static Val mb_op(Val *a, int n, GcRoots *roots);
 static Val mb_opr(Val *a, int n, GcRoots *roots);
 static Val mb_jmp(Val *a, int n, GcRoots *roots);
 static Val mb_finish(Val *a, int n, GcRoots *roots);
-ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn);
+ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn, int pure);
 void vm_set_field(ObjTable *t, const char *name, Val v);
 ObjTable *micro_init(void);
 void micro_load_builtins(void);
-void micro_load_builtins_ct(void);
 
 static MBuilder *builders = NULL;
 static int nbuilders = 0;
@@ -331,7 +330,7 @@ static Val mb_finish(Val *a, int n, GcRoots *roots) {
   return MKPTR(p->closure);
 }
 
-ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn) {
+ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn, int pure) {
   if (nbuiltins >= 128) {
     vm_error("too many builtins");
   }
@@ -339,6 +338,7 @@ ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn) {
   snprintf(p->name, sizeof(p->name), "%s", name);
   p->nargs = (uint8_t)nargs;
   p->cfunc = fn;
+  p->pure = (uint8_t)pure;
   p->closure = closure_new(p);
   builtin_protos[nbuiltins] = p;
   nbuiltins = nbuiltins + 1;
@@ -435,40 +435,23 @@ ObjTable *micro_init(void) {
   vm_set_field(t, "GK_I32", MKINT((int32_t)GK_I32));
   vm_set_field(t, "GK_F64", MKINT((int32_t)GK_F64));
   vm_set_field(t, "GK_VAL", MKINT((int32_t)GK_VAL));
-  vm_set_field(t, "begin", MKPTR(vm_mk_builtin("@micro.begin", 2, (BuiltinFn)mb_begin)));
-  vm_set_field(t, "proto", MKPTR(vm_mk_builtin("@micro.proto", 1, (BuiltinFn)mb_proto)));
-  vm_set_field(t, "nlocals", MKPTR(vm_mk_builtin("@micro.nlocals", 2, (BuiltinFn)mb_nlocals)));
-  vm_set_field(t, "const", MKPTR(vm_mk_builtin("@micro.const", 2, (BuiltinFn)mb_const)));
-  vm_set_field(t, "sym", MKPTR(vm_mk_builtin("@micro.sym", 1, (BuiltinFn)mb_sym)));
-  vm_set_field(t, "label", MKPTR(vm_mk_builtin("@micro.label", 1, (BuiltinFn)mb_label)));
-  vm_set_field(t, "bind", MKPTR(vm_mk_builtin("@micro.bind", 2, (BuiltinFn)mb_bind)));
-  vm_set_field(t, "op", MKPTR(vm_mk_builtin("@micro.op", 3, (BuiltinFn)mb_op)));
-  vm_set_field(t, "opr", MKPTR(vm_mk_builtin("@micro.opr", 4, (BuiltinFn)mb_opr)));
-  vm_set_field(t, "jmp", MKPTR(vm_mk_builtin("@micro.jmp", 3, (BuiltinFn)mb_jmp)));
-  vm_set_field(t, "finish", MKPTR(vm_mk_builtin("@micro.finish", 1, (BuiltinFn)mb_finish)));
+  vm_set_field(t, "begin", MKPTR(vm_mk_builtin("@micro.begin", 2, (BuiltinFn)mb_begin, 0)));
+  vm_set_field(t, "proto", MKPTR(vm_mk_builtin("@micro.proto", 1, (BuiltinFn)mb_proto, 0)));
+  vm_set_field(t, "nlocals", MKPTR(vm_mk_builtin("@micro.nlocals", 2, (BuiltinFn)mb_nlocals, 0)));
+  vm_set_field(t, "const", MKPTR(vm_mk_builtin("@micro.const", 2, (BuiltinFn)mb_const, 0)));
+  vm_set_field(t, "sym", MKPTR(vm_mk_builtin("@micro.sym", 1, (BuiltinFn)mb_sym, 0)));
+  vm_set_field(t, "label", MKPTR(vm_mk_builtin("@micro.label", 1, (BuiltinFn)mb_label, 0)));
+  vm_set_field(t, "bind", MKPTR(vm_mk_builtin("@micro.bind", 2, (BuiltinFn)mb_bind, 0)));
+  vm_set_field(t, "op", MKPTR(vm_mk_builtin("@micro.op", 3, (BuiltinFn)mb_op, 0)));
+  vm_set_field(t, "opr", MKPTR(vm_mk_builtin("@micro.opr", 4, (BuiltinFn)mb_opr, 0)));
+  vm_set_field(t, "jmp", MKPTR(vm_mk_builtin("@micro.jmp", 3, (BuiltinFn)mb_jmp, 0)));
+  vm_set_field(t, "finish", MKPTR(vm_mk_builtin("@micro.finish", 1, (BuiltinFn)mb_finish, 0)));
   return t;
 }
 
 void micro_load_builtins(void) {
   for (int i = 0; i < nbuiltins; i++) {
     Proto *p = builtin_protos[i];
-    uint64_t hv[8] = {0};
-    hv[H_A] = (uint64_t)p->nargs;
-    hv[H_K64] = (uint64_t)(uintptr_t)p->cfunc;
-    p->entry = jit_emit_raw(0, UOP_CALL_C, hv, NULL, NULL);
-  }
-}
-
-void micro_load_builtins_ct(void) {
-  uint64_t zhv[8] = {0};
-  uint8_t *abandon_entry = jit_emit_raw(0, UOP_CT_ABANDON, zhv, NULL, NULL);
-  for (int i = 0; i < nbuiltins; i++) {
-    Proto *p = builtin_protos[i];
-    bool ok = (strcmp(p->name, "union") == 0) || (strcmp(p->name, "extern") == 0) || (strcmp(p->name, "@type.@call") == 0);
-    if (!ok) {
-      p->entry = abandon_entry;
-      continue;
-    }
     uint64_t hv[8] = {0};
     hv[H_A] = (uint64_t)p->nargs;
     hv[H_K64] = (uint64_t)(uintptr_t)p->cfunc;

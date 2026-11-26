@@ -9,7 +9,7 @@ RTFLAGS = $(CFLAGS) -fno-pic -fno-stack-protector -fcf-protection=none -Isrc -Ib
 LDFLAGS = -no-pie -rdynamic -lm -pthread -ldl
 # The VM and Quartz front end are generated from boot/*.qz (lib/c.qz mixed-stage C DSL) into
 # src/gen/ for cold-start builds; run `make bootstrap` to regenerate src/gen/*.c from boot/*.qz.
-VM_MODS = shape gc runtime value grow svm micro actor asm jit
+VM_MODS = shape gc runtime value grow svm sym micro actor asm jit
 BOOT_MODS = $(VM_MODS) lang qvm_main quartz_main
 VM_OBJS = $(patsubst %,build/vm_%.o,$(VM_MODS)) build/sem_gen.o build/int_table.o build/svm_gen.o
 CHUNKS  = $(shell seq 0 $$(($(NCHUNK)-1)))

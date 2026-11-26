@@ -11,6 +11,8 @@ static int handler(Proto *p, uint32_t pc, Ins ins);
 static uint64_t operand(Proto *p, int kind, Ins ins, uint32_t next, uint64_t *code, uint32_t *pos);
 static void put(uint64_t *code, uint32_t at, int h, Proto *p, Ins ins, uint32_t next, uint32_t *pos);
 void *svm_thread(Proto *p);
+static int64_t branch_target(Proto *p, uint32_t pc, Ins ins);
+SymCode *svm_thread_sym(Proto *p);
 void svm_load(Program *prog);
 
 static inline int svm_handler(int op, int d, int v) { return (int)svm_index[op][d][v] - 1; }
@@ -19,6 +21,8 @@ static inline int svm_sel_of(int op) { return (int)svm_sel[op]; }
 static inline int svm_nops_of(int h) { return (int)svm_nops[h]; }
 static inline int svm_opk_of(int h, int i) { return (int)svm_opk[h][i]; }
 static inline uint64_t svm_fn_of(int h) { return (uint64_t)(uintptr_t)svm_fn[h]; }
+static inline uint64_t svm_sym_fn_of(int h) { return (uint64_t)(uintptr_t)svm_sym_fn[h]; }
+static inline uint64_t svm_sym_rt_fn(void) { return (uint64_t)(uintptr_t)svm_sym_leader; }
 int svm_on = 0;
 static int variant(int op, int32_t a) {
   int s = svm_sel_of(op);
@@ -83,7 +87,6 @@ static uint64_t operand(Proto *p, int kind, Ins ins, uint32_t next, uint64_t *co
 }
 
 static void put(uint64_t *code, uint32_t at, int h, Proto *p, Ins ins, uint32_t next, uint32_t *pos) {
-  code[at] = svm_fn_of(h);
   for (int i = 0; i < svm_nops_of(h); i++) {
     code[at + (uint32_t)1 + (uint32_t)i] = operand(p, svm_opk_of(h, i), ins, next, code, pos);
   }
@@ -114,16 +117,118 @@ void *svm_thread(Proto *p) {
     exit(3);
   }
   Ins none = {0};
+  code[0] = svm_fn_of(eh);
   put(code, 0, eh, p, none, 0, pos);
   pc = 0;
   while (pc < n) {
     Ins ins = bc_decode(p->code, pc);
     uint32_t next = pc + (uint32_t)ins.len;
-    put(code, pos[pc], handler(p, pc, ins), p, ins, next, pos);
+    int h = handler(p, pc, ins);
+    code[pos[pc]] = svm_fn_of(h);
+    put(code, pos[pc], h, p, ins, next, pos);
     pc = next;
   }
   free(pos);
   return (void *)code;
+}
+
+static int64_t branch_target(Proto *p, uint32_t pc, Ins ins) {
+  int cls = (int)bc_info[ins.op].cls;
+  if ((p->depth[pc] == 255) || ((cls != CLS_JMP) && (cls != CLS_JF) && (cls != CLS_JT))) {
+    return -1;
+  }
+  return (int64_t)pc + (int64_t)ins.len + (int64_t)ins.a;
+}
+
+SymCode *svm_thread_sym(Proto *p) {
+  if (p->sym != NULL) {
+    return p->sym;
+  }
+  uint32_t n = p->ncode;
+  SymCode *sc = (SymCode *)calloc(1, sizeof(SymCode));
+  if (sc == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  sc->at = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(n + 1));
+  if (sc->at == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  sc->hid = (int16_t *)calloc((size_t)(n + 1), sizeof(int16_t));
+  if (sc->hid == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  sc->hdr = (uint8_t *)calloc((size_t)(n + 1), 1);
+  if (sc->hdr == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  uint32_t *hpos = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(n + 1));
+  if (hpos == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  for (uint32_t i = (uint32_t)0; i < (n + 1); i++) {
+    sc->at[i] = ~0u;
+  }
+  uint32_t pc = 0;
+  while (pc < n) {
+    Ins ins = bc_decode(p->code, pc);
+    int64_t t = branch_target(p, pc, ins);
+    if ((t >= 0) && (t <= (int64_t)pc)) {
+      sc->hdr[t] = 1;
+    }
+    pc = pc + (uint32_t)ins.len;
+  }
+  int eh = svm_entry_handler((int)p->nargs);
+  uint32_t w = (uint32_t)1 + (uint32_t)svm_nops_of(eh);
+  pc = 0;
+  while (pc < n) {
+    Ins ins = bc_decode(p->code, pc);
+    sc->at[pc] = w;
+    if (p->leader[pc] != 0) {
+      w = w + 1;
+    }
+    hpos[pc] = w;
+    int h = handler(p, pc, ins);
+    sc->hid[pc] = (int16_t)h;
+    w = w + (uint32_t)1 + (uint32_t)svm_nops_of(h);
+    pc = pc + (uint32_t)ins.len;
+  }
+  sc->n = w;
+  sc->code = (uint64_t *)malloc(sizeof(uint64_t) * (size_t)w);
+  if (sc->code == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  sc->rev = (uint32_t *)calloc((size_t)w, sizeof(uint32_t));
+  if (sc->rev == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  Ins none = {0};
+  sc->code[0] = svm_sym_fn_of(eh);
+  put(sc->code, 0, eh, p, none, 0, sc->at);
+  pc = 0;
+  while (pc < n) {
+    Ins ins = bc_decode(p->code, pc);
+    uint32_t next = pc + (uint32_t)ins.len;
+    if (p->leader[pc] != 0) {
+      sc->code[sc->at[pc]] = svm_sym_rt_fn();
+      sc->rev[sc->at[pc]] = (pc + (uint32_t)1) | SYMC_LEADER;
+    }
+    int h = (int)sc->hid[pc];
+    int64_t t = branch_target(p, pc, ins);
+    sc->code[hpos[pc]] = ((t >= 0) && (t <= (int64_t)pc)) ? svm_sym_rt_fn() : svm_sym_fn_of(h);
+    put(sc->code, hpos[pc], h, p, ins, next, sc->at);
+    sc->rev[hpos[pc]] = pc + (uint32_t)1;
+    pc = next;
+  }
+  free(hpos);
+  p->sym = sc;
+  return sc;
 }
 
 void svm_load(Program *prog) {

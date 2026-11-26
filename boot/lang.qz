@@ -501,28 +501,19 @@ c.unit lang = do
   for b in LANG_SPEC.BINOPS do bop_bcs:push (lit(int, "BC_" .. @.io.to_upper (b.qasm) .. "_S")) end
   let (arr int 17) BOP_BC = bop_bcs
 
-  -- F_CLO: a closure whose code is known (its captures are in scope wherever the name is): calls specialize
-  enum FactKind = [ F_DYN = 0, F_FN = 1, F_VAL = 2, F_VOBJ = 3, F_CLO = 4 ]
-
   struct NameBuf = [ s = arr char 48 ]
   struct Fn = forward
   struct Node = forward
-  struct Fact = forward
-  struct VObjField = forward
-  struct VObj = forward
   struct Var = forward
 
-  complete VObjField [ name = arr char 48, fact = ptr Fact ]
-  complete VObj      [ fields = ptr VObjField, nfields = int ]
-  complete Fact      [ k = int, fn = ptr Fn, val = Val, lit = ptr Node, vobj = ptr VObj ]
   complete Var [
     name = arr char 48, fn = ptr Fn, kind = int,
     home = int, idx = int,
     is_var = int, boxed = int, worded = int, selfref = int,
-    fact = Fact, top = int,
-    non_getf_use = u8, non_call_use = u8, is_float = u8,
+    sfn = ptr Fn,                -- kind V_NONE: the function the name is bound to, or (null) a constant:
+    cval = Val,                  --   an `@load` environment's value
+    top = int, is_float = u8,
     type = ptr Node, gname = arr char 48, next = ptr Var,
-    pkind = int,                 -- the kind it was bound with (partial evaluation may change `kind`)
     seq = int,                   -- binding order
     pv = ptr Var,                -- its state when parsing ended (instantiation copies it)
     -- scope allocation: the analysis it belongs to, the scope it is declared in, the sites that flow into it
@@ -539,7 +530,7 @@ c.unit lang = do
     ivars = ptr (ptr Var), nivars = int,
     step_var = ptr Var, st_var = ptr Var,
     hc = i8, nd = i8, eff = i8, mc = i8,
-    ct_fail = u8, packed = u8,
+    packed = u8,
     -- scope allocation (GC.md §2): the analysis it belongs to, a site, its class (0 GC, 1 local, 2 destination),
     -- its uses (escapes, returned, bound outside its scope), its scope (a loop's: its body's), a tail call
     sa_gen = int, sa_site = u8, sa_k = u8, sa_esc = u8, sa_ret = u8, sa_out = u8, sa_tc = u8, sa_sc = int
@@ -553,20 +544,17 @@ c.unit lang = do
     parent = ptr Fn, curry = ptr Fn, self = ptr Var,
     upvs = ptr Upv, nupv = int,
     fid = int, maxL = int, ntemp = int, maxtemp = int, sd = int, done = int,
-    is_main = int, is_thunk = int, is_lambda = int, vararg = int, is_defer = int,
+    is_main = int, is_lambda = int, vararg = int, is_defer = int,
     over = ptr (ptr Var), nover = int,     -- parameters past the 7th: they arrive as a list in params[7]
     over_last = ptr Node, over_lbl = int,  -- the prologue's last `let`; the label after it (+ 1) for self tail calls
     tokvar = ptr Var, defsvar = ptr Var,
     nhk = int,
     hk_hv = arr int 32, hk_exit = arr int 32, hk_sd = arr int 32, hk_name = arr cstr 32,
-    state = int, coded = int, dead = int, ready = int, rmark = int,
+    state = int, coded = int, dead = int,
     proto = ptr Proto,
-    -- specialization (see `pe_call`): the unevaluated body, the outer locals it reads, the function a
-    -- clone was instantiated from and what those outer locals are in the clone, the lambda-lifted version
+    -- instantiation (the region proof's versions): the body as parsed, the function a version was made from
     src = ptr Node, src_ret = ptr Node,
-    fv = ptr (ptr Var), nfv = int, fv_bad = int,
-    origin = ptr Fn, capv = ptr (ptr Var),
-    lifted = ptr Fn,
+    origin = ptr Fn,
     -- scope allocation (GC.md §2): analysis state (0 none, 1 running, 2 done) and generation; summary: which
     -- parameters escape, whether it builds at its destination; this version's destination (0 heap, 1 S0, 2 S1)
     -- and the versions of an original; codegen: on, scope tree and which scopes hold local sites, open scopes
@@ -608,23 +596,6 @@ c.unit lang = do
 
   static fun is_lit(n: ptr Node): int =
     int (n.k <= N_STR)
-  end
-  static fun copy_lit(l: ptr Node, line: int): ptr Node =
-    let n = mk(l.k, line)
-    n.i = l.i; n.d = l.d; n.str = l.str; n.slen = l.slen
-    n
-  end
-
-  static fun val_to_node(v: Val, line: int): ptr Node =
-    if is_int v then let n = mk(N_INT, line); n.i = i64 (as_int v); return n end
-    if v == V_NIL then return mk(N_NIL, line) end
-    if v == V_TRUE then return mk(N_TRUE, line) end
-    if v == V_FALSE then return mk(N_FALSE, line) end
-    if is_dbl v then let n = mk(N_NUM, line); n.d = val_todbl v; return n end
-    null
-  end
-  static fun is_val(n: ptr Node): int =
-    int (is_lit n != 0 or n.k == N_CONST)
   end
 
   static fun is_qasm_res(s: cstr): int =
@@ -670,7 +641,7 @@ c.unit lang = do
   static fun bind(name: cstr, kind: int): ptr Var =
     let v = (ptr Var) (arena_alloc (sizeof Var))
     snprintf(v.name, 48, "%s", name)
-    v.fn = cur; v.kind = kind; v.pkind = kind; v.next = scope; scope = v
+    v.fn = cur; v.kind = kind; v.next = scope; scope = v
     nbound = nbound + 1; v.seq = nbound
     v
   end
@@ -687,16 +658,10 @@ c.unit lang = do
     v
   end
 
-  static fun bind_known(name: cstr, fact: Fact): ptr Var =
+  static fun bind_fn(name: cstr, f: ptr Fn): ptr Var =
     let v = bind(name, V_NONE)
-    v.fact = fact
+    v.sfn = f
     v
-  end
-
-  static fun fn_fact(f: ptr Fn): Fact =
-    var Fact r = zero
-    r.k = F_FN; r.fn = f
-    r
   end
 
   static fun bind_binding(name: cstr, top: int, tag: cstr): ptr Var =
@@ -712,7 +677,7 @@ c.unit lang = do
   static fun known_fn_var(f: ptr Fn): ptr Var =
     var (ptr Var) s = scope
     for s != null do
-      if s.kind == V_NONE and s.fact.k == F_FN and s.fact.fn == f then return s end
+      if s.kind == V_NONE and s.sfn == f then return s end
       s = s.next
     end
     null
@@ -1842,7 +1807,7 @@ c.unit lang = do
       pos = pos + 1
       var (ptr Fn) f = (ptr Fn) (nt.pre)
       if f != null then v = known_fn_var f
-      else f = new_fn name; f.nparams = -1; v = bind_known(name, fn_fact f) end
+      else f = new_fn name; f.nparams = -1; v = bind_fn(name, f) end
       f.self = v
       init = select(lam, parse_lambda(f, line), parse_fn(f, line))
     else
@@ -1867,7 +1832,7 @@ c.unit lang = do
     var (ptr Var) v = null
     var (ptr Fn) f = (ptr Fn) (nt.pre)
     if f != null then v = known_fn_var f
-    else f = new_fn name; f.nparams = -1; v = bind_known(name, fn_fact f) end
+    else f = new_fn name; f.nparams = -1; v = bind_fn(name, f) end
     f.self = v; def_body = 1
     let init = parse_fn(f, line)
     if iskw "in" != 0 then
@@ -1891,7 +1856,7 @@ c.unit lang = do
 
   static fun named_head(head: ptr Node, name: cstr, line: int): ptr Node =
     if is_lit head != 0 or head.k == N_FN or
-       (head.k == N_VAR and head.vr.kind == V_NONE and head.vr.fact.k == F_FN) then
+       (head.k == N_VAR and head.vr.kind == V_NONE and head.vr.sfn != null) then
       return head
     end
     let nm = mk(N_STR, line); nm.str = strdup name; nm.slen = u32 (strlen name)
@@ -1975,7 +1940,7 @@ c.unit lang = do
     if n == null then return null end
     let c = mk(n.k, n.line)
     c[0] = n[0]
-    c.hc = -1; c.nd = -1; c.eff = -1; c.mc = -1; c.ct_fail = 0
+    c.hc = -1; c.nd = -1; c.eff = -1; c.mc = -1
     if n.k == N_FN then return c end
     c.a = copy_node (n.a); c.b = copy_node (n.b); c.c = copy_node (n.c)
     if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_COPY) then
@@ -2580,14 +2545,14 @@ c.unit lang = do
         if is_let_fn or is_fn_def i != 0 then
           var (ptr Var) v = scope
           for v != null do
-            if v.kind == V_NONE and v.fact.k == F_FN and strcmp(v.name, tk[i + 1].s) == 0 then
+            if v.kind == V_NONE and v.sfn != null and strcmp(v.name, tk[i + 1].s) == 0 then
               lerr(t.line, "top-level function '%s' defined twice", v.name)
             end
             v = v.next
           end
           let f = new_fn (tk[i + 1].s); f.nparams = -1
           f.file = t.file; f.line = t.line
-          bind_known(tk[i + 1].s, fn_fact f)
+          bind_fn(tk[i + 1].s, f)
           tk[i + 1].pre = (ptr void) f
         end
       end
@@ -3101,11 +3066,8 @@ c.unit lang = do
       end
       case(V_GLOBAL) do Ef(f, "global.get %s", v.gname) end
       case(V_NONE):
-        if v.fact.k == F_FN then Ef(f, "push.k %s", v.fact.fn.name)
-        else
-          if v.fact.lit != null then gen(f, v.fact.lit, 1); return end
-          asm_fn_op(f.fid, BC_PUSH_K, i32 (asm_fn_const_val(f.fid, v.fact.val)))
-        end
+        if v.sfn != null then Ef(f, "push.k %s", v.sfn.name)
+        else asm_fn_op(f.fid, BC_PUSH_K, i32 (asm_fn_const_val(f.fid, v.cval))) end
       end
       default do nil end
     end
@@ -4490,27 +4452,12 @@ c.unit lang = do
   end
 
   -- ==========================================================================
-  -- Partial Evaluation, Comptime Thunks & Closure Conversion
+  -- Lowering: Name Resolution, Calls & Closure Conversion
   -- ==========================================================================
-  export var int  lang_nope = 0
-
-  static fun fn_of_proto(p: ptr Proto): ptr Fn =
-    for i in range(0, nfns) do if fns[i].proto == p then return fns[i] end end
-    null
-  end
-
-  static fun residual(v: Val, line: int): ptr Node =
-    let n = val_to_node(v, line)
-    if n != null then return n end
-    if is_obj(v, OBJ_CLOSURE) then
-      let c = as_ptr(ObjClosure, v)
-      let q = fn_of_proto (c.proto)
-      if q != null and q.nupv == 0 and c == c.proto.closure then
-        let fn_n = mk(N_FN, line); fn_n.proto = q; return fn_n
-      end
-    end
-    let cn = mk(N_CONST, line); cn.val = v; cn
-  end
+  -- The front end lowers plainly: names resolve, calls are checked against a known callee, nested functions
+  -- are lowered, captures become upvalues. It evaluates nothing: what is known is run by the symbolic VM on
+  -- the wordcode (PE.md §8).
+  export var int  lang_nope = 0       -- 1: keep the plain lowering (the symbolic VM is not run)
 
   static fun declare_global(v: ptr Var): void =
     if v.kind != V_GLOBAL or v.top == 2 then return end
@@ -4518,275 +4465,24 @@ c.unit lang = do
     asm_global (v.gname)
   end
 
-  static fun is_scalar_lit(n: ptr Node): int =
-    if n.k == N_INT then return int (n.i >= i64 INT32_MIN and n.i <= i64 INT32_MAX) end
-    int (n.k == N_NUM or n.k == N_NIL or n.k == N_TRUE or n.k == N_FALSE)
-  end
-
-  static fun scalar_val(n: ptr Node): Val =
-    switch (n.k):
-      case(N_INT) do return mk_int (i32 (n.i)) end
-      case(N_NUM) do return val_mkdbl (n.d) end
-      case(N_TRUE) do return V_TRUE end
-      case(N_FALSE) do return V_FALSE end
-      default do return V_NIL end
-    end
-    V_NIL
-  end
-
-  -- Staged bop_to_prim table from `LANG_SPEC.BINOPS`
-  let bop_prims = grow ()
-  for b in LANG_SPEC.BINOPS do bop_prims:push (lit(int, b.prim)) end
-  let (arr int 17) BOP_PRIM_MAP = bop_prims
-
-  static fun bop_to_prim(op: int): int =
-    BOP_PRIM_MAP[op]
-  end
-
-  static fun mk_fn_ref(f: ptr Fn, line: int): ptr Node =
-    let n = mk(N_FN, line); n.proto = f; n
-  end
-
-  static fun scan_uses(n: ptr Node, in_getf_recv: int, in_call_head: int): void =
-    if n == null then return end
-    switch (n.k):
-      case(N_VAR):
-        if n.vr != null then
-          if in_getf_recv == 0 then n.vr.non_getf_use = 1 end
-          if in_call_head == 0 then n.vr.non_call_use = 1 end
-        end
-        return
-      end
-      case(N_ASSIGN):
-        if n.vr != null then n.vr.non_getf_use = 1; n.vr.non_call_use = 1 end
-        scan_uses(n.a, 0, 0); return
-      end
-      case(N_GETF) do scan_uses(n.a, 1, 0); return end
-      case(N_CALL):
-        scan_uses(n.a, 0, 1)
-        for i in range(0, n.n) do scan_uses(n.v[i], 0, 0) end
-        return
-      end
-      case(N_FN):
-        let q = n.proto
-        for i in range(0, q.nparams) do scan_uses(q.params[i].type, 0, 0) end
-        scan_uses(q.ret_type, 0, 0)
-        scan_uses(q.body, 0, 0)
-        return
-      end
-      case(N_LOOP, N_MLET, N_MLETIN):
-        for i in range(0, n.nvars) do if n.vars[i] != null then scan_uses(n.vars[i].type, 0, 0) end end
-        for i in range(0, n.nivars) do if n.ivars[i] != null then scan_uses(n.ivars[i].type, 0, 0) end end
-      end
-      default do nil end
-    end
-    scan_uses(n.a, 0, 0); scan_uses(n.b, 0, 0); scan_uses(n.c, 0, 0)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do scan_uses(n.v[i], 0, 0) end
-    end
-  end
-
-  static fun fact_of_node(n: ptr Node): ptr Fact =
-    let f = (ptr Fact) (calloc(1, sizeof Fact))
-    if is_scalar_lit n != 0 or n.k == N_CONST then
-      f.k = F_VAL
-      f.lit = select(is_scalar_lit n != 0, n, null)
-      f.val = select(n.k == N_CONST, n.val, Val 0)
-      return f
-    end
-    if n.k == N_FN and n.proto != null and n.proto.state == 2 and n.proto.nupv == 0 and n.proto.is_thunk == 0 then
-      f.k = F_FN; f.fn = n.proto; return f
-    end
-    if n.k == N_VAR and n.vr != null and n.vr.kind == V_NONE then
-      f[0] = n.vr.fact; return f
-    end
-    f.k = F_DYN
-    f
-  end
-
-  static fun bind_value(v: ptr Var, init_in: ptr Node, once: int): void =
-    var (ptr Node) init = init_in
+  -- a `let` (not `var`) of a function literal that captures nothing names that function: no storage, its
+  -- calls are static. Any other binding has storage (a global is declared here).
+  static fun bind_value(v: ptr Var, init: ptr Node): void =
     if is_float_expr init != 0 then v.is_float = 1 end
-    if lang_nope == 0 and once != 0 and v.is_var == 0 and init.k == N_STR then
-      gc_immortal_begin ()
-      let c = mk(N_CONST, init.line); c.val = mk_ptr (grow_from_str(init.str, init.slen, null))
-      gc_immortal_end ()
-      init = c
-    end
-    if lang_nope == 0 and v.is_var == 0 and (is_scalar_lit init != 0 or init.k == N_CONST) then
-      v.kind = V_NONE; memset(ref (v.fact), 0, sizeof Fact); v.fact.k = F_VAL
-      v.fact.lit = select(is_scalar_lit init != 0, init, null)
-      v.fact.val = select(init.k == N_CONST, init.val, Val 0)
-      return
-    end
-    if v.is_var == 0 and v.kind != V_NONE and init.k == N_FN and init.proto.state == 2 and init.proto.nupv == 0 and init.proto.is_thunk == 0 then
-      v.kind = V_NONE; v.fact = fn_fact (init.proto); return
-    end
-    if lang_nope == 0 and v.is_var == 0 and init.k == N_FN and init.proto.state == 2 and init.proto.nupv != 0 and init.proto.is_thunk == 0 then
-      memset(ref (v.fact), 0, sizeof Fact)
-      v.fact.k = F_CLO; v.fact.fn = init.proto
-      declare_global v; return
-    end
-    if lang_nope == 0 and v.is_var == 0 and v.non_getf_use == 0 and init.k == N_OBJ then
-      var int has_meta = 0
-      for i in range(0, init.n) do
-        if strcmp(init.names[i].s, "@meta") == 0 then has_meta = 1; break () end
-      end
-      if has_meta == 0 then
-        let vo = (ptr VObj) (calloc(1, sizeof VObj))
-        vo.nfields = init.n
-        vo.fields = (ptr VObjField) (calloc(usize (select(init.n != 0, init.n, 1)), sizeof VObjField))
-        var int all_known = 1
-        for i in range(0, init.n) do
-          snprintf(vo.fields[i].name, 48, "%s", init.names[i].s)
-          vo.fields[i].fact = fact_of_node (init.v[i])
-          if vo.fields[i].fact.k == F_DYN then all_known = 0 end
-        end
-        memset(ref (v.fact), 0, sizeof Fact)
-        v.fact.k = F_VOBJ; v.fact.vobj = vo
-        if all_known != 0 and has_eff init == 0 then v.kind = V_NONE; return end
-      end
+    if v.is_var == 0 and v.kind != V_NONE and init.k == N_FN and init.proto.state == 2 and init.proto.nupv == 0 then
+      v.kind = V_NONE; v.sfn = init.proto; return
     end
     declare_global v
   end
 
-  -- ---- Readiness & Closedness for Comptime Thunks ----
-  var int ready_gen = 0
-  var (arr (ptr Fn) 1024) rvisit = zero
-  var int nrvisit = 0
-
-  static fun deps_ready(n: ptr Node): int =
-    if n == null then return 1 end
-    switch (n.k):
-      case(N_VAR):
-        if n.vr != null and n.vr.kind == V_NONE and n.vr.fact.k == F_FN then
-          return int (fn_ready (n.vr.fact.fn) != 0 and n.vr.fact.fn.nupv == 0)
-        end
-        return 1
-      end
-      case(N_FN) do return fn_ready (n.proto) end
-      case(N_CALL):
-        if n.proto != null and not (fn_ready (n.proto) != 0 and n.proto.nupv == 0) then return 0 end
-      end
-      case(N_LOOP, N_MLET, N_MLETIN):
-        for i in range(0, n.nvars) do if n.vars[i] != null and deps_ready (n.vars[i].type) == 0 then return 0 end end
-        for i in range(0, n.nivars) do if n.ivars[i] != null and deps_ready (n.ivars[i].type) == 0 then return 0 end end
-      end
-      default do nil end
-    end
-    if deps_ready (n.a) == 0 or deps_ready (n.b) == 0 or deps_ready (n.c) == 0 then return 0 end
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do if deps_ready (n.v[i]) == 0 then return 0 end end
-    end
-    1
-  end
-
-  static fun fn_ready(f: ptr Fn): int =
-    if f.ready != 0 then return 1 end
-    if f.state != 2 or f.dead != 0 or f.is_thunk != 0 then return 0 end
-    if f.rmark == ready_gen then return 1 end
-    f.rmark = ready_gen
-    if nrvisit < 1024 then rvisit[nrvisit] = f; nrvisit = nrvisit + 1 end
-    var int ok = int (deps_ready (f.body) != 0 and deps_ready (f.ret_type) != 0)
-    for i in range(0, f.nparams) do
-      if ok == 0 then break () end
-      ok = deps_ready (f.params[i].type)
-    end
-    ok
-  end
-
-  static fun node_ready(n: ptr Node): int =
-    ready_gen = ready_gen + 1; nrvisit = 0
-    let ok = deps_ready n
-    if ok != 0 and nrvisit < 1024 then
-      for i in range(0, nrvisit) do rvisit[i].ready = 1 end
-    end
-    ok
-  end
-
-  var (ptr (ptr Var)) cb = null
-  var int ncb = 0
-  var int capcb = 0
-
-  static fun cb_add(v: ptr Var): void =
-    if v == null then return end
-    if ncb == capcb then
-      capcb = select(capcb != 0, capcb * 2, 32)
-      cb = (ptr (ptr Var)) (realloc(cb, sizeof (ptr Var) * usize capcb))
-    end
-    cb[ncb] = v; ncb = ncb + 1
-  end
-
-  static fun cb_has(v: ptr Var): int =
-    for i in range(0, ncb) do if cb[i] == v then return 1 end end
-    0
-  end
-
-  static fun collect_binders(n: ptr Node): void =
-    if n == null then return end
-    switch (n.k):
-      case(N_LET, N_LETIN) do cb_add (n.vr) end
-      case(N_MLET, N_MLETIN) do for i in range(0, n.nvars) do cb_add (n.vars[i]) end end
-      case(N_LOOP):
-        for i in range(0, n.nvars) do cb_add (n.vars[i]) end
-        for i in range(0, n.nivars) do cb_add (n.ivars[i]) end
-        cb_add (n.step_var); cb_add (n.st_var)
-      end
-      case(N_FN):
-        let q = n.proto
-        for i in range(0, q.nparams) do cb_add (q.params[i]) end
-        collect_binders (q.body)
-        return
-      end
-      default do nil end
-    end
-    collect_binders (n.a); collect_binders (n.b); collect_binders (n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do collect_binders (n.v[i]) end
-    end
-  end
-
-  static fun refs_closed(n: ptr Node): int =
-    if n == null then return 1 end
-    switch (n.k):
-      case(N_VAR, N_UPV, N_ASSIGN):
-        let v = n.vr
-        if v == null then return 0 end
-        if cb_has v == 0 and v.kind != V_NONE then return 0 end
-      end
-      case(N_PRINT) do return 0 end
-      case(N_FN):
-        let q = n.proto
-        for i in range(0, q.nupv) do if q.upvs[i].orig == null or cb_has (q.upvs[i].orig) == 0 then return 0 end end
-        for i in range(0, q.nparams) do if refs_closed (q.params[i].type) == 0 then return 0 end end
-        return int (refs_closed (q.body) != 0 and refs_closed (q.ret_type) != 0)
-      end
-      case(N_LOOP, N_MLET, N_MLETIN):
-        for i in range(0, n.nvars) do if n.vars[i] != null and refs_closed (n.vars[i].type) == 0 then return 0 end end
-        for i in range(0, n.nivars) do if n.ivars[i] != null and refs_closed (n.ivars[i].type) == 0 then return 0 end end
-      end
-      default do nil end
-    end
-    if refs_closed (n.a) == 0 or refs_closed (n.b) == 0 or refs_closed (n.c) == 0 then return 0 end
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do if refs_closed (n.v[i]) == 0 then return 0 end end
-    end
-    1
-  end
-
-  static fun closed(n: ptr Node): int =
-    ncb = 0; collect_binders n
-    int (refs_closed n != 0 and node_ready n != 0)
-  end
-
-  -- ---- Assembling Reachable Functions & Running Comptime Thunks (Direct Binary) ----
+  -- ---- Assembling Reachable Functions (Direct Binary) ----
   var (ptr (ptr Fn)) reach = null
   var int nreach = 0
   var int capreach = 0
 
   static fun reach_node(n: ptr Node): void =
     if n == null then return end
-    if n.k == N_VAR and n.vr != null and n.vr.kind == V_NONE and n.vr.fact.k == F_FN then reach_fn (n.vr.fact.fn) end
+    if n.k == N_VAR and n.vr != null and n.vr.kind == V_NONE and n.vr.sfn != null then reach_fn (n.vr.sfn) end
     if n.k == N_FN then reach_fn (n.proto); return end
     if n.k == N_CALL and n.proto != null then reach_fn (n.proto) end
     if n.k == N_LOOP or n.k == N_MLET or n.k == N_MLETIN then
@@ -4827,132 +4523,20 @@ c.unit lang = do
     nreach = 0
   end
 
-  static fun memo_reset(n: ptr Node): void =
-    if n == null or n.k == N_FN then return end
-    n.hc = -1; n.nd = -1; n.eff = -1; n.mc = -1
-    memo_reset (n.a); memo_reset (n.b); memo_reset (n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do memo_reset (n.v[i]) end
-    end
-  end
-
-  var int nthunks = 0
-
-  static fun run_thunk(F: ptr Fn, n: ptr Node, out: ptr Val, fresh_mask: ptr u8): int =
-    let t = (ptr Fn) (calloc(1, sizeof Fn))
-    snprintf(t.name, 40, "__ct_%d", nthunks); nthunks = nthunks + 1
-    t.parent = F; t.is_thunk = 1; t.state = 2; t.body = n
-    nreach = 0; reach_node n; assemble_reach ()
-    let mark = asm_mark ()
-    finish_fn t
-    memo_reset n
-    let k = jit_comptime(t.proto.closure, out, fresh_mask)
-    asm_pop_thunk mark
-    free t
-    k
-  end
-
-  static fun candidate(n: ptr Node): int =
-    switch (n.k):
-      case(N_BIN, N_NEG, N_NOT, N_BNOT, N_AND, N_OR, N_GETF, N_GETI) do fallthrough () end
-      case(N_CALL, N_OBJ, N_ARR, N_CHECK, N_IS, N_LETIN, N_MLETIN, N_LOOP) do fallthrough () end
-      case(N_IF):
-        return 1
-      end
-      case(N_SEQ) do return int (n.n > 0) end
-      default do return 0 end
-    end
-    0
-  end
-
-  static fun child_failed(n: ptr Node): int =
-    if n.k == N_IF then return int (n.a != null and n.a.ct_fail != 0) end
-    if (n.a != null and n.a.ct_fail != 0) or (n.b != null and n.b.ct_fail != 0) or (n.c != null and n.c.ct_fail != 0) then return 1 end
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_NO_MASSIGN) then
-      for i in range(0, n.n) do if n.v[i].ct_fail != 0 then return 1 end end
-    end
-    0
-  end
-
-  static fun attempt(F: ptr Fn, n: ptr Node, once: int): ptr Node =
-    if lang_nope != 0 or L_runtime != 0 then return n end
-    if candidate n == 0 or has_return n != 0 then return n end
-    if child_failed n != 0 then n.ct_fail = 1; return n end
-    if closed n == 0 then return n end
-    var (arr Val 8) out = zero
-    var u8 fm = 0
-    var int k = run_thunk(F, n, out, ref fm)
-    if once == 0 and fm != 0 then k = 0 end
-    for i in range(0, k) do
-      if (u32 fm & (u32 1 << u32 i)) != 0 and val_tag (out[i]) == TG_GROW and (as_ptr(ObjGrow, out[i])).meta != g_string_meta then
-        k = 0; break ()
-      end
-    end
-    if k == 0 then n.ct_fail = 1; return n end
-    if k == 1 then return residual(out[0], n.line) end
-    let t = mk(N_TUPLE, n.line); t.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * usize k))
-    for i in range(0, k) do t.v[t.n] = residual(out[i], n.line); t.n = t.n + 1 end
-    t
-  end
-
   static fun known_callee(h: ptr Node): ptr Fn =
-    if h.k == N_VAR and h.vr != null and h.vr.kind == V_NONE and h.vr.fact.k == F_FN then return h.vr.fact.fn end
-    if h.k == N_FN and h.proto.state == 2 and h.proto.nupv == 0 and h.proto.is_thunk == 0 then return h.proto end
+    if h.k == N_VAR and h.vr != null and h.vr.kind == V_NONE and h.vr.sfn != null then return h.vr.sfn end
+    if h.k == N_FN and h.proto.state == 2 and h.proto.nupv == 0 then return h.proto end
     null
   end
 
-  static fun check_dead(n: ptr Node): void =
-    if n == null then return end
-    if n.k == N_CALL and n.proto == null then
-      let p = known_callee (n.a)
-      if p != null then n.proto = p; check_call n; n.proto = null end
-    end
-    if n.k == N_FN then check_dead (n.proto.body); return end
-    check_dead (n.a); check_dead (n.b); check_dead (n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do check_dead (n.v[i]) end
-    end
+  static fun lower_vars(F: ptr Fn, vs: ptr (ptr Var), n: int): void =
+    for i in range(0, n) do if vs[i] != null and vs[i].type != null then vs[i].type = lower(F, vs[i].type) end end
   end
 
-  static fun pe_vars(F: ptr Fn, vs: ptr (ptr Var), n: int): void =
-    for i in range(0, n) do if vs[i] != null and vs[i].type != null then vs[i].type = pe(F, vs[i].type, 0) end end
-  end
 
-  static fun pe_getf(n: ptr Node): ptr Node =
-    if lang_nope == 0 and n.a.k == N_VAR and n.a.vr != null and n.a.vr.fact.k == F_VOBJ then
-      let vo = n.a.vr.fact.vobj
-      for i in range(0, vo.nfields) do
-        if strcmp(vo.fields[i].name, n.name) != 0 then continue () end
-        let ff = vo.fields[i].fact
-        if ff.k == F_VAL then return select(ff.lit != null, copy_lit(ff.lit, n.line), residual(ff.val, n.line)) end
-        if ff.k == F_FN then return mk_fn_ref(ff.fn, n.line) end
-        return n
-      end
-      return mk(N_NIL, n.line)
-    end
-    if lang_nope == 0 and n.a.k == N_OBJ and has_eff (n.a) == 0 then
-      var int has_meta = 0
-      for i in range(0, n.a.n) do if strcmp(n.a.names[i].s, "@meta") == 0 then has_meta = 1; break () end end
-      if has_meta == 0 then
-        for i in range(0, n.a.n) do
-          if strcmp(n.a.names[i].s, n.name) == 0 then return n.a.v[i] end
-        end
-        return mk(N_NIL, n.line)
-      end
-    end
-    null
-  end
-
-  -- ---- Specialization: calls of known code are partially evaluated, not just emitted ----
-  -- A callee whose body is a function literal (a curried stage, a closure builder, a block) is
-  -- beta-reduced into the caller: its arguments are bound (or aliased) there and the literal flows on as
-  -- the head of the next application, so no closure is made. A callee that reads outer locals is called
-  -- through its lambda-lifted version, those locals passed as leading parameters, so a self call in it
-  -- is a self tail call: a loop. Both instantiate the function's unevaluated body (`src`, snapshot when
-  -- parsing ends: partial evaluation rewrites bodies in place) with fresh variables.
-  var (ptr Fn) main_fn = null
-  var int inline_depth = 0
-
+  -- ---- Instantiation: a function's body cloned with fresh variables (the region proof's versions, §2.6) ----
+  -- A version instantiates the function's body as parsed (`src`, snapshot when parsing ends: lowering rewrites
+  -- bodies in place), then is lowered like any function.
   static fun snap_var(v: ptr Var): void =
     if v == null or v.pv != null then return end
     let p = (ptr Var) (arena_alloc (sizeof Var))
@@ -4965,7 +4549,7 @@ c.unit lang = do
     if n == null then return null end
     let c = mk(n.k, n.line)
     c[0] = n[0]
-    c.hc = -1; c.nd = -1; c.eff = -1; c.mc = -1; c.ct_fail = 0
+    c.hc = -1; c.nd = -1; c.eff = -1; c.mc = -1
     snap_var (n.vr)
     if n.k == N_FN then return c end
     c.a = snap_node (n.a); c.b = snap_node (n.b); c.c = snap_node (n.c)
@@ -4999,43 +4583,6 @@ c.unit lang = do
       f = f.parent
     end
     0
-  end
-
-  -- the outer locals a function (with the functions inside it) reads, as bound when parsing ended; a name
-  -- bound to a function that captures is one too (it holds a closure: `self_fix`), hence a fixpoint
-  static fun runtime_local(v: ptr Var): int =
-    if v.pkind == V_LOCAL then return 1 end
-    int (v.pkind == V_NONE and v.fact.k == F_FN and v.fact.fn != null and v.fact.fn.nfv != 0)
-  end
-
-  static fun fv_add(root: ptr Fn, v: ptr Var): void =
-    if v == null or v.fn == null or runtime_local v == 0 or in_region(v.fn, root) != 0 then return end
-    for i in range(0, root.nfv) do if root.fv[i] == v then return end end
-    root.fv = (ptr (ptr Var)) (realloc(root.fv, sizeof (ptr Var) * usize (root.nfv + 1)))
-    var int k = root.nfv                         -- kept in declaration order: outer stages first
-    for k > 0 and root.fv[k - 1].seq > v.seq do root.fv[k] = root.fv[k - 1]; k = k - 1 end
-    root.fv[k] = v; root.nfv = root.nfv + 1
-    if v.is_var != 0 or v.selfref != 0 then root.fv_bad = 1 end
-  end
-
-  static fun fv_scan(root: ptr Fn, n: ptr Node): void =
-    if n == null then return end
-    fv_add(root, n.vr)
-    if n.k == N_FN then fv_scan_fn(root, n.proto); return end
-    if (n.k == N_LET or n.k == N_LETIN) and n.vr != null and n.vr.pv != null then fv_scan(root, n.vr.pv.type) end
-    fv_scan(root, n.a); fv_scan(root, n.b); fv_scan(root, n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do fv_scan(root, n.v[i]) end
-    end
-    for i in range(0, n.nvars) do if n.vars[i] != null and n.vars[i].pv != null then fv_scan(root, n.vars[i].pv.type) end end
-    for i in range(0, n.nivars) do if n.ivars[i] != null and n.ivars[i].pv != null then fv_scan(root, n.ivars[i].pv.type) end end
-  end
-
-  static fun fv_scan_fn(root: ptr Fn, f: ptr Fn): void =
-    for i in range(0, f.nparams) do
-      if f.params[i].pv != null then fv_scan(root, f.params[i].pv.type) end
-    end
-    fv_scan(root, f.src); fv_scan(root, f.src_ret)
   end
 
   -- An instantiation: the function instantiated (`root`), who owns its variables now, the variable map
@@ -5075,9 +4622,7 @@ c.unit lang = do
     ictx_put_var(x, v, w)
     w.fn = inst_owner(x, v.fn)
     w.type = inst_node(x, v.pv.type)
-    if w.fact.k == F_FN and w.fact.fn != null and in_region(w.fact.fn, x.root) != 0 then
-      w.fact.fn = inst_fn(x, w.fact.fn)
-    end
+    if w.sfn != null and in_region(w.sfn, x.root) != 0 then w.sfn = inst_fn(x, w.sfn) end
     w
   end
 
@@ -5104,11 +4649,6 @@ c.unit lang = do
     c.self = inst_var(x, n.self)
     if n.curry != null then c.curry = inst_fn(x, n.curry) end
     c.body = inst_node(x, n.src); c.ret_type = inst_node(x, n.src_ret)
-    let o = c.origin
-    if o.nfv != 0 then
-      c.capv = (ptr (ptr Var)) (malloc (sizeof (ptr Var) * usize (o.nfv)))
-      for i in range(0, o.nfv) do c.capv[i] = inst_var(x, o.fv[i]) end
-    end
     c
   end
 
@@ -5116,7 +4656,7 @@ c.unit lang = do
     if n == null then return null end
     let c = mk(n.k, n.line)
     c[0] = n[0]
-    c.hc = -1; c.nd = -1; c.eff = -1; c.mc = -1; c.ct_fail = 0
+    c.hc = -1; c.nd = -1; c.eff = -1; c.mc = -1
     c.vr = inst_var(x, n.vr)
     if n.k == N_FN then c.proto = inst_fn(x, n.proto); return c end
     if n.proto != null and n.proto != x.root and in_region(n.proto, x.root) != 0 then c.proto = inst_fn(x, n.proto) end
@@ -5135,62 +4675,6 @@ c.unit lang = do
     end
     c.step_var = inst_var(x, n.step_var); c.st_var = inst_var(x, n.st_var)
     c
-  end
-
-  -- what the i-th outer local of `p`'s origin is where `p` was made
-  static fun capv_of(p: ptr Fn, i: int): ptr Var =
-    if p.origin != null and p.capv != null then return p.capv[i] end
-    let o = select(p.origin != null, p.origin, p)
-    o.fv[i]
-  end
-
-  static fun body_is_literal(o: ptr Fn): int =
-    let b = o.src
-    int (b != null and o.src_ret == null and o.tokvar == null and b.k == N_SEQ and b.n == 1 and b.v[0].k == N_FN)
-  end
-
-  -- `p a b…` where `p`'s body is a function literal: bind the arguments here, the value is the literal
-  -- (instantiated; not yet evaluated, as it may be applied next): `let a' = e in fun …` (null: cannot)
-  static fun inline_call(F: ptr Fn, n: ptr Node, p: ptr Fn, o: ptr Fn, once: int): ptr Node =
-    var ICtx x = zero
-    x.root = o; x.owner = F
-    for i in range(0, o.nfv) do ictx_put_var(ref x, o.fv[i], capv_of(p, i)) end
-    var (arr (ptr Var) 8) pvs = zero
-    var (arr (ptr Node) 8) inits = zero
-    var int nb = 0
-    for i in range(0, o.nparams) do
-      let pm = o.params[i]
-      let a = n.v[i]
-      if pm.pv == null then x.fail = 1; break () end
-      if pm.pv.type == null and a.k == N_VAR and a.vr != null and a.vr.is_var == 0 and a.vr.selfref == 0 then
-        ictx_put_var(ref x, pm, a.vr)
-      else
-        let v = inst_var(ref x, pm)
-        var (ptr Node) init = a
-        if v.type != null then
-          let chk = mk(N_CHECK, a.line); chk.a = a; chk.b = pe(F, v.type, 0); init = chk
-          v.type = null
-        end
-        pvs[nb] = v; inits[nb] = init; nb = nb + 1
-      end
-    end
-    var (ptr Node) r = null
-    if x.fail == 0 then
-      let body = inst_node(ref x, o.src)
-      if x.fail == 0 then r = body.v[0] end
-    end
-    ictx_free(ref x)
-    if r == null then return null end
-    scan_uses(r, 0, 0)
-    for j in range(0, nb) do bind_value(pvs[j], inits[j], once) end
-    var int i = nb - 1
-    for i >= 0 do
-      if pvs[i].kind != V_NONE then
-        let l = mk(N_LETIN, n.line); l.vr = pvs[i]; l.a = inits[i]; l.b = r; r = l
-      end
-      i = i - 1
-    end
-    r
   end
 
   -- ==========================================================================
@@ -5482,7 +4966,7 @@ c.unit lang = do
       for i in range(0, n.n) do sa_classify(n.v[i]) end
     end
   end
-  -- analyze f (its residual body after pe_fn): sites, summary (§2.4); a recursive cycle has no summary
+  -- analyze f (its lowered body): sites, summary (§2.4); a recursive cycle has no summary
   static fun sa_analyze(f: ptr Fn): void =
     if f.sa_state != 0 or f.body == null or f.state != 2 then return end
     let sf = sa_f; let ssc = sa_cursc; let sch = sa_changed
@@ -5527,12 +5011,12 @@ c.unit lang = do
     if c.sa_state == 0 then sa_analyze c end
     int (c.sa_state == 2)
   end
-  -- the version of `c` whose destination is d (0: the original, heap), made like lift_fn (§2.6)
+  -- the version of `c` whose destination is d (0: the original, heap), an instantiation (§2.6)
   static fun sa_version(c: ptr Fn, d: int): ptr Fn =
     let o = select(c.origin != null and c.sa_D != 0, c.origin, c)
     if d == 0 then return o end
     if o.sa_ver[d] != null then return o.sa_ver[d] end
-    if o.src == null or o.nfv != 0 or o.vararg != 0 or o.over_last != null or o.is_main != 0 then return null end
+    if o.src == null or o.nupv != 0 or o.vararg != 0 or o.over_last != null or o.is_main != 0 then return null end
     let l = new_fn (o.name)
     l.file = o.file; l.line = o.line; l.done = 1
     l.parent = o.parent; l.is_lambda = o.is_lambda; l.origin = o
@@ -5546,9 +5030,7 @@ c.unit lang = do
     let fail = x.fail
     ictx_free(ref x)
     if fail != 0 then l.dead = 1; return null end
-    scan_uses(l.body, 0, 0); scan_uses(l.ret_type, 0, 0)
-    for i in range(0, l.nparams) do scan_uses(l.params[i].type, 0, 0) end
-    pe_fn l
+    lower_fn l
     l.sa_D = d
     o.sa_ver[d] = l
     l
@@ -5569,9 +5051,8 @@ c.unit lang = do
   end
   -- T: the temporary stack (0 S0, 1 S1) of a version with destination D (§1)
   static fun sa_tstack(f: ptr Fn): int = select(f.sa_D == 1, 1, 0)
-  -- after pe_fn of a program or chunk: analyze every function still to compile, make versions (§2.6)
-  -- (a function already compiled, by a comptime run, keeps its code: it builds on the GC, which is always
-  -- correct; its summary still serves its callers, analyzed on demand)
+  -- after lowering a program or chunk: analyze every function still to compile, make versions (§2.6)
+  -- (a function compiled by an earlier chunk keeps its code; its summary still serves its callers)
   static fun sa_prepare(f: ptr Fn): void =
     if f.state != 2 or f.dead != 0 or f.proto != null or f.sa_on != 0 then return end
     sa_analyze f
@@ -5589,78 +5070,18 @@ c.unit lang = do
     for i < nfns do sa_prepare (fns[i]); i = i + 1 end      -- versions append to fns: they are prepared too
   end
 
-  -- evaluate the literal an inlined call left (it was not applied: it is a value)
-  static fun settle(F: ptr Fn, r: ptr Node, once: int): ptr Node =
-    if r.k == N_LETIN then r.b = settle(F, r.b, once); return r end
-    pe(F, r, once)
-  end
-
-  -- `o` with its outer locals as leading parameters (memoized; null: cannot)
-  static fun lift_fn(o: ptr Fn): ptr Fn =
-    if o.lifted != null then return o.lifted end
-    let l = new_fn (o.name)
-    l.file = o.file; l.line = o.line; l.done = 1
-    l.parent = main_fn; l.is_lambda = o.is_lambda
-    var ICtx x = zero
-    x.root = o; x.owner = l
-    let total = o.nfv + o.nparams
-    let lp = (ptr (ptr Var)) (malloc (sizeof (ptr Var) * usize total))
-    for i in range(0, o.nfv) do
-      let fv = o.fv[i]
-      let p = (ptr Var) (arena_alloc (sizeof Var))
-      snprintf(p.name, 48, "%s", fv.name)
-      p.fn = l; p.kind = V_LOCAL; p.pkind = V_LOCAL
-      ictx_put_var(ref x, fv, p)
-      lp[i] = p
-    end
-    for i in range(0, o.nparams) do lp[o.nfv + i] = inst_var(ref x, o.params[i]) end
-    if total <= 8 then
-      for i in range(0, total) do l.params[i] = lp[i] end
-      l.nparams = total
-    else
-      for i in range(0, 7) do l.params[i] = lp[i] end
-      l.nover = total - 7; l.over = (ptr (ptr Var)) (malloc (sizeof (ptr Var) * usize (l.nover)))
-      for i in range(0, l.nover) do l.over[i] = lp[7 + i] end
-      let hv = (ptr Var) (arena_alloc (sizeof Var))
-      snprintf(hv.name, 48, "%s", hidden_name "over")
-      hv.fn = l; hv.kind = V_LOCAL; hv.pkind = V_LOCAL
-      l.params[7] = hv; l.nparams = 8
-    end
-    free lp
-    l.openvar = inst_var(ref x, o.openvar); l.tokvar = inst_var(ref x, o.tokvar); l.defsvar = inst_var(ref x, o.defsvar)
-    l.body = inst_node(ref x, o.src); l.ret_type = inst_node(ref x, o.src_ret)
-    let fail = x.fail
-    ictx_free(ref x)
-    if fail != 0 then l.dead = 1; o.fv_bad = 1; return null end
-    over_prologue(l, o.line)
-    o.lifted = l
-    scan_uses(l.body, 0, 0); scan_uses(l.ret_type, 0, 0)
-    for i in range(0, l.nparams) do scan_uses(l.params[i].type, 0, 0) end
-    pe_fn l
-    l
-  end
-
   -- a reference to a function as a call head (`N_FN` is the literal: walkers descend into it)
   static fun fn_ref(f: ptr Fn, line: int): ptr Node =
     let v = (ptr Var) (arena_alloc (sizeof Var))
     snprintf(v.name, 48, "%s", f.name)
-    v.kind = V_NONE; v.pkind = V_NONE; v.fact = fn_fact f
+    v.kind = V_NONE; v.sfn = f
     let n = mk(N_VAR, line); n.vr = v
     n
   end
 
-  static fun known_code(h: ptr Node): ptr Fn =
-    if h.k == N_FN then return h.proto end
-    if h.k == N_VAR and h.vr != null and h.vr.is_var == 0 then
-      if h.vr.kind == V_NONE and h.vr.fact.k == F_FN then return h.vr.fact.fn end
-      if h.vr.fact.k == F_CLO then return h.vr.fact.fn end
-    end
-    null
-  end
-
   -- a residual call: its callee is made as a value (a literal head becomes a function) and checked
   static fun resolve_call(n: ptr Node): void =
-    if n.a.k == N_FN then pe_fn (n.a.proto) end
+    if n.a.k == N_FN then lower_fn (n.a.proto) end
     if n.proto == null then n.proto = known_callee (n.a) end
     if n.proto != null then check_call n; return end
     -- an unknown callee given more than 8 arguments: `@.apply(f, [a…])`, which packs for it at run time
@@ -5671,249 +5092,58 @@ c.unit lang = do
     end
   end
 
-  -- how often `n` reads `v` (a function reading it counts as many: its value is captured)
-  static fun count_uses(n: ptr Node, v: ptr Var): int =
-    if n == null then return 0 end
-    if n.k == N_FN then
-      let q = n.proto
-      if q.state == 2 then
-        for i in range(0, q.nupv) do if q.upvs[i].orig == v then return 2 end end
-        return 0
-      end
-      return select(count_uses(q.body, v) != 0, 2, 0)
-    end
-    var int c = select(n.vr == v, 1, 0)
-    if n.k == N_ASSIGN and n.vr == v then c = 2 end
-    c = c + count_uses(n.a, v) + count_uses(n.b, v) + count_uses(n.c, v)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do c = c + count_uses(n.v[i], v) end
-    end
-    c
-  end
-
-  -- `let x = e in f(…, x, …)` with `x` read only there and `e` pure: `f(…, e, …)`
-  static fun sink_let(h: ptr Node): ptr Node =
-    let c = h.b
-    let v = h.vr
-    if c.k != N_CALL or v.kind != V_LOCAL or v.is_var != 0 or v.selfref != 0 or v.type != null then return h end
-    if has_eff (h.a) != 0 or has_call (h.a) != 0 or count_uses(c, v) != 1 then return h end
-    for i in range(0, c.n) do
-      if c.v[i].k == N_VAR and c.v[i].vr == v then c.v[i] = h.a; c.hc = -1; c.nd = -1; c.eff = -1; c.mc = -1; return c end
-    end
-    h
-  end
-
-  static fun finish_call(F: ptr Fn, c: ptr Node, once: int, as_head: int): ptr Node =
-    let r = pe_call(F, c, once, as_head)
-    if r != c then return r end
-    attempt(F, c, once)
-  end
-
-  -- a call whose head and arguments are evaluated; `as_head`: its value is applied next
-  static fun pe_call(F: ptr Fn, n: ptr Node, once: int, as_head: int): ptr Node =
-    if lang_nope != 0 or n.proto != null then resolve_call n; return n end
-    -- a head ending in a value applies that value: (let x = e in f) a = let x = e in f a
-    let h = n.a
-    if h.k == N_LETIN then
-      n.a = h.b; h.b = finish_call(F, n, once, as_head)
-      h.hc = -1; h.nd = -1; h.eff = -1; h.mc = -1
-      return sink_let h
-    end
-    if h.k == N_SEQ and h.n > 0 then
-      n.a = h.v[h.n - 1]; h.v[h.n - 1] = finish_call(F, n, once, as_head)
-      h.hc = -1; h.nd = -1; h.eff = -1; h.mc = -1
-      return h
-    end
-    let p = known_code h
-    if p == null then resolve_call n; return n end
-    let o = select(p.origin != null, p.origin, p)
-    if o.src == null or o.vararg != 0 or o.nparams < 0 then resolve_call n; return n end
-    n.proto = o; check_call n; n.proto = null
-    -- juxtaposition applies one stage at a time: `f a b` is `(f a) b`
-    let take = select(n.juxt != 0, select(n.n == 0, 0, 1), n.n)
-    if n.n > take then
-      let inner = mk(N_CALL, n.line); inner.a = n.a; inner.juxt = n.juxt; inner.n = take
-      inner.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * usize (select(take != 0, take, 1))))
-      for i in range(0, take) do inner.v[i] = n.v[i] end
-      n.a = finish_call(F, inner, once, 1)
-      for i in range(take, n.n) do n.v[i - take] = n.v[i] end
-      n.n = n.n - take
-      return finish_call(F, n, once, as_head)
-    end
-    if body_is_literal o != 0 and inline_depth < 64 then
-      inline_depth = inline_depth + 1
-      let r = inline_call(F, n, p, o, once)
-      inline_depth = inline_depth - 1
-      if r != null then
-        if as_head != 0 then return r end
-        return settle(F, r, once)
-      end
-    end
-    if o.nfv == 0 then
-      if p != o then n.a = fn_ref(o, n.line) end
-      if o.state == 0 then pe_fn o end
-      n.proto = o
-      return n
-    end
-    if o.fv_bad == 0 then
-      let l = lift_fn o
-      if l != null then
-        let nv = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * usize (o.nfv + n.n)))
-        for i in range(0, o.nfv) do
-          let r = mk(N_VAR, n.line); r.vr = capv_of(p, i); nv[i] = pe(F, r, once)
-        end
-        for i in range(0, n.n) do nv[o.nfv + i] = n.v[i] end
-        n.v = nv; n.n = o.nfv + n.n; n.juxt = 0
-        n.a = fn_ref(l, n.line); n.proto = l
-        if l.nover != 0 then n.packed = 0; check_call n end
-        return n
-      end
-    end
-    resolve_call n
-    n
-  end
-
-  static fun pe(F: ptr Fn, n: ptr Node, once: int): ptr Node =
+  -- lower a node: calls are resolved (a known callee is checked), `let`s bind, nested functions are lowered
+  static fun lower(F: ptr Fn, n: ptr Node): ptr Node =
     if n == null then return null end
     switch (n.k):
-      case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_META_ROOT, N_UNIT) do fallthrough () end
-      case(N_DISCARD, N_CONST, N_UPV, N_TEMP):
-        return n
-      end
-      case(N_VAR):
-        let v = n.vr
-        if v.kind == V_NONE and v.fact.k == F_VAL then
-          return select(v.fact.lit != null, copy_lit(v.fact.lit, n.line), residual(v.fact.val, n.line))
-        end
-        return n
-      end
-      case(N_FN) do pe_fn (n.proto); return n end
+      case(N_FN) do lower_fn (n.proto); return n end
       case(N_SEQ):
         var int out = 0
         for i in range(0, n.n) do
-          let it = pe(F, n.v[i], once)
-          if i < n.n - 1 then
-            if it.k == N_LET and it.vr != null and it.vr.kind == V_NONE then continue () end
-            if is_val it != 0 or it.k == N_FN or (it.k == N_SEQ and it.n == 0) then continue () end
-          end
+          let it = lower(F, n.v[i])
+          if i < n.n - 1 and it.k == N_LET and it.vr != null and it.vr.kind == V_NONE then continue () end   -- names a function: no code
           n.v[out] = it; out = out + 1
         end
         n.n = out
-        if F.is_main != 0 and n == F.body then return n end
+        return n
       end
-      case(N_LET):
-        if lang_nope == 0 and n.vr.is_var == 0 and n.vr.non_getf_use == 0 and n.a.k == N_OBJ then
-          for i in range(0, n.a.n) do n.a.v[i] = pe(F, n.a.v[i], once) end
-        else
-          n.a = pe(F, n.a, once)
-        end
-        bind_value(n.vr, n.a, once); return n
-      end
+      case(N_LET) do n.a = lower(F, n.a); bind_value(n.vr, n.a); return n end
       case(N_LETIN):
-        if lang_nope == 0 and n.vr.is_var == 0 and n.vr.non_getf_use == 0 and n.a.k == N_OBJ then
-          for i in range(0, n.a.n) do n.a.v[i] = pe(F, n.a.v[i], once) end
-        else
-          n.a = pe(F, n.a, once)
-        end
-        bind_value(n.vr, n.a, once)
-        n.b = pe(F, n.b, once)
+        n.a = lower(F, n.a); bind_value(n.vr, n.a)
+        n.b = lower(F, n.b)
         if n.vr.kind == V_NONE then return n.b end
+        return n
       end
       case(N_MLET, N_MLETIN):
-        n.a = pe(F, n.a, once); pe_vars(F, n.vars, n.nvars)
+        n.a = lower(F, n.a); lower_vars(F, n.vars, n.nvars)
         for i in range(0, n.nvars) do if n.vars[i] != null then declare_global (n.vars[i]) end end
-        if n.k == N_MLET then return n end
-        n.b = pe(F, n.b, once)
+        n.b = lower(F, n.b)
+        return n
       end
-      case(N_IF):
-        n.a = pe(F, n.a, once)
-        if lang_nope == 0 and is_val (n.a) != 0 then
-          let truthy = n.a.k != N_NIL and n.a.k != N_FALSE
-          check_dead (select(truthy, n.c, n.b))
-          if truthy then return pe(F, n.b, once) end
-          return select(n.c != null, pe(F, n.c, once), mk(N_SEQ, n.line))
-        end
-        n.b = pe(F, n.b, once); n.c = pe(F, n.c, once)
-      end
-      case(N_LOOP):
-        for i in range(0, n.n) do n.v[i] = pe(F, n.v[i], once) end
-        pe_vars(F, n.vars, n.nvars); pe_vars(F, n.ivars, n.nivars)
-        n.a = pe(F, n.a, select(n.op == 2, once, 0))
-        n.b = pe(F, n.b, 0)
-        if lang_nope == 0 and n.op == 0 and (n.a.k == N_NIL or n.a.k == N_FALSE) then return mk(N_NIL, n.line) end
-      end
-      case(N_GETF):
-        n.a = pe(F, n.a, once)
-        let r = pe_getf n
-        if r != null then return r end
-      end
-      -- Staged unary constant-folding cases from `LANG_SPEC.UNOP_FOLDS`
-      for uf in LANG_SPEC.UNOP_FOLDS do
-        case(lit(int, uf.nk)):
-          n.a = pe(F, n.a, once)
-          if lang_nope == 0 and is_scalar_lit (n.a) != 0 then
-            var Val r = 0
-            if prim_fold1(lit(int, uf.prim), scalar_val (n.a), ref r) != 0 then
-              let rn = val_to_node(r, n.line)
-              if rn != null then return rn end
-            end
-          end
-        end
-      end
-      case(N_AND):
-        n.a = pe(F, n.a, once)
-        if lang_nope == 0 and is_val (n.a) != 0 then
-          if n.a.k == N_NIL or n.a.k == N_FALSE then check_dead (n.b); return n.a end
-          if is_scalar_lit (n.a) != 0 then return pe(F, n.b, once) end
-        end
-        n.b = pe(F, n.b, once)
-      end
-      case(N_OR):
-        n.a = pe(F, n.a, once)
-        if lang_nope == 0 and is_val (n.a) != 0 then
-          if n.a.k == N_NIL or n.a.k == N_FALSE then return pe(F, n.b, once) end
-          if is_scalar_lit (n.a) != 0 then check_dead (n.b); return n.a end
-        end
-        n.b = pe(F, n.b, once)
-      end
-      case(N_BIN):
-        n.a = pe(F, n.a, once); n.b = pe(F, n.b, once)
-        if lang_nope == 0 and n.op != B_CONCAT and is_scalar_lit (n.a) != 0 and is_scalar_lit (n.b) != 0 then
-          var Val r = 0
-          if prim_fold2(bop_to_prim (n.op), scalar_val (n.a), scalar_val (n.b), ref r) != 0 then
-            let rn = val_to_node(r, n.line)
-            if rn != null then return rn end
-          end
-        end
-      end
+      case(N_LOOP) do lower_vars(F, n.vars, n.nvars); lower_vars(F, n.ivars, n.nivars) end
       case(N_CALL):
-        if n.a.k != N_FN then n.a = pe(F, n.a, once) end        -- a literal head is applied, not made (pe_call)
-        for i in range(0, n.n) do n.v[i] = pe(F, n.v[i], once) end
-        return finish_call(F, n, once, 0)
-      end
-      case(N_OBJ, N_ARR, N_TUPLE, N_MASSIGN):
-        n.a = pe(F, n.a, once)
-        for i in range(0, n.n) do n.v[i] = pe(F, n.v[i], once) end
-        if n.k == N_MASSIGN then return n end
+        if n.a.k != N_FN then n.a = lower(F, n.a) end        -- a literal head is lowered by resolve_call
+        for i in range(0, n.n) do n.v[i] = lower(F, n.v[i]) end
+        resolve_call n
+        return n
       end
       case(N_HASSIGN):
-        n.a = pe(F, n.a, once); n.b = pe(F, n.b, once)
+        n.a = lower(F, n.a); n.b = lower(F, n.b)
         if is_lit (n.a) != 0 or n.a.k == N_FN then
           lerr(n.line, "'%s' is immutable (a `let` name: declare it with `var`)", n.vr.name)
         end
-        if n.c != null then n.c = pe(F, n.c, once) end
+        n.c = lower(F, n.c)
         return n
       end
-      case(N_ASSIGN, N_SETF, N_SETI, N_PUSH, N_PRINT):
-        n.a = pe(F, n.a, once); n.b = pe(F, n.b, once); n.c = pe(F, n.c, once)
-        return n
-      end
-      default:
-        n.a = pe(F, n.a, once); n.b = pe(F, n.b, once); n.c = pe(F, n.c, once)
-      end
+      default do nil end
     end
-    attempt(F, n, once)
+    n.a = lower(F, n.a); n.b = lower(F, n.b); n.c = lower(F, n.c)
+    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
+      for i in range(0, n.n) do n.v[i] = lower(F, n.v[i]) end
+    end
+    n
   end
+
 
   static fun conv(F: ptr Fn, n: ptr Node): void =
     if n == null or n.k == N_FN then return end
@@ -5951,20 +5181,20 @@ c.unit lang = do
 
   static fun self_fix(F: ptr Fn): void =
     let v = F.self
-    if v == null or F.nupv == 0 or v.kind != V_NONE or v.fact.k != F_FN or v.fact.fn != F then return end
-    v.kind = V_LOCAL; v.fact.k = F_DYN
+    if v == null or F.nupv == 0 or v.kind != V_NONE or v.sfn != F then return end
+    v.kind = V_LOCAL; v.sfn = null
     mark_tail(F, F.body)
     fix_self_refs(F, F, v, F.body)
   end
 
-  static fun pe_fn(F: ptr Fn): void =
+  static fun lower_fn(F: ptr Fn): void =
     if F.state != 0 then return end
     F.state = 1
     for i in range(0, F.nparams) do
-      if F.params[i].type != null then F.params[i].type = pe(F, F.params[i].type, 0) end
+      if F.params[i].type != null then F.params[i].type = lower(F, F.params[i].type) end
     end
-    F.ret_type = pe(F, F.ret_type, 0)
-    F.body = pe(F, F.body, F.is_main)
+    F.ret_type = lower(F, F.ret_type)
+    F.body = lower(F, F.body)
     convert F
     self_fix F
     F.state = 2
@@ -5983,8 +5213,7 @@ c.unit lang = do
     fns = null; nfns = 0
     scope = null; cur = null; lines_depth = 0; nlabels = 0
     nbound = 0; def_body = 0; in_loop_cond = 0; deco_fn = null
-    ready_gen = 0; nrvisit = 0; ncb = 0; nreach = 0; inline_depth = 0
-    main_fn = null
+    nreach = 0
   end
 
   fun slot_of(t, i) = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
@@ -5999,9 +5228,7 @@ c.unit lang = do
       let sname = select(g_prog != null and sym < g_prog.nsyms, cstr (g_prog.syms[sym]), cstr "")
       if sname[0] != char 0 then
         let v = bind(sname, V_NONE)
-        v.fact.k = F_VAL
-        v.fact.lit = null
-        v.fact.val = slot_of(t, i)
+        v.cval = slot_of(t, i)
       end
     end
   end
@@ -6009,7 +5236,7 @@ c.unit lang = do
   static fun lang_compile_chunk(src: ptr char, chunk_name: cstr, env: Val): ptr ObjClosure =
     if L_compiling != 0 then
       free src
-      vm_error "@loadstring cannot run during compilation/comptime"
+      vm_error "@loadstring cannot run during compilation"
     end
     if env != V_NIL and not (is_obj(env, OBJ_TABLE)) then
       free src
@@ -6036,22 +5263,8 @@ c.unit lang = do
     for i in range(0, nfns) do
       if fns[i].done == 0 then lerr(0, "internal: function '%s' never defined", fns[i].name) end
     end
-    main_fn = m
     for i in range(0, nfns) do snap_fn (fns[i]) end
-    var int fv_changed = 1
-    for fv_changed != 0 do
-      fv_changed = 0
-      for i in range(0, nfns) do
-        let before = fns[i].nfv
-        fv_scan_fn(fns[i], fns[i])
-        if fns[i].nfv != before then fv_changed = 1 end
-      end
-    end
-    for i in range(0, nfns) do
-      if fns[i].nfv + nlogical (fns[i]) > 255 then fns[i].fv_bad = 1 end
-    end
-    scan_uses(m.body, 0, 0)
-    pe_fn m
+    lower_fn m
     sa_pass m
     nreach = 0
     for i in range(0, nfns) do
@@ -6059,6 +5272,7 @@ c.unit lang = do
     end
     reach_fn m
     assemble_reach ()
+    if lang_nope == 0 then sym_run_chunk (m.proto) end
     let clo = m.proto.closure
     free src; L_chunk_buf = null
     L_compiling = 0; L_runtime = 0; gc_enabled = L_saved_gc
@@ -6171,9 +5385,9 @@ c.unit lang = do
     src[len] = char 0; fclose fp
     asm_begin path
     let meta_root = as_ptr(ObjTable, g_globals[0])
-    vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn)))
-    vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn)))
-    vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn)))
+    vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn, 0)))
+    vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn, 0)))
+    vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn, 0)))
     lex(src, path)
     scan_hooks ()
     let m = (ptr Fn) (calloc(1, sizeof Fn))
@@ -6186,22 +5400,8 @@ c.unit lang = do
     for i in range(0, nfns) do
       if fns[i].done == 0 then lerr(0, "internal: function '%s' never defined", fns[i].name) end
     end
-    main_fn = m
     for i in range(0, nfns) do snap_fn (fns[i]) end
-    var int fv_changed = 1
-    for fv_changed != 0 do
-      fv_changed = 0
-      for i in range(0, nfns) do
-        let before = fns[i].nfv
-        fv_scan_fn(fns[i], fns[i])
-        if fns[i].nfv != before then fv_changed = 1 end
-      end
-    end
-    for i in range(0, nfns) do
-      if fns[i].nfv + nlogical (fns[i]) > 255 then fns[i].fv_bad = 1 end
-    end
-    scan_uses(m.body, 0, 0)
-    pe_fn m
+    lower_fn m
     sa_pass m
     nreach = 0
     for i in range(0, nfns) do
@@ -6209,7 +5409,9 @@ c.unit lang = do
     end
     reach_fn m
     assemble_reach ()
-    let p = asm_finish "main"
+    var (ptr Program) p = asm_finish "main"
+    -- partial evaluation (PE.md): the symbolic VM runs the program's wordcode, and its residue replaces it
+    if lang_nope == 0 then sym_run p; p = asm_finish "main" end
     L_compiling = 0
     if qasm != null then
       fprintf(qasm, "-- generated from %s\n", path)

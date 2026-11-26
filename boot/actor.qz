@@ -581,7 +581,7 @@ c.unit actor = do
   end
   export fun vm_extern_init(): ptr ObjTable =
     g_extern_lib_meta = table_new_unrooted ()
-    vm_set_field(g_extern_lib_meta, "@call", mk_ptr (vm_mk_builtin("@extern.@call", 2, BuiltinFn extern_apply_fn)))
+    vm_set_field(g_extern_lib_meta, "@call", mk_ptr (vm_mk_builtin("@extern.@call", 2, BuiltinFn extern_apply_fn, 0)))
     g_extern_lib_meta
   end
 
@@ -667,7 +667,7 @@ c.unit actor = do
       [ name = "ask",      nargs = 2, fn = ab_ask ],      [ name = "join",     nargs = 1, fn = ab_join ],
       [ name = "c_open",   nargs = 1, fn = ab_c_open ],   [ name = "c_fn",     nargs = 3, fn = ab_c_fn ],
       [ name = "c_struct", nargs = 4, fn = ab_c_struct ]
-    ] do vm_set_field(t, b.name, mk_ptr (vm_mk_builtin("@actor." .. b.name, b.nargs, BuiltinFn (b.fn)))) end
+    ] do vm_set_field(t, b.name, mk_ptr (vm_mk_builtin("@actor." .. b.name, b.nargs, BuiltinFn (b.fn), 0))) end
     t
   end
 end

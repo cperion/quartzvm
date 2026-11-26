@@ -70,6 +70,19 @@ Val VM_CC vm_tailcall_dyn(VM_ARGS);
 #define IS_DBL(v)   (TAG_OF(v) != TAG_SPECIAL && TAG_OF(v) != TAG_INT && TAG_OF(v) != TAG_PTR)
 #define IS_FALSY(v) ((v) == V_NIL || (v) == V_FALSE)
 
+/* The symbolic VM's words (PE.md §3, §9.1): an ordinary Val is known; two tags no value uses mark the rest.
+   Unknown: its value exists only at runtime, in a residual location (payload: 0 = the register, stack slot or
+   local the word sits in; 1 + L = residue local L; SYM_RETS + k = the runtime rets[k]).
+   Virtual: an object that exists only in the evaluator's records (payload: the record). */
+#define SYM_TAG_U   0x7FFCu
+#define SYM_TAG_V   0x7FFDu
+#define SYM_RETS    0x10000u
+#define SYM_IS_U(v) (TAG_OF(v) == SYM_TAG_U)
+#define SYM_IS_V(v) (TAG_OF(v) == SYM_TAG_V)
+#define SYM_U(loc)  (((Val)SYM_TAG_U << 48) | (Val)(loc))
+#define SYM_V(n)    (((Val)SYM_TAG_V << 48) | (Val)(n))
+#define SYM_PAYLOAD(v) ((uint32_t)((v) & 0xFFFFFFFFu))
+
 /* int -> double. `cvtsi2sd` writes only the low half of its register, so it waits for whatever last wrote
    the register: zero it first, as compilers do. Clang omits that in stencils: there the register comes in
    as a parameter, assumed long computed, when in stitched code the previous stencil has just written it. */
@@ -99,7 +112,7 @@ enum { OBJ_CLOSURE = 1, OBJ_TABLE = 2, OBJ_ARRAY = 3, OBJ_GROW = 4, OBJ_RAW = 5,
 enum { GK_EMPTY = 0, GK_U8 = 1, GK_I32 = 2, GK_F64 = 3, GK_VAL = 4 };
 enum { ACT_VM = 0, ACT_CFN = 1, ACT_CSTRUCT = 2 };
 enum { FFI_NONE = 0, FFI_D_D = 1, FFI_DD_D = 2, FFI_I_I = 3, FFI_II_I = 4, FFI_G_D = 5, FFI_GI_D = 6 };
-enum { OF_LARGE = 1, OF_IMMORTAL = 2, OF_CT_FRESH = 4 };
+enum { OF_LARGE = 1, OF_IMMORTAL = 2 };
 
 typedef struct ObjHeader { uint8_t type, mark, flags, _pad; uint32_t aux; } ObjHeader;
 /* set type and aux in one store, keeping the allocator's flags (OF_LARGE, OF_IMMORTAL) */
@@ -169,6 +182,10 @@ void vm_sexit_audit(uint32_t k, uint8_t* saved);
 extern TLS_LE uint8_t    g_is_actor;
 __attribute__((noreturn)) void vm_error_actor_global(void);
 Val  VM_CC vm_resolve_tramp(VM_ARGS);
+/* the symbolic VM's runtime (sym.c): a handler's emit path; returns where to continue */
+const uint64_t* sym_rt(Val* regs, Val* fp, const uint64_t* ip);
+void* sym_rt_k(Val* regs, Val* fp, uintptr_t here);
+Val  VM_CC vm_sym_jmp(VM_ARGS);
 Val  vm_prim2(int p, Val a, Val b);    /* generated: dyn binding time */
 Val  vm_prim1(int p, Val a);
 Val  vm_prim2_m(int p, Val a, Val b, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
@@ -187,8 +204,6 @@ Val  vm_concat_fold(Val a, Val b);
 __attribute__((noreturn)) void vm_error_stack(void);
 __attribute__((noreturn)) void vm_error_type(void);
 __attribute__((noreturn)) void vm_error_bounds(void);
-__attribute__((noreturn)) void vm_ct_abandon(void);
-void vm_ct_verify(Val v, uint32_t flags);   /* flags: is_raw | is_mut << 1 */
 Val  vm_grow_geti(Val g, Val idx, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
 void vm_grow_seti(Val* regs, uint32_t gi, uint32_t ii, uint32_t vi, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
 void vm_grow_push(Val* regs, uint32_t gi, uint32_t vi, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);

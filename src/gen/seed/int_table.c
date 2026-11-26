@@ -78908,18 +78908,6 @@ Val VM_CC ih_PROLOGUE_8(VM_IARGS);
 Val VM_CC ih_PROLOGUE(VM_IARGS);
 Val VM_CC ih_LAZY_STUB(VM_IARGS);
 Val VM_CC ih_ERROR_STACK(VM_IARGS);
-Val VM_CC ih_CT_CHECK__r0(VM_IARGS);
-Val VM_CC ih_CT_CHECK__r1(VM_IARGS);
-Val VM_CC ih_CT_CHECK__r2(VM_IARGS);
-Val VM_CC ih_CT_CHECK__r3(VM_IARGS);
-Val VM_CC ih_CT_CHECK__r4(VM_IARGS);
-Val VM_CC ih_CT_CHECK__r5(VM_IARGS);
-Val VM_CC ih_CT_CHECK__r6(VM_IARGS);
-Val VM_CC ih_CT_CHECK__r7(VM_IARGS);
-Val VM_CC ih_CT_CHECK__t0(VM_IARGS);
-Val VM_CC ih_CT_CHECK__t1(VM_IARGS);
-Val VM_CC ih_CT_CHECK__t2(VM_IARGS);
-Val VM_CC ih_CT_ABANDON(VM_IARGS);
 Val VM_CC ih_FIELD_ADD_RI__r0__r0(VM_IARGS);
 Val VM_CC ih_FIELD_ADD_RI__r0__r1(VM_IARGS);
 Val VM_CC ih_FIELD_ADD_RI__r0__r2(VM_IARGS);
@@ -181997,18 +181985,6 @@ const void* const uop_handler[] = {
 (const void*)ih_PROLOGUE,
 (const void*)ih_LAZY_STUB,
 (const void*)ih_ERROR_STACK,
-(const void*)ih_CT_CHECK__r0,
-(const void*)ih_CT_CHECK__r1,
-(const void*)ih_CT_CHECK__r2,
-(const void*)ih_CT_CHECK__r3,
-(const void*)ih_CT_CHECK__r4,
-(const void*)ih_CT_CHECK__r5,
-(const void*)ih_CT_CHECK__r6,
-(const void*)ih_CT_CHECK__r7,
-(const void*)ih_CT_CHECK__t0,
-(const void*)ih_CT_CHECK__t1,
-(const void*)ih_CT_CHECK__t2,
-(const void*)ih_CT_ABANDON,
 (const void*)ih_FIELD_ADD_RI__r0__r0,
 (const void*)ih_FIELD_ADD_RI__r0__r1,
 (const void*)ih_FIELD_ADD_RI__r0__r2,

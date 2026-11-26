@@ -21,6 +21,9 @@ let T_ObjArray   = c.ext_struct("ObjArray",   [ h = T_ObjHeader, v = c.flex T_VA
 let T_ObjRaw     = c.ext_struct("ObjRaw",     [ h = T_ObjHeader, data = c.flex c.u8 ])
 let T_ObjTable   = c.ext_struct("ObjTable",   [ h = T_ObjHeader, ext = c.ptr T_ObjArray, slot = c.arr T_VAL 8 ])
 let T_Proto      = c.ext_struct("Proto",      nil)
+let T_SymCode    = c.ext_struct("SymCode", [
+  code = c.ptr c.u64, n = c.u32, at = c.ptr c.u32, rev = c.ptr c.u32, hid = c.ptr c.i16, hdr = c.ptr c.u8
+])
 let T_ObjClosure = c.ext_struct("ObjClosure", [ h = T_ObjHeader, proto = c.ptr T_Proto, upv = c.flex T_VAL ])
 let T_ObjGrow    = c.ext_struct("ObjGrow", [
   h = T_ObjHeader, meta = c.ptr T_ObjTable, data = c.ptr c.void,
@@ -76,7 +79,9 @@ let PROTO_FIELDS = [
   [ name = "vararg",      ty = c.u8 ],
   [ name = "over",        ty = c.u8 ],
   [ name = "src_file",    ty = c.cstr ],
-  [ name = "src_line",    ty = c.u32 ]
+  [ name = "src_line",    ty = c.u32 ],
+  [ name = "sym",         ty = c.ptr T_SymCode ],
+  [ name = "pure",        ty = c.u8 ]
 ]
 for f in PROTO_FIELDS do T_Proto.fields:push f end
 
@@ -242,7 +247,7 @@ let TYPE_BINDS = [
   ObjTable = T_ObjTable, ObjClosure = T_ObjClosure, ObjGrow = T_ObjGrow,
   ObjActor = T_ObjActor, CallFrame = T_CallFrame, ProtoHead = T_ProtoHead,
   VmGlobals = T_VmGlobals, AllocState = T_AllocState, GcRoots = T_GcRoots,
-  Proto = T_Proto, Program = T_Program, Ins = T_Ins, PbItem = T_PbItem, Site = T_Site,
+  Proto = T_Proto, SymCode = T_SymCode, Program = T_Program, Ins = T_Ins, PbItem = T_PbItem, Site = T_Site,
   GcStats = T_GcStats, BcInfo = T_BcInfo, PrimSel = T_PrimSel,
   BuiltinFn = T_BuiltinFn, HookCallFn = T_HookCallFn, VmFunc = T_VmFunc, IFunc = T_IFunc
 ]
@@ -255,14 +260,14 @@ for n in VAL_CONSTS do vm_bind(n, c.lit(T_VAL, n)) end
 let U32_CONSTS = [
   "NREGS", "NFREGS", "REG_T0", "TABLE_INLINE", "TABLE_SIZE", "GROW_SIZE", "ACTOR_SIZE",
   "DATA_STACK_SLOTS", "CALL_STACK_DEPTH", "MAX_GLOBALS",
-  "OF_LARGE", "OF_IMMORTAL", "OF_CT_FRESH",
+  "OF_LARGE", "OF_IMMORTAL",
   "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL",
   "SYM_META", "SYM_AT_ADD", "SYM_AT_SUB", "SYM_AT_MUL", "SYM_AT_DIV",
   "SYM_AT_LT", "SYM_AT_LE", "SYM_AT_GT", "SYM_AT_GE", "SYM_AT_EQ", "SYM_AT_NE",
   "SYM_AT_NEG", "SYM_AT_GET", "SYM_AT_SET", "SYM_AT_CALL", "SYM_AT_CONCAT", "SYM_AT_STR",
   "SYM_AT_CHECK", "SYM_AT_ITER", "SYM_AT_MOD", "SYM_AT_BAND", "SYM_AT_BOR", "SYM_AT_BXOR",
   "SYM_AT_SHL", "SYM_AT_SHR", "SYM_AT_BNOT", "SYM_AT_NOT", "SYM_AT_AND", "SYM_AT_OR",
-  "SYM__META_COUNT"
+  "SYM__META_COUNT", "SYMC_LEADER", "SYM_TAG_U", "SYM_TAG_V", "SYM_RETS"
 ]
 for n in U32_CONSTS do vm_bind(n, c.lit(c.u32, n)) end
 
@@ -323,7 +328,7 @@ let UOP_CONSTS = [
   "UOP_BLT_RR", "UOP_BLE_RR", "UOP_BGT_RR", "UOP_BGE_RR", "UOP_BEQ_RR", "UOP_BNE_RR",
   "UOP_BLT_RI", "UOP_BLE_RI", "UOP_BGT_RI", "UOP_BGE_RI", "UOP_BEQ_RI", "UOP_BNE_RI",
   "UOP_XBLT_FF", "UOP_XBLE_FF", "UOP_XBGT_FF", "UOP_XBGE_FF", "UOP_XBEQ_FF", "UOP_XBNE_FF",
-  "UOP_JMP", "UOP_RET", "UOP_CALL_C", "UOP_CT_CHECK", "UOP_CT_ABANDON"
+  "UOP_JMP", "UOP_RET", "UOP_CALL_C"
 ]
 for n in INT_CONSTS do vm_bind(n, c.lit(c.int, n)) end
 for n in BC_CONSTS  do vm_bind(n, c.lit(c.int, n)) end
@@ -366,7 +371,6 @@ let GLOBAL_BINDS = [
   [ "jit_tier", c.int ],
   [ "jit_ready", c.int ],
   [ "jit_self_inline", c.int ],
-  [ "jit_ct_tier", c.int ],
   [ "lang_nope", c.int ],
   [ "bc_base", c.ptr c.u8 ],
   [ "bc_info", c.ptr (c.const T_BcInfo) ],
@@ -527,20 +531,26 @@ let FN_BINDS = [
   [ "asm_fn_bind",   fun (c.int, c.int): c.void ],
   [ "asm_fn_const_val", fun (c.int, T_VAL): c.u32 ],
   [ "asm_fn_const_fn",  fun (c.int, c.cstr): c.u32 ],
+  [ "asm_fn_reopen", fun (c.ptr T_Proto): c.int ],
+  [ "asm_fn_proto",  fun (c.int): c.ptr T_Proto ],
+  [ "asm_fn_of",     fun (c.ptr T_Proto): c.int ],
+  [ "asm_fn_nconsts", fun (c.int): c.int ],
+  [ "asm_fn_const_at", fun (c.int, c.int): T_VAL ],
+  [ "asm_fn_uses_global", fun (c.int, c.u32): c.int ],
+  [ "asm_drop_proto", fun (c.ptr T_Proto): c.void ],
+  [ "asm_fn_mark",   fun (c.int): c.int ],
+  [ "asm_fn_rewind", fun (c.int, c.int): c.void ],
   [ "asm_fn_finish", fun (c.int, c.int): c.ptr T_Proto ],
   [ "asm_dump",      fun (c.ptr T_Program, c.ptr T_FILE): c.void ],
   [ "asm_text",      fun (c.cstr): c.ptr T_Proto ],
-  [ "asm_mark",      fun (): c.int ],
-  [ "asm_pop_thunk", fun (c.int): c.void ],
-  [ "asm_set_consts", fun (c.ptr (fun (c.u32, c.ptr c.int): T_VAL)): c.void ],
   [ "asm_finish",    fun (c.cstr): c.ptr T_Program ],
   [ "asm_register_proto", fun (c.ptr T_Proto): c.ptr T_Proto ],
   [ "asm_intern_sym", fun (c.cstr): c.u32 ],
   [ "asm_sym_str",   fun (c.u32): T_VAL ],
   [ "lang_load",     fun (c.cstr, c.ptr T_FILE): c.ptr T_Program ],
-  [ "jit_comptime",  fun (c.ptr T_ObjClosure, c.long, c.ptr T_VAL, c.ptr c.u8): c.int ],
   [ "vm_set_args",   fun (c.int, c.ptr (c.ptr c.char)): c.void ],
   [ "svm_thread",    fun (c.ptr T_Proto): c.ptr c.void ],
+  [ "svm_thread_sym", fun (c.ptr T_Proto): c.ptr T_SymCode ],
   [ "svm_load",      fun (c.ptr T_Program): c.void ],
   [ "micro_init",    fun (): c.ptr T_ObjTable ],
   [ "actor_init",    fun (): c.ptr T_ObjTable ],
@@ -548,7 +558,9 @@ let FN_BINDS = [
   [ "vm_extern_path_fn", fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_extern_fn",  fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_union_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
-  [ "vm_mk_builtin", fun (c.cstr, c.int, T_BuiltinFn): c.ptr T_ObjClosure ],
+  [ "vm_mk_builtin", fun (c.cstr, c.int, T_BuiltinFn, c.int): c.ptr T_ObjClosure ],
+  [ "sym_run",       fun (c.ptr T_Program): c.void ],
+  [ "sym_run_chunk", fun (c.ptr T_Proto): c.void ],
   [ "vm_set_field",  fun (c.ptr T_ObjTable, c.cstr, T_VAL): c.void ],
   [ "jit_init",      fun (): c.void ],
   [ "jit_load",      fun (c.ptr T_Program): c.void ],

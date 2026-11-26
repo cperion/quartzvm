@@ -1,7 +1,7 @@
--- boot/runtime.qz — VM Globals, Native Trampolines & Comptime Prefix Handlers
+-- boot/runtime.qz — VM Globals & Native Trampolines
 --
 -- The 20-argument preserve_none interpreter calling convention (`VM_IARGS`),
--- register-bank dispatch (`ct_pick_reg`), and x86-64 trampoline save/restore
+-- and x86-64 trampoline save/restore
 -- sequences are all generated from Quartz register tables — zero C macro soup.
 
 import lib.c
@@ -50,51 +50,6 @@ c.unit runtime = do
     "  add $0xa8, %rsp\n  jmp *%r10\n.size vm_resolve_tramp, .-vm_resolve_tramp\n"
   )
   static_assert(offsetof VmGlobals.pending_stub == 24, "tramp assumes pending_stub at +24")
-
-  noreturn export fun vm_ct_abandon(): void =
-    longjmp(deref g_errjmp, 1)
-  end
-
-  static fun ct_verify_obj(v: Val, is_raw: int, is_mut: int): void =
-    var (ptr ObjHeader) o = null
-    if is_raw != 0 then
-      o = (ptr ObjHeader) (uintptr v)
-    else
-      if not (is_ptr v) then return end
-      o = as_hdr v
-    end
-    if o == null then vm_ct_abandon () end
-    if (o.flags & u8 OF_CT_FRESH) != 0 then
-      var (ptr ObjTable) m = null
-      if o.type == OBJ_TABLE then m = shape_meta (o.aux)
-      else if o.type == OBJ_GROW then m = (obj_as(ObjGrow, o)).meta end end
-      if m == null or m == g_type_meta or m == g_union_meta or m == g_arrow_meta then return end
-      for hop in range(0, 16) do
-        if m == null then break () end
-        if (m.h.flags & u8 OF_CT_FRESH) == 0 then vm_ct_abandon () end
-        let gv = table_get(m, SYM_AT_GET)
-        if not (is_obj(gv, OBJ_TABLE)) then return end
-        let gt = as_ptr(ObjTable, gv)
-        if (gt.h.flags & u8 OF_CT_FRESH) == 0 then vm_ct_abandon () end
-        m = shape_meta (gt.h.aux)
-      end
-      if m != null then vm_ct_abandon () end
-      return
-    end
-    if is_mut != 0 then vm_ct_abandon () end
-    if o == as_hdr (g_globals[0]) then return end
-    if o.type == OBJ_CLOSURE then return end
-    if o.type == OBJ_TABLE then
-      let m = shape_meta (o.aux)
-      if m == g_type_meta or m == g_union_meta or m == g_arrow_meta then return end
-    end
-    vm_ct_abandon ()
-  end
-
-  -- CT_CHECK micro-op body (both tiers): flags = is_raw | is_mut << 1
-  export fun vm_ct_verify(v: Val, flags: u32): void =
-    ct_verify_obj(v, int (flags & u32 1), int ((flags >> u32 1) & u32 1))
-  end
 
   -- Helper: define an exported preserve_none Tier-1 handler with all 20 VM_IARGS
   let v_dispatch = c.ext_var("vm_dispatch", ptr (fun (): Val))

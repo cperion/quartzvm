@@ -911,7 +911,7 @@ Val vm_extern_path_fn(Val *a, int n, GcRoots *roots) {
 
 ObjTable *vm_extern_init(void) {
   g_extern_lib_meta = table_new_unrooted();
-  vm_set_field(g_extern_lib_meta, "@call", MKPTR(vm_mk_builtin("@extern.@call", 2, (BuiltinFn)extern_apply_fn)));
+  vm_set_field(g_extern_lib_meta, "@call", MKPTR(vm_mk_builtin("@extern.@call", 2, (BuiltinFn)extern_apply_fn, 0)));
   return g_extern_lib_meta;
 }
 
@@ -1055,17 +1055,17 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
 
 ObjTable *actor_init(void) {
   ObjTable *t = table_new_unrooted();
-  vm_set_field(t, "self", MKPTR(vm_mk_builtin("@actor.self", 0, (BuiltinFn)ab_self)));
-  vm_set_field(t, "spawn", MKPTR(vm_mk_builtin("@actor.spawn", 1, (BuiltinFn)ab_spawn)));
-  vm_set_field(t, "send", MKPTR(vm_mk_builtin("@actor.send", 2, (BuiltinFn)ab_send)));
-  vm_set_field(t, "recv", MKPTR(vm_mk_builtin("@actor.recv", 0, (BuiltinFn)ab_recv)));
-  vm_set_field(t, "try_recv", MKPTR(vm_mk_builtin("@actor.try_recv", 0, (BuiltinFn)ab_try_recv)));
-  vm_set_field(t, "reply", MKPTR(vm_mk_builtin("@actor.reply", 1, (BuiltinFn)ab_reply)));
-  vm_set_field(t, "ask", MKPTR(vm_mk_builtin("@actor.ask", 2, (BuiltinFn)ab_ask)));
-  vm_set_field(t, "join", MKPTR(vm_mk_builtin("@actor.join", 1, (BuiltinFn)ab_join)));
-  vm_set_field(t, "c_open", MKPTR(vm_mk_builtin("@actor.c_open", 1, (BuiltinFn)ab_c_open)));
-  vm_set_field(t, "c_fn", MKPTR(vm_mk_builtin("@actor.c_fn", 3, (BuiltinFn)ab_c_fn)));
-  vm_set_field(t, "c_struct", MKPTR(vm_mk_builtin("@actor.c_struct", 4, (BuiltinFn)ab_c_struct)));
+  vm_set_field(t, "self", MKPTR(vm_mk_builtin("@actor.self", 0, (BuiltinFn)ab_self, 0)));
+  vm_set_field(t, "spawn", MKPTR(vm_mk_builtin("@actor.spawn", 1, (BuiltinFn)ab_spawn, 0)));
+  vm_set_field(t, "send", MKPTR(vm_mk_builtin("@actor.send", 2, (BuiltinFn)ab_send, 0)));
+  vm_set_field(t, "recv", MKPTR(vm_mk_builtin("@actor.recv", 0, (BuiltinFn)ab_recv, 0)));
+  vm_set_field(t, "try_recv", MKPTR(vm_mk_builtin("@actor.try_recv", 0, (BuiltinFn)ab_try_recv, 0)));
+  vm_set_field(t, "reply", MKPTR(vm_mk_builtin("@actor.reply", 1, (BuiltinFn)ab_reply, 0)));
+  vm_set_field(t, "ask", MKPTR(vm_mk_builtin("@actor.ask", 2, (BuiltinFn)ab_ask, 0)));
+  vm_set_field(t, "join", MKPTR(vm_mk_builtin("@actor.join", 1, (BuiltinFn)ab_join, 0)));
+  vm_set_field(t, "c_open", MKPTR(vm_mk_builtin("@actor.c_open", 1, (BuiltinFn)ab_c_open, 0)));
+  vm_set_field(t, "c_fn", MKPTR(vm_mk_builtin("@actor.c_fn", 3, (BuiltinFn)ab_c_fn, 0)));
+  vm_set_field(t, "c_struct", MKPTR(vm_mk_builtin("@actor.c_struct", 4, (BuiltinFn)ab_c_struct, 0)));
   return t;
 }
 

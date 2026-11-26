@@ -120,13 +120,13 @@ int main(int argc, char **argv) {
   }
   bc_init();
   gc_init();
+  jit_init();
   gc_enabled = 0;
   gc_set_loading(1);
   Program *prog = asm_load(path);
   gc_set_loading(0);
   gc_enabled = 1;
   double t0 = now_s();
-  jit_init();
   if (use_stack != 0) {
     svm_load(prog);
   } else {

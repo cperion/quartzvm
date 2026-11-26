@@ -18,7 +18,13 @@ for t in ${@:-tests/pe/*.qz}; do
     while IFS= read -r line; do
       [ -z "$line" ] && continue
       if [ "${line:0:1}" == "!" ]; then
-        grep -qF -- "${line:1}" "$D/r.qasm" && { note "$t" "residue contains '${line:1}'"; ok=0; }
+        pat="${line:1}"
+        if [ "${pat: -1}" == "$" ]; then
+          p="${pat%?}"
+          awk -v s="$p" 'index($0, s) && substr($0, length($0)-length(s)+1) == s { f=1 } END { exit !f }' "$D/r.qasm" && { note "$t" "residue contains '$p'"; ok=0; }
+        else
+          grep -qF -- "$pat" "$D/r.qasm" && { note "$t" "residue contains '$pat'"; ok=0; }
+        fi
       else
         grep -qF -- "$line" "$D/r.qasm" || { note "$t" "residue lacks '$line'"; ok=0; }
       fi

@@ -48,7 +48,21 @@ typedef struct Proto {
     uint8_t   over;          /* > 0: this many parameters past the 7th arrive as a list in the 8th (SPEC §17.5.1) */
     const char* src_file;    /* source filename (if known) */
     uint32_t    src_line;    /* definition line (if known) */
+    struct SymCode* sym;     /* threaded for the symbolic VM (svm_thread_sym), or NULL */
+    uint8_t   pure;          /* a builtin that acts on no world: the evaluator may run it (PE.md §12) */
 } Proto;
+
+/* A proto threaded into the symbolic VM's handlers (PE.md §9.2): a leader word (the evaluator's join point)
+   before each branch target, then each instruction as its symbolic handler and operands. */
+enum { SYMC_LEADER = 0x80000000u };
+typedef struct SymCode {
+    uint64_t* code;      /* threaded words; the entry is at 0 */
+    uint32_t  n;
+    uint32_t* at;        /* pc -> word of its leader (or of its handler); ~0u if not an instruction */
+    uint32_t* rev;       /* word -> pc + 1 for a handler word, (pc + 1) | SYMC_LEADER for a leader word, else 0 */
+    int16_t*  hid;       /* pc -> its handler id */
+    uint8_t*  hdr;       /* pc -> 1 if a backward branch targets it (a loop header) */
+} SymCode;
 
 /* ---- Meta symbols: always interned at IDs 0..SYM__META_COUNT-1 (matches PRIM_* order) ---- */
 enum {
@@ -90,6 +104,15 @@ int vm_pack_varargs(Proto* q, Val* regs, int nargs);   /* a call to q with nargs
 GcRoots* gc_roots_mark(void);                          /* unwinding (@.scope): the GC root chain at a catch point */
 void     gc_roots_reset(GcRoots* p);
 Proto*   asm_register_proto(Proto* p); /* register + verify + attach runtime bytecode proto */
+int      asm_fn_reopen(Proto* p);
+Proto*   asm_fn_proto(int fid);
+int      asm_fn_of(Proto* p);
+int      asm_fn_nconsts(int fid);
+Val      asm_fn_const_at(int fid, int i);
+int      asm_fn_uses_global(int fid, uint32_t g);
+void     asm_drop_proto(Proto* p);      /* rebuild an assembled proto's function (relinked by asm_fn_finish) */
+int      asm_fn_mark(int fid);
+void     asm_fn_rewind(int fid, int mark);
 /* Incremental & direct binary assembly (lang.c): */
 void     asm_begin(const char* path);                      /* the program and its meta root */
 uint32_t asm_global(const char* name);                     /* declare a mutable global */
@@ -104,9 +127,6 @@ uint32_t asm_fn_const_fn(int fid, const char* name);
 Proto*   asm_fn_finish(int fid, int nlocals);
 void     asm_dump(Program* prog, FILE* out);               /* disassemble verified Program to valid .qasm */
 Proto*   asm_text(const char* text);                       /* assemble `func … end` blocks now */
-int      asm_mark(void);                                   /* save proto/fn count before a comptime thunk */
-void     asm_pop_thunk(int mark);                          /* discard ephemeral comptime thunk(s) */
-void     asm_set_consts(Val (*get)(uint32_t k, int* ok));  /* `%k` literals */
 Program* asm_finish(const char* entry);
 
 /* shape.c */
@@ -189,16 +209,13 @@ void  gc_init(void);
 void  gc_set_loading(int v);
 void     gc_immortal_begin(void);               /* nests; allocations until _end are immortal */
 void     gc_immortal_end(void);
-void     gc_ct_fresh_begin(void);               /* mark immortal allocations with OF_CT_FRESH */
-void     gc_ct_fresh_end(void);
-uint32_t gc_immortal_mark(void);                /* transaction mark for comptime allocations */
-void     gc_immortal_commit(uint32_t mark);     /* clear OF_CT_FRESH on objects kept after comptime */
-void     gc_immortal_rollback(uint32_t mark);   /* free immortal objects from an abandoned comptime run */
-static inline int gc_is_ct_fresh(Val v) { return IS_PTR(v) && ((((ObjHeader*)AS_PTR(v))->flags & OF_CT_FRESH) != 0); }
 void  gc_thread_init(void);
 void  gc_thread_destroy(void);
 void* gc_alloc(uint32_t size, GcRoots* roots);   /* roots == NULL: never collects */
 void  gc_collect(GcRoots* roots);
+int   gc_due(void);
+typedef void (*GcVisitFn)(Val);
+extern void (*g_gc_extra_roots)(GcVisitFn);
 void  gc_push_roots(GcRoots* r);
 void  gc_pop_roots(void);
 void  gc_clear_roots(void);
@@ -211,6 +228,7 @@ extern GcStats gc_stats;
 /* svm.c — the stack VM's loader (handlers in svm_gen.c, generated from gen/semantics.qz) */
 extern int svm_on;
 void* svm_thread(Proto* p);
+SymCode* svm_thread_sym(Proto* p);
 void  svm_load(Program* p);
 
 /* jit.c / runtime.c / micro.c */
@@ -219,12 +237,7 @@ extern int jit_nosuper;
 extern int jit_profile;
 extern int jit_trace;
 extern int jit_tier;            /* 0 = copy-and-patch, 1 = interpreter (same micro-op program) */
-extern int jit_ct_tier;         /* tier for comptime (jit_comptime) runs; default 0 */
 extern int jit_ready;           /* 1 after jit_init() */
-/* Main-VM comptime execution (Tier-1 threaded micro-op VM, transactional GC):
-   Runs a 0-argument closure to completion; returns number of results (1..8 in out[],
-   with fresh_mask bit i set if out[i] was allocated during this run), or 0 if abandoned. */
-int  jit_comptime(ObjClosure* thunk, Val out[8], uint8_t* fresh_mask);
 void jit_init(void);
 void jit_load(Program* p);
 void jit_attach_proto(Proto* q);
@@ -240,8 +253,14 @@ int      jit_inline_frames(const void* sp, const Proto** out, int max);
 /* micro.c */
 ObjTable* micro_init(void);
 void      micro_load_builtins(void);
-void      micro_load_builtins_ct(void);
-ObjClosure* vm_mk_builtin(const char* name, int nargs, BuiltinFn fn);
+ObjClosure* vm_mk_builtin(const char* name, int nargs, BuiltinFn fn, int pure);
+/* sym.c — the symbolic VM's runtime: level-1 partial evaluation of a program (PE.md) */
+void  sym_run(Program* prog);
+void  sym_run_chunk(Proto* entry);
+void* sym_nl_save(void);
+void  sym_nl_restore(void* p);
+void* vm_nl_mark(void);
+void  vm_nl_reset(void* p);
 void        vm_set_field(ObjTable* t, const char* name, Val v);
 uint32_t  asm_intern_sym(const char* s);
 Val       asm_sym_str(uint32_t sym);

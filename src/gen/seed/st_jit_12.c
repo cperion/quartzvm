@@ -2500,42 +2500,6 @@ Val VM_CC st_LAZY_STUB(VM_ARGS) {
 Val VM_CC st_ERROR_STACK(VM_ARGS) {
   vm_error_stack();
 }
-Val VM_CC st_CT_CHECK__r0(VM_ARGS) {
-  vm_ct_verify(r0, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__r1(VM_ARGS) {
-  vm_ct_verify(r1, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__r2(VM_ARGS) {
-  vm_ct_verify(r2, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__r3(VM_ARGS) {
-  vm_ct_verify(r3, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__r4(VM_ARGS) {
-  vm_ct_verify(r4, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__r5(VM_ARGS) {
-  vm_ct_verify(r5, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__r6(VM_ARGS) {
-  vm_ct_verify(r6, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__r7(VM_ARGS) {
-  vm_ct_verify(r7, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__t0(VM_ARGS) {
-  vm_ct_verify(t0, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__t1(VM_ARGS) {
-  vm_ct_verify(t1, AU); NEXT();
-}
-Val VM_CC st_CT_CHECK__t2(VM_ARGS) {
-  vm_ct_verify(t2, AU); NEXT();
-}
-Val VM_CC st_CT_ABANDON(VM_ARGS) {
-  vm_ct_abandon();
-}
 Val VM_CC st_FIELD_ADD_RI__r0__r0(VM_ARGS) {
   Val _v = *(Val*)((char*)(uintptr_t)r0 + (intptr_t)HOLE_A);
   int32_t _r;

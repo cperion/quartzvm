@@ -234,12 +234,14 @@ c.unit micro = do
     mk_ptr (p.closure)
   end
 
-  export fun vm_mk_builtin(name: cstr, nargs: int, fn: BuiltinFn): ptr ObjClosure =
+  -- pure: it acts on no world (I/O, threads, control the evaluator cannot see), so the evaluator may run it
+  export fun vm_mk_builtin(name: cstr, nargs: int, fn: BuiltinFn, pure: int): ptr ObjClosure =
     if nbuiltins >= 128 then vm_error "too many builtins" end
     let p = (ptr Proto) (calloc(1, sizeof Proto))
     snprintf(p.name, sizeof (p.name), "%s", name)
     p.nargs = u8 nargs
     raw.stmt "p->cfunc = fn;"
+    p.pure = u8 pure
     p.closure = closure_new p
     builtin_protos[nbuiltins] = p; nbuiltins = nbuiltins + 1
     p.closure
@@ -277,27 +279,13 @@ c.unit micro = do
       [ name = "opr",     nargs = 4, fn = mb_opr     ],
       [ name = "jmp",     nargs = 3, fn = mb_jmp     ],
       [ name = "finish",  nargs = 1, fn = mb_finish  ]
-    ] do vm_set_field(t, b.name, mk_ptr (vm_mk_builtin("@micro." .. b.name, b.nargs, BuiltinFn (b.fn)))) end
+    ] do vm_set_field(t, b.name, mk_ptr (vm_mk_builtin("@micro." .. b.name, b.nargs, BuiltinFn (b.fn), 0))) end
     t
   end
 
   export fun micro_load_builtins(): void =
     for i in range(0, nbuiltins) do
       let p = builtin_protos[i]
-      var (arr u64 8) hv = zero
-      hv[H_A] = u64 (p.nargs)
-      hv[H_K64] = u64 (uintptr (p.cfunc))
-      p.entry = jit_emit_raw(0, UOP_CALL_C, hv, null, null)
-    end
-  end
-
-  export fun micro_load_builtins_ct(): void =
-    var (arr u64 8) zhv = zero
-    let abandon_entry = jit_emit_raw(0, UOP_CT_ABANDON, zhv, null, null)
-    for i in range(0, nbuiltins) do
-      let p = builtin_protos[i]
-      let ok = strcmp(p.name, "union") == 0 or strcmp(p.name, "extern") == 0 or strcmp(p.name, "@type.@call") == 0
-      if not ok then p.entry = abandon_entry; continue () end
       var (arr u64 8) hv = zero
       hv[H_A] = u64 (p.nargs)
       hv[H_K64] = u64 (uintptr (p.cfunc))

@@ -47,6 +47,10 @@ typedef struct FnSrc {
   int linked;
   int vararg;
   int over;
+  int *nmap;
+  int capnmap;
+  int lend[16];
+  int nlend;
 } FnSrc;
 
 typedef struct GBind {
@@ -54,6 +58,47 @@ typedef struct GBind {
   Lit l;
   int line;
 } GBind;
+
+typedef struct MetaObj {
+  ObjHeader *h;
+  int parent;
+  uint32_t sym;
+  uint32_t shape0;
+} MetaObj;
+
+typedef enum {
+  DK_TABLE = 0,
+  DK_GROW = 1,
+  DK_CLO = 2,
+  DK_PATH = 3,
+} DataKind;
+
+typedef enum {
+  SK_FIELD = 0,
+  SK_META = 1,
+  SK_GROW = 2,
+  SK_UPV = 3,
+} SetKind;
+
+typedef struct DataDecl {
+  uint32_t g;
+  int kind;
+  int arg;
+  Lit base;
+  uint32_t sym;
+  int line;
+} DataDecl;
+
+typedef struct DataSet {
+  int kind;
+  Lit obj;
+  uint32_t sym;
+  uint32_t idx;
+  Lit val;
+  Lit *vals;
+  int nvals;
+  int line;
+} DataSet;
 
 typedef enum {
   QT_EOF = 0,
@@ -99,6 +144,12 @@ typedef struct QParser {
   int p;
 } QParser;
 
+typedef struct DumpObj {
+  ObjHeader *h;
+  int mi;
+  int id;
+} DumpObj;
+
 static uint32_t str_hash(const char *s);
 void bc_init(void);
 __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) static void die(const char *fmt, ...);
@@ -109,7 +160,6 @@ uint32_t asm_intern_sym(const char *s);
 Val asm_sym_str(uint32_t sym);
 static int find_global(const char *s);
 static uint32_t add_global(const char *s, int isconst);
-void asm_set_consts(Val (*get)(uint32_t, int *));
 static Lit parse_lit_str(const char *s);
 static uint32_t add_const(FnSrc *f, Lit l);
 static int reg_of(const char *s);
@@ -157,6 +207,9 @@ static Val resolve_lit(Lit *l);
 static void add_proto(Proto *p);
 static void make_proto(int i);
 static void link_fn(int i);
+static int meta_obj_find(ObjHeader *h);
+static int meta_obj_add(ObjHeader *h, int parent, uint32_t sym);
+static void snapshot_meta_root(ObjTable *root);
 void asm_begin(const char *path);
 uint32_t asm_global(const char *name);
 Proto *asm_shell(const char *name, int nargs, int nupv);
@@ -164,6 +217,15 @@ static void apply_fn_spec(QNode *spec, int *nargs, int *nlocals, int *nupv);
 static void parse_decl(QNode *st, int *first);
 static int parse_str(const char *src);
 int asm_fn_open(const char *name, int nargs, int nupv, int vararg, int over);
+int asm_fn_reopen(Proto *p);
+Proto *asm_fn_proto(int fid);
+int asm_fn_of(Proto *p);
+int asm_fn_nconsts(int fid);
+Val asm_fn_const_at(int fid, int i);
+int asm_fn_uses_global(int fid, uint32_t g);
+void asm_drop_proto(Proto *p);
+int asm_fn_mark(int fid);
+void asm_fn_rewind(int fid, int mark);
 void asm_fn_op(int fid, int op, int32_t a);
 void asm_fn_opr(int fid, int op, int reg, int32_t a);
 void asm_fn_jmp(int fid, int op, int lbl);
@@ -172,11 +234,12 @@ uint32_t asm_fn_const_val(int fid, Val v);
 uint32_t asm_fn_const_fn(int fid, const char *name);
 Proto *asm_fn_finish(int fid, int nlocals);
 static void dump_str_lit(FILE *out, const char *s, uint32_t len);
+static int d_find(ObjHeader *h);
+static void d_name(FILE *out, int idx);
+static void d_collect(Val v);
 static void dump_const(FILE *out, Val v);
 void asm_dump(Program *prog, FILE *out);
 Proto *asm_text(const char *text);
-int asm_mark(void);
-void asm_pop_thunk(int mark);
 Program *asm_finish(const char *entry);
 Program *asm_load(const char *path);
 Proto *asm_register_proto(Proto *p);
@@ -191,7 +254,6 @@ static int32_t *sym_ht = NULL;
 static uint32_t sym_ht_cap = 0;
 static uint32_t sym_cap = 0;
 static Val *sym_str_cache = NULL;
-static Val (*g_konst)(uint32_t, int *) = NULL;
 static FnSrc *fns = NULL;
 static int nfns = 0;
 static int g_spec_vararg = 0;
@@ -201,6 +263,16 @@ static int g_begun = 0;
 static GBind *gb = NULL;
 static int ngb = 0;
 static char entry_name[40] = "main";
+static MetaObj *meta_objs = NULL;
+static int nmeta_objs = 0;
+static int capmeta_objs = 0;
+static DataDecl *ddecls = NULL;
+static int nddecls = 0;
+static DataSet *dsets = NULL;
+static int ndsets = 0;
+static DumpObj *d_objs = NULL;
+static int nd_objs = 0;
+static int capd_objs = 0;
 static uint32_t str_hash(const char *s) {
   uint32_t h = 2166136261u;
   while (s[0] != 0) {
@@ -343,10 +415,6 @@ static uint32_t add_global(const char *s, int isconst) {
   uint32_t id = P.nglobals;
   P.nglobals = P.nglobals + 1;
   return id;
-}
-
-void asm_set_consts(Val (*get)(uint32_t, int *)) {
-  g_konst = get;
 }
 
 static Lit parse_lit_str(const char *s) {
@@ -574,9 +642,14 @@ static int intern_lbl_name(FnSrc *f, const char *name) {
 }
 
 static int intern_lbl_num(FnSrc *f, int num) {
-  for (int i = 0; i < f->nlabels; i++) {
-    if (f->labels[i].item == num) {
-      return f->labels[i].id;
+  if ((num >= 0) && (num < f->capnmap) && (f->nmap[num] != 0)) {
+    return f->nmap[num] - 1;
+  }
+  if (num < 0) {
+    for (int i = 0; i < f->nlabels; i++) {
+      if ((f->labels[i].name[0] == 0) && (f->labels[i].item == num)) {
+        return f->labels[i].id;
+      }
     }
   }
   if (f->nlabels == f->caplabels) {
@@ -587,6 +660,20 @@ static int intern_lbl_num(FnSrc *f, int num) {
   f->labels[f->nlabels].name[0] = 0;
   f->labels[f->nlabels].item = num;
   f->labels[f->nlabels].id = slot;
+  if (num >= 0) {
+    if (num >= f->capnmap) {
+      int nc = (f->capnmap != 0) ? f->capnmap : 64;
+      while (nc <= num) {
+        nc = nc * 2;
+      }
+      f->nmap = (int *)realloc(f->nmap, sizeof(int) * (size_t)nc);
+      for (int i = f->capnmap; i < nc; i++) {
+        f->nmap[i] = 0;
+      }
+      f->capnmap = nc;
+    }
+    f->nmap[num] = slot + 1;
+  }
   f->nlabels = f->nlabels + 1;
   return slot;
 }
@@ -608,6 +695,7 @@ static void add_item_raw(FnSrc *f, int op, int32_t a, int kind, int lbl_slot) {
   }
   PbItem *it = &f->items[f->nitems];
   f->nitems = f->nitems + 1;
+  f->nlend = 0;
   it->op = op;
   it->a = a;
   it->kind = kind;
@@ -1520,19 +1608,6 @@ static Lit q_parse_lit(QNode *n) {
   g_line = n->line;
   if (n->k == QN_SYM) {
     Lit l = { .kind = 0, .v = MKINT((int32_t)(int32_t)intern_sym(n->s)), .name = "" };
-    return l;
-  }
-  if ((n->k == QN_CALL) && (n->nkids == 2) && (n->kids[0]->k == QN_ATOM) && (strcmp(n->kids[0]->s, "ct") == 0)) {
-    int ok = 0;
-    unsigned long k = (unsigned long)parse_int(q_need_atom(n->kids[1], "ct index"));
-    if (g_konst == NULL) {
-      die("unknown comptime constant (ct %lu)", k);
-    }
-    Val v = g_konst((uint32_t)k, &ok);
-    if (ok == 0) {
-      die("unknown comptime constant (ct %lu)", k);
-    }
-    Lit l = { .kind = 0, .v = v, .name = "" };
     return l;
   }
   return parse_lit_str(q_need_atom(n, "literal"));
@@ -2883,6 +2958,68 @@ static void link_fn(int i) {
   }
 }
 
+static int meta_obj_find(ObjHeader *h) {
+  for (int i = 0; i < nmeta_objs; i++) {
+    if (meta_objs[i].h == h) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static int meta_obj_add(ObjHeader *h, int parent, uint32_t sym) {
+  int idx = meta_obj_find(h);
+  if (idx >= 0) {
+    return idx;
+  }
+  if (nmeta_objs == capmeta_objs) {
+    capmeta_objs = (capmeta_objs != 0) ? capmeta_objs * 2 : 128;
+    meta_objs = (MetaObj *)realloc(meta_objs, sizeof(MetaObj) * (size_t)capmeta_objs);
+    if (meta_objs == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+  }
+  int i = nmeta_objs;
+  nmeta_objs = nmeta_objs + 1;
+  meta_objs[i].h = h;
+  meta_objs[i].parent = parent;
+  meta_objs[i].sym = sym;
+  meta_objs[i].shape0 = (h->type == OBJ_TABLE) ? h->aux : (uint32_t)0;
+  return i;
+}
+
+static void snapshot_meta_root(ObjTable *root) {
+  nmeta_objs = 0;
+  meta_obj_add((ObjHeader *)root, -1, 0);
+  int qi = 0;
+  while (qi < nmeta_objs) {
+    ObjHeader *h = meta_objs[qi].h;
+    if (h->type == OBJ_TABLE) {
+      ObjTable *t = (ObjTable *)h;
+      uint32_t sh = t->h.aux;
+      for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+        Val v = (i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE];
+        if (IS_PTR(v) && !(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8))) {
+          meta_obj_add((ObjHeader *)AS_PTR(v), qi, shape_field_sym(sh, (int)i));
+        }
+      }
+      ObjTable *mt = shape_meta(sh);
+      if (mt != NULL) {
+        meta_obj_add((ObjHeader *)mt, qi, SYM_META);
+      }
+    } else {
+      if (h->type == OBJ_GROW) {
+        ObjGrow *g = (ObjGrow *)h;
+        if (g->meta != NULL) {
+          meta_obj_add((ObjHeader *)g->meta, qi, SYM_META);
+        }
+      }
+    }
+    qi = qi + 1;
+  }
+}
+
 void asm_begin(const char *path) {
   g_path = path;
   if (g_begun != 0) {
@@ -2919,7 +3056,9 @@ void asm_begin(const char *path) {
   intern_sym("@and");
   intern_sym("@or");
   uint32_t gm = add_global("__meta", 1);
-  g_globals[gm] = MKPTR(meta_init());
+  ObjTable *root = meta_init();
+  g_globals[gm] = MKPTR(root);
+  snapshot_meta_root(root);
   P.upv_immutable = 1;
   g_prog = &P;
 }
@@ -3056,6 +3195,70 @@ static void parse_decl(QNode *st, int *first) {
       emit_block(f, body);
       return;
     }
+    if (strcmp(kw, "set.field") == 0) {
+      if (st->nkids != 4) {
+        die("set.field obj sym.f val");
+      }
+      dsets = (DataSet *)realloc(dsets, sizeof(DataSet) * (size_t)(ndsets + 1));
+      DataSet *ds = &dsets[ndsets];
+      ndsets = ndsets + 1;
+      memset(ds, 0, sizeof(DataSet));
+      ds->kind = SK_FIELD;
+      ds->obj = q_parse_lit(st->kids[1]);
+      ds->sym = intern_sym(q_need_sym(st->kids[2], "set.field"));
+      ds->val = q_parse_lit(st->kids[3]);
+      ds->line = g_line;
+      return;
+    }
+    if (strcmp(kw, "set.meta") == 0) {
+      if (st->nkids != 3) {
+        die("set.meta obj meta");
+      }
+      dsets = (DataSet *)realloc(dsets, sizeof(DataSet) * (size_t)(ndsets + 1));
+      DataSet *ds = &dsets[ndsets];
+      ndsets = ndsets + 1;
+      memset(ds, 0, sizeof(DataSet));
+      ds->kind = SK_META;
+      ds->obj = q_parse_lit(st->kids[1]);
+      ds->val = q_parse_lit(st->kids[2]);
+      ds->line = g_line;
+      P.has_meta = 1;
+      return;
+    }
+    if (strcmp(kw, "set.grow") == 0) {
+      if ((st->nkids != 3) || (st->kids[2]->k != QN_LIST)) {
+        die("set.grow obj [v0, ...]");
+      }
+      dsets = (DataSet *)realloc(dsets, sizeof(DataSet) * (size_t)(ndsets + 1));
+      DataSet *ds = &dsets[ndsets];
+      ndsets = ndsets + 1;
+      memset(ds, 0, sizeof(DataSet));
+      ds->kind = SK_GROW;
+      ds->obj = q_parse_lit(st->kids[1]);
+      ds->line = g_line;
+      QNode *ls = st->kids[2];
+      ds->nvals = ls->nkids;
+      ds->vals = (Lit *)malloc(sizeof(Lit) * (size_t)((ds->nvals > 0) ? ds->nvals : 1));
+      for (int i = 0; i < ds->nvals; i++) {
+        ds->vals[i] = q_parse_lit(ls->kids[i]);
+      }
+      return;
+    }
+    if (strcmp(kw, "set.upv") == 0) {
+      if (st->nkids != 4) {
+        die("set.upv clo idx val");
+      }
+      dsets = (DataSet *)realloc(dsets, sizeof(DataSet) * (size_t)(ndsets + 1));
+      DataSet *ds = &dsets[ndsets];
+      ndsets = ndsets + 1;
+      memset(ds, 0, sizeof(DataSet));
+      ds->kind = SK_UPV;
+      ds->obj = q_parse_lit(st->kids[1]);
+      ds->idx = (uint32_t)parse_int(q_need_atom(st->kids[2], "upv index"));
+      ds->val = q_parse_lit(st->kids[3]);
+      ds->line = g_line;
+      return;
+    }
     die("unknown top-level form '%s'", kw);
   }
   if (st->k == QN_BIND) {
@@ -3065,6 +3268,50 @@ static void parse_decl(QNode *st, int *first) {
       die("invalid top-level declaration for '%s'", name);
     }
     const char *kw = (const char *)rhs->kids[0]->s;
+    if (strcmp(kw, "data") == 0) {
+      if (rhs->nkids < 2) {
+        die("data %s = ...", name);
+      }
+      uint32_t g = add_global(name, 1);
+      ddecls = (DataDecl *)realloc(ddecls, sizeof(DataDecl) * (size_t)(nddecls + 1));
+      DataDecl *dd = &ddecls[nddecls];
+      nddecls = nddecls + 1;
+      memset(dd, 0, sizeof(DataDecl));
+      dd->g = g;
+      dd->line = g_line;
+      const char *fk = q_need_atom(rhs->kids[1], "data kind");
+      if (strcmp(fk, "table") == 0) {
+        dd->kind = DK_TABLE;
+      } else {
+        if (strcmp(fk, "grow") == 0) {
+          if (rhs->nkids != 3) {
+            die("data <name> = grow <kind>");
+          }
+          dd->kind = DK_GROW;
+          dd->arg = grow_kind_of(q_need_atom(rhs->kids[2], "grow kind"));
+        } else {
+          if (strcmp(fk, "clo") == 0) {
+            if (rhs->nkids != 3) {
+              die("data <name> = clo <fn>");
+            }
+            dd->kind = DK_CLO;
+            dd->base = q_parse_lit(rhs->kids[2]);
+          } else {
+            if (strcmp(fk, "path") == 0) {
+              if (rhs->nkids != 4) {
+                die("data <name> = path <base> sym.<f>");
+              }
+              dd->kind = DK_PATH;
+              dd->base = q_parse_lit(rhs->kids[2]);
+              dd->sym = intern_sym(q_need_sym(rhs->kids[3], "path"));
+            } else {
+              die("unknown data form '%s'", fk);
+            }
+          }
+        }
+      }
+      return;
+    }
     if ((strcmp(kw, "global") == 0) || (strcmp(kw, "const") == 0)) {
       int isconst = (int)(kw[0] == 'c');
       if (rhs->nkids != 2) {
@@ -3205,12 +3452,93 @@ int asm_fn_open(const char *name, int nargs, int nupv, int vararg, int over) {
   f->nlabels = 0;
   f->nlbl = 0;
   f->nlits = 0;
+  f->nlend = 0;
+  for (int i_1 = 0; i_1 < f->capnmap; i_1++) {
+    f->nmap[i_1] = 0;
+  }
   make_proto(i);
   return i;
 }
 
+int asm_fn_reopen(Proto *p) {
+  for (int i = 0; i < nfns; i++) {
+    if ((fns[i].proto == p) && (fns[i].shell == 0)) {
+      FnSrc *f = &fns[i];
+      f->linked = 0;
+      f->nitems = 0;
+      f->nlabels = 0;
+      f->nlbl = 0;
+      f->nlits = 0;
+      f->nlend = 0;
+      for (int i_1 = 0; i_1 < f->capnmap; i_1++) {
+        f->nmap[i_1] = 0;
+      }
+      return i;
+    }
+  }
+  return -1;
+}
+
+Proto *asm_fn_proto(int fid) {
+  return fns[fid].proto;
+}
+
+int asm_fn_of(Proto *p) {
+  for (int i = 0; i < nfns; i++) {
+    if ((fns[i].proto == p) && (fns[i].shell == 0)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+int asm_fn_nconsts(int fid) {
+  return (int)fns[fid].nlits;
+}
+
+Val asm_fn_const_at(int fid, int i) {
+  return (fns[fid].lits[i].kind == 0) ? fns[fid].lits[i].v : V_NIL;
+}
+
+int asm_fn_uses_global(int fid, uint32_t g) {
+  FnSrc *f = &fns[fid];
+  for (int i = 0; i < f->nitems; i++) {
+    int op = f->items[i].op;
+    if (((op == BC_GETG) || (op == BC_SETG)) && ((uint32_t)f->items[i].a == g)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+void asm_drop_proto(Proto *p) {
+  for (int i = 0; i < P.nprotos; i++) {
+    if (P.protos[i] == p) {
+      for (int i_1 = i; i_1 < (P.nprotos - 1); i_1++) {
+        P.protos[i_1] = P.protos[i_1 + 1];
+        P.protos[i_1]->id = (uint16_t)i_1;
+      }
+      P.nprotos = P.nprotos - 1;
+      return;
+    }
+  }
+}
+
+int asm_fn_mark(int fid) {
+  return fns[fid].nitems;
+}
+
+void asm_fn_rewind(int fid, int mark) {
+  fns[fid].nitems = mark;
+  fns[fid].nlend = 0;
+}
+
 void asm_fn_op(int fid, int op, int32_t a) {
   FnSrc *f = &fns[fid];
+  if ((op == BC_SCOPE_EXIT) && (f->nlend == 0) && (f->nitems > 0) && (f->items[f->nitems - 1].op == BC_SCOPE_ENTER) && (f->items[f->nitems - 1].a == a)) {
+    f->nitems = f->nitems - 1;
+    return;
+  }
   if ((op == BC_GETG) && (a == 0)) {
     P.has_meta_root = 1;
   }
@@ -3233,7 +3561,26 @@ void asm_fn_jmp(int fid, int op, int lbl) {
 void asm_fn_bind(int fid, int lbl) {
   FnSrc *f = &fns[fid];
   int slot = intern_lbl_num(f, lbl);
+  if ((f->nitems > 0) && (f->items[f->nitems - 1].op == BC_JMP) && (f->items[f->nitems - 1].lbl == slot)) {
+    int was = f->nitems;
+    f->nitems = f->nitems - 1;
+    if (f->nlend >= 16) {
+      for (int i = 0; i < f->nlbl; i++) {
+        if (f->lbl_item[i] == was) {
+          f->lbl_item[i] = f->nitems;
+        }
+      }
+    } else {
+      for (int i = 0; i < f->nlend; i++) {
+        f->lbl_item[f->lend[i]] = f->nitems;
+      }
+    }
+  }
   f->lbl_item[slot] = f->nitems;
+  if (f->nlend < 16) {
+    f->lend[f->nlend] = slot;
+  }
+  f->nlend = f->nlend + 1;
 }
 
 uint32_t asm_fn_const_val(int fid, Val v) {
@@ -3291,6 +3638,108 @@ static void dump_str_lit(FILE *out, const char *s, uint32_t len) {
   fputc((int)'\"', out);
 }
 
+static int d_find(ObjHeader *h) {
+  for (int i = 0; i < nd_objs; i++) {
+    if (d_objs[i].h == h) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static void d_name(FILE *out, int idx) {
+  if (d_objs[idx].h == (ObjHeader *)AS_PTR(g_globals[0])) {
+    fputs("__meta", out);
+    return;
+  }
+  fprintf(out, "_k%d", d_objs[idx].id);
+}
+
+static void d_collect(Val v) {
+  if (!IS_PTR(v) || (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8))) {
+    return;
+  }
+  ObjHeader *h = (ObjHeader *)AS_PTR(v);
+  if (h->type == OBJ_CLOSURE) {
+    ObjClosure *cl = (ObjClosure *)h;
+    if ((cl->h.aux == 0) && (cl->proto->cfunc == NULL)) {
+      return;
+    }
+  }
+  if (d_find(h) >= 0) {
+    return;
+  }
+  int mi = meta_obj_find(h);
+  if ((mi >= 0) && (meta_objs[mi].parent >= 0)) {
+    d_collect(MKPTR(meta_objs[meta_objs[mi].parent].h));
+  }
+  if (d_find(h) >= 0) {
+    return;
+  }
+  if (nd_objs == capd_objs) {
+    capd_objs = (capd_objs != 0) ? capd_objs * 2 : 64;
+    d_objs = (DumpObj *)realloc(d_objs, sizeof(DumpObj) * (size_t)capd_objs);
+    if (d_objs == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+  }
+  int idx = nd_objs;
+  nd_objs = nd_objs + 1;
+  d_objs[idx].h = h;
+  d_objs[idx].mi = mi;
+  d_objs[idx].id = idx;
+  if (mi >= 0) {
+    if ((h != (ObjHeader *)AS_PTR(g_globals[0])) && (h->type == OBJ_TABLE) && (h->aux != meta_objs[mi].shape0)) {
+      ObjTable *t = (ObjTable *)h;
+      uint32_t sh = t->h.aux;
+      for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+        uint32_t sym = shape_field_sym(sh, (int)i);
+        Val fv = (i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE];
+        if ((shape_find(meta_objs[mi].shape0, sym) >= 0) && IS_PTR(fv) && (meta_obj_find((ObjHeader *)AS_PTR(fv)) >= 0)) {
+          continue;
+        }
+        d_collect(fv);
+      }
+      ObjTable *mt = shape_meta(sh);
+      if (mt != NULL) {
+        d_collect(MKPTR(mt));
+      }
+    }
+    return;
+  }
+  if (h->type == OBJ_TABLE) {
+    ObjTable *t = (ObjTable *)h;
+    uint32_t sh = t->h.aux;
+    for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+      d_collect((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE]);
+    }
+    ObjTable *mt = shape_meta(sh);
+    if (mt != NULL) {
+      d_collect(MKPTR(mt));
+    }
+  } else {
+    if (h->type == OBJ_GROW) {
+      ObjGrow *g = (ObjGrow *)h;
+      if (g->meta != NULL) {
+        d_collect(MKPTR(g->meta));
+      }
+      if (g->h.aux == GK_VAL) {
+        for (uint32_t i = (uint32_t)0; i < g->len; i++) {
+          d_collect(((Val *)g->data)[i]);
+        }
+      }
+    } else {
+      if (h->type == OBJ_CLOSURE) {
+        ObjClosure *cl = (ObjClosure *)h;
+        for (uint32_t i = (uint32_t)0; i < cl->h.aux; i++) {
+          d_collect(cl->upv[i]);
+        }
+      }
+    }
+  }
+}
+
 static void dump_const(FILE *out, Val v) {
   if (v == V_NIL) {
     fputs("nil", out);
@@ -3324,19 +3773,64 @@ static void dump_const(FILE *out, Val v) {
   }
   if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_CLOSURE)) {
     ObjClosure *cl = (ObjClosure *)AS_PTR(v);
-    fputs(cl->proto->name, out);
-    return;
+    if ((cl->h.aux == 0) && (cl->proto->cfunc == NULL)) {
+      fputs(cl->proto->name, out);
+      return;
+    }
   }
-  char d[64] = {0};
-  vm_format(v, d, sizeof(d));
-  fprintf(out, "nil -- [[comptime: %s]]", d);
+  if (IS_PTR(v)) {
+    int idx = d_find((ObjHeader *)AS_PTR(v));
+    if (idx >= 0) {
+      d_name(out, idx);
+      return;
+    }
+  }
+  fputs("nil", out);
 }
 
 void asm_dump(Program *prog, FILE *out) {
-  fputs("module:\n", out);
-  for (uint32_t i = (uint32_t)1; i < prog->nglobals; i++) {
-    fprintf(out, "  global %s = nil\n", prog->gnames[i]);
+  nd_objs = 0;
+  uint8_t *gused = (uint8_t *)calloc((size_t)((prog->nglobals > 0) ? prog->nglobals : (uint32_t)1), 1);
+  if (gused == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
   }
+  for (int i = 0; i < prog->nprotos; i++) {
+    Proto *q = prog->protos[i];
+    if ((q->cfunc != NULL) || (q->code == NULL) || (q->name[0] == '@')) {
+      continue;
+    }
+    uint32_t pc = 0;
+    while (pc < q->ncode) {
+      Ins ins = bc_decode(q->code, pc);
+      if (((ins.op == BC_GETG) || (ins.op == BC_SETG)) && ((uint32_t)ins.a < prog->nglobals)) {
+        gused[ins.a] = 1;
+      }
+      pc = pc + (uint32_t)ins.len;
+    }
+  }
+  for (int i = 0; i < nmeta_objs; i++) {
+    ObjHeader *h = meta_objs[i].h;
+    if ((h->type == OBJ_TABLE) && (h->aux != meta_objs[i].shape0) && (h != (ObjHeader *)AS_PTR(g_globals[0]))) {
+      d_collect(MKPTR(h));
+    }
+  }
+  for (uint32_t i = (uint32_t)1; i < prog->nglobals; i++) {
+    if (gused[i] != 0) {
+      d_collect(g_globals[i]);
+    }
+  }
+  for (int i = 0; i < prog->nprotos; i++) {
+    Proto *q = prog->protos[i];
+    if ((q->cfunc != NULL) || (q->code == NULL) || (q->name[0] == '@')) {
+      continue;
+    }
+    for (uint32_t i_1 = (uint32_t)0; i_1 < q->nconsts; i_1++) {
+      d_collect(q->consts[i_1]);
+    }
+  }
+  const char *const gk_names[5] = { "val", "u8", "i32", "f64", "boxed" };
+  fputs("module:\n", out);
   for (int i = 0; i < prog->nprotos; i++) {
     Proto *q = prog->protos[i];
     if ((q->cfunc != NULL) || (q->code == NULL) || (q->name[0] == '@')) {
@@ -3360,7 +3854,124 @@ void asm_dump(Program *prog, FILE *out) {
     }
     fprintf(out, "  proto %s = %s\n", q->name, spec);
   }
-  const char *const gk_names[5] = { "val", "u8", "i32", "f64", "boxed" };
+  for (int i = 0; i < nd_objs; i++) {
+    ObjHeader *h = d_objs[i].h;
+    if (h == (ObjHeader *)AS_PTR(g_globals[0])) {
+      continue;
+    }
+    fputs("  data ", out);
+    d_name(out, i);
+    fputs(" = ", out);
+    if (d_objs[i].mi >= 0) {
+      int pi = d_find(meta_objs[meta_objs[d_objs[i].mi].parent].h);
+      fputs("path ", out);
+      d_name(out, pi);
+      fprintf(out, " sym.%s\n", prog->syms[meta_objs[d_objs[i].mi].sym]);
+    } else {
+      if (h->type == OBJ_TABLE) {
+        fputs("table ()\n", out);
+      } else {
+        if (h->type == OBJ_GROW) {
+          fprintf(out, "grow %s\n", gk_names[(h->aux < 5) ? h->aux : (uint32_t)0]);
+        } else {
+          if (h->type == OBJ_CLOSURE) {
+            fprintf(out, "clo %s\n", ((ObjClosure *)h)->proto->name);
+          } else {
+            fputs("table ()\n", out);
+          }
+        }
+      }
+    }
+  }
+  for (int i = 0; i < nd_objs; i++) {
+    ObjHeader *h = d_objs[i].h;
+    if (h == (ObjHeader *)AS_PTR(g_globals[0])) {
+      continue;
+    }
+    int mi = d_objs[i].mi;
+    if ((mi >= 0) && !((h->type == OBJ_TABLE) && (h->aux != meta_objs[mi].shape0))) {
+      continue;
+    }
+    if (h->type == OBJ_TABLE) {
+      ObjTable *t = (ObjTable *)h;
+      uint32_t sh = t->h.aux;
+      ObjTable *mt = shape_meta(sh);
+      if (mt != NULL) {
+        fputs("  set.meta ", out);
+        d_name(out, i);
+        fputc(32, out);
+        dump_const(out, MKPTR(mt));
+        fputc(10, out);
+      }
+      for (uint32_t i_1 = (uint32_t)0; i_1 < shape_nfields(sh); i_1++) {
+        uint32_t sym = shape_field_sym(sh, (int)i_1);
+        Val fv = (i_1 < TABLE_INLINE) ? t->slot[i_1] : t->ext->v[i_1 - TABLE_INLINE];
+        if ((mi >= 0) && (shape_find(meta_objs[mi].shape0, sym) >= 0) && IS_PTR(fv) && (meta_obj_find((ObjHeader *)AS_PTR(fv)) >= 0)) {
+          continue;
+        }
+        fputs("  set.field ", out);
+        d_name(out, i);
+        fprintf(out, " sym.%s ", prog->syms[sym]);
+        dump_const(out, fv);
+        fputc(10, out);
+      }
+    } else {
+      if (h->type == OBJ_GROW) {
+        ObjGrow *g = (ObjGrow *)h;
+        if (g->meta != NULL) {
+          fputs("  set.meta ", out);
+          d_name(out, i);
+          fputc(32, out);
+          dump_const(out, MKPTR(g->meta));
+          fputc(10, out);
+        }
+        if (g->len > 0) {
+          fputs("  set.grow ", out);
+          d_name(out, i);
+          fputs(" [", out);
+          for (uint32_t i_1 = (uint32_t)0; i_1 < g->len; i_1++) {
+            if (i_1 > 0) {
+              fputs(", ", out);
+            }
+            if (g->h.aux == GK_U8) {
+              fprintf(out, "%u", (uint32_t)((uint8_t *)g->data)[i_1]);
+            } else {
+              if (g->h.aux == GK_I32) {
+                fprintf(out, "%d", (int)((int32_t *)g->data)[i_1]);
+              } else {
+                if (g->h.aux == GK_F64) {
+                  dump_const(out, val_mkdbl(((double *)g->data)[i_1]));
+                } else {
+                  dump_const(out, ((Val *)g->data)[i_1]);
+                }
+              }
+            }
+          }
+          fputs("]\n", out);
+        }
+      } else {
+        if (h->type == OBJ_CLOSURE) {
+          ObjClosure *cl = (ObjClosure *)h;
+          for (uint32_t i_1 = (uint32_t)0; i_1 < cl->h.aux; i_1++) {
+            fputs("  set.upv ", out);
+            d_name(out, i);
+            fprintf(out, " %u ", i_1);
+            dump_const(out, cl->upv[i_1]);
+            fputc(10, out);
+          }
+        }
+      }
+    }
+  }
+  for (uint32_t i = (uint32_t)1; i < prog->nglobals; i++) {
+    if (gused[i] == 0) {
+      continue;
+    }
+    fprintf(out, "  global %s = ", prog->gnames[i]);
+    dump_const(out, g_globals[i]);
+    fputc(10, out);
+  }
+  free(gused);
   for (int i = 0; i < prog->nprotos; i++) {
     Proto *q = prog->protos[i];
     if ((q->cfunc != NULL) || (q->code == NULL) || (q->name[0] == '@')) {
@@ -3721,46 +4332,6 @@ Proto *asm_text(const char *text) {
   return last;
 }
 
-int asm_mark(void) {
-  return nfns;
-}
-
-void asm_pop_thunk(int mark) {
-  if ((mark < 0) || (mark >= nfns)) {
-    return;
-  }
-  for (int i = nfns; i-- > mark; ) {
-    Proto *p = fns[i].proto;
-    if (p != NULL) {
-      for (int i_1 = P.nprotos; i_1-- > 0; ) {
-        if (P.protos[i_1] == p) {
-          for (int i_2 = i_1; i_2 < (P.nprotos - 1); i_2++) {
-            P.protos[i_2] = P.protos[i_2 + 1];
-            P.protos[i_2]->id = (uint16_t)i_2;
-          }
-          P.nprotos = P.nprotos - 1;
-          break;
-        }
-      }
-    }
-    free(fns[i].items);
-    free(fns[i].labels);
-    free(fns[i].lbl_item);
-    free(fns[i].lits);
-    if (p != NULL) {
-      free(p->code);
-      free(p->depth);
-      free(p->leader);
-      free(p->nver);
-      free(p->live);
-      free(p->ret_live);
-      free(p->consts);
-      free(p);
-    }
-  }
-  nfns = mark;
-}
-
 Program *asm_finish(const char *entry) {
   P.entry = NULL;
   int e = find_src(entry);
@@ -3832,15 +4403,66 @@ Program *asm_load(const char *path) {
   for (int i = first; i < nfns; i++) {
     make_proto(i);
   }
+  gc_immortal_begin();
+  for (int i = 0; i < nddecls; i++) {
+    DataDecl *dd = &ddecls[i];
+    g_line = dd->line;
+    if (dd->kind == DK_TABLE) {
+      g_globals[dd->g] = MKPTR(table_new_unrooted());
+    } else {
+      if (dd->kind == DK_GROW) {
+        g_globals[dd->g] = MKPTR(grow_new((uint8_t)dd->arg, 0, NULL, NULL));
+      } else {
+        if (dd->kind == DK_CLO) {
+          int fi = find_src(dd->base.name);
+          if (fi < 0) {
+            die("unknown function '%s' in data clo", dd->base.name);
+          }
+          g_globals[dd->g] = MKPTR(closure_new_upv(fns[fi].proto));
+        } else {
+          Val base = resolve_lit(&dd->base);
+          g_globals[dd->g] = vm_getf(dd->sym, base);
+        }
+      }
+    }
+  }
+  for (int i = 0; i < ndsets; i++) {
+    DataSet *ds = &dsets[i];
+    g_line = ds->line;
+    Val ov = resolve_lit(&ds->obj);
+    if (ds->kind == SK_FIELD) {
+      table_set_slot(&ov, ds->sym, resolve_lit(&ds->val), NULL, NULL, 0, 0);
+    } else {
+      if (ds->kind == SK_META) {
+        table_set_slot(&ov, SYM_META, resolve_lit(&ds->val), NULL, NULL, 0, 0);
+      } else {
+        if (ds->kind == SK_GROW) {
+          for (int i_1 = 0; i_1 < ds->nvals; i_1++) {
+            grow_push_raw(ov, resolve_lit(&ds->vals[i_1]), NULL);
+          }
+        } else {
+          vm_setu(ds->idx, ov, resolve_lit(&ds->val));
+        }
+      }
+    }
+  }
+  gc_immortal_end();
   for (int i = 0; i < ngb; i++) {
     g_line = gb[i].line;
-    if ((gb[i].l.kind == 2) || ((gb[i].l.kind == 3) && (find_src(gb[i].l.name) < 0))) {
-      die("a global cannot be initialized from another global");
+    if (gb[i].l.kind == 2) {
+      int g = find_global(gb[i].l.name);
+      if ((g < 0) || (P.gconst[g] == 0)) {
+        die("a global cannot be initialized from another mutable global");
+      }
+    } else {
+      if ((gb[i].l.kind == 3) && (find_src(gb[i].l.name) < 0)) {
+        int g = find_global(gb[i].l.name);
+        if ((g < 0) || (P.gconst[g] == 0)) {
+          die("a global cannot be initialized from another global");
+        }
+      }
     }
     g_globals[gb[i].g] = resolve_lit(&gb[i].l);
-    if (IS_PTR(g_globals[gb[i].g]) && (((ObjHeader *)AS_PTR(g_globals[gb[i].g]))->type == OBJ_CLOSURE) && (((ObjClosure *)AS_PTR(g_globals[gb[i].g]))->proto->nupv > 0)) {
-      die("global cannot be initialized with a closure that requires upvalues");
-    }
   }
   g_line = 0;
   for (int i = first; i < nfns; i++) {

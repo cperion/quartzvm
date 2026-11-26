@@ -1,3 +1,3 @@
 !obj.new
-!obj.get
-!obj.set
+!obj.get.s sym.n
+!obj.set.s sym.n
