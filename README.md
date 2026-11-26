@@ -1,4 +1,4 @@
-# QuartzVM (`qvm`) & Quartz (`quartz`)
+# QuartzVM (`qvm`) & Quartz (`quartz`) v0.1.0
 
 A fast x86-64 VM, JIT, and programming language in which **execution is tiling and optimization is tile removal**, built from *Tile Removal: Unifying a preserve_none Virtual Machine with Single-Pass Partial-Evaluation Copy-and-Patch Compilation*.
 

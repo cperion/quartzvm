@@ -6,6 +6,8 @@
 import lib.c
 import boot.spec.model
 
+let CLI_VERSION = "0.1.0"
+
 fun build_cli cfg =
   -- Build `--help` text directly from cfg.header + cfg.sections at generation time
   var help = cfg.title .. "\n\nUsage:\n  " .. cfg.usage .. "\n"
@@ -124,6 +126,10 @@ fun build_cli cfg =
         end
         if strcmp(a, "-h") == 0 or strcmp(a, "--help") == 0 then
           show_usage stdout
+          return 0
+        end
+        if strcmp(a, "-V") == 0 or strcmp(a, "--version") == 0 then
+          fprintf(stdout, cfg.prog .. " " .. CLI_VERSION .. "\n")
           return 0
         end
         for sec in cfg.sections do
@@ -245,6 +251,7 @@ let SHARED_INSPECT_ITEMS = [
   [ usage = "--dump FILE",    desc = "Dump compiled code arena to FILE",
     kind = "next", flags = ["--dump"],
     action = fun (st, v) do c.set_ref(st.dump_path, v) end ],
+  [ usage = "-V, --version",  desc = "Show version (0.1.0)" ],
   [ usage = "-h, --help",     desc = "Show this help" ]
 ]
 

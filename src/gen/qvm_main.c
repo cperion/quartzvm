@@ -21,7 +21,7 @@ static double now_s(void) {
 }
 
 static void show_usage(FILE *f) {
-  fprintf(f, "QuartzVM (qvm) — standalone Tile-Removal bytecode VM\n\nUsage:\n  qvm [options] <file.qasm>\n\nExecution tier:\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nJIT / optimizer options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  -h, --help                 Show this help\n");
+  fprintf(f, "QuartzVM (qvm) — standalone Tile-Removal bytecode VM\n\nUsage:\n  qvm [options] <file.qasm>\n\nExecution tier:\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nJIT / optimizer options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  -V, --version              Show version (0.1.0)\n  -h, --help                 Show this help\n");
 }
 
 int main(int argc, char **argv) {
@@ -35,6 +35,10 @@ int main(int argc, char **argv) {
     const char *a = (const char *)argv[i];
     if ((strcmp(a, "-h") == 0) || (strcmp(a, "--help") == 0)) {
       show_usage(stdout);
+      return 0;
+    }
+    if ((strcmp(a, "-V") == 0) || (strcmp(a, "--version") == 0)) {
+      fprintf(stdout, "qvm 0.1.0\n");
       return 0;
     }
     bool cond = strcmp(a, "--tier=jit") == 0;
