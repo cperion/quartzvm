@@ -241,7 +241,7 @@ end
 -- ============================================================================
 -- C values: precedence-aware expressions
 -- ============================================================================
-fun mk_expr(c, t, p, l) = EM [ _c = c, _t = t, _p = p, _l = l, _x = false ]   -- _x: a call
+fun mk_expr(c, t, p, l) = EM [ _c = c, _t = t, _p = p, _l = l, _x = false, _imm = false ]   -- _x: a call; _imm: a `let` local
 fun lvalue(c, t) = mk_expr(c, t, 100, true)
 fun is_c v = v is EM
 
@@ -349,13 +349,21 @@ end
 
 -- staging hooks (SPEC §17.5)
 fun decay t = if t != nil and t.k == "arr" then ptr t.inner else t end
+-- `let x = e` declares a C local; when e is itself a `let` local (a helper's result, say), x is that local:
+-- neither can be assigned, so the copy would only rename it. A `var` always gets its own local.
 EM.@let = fun (v, name, is_var) do
-  if F == nil then v else
+  if F == nil then v
+  else if not is_var and v._imm == true then v
+  else
     let nm = unique name
     let t = if v._t == nil then T_INT else decay v._t end
     emit (decl(t, nm) .. " = " .. v._c .. ";")
-    lvalue(nm, t)
-  end
+    imm_if(lvalue(nm, t), not is_var)
+  end end
+end
+fun imm_if(lv, imm) =
+  lv._imm = imm
+  lv
 end
 EM.@assign = fun (x, v) do emit (x._c .. " = " .. code v .. ";") end
 EM.@discard = fun v do if F != nil then emit (v._c .. ";") end end

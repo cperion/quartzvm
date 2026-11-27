@@ -8,6 +8,7 @@ typedef enum {
 } Lim;
 
 void k(void);
+int a(int x);
 int f(char x);
 int g(int x, int y);
 int m(int x, int y);
@@ -16,6 +17,13 @@ int h(int x, int y);
 static int COUNT = 0;
 void k(void) {
   COUNT = COUNT + 1;
+}
+
+int a(int x) {
+  int y = x + x;
+  int y_1 = y + y;
+  int e = y_1;
+  return y + e;
 }
 
 int f(char x) {

@@ -15,6 +15,11 @@ fun classify(x, words) = c.within do       -- defined outside the unit
   end
 end
 
+fun twice(x) =                             -- a helper whose result is a `let` local
+  let y = x + x
+  y
+end
+
 fun bump() = c.within do
   set_ref(name "COUNT", COUNT + 1)
 end
@@ -28,6 +33,11 @@ c.unit w = do
   enum Lim = [ LIMIT = 7 ]
   var int COUNT = 0
   export fun k(): void = bump ()
+  export fun a(x: int): int =                -- `let` of a `let` local is that local; a `var` gets its own
+    let d = twice x
+    var e = twice d
+    d + e
+  end
   export fun f(x: char): int = classify(x, "ab")
   export fun g(x: int, y: int): int =
     each_pair(x, y, do(v) if v > 3 then return v end)

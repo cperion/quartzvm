@@ -3734,7 +3734,6 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
   if (t == 0) {
     return;
   }
-  int ta = t;
   int tb = 0;
   if (b < 0) {
     tb = val_tag(bimm);
@@ -3745,26 +3744,25 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
     }
     tb = t_1;
   }
-  if ((jit_nofacts == 0) && (eq_ne != 0) && (ta == TG_CLOSURE) && (tb == TG_CLOSURE) && ((fa.kind == K_VCLO) || ((b >= 0) && (fact(js, b)->kind == K_VCLO)))) {
+  if ((jit_nofacts == 0) && (eq_ne != 0) && (t == TG_CLOSURE) && (tb == TG_CLOSURE) && ((fa.kind == K_VCLO) || ((b >= 0) && (fact(js, b)->kind == K_VCLO)))) {
     int eq = (int)((fa.kind == K_VCLO) && (b >= 0) && (fact(js, b)->kind == K_VCLO) && (fa.u.shape == fact(js, b)->u.shape));
     set_const(js, dst, MKBOOL((p == PRIM_EQ) ? eq : (int)(eq == 0)));
     return;
   }
-  int eq_meta_ok = (int)((eq_ne == 0) || ((ta != TG_NIL) && (tb != TG_NIL) && (ta != TG_BOOL) && (tb != TG_BOOL)));
-  int check_meta = (int)((jit_nofacts == 0) && ((ta == TG_TABLE) || (tb == TG_TABLE)) && (eq_meta_ok != 0));
+  int eq_meta_ok = (int)((eq_ne == 0) || ((t != TG_NIL) && (tb != TG_NIL) && (t != TG_BOOL) && (tb != TG_BOOL)));
+  int check_meta = (int)((jit_nofacts == 0) && ((t == TG_TABLE) || (tb == TG_TABLE)) && (eq_meta_ok != 0));
   PrimSel sel = {0};
-  int gen = (int)((ta < 0) || (tb < 0) || (prim_select(p, ta, tb, c->force_dbl, &sel) == 0));
-  if (((ta == TG_GROW) || (tb == TG_GROW)) && (eq_meta_ok != 0)) {
+  int gen = (int)((t < 0) || (tb < 0) || (prim_select(p, t, tb, c->force_dbl, &sel) == 0));
+  if (((t == TG_GROW) || (tb == TG_GROW)) && (eq_meta_ok != 0)) {
     gen = 1;
   }
   if ((check_meta != 0) && ((gen != 0) || (eq_ne != 0))) {
     uint32_t sh = 0;
-    int ws = ((ta == TG_TABLE) && (fact(c->js, a)->kind != K_CONST)) ? want_shape(c, a, &sh) : -1;
+    int ws = ((t == TG_TABLE) && (fact(c->js, a)->kind != K_CONST)) ? want_shape(c, a, &sh) : -1;
     if (ws == 0) {
       return;
     }
-    ObjTable *m = (ws == 1) ? shape_meta(sh) : ((ta == TG_TABLE) && (fact(c->js, a)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, a)->u.val))->aux) : (ObjTable *)NULL;
-    ObjTable *ma = m;
+    ObjTable *m = (ws == 1) ? shape_meta(sh) : ((t == TG_TABLE) && (fact(c->js, a)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, a)->u.val))->aux) : (ObjTable *)NULL;
     uint32_t sh_1 = 0;
     int ws_1 = ((tb == TG_TABLE) && (fact(c->js, b)->kind != K_CONST)) ? want_shape(c, b, &sh_1) : -1;
     if (ws_1 == 0) {
@@ -3772,21 +3770,21 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
     }
     ObjTable *m_1 = (ws_1 == 1) ? shape_meta(sh_1) : ((tb == TG_TABLE) && (fact(c->js, b)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, b)->u.val))->aux) : (ObjTable *)NULL;
     ObjTable *mb = m_1;
-    if ((ma != NULL) || (mb != NULL)) {
-      if (mb == ma) {
+    if ((m != NULL) || (mb != NULL)) {
+      if (mb == m) {
         mb = NULL;
       }
       ObjClosure *hook = NULL;
       int found = 0;
       uint32_t hsym = sym_of_prim(p);
-      if (ma != NULL) {
-        found = check_meta_hook(c, ma, hsym, &hook);
+      if (m != NULL) {
+        found = check_meta_hook(c, m, hsym, &hook);
       }
       if ((found == 0) && (mb != NULL)) {
         found = check_meta_hook(c, mb, hsym, &hook);
       }
       if ((found == 0) && (p == PRIM_NE)) {
-        if (((ma != NULL) && (shape_find(ma->h.aux, SYM_AT_EQ) >= 0)) || ((mb != NULL) && (shape_find(mb->h.aux, SYM_AT_EQ) >= 0))) {
+        if (((m != NULL) && (shape_find(m->h.aux, SYM_AT_EQ) >= 0)) || ((mb != NULL) && (shape_find(mb->h.aux, SYM_AT_EQ) >= 0))) {
           found = -1;
         }
       }
@@ -3829,7 +3827,6 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
   }
   switch (sel.kind) {
     case RK_IOVF: {
-      int imm_b = bconst;
       int imm_a = (int)((prim_commut[p] != 0) && (bconst == 0) && (aconst != 0));
       if ((aconst != 0) && (imm_a == 0)) {
         materialize_const(js, a, 0);
@@ -3837,7 +3834,7 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       int ra = phys(js, a);
       int rb = ((b >= 0) && (bconst == 0)) ? phys(js, b) : -1;
       retire_operands(js, dst, a, b);
-      if (imm_b != 0) {
+      if (bconst != 0) {
         tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
       } else {
         if (imm_a != 0) {
@@ -3855,7 +3852,6 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       return;
     }
     case RK_IMOD: {
-      int imm_b = bconst;
       int imm_a = (int)((prim_commut[p] != 0) && (bconst == 0) && (aconst != 0));
       if ((aconst != 0) && (imm_a == 0)) {
         materialize_const(js, a, 0);
@@ -3863,7 +3859,7 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       int ra = phys(js, a);
       int rb = ((b >= 0) && (bconst == 0)) ? phys(js, b) : -1;
       retire_operands(js, dst, a, b);
-      if (imm_b != 0) {
+      if (bconst != 0) {
         tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
       } else {
         if (imm_a != 0) {
@@ -3881,7 +3877,6 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       return;
     }
     case RK_IBIT: {
-      int imm_b = bconst;
       int imm_a = (int)((prim_commut[p] != 0) && (bconst == 0) && (aconst != 0));
       if ((aconst != 0) && (imm_a == 0)) {
         materialize_const(js, a, 0);
@@ -3889,7 +3884,7 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       int ra = phys(js, a);
       int rb = ((b >= 0) && (bconst == 0)) ? phys(js, b) : -1;
       retire_operands(js, dst, a, b);
-      if (imm_b != 0) {
+      if (bconst != 0) {
         tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
       } else {
         if (imm_a != 0) {
@@ -3906,7 +3901,6 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       return;
     }
     case RK_ICMP: {
-      int imm_b = bconst;
       int imm_a = (int)((bconst == 0) && (aconst != 0));
       if ((aconst != 0) && (imm_a == 0)) {
         materialize_const(js, a, 0);
@@ -3914,12 +3908,12 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       int ra = phys(js, a);
       int rb = ((b >= 0) && (bconst == 0)) ? phys(js, b) : -1;
       retire_operands(js, dst, a, b);
-      if (imm_b != 0) {
+      if (bconst != 0) {
         tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
       } else {
         if (imm_a != 0) {
           PrimSel m = {0};
-          prim_select(prim_mirror(p), tb, ta, 0, &m);
+          prim_select(prim_mirror(p), tb, t, 0, &m);
           tile(m.ri + dst * NREGS + rb, (uint64_t)(int64_t)AS_INT(fa.u.val), 0, 0, 0, 0);
         } else {
           tile(sel.rr + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
@@ -3949,7 +3943,7 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
         }
         int ok = 1;
         if (swapped == 0) {
-          fa_ = place_f(c, a, ta, &used);
+          fa_ = place_f(c, a, t, &used);
           ok = (int)(fa_ >= 0);
         }
         if ((ok != 0) && (kform == 0)) {
@@ -4000,7 +3994,7 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       int ra = phys(js, a);
       int rb = (b >= 0) ? phys(js, b) : -1;
       retire_operands(js, dst, a, b);
-      int adbl = (int)((imm_a != 0) ? (tb == TG_DBL) : (ta == TG_DBL));
+      int adbl = (int)((imm_a != 0) ? (tb == TG_DBL) : (t == TG_DBL));
       int bdbl = (int)((imm_b != 0) || (imm_a != 0) || (tb == TG_DBL));
       if (imm_b != 0) {
         tile(((adbl != 0) ? sel.drk : sel.rk) + dst * NREGS + ra, 0, 0, 0, (uint64_t)dbits(bv), 0);
@@ -4023,7 +4017,7 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       int swapped = 0;
       int ok = 1;
       if (swapped == 0) {
-        fa_ = place_f(c, a, ta, &used);
+        fa_ = place_f(c, a, t, &used);
         ok = (int)(fa_ >= 0);
       }
       if ((ok != 0) && (kform == 0)) {
@@ -4117,13 +4111,12 @@ static void prim1(Ctx *c, int p, int dst, int a, uint32_t next) {
           return;
         }
         ObjTable *m = (ws == 1) ? shape_meta(sh) : ((t == TG_TABLE) && (fact(c->js, a)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, a)->u.val))->aux) : (ObjTable *)NULL;
-        ObjTable *ma = m;
-        if (ma == NULL) {
+        if (m == NULL) {
           set_const(js, dst, V_FALSE);
           return;
         }
         ObjClosure *hook = NULL;
-        int found = check_meta_hook(c, ma, SYM_AT_NOT, &hook);
+        int found = check_meta_hook(c, m, SYM_AT_NOT, &hook);
         if (found == 0) {
           set_const(js, dst, V_FALSE);
           return;
@@ -4164,9 +4157,8 @@ static void prim1(Ctx *c, int p, int dst, int a, uint32_t next) {
       return;
     }
     ObjTable *m = (ws == 1) ? shape_meta(sh) : ((ta == TG_TABLE) && (fact(c->js, a)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, a)->u.val))->aux) : (ObjTable *)NULL;
-    ObjTable *m_1 = m;
     ObjClosure *hook = NULL;
-    if ((m_1 != NULL) && (check_meta_hook(c, m_1, sym_of_prim(p), &hook) == 1) && (js->depth == 1) && (dst == (int)REG_T0)) {
+    if ((m != NULL) && (check_meta_hook(c, m, sym_of_prim(p), &hook) == 1) && (js->depth == 1) && (dst == (int)REG_T0)) {
       int args[1] = { a };
       if (try_inline_meta(c, hook, args, 1, dst, 1, next) != 0) {
         return;
@@ -4274,15 +4266,13 @@ static void compare_branch(Ctx *c, int p, int jt, uint32_t target, uint32_t fall
           return;
         }
         ObjTable *m = (ws == 1) ? shape_meta(sh) : ((ta == TG_TABLE) && (fact(c->js, a)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, a)->u.val))->aux) : (ObjTable *)NULL;
-        ObjTable *ma = m;
         uint32_t sh_1 = 0;
         int ws_1 = ((tb == TG_TABLE) && (fact(c->js, b)->kind != K_CONST)) ? want_shape(c, b, &sh_1) : -1;
         if (ws_1 == 0) {
           return;
         }
         ObjTable *m_1 = (ws_1 == 1) ? shape_meta(sh_1) : ((tb == TG_TABLE) && (fact(c->js, b)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, b)->u.val))->aux) : (ObjTable *)NULL;
-        ObjTable *mb = m_1;
-        if ((ma != NULL) || (mb != NULL)) {
+        if ((m != NULL) || (m_1 != NULL)) {
           gen = 1;
         }
       }
@@ -5253,10 +5243,9 @@ static void call_meta_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
   prep_call_regs(js, nargs, 1);
   box_reg(js, top);
   evict_vclos(js, 0, -1);
-  int cr = top;
   uint32_t lm = livemask(js);
   uint32_t rm = rawmask(js);
-  tile(UOP_CALL_META + cr, (uint64_t)nargs, (uint64_t)extent(js), (uint64_t)lm, (uint64_t)rm, 0);
+  tile(UOP_CALL_META + top, (uint64_t)nargs, (uint64_t)extent(js), (uint64_t)lm, (uint64_t)rm, 0);
   js->depth = 0;
   scrub_above(js);
   widen_shapes(js, -1);
@@ -5298,27 +5287,26 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
   prep_call_regs(js, nargs, 1);
   box_reg(js, top);
   evict_vclos_all_regs(js);
-  int cr = top;
-  if (slot_tag(&js->s[cr]) != TG_CLOSURE) {
+  if (slot_tag(&js->s[top]) != TG_CLOSURE) {
     if ((real_tail != 0) && ((g_prog->has_meta != 0) || (g_prog->has_meta_root != 0))) {
-      uint8_t *ms = emit_meta_tail_stub(cr, nargs, extent(js), livemask(js), rawmask(js));
-      tile(UOP_GUARD_CLOSURE + cr, 0, 0, 0, 0, 0);
+      uint8_t *ms = emit_meta_tail_stub(top, nargs, extent(js), livemask(js), rawmask(js));
+      tile(UOP_GUARD_CLOSURE + top, 0, 0, 0, 0, 0);
       bind_code__bail(ms);
     } else {
-      tile(UOP_GUARD_CLOSURE + cr, 0, 0, 0, 0, 0);
+      tile(UOP_GUARD_CLOSURE + top, 0, 0, 0, 0, 0);
       StubInfo *e = new_stub(SK_ERR_CALL, js);
-      e->aux = (uint8_t)cr;
+      e->aux = (uint8_t)top;
       bind_stub__bail(e);
     }
   }
-  tile(UOP_GUARD_ARITY + cr, (uint64_t)nargs, 0, 0, 0, 0);
+  tile(UOP_GUARD_ARITY + top, (uint64_t)nargs, 0, 0, 0, 0);
   StubInfo *ea = new_stub(SK_ERR_ARITY, js);
-  ea->aux = (uint8_t)cr;
+  ea->aux = (uint8_t)top;
   ea->aux2 = (uint8_t)nargs;
   bind_stub__bail(ea);
   js->depth = 0;
   if (real_tail != 0) {
-    tile(UOP_TAILCALL_DYN + cr, 0, 0, 0, 0, 0);
+    tile(UOP_TAILCALL_DYN + top, 0, 0, 0, 0, 0);
     ubuf_flush();
     c->ended = 1;
     return;
@@ -5333,7 +5321,7 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
   if (save_ep != 0) {
     tile(UOP_SAVE_EPOCH_FP, (uint64_t)(8ull * (uint64_t)ep_slot), 0, 0, 0, 0);
   }
-  tile(UOP_CALL_DYN + cr, (uint64_t)(8ull * (uint64_t)(ep_slot + (uint32_t)save_ep)), 0, 0, 0, 0);
+  tile(UOP_CALL_DYN + top, (uint64_t)(8ull * (uint64_t)(ep_slot + (uint32_t)save_ep)), 0, 0, 0, 0);
   bind_code__bail(error_stack_code);
   for (int i = 1; i < 8; i++) {
     if ((((uint32_t)sm & ((uint32_t)1 << i)) == 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW) || (((uint32_t)after & ((uint32_t)1 << i)) == 0))) {
@@ -5911,7 +5899,6 @@ static void geti(Ctx *c, uint32_t next) {
   JitState *js = c->js;
   int g = REG_T0 + (int)js->depth - 1 - 1;
   int idx = REG_T0 + (int)js->depth - 1 - 0;
-  int dst = g;
   int tg = want_tag(c, g);
   if (tg == 0) {
     return;
@@ -5920,8 +5907,7 @@ static void geti(Ctx *c, uint32_t next) {
   if (t == 0) {
     return;
   }
-  int ti = t;
-  if ((jit_nofacts == 0) && (tg == TG_TABLE) && (ti > 0) && (ti != TG_GROW) && (js->depth == 2) && (dst == (int)REG_T0)) {
+  if ((jit_nofacts == 0) && (tg == TG_TABLE) && (t > 0) && (t != TG_GROW) && (js->depth == 2) && (g == (int)REG_T0)) {
     uint32_t sh = 0;
     int ws = want_shape(c, g, &sh);
     if (ws == 0) {
@@ -5932,7 +5918,7 @@ static void geti(Ctx *c, uint32_t next) {
       ObjClosure *hook = NULL;
       if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_GET, &hook) == 1)) {
         int args[2] = { g, idx };
-        if (try_inline_meta(c, hook, args, 2, dst, 1, next) != 0) {
+        if (try_inline_meta(c, hook, args, 2, g, 1, next) != 0) {
           return;
         }
       }
@@ -5940,7 +5926,7 @@ static void geti(Ctx *c, uint32_t next) {
   }
   uint32_t kind = 0;
   int gk = -1;
-  if ((tg == TG_GROW) && (ti == TG_INT)) {
+  if ((tg == TG_GROW) && (t == TG_INT)) {
     gk = want_gkind(c, g, &kind);
     if (gk == 0) {
       return;
@@ -5955,7 +5941,7 @@ static void geti(Ctx *c, uint32_t next) {
       }
       int rg = phys(js, g);
       int ri = phys(js, idx);
-      retire_operands(js, dst, g, idx);
+      retire_operands(js, g, g, idx);
       uint32_t base = (uint32_t)js->bias + (uint32_t)js->proto->nlocals;
       uint64_t used = spill_used_mask(js, NULL);
       uint32_t bslot = extent(js);
@@ -5969,49 +5955,49 @@ static void geti(Ctx *c, uint32_t next) {
         if (bslot == extent(js)) {
           js->vspill = js->vspill + 1;
         }
-        tile(UOP_GROW_GET_ELEM_PTR + (dst * NREGS + rg) * NREGS + ri, (uint64_t)(8ull * (uint64_t)bslot), 0, 0, (uint64_t)(uintptr_t)cs, 0);
+        tile(UOP_GROW_GET_ELEM_PTR + (g * NREGS + rg) * NREGS + ri, (uint64_t)(8ull * (uint64_t)bslot), 0, 0, (uint64_t)(uintptr_t)cs, 0);
         bind_code__bail(error_bounds_code);
-        js->s[dst] = mk(K_VVIEW, TG_GROW, (uint32_t)GK_RAW | (cs->cid << 8), 0);
-        js->s[dst].src = (uint8_t)bslot;
-        js->s[dst].rep = REP_PTR;
+        js->s[g] = mk(K_VVIEW, TG_GROW, (uint32_t)GK_RAW | (cs->cid << 8), 0);
+        js->s[g].src = (uint8_t)bslot;
+        js->s[g].rep = REP_PTR;
       } else {
-        tile(UOP_GROW_GET_CSTRUCT + (dst * NREGS + rg) * NREGS + ri, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)(uintptr_t)cs, (uint64_t)0);
+        tile(UOP_GROW_GET_CSTRUCT + (g * NREGS + rg) * NREGS + ri, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)(uintptr_t)cs, (uint64_t)0);
         bind_code__bail(error_bounds_code);
-        js->s[dst] = mk(K_SHAPE, TG_GROW, (uint32_t)GK_RAW | (cs->cid << 8), 0);
-        js->s[dst].rep = REP_PTR;
+        js->s[g] = mk(K_SHAPE, TG_GROW, (uint32_t)GK_RAW | (cs->cid << 8), 0);
+        js->s[g].rep = REP_PTR;
       }
       pop_slot(js);
       return;
     }
   }
-  if ((gk == 1) && (kind >= GK_U8) && (kind <= GK_VAL) && !((kind == GK_F64) && (FHOME[dst] < 0))) {
+  if ((gk == 1) && (kind >= GK_U8) && (kind <= GK_VAL) && !((kind == GK_F64) && (FHOME[g] < 0))) {
     to_ptr(c, g);
     if (js->s[idx].kind == K_CONST) {
       materialize_const(js, idx, 0);
     }
     int rg = phys(js, g);
     int ri = phys(js, idx);
-    retire_operands(js, dst, g, idx);
+    retire_operands(js, g, g, idx);
     if (kind == GK_F64) {
-      tile(UOP_GROW_GET_F64 + ((int)FHOME[dst] * NREGS + rg) * NREGS + ri, 0, 0, 0, 0, 0);
+      tile(UOP_GROW_GET_F64 + ((int)FHOME[g] * NREGS + rg) * NREGS + ri, 0, 0, 0, 0, 0);
       bind_code__bail(error_bounds_code);
-      js->s[dst] = typed(TG_DBL);
-      js->s[dst].rep = REP_F;
+      js->s[g] = typed(TG_DBL);
+      js->s[g].rep = REP_F;
     } else {
       if ((kind == GK_U8) || (kind == GK_I32)) {
-        tile(((kind == GK_U8) ? UOP_GROW_GET_U8 : UOP_GROW_GET_I32) + (dst * NREGS + rg) * NREGS + ri, 0, 0, 0, 0, 0);
+        tile(((kind == GK_U8) ? UOP_GROW_GET_U8 : UOP_GROW_GET_I32) + (g * NREGS + rg) * NREGS + ri, 0, 0, 0, 0, 0);
         bind_code__bail(error_bounds_code);
-        js->s[dst] = typed(TG_INT);
-        js->s[dst].rep = REP_INT;
+        js->s[g] = typed(TG_INT);
+        js->s[g].rep = REP_INT;
       } else {
-        tile(UOP_GROW_GET_VAL + (dst * NREGS + rg) * NREGS + ri, 0, 0, 0, 0, 0);
+        tile(UOP_GROW_GET_VAL + (g * NREGS + rg) * NREGS + ri, 0, 0, 0, 0, 0);
         bind_code__bail(error_bounds_code);
-        js->s[dst] = dyn();
+        js->s[g] = dyn();
       }
     }
     if (jit_nofacts != 0) {
-      box_reg(js, dst);
-      js->s[dst] = dyn();
+      box_reg(js, g);
+      js->s[g] = dyn();
     }
     pop_slot(js);
     return;
@@ -6021,10 +6007,10 @@ static void geti(Ctx *c, uint32_t next) {
   to_box(c, idx);
   int rg = phys(js, g);
   int ri = phys(js, idx);
-  retire_operands(js, dst, g, idx);
-  tile(UOP_GENERIC_GETI + (dst * NREGS + rg) * NREGS + ri, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)0, (uint64_t)0);
+  retire_operands(js, g, g, idx);
+  tile(UOP_GENERIC_GETI + (g * NREGS + rg) * NREGS + ri, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)0, (uint64_t)0);
   widen_shapes(js, -1);
-  js->s[dst] = dyn();
+  js->s[g] = dyn();
   pop_slot(js);
 }
 
@@ -6041,13 +6027,11 @@ static void seti(Ctx *c, uint32_t next) {
   if (t == 0) {
     return;
   }
-  int ti = t;
   int t_1 = want_tag(c, val);
   if (t_1 == 0) {
     return;
   }
-  int tv = t_1;
-  if ((jit_nofacts == 0) && (tg == TG_TABLE) && (ti > 0) && (ti != TG_GROW) && (js->depth == 3)) {
+  if ((jit_nofacts == 0) && (tg == TG_TABLE) && (t > 0) && (t != TG_GROW) && (js->depth == 3)) {
     uint32_t sh = 0;
     int ws = want_shape(c, g, &sh);
     if (ws == 0) {
@@ -6066,13 +6050,13 @@ static void seti(Ctx *c, uint32_t next) {
   }
   uint32_t kind = 0;
   int gk = -1;
-  if ((tg == TG_GROW) && (ti == TG_INT) && (tv > 0)) {
+  if ((tg == TG_GROW) && (t == TG_INT) && (t_1 > 0)) {
     gk = want_gkind(c, g, &kind);
     if (gk == 0) {
       return;
     }
   }
-  int fast = (int)((gk == 1) && ((((kind == GK_U8) || (kind == GK_I32)) && (tv == TG_INT)) || ((kind == GK_F64) && ((tv == TG_DBL) || (tv == TG_INT))) || (kind == GK_VAL)));
+  int fast = (int)((gk == 1) && ((((kind == GK_U8) || (kind == GK_I32)) && (t_1 == TG_INT)) || ((kind == GK_F64) && ((t_1 == TG_DBL) || (t_1 == TG_INT))) || (kind == GK_VAL)));
   if (fast != 0) {
     fact(js, val)->fresh = 0;
     if (phys(js, g) == phys(js, val)) {
@@ -6089,7 +6073,7 @@ static void seti(Ctx *c, uint32_t next) {
     int ri = phys(js, idx);
     if (kind == GK_F64) {
       uint32_t used = 0;
-      int fv = place_f(c, val, tv, &used);
+      int fv = place_f(c, val, t_1, &used);
       if (fv >= 0) {
         tile(UOP_GROW_SET_F64 + (rg * NREGS + ri) * NFREGS + fv, 0, 0, 0, 0, 0);
         bind_code__bail(error_bounds_code);
@@ -7395,9 +7379,8 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
       js->s[r] = mk(K_SHAPE, TG_TABLE, sh, 0);
       js->s[r].rep = (is_p != 0) ? (uint8_t)REP_PTR : (uint8_t)REP_BOX;
       note_loc_fact(js, r);
-      ObjTable *m_1 = m;
       ObjClosure *hook = NULL;
-      if ((is_tail == 0) && (m_1 != NULL) && (check_meta_hook(c, m_1, SYM_AT_CALL, &hook) == 1)) {
+      if ((is_tail == 0) && (m != NULL) && (check_meta_hook(c, m, SYM_AT_CALL, &hook) == 1)) {
         if (try_inline_call_meta(c, hook, top, nargs, next) != 0) {
           return;
         }
