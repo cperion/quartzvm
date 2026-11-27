@@ -1,8 +1,8 @@
 -- boot/jit.qz — Staged Partial-Evaluation LBBV JIT & Threaded Micro-op Backend (SPEC §6–§10, §15)
 --
 -- Staging & zero-cost Quartz abstractions:
---   - `JIT_SPEC.emit_uop_try_fuse`: compiles all 59 4/3/2-op superinstruction fusion rules
---     into a gated, zero-overhead C peephole matcher.
+--   - `JIT_SPEC.FUSION` / `emit_fusion`: the 4/3/2-op superinstruction fusion rules as data,
+--     compiled into one switch over the head op's id range in `uop_try_fuse`.
 --   - `JIT_SPEC.emit_store_rep`: eliminates 8 copy-pasted 4-way representation store switches.
 --   - `for_each_vclo_root` & `for_each_mem_slot`: single source of truth for traversing all
 --     Slot/VClo/IFrame roots across liveness, compaction, widening, and shape-survival checks.
@@ -832,37 +832,7 @@ c.unit jit = do
     patch_site(ref s, si.code)
   end
 
-  -- Register-encoded micro-op decoders for `uop_try_fuse`
-  inline static fun is_u1(id: int, base: int, d: ptr int): int =
-    if id < base or id >= base + int NREGS then return 0 end; d[0] = id - base; 1
-  end
-  inline static fun is_u2(id: int, base: int, d: ptr int, s: ptr int): int =
-    if id < base or id >= base + int NREGS * int NREGS then return 0 end
-    let v = id - base; d[0] = v / int NREGS; s[0] = v % int NREGS; 1
-  end
-  inline static fun is_u3(id: int, base: int, d: ptr int, a: ptr int, b: ptr int): int =
-    if id < base or id >= base + int NREGS * int NREGS * int NREGS then return 0 end
-    let v = id - base; d[0] = v / (int NREGS * int NREGS); a[0] = (v / int NREGS) % int NREGS; b[0] = v % int NREGS; 1
-  end
-  inline static fun is_uff(id: int, base: int, d: ptr int, s: ptr int): int =
-    if id < base or id >= base + int NFREGS * int NFREGS then return 0 end
-    let v = id - base; d[0] = v / int NFREGS; s[0] = v % int NFREGS; 1
-  end
-  inline static fun is_u1f(id: int, base: int, f: ptr int): int =
-    if id < base or id >= base + int NFREGS then return 0 end; f[0] = id - base; 1
-  end
-  inline static fun is_ufff(id: int, base: int, d: ptr int, a: ptr int, b: ptr int): int =
-    if id < base or id >= base + int NFREGS * int NFREGS * int NFREGS then return 0 end
-    let v = id - base; d[0] = v / (int NFREGS * int NFREGS); a[0] = (v / int NFREGS) % int NFREGS; b[0] = v % int NFREGS; 1
-  end
-  inline static fun is_ufg(id: int, base: int, f: ptr int, g: ptr int): int =
-    if id < base or id >= base + int NFREGS * int NREGS then return 0 end
-    let v = id - base; f[0] = v / int NREGS; g[0] = v % int NREGS; 1
-  end
-  inline static fun is_ugf(id: int, base: int, g: ptr int, f: ptr int): int =
-    if id < base or id >= base + int NREGS * int NFREGS then return 0 end
-    let v = id - base; g[0] = v / int NFREGS; f[0] = v % int NFREGS; 1
-  end
+  -- window predicates for the fusion rules (boot/spec/jit_spec.qz)
   inline static fun is_jmp_res(p: ptr (const PendingOp)): int =
     int (p.id == UOP_JMP and p.t_code != null and p.t_stub == null)
   end
@@ -871,14 +841,8 @@ c.unit jit = do
   end
 
   static fun uop_try_fuse(w: ptr (const PendingOp), n: int, o: ptr PendingOp): int =
-    var int d = 0; var int s = 0; var int a = 0; var int b = 0
-    var int d2 = 0; var int a2 = 0; var int b2 = 0; var int d3 = 0; var int s3 = 0
     memset(o, 0, sizeof PendingOp)
-    JIT_SPEC.emit_uop_try_fuse(w, n, o, FHOME,
-      [ A = H_A, B = H_B, K64 = H_K64, K64B = H_K64B ],
-      [ is_u1 = is_u1, is_u2 = is_u2, is_u3 = is_u3, is_uff = is_uff, is_u1f = is_u1f,
-        is_ufff = is_ufff, is_ufg = is_ufg, is_ugf = is_ugf, is_jmp = is_jmp_res, same_b = same_bail ],
-      [ d = d, s = s, a = a, b = b, d2 = d2, a2 = a2, b2 = b2, d3 = d3, s3 = s3 ])
+    JIT_SPEC.emit_fusion(w, n, o, JIT_SPEC.FUSION)
   end
 
   static fun emit_pending(op: ptr (const PendingOp)): ptr u8 =

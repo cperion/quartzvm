@@ -1150,6 +1150,11 @@ c.unit grow_mod = do
 
   -- `@.same(a, b)`: identity, never a hook (staged values define @eq; comparing them must not emit code)
   static fun vm_same_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val = select(args[0] == args[1], V_TRUE, V_FALSE)
+  -- `@.arity(f)`: how many parameters function f declares (a generator calling f with values it makes)
+  static fun vm_arity_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    if not (is_obj(args[0], OBJ_CLOSURE)) then vm_error("@.arity: expected a function, got %s", val_type_name (args[0])) end
+    mk_int (i32 ((as_ptr(ObjClosure, args[0])).proto.nargs))
+  end
   static fun vm_sym_name_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
     if not (is_int (args[0])) then vm_error "@.sym_name: expected symbol id" end
     let id = u32 (as_int (args[0]))
@@ -1626,6 +1631,7 @@ c.unit grow_mod = do
     vm_set_field(root, "union",  mk_ptr (vm_mk_builtin("union",  1, BuiltinFn vm_union_fn, 1)))
     reg_builtins(root, "@.", [
       [ name = "same",        nargs = 2,   fn = vm_same_fn ],
+      [ name = "arity",       nargs = 1,   fn = vm_arity_fn ],
       [ name = "sym_name",    nargs = 1,   fn = vm_sym_name_fn ],
       [ name = "fields",      nargs = 1,   fn = vm_fields_fn ],
       [ name = "spread",      nargs = 2,   fn = vm_spread_fn, world = true ],

@@ -833,6 +833,8 @@ let V = [
     end
   end,
   default = fun blk do emit "default: {"; indent (); run_block blk; dedent (); emit "}" end,
+  bind = fun (nm, v) do EM.@let(coerce v, nm, false) end,     -- a C local named nm (made unique) holding v
+  span = fun (lo, hi) do mk_expr(code lo .. " ... " .. code hi, (coerce lo)._t, 100, false) end,   -- a case range: `case(span(a, b))` (GNU C)
   fallthrough = fun () do F.fall = true end,
   break = fun () do emit "break;" end,
   continue = fun () do emit "continue;" end,

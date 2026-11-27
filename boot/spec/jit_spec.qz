@@ -4,8 +4,8 @@
 --   - `JIT_VOCAB`: UOP_*, RK_*, OPB_*, stencil symbols, and VM externs for `use JIT_VOCAB`.
 --   - `U1`, `U2`, `U3`, `UFG`, `UGF`, `UFF`, `UFFF`, `UFGG`, `UGGF`, `UFFG`, `UGFFF`:
 --     zero-cost micro-op ID encoders.
---   - `emit_uop_try_fuse`: compiles all 59 declarative 4/3/2-op superinstruction fusion
---     rules into clean, flat C inside `uop_try_fuse`.
+--   - `emit_fusion` / `FUSION`: the 4/3/2-op superinstruction fusion rules as data, compiled
+--     into one switch over the head op inside `uop_try_fuse`.
 
 import lib.c
 import boot.spec.model
@@ -188,289 +188,326 @@ end
 -- ============================================================================
 -- Emits the complete body of `uop_try_fuse(w, n, o)` from compact declarative rules.
 -- Note: pass decoders & register-var refs as parameters so `EM.@let` never emits C copies!
-fun emit_uop_try_fuse_inner(w, n, o, FHOME, H, D, V) =
-  let U = fun (nm) do c.lit(c.int, nm) end
+-- ============================================================================
+-- Superinstruction fusion (`uop_try_fuse`): rules as data, compiled into one switch
+-- ============================================================================
+-- A rule matches a window of 2–4 pending micro-ops (`match`) under guards (`where`) and replaces them with
+-- one fused op (`out`), its holes (`hv`), and the window ops that lend it a bail (`bail`, `bail2`), a target
+-- (`target`: stub and code; `target_code`: code only) or a bail code taken from a target (`bail_code`).
+-- Pattern variables are the parameters of the rule's function, so each is declared: a variable's first
+-- occurrence binds it, a later one requires equality; an integer requires that register. `either(x, y)`
+-- matches two source registers in either order: one is x, the other binds y (or, both bound, equals y).
+-- `among(x, a, b, y)`: x is a or b, y is the other. Rules keep their order: they are grouped by head op (the
+-- window's first) into one `switch` over its id range, longer windows first, then in the order written —
+-- rules with different head ops can never both match.
 
-  -- Helpers that emit clean, flat bail/target/operand copies
-  fun cp_b (idx) =
-    o.b_stub  = w[idx].b_stub; o.b_code  = w[idx].b_code
-  end
-  fun cp_b2(idx) =
-    o.b2_stub = w[idx].b_stub; o.b2_code = w[idx].b_code
-  end
-  fun cp_t (idx) =
-    o.t_stub  = w[idx].t_stub; o.t_code  = w[idx].t_code
-  end
-  fun cp_tc(idx) =
-    o.t_code  = w[idx].t_code
-  end
-  fun ret_fuse(k, id, body) =
-    o.id = id; body (); c.leave k
-  end
-
-  -- ---- 4-op covers ----
-  if n >= 4 then
-    if D.is_u2(w[0].id, U "UOP_GET_FIELD", c.ref (V.d), c.ref (V.s)) != 0 and V.d != V.s and
-       D.is_u2(w[1].id, U "UOP_ADD_RI", c.ref (V.d2), c.ref (V.a2)) != 0 and V.d2 == V.d and V.a2 == V.d and
-       D.is_u1(w[2].id, U "UOP_BOX_INT", c.ref (V.d3)) != 0 and V.d3 == V.d and
-       D.is_u2(w[3].id, U "UOP_SET_FIELD", c.ref (V.d3), c.ref (V.s3)) != 0 and V.d3 == V.s and V.s3 == V.d and w[0].hv[H.A] == w[3].hv[H.A] then
-      ret_fuse(4, U2(U "UOP_FIELD_ADD_RI", V.d, V.s), fun () do o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A]; cp_b 1 end)
-    end
-    if D.is_u2(w[0].id, U "UOP_GET_FIELD", c.ref (V.d), c.ref (V.a)) != 0 and V.d != V.a and
-       D.is_u3(w[1].id, U "UOP_ADD_RR", c.ref (V.d2), c.ref (V.a2), c.ref (V.b2)) != 0 and V.d2 == V.d and (V.a2 == V.d or V.b2 == V.d) then
-      let other = c.select(V.a2 == V.d, V.b2, V.a2)
-      if other != V.d and D.is_u1(w[2].id, U "UOP_BOX_INT", c.ref (V.d3)) != 0 and V.d3 == V.d and
-         D.is_u2(w[3].id, U "UOP_SET_FIELD", c.ref (V.d3), c.ref (V.s3)) != 0 and V.d3 == V.a and V.s3 == V.d and w[0].hv[H.A] == w[3].hv[H.A] then
-        ret_fuse(4, U3(U "UOP_FIELD_ADD_RR", V.d, V.a, other), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 1 end)
-      end
-    end
-    if D.is_u2(w[0].id, U "UOP_ADD_RI", c.ref (V.d), c.ref (V.a)) != 0 and V.d != V.a and
-       D.is_u2(w[1].id, U "UOP_ADD_RI", c.ref (V.b), c.ref (V.b2)) != 0 and V.b == V.b2 and V.b != V.d and V.b != V.a and
-       D.is_u2(w[2].id, U "UOP_MOV_RR", c.ref (V.d3), c.ref (V.s3)) != 0 and V.d3 == V.a and V.s3 == V.d and
-       D.is_jmp (c.ref (w[3])) != 0 then
-      ret_fuse(4, U3(U "UOP_ADD_RI_INC_MOV_JMP", V.d, V.a, V.b), fun () do
-        o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A]; cp_b 0; cp_b2 1; cp_tc 3
-      end)
-    end
-  end
-
-  -- ---- 3-op covers ----
-  if n >= 3 then
-    if D.is_u2(w[0].id, U "UOP_GET_FIELD", c.ref (V.d), c.ref (V.s)) != 0 and V.d != V.s and
-       D.is_u2(w[1].id, U "UOP_ADD_RI", c.ref (V.d2), c.ref (V.a2)) != 0 and V.d2 == V.d and V.a2 == V.d and
-       D.is_u2(w[2].id, U "UOP_SET_FIELD_I", c.ref (V.d3), c.ref (V.s3)) != 0 and V.d3 == V.s and V.s3 == V.d and w[0].hv[H.A] == w[2].hv[H.A] then
-      ret_fuse(3, U2(U "UOP_FIELD_ADD_RI", V.d, V.s), fun () do o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A]; cp_b 1 end)
-    end
-    if D.is_u2(w[0].id, U "UOP_GET_FIELD", c.ref (V.d), c.ref (V.a)) != 0 and V.d != V.a and
-       D.is_u3(w[1].id, U "UOP_ADD_RR", c.ref (V.d2), c.ref (V.a2), c.ref (V.b2)) != 0 and V.d2 == V.d and (V.a2 == V.d or V.b2 == V.d) then
-      let other = c.select(V.a2 == V.d, V.b2, V.a2)
-      if other != V.d and D.is_u2(w[2].id, U "UOP_SET_FIELD_I", c.ref (V.d3), c.ref (V.s3)) != 0 and V.d3 == V.a and V.s3 == V.d and w[0].hv[H.A] == w[2].hv[H.A] then
-        ret_fuse(3, U3(U "UOP_FIELD_ADD_RR", V.d, V.a, other), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 1 end)
-      end
-    end
-    if D.is_u1(w[0].id, U "UOP_LOAD_FP", c.ref (V.d)) != 0 and
-       D.is_u3(w[1].id, U "UOP_ADD_RR", c.ref (V.d2), c.ref (V.a2), c.ref (V.b2)) != 0 and V.d2 == V.d and (V.a2 == V.d or V.b2 == V.d) then
-      let other = c.select(V.a2 == V.d, V.b2, V.a2)
-      if other != V.d and D.is_u2(w[2].id, U "UOP_MOV_RR", c.ref (V.d3), c.ref (V.s3)) != 0 and V.d3 == other and V.s3 == V.d then
-        ret_fuse(3, U2(U "UOP_LOAD_FP_ADD_RR_MOV", V.d, other), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 1 end)
-      end
-    end
-    if D.is_uff(w[0].id, U "UOP_XADD_FFK", c.ref (V.a), c.ref (V.a2)) != 0 and V.a == V.a2 and
-       D.is_u1f(w[1].id, U "UOP_FMOV_IMM", c.ref (V.b)) != 0 and V.b != V.a and
-       D.is_ufff(w[2].id, U "UOP_XDIV_FFF", c.ref (V.d), c.ref (V.d2), c.ref (V.b2)) != 0 and V.d2 == V.b and V.b2 == V.a then
-      ret_fuse(3, UFFF(U "UOP_XADD_FFK_DIV_K", V.d, V.a, V.b), fun () do o.hv[H.K64] = w[0].hv[H.K64]; o.hv[H.K64B] = w[1].hv[H.K64] end)
-    end
-    if D.is_jmp (c.ref (w[2])) != 0 then
-      if D.is_u2(w[0].id, U "UOP_ADD_RI", c.ref (V.d), c.ref (V.a)) != 0 then
-        if V.d == V.a then
-          if D.is_u2(w[1].id, U "UOP_ADD_RI", c.ref (V.s), c.ref (V.b)) != 0 and V.s == V.b then
-            ret_fuse(3, U2(U "UOP_ADD_RI_ADD_RI_JMP", V.d, V.s), fun () do
-              o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A]; cp_b 0; cp_b2 1; cp_tc 2
-            end)
-          end
-          if D.is_u2(w[1].id, U "UOP_MOV_RR", c.ref (V.d2), c.ref (V.b)) != 0 and V.d != V.b then
-            ret_fuse(3, U3(U "UOP_ADD_RI_MOV_DS_JMP", V.d2, V.d, V.b), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 0; cp_tc 2 end)
-          end
-          if D.is_uff(w[1].id, U "UOP_FMOV", c.ref (V.a2), c.ref (V.b2)) != 0 then
-            ret_fuse(3, UFFF(U "UOP_ADD_RI_FMOV_JMP", V.d, V.a2, V.b2), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 0; cp_tc 2 end)
-          end
-        else
-          if D.is_u2(w[1].id, U "UOP_MOV_RR", c.ref (V.d2), c.ref (V.s3)) != 0 and V.d2 == V.a and V.s3 == V.d then
-            ret_fuse(3, U2(U "UOP_ADD_RI_MOV_SAME_JMP", V.d, V.a), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 0; cp_tc 2 end)
-          end
-        end
-      end
-      if D.is_u3(w[0].id, U "UOP_ADD_RR", c.ref (V.d), c.ref (V.a), c.ref (V.b)) != 0 and
-         D.is_u2(w[1].id, U "UOP_MOV_RR", c.ref (V.d2), c.ref (V.s3)) != 0 and V.s3 == V.d and (V.d2 == V.a or V.d2 == V.b) and V.d2 != V.d then
-        let oa = c.select(V.d2 == V.a, V.b, V.a)
-        let ob = c.select(V.d2 == V.a, V.a, V.b)
-        ret_fuse(3, U3(U "UOP_ADD_RR_MOV_JMP", V.d, oa, ob), fun () do cp_b 0; cp_tc 2 end)
-      end
-    end
-  end
-
-  -- ---- 2-op covers ----
-  if n >= 2 then
-    if D.is_jmp (c.ref (w[1])) != 0 then
-      if D.is_u2(w[0].id, U "UOP_ADD_RI", c.ref (V.d), c.ref (V.a)) != 0 then
-        ret_fuse(2, U2(U "UOP_ADD_RI_JMP", V.d, V.a), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 0; cp_tc 1 end)
-      end
-      if D.is_u3(w[0].id, U "UOP_ADD_RR", c.ref (V.d), c.ref (V.a), c.ref (V.b)) != 0 then
-        ret_fuse(2, U3(U "UOP_ADD_RR_JMP", V.d, V.a, V.b), fun () do cp_b 0; cp_tc 1 end)
-      end
-      if D.is_u2(w[0].id, U "UOP_MOV_RR", c.ref (V.d), c.ref (V.s)) != 0 then
-        ret_fuse(2, U2(U "UOP_MOV_RR_JMP", V.d, V.s), fun () do cp_tc 1 end)
-      end
-      if D.is_uff(w[0].id, U "UOP_FMOV", c.ref (V.d), c.ref (V.s)) != 0 then
-        ret_fuse(2, UFF(U "UOP_FMOV_JMP", V.d, V.s), fun () do cp_tc 1 end)
-      end
-      for br2 in [ ["UOP_BGE_RR", "UOP_BGE_RR_JMP"], ["UOP_BLT_RR", "UOP_BLT_RR_JMP"] ] do
-        if D.is_u2(w[0].id, U (br2[0]), c.ref (V.d), c.ref (V.s)) != 0 then
-          ret_fuse(2, U2(U (br2[1]), V.d, V.s), fun () do cp_t 0; o.b_code = w[1].t_code end)
-        end
-      end
-      for br1 in [ ["UOP_BGE_RI", "UOP_BGE_RI_JMP"], ["UOP_BLT_RI", "UOP_BLT_RI_JMP"] ] do
-        if D.is_u1(w[0].id, U (br1[0]), c.ref (V.d)) != 0 then
-          ret_fuse(2, U1(U (br1[1]), V.d), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_t 0; o.b_code = w[1].t_code end)
-        end
-      end
-      for ld1 in [ ["UOP_LOAD_GLOBAL", "UOP_LOAD_GLOBAL_JMP"], ["UOP_LOAD_FP", "UOP_LOAD_FP_JMP"] ] do
-        if D.is_u1(w[0].id, U (ld1[0]), c.ref (V.d)) != 0 then
-          ret_fuse(2, U1(U (ld1[1]), V.d), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_tc 1 end)
-        end
-      end
-    end
-
-    if w[1].id == U "UOP_RET" then
-      if w[0].id == U1(U "UOP_BOX_INT", 0) then ret_fuse(2, U "UOP_BOX_INT_RET", fun () do nil end) end
-      if D.is_u2(w[0].id, U "UOP_MOV_RR", c.ref (V.d), c.ref (V.s)) != 0 and V.d == 0 then ret_fuse(2, U1(U "UOP_MOV_RR_RET", V.s), fun () do nil end) end
-      if D.is_ugf(w[0].id, U "UOP_F2G", c.ref (V.d), c.ref (V.s)) != 0 and V.d == 0 then ret_fuse(2, U1(U "UOP_F2G_RET", V.s), fun () do nil end) end
-    end
-
-    if D.is_u2(w[0].id, U "UOP_ADD_RI", c.ref (V.d), c.ref (V.a)) != 0 then
-      if V.d == V.a then
-        if D.is_u2(w[1].id, U "UOP_ADD_RI", c.ref (V.s), c.ref (V.b)) != 0 and V.s == V.b then
-          ret_fuse(2, U2(U "UOP_ADD_RI_ADD_RI", V.d, V.s), fun () do
-            o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A]; cp_b 0; cp_b2 1
-          end)
-        end
-        for bi in [ ["UOP_BGE_RI", "UOP_ADD_RI_BGE_RI"], ["UOP_BLT_RI", "UOP_ADD_RI_BLT_RI"] ] do
-          if D.is_u1(w[1].id, U (bi[0]), c.ref (V.d2)) != 0 and V.d2 == V.d then
-            ret_fuse(2, U1(U (bi[1]), V.d), fun () do o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A]; cp_b 0; cp_t 1 end)
-          end
-        end
-        for br in [ ["UOP_BGE_RR", "UOP_ADD_RI_BGE_RR"], ["UOP_BLT_RR", "UOP_ADD_RI_BLT_RR"] ] do
-          if D.is_u2(w[1].id, U (br[0]), c.ref (V.d2), c.ref (V.s)) != 0 and V.d2 == V.d then
-            ret_fuse(2, U2(U (br[1]), V.d, V.s), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 0; cp_t 1 end)
-          end
-        end
-      end
-      if D.is_u2(w[1].id, U "UOP_MOV_RR", c.ref (V.b), c.ref (V.s)) != 0 and V.s == V.d and V.b != V.d then
-        ret_fuse(2, U3(U "UOP_ADD_RI_MOV", V.d, V.a, V.b), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 0 end)
-      end
-    end
-
-    if D.is_u3(w[0].id, U "UOP_ADD_RR", c.ref (V.d), c.ref (V.a), c.ref (V.b)) != 0 and
-       D.is_u2(w[1].id, U "UOP_MOV_RR", c.ref (V.d2), c.ref (V.s)) != 0 and V.s == V.d and (V.d2 == V.a or V.d2 == V.b) and V.d2 != V.d then
-      let oa = c.select(V.d2 == V.a, V.b, V.a)
-      let ob = c.select(V.d2 == V.a, V.a, V.b)
-      ret_fuse(2, U3(U "UOP_ADD_RR_MOV", V.d, oa, ob), fun () do cp_b 0 end)
-    end
-
-    if D.is_u2(w[0].id, U "UOP_MUL_RI", c.ref (V.d), c.ref (V.a)) != 0 and
-       D.is_u2(w[1].id, U "UOP_ADD_RI", c.ref (V.d2), c.ref (V.a2)) != 0 and V.d2 == V.d and V.a2 == V.d then
-      ret_fuse(2, U2(U "UOP_MUL_RI_ADD_RI", V.d, V.a), fun () do
-        o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A]; cp_b 0; cp_b2 1
-      end)
-    end
-    if D.is_uff(w[0].id, U "UOP_XMUL_FFK", c.ref (V.d), c.ref (V.a)) != 0 and
-       D.is_uff(w[1].id, U "UOP_XADD_FFK", c.ref (V.d2), c.ref (V.a2)) != 0 and V.d2 == V.d and V.a2 == V.d then
-      ret_fuse(2, UFF(U "UOP_XMUL_XADD_FFKK", V.d, V.a), fun () do o.hv[H.K64] = w[0].hv[H.K64]; o.hv[H.K64B] = w[1].hv[H.K64] end)
-    end
-
-    if D.is_u1(w[0].id, U "UOP_LOAD_FP", c.ref (V.d)) != 0 then
-      if D.is_u3(w[1].id, U "UOP_ADD_RR", c.ref (V.d2), c.ref (V.a2), c.ref (V.b2)) != 0 and V.d2 == V.d and (V.a2 == V.d or V.b2 == V.d) then
-        let other = c.select(V.a2 == V.d, V.b2, V.a2)
-        if other != V.d then
-          ret_fuse(2, U2(U "UOP_LOAD_FP_ADD_RR", V.d, other), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 1 end)
-        end
-      end
-      for g in [ ["UOP_GUARD_INT", "UOP_LOAD_FP_GUARD_INT"], ["UOP_GUARD_DBL", "UOP_LOAD_FP_GUARD_DBL"], ["UOP_GUARD_TABLE", "UOP_LOAD_FP_GUARD_TABLE"] ] do
-        if D.is_u1(w[1].id, U (g[0]), c.ref (V.d2)) != 0 and V.d2 == V.d then
-          ret_fuse(2, U1(U (g[1]), V.d), fun () do o.hv[H.A] = w[0].hv[H.A]; cp_b 1 end)
-        end
-      end
-      if D.is_u1(w[1].id, U "UOP_LOAD_FP", c.ref (V.s)) != 0 and V.d != V.s then
-        ret_fuse(2, U2(U "UOP_LOAD_FP2", V.d, V.s), fun () do o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A] end)
-      end
-    end
-
-    if D.is_u1f(w[0].id, U "UOP_LOAD_FP_F", c.ref (V.d)) != 0 and D.is_u1f(w[1].id, U "UOP_LOAD_FP_F", c.ref (V.s)) != 0 and V.d != V.s then
-      ret_fuse(2, UFF(U "UOP_LOAD_FP_F2", V.d, V.s), fun () do o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A] end)
-    end
-
-    if D.is_u2(w[1].id, U "UOP_SET_FIELD_ADD", c.ref (V.d), c.ref (V.s)) != 0 and V.d != V.s then
-      for pfx in [ ["UOP_BOX_INT", "UOP_BOX_INT_SET_FIELD_ADD", false],
-                   ["UOP_BOX_PTR", "UOP_BOX_PTR_SET_FIELD_ADD", false],
-                   ["UOP_MOV_IMM", "UOP_MOV_IMM_SET_FIELD_ADD", true] ] do
-        if D.is_u1(w[0].id, U (pfx[0]), c.ref (V.d2)) != 0 and V.d2 == V.s then
-          ret_fuse(2, U2(U (pfx[1]), V.d, V.s), fun () do
-            o.hv[H.A] = w[1].hv[H.A]; o.hv[H.B] = w[1].hv[H.B]
-            if pfx[2] then o.hv[H.K64] = w[0].hv[H.K64] end
-          end)
-        end
-      end
-    end
-
-    if D.is_u1(w[0].id, U "UOP_UNBOX_PTR", c.ref (V.s)) != 0 then
-      if D.is_u2(w[1].id, U "UOP_GET_FIELD", c.ref (V.d), c.ref (V.a)) != 0 and V.a == V.s then
-        ret_fuse(2, U2(U "UOP_UNBOX_PTR_GET_FIELD", V.d, V.s), fun () do o.hv[H.A] = w[1].hv[H.A] end)
-      end
-      if D.is_ufg(w[1].id, U "UOP_GET_FIELD_G2F", c.ref (V.d), c.ref (V.a)) != 0 and V.a == V.s then
-        ret_fuse(2, UFG(U "UOP_UNBOX_PTR_GET_FIELD_F", V.d, V.s), fun () do o.hv[H.A] = w[1].hv[H.A] end)
-      end
-      if D.is_u2(w[1].id, U "UOP_SET_FIELD", c.ref (V.d2), c.ref (V.b)) != 0 and V.d2 == V.s and V.s != V.b then
-        ret_fuse(2, U2(U "UOP_UNBOX_PTR_SET_FIELD", V.s, V.b), fun () do o.hv[H.A] = w[1].hv[H.A] end)
-      end
-    end
-
-    if D.is_u2(w[0].id, U "UOP_GET_FIELD", c.ref (V.d), c.ref (V.s)) != 0 and
-       D.is_ufg(w[1].id, U "UOP_G2F", c.ref (V.a), c.ref (V.b)) != 0 and V.b == V.d and c.int (FHOME[V.d]) == V.a then
-      ret_fuse(2, UFG(U "UOP_GET_FIELD_G2F", V.a, V.s), fun () do o.hv[H.A] = w[0].hv[H.A] end)
-    end
-
-    if D.same_b(c.ref (w[0]), c.ref (w[1])) != 0 then
-      if D.is_u1(w[0].id, U "UOP_GUARD_TABLE", c.ref (V.d)) != 0 and D.is_u1(w[1].id, U "UOP_GUARD_SHAPE", c.ref (V.d2)) != 0 and V.d2 == V.d then
-        ret_fuse(2, U1(U "UOP_GUARD_TABLE_SHAPE", V.d), fun () do o.hv[H.A] = w[1].hv[H.A]; cp_b 0 end)
-      end
-      if D.is_u1(w[0].id, U "UOP_GUARD_CLOSURE", c.ref (V.d)) != 0 and D.is_u1(w[1].id, U "UOP_GUARD_PROTO", c.ref (V.d2)) != 0 and V.d2 == V.d then
-        ret_fuse(2, U1(U "UOP_GUARD_CLOSURE_PROTO", V.d), fun () do o.hv[H.K64] = w[1].hv[H.K64]; cp_b 0 end)
-      end
-      for gp in [ ["UOP_GUARD_INT", "UOP_GUARD_INT_INT"], ["UOP_GUARD_DBL", "UOP_GUARD_DBL_DBL"] ] do
-        if D.is_u1(w[0].id, U (gp[0]), c.ref (V.d)) != 0 and D.is_u1(w[1].id, U (gp[0]), c.ref (V.s)) != 0 then
-          ret_fuse(2, U2(U (gp[1]), V.d, V.s), fun () do cp_b 0 end)
-        end
-      end
-    end
-
-    if w[0].id == U "UOP_STORE_FP_IMM" and w[1].id == U "UOP_STORE_FP_IMM" then
-      ret_fuse(2, U "UOP_STORE_FP_IMM2", fun () do
-        o.hv[H.A] = w[0].hv[H.A]; o.hv[H.B] = w[1].hv[H.A]
-        o.hv[H.K64] = w[0].hv[H.K64]; o.hv[H.K64B] = w[1].hv[H.K64]
-      end)
-    end
-
-    if D.is_ugf(w[0].id, U "UOP_F2G", c.ref (V.a), c.ref (V.b)) != 0 then
-      if D.is_u2(w[1].id, U "UOP_MOV_RR", c.ref (V.d), c.ref (V.a2)) != 0 and V.a2 == V.a and V.d != V.a then
-        ret_fuse(2, UGGF(U "UOP_F2G_MOV_RR", V.d, V.a, V.b), fun () do nil end)
-      end
-      if D.is_u2(w[1].id, U "UOP_SWAP_RR", c.ref (V.a2), c.ref (V.b2)) != 0 and (V.a2 == V.a or V.b2 == V.a) and V.a2 != V.b2 then
-        let other = c.select(V.a2 == V.a, V.b2, V.a2)
-        ret_fuse(2, UGGF(U "UOP_F2G_SWAP_RR", V.a, other, V.b), fun () do nil end)
-      end
-    end
-    if D.is_u2(w[0].id, U "UOP_MOV_RR", c.ref (V.a), c.ref (V.b)) != 0 and D.is_ufg(w[1].id, U "UOP_G2F", c.ref (V.d), c.ref (V.a2)) != 0 and V.a2 == V.a then
-      ret_fuse(2, UFGG(U "UOP_MOV_RR_G2F", V.d, V.a, V.b), fun () do nil end)
-    end
-    if D.is_ufg(w[0].id, U "UOP_G2F", c.ref (V.a), c.ref (V.s)) != 0 then
-      if D.is_uff(w[1].id, U "UOP_XMUL_FFK", c.ref (V.d), c.ref (V.a2)) != 0 and V.a2 == V.a then
-        ret_fuse(2, UFFG(U "UOP_G2F_XMUL_FFK", V.d, V.a, V.s), fun () do o.hv[H.K64] = w[1].hv[H.K64] end)
-      end
-      if D.is_ufff(w[1].id, U "UOP_XMUL_FFF", c.ref (V.d), c.ref (V.a2), c.ref (V.b2)) != 0 and V.d != V.a and ((V.a2 == V.d and V.b2 == V.a) or (V.a2 == V.a and V.b2 == V.d)) then
-        ret_fuse(2, UFFG(U "UOP_G2F_XMUL_FFF", V.d, V.a, V.s), fun () do nil end)
-      end
-    end
-    if D.is_ufg(w[0].id, U "UOP_I2F", c.ref (V.a), c.ref (V.s)) != 0 and
-       D.is_ufff(w[1].id, U "UOP_XADD_FFF", c.ref (V.d), c.ref (V.a2), c.ref (V.b2)) != 0 and V.d != V.a and ((V.a2 == V.d and V.b2 == V.a) or (V.a2 == V.a and V.b2 == V.d)) then
-      ret_fuse(2, UFFG(U "UOP_I2F_XADD_FFF", V.d, V.a, V.s), fun () do nil end)
-    end
-    if D.is_ufff(w[0].id, U "UOP_XADD_FFF", c.ref (V.a), c.ref (V.b), c.ref (V.s)) != 0 and D.is_ugf(w[1].id, U "UOP_F2G", c.ref (V.d), c.ref (V.a2)) != 0 and V.a2 == V.a then
-      ret_fuse(2, UGFFF(U "UOP_XADD_FFF_F2G", V.d, V.a, V.b, V.s), fun () do nil end)
-    end
-  end
-  c.leave 0
+-- An op shape: the digits of (id - base), most significant first, each a register of that file.
+let FU_SHAPE = [
+  u0 = grow (), u1 = ["R"], u2 = ["R", "R"], u3 = ["R", "R", "R"], u1f = ["F"], uff = ["F", "F"], ufff = ["F", "F", "F"],
+  ufg = ["F", "R"], ugf = ["R", "F"], ufgg = ["F", "R", "R"], uggf = ["R", "R", "F"], uffg = ["F", "F", "R"],
+  ugfff = ["R", "F", "F", "F"] ]
+fun fu_radix d = if d == "R" then NREGS_I else NFREGS_I end
+fun fu_prod(ds, from) =                    -- the product of ds[from..] (nil: empty)
+  var r = nil
+  var i = from
+  for i < ds.len do r = if c.is_nil r then fu_radix (ds[i]) else r * fu_radix (ds[i]) end; i = i + 1 end
+  r
 end
-fun emit_uop_try_fuse(w, n, o, FHOME, H, D, V) = emit_uop_try_fuse_inner(w, n, o, FHOME, H, D, V)
+fun fu_op name = c.lit(c.int, "UOP_" .. name)
+
+-- the vocabulary of a block of rules
+fun fu_pat(shape, op, args) = [ k = "op", shape = shape, op = op, args = args ]
+fun fu_vocab acc = [
+  u0 = fun (op, args...) do fu_pat("u0", op, args) end,
+  u1 = fun (op, args...) do fu_pat("u1", op, args) end,
+  u2 = fun (op, args...) do fu_pat("u2", op, args) end,
+  u3 = fun (op, args...) do fu_pat("u3", op, args) end,
+  u1f = fun (op, args...) do fu_pat("u1f", op, args) end,
+  uff = fun (op, args...) do fu_pat("uff", op, args) end,
+  ufff = fun (op, args...) do fu_pat("ufff", op, args) end,
+  ufg = fun (op, args...) do fu_pat("ufg", op, args) end,
+  ugf = fun (op, args...) do fu_pat("ugf", op, args) end,
+  ufgg = fun (op, args...) do fu_pat("ufgg", op, args) end,
+  uggf = fun (op, args...) do fu_pat("uggf", op, args) end,
+  uffg = fun (op, args...) do fu_pat("uffg", op, args) end,
+  ugfff = fun (op, args...) do fu_pat("ugfff", op, args) end,
+  jmp = [ k = "jmp" ],                                          -- a JMP whose target is resolved code
+  either = fun (x, y) do [ k = "either", x = x, y = y ] end,
+  ne = fun (x, y) do [ k = "ne", vars = [x, y] ] end,
+  among = fun (x, a, b, y) do [ k = "among", vars = [x, a, b], x = x, a = a, b = b, y = y ] end,
+  fhome = fun (r, f) do [ k = "fhome", vars = [r, f] ] end,     -- FHOME[r] == f
+  hole = fun (i, h) do [ i = i, h = h ] end,
+  hole_eq = fun (i, h, j, g) do [ k = "hole_eq", vars = grow (), i = i, h = h, j = j, g = g ] end,
+  same_bails = fun (i, j) do [ k = "same_bails", vars = grow (), i = i, j = j ] end,
+  rule = fun (f) do acc:push f end
+]
+fun fusion_rules blk =                     -- run a block of `rule …` lines; the rule functions, in order
+  let acc = grow ()
+  blk (fu_vocab acc)
+  acc
+end
+
+-- ---- the compiler (generation time, emitting into uop_try_fuse) ----
+fun fu_var name = [ k = "var", name = name, e = nil ]
+fun fu_is_var x = x is table and x.k == "var"
+fun fu_bound x = not (fu_is_var x) or not (c.is_nil (x.e))   -- (x.e is a C value: never `==` it)
+fun fu_val x = if fu_is_var x then x.e else x end
+fun fu_all xs =                            -- xs[0] and xs[1] and …
+  var r = nil
+  for x in xs do r = if c.is_nil r then x else r and x end end
+  r
+end
+fun fu_instance f =                        -- the rule f with fresh variables
+  let vs = grow ()
+  var i = 0
+  for i < @.arity f do vs:push (fu_var ("x" .. str i)); i = i + 1 end
+  let r = @.apply(f, vs)
+  r.vars = vs
+  if r.where == nil then r.where = grow () end
+  for g in r.where do g.done = false end
+  r
+end
+-- (The compiler never `let`-binds a C value: that would declare a C local. C values travel as arguments.)
+fun fu_digit(v, ds, i) = fu_mod(fu_div(v, fu_prod(ds, i + 1)), ds, i)
+fun fu_div(v, rest) = if c.is_nil rest then v else v / rest end
+fun fu_mod(q, ds, i) = if i == 0 then q else q % fu_radix (ds[i]) end
+fun fu_guard_test(g, w) =                  -- the C test of a guard whose variables are bound
+  if g.k == "ne" then fu_val (g.vars[0]) != fu_val (g.vars[1])
+  else if g.k == "fhome" then c.int ((c.name "FHOME")[fu_val (g.vars[0])]) == fu_val (g.vars[1])
+  else if g.k == "among" then fu_val (g.a) == fu_val (g.x) or fu_val (g.b) == fu_val (g.x)
+  else if g.k == "hole_eq" then w[g.i].hv[c.name ("H_" .. g.h)] == w[g.j].hv[c.name ("H_" .. g.g)]
+  else (c.name "same_bail")(c.ref (w[g.i]), c.ref (w[g.j])) != 0 end end end end
+end
+fun fu_ready(g, last) =                    -- can guard g be tested now? (var-less guards wait for the last slot)
+  var ok = not g.done
+  for x in g.vars do if not (fu_bound x) then ok = false end end
+  ok and (g.vars.len > 0 or last)
+end
+-- test the guards that became testable, then go on with `next`
+fun fu_guards(r, w, last, next) =
+  let gs = grow ()
+  for g in r.where do if fu_ready(g, last) then gs:push g; g.done = true end end
+  if gs.len == 0 then next ()
+  else
+    let tests = grow ()
+    for g in gs do tests:push (fu_guard_test(g, w)) end
+    if fu_all tests then
+      for g in gs do
+        if g.k == "among" then g.y.e = c.bind(g.y.name, c.select(fu_val (g.a) == fu_val (g.x), fu_val (g.b), fu_val (g.a))) end
+      end
+      fu_guards(r, w, last, next)          -- an `among` may have bound what another guard needs
+    end
+  end
+end
+fun fu_slot(r, w, o, k) =
+  let last = k == r.match.len - 1
+  if k == r.match.len then fu_finish(r, w, o)
+  else
+    let p = r.match[k]
+    if p.k == "jmp" then
+      if (c.name "is_jmp_res")(c.ref (w[k])) != 0 then fu_guards(r, w, last, fun () do fu_slot(r, w, o, k + 1) end) end
+    else
+      let ds = FU_SHAPE[p.shape]
+      if k == 0 then fu_decode(r, w, o, k, p, ds)
+      else if ds.len == 0 then
+        if w[k].id == fu_op (p.op) then fu_decode(r, w, o, k, p, ds) end
+      else
+        if w[k].id >= fu_op (p.op) and w[k].id < fu_op (p.op) + fu_prod(ds, 0) then fu_decode(r, w, o, k, p, ds) end
+      end end
+    end
+  end
+end
+fun fu_decode(r, w, o, k, p, ds) =         -- bind slot k's registers, test them, go on
+  let last = k == r.match.len - 1
+  if ds.len == 0 then fu_guards(r, w, last, fun () do fu_slot(r, w, o, k + 1) end)
+  else
+    let v = c.bind("v", w[k].id - fu_op (p.op))
+    let tests = grow ()
+    let derived = grow ()
+    var di = 0
+    for a in p.args do
+      if a is table and a.k == "either" then
+        if not (fu_bound (a.x)) then @.error ("fusion rule on " .. p.op .. ": either() needs its first variable bound") end
+        let ta = c.bind("ra", fu_digit(v, ds, di))
+        let tb = c.bind("rb", fu_digit(v, ds, di + 1))
+        if fu_bound (a.y) then
+          tests:push ((ta == fu_val (a.x) and tb == fu_val (a.y)) or (ta == fu_val (a.y) and tb == fu_val (a.x)))
+        else
+          tests:push (ta == fu_val (a.x) or tb == fu_val (a.x))
+          derived:push [ pv = a.y, e = c.select(ta == fu_val (a.x), tb, ta) ]
+        end
+        di = di + 2
+      else
+        if fu_is_var a and not (fu_bound a) then a.e = c.bind(a.name, fu_digit(v, ds, di))
+        else tests:push (fu_digit(v, ds, di) == fu_val a) end
+        di = di + 1
+      end
+    end
+    if di != ds.len then @.error ("fusion rule on " .. p.op .. ": " .. str di .. " registers for a " .. p.shape .. " op") end
+    if tests.len == 0 then fu_after(r, w, o, k, derived)
+    else
+      if fu_all tests then fu_after(r, w, o, k, derived) end
+    end
+  end
+end
+fun fu_after(r, w, o, k, derived) =
+  for d in derived do d.pv.e = c.bind(d.pv.name, d.e) end
+  fu_guards(r, w, k == r.match.len - 1, fun () do fu_slot(r, w, o, k + 1) end)
+end
+fun fu_encode p =                          -- the fused op's id
+  let ds = FU_SHAPE[p.shape]
+  var e = nil
+  var i = 0
+  for i < ds.len do
+    e = if c.is_nil e then fu_val (p.args[i]) else e * fu_radix (ds[i]) + fu_val (p.args[i]) end
+    i = i + 1
+  end
+  if c.is_nil e then fu_op (p.op) else fu_op (p.op) + e end
+end
+fun fu_finish(r, w, o) =
+  o.id = fu_encode (r.out)
+  if r.hv != nil then
+    for f in @.fields (r.hv) do o.hv[c.name ("H_" .. f.name)] = w[f.val.i].hv[c.name ("H_" .. f.val.h)] end
+  end
+  if r.bail != nil then o.b_stub = w[r.bail].b_stub; o.b_code = w[r.bail].b_code end
+  if r.bail2 != nil then o.b2_stub = w[r.bail2].b_stub; o.b2_code = w[r.bail2].b_code end
+  if r.target != nil then o.t_stub = w[r.target].t_stub; o.t_code = w[r.target].t_code end
+  if r.target_code != nil then o.t_code = w[r.target_code].t_code end
+  if r.bail_code != nil then o.b_code = w[r.bail_code].t_code end
+  c.leave (r.match.len)
+end
+
+-- the body of uop_try_fuse(w, n, o): the fused op written to o, and how many window ops it covers (0: none)
+fun emit_fusion(w, n, o, rules) = c.within do
+  let groups = grow ()                     -- the rules by head op, in first-appearance order
+  for f in rules do
+    let r = fu_instance f
+    let h = r.match[0]
+    var g = nil
+    for x in groups do if x.op == h.op then g = x end end
+    if g == nil then g = [ op = h.op, shape = h.shape, rs = grow () ]; groups:push g end
+    g.rs:push r
+  end
+  switch (w[0].id):
+    for g in groups do
+      let ds = FU_SHAPE[g.shape]
+      case (if ds.len == 0 then fu_op (g.op) else span(fu_op (g.op), fu_op (g.op) + fu_prod(ds, 0) - 1) end) do
+        for sz in [4, 3, 2] do
+          let rs = grow ()
+          for r in g.rs do if r.match.len == sz then rs:push r end end
+          if rs.len > 0 then
+            if n >= sz then
+              for r in rs do fu_slot(r, w, o, 0) end
+            end
+          end
+        end
+      end
+    end
+  end
+  return 0
+end
+
+-- ---- the rules, in priority order ----
+let FUSION = fusion_rules do
+  -- 4-op covers
+  rule(fun (d, s) do [ match = [ u2("GET_FIELD", d, s), u2("ADD_RI", d, d), u1("BOX_INT", d), u2("SET_FIELD", s, d) ],
+    where = [ ne(d, s), hole_eq(0, "A", 3, "A") ], out = u2("FIELD_ADD_RI", d, s), hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 1 ] end)
+  rule(fun (d, a, other) do [ match = [ u2("GET_FIELD", d, a), u3("ADD_RR", d, either(d, other)), u1("BOX_INT", d), u2("SET_FIELD", a, d) ],
+    where = [ ne(d, a), ne(other, d), hole_eq(0, "A", 3, "A") ], out = u3("FIELD_ADD_RR", d, a, other), hv = [ A = hole(0, "A") ], bail = 1 ] end)
+  rule(fun (d, a, b) do [ match = [ u2("ADD_RI", d, a), u2("ADD_RI", b, b), u2("MOV_RR", a, d), jmp ],
+    where = [ ne(d, a), ne(b, d), ne(b, a) ], out = u3("ADD_RI_INC_MOV_JMP", d, a, b),
+    hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, bail2 = 1, target_code = 3 ] end)
+
+  -- 3-op covers
+  rule(fun (d, s) do [ match = [ u2("GET_FIELD", d, s), u2("ADD_RI", d, d), u2("SET_FIELD_I", s, d) ],
+    where = [ ne(d, s), hole_eq(0, "A", 2, "A") ], out = u2("FIELD_ADD_RI", d, s), hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 1 ] end)
+  rule(fun (d, a, other) do [ match = [ u2("GET_FIELD", d, a), u3("ADD_RR", d, either(d, other)), u2("SET_FIELD_I", a, d) ],
+    where = [ ne(d, a), ne(other, d), hole_eq(0, "A", 2, "A") ], out = u3("FIELD_ADD_RR", d, a, other), hv = [ A = hole(0, "A") ], bail = 1 ] end)
+  rule(fun (d, other) do [ match = [ u1("LOAD_FP", d), u3("ADD_RR", d, either(d, other)), u2("MOV_RR", other, d) ],
+    where = [ ne(other, d) ], out = u2("LOAD_FP_ADD_RR_MOV", d, other), hv = [ A = hole(0, "A") ], bail = 1 ] end)
+  rule(fun (a, b, d) do [ match = [ uff("XADD_FFK", a, a), u1f("FMOV_IMM", b), ufff("XDIV_FFF", d, b, a) ],
+    where = [ ne(b, a) ], out = ufff("XADD_FFK_DIV_K", d, a, b), hv = [ K64 = hole(0, "K64"), K64B = hole(1, "K64") ] ] end)
+  rule(fun (d, s) do [ match = [ u2("ADD_RI", d, d), u2("ADD_RI", s, s), jmp ], out = u2("ADD_RI_ADD_RI_JMP", d, s),
+    hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, bail2 = 1, target_code = 2 ] end)
+  rule(fun (d, d2, b) do [ match = [ u2("ADD_RI", d, d), u2("MOV_RR", d2, b), jmp ], where = [ ne(d, b) ],
+    out = u3("ADD_RI_MOV_DS_JMP", d2, d, b), hv = [ A = hole(0, "A") ], bail = 0, target_code = 2 ] end)
+  rule(fun (d, a, b) do [ match = [ u2("ADD_RI", d, d), uff("FMOV", a, b), jmp ],
+    out = ufff("ADD_RI_FMOV_JMP", d, a, b), hv = [ A = hole(0, "A") ], bail = 0, target_code = 2 ] end)
+  rule(fun (d, a) do [ match = [ u2("ADD_RI", d, a), u2("MOV_RR", a, d), jmp ], where = [ ne(d, a) ],
+    out = u2("ADD_RI_MOV_SAME_JMP", d, a), hv = [ A = hole(0, "A") ], bail = 0, target_code = 2 ] end)
+  rule(fun (d, a, b, x, oa) do [ match = [ u3("ADD_RR", d, a, b), u2("MOV_RR", x, d), jmp ],
+    where = [ among(x, a, b, oa), ne(x, d) ], out = u3("ADD_RR_MOV_JMP", d, oa, x), bail = 0, target_code = 2 ] end)
+
+  -- 2-op covers
+  rule(fun (d, a) do [ match = [ u2("ADD_RI", d, a), jmp ], out = u2("ADD_RI_JMP", d, a), hv = [ A = hole(0, "A") ], bail = 0, target_code = 1 ] end)
+  rule(fun (d, a, b) do [ match = [ u3("ADD_RR", d, a, b), jmp ], out = u3("ADD_RR_JMP", d, a, b), bail = 0, target_code = 1 ] end)
+  rule(fun (d, s) do [ match = [ u2("MOV_RR", d, s), jmp ], out = u2("MOV_RR_JMP", d, s), target_code = 1 ] end)
+  rule(fun (d, s) do [ match = [ uff("FMOV", d, s), jmp ], out = uff("FMOV_JMP", d, s), target_code = 1 ] end)
+  for br in [ "BGE_RR", "BLT_RR" ] do
+    rule(fun (d, s) do [ match = [ u2(br, d, s), jmp ], out = u2(br .. "_JMP", d, s), target = 0, bail_code = 1 ] end)
+  end
+  for br in [ "BGE_RI", "BLT_RI" ] do
+    rule(fun (d) do [ match = [ u1(br, d), jmp ], out = u1(br .. "_JMP", d), hv = [ A = hole(0, "A") ], target = 0, bail_code = 1 ] end)
+  end
+  for ld in [ "LOAD_GLOBAL", "LOAD_FP" ] do
+    rule(fun (d) do [ match = [ u1(ld, d), jmp ], out = u1(ld .. "_JMP", d), hv = [ A = hole(0, "A") ], target_code = 1 ] end)
+  end
+  rule(fun () do [ match = [ u1("BOX_INT", 0), u0("RET") ], out = u0("BOX_INT_RET") ] end)
+  rule(fun (s) do [ match = [ u2("MOV_RR", 0, s), u0("RET") ], out = u1("MOV_RR_RET", s) ] end)
+  rule(fun (s) do [ match = [ ugf("F2G", 0, s), u0("RET") ], out = u1("F2G_RET", s) ] end)
+  rule(fun (d, s) do [ match = [ u2("ADD_RI", d, d), u2("ADD_RI", s, s) ], out = u2("ADD_RI_ADD_RI", d, s),
+    hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, bail2 = 1 ] end)
+  for bi in [ "BGE_RI", "BLT_RI" ] do
+    rule(fun (d) do [ match = [ u2("ADD_RI", d, d), u1(bi, d) ], out = u1("ADD_RI_" .. bi, d),
+      hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, target = 1 ] end)
+  end
+  for br in [ "BGE_RR", "BLT_RR" ] do
+    rule(fun (d, s) do [ match = [ u2("ADD_RI", d, d), u2(br, d, s) ], out = u2("ADD_RI_" .. br, d, s),
+      hv = [ A = hole(0, "A") ], bail = 0, target = 1 ] end)
+  end
+  rule(fun (d, a, b) do [ match = [ u2("ADD_RI", d, a), u2("MOV_RR", b, d) ], where = [ ne(b, d) ],
+    out = u3("ADD_RI_MOV", d, a, b), hv = [ A = hole(0, "A") ], bail = 0 ] end)
+  rule(fun (d, a, b, x, oa) do [ match = [ u3("ADD_RR", d, a, b), u2("MOV_RR", x, d) ],
+    where = [ among(x, a, b, oa), ne(x, d) ], out = u3("ADD_RR_MOV", d, oa, x), bail = 0 ] end)
+  rule(fun (d, a) do [ match = [ u2("MUL_RI", d, a), u2("ADD_RI", d, d) ], out = u2("MUL_RI_ADD_RI", d, a),
+    hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, bail2 = 1 ] end)
+  rule(fun (d, a) do [ match = [ uff("XMUL_FFK", d, a), uff("XADD_FFK", d, d) ], out = uff("XMUL_XADD_FFKK", d, a),
+    hv = [ K64 = hole(0, "K64"), K64B = hole(1, "K64") ] ] end)
+  rule(fun (d, other) do [ match = [ u1("LOAD_FP", d), u3("ADD_RR", d, either(d, other)) ], where = [ ne(other, d) ],
+    out = u2("LOAD_FP_ADD_RR", d, other), hv = [ A = hole(0, "A") ], bail = 1 ] end)
+  for g in [ "GUARD_INT", "GUARD_DBL", "GUARD_TABLE" ] do
+    rule(fun (d) do [ match = [ u1("LOAD_FP", d), u1(g, d) ], out = u1("LOAD_FP_" .. g, d), hv = [ A = hole(0, "A") ], bail = 1 ] end)
+  end
+  rule(fun (d, s) do [ match = [ u1("LOAD_FP", d), u1("LOAD_FP", s) ], where = [ ne(d, s) ], out = u2("LOAD_FP2", d, s),
+    hv = [ A = hole(0, "A"), B = hole(1, "A") ] ] end)
+  rule(fun (d, s) do [ match = [ u1f("LOAD_FP_F", d), u1f("LOAD_FP_F", s) ], where = [ ne(d, s) ], out = uff("LOAD_FP_F2", d, s),
+    hv = [ A = hole(0, "A"), B = hole(1, "A") ] ] end)
+  for pf in [ [ op = "BOX_INT", k = false ], [ op = "BOX_PTR", k = false ], [ op = "MOV_IMM", k = true ] ] do
+    rule(fun (s, d) do [ match = [ u1(pf.op, s), u2("SET_FIELD_ADD", d, s) ], where = [ ne(d, s) ], out = u2(pf.op .. "_SET_FIELD_ADD", d, s),
+      hv = if pf.k then [ A = hole(1, "A"), B = hole(1, "B"), K64 = hole(0, "K64") ] else [ A = hole(1, "A"), B = hole(1, "B") ] end ] end)
+  end
+  rule(fun (s, d) do [ match = [ u1("UNBOX_PTR", s), u2("GET_FIELD", d, s) ], out = u2("UNBOX_PTR_GET_FIELD", d, s), hv = [ A = hole(1, "A") ] ] end)
+  rule(fun (s, d) do [ match = [ u1("UNBOX_PTR", s), ufg("GET_FIELD_G2F", d, s) ], out = ufg("UNBOX_PTR_GET_FIELD_F", d, s), hv = [ A = hole(1, "A") ] ] end)
+  rule(fun (s, b) do [ match = [ u1("UNBOX_PTR", s), u2("SET_FIELD", s, b) ], where = [ ne(s, b) ], out = u2("UNBOX_PTR_SET_FIELD", s, b), hv = [ A = hole(1, "A") ] ] end)
+  rule(fun (d, s, a) do [ match = [ u2("GET_FIELD", d, s), ufg("G2F", a, d) ], where = [ fhome(d, a) ], out = ufg("GET_FIELD_G2F", a, s), hv = [ A = hole(0, "A") ] ] end)
+  rule(fun (d) do [ match = [ u1("GUARD_TABLE", d), u1("GUARD_SHAPE", d) ], where = [ same_bails(0, 1) ],
+    out = u1("GUARD_TABLE_SHAPE", d), hv = [ A = hole(1, "A") ], bail = 0 ] end)
+  rule(fun (d) do [ match = [ u1("GUARD_CLOSURE", d), u1("GUARD_PROTO", d) ], where = [ same_bails(0, 1) ],
+    out = u1("GUARD_CLOSURE_PROTO", d), hv = [ K64 = hole(1, "K64") ], bail = 0 ] end)
+  for g in [ [ "GUARD_INT", "GUARD_INT_INT" ], [ "GUARD_DBL", "GUARD_DBL_DBL" ] ] do
+    rule(fun (d, s) do [ match = [ u1(g[0], d), u1(g[0], s) ], where = [ same_bails(0, 1) ], out = u2(g[1], d, s), bail = 0 ] end)
+  end
+  rule(fun () do [ match = [ u0("STORE_FP_IMM"), u0("STORE_FP_IMM") ], out = u0("STORE_FP_IMM2"),
+    hv = [ A = hole(0, "A"), B = hole(1, "A"), K64 = hole(0, "K64"), K64B = hole(1, "K64") ] ] end)
+  rule(fun (a, b, d) do [ match = [ ugf("F2G", a, b), u2("MOV_RR", d, a) ], where = [ ne(d, a) ], out = uggf("F2G_MOV_RR", d, a, b) ] end)
+  rule(fun (a, b, other) do [ match = [ ugf("F2G", a, b), u2("SWAP_RR", either(a, other)) ], where = [ ne(other, a) ], out = uggf("F2G_SWAP_RR", a, other, b) ] end)
+  rule(fun (a, b, d) do [ match = [ u2("MOV_RR", a, b), ufg("G2F", d, a) ], out = ufgg("MOV_RR_G2F", d, a, b) ] end)
+  rule(fun (a, s, d) do [ match = [ ufg("G2F", a, s), uff("XMUL_FFK", d, a) ], out = uffg("G2F_XMUL_FFK", d, a, s), hv = [ K64 = hole(1, "K64") ] ] end)
+  rule(fun (a, s, d) do [ match = [ ufg("G2F", a, s), ufff("XMUL_FFF", d, either(d, a)) ], where = [ ne(d, a) ], out = uffg("G2F_XMUL_FFF", d, a, s) ] end)
+  rule(fun (a, s, d) do [ match = [ ufg("I2F", a, s), ufff("XADD_FFF", d, either(d, a)) ], where = [ ne(d, a) ], out = uffg("I2F_XADD_FFF", d, a, s) ] end)
+  rule(fun (a, b, s, d) do [ match = [ ufff("XADD_FFF", a, b, s), ugf("F2G", d, a) ], out = ugfff("XADD_FFF_F2G", d, a, b, s) ] end)
+end
+
 
 let JIT_SPEC = [
   VOCAB = JIT_ENTRIES,
@@ -480,5 +517,5 @@ let JIT_SPEC = [
   is_eternal_shape = is_eternal_shape,
   is_mut_shape = is_mut_shape,
   emit_store_rep = emit_store_rep,
-  emit_uop_try_fuse = emit_uop_try_fuse
+  emit_fusion = emit_fusion, FUSION = FUSION
 ]

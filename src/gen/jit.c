@@ -289,14 +289,6 @@ static uint8_t *emit_at(uint8_t **curp, uint8_t *endp, int id, const uint64_t *h
 static inline Site *stub_get_site(StubInfo *si, int i);
 static StubInfo *new_stub(int kind, const JitState *js);
 static void stub_site(StubInfo *si, Site s);
-static inline int is_u1(int id, int base, int *d);
-static inline int is_u2(int id, int base, int *d, int *s);
-static inline int is_u3(int id, int base, int *d, int *a, int *b);
-static inline int is_uff(int id, int base, int *d, int *s);
-static inline int is_u1f(int id, int base, int *f);
-static inline int is_ufff(int id, int base, int *d, int *a, int *b);
-static inline int is_ufg(int id, int base, int *f, int *g);
-static inline int is_ugf(int id, int base, int *g, int *f);
 static inline int is_jmp_res(const PendingOp *p);
 static inline int same_bail(const PendingOp *a, const PendingOp *b);
 static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o);
@@ -1645,84 +1637,6 @@ static void stub_site(StubInfo *si, Site s) {
   patch_site(&s, si->code);
 }
 
-static inline int is_u1(int id, int base, int *d) {
-  if ((id < base) || (id >= (base + (int)NREGS))) {
-    return 0;
-  }
-  d[0] = id - base;
-  return 1;
-}
-
-static inline int is_u2(int id, int base, int *d, int *s) {
-  if ((id < base) || (id >= (base + (int)NREGS * (int)NREGS))) {
-    return 0;
-  }
-  int v = id - base;
-  d[0] = v / (int)NREGS;
-  s[0] = v % (int)NREGS;
-  return 1;
-}
-
-static inline int is_u3(int id, int base, int *d, int *a, int *b) {
-  if ((id < base) || (id >= (base + (int)NREGS * (int)NREGS * (int)NREGS))) {
-    return 0;
-  }
-  int v = id - base;
-  d[0] = v / ((int)NREGS * (int)NREGS);
-  a[0] = v / (int)NREGS % (int)NREGS;
-  b[0] = v % (int)NREGS;
-  return 1;
-}
-
-static inline int is_uff(int id, int base, int *d, int *s) {
-  if ((id < base) || (id >= (base + (int)NFREGS * (int)NFREGS))) {
-    return 0;
-  }
-  int v = id - base;
-  d[0] = v / (int)NFREGS;
-  s[0] = v % (int)NFREGS;
-  return 1;
-}
-
-static inline int is_u1f(int id, int base, int *f) {
-  if ((id < base) || (id >= (base + (int)NFREGS))) {
-    return 0;
-  }
-  f[0] = id - base;
-  return 1;
-}
-
-static inline int is_ufff(int id, int base, int *d, int *a, int *b) {
-  if ((id < base) || (id >= (base + (int)NFREGS * (int)NFREGS * (int)NFREGS))) {
-    return 0;
-  }
-  int v = id - base;
-  d[0] = v / ((int)NFREGS * (int)NFREGS);
-  a[0] = v / (int)NFREGS % (int)NFREGS;
-  b[0] = v % (int)NFREGS;
-  return 1;
-}
-
-static inline int is_ufg(int id, int base, int *f, int *g) {
-  if ((id < base) || (id >= (base + (int)NFREGS * (int)NREGS))) {
-    return 0;
-  }
-  int v = id - base;
-  f[0] = v / (int)NREGS;
-  g[0] = v % (int)NREGS;
-  return 1;
-}
-
-static inline int is_ugf(int id, int base, int *g, int *f) {
-  if ((id < base) || (id >= (base + (int)NREGS * (int)NFREGS))) {
-    return 0;
-  }
-  int v = id - base;
-  g[0] = v / (int)NFREGS;
-  f[0] = v % (int)NFREGS;
-  return 1;
-}
-
 static inline int is_jmp_res(const PendingOp *p) {
   return (int)((p->id == UOP_JMP) && (p->t_code != NULL) && (p->t_stub == NULL));
 }
@@ -1732,458 +1646,995 @@ static inline int same_bail(const PendingOp *a, const PendingOp *b) {
 }
 
 static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
-  int d = 0;
-  int s = 0;
-  int a = 0;
-  int b = 0;
-  int d2 = 0;
-  int a2 = 0;
-  int b2 = 0;
-  int d3 = 0;
-  int s3 = 0;
   memset(o, 0, sizeof(PendingOp));
-  if (n >= 4) {
-    if ((is_u2(w[0].id, UOP_GET_FIELD, &d, &s) != 0) && (d != s) && (is_u2(w[1].id, UOP_ADD_RI, &d2, &a2) != 0) && (d2 == d) && (a2 == d) && (is_u1(w[2].id, UOP_BOX_INT, &d3) != 0) && (d3 == d) && (is_u2(w[3].id, UOP_SET_FIELD, &d3, &s3) != 0) && (d3 == s) && (s3 == d) && (w[0].hv[H_A] == w[3].hv[H_A])) {
-      o->id = UOP_FIELD_ADD_RI + d * NREGS + s;
-      o->hv[H_A] = w[0].hv[H_A];
-      o->hv[H_B] = w[1].hv[H_A];
-      o->b_stub = w[1].b_stub;
-      o->b_code = w[1].b_code;
-      return 4;
-    }
-    if ((is_u2(w[0].id, UOP_GET_FIELD, &d, &a) != 0) && (d != a) && (is_u3(w[1].id, UOP_ADD_RR, &d2, &a2, &b2) != 0) && (d2 == d) && ((a2 == d) || (b2 == d))) {
-      int other = (a2 == d) ? b2 : a2;
-      if ((other != d) && (is_u1(w[2].id, UOP_BOX_INT, &d3) != 0) && (d3 == d) && (is_u2(w[3].id, UOP_SET_FIELD, &d3, &s3) != 0) && (d3 == a) && (s3 == d) && (w[0].hv[H_A] == w[3].hv[H_A])) {
-        o->id = UOP_FIELD_ADD_RR + (d * NREGS + a) * NREGS + other;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->b_stub = w[1].b_stub;
-        o->b_code = w[1].b_code;
-        return 4;
+  switch (w[0].id) {
+    case UOP_GET_FIELD ... UOP_GET_FIELD + NREGS * NREGS - 1: {
+      if (n >= 4) {
+        int v = w[0].id - UOP_GET_FIELD;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if (x0 != x1) {
+          if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
+            int v_1 = w[1].id - UOP_ADD_RI;
+            if ((v_1 / NREGS == x0) && (v_1 % NREGS == x0)) {
+              if ((w[2].id >= UOP_BOX_INT) && (w[2].id < (UOP_BOX_INT + NREGS))) {
+                int v_2 = w[2].id - UOP_BOX_INT;
+                if (v_2 == x0) {
+                  if ((w[3].id >= UOP_SET_FIELD) && (w[3].id < (UOP_SET_FIELD + NREGS * NREGS))) {
+                    int v_3 = w[3].id - UOP_SET_FIELD;
+                    if ((v_3 / NREGS == x1) && (v_3 % NREGS == x0)) {
+                      if (w[0].hv[H_A] == w[3].hv[H_A]) {
+                        o->id = UOP_FIELD_ADD_RI + x0 * NREGS + x1;
+                        o->hv[H_A] = w[0].hv[H_A];
+                        o->hv[H_B] = w[1].hv[H_A];
+                        o->b_stub = w[1].b_stub;
+                        o->b_code = w[1].b_code;
+                        return 4;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        int v_1 = w[0].id - UOP_GET_FIELD;
+        int x0_1 = v_1 / NREGS;
+        int x1_1 = v_1 % NREGS;
+        if (x0_1 != x1_1) {
+          if ((w[1].id >= UOP_ADD_RR) && (w[1].id < (UOP_ADD_RR + NREGS * NREGS * NREGS))) {
+            int v_2 = w[1].id - UOP_ADD_RR;
+            int ra = v_2 / NREGS % NREGS;
+            int rb = v_2 % NREGS;
+            if ((v_2 / (NREGS * NREGS) == x0_1) && ((ra == x0_1) || (rb == x0_1))) {
+              int x2 = (ra == x0_1) ? rb : ra;
+              if (x2 != x0_1) {
+                if ((w[2].id >= UOP_BOX_INT) && (w[2].id < (UOP_BOX_INT + NREGS))) {
+                  int v_3 = w[2].id - UOP_BOX_INT;
+                  if (v_3 == x0_1) {
+                    if ((w[3].id >= UOP_SET_FIELD) && (w[3].id < (UOP_SET_FIELD + NREGS * NREGS))) {
+                      int v_4 = w[3].id - UOP_SET_FIELD;
+                      if ((v_4 / NREGS == x1_1) && (v_4 % NREGS == x0_1)) {
+                        if (w[0].hv[H_A] == w[3].hv[H_A]) {
+                          o->id = UOP_FIELD_ADD_RR + (x0_1 * NREGS + x1_1) * NREGS + x2;
+                          o->hv[H_A] = w[0].hv[H_A];
+                          o->b_stub = w[1].b_stub;
+                          o->b_code = w[1].b_code;
+                          return 4;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
-    }
-    if ((is_u2(w[0].id, UOP_ADD_RI, &d, &a) != 0) && (d != a) && (is_u2(w[1].id, UOP_ADD_RI, &b, &b2) != 0) && (b == b2) && (b != d) && (b != a) && (is_u2(w[2].id, UOP_MOV_RR, &d3, &s3) != 0) && (d3 == a) && (s3 == d) && (is_jmp_res(&w[3]) != 0)) {
-      o->id = UOP_ADD_RI_INC_MOV_JMP + (d * NREGS + a) * NREGS + b;
-      o->hv[H_A] = w[0].hv[H_A];
-      o->hv[H_B] = w[1].hv[H_A];
-      o->b_stub = w[0].b_stub;
-      o->b_code = w[0].b_code;
-      o->b2_stub = w[1].b_stub;
-      o->b2_code = w[1].b_code;
-      o->t_code = w[3].t_code;
-      return 4;
-    }
-  }
-  if (n >= 3) {
-    if ((is_u2(w[0].id, UOP_GET_FIELD, &d, &s) != 0) && (d != s) && (is_u2(w[1].id, UOP_ADD_RI, &d2, &a2) != 0) && (d2 == d) && (a2 == d) && (is_u2(w[2].id, UOP_SET_FIELD_I, &d3, &s3) != 0) && (d3 == s) && (s3 == d) && (w[0].hv[H_A] == w[2].hv[H_A])) {
-      o->id = UOP_FIELD_ADD_RI + d * NREGS + s;
-      o->hv[H_A] = w[0].hv[H_A];
-      o->hv[H_B] = w[1].hv[H_A];
-      o->b_stub = w[1].b_stub;
-      o->b_code = w[1].b_code;
-      return 3;
-    }
-    if ((is_u2(w[0].id, UOP_GET_FIELD, &d, &a) != 0) && (d != a) && (is_u3(w[1].id, UOP_ADD_RR, &d2, &a2, &b2) != 0) && (d2 == d) && ((a2 == d) || (b2 == d))) {
-      int other = (a2 == d) ? b2 : a2;
-      if ((other != d) && (is_u2(w[2].id, UOP_SET_FIELD_I, &d3, &s3) != 0) && (d3 == a) && (s3 == d) && (w[0].hv[H_A] == w[2].hv[H_A])) {
-        o->id = UOP_FIELD_ADD_RR + (d * NREGS + a) * NREGS + other;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->b_stub = w[1].b_stub;
-        o->b_code = w[1].b_code;
-        return 3;
+      if (n >= 3) {
+        int v = w[0].id - UOP_GET_FIELD;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if (x0 != x1) {
+          if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
+            int v_1 = w[1].id - UOP_ADD_RI;
+            if ((v_1 / NREGS == x0) && (v_1 % NREGS == x0)) {
+              if ((w[2].id >= UOP_SET_FIELD_I) && (w[2].id < (UOP_SET_FIELD_I + NREGS * NREGS))) {
+                int v_2 = w[2].id - UOP_SET_FIELD_I;
+                if ((v_2 / NREGS == x1) && (v_2 % NREGS == x0)) {
+                  if (w[0].hv[H_A] == w[2].hv[H_A]) {
+                    o->id = UOP_FIELD_ADD_RI + x0 * NREGS + x1;
+                    o->hv[H_A] = w[0].hv[H_A];
+                    o->hv[H_B] = w[1].hv[H_A];
+                    o->b_stub = w[1].b_stub;
+                    o->b_code = w[1].b_code;
+                    return 3;
+                  }
+                }
+              }
+            }
+          }
+        }
+        int v_1 = w[0].id - UOP_GET_FIELD;
+        int x0_1 = v_1 / NREGS;
+        int x1_1 = v_1 % NREGS;
+        if (x0_1 != x1_1) {
+          if ((w[1].id >= UOP_ADD_RR) && (w[1].id < (UOP_ADD_RR + NREGS * NREGS * NREGS))) {
+            int v_2 = w[1].id - UOP_ADD_RR;
+            int ra = v_2 / NREGS % NREGS;
+            int rb = v_2 % NREGS;
+            if ((v_2 / (NREGS * NREGS) == x0_1) && ((ra == x0_1) || (rb == x0_1))) {
+              int x2 = (ra == x0_1) ? rb : ra;
+              if (x2 != x0_1) {
+                if ((w[2].id >= UOP_SET_FIELD_I) && (w[2].id < (UOP_SET_FIELD_I + NREGS * NREGS))) {
+                  int v_3 = w[2].id - UOP_SET_FIELD_I;
+                  if ((v_3 / NREGS == x1_1) && (v_3 % NREGS == x0_1)) {
+                    if (w[0].hv[H_A] == w[2].hv[H_A]) {
+                      o->id = UOP_FIELD_ADD_RR + (x0_1 * NREGS + x1_1) * NREGS + x2;
+                      o->hv[H_A] = w[0].hv[H_A];
+                      o->b_stub = w[1].b_stub;
+                      o->b_code = w[1].b_code;
+                      return 3;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
-    }
-    if ((is_u1(w[0].id, UOP_LOAD_FP, &d) != 0) && (is_u3(w[1].id, UOP_ADD_RR, &d2, &a2, &b2) != 0) && (d2 == d) && ((a2 == d) || (b2 == d))) {
-      int other = (a2 == d) ? b2 : a2;
-      if ((other != d) && (is_u2(w[2].id, UOP_MOV_RR, &d3, &s3) != 0) && (d3 == other) && (s3 == d)) {
-        o->id = UOP_LOAD_FP_ADD_RR_MOV + d * NREGS + other;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->b_stub = w[1].b_stub;
-        o->b_code = w[1].b_code;
-        return 3;
+      if (n >= 2) {
+        int v = w[0].id - UOP_GET_FIELD;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if ((w[1].id >= UOP_G2F) && (w[1].id < (UOP_G2F + NFREGS * NREGS))) {
+          int v_1 = w[1].id - UOP_G2F;
+          int x2 = v_1 / NREGS;
+          if (v_1 % NREGS == x0) {
+            if ((int)FHOME[x0] == x2) {
+              o->id = UOP_GET_FIELD_G2F + x2 * NREGS + x1;
+              o->hv[H_A] = w[0].hv[H_A];
+              return 2;
+            }
+          }
+        }
       }
+      break;
     }
-    if ((is_uff(w[0].id, UOP_XADD_FFK, &a, &a2) != 0) && (a == a2) && (is_u1f(w[1].id, UOP_FMOV_IMM, &b) != 0) && (b != a) && (is_ufff(w[2].id, UOP_XDIV_FFF, &d, &d2, &b2) != 0) && (d2 == b) && (b2 == a)) {
-      o->id = UOP_XADD_FFK_DIV_K + (d * NFREGS + a) * NFREGS + b;
-      o->hv[H_K64] = w[0].hv[H_K64];
-      o->hv[H_K64B] = w[1].hv[H_K64];
-      return 3;
+    case UOP_ADD_RI ... UOP_ADD_RI + NREGS * NREGS - 1: {
+      if (n >= 4) {
+        int v = w[0].id - UOP_ADD_RI;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if (x0 != x1) {
+          if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
+            int v_1 = w[1].id - UOP_ADD_RI;
+            int x2 = v_1 / NREGS;
+            if (v_1 % NREGS == x2) {
+              if ((x2 != x0) && (x2 != x1)) {
+                if ((w[2].id >= UOP_MOV_RR) && (w[2].id < (UOP_MOV_RR + NREGS * NREGS))) {
+                  int v_2 = w[2].id - UOP_MOV_RR;
+                  if ((v_2 / NREGS == x1) && (v_2 % NREGS == x0)) {
+                    if (is_jmp_res(&w[3]) != 0) {
+                      o->id = UOP_ADD_RI_INC_MOV_JMP + (x0 * NREGS + x1) * NREGS + x2;
+                      o->hv[H_A] = w[0].hv[H_A];
+                      o->hv[H_B] = w[1].hv[H_A];
+                      o->b_stub = w[0].b_stub;
+                      o->b_code = w[0].b_code;
+                      o->b2_stub = w[1].b_stub;
+                      o->b2_code = w[1].b_code;
+                      o->t_code = w[3].t_code;
+                      return 4;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      if (n >= 3) {
+        int v = w[0].id - UOP_ADD_RI;
+        int x0 = v / NREGS;
+        if (v % NREGS == x0) {
+          if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
+            int v_1 = w[1].id - UOP_ADD_RI;
+            int x1 = v_1 / NREGS;
+            if (v_1 % NREGS == x1) {
+              if (is_jmp_res(&w[2]) != 0) {
+                o->id = UOP_ADD_RI_ADD_RI_JMP + x0 * NREGS + x1;
+                o->hv[H_A] = w[0].hv[H_A];
+                o->hv[H_B] = w[1].hv[H_A];
+                o->b_stub = w[0].b_stub;
+                o->b_code = w[0].b_code;
+                o->b2_stub = w[1].b_stub;
+                o->b2_code = w[1].b_code;
+                o->t_code = w[2].t_code;
+                return 3;
+              }
+            }
+          }
+        }
+        int v_1 = w[0].id - UOP_ADD_RI;
+        int x0_1 = v_1 / NREGS;
+        if (v_1 % NREGS == x0_1) {
+          if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
+            int v_2 = w[1].id - UOP_MOV_RR;
+            int x1 = v_2 / NREGS;
+            int x2 = v_2 % NREGS;
+            if (x0_1 != x2) {
+              if (is_jmp_res(&w[2]) != 0) {
+                o->id = UOP_ADD_RI_MOV_DS_JMP + (x1 * NREGS + x0_1) * NREGS + x2;
+                o->hv[H_A] = w[0].hv[H_A];
+                o->b_stub = w[0].b_stub;
+                o->b_code = w[0].b_code;
+                o->t_code = w[2].t_code;
+                return 3;
+              }
+            }
+          }
+        }
+        int v_2 = w[0].id - UOP_ADD_RI;
+        int x0_2 = v_2 / NREGS;
+        if (v_2 % NREGS == x0_2) {
+          if ((w[1].id >= UOP_FMOV) && (w[1].id < (UOP_FMOV + NFREGS * NFREGS))) {
+            int v_3 = w[1].id - UOP_FMOV;
+            int x1 = v_3 / NFREGS;
+            int x2 = v_3 % NFREGS;
+            if (is_jmp_res(&w[2]) != 0) {
+              o->id = UOP_ADD_RI_FMOV_JMP + (x0_2 * NFREGS + x1) * NFREGS + x2;
+              o->hv[H_A] = w[0].hv[H_A];
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              o->t_code = w[2].t_code;
+              return 3;
+            }
+          }
+        }
+        int v_3 = w[0].id - UOP_ADD_RI;
+        int x0_3 = v_3 / NREGS;
+        int x1 = v_3 % NREGS;
+        if (x0_3 != x1) {
+          if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
+            int v_4 = w[1].id - UOP_MOV_RR;
+            if ((v_4 / NREGS == x1) && (v_4 % NREGS == x0_3)) {
+              if (is_jmp_res(&w[2]) != 0) {
+                o->id = UOP_ADD_RI_MOV_SAME_JMP + x0_3 * NREGS + x1;
+                o->hv[H_A] = w[0].hv[H_A];
+                o->b_stub = w[0].b_stub;
+                o->b_code = w[0].b_code;
+                o->t_code = w[2].t_code;
+                return 3;
+              }
+            }
+          }
+        }
+      }
+      if (n >= 2) {
+        int v = w[0].id - UOP_ADD_RI;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_ADD_RI_JMP + x0 * NREGS + x1;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->b_stub = w[0].b_stub;
+          o->b_code = w[0].b_code;
+          o->t_code = w[1].t_code;
+          return 2;
+        }
+        int v_1 = w[0].id - UOP_ADD_RI;
+        int x0_1 = v_1 / NREGS;
+        if (v_1 % NREGS == x0_1) {
+          if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
+            int v_2 = w[1].id - UOP_ADD_RI;
+            int x1_1 = v_2 / NREGS;
+            if (v_2 % NREGS == x1_1) {
+              o->id = UOP_ADD_RI_ADD_RI + x0_1 * NREGS + x1_1;
+              o->hv[H_A] = w[0].hv[H_A];
+              o->hv[H_B] = w[1].hv[H_A];
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              o->b2_stub = w[1].b_stub;
+              o->b2_code = w[1].b_code;
+              return 2;
+            }
+          }
+        }
+        int v_2 = w[0].id - UOP_ADD_RI;
+        int x0_2 = v_2 / NREGS;
+        if (v_2 % NREGS == x0_2) {
+          if ((w[1].id >= UOP_BGE_RI) && (w[1].id < (UOP_BGE_RI + NREGS))) {
+            int v_3 = w[1].id - UOP_BGE_RI;
+            if (v_3 == x0_2) {
+              o->id = UOP_ADD_RI_BGE_RI + x0_2;
+              o->hv[H_A] = w[0].hv[H_A];
+              o->hv[H_B] = w[1].hv[H_A];
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              o->t_stub = w[1].t_stub;
+              o->t_code = w[1].t_code;
+              return 2;
+            }
+          }
+        }
+        int v_3 = w[0].id - UOP_ADD_RI;
+        int x0_3 = v_3 / NREGS;
+        if (v_3 % NREGS == x0_3) {
+          if ((w[1].id >= UOP_BLT_RI) && (w[1].id < (UOP_BLT_RI + NREGS))) {
+            int v_4 = w[1].id - UOP_BLT_RI;
+            if (v_4 == x0_3) {
+              o->id = UOP_ADD_RI_BLT_RI + x0_3;
+              o->hv[H_A] = w[0].hv[H_A];
+              o->hv[H_B] = w[1].hv[H_A];
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              o->t_stub = w[1].t_stub;
+              o->t_code = w[1].t_code;
+              return 2;
+            }
+          }
+        }
+        int v_4 = w[0].id - UOP_ADD_RI;
+        int x0_4 = v_4 / NREGS;
+        if (v_4 % NREGS == x0_4) {
+          if ((w[1].id >= UOP_BGE_RR) && (w[1].id < (UOP_BGE_RR + NREGS * NREGS))) {
+            int v_5 = w[1].id - UOP_BGE_RR;
+            int x1_1 = v_5 % NREGS;
+            if (v_5 / NREGS == x0_4) {
+              o->id = UOP_ADD_RI_BGE_RR + x0_4 * NREGS + x1_1;
+              o->hv[H_A] = w[0].hv[H_A];
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              o->t_stub = w[1].t_stub;
+              o->t_code = w[1].t_code;
+              return 2;
+            }
+          }
+        }
+        int v_5 = w[0].id - UOP_ADD_RI;
+        int x0_5 = v_5 / NREGS;
+        if (v_5 % NREGS == x0_5) {
+          if ((w[1].id >= UOP_BLT_RR) && (w[1].id < (UOP_BLT_RR + NREGS * NREGS))) {
+            int v_6 = w[1].id - UOP_BLT_RR;
+            int x1_1 = v_6 % NREGS;
+            if (v_6 / NREGS == x0_5) {
+              o->id = UOP_ADD_RI_BLT_RR + x0_5 * NREGS + x1_1;
+              o->hv[H_A] = w[0].hv[H_A];
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              o->t_stub = w[1].t_stub;
+              o->t_code = w[1].t_code;
+              return 2;
+            }
+          }
+        }
+        int v_6 = w[0].id - UOP_ADD_RI;
+        int x0_6 = v_6 / NREGS;
+        int x1_1 = v_6 % NREGS;
+        if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
+          int v_7 = w[1].id - UOP_MOV_RR;
+          int x2 = v_7 / NREGS;
+          if (v_7 % NREGS == x0_6) {
+            if (x2 != x0_6) {
+              o->id = UOP_ADD_RI_MOV + (x0_6 * NREGS + x1_1) * NREGS + x2;
+              o->hv[H_A] = w[0].hv[H_A];
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              return 2;
+            }
+          }
+        }
+      }
+      break;
     }
-    if (is_jmp_res(&w[2]) != 0) {
-      if (is_u2(w[0].id, UOP_ADD_RI, &d, &a) != 0) {
-        if (d == a) {
-          if ((is_u2(w[1].id, UOP_ADD_RI, &s, &b) != 0) && (s == b)) {
-            o->id = UOP_ADD_RI_ADD_RI_JMP + d * NREGS + s;
+    case UOP_LOAD_FP ... UOP_LOAD_FP + NREGS - 1: {
+      if (n >= 3) {
+        int v = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_ADD_RR) && (w[1].id < (UOP_ADD_RR + NREGS * NREGS * NREGS))) {
+          int v_1 = w[1].id - UOP_ADD_RR;
+          int ra = v_1 / NREGS % NREGS;
+          int rb = v_1 % NREGS;
+          if ((v_1 / (NREGS * NREGS) == v) && ((ra == v) || (rb == v))) {
+            int x1 = (ra == v) ? rb : ra;
+            if (x1 != v) {
+              if ((w[2].id >= UOP_MOV_RR) && (w[2].id < (UOP_MOV_RR + NREGS * NREGS))) {
+                int v_2 = w[2].id - UOP_MOV_RR;
+                if ((v_2 / NREGS == x1) && (v_2 % NREGS == v)) {
+                  o->id = UOP_LOAD_FP_ADD_RR_MOV + v * NREGS + x1;
+                  o->hv[H_A] = w[0].hv[H_A];
+                  o->b_stub = w[1].b_stub;
+                  o->b_code = w[1].b_code;
+                  return 3;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (n >= 2) {
+        int v = w[0].id - UOP_LOAD_FP;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_LOAD_FP_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_code = w[1].t_code;
+          return 2;
+        }
+        int v_1 = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_ADD_RR) && (w[1].id < (UOP_ADD_RR + NREGS * NREGS * NREGS))) {
+          int v_2 = w[1].id - UOP_ADD_RR;
+          int ra = v_2 / NREGS % NREGS;
+          int rb = v_2 % NREGS;
+          if ((v_2 / (NREGS * NREGS) == v_1) && ((ra == v_1) || (rb == v_1))) {
+            int x1 = (ra == v_1) ? rb : ra;
+            if (x1 != v_1) {
+              o->id = UOP_LOAD_FP_ADD_RR + v_1 * NREGS + x1;
+              o->hv[H_A] = w[0].hv[H_A];
+              o->b_stub = w[1].b_stub;
+              o->b_code = w[1].b_code;
+              return 2;
+            }
+          }
+        }
+        int v_2 = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_GUARD_INT) && (w[1].id < (UOP_GUARD_INT + NREGS))) {
+          int v_3 = w[1].id - UOP_GUARD_INT;
+          if (v_3 == v_2) {
+            o->id = UOP_LOAD_FP_GUARD_INT + v_2;
+            o->hv[H_A] = w[0].hv[H_A];
+            o->b_stub = w[1].b_stub;
+            o->b_code = w[1].b_code;
+            return 2;
+          }
+        }
+        int v_3 = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_GUARD_DBL) && (w[1].id < (UOP_GUARD_DBL + NREGS))) {
+          int v_4 = w[1].id - UOP_GUARD_DBL;
+          if (v_4 == v_3) {
+            o->id = UOP_LOAD_FP_GUARD_DBL + v_3;
+            o->hv[H_A] = w[0].hv[H_A];
+            o->b_stub = w[1].b_stub;
+            o->b_code = w[1].b_code;
+            return 2;
+          }
+        }
+        int v_4 = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_GUARD_TABLE) && (w[1].id < (UOP_GUARD_TABLE + NREGS))) {
+          int v_5 = w[1].id - UOP_GUARD_TABLE;
+          if (v_5 == v_4) {
+            o->id = UOP_LOAD_FP_GUARD_TABLE + v_4;
+            o->hv[H_A] = w[0].hv[H_A];
+            o->b_stub = w[1].b_stub;
+            o->b_code = w[1].b_code;
+            return 2;
+          }
+        }
+        int v_5 = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_LOAD_FP) && (w[1].id < (UOP_LOAD_FP + NREGS))) {
+          int v_6 = w[1].id - UOP_LOAD_FP;
+          if (v_5 != v_6) {
+            o->id = UOP_LOAD_FP2 + v_5 * NREGS + v_6;
+            o->hv[H_A] = w[0].hv[H_A];
+            o->hv[H_B] = w[1].hv[H_A];
+            return 2;
+          }
+        }
+      }
+      break;
+    }
+    case UOP_XADD_FFK ... UOP_XADD_FFK + NFREGS * NFREGS - 1: {
+      if (n >= 3) {
+        int v = w[0].id - UOP_XADD_FFK;
+        int x0 = v / NFREGS;
+        if (v % NFREGS == x0) {
+          if ((w[1].id >= UOP_FMOV_IMM) && (w[1].id < (UOP_FMOV_IMM + NFREGS))) {
+            int v_1 = w[1].id - UOP_FMOV_IMM;
+            if (v_1 != x0) {
+              if ((w[2].id >= UOP_XDIV_FFF) && (w[2].id < (UOP_XDIV_FFF + NFREGS * NFREGS * NFREGS))) {
+                int v_2 = w[2].id - UOP_XDIV_FFF;
+                int x2 = v_2 / (NFREGS * NFREGS);
+                if ((v_2 / NFREGS % NFREGS == v_1) && (v_2 % NFREGS == x0)) {
+                  o->id = UOP_XADD_FFK_DIV_K + (x2 * NFREGS + x0) * NFREGS + v_1;
+                  o->hv[H_K64] = w[0].hv[H_K64];
+                  o->hv[H_K64B] = w[1].hv[H_K64];
+                  return 3;
+                }
+              }
+            }
+          }
+        }
+      }
+      break;
+    }
+    case UOP_ADD_RR ... UOP_ADD_RR + NREGS * NREGS * NREGS - 1: {
+      if (n >= 3) {
+        int v = w[0].id - UOP_ADD_RR;
+        int x0 = v / (NREGS * NREGS);
+        int x1 = v / NREGS % NREGS;
+        int x2 = v % NREGS;
+        if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
+          int v_1 = w[1].id - UOP_MOV_RR;
+          int x3 = v_1 / NREGS;
+          if (v_1 % NREGS == x0) {
+            if (((x1 == x3) || (x2 == x3)) && (x3 != x0)) {
+              int x4 = (x1 == x3) ? x2 : x1;
+              if (is_jmp_res(&w[2]) != 0) {
+                o->id = UOP_ADD_RR_MOV_JMP + (x0 * NREGS + x4) * NREGS + x3;
+                o->b_stub = w[0].b_stub;
+                o->b_code = w[0].b_code;
+                o->t_code = w[2].t_code;
+                return 3;
+              }
+            }
+          }
+        }
+      }
+      if (n >= 2) {
+        int v = w[0].id - UOP_ADD_RR;
+        int x0 = v / (NREGS * NREGS);
+        int x1 = v / NREGS % NREGS;
+        int x2 = v % NREGS;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_ADD_RR_JMP + (x0 * NREGS + x1) * NREGS + x2;
+          o->b_stub = w[0].b_stub;
+          o->b_code = w[0].b_code;
+          o->t_code = w[1].t_code;
+          return 2;
+        }
+        int v_1 = w[0].id - UOP_ADD_RR;
+        int x0_1 = v_1 / (NREGS * NREGS);
+        int x1_1 = v_1 / NREGS % NREGS;
+        int x2_1 = v_1 % NREGS;
+        if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
+          int v_2 = w[1].id - UOP_MOV_RR;
+          int x3 = v_2 / NREGS;
+          if (v_2 % NREGS == x0_1) {
+            if (((x1_1 == x3) || (x2_1 == x3)) && (x3 != x0_1)) {
+              int x4 = (x1_1 == x3) ? x2_1 : x1_1;
+              o->id = UOP_ADD_RR_MOV + (x0_1 * NREGS + x4) * NREGS + x3;
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              return 2;
+            }
+          }
+        }
+      }
+      break;
+    }
+    case UOP_MOV_RR ... UOP_MOV_RR + NREGS * NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_MOV_RR;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_MOV_RR_JMP + x0 * NREGS + x1;
+          o->t_code = w[1].t_code;
+          return 2;
+        }
+        int v_1 = w[0].id - UOP_MOV_RR;
+        int x0_1 = v_1 % NREGS;
+        if (v_1 / NREGS == 0) {
+          if (w[1].id == UOP_RET) {
+            o->id = UOP_MOV_RR_RET + x0_1;
+            return 2;
+          }
+        }
+        int v_2 = w[0].id - UOP_MOV_RR;
+        int x0_2 = v_2 / NREGS;
+        int x1_1 = v_2 % NREGS;
+        if ((w[1].id >= UOP_G2F) && (w[1].id < (UOP_G2F + NFREGS * NREGS))) {
+          int v_3 = w[1].id - UOP_G2F;
+          int x2 = v_3 / NREGS;
+          if (v_3 % NREGS == x0_2) {
+            o->id = UOP_MOV_RR_G2F + (x2 * NREGS + x0_2) * NREGS + x1_1;
+            return 2;
+          }
+        }
+      }
+      break;
+    }
+    case UOP_FMOV ... UOP_FMOV + NFREGS * NFREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_FMOV;
+        int x0 = v / NFREGS;
+        int x1 = v % NFREGS;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_FMOV_JMP + x0 * NFREGS + x1;
+          o->t_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BGE_RR ... UOP_BGE_RR + NREGS * NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BGE_RR;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_BGE_RR_JMP + x0 * NREGS + x1;
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BLT_RR ... UOP_BLT_RR + NREGS * NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BLT_RR;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_BLT_RR_JMP + x0 * NREGS + x1;
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BGE_RI ... UOP_BGE_RI + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BGE_RI;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_BGE_RI_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BLT_RI ... UOP_BLT_RI + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BLT_RI;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_BLT_RI_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_LOAD_GLOBAL ... UOP_LOAD_GLOBAL + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_LOAD_GLOBAL;
+        if (is_jmp_res(&w[1]) != 0) {
+          o->id = UOP_LOAD_GLOBAL_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BOX_INT ... UOP_BOX_INT + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BOX_INT;
+        if (v == 0) {
+          if (w[1].id == UOP_RET) {
+            o->id = UOP_BOX_INT_RET;
+            return 2;
+          }
+        }
+        int v_1 = w[0].id - UOP_BOX_INT;
+        if ((w[1].id >= UOP_SET_FIELD_ADD) && (w[1].id < (UOP_SET_FIELD_ADD + NREGS * NREGS))) {
+          int v_2 = w[1].id - UOP_SET_FIELD_ADD;
+          int x1 = v_2 / NREGS;
+          if (v_2 % NREGS == v_1) {
+            if (x1 != v_1) {
+              o->id = UOP_BOX_INT_SET_FIELD_ADD + x1 * NREGS + v_1;
+              o->hv[H_A] = w[1].hv[H_A];
+              o->hv[H_B] = w[1].hv[H_B];
+              return 2;
+            }
+          }
+        }
+      }
+      break;
+    }
+    case UOP_F2G ... UOP_F2G + NREGS * NFREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_F2G;
+        int x0 = v % NFREGS;
+        if (v / NFREGS == 0) {
+          if (w[1].id == UOP_RET) {
+            o->id = UOP_F2G_RET + x0;
+            return 2;
+          }
+        }
+        int v_1 = w[0].id - UOP_F2G;
+        int x0_1 = v_1 / NFREGS;
+        int x1 = v_1 % NFREGS;
+        if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
+          int v_2 = w[1].id - UOP_MOV_RR;
+          int x2 = v_2 / NREGS;
+          if (v_2 % NREGS == x0_1) {
+            if (x2 != x0_1) {
+              o->id = UOP_F2G_MOV_RR + (x2 * NREGS + x0_1) * NFREGS + x1;
+              return 2;
+            }
+          }
+        }
+        int v_2 = w[0].id - UOP_F2G;
+        int x0_2 = v_2 / NFREGS;
+        int x1_1 = v_2 % NFREGS;
+        if ((w[1].id >= UOP_SWAP_RR) && (w[1].id < (UOP_SWAP_RR + NREGS * NREGS))) {
+          int v_3 = w[1].id - UOP_SWAP_RR;
+          int ra = v_3 / NREGS;
+          int rb = v_3 % NREGS;
+          if ((ra == x0_2) || (rb == x0_2)) {
+            int x2 = (ra == x0_2) ? rb : ra;
+            if (x2 != x0_2) {
+              o->id = UOP_F2G_SWAP_RR + (x0_2 * NREGS + x2) * NFREGS + x1_1;
+              return 2;
+            }
+          }
+        }
+      }
+      break;
+    }
+    case UOP_MUL_RI ... UOP_MUL_RI + NREGS * NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_MUL_RI;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
+          int v_1 = w[1].id - UOP_ADD_RI;
+          if ((v_1 / NREGS == x0) && (v_1 % NREGS == x0)) {
+            o->id = UOP_MUL_RI_ADD_RI + x0 * NREGS + x1;
             o->hv[H_A] = w[0].hv[H_A];
             o->hv[H_B] = w[1].hv[H_A];
             o->b_stub = w[0].b_stub;
             o->b_code = w[0].b_code;
             o->b2_stub = w[1].b_stub;
             o->b2_code = w[1].b_code;
-            o->t_code = w[2].t_code;
-            return 3;
+            return 2;
           }
-          if ((is_u2(w[1].id, UOP_MOV_RR, &d2, &b) != 0) && (d != b)) {
-            o->id = UOP_ADD_RI_MOV_DS_JMP + (d2 * NREGS + d) * NREGS + b;
+        }
+      }
+      break;
+    }
+    case UOP_XMUL_FFK ... UOP_XMUL_FFK + NFREGS * NFREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_XMUL_FFK;
+        int x0 = v / NFREGS;
+        int x1 = v % NFREGS;
+        if ((w[1].id >= UOP_XADD_FFK) && (w[1].id < (UOP_XADD_FFK + NFREGS * NFREGS))) {
+          int v_1 = w[1].id - UOP_XADD_FFK;
+          if ((v_1 / NFREGS == x0) && (v_1 % NFREGS == x0)) {
+            o->id = UOP_XMUL_XADD_FFKK + x0 * NFREGS + x1;
+            o->hv[H_K64] = w[0].hv[H_K64];
+            o->hv[H_K64B] = w[1].hv[H_K64];
+            return 2;
+          }
+        }
+      }
+      break;
+    }
+    case UOP_LOAD_FP_F ... UOP_LOAD_FP_F + NFREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_LOAD_FP_F;
+        if ((w[1].id >= UOP_LOAD_FP_F) && (w[1].id < (UOP_LOAD_FP_F + NFREGS))) {
+          int v_1 = w[1].id - UOP_LOAD_FP_F;
+          if (v != v_1) {
+            o->id = UOP_LOAD_FP_F2 + v * NFREGS + v_1;
             o->hv[H_A] = w[0].hv[H_A];
+            o->hv[H_B] = w[1].hv[H_A];
+            return 2;
+          }
+        }
+      }
+      break;
+    }
+    case UOP_BOX_PTR ... UOP_BOX_PTR + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BOX_PTR;
+        if ((w[1].id >= UOP_SET_FIELD_ADD) && (w[1].id < (UOP_SET_FIELD_ADD + NREGS * NREGS))) {
+          int v_1 = w[1].id - UOP_SET_FIELD_ADD;
+          int x1 = v_1 / NREGS;
+          if (v_1 % NREGS == v) {
+            if (x1 != v) {
+              o->id = UOP_BOX_PTR_SET_FIELD_ADD + x1 * NREGS + v;
+              o->hv[H_A] = w[1].hv[H_A];
+              o->hv[H_B] = w[1].hv[H_B];
+              return 2;
+            }
+          }
+        }
+      }
+      break;
+    }
+    case UOP_MOV_IMM ... UOP_MOV_IMM + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_MOV_IMM;
+        if ((w[1].id >= UOP_SET_FIELD_ADD) && (w[1].id < (UOP_SET_FIELD_ADD + NREGS * NREGS))) {
+          int v_1 = w[1].id - UOP_SET_FIELD_ADD;
+          int x1 = v_1 / NREGS;
+          if (v_1 % NREGS == v) {
+            if (x1 != v) {
+              o->id = UOP_MOV_IMM_SET_FIELD_ADD + x1 * NREGS + v;
+              o->hv[H_A] = w[1].hv[H_A];
+              o->hv[H_B] = w[1].hv[H_B];
+              o->hv[H_K64] = w[0].hv[H_K64];
+              return 2;
+            }
+          }
+        }
+      }
+      break;
+    }
+    case UOP_UNBOX_PTR ... UOP_UNBOX_PTR + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_UNBOX_PTR;
+        if ((w[1].id >= UOP_GET_FIELD) && (w[1].id < (UOP_GET_FIELD + NREGS * NREGS))) {
+          int v_1 = w[1].id - UOP_GET_FIELD;
+          int x1 = v_1 / NREGS;
+          if (v_1 % NREGS == v) {
+            o->id = UOP_UNBOX_PTR_GET_FIELD + x1 * NREGS + v;
+            o->hv[H_A] = w[1].hv[H_A];
+            return 2;
+          }
+        }
+        int v_1 = w[0].id - UOP_UNBOX_PTR;
+        if ((w[1].id >= UOP_GET_FIELD_G2F) && (w[1].id < (UOP_GET_FIELD_G2F + NFREGS * NREGS))) {
+          int v_2 = w[1].id - UOP_GET_FIELD_G2F;
+          int x1 = v_2 / NREGS;
+          if (v_2 % NREGS == v_1) {
+            o->id = UOP_UNBOX_PTR_GET_FIELD_F + x1 * NREGS + v_1;
+            o->hv[H_A] = w[1].hv[H_A];
+            return 2;
+          }
+        }
+        int v_2 = w[0].id - UOP_UNBOX_PTR;
+        if ((w[1].id >= UOP_SET_FIELD) && (w[1].id < (UOP_SET_FIELD + NREGS * NREGS))) {
+          int v_3 = w[1].id - UOP_SET_FIELD;
+          int x1 = v_3 % NREGS;
+          if (v_3 / NREGS == v_2) {
+            if (v_2 != x1) {
+              o->id = UOP_UNBOX_PTR_SET_FIELD + v_2 * NREGS + x1;
+              o->hv[H_A] = w[1].hv[H_A];
+              return 2;
+            }
+          }
+        }
+      }
+      break;
+    }
+    case UOP_GUARD_TABLE ... UOP_GUARD_TABLE + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_GUARD_TABLE;
+        if ((w[1].id >= UOP_GUARD_SHAPE) && (w[1].id < (UOP_GUARD_SHAPE + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_SHAPE;
+          if (v_1 == v) {
+            if (same_bail(&w[0], &w[1]) != 0) {
+              o->id = UOP_GUARD_TABLE_SHAPE + v;
+              o->hv[H_A] = w[1].hv[H_A];
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              return 2;
+            }
+          }
+        }
+      }
+      break;
+    }
+    case UOP_GUARD_CLOSURE ... UOP_GUARD_CLOSURE + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_GUARD_CLOSURE;
+        if ((w[1].id >= UOP_GUARD_PROTO) && (w[1].id < (UOP_GUARD_PROTO + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_PROTO;
+          if (v_1 == v) {
+            if (same_bail(&w[0], &w[1]) != 0) {
+              o->id = UOP_GUARD_CLOSURE_PROTO + v;
+              o->hv[H_K64] = w[1].hv[H_K64];
+              o->b_stub = w[0].b_stub;
+              o->b_code = w[0].b_code;
+              return 2;
+            }
+          }
+        }
+      }
+      break;
+    }
+    case UOP_GUARD_INT ... UOP_GUARD_INT + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_GUARD_INT;
+        if ((w[1].id >= UOP_GUARD_INT) && (w[1].id < (UOP_GUARD_INT + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_INT;
+          if (same_bail(&w[0], &w[1]) != 0) {
+            o->id = UOP_GUARD_INT_INT + v * NREGS + v_1;
             o->b_stub = w[0].b_stub;
             o->b_code = w[0].b_code;
-            o->t_code = w[2].t_code;
-            return 3;
+            return 2;
           }
-          if (is_uff(w[1].id, UOP_FMOV, &a2, &b2) != 0) {
-            o->id = UOP_ADD_RI_FMOV_JMP + (d * NFREGS + a2) * NFREGS + b2;
-            o->hv[H_A] = w[0].hv[H_A];
+        }
+      }
+      break;
+    }
+    case UOP_GUARD_DBL ... UOP_GUARD_DBL + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_GUARD_DBL;
+        if ((w[1].id >= UOP_GUARD_DBL) && (w[1].id < (UOP_GUARD_DBL + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_DBL;
+          if (same_bail(&w[0], &w[1]) != 0) {
+            o->id = UOP_GUARD_DBL_DBL + v * NREGS + v_1;
             o->b_stub = w[0].b_stub;
             o->b_code = w[0].b_code;
-            o->t_code = w[2].t_code;
-            return 3;
-          }
-        } else {
-          if ((is_u2(w[1].id, UOP_MOV_RR, &d2, &s3) != 0) && (d2 == a) && (s3 == d)) {
-            o->id = UOP_ADD_RI_MOV_SAME_JMP + d * NREGS + a;
-            o->hv[H_A] = w[0].hv[H_A];
-            o->b_stub = w[0].b_stub;
-            o->b_code = w[0].b_code;
-            o->t_code = w[2].t_code;
-            return 3;
+            return 2;
           }
         }
       }
-      if ((is_u3(w[0].id, UOP_ADD_RR, &d, &a, &b) != 0) && (is_u2(w[1].id, UOP_MOV_RR, &d2, &s3) != 0) && (s3 == d) && ((d2 == a) || (d2 == b)) && (d2 != d)) {
-        int oa = (d2 == a) ? b : a;
-        int ob = (d2 == a) ? a : b;
-        o->id = UOP_ADD_RR_MOV_JMP + (d * NREGS + oa) * NREGS + ob;
-        o->b_stub = w[0].b_stub;
-        o->b_code = w[0].b_code;
-        o->t_code = w[2].t_code;
-        return 3;
-      }
+      break;
     }
-  }
-  if (n >= 2) {
-    if (is_jmp_res(&w[1]) != 0) {
-      if (is_u2(w[0].id, UOP_ADD_RI, &d, &a) != 0) {
-        o->id = UOP_ADD_RI_JMP + d * NREGS + a;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->b_stub = w[0].b_stub;
-        o->b_code = w[0].b_code;
-        o->t_code = w[1].t_code;
-        return 2;
-      }
-      if (is_u3(w[0].id, UOP_ADD_RR, &d, &a, &b) != 0) {
-        o->id = UOP_ADD_RR_JMP + (d * NREGS + a) * NREGS + b;
-        o->b_stub = w[0].b_stub;
-        o->b_code = w[0].b_code;
-        o->t_code = w[1].t_code;
-        return 2;
-      }
-      if (is_u2(w[0].id, UOP_MOV_RR, &d, &s) != 0) {
-        o->id = UOP_MOV_RR_JMP + d * NREGS + s;
-        o->t_code = w[1].t_code;
-        return 2;
-      }
-      if (is_uff(w[0].id, UOP_FMOV, &d, &s) != 0) {
-        o->id = UOP_FMOV_JMP + d * NFREGS + s;
-        o->t_code = w[1].t_code;
-        return 2;
-      }
-      if (is_u2(w[0].id, UOP_BGE_RR, &d, &s) != 0) {
-        o->id = UOP_BGE_RR_JMP + d * NREGS + s;
-        o->t_stub = w[0].t_stub;
-        o->t_code = w[0].t_code;
-        o->b_code = w[1].t_code;
-        return 2;
-      }
-      if (is_u2(w[0].id, UOP_BLT_RR, &d, &s) != 0) {
-        o->id = UOP_BLT_RR_JMP + d * NREGS + s;
-        o->t_stub = w[0].t_stub;
-        o->t_code = w[0].t_code;
-        o->b_code = w[1].t_code;
-        return 2;
-      }
-      if (is_u1(w[0].id, UOP_BGE_RI, &d) != 0) {
-        o->id = UOP_BGE_RI_JMP + d;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->t_stub = w[0].t_stub;
-        o->t_code = w[0].t_code;
-        o->b_code = w[1].t_code;
-        return 2;
-      }
-      if (is_u1(w[0].id, UOP_BLT_RI, &d) != 0) {
-        o->id = UOP_BLT_RI_JMP + d;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->t_stub = w[0].t_stub;
-        o->t_code = w[0].t_code;
-        o->b_code = w[1].t_code;
-        return 2;
-      }
-      if (is_u1(w[0].id, UOP_LOAD_GLOBAL, &d) != 0) {
-        o->id = UOP_LOAD_GLOBAL_JMP + d;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->t_code = w[1].t_code;
-        return 2;
-      }
-      if (is_u1(w[0].id, UOP_LOAD_FP, &d) != 0) {
-        o->id = UOP_LOAD_FP_JMP + d;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->t_code = w[1].t_code;
-        return 2;
-      }
-    }
-    if (w[1].id == UOP_RET) {
-      if (w[0].id == (UOP_BOX_INT + 0)) {
-        o->id = UOP_BOX_INT_RET;
-        return 2;
-      }
-      if ((is_u2(w[0].id, UOP_MOV_RR, &d, &s) != 0) && (d == 0)) {
-        o->id = UOP_MOV_RR_RET + s;
-        return 2;
-      }
-      if ((is_ugf(w[0].id, UOP_F2G, &d, &s) != 0) && (d == 0)) {
-        o->id = UOP_F2G_RET + s;
-        return 2;
-      }
-    }
-    if (is_u2(w[0].id, UOP_ADD_RI, &d, &a) != 0) {
-      if (d == a) {
-        if ((is_u2(w[1].id, UOP_ADD_RI, &s, &b) != 0) && (s == b)) {
-          o->id = UOP_ADD_RI_ADD_RI + d * NREGS + s;
+    case UOP_STORE_FP_IMM: {
+      if (n >= 2) {
+        if (w[1].id == UOP_STORE_FP_IMM) {
+          o->id = UOP_STORE_FP_IMM2;
           o->hv[H_A] = w[0].hv[H_A];
           o->hv[H_B] = w[1].hv[H_A];
-          o->b_stub = w[0].b_stub;
-          o->b_code = w[0].b_code;
-          o->b2_stub = w[1].b_stub;
-          o->b2_code = w[1].b_code;
-          return 2;
-        }
-        if ((is_u1(w[1].id, UOP_BGE_RI, &d2) != 0) && (d2 == d)) {
-          o->id = UOP_ADD_RI_BGE_RI + d;
-          o->hv[H_A] = w[0].hv[H_A];
-          o->hv[H_B] = w[1].hv[H_A];
-          o->b_stub = w[0].b_stub;
-          o->b_code = w[0].b_code;
-          o->t_stub = w[1].t_stub;
-          o->t_code = w[1].t_code;
-          return 2;
-        }
-        if ((is_u1(w[1].id, UOP_BLT_RI, &d2) != 0) && (d2 == d)) {
-          o->id = UOP_ADD_RI_BLT_RI + d;
-          o->hv[H_A] = w[0].hv[H_A];
-          o->hv[H_B] = w[1].hv[H_A];
-          o->b_stub = w[0].b_stub;
-          o->b_code = w[0].b_code;
-          o->t_stub = w[1].t_stub;
-          o->t_code = w[1].t_code;
-          return 2;
-        }
-        if ((is_u2(w[1].id, UOP_BGE_RR, &d2, &s) != 0) && (d2 == d)) {
-          o->id = UOP_ADD_RI_BGE_RR + d * NREGS + s;
-          o->hv[H_A] = w[0].hv[H_A];
-          o->b_stub = w[0].b_stub;
-          o->b_code = w[0].b_code;
-          o->t_stub = w[1].t_stub;
-          o->t_code = w[1].t_code;
-          return 2;
-        }
-        if ((is_u2(w[1].id, UOP_BLT_RR, &d2, &s) != 0) && (d2 == d)) {
-          o->id = UOP_ADD_RI_BLT_RR + d * NREGS + s;
-          o->hv[H_A] = w[0].hv[H_A];
-          o->b_stub = w[0].b_stub;
-          o->b_code = w[0].b_code;
-          o->t_stub = w[1].t_stub;
-          o->t_code = w[1].t_code;
+          o->hv[H_K64] = w[0].hv[H_K64];
+          o->hv[H_K64B] = w[1].hv[H_K64];
           return 2;
         }
       }
-      if ((is_u2(w[1].id, UOP_MOV_RR, &b, &s) != 0) && (s == d) && (b != d)) {
-        o->id = UOP_ADD_RI_MOV + (d * NREGS + a) * NREGS + b;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->b_stub = w[0].b_stub;
-        o->b_code = w[0].b_code;
-        return 2;
-      }
+      break;
     }
-    if ((is_u3(w[0].id, UOP_ADD_RR, &d, &a, &b) != 0) && (is_u2(w[1].id, UOP_MOV_RR, &d2, &s) != 0) && (s == d) && ((d2 == a) || (d2 == b)) && (d2 != d)) {
-      int oa = (d2 == a) ? b : a;
-      int ob = (d2 == a) ? a : b;
-      o->id = UOP_ADD_RR_MOV + (d * NREGS + oa) * NREGS + ob;
-      o->b_stub = w[0].b_stub;
-      o->b_code = w[0].b_code;
-      return 2;
-    }
-    if ((is_u2(w[0].id, UOP_MUL_RI, &d, &a) != 0) && (is_u2(w[1].id, UOP_ADD_RI, &d2, &a2) != 0) && (d2 == d) && (a2 == d)) {
-      o->id = UOP_MUL_RI_ADD_RI + d * NREGS + a;
-      o->hv[H_A] = w[0].hv[H_A];
-      o->hv[H_B] = w[1].hv[H_A];
-      o->b_stub = w[0].b_stub;
-      o->b_code = w[0].b_code;
-      o->b2_stub = w[1].b_stub;
-      o->b2_code = w[1].b_code;
-      return 2;
-    }
-    if ((is_uff(w[0].id, UOP_XMUL_FFK, &d, &a) != 0) && (is_uff(w[1].id, UOP_XADD_FFK, &d2, &a2) != 0) && (d2 == d) && (a2 == d)) {
-      o->id = UOP_XMUL_XADD_FFKK + d * NFREGS + a;
-      o->hv[H_K64] = w[0].hv[H_K64];
-      o->hv[H_K64B] = w[1].hv[H_K64];
-      return 2;
-    }
-    if (is_u1(w[0].id, UOP_LOAD_FP, &d) != 0) {
-      if ((is_u3(w[1].id, UOP_ADD_RR, &d2, &a2, &b2) != 0) && (d2 == d) && ((a2 == d) || (b2 == d))) {
-        int other = (a2 == d) ? b2 : a2;
-        if (other != d) {
-          o->id = UOP_LOAD_FP_ADD_RR + d * NREGS + other;
-          o->hv[H_A] = w[0].hv[H_A];
-          o->b_stub = w[1].b_stub;
-          o->b_code = w[1].b_code;
-          return 2;
+    case UOP_G2F ... UOP_G2F + NFREGS * NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_G2F;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if ((w[1].id >= UOP_XMUL_FFK) && (w[1].id < (UOP_XMUL_FFK + NFREGS * NFREGS))) {
+          int v_1 = w[1].id - UOP_XMUL_FFK;
+          int x2 = v_1 / NFREGS;
+          if (v_1 % NFREGS == x0) {
+            o->id = UOP_G2F_XMUL_FFK + (x2 * NFREGS + x0) * NREGS + x1;
+            o->hv[H_K64] = w[1].hv[H_K64];
+            return 2;
+          }
+        }
+        int v_1 = w[0].id - UOP_G2F;
+        int x0_1 = v_1 / NREGS;
+        int x1_1 = v_1 % NREGS;
+        if ((w[1].id >= UOP_XMUL_FFF) && (w[1].id < (UOP_XMUL_FFF + NFREGS * NFREGS * NFREGS))) {
+          int v_2 = w[1].id - UOP_XMUL_FFF;
+          int x2 = v_2 / (NFREGS * NFREGS);
+          int ra = v_2 / NFREGS % NFREGS;
+          int rb = v_2 % NFREGS;
+          if (((ra == x2) && (rb == x0_1)) || ((ra == x0_1) && (rb == x2))) {
+            if (x2 != x0_1) {
+              o->id = UOP_G2F_XMUL_FFF + (x2 * NFREGS + x0_1) * NREGS + x1_1;
+              return 2;
+            }
+          }
         }
       }
-      if ((is_u1(w[1].id, UOP_GUARD_INT, &d2) != 0) && (d2 == d)) {
-        o->id = UOP_LOAD_FP_GUARD_INT + d;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->b_stub = w[1].b_stub;
-        o->b_code = w[1].b_code;
-        return 2;
-      }
-      if ((is_u1(w[1].id, UOP_GUARD_DBL, &d2) != 0) && (d2 == d)) {
-        o->id = UOP_LOAD_FP_GUARD_DBL + d;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->b_stub = w[1].b_stub;
-        o->b_code = w[1].b_code;
-        return 2;
-      }
-      if ((is_u1(w[1].id, UOP_GUARD_TABLE, &d2) != 0) && (d2 == d)) {
-        o->id = UOP_LOAD_FP_GUARD_TABLE + d;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->b_stub = w[1].b_stub;
-        o->b_code = w[1].b_code;
-        return 2;
-      }
-      if ((is_u1(w[1].id, UOP_LOAD_FP, &s) != 0) && (d != s)) {
-        o->id = UOP_LOAD_FP2 + d * NREGS + s;
-        o->hv[H_A] = w[0].hv[H_A];
-        o->hv[H_B] = w[1].hv[H_A];
-        return 2;
-      }
+      break;
     }
-    if ((is_u1f(w[0].id, UOP_LOAD_FP_F, &d) != 0) && (is_u1f(w[1].id, UOP_LOAD_FP_F, &s) != 0) && (d != s)) {
-      o->id = UOP_LOAD_FP_F2 + d * NFREGS + s;
-      o->hv[H_A] = w[0].hv[H_A];
-      o->hv[H_B] = w[1].hv[H_A];
-      return 2;
+    case UOP_I2F ... UOP_I2F + NFREGS * NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_I2F;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if ((w[1].id >= UOP_XADD_FFF) && (w[1].id < (UOP_XADD_FFF + NFREGS * NFREGS * NFREGS))) {
+          int v_1 = w[1].id - UOP_XADD_FFF;
+          int x2 = v_1 / (NFREGS * NFREGS);
+          int ra = v_1 / NFREGS % NFREGS;
+          int rb = v_1 % NFREGS;
+          if (((ra == x2) && (rb == x0)) || ((ra == x0) && (rb == x2))) {
+            if (x2 != x0) {
+              o->id = UOP_I2F_XADD_FFF + (x2 * NFREGS + x0) * NREGS + x1;
+              return 2;
+            }
+          }
+        }
+      }
+      break;
     }
-    if ((is_u2(w[1].id, UOP_SET_FIELD_ADD, &d, &s) != 0) && (d != s)) {
-      if ((is_u1(w[0].id, UOP_BOX_INT, &d2) != 0) && (d2 == s)) {
-        o->id = UOP_BOX_INT_SET_FIELD_ADD + d * NREGS + s;
-        o->hv[H_A] = w[1].hv[H_A];
-        o->hv[H_B] = w[1].hv[H_B];
-        return 2;
+    case UOP_XADD_FFF ... UOP_XADD_FFF + NFREGS * NFREGS * NFREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_XADD_FFF;
+        int x0 = v / (NFREGS * NFREGS);
+        int x1 = v / NFREGS % NFREGS;
+        int x2 = v % NFREGS;
+        if ((w[1].id >= UOP_F2G) && (w[1].id < (UOP_F2G + NREGS * NFREGS))) {
+          int v_1 = w[1].id - UOP_F2G;
+          int x3 = v_1 / NFREGS;
+          if (v_1 % NFREGS == x0) {
+            o->id = UOP_XADD_FFF_F2G + ((x3 * NFREGS + x0) * NFREGS + x1) * NFREGS + x2;
+            return 2;
+          }
+        }
       }
-      if ((is_u1(w[0].id, UOP_BOX_PTR, &d2) != 0) && (d2 == s)) {
-        o->id = UOP_BOX_PTR_SET_FIELD_ADD + d * NREGS + s;
-        o->hv[H_A] = w[1].hv[H_A];
-        o->hv[H_B] = w[1].hv[H_B];
-        return 2;
-      }
-      if ((is_u1(w[0].id, UOP_MOV_IMM, &d2) != 0) && (d2 == s)) {
-        o->id = UOP_MOV_IMM_SET_FIELD_ADD + d * NREGS + s;
-        o->hv[H_A] = w[1].hv[H_A];
-        o->hv[H_B] = w[1].hv[H_B];
-        o->hv[H_K64] = w[0].hv[H_K64];
-        return 2;
-      }
-    }
-    if (is_u1(w[0].id, UOP_UNBOX_PTR, &s) != 0) {
-      if ((is_u2(w[1].id, UOP_GET_FIELD, &d, &a) != 0) && (a == s)) {
-        o->id = UOP_UNBOX_PTR_GET_FIELD + d * NREGS + s;
-        o->hv[H_A] = w[1].hv[H_A];
-        return 2;
-      }
-      if ((is_ufg(w[1].id, UOP_GET_FIELD_G2F, &d, &a) != 0) && (a == s)) {
-        o->id = UOP_UNBOX_PTR_GET_FIELD_F + d * NREGS + s;
-        o->hv[H_A] = w[1].hv[H_A];
-        return 2;
-      }
-      if ((is_u2(w[1].id, UOP_SET_FIELD, &d2, &b) != 0) && (d2 == s) && (s != b)) {
-        o->id = UOP_UNBOX_PTR_SET_FIELD + s * NREGS + b;
-        o->hv[H_A] = w[1].hv[H_A];
-        return 2;
-      }
-    }
-    if ((is_u2(w[0].id, UOP_GET_FIELD, &d, &s) != 0) && (is_ufg(w[1].id, UOP_G2F, &a, &b) != 0) && (b == d) && ((int)FHOME[d] == a)) {
-      o->id = UOP_GET_FIELD_G2F + a * NREGS + s;
-      o->hv[H_A] = w[0].hv[H_A];
-      return 2;
-    }
-    if (same_bail(&w[0], &w[1]) != 0) {
-      if ((is_u1(w[0].id, UOP_GUARD_TABLE, &d) != 0) && (is_u1(w[1].id, UOP_GUARD_SHAPE, &d2) != 0) && (d2 == d)) {
-        o->id = UOP_GUARD_TABLE_SHAPE + d;
-        o->hv[H_A] = w[1].hv[H_A];
-        o->b_stub = w[0].b_stub;
-        o->b_code = w[0].b_code;
-        return 2;
-      }
-      if ((is_u1(w[0].id, UOP_GUARD_CLOSURE, &d) != 0) && (is_u1(w[1].id, UOP_GUARD_PROTO, &d2) != 0) && (d2 == d)) {
-        o->id = UOP_GUARD_CLOSURE_PROTO + d;
-        o->hv[H_K64] = w[1].hv[H_K64];
-        o->b_stub = w[0].b_stub;
-        o->b_code = w[0].b_code;
-        return 2;
-      }
-      if ((is_u1(w[0].id, UOP_GUARD_INT, &d) != 0) && (is_u1(w[1].id, UOP_GUARD_INT, &s) != 0)) {
-        o->id = UOP_GUARD_INT_INT + d * NREGS + s;
-        o->b_stub = w[0].b_stub;
-        o->b_code = w[0].b_code;
-        return 2;
-      }
-      if ((is_u1(w[0].id, UOP_GUARD_DBL, &d) != 0) && (is_u1(w[1].id, UOP_GUARD_DBL, &s) != 0)) {
-        o->id = UOP_GUARD_DBL_DBL + d * NREGS + s;
-        o->b_stub = w[0].b_stub;
-        o->b_code = w[0].b_code;
-        return 2;
-      }
-    }
-    if ((w[0].id == UOP_STORE_FP_IMM) && (w[1].id == UOP_STORE_FP_IMM)) {
-      o->id = UOP_STORE_FP_IMM2;
-      o->hv[H_A] = w[0].hv[H_A];
-      o->hv[H_B] = w[1].hv[H_A];
-      o->hv[H_K64] = w[0].hv[H_K64];
-      o->hv[H_K64B] = w[1].hv[H_K64];
-      return 2;
-    }
-    if (is_ugf(w[0].id, UOP_F2G, &a, &b) != 0) {
-      if ((is_u2(w[1].id, UOP_MOV_RR, &d, &a2) != 0) && (a2 == a) && (d != a)) {
-        o->id = UOP_F2G_MOV_RR + (d * NREGS + a) * NFREGS + b;
-        return 2;
-      }
-      if ((is_u2(w[1].id, UOP_SWAP_RR, &a2, &b2) != 0) && ((a2 == a) || (b2 == a)) && (a2 != b2)) {
-        int other = (a2 == a) ? b2 : a2;
-        o->id = UOP_F2G_SWAP_RR + (a * NREGS + other) * NFREGS + b;
-        return 2;
-      }
-    }
-    if ((is_u2(w[0].id, UOP_MOV_RR, &a, &b) != 0) && (is_ufg(w[1].id, UOP_G2F, &d, &a2) != 0) && (a2 == a)) {
-      o->id = UOP_MOV_RR_G2F + (d * NREGS + a) * NREGS + b;
-      return 2;
-    }
-    if (is_ufg(w[0].id, UOP_G2F, &a, &s) != 0) {
-      if ((is_uff(w[1].id, UOP_XMUL_FFK, &d, &a2) != 0) && (a2 == a)) {
-        o->id = UOP_G2F_XMUL_FFK + (d * NFREGS + a) * NREGS + s;
-        o->hv[H_K64] = w[1].hv[H_K64];
-        return 2;
-      }
-      if ((is_ufff(w[1].id, UOP_XMUL_FFF, &d, &a2, &b2) != 0) && (d != a) && (((a2 == d) && (b2 == a)) || ((a2 == a) && (b2 == d)))) {
-        o->id = UOP_G2F_XMUL_FFF + (d * NFREGS + a) * NREGS + s;
-        return 2;
-      }
-    }
-    if ((is_ufg(w[0].id, UOP_I2F, &a, &s) != 0) && (is_ufff(w[1].id, UOP_XADD_FFF, &d, &a2, &b2) != 0) && (d != a) && (((a2 == d) && (b2 == a)) || ((a2 == a) && (b2 == d)))) {
-      o->id = UOP_I2F_XADD_FFF + (d * NFREGS + a) * NREGS + s;
-      return 2;
-    }
-    if ((is_ufff(w[0].id, UOP_XADD_FFF, &a, &b, &s) != 0) && (is_ugf(w[1].id, UOP_F2G, &d, &a2) != 0) && (a2 == a)) {
-      o->id = UOP_XADD_FFF_F2G + ((d * NFREGS + a) * NFREGS + b) * NFREGS + s;
-      return 2;
+      break;
     }
   }
   return 0;
