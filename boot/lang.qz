@@ -5580,7 +5580,7 @@ c.unit lang = do
     var (ptr char) buf = (ptr char) (malloc cap)
     if buf == null then vm_error "out of memory" end
     for forever do
-      let chunk = jit_run_closure(reader, null, 0)
+      let chunk = vm_call_closure(reader, null, 0, roots)    -- re-entrant (jit_run_closure starts a VM: actors only)
       if chunk == V_NIL then break () end
       if not (is_str chunk) then free buf; vm_error "@load reader must return string or nil" end
       let g = as_ptr(ObjGrow, chunk)

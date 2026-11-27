@@ -1,0 +1,11 @@
+-- t98: an error after `@load` with a reader function is an ordinary error: the reader is called
+-- re-entrantly, leaving the running program's frames and error handler intact
+var parts = [ "1 +", " 2" ]
+var idx = 0
+let chunk = @load(fun () do
+  if idx < parts.len then
+    let p = parts[idx]; idx = idx + 1; p
+  else nil end
+end, "stream", nil)
+print (chunk ())
+@.error "after the load"

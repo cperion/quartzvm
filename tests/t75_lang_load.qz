@@ -44,10 +44,9 @@ print (streamed ())                       -- 55 + 100 = 155
 let add_c = @load("a + b", "add_env", [ a = 100, b = 23 ])
 print (add_c ())                          -- 123
 
--- 5. `@loadfile` reading and compiling a `.qz` file at runtime (with env!)
-let tmp = "/tmp/quartz_t75_loadfile.qz"
-@io.write(tmp, "fun fact(n: int): int = if n <= 1 then 1 else n * fact(n - 1) end\nfact k\n")
-let lf = @loadfile(tmp, [ k = 6 ])
+-- 5. `@loadfile` reading and compiling a source file at runtime (with env!). The file is a checked-in
+-- fixture, read-only: the test runs in several modes at once, so it must not write a shared file.
+let lf = @loadfile("tests/t75_lang_load.chunk", [ k = 6 ])
 print (lf ())                             -- 720
 
 -- 6. `@env` / `@.env`: expose the current lexical environment as a table (zero invented semantics!)

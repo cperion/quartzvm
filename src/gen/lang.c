@@ -10467,7 +10467,7 @@ static Val lang_load_fn(Val *a, int n, GcRoots *roots) {
     vm_error("out of memory");
   }
   for (;;) {
-    Val chunk = jit_run_closure(reader, NULL, 0);
+    Val chunk = vm_call_closure(reader, NULL, 0, roots);
     if (chunk == V_NIL) {
       break;
     }
