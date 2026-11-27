@@ -7,9 +7,15 @@ typedef enum {
   LIMIT = 7,
 } Lim;
 
+void k(void);
 int f(char x);
 int g(int x, int y);
 int h(int x, int y);
+
+static int COUNT = 0;
+void k(void) {
+  COUNT = COUNT + 1;
+}
 
 int f(char x) {
   switch (x) {

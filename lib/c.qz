@@ -495,8 +495,12 @@ fun define_c(nm, e) =
   mk_expr(nm, e._t, 100, false)
 end
 DeclM.@let = fun (d, name, is_var) do
-  let k = d.k
   let nm = if d.mods.cname != nil then d.mods.cname else name end
+  publish(nm, declare(d, nm, is_var))
+end
+fun publish(nm, v) = if F == nil then reg_name(nm, v) else v end   -- unit-level declarations are unit names
+fun declare(d, nm, is_var) =
+  let k = d.k
   if k == "var" then emit_var(d, nm, is_var)
   else if k == "struct" then emit_record("struct", nm, d.spec)
   else if k == "union" then emit_record("union", nm, d.spec)
@@ -515,7 +519,7 @@ DeclM.@let = fun (d, name, is_var) do
     let t = fn_ty(ps, if s.ret == nil then T_VOID else s.ret end, d.mods.variadic == true)
     t.names = s.params
     U.pending:push [ d = d, name = nm, ty = t ]
-    reg_name(nm, cfun(nm, t))
+    cfun(nm, t)
   else if k == "label" then LabelM [ name = unique nm ]
   else fail ("cannot declare " .. k) end end end end end end end end end
 end
@@ -778,6 +782,7 @@ let V = [
   end,
   call_list = call_list,
   set_ref = fun (lhs, v) do store(lhs, v) end,
+  name = fun s do lookup s end,                              -- a name the current unit sees, by its string (`set_ref(name "HK_IF", 1)`)
   is_c = is_c,
   is_ty = is_ty,
   is_nil = is_nil,

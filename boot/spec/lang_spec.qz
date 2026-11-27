@@ -209,21 +209,25 @@ end
 -- ============================================================================
 -- 6. Staged Hook Scanner (`switch (m[1])`)
 -- ============================================================================
-fun emit_scan_hooks(strcmp_fn, m, hk_map) =
-  let buckets = bucket_by_byte(HOOKS, 1, do(h) h.name)
-  c.switch (m[1]) (fun (_) do
-    for bk in buckets do
-      c.case (c.char bk.ch) (fun (_) do
+fun emit_scan_hooks(m) = c.within do
+  switch m[1]:
+    for bk in bucket_by_byte(HOOKS, 1, do(h) h.name) do
+      case (char bk.ch) do
         for h in bk.items do
-          if eq_tail(strcmp_fn, m, h.name, 2) then
-            hk_map[h.var_name]()
-            c.break ()
-          end
+          if eq_tail(strcmp, m, h.name, 2) then set_ref(name h.var_name, 1); break () end
         end
-      end)
+      end
     end
-    c.default (fun (_) do nil end)
-  end)
+    default do nil end
+  end
+end
+
+-- `HK_ANY = HK_IF | HK_WHILE | …`: the hooks marked `in_any`, or-ed left to right
+fun or_names(acc, ns, i) = if i == ns.len then acc else or_names(acc | c.name ns[i], ns, i + 1) end
+fun emit_hk_any() = c.within do
+  let ns = grow ()
+  for h in HOOKS do if h.in_any then ns:push h.var_name end end
+  set_ref(name "HK_ANY", or_names(name ns[0], ns, 1))
 end
 
 -- ============================================================================
@@ -326,6 +330,7 @@ let LANG_SPEC = [
   emit_str_in_set = emit_str_in_set,
   emit_lex_op = emit_lex_op,
   emit_scan_hooks = emit_scan_hooks,
+  emit_hk_any = emit_hk_any,
   emit_meta_hook_head = emit_meta_hook_head,
   bput_lit = bput_lit,
   emit0 = emit0,

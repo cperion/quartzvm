@@ -824,20 +824,9 @@ c.unit lang = do
     for i in range(0, ntk) do
       if tk[i].k != TK_META then continue () end
       let m = tk[i].s
-      LANG_SPEC.emit_scan_hooks(strcmp, m, [
-        HK_IF      = fun () do HK_IF = 1 end,
-        HK_WHILE   = fun () do HK_WHILE = 1 end,
-        HK_FOR     = fun () do HK_FOR = 1 end,
-        HK_NOT     = fun () do HK_NOT = 1 end,
-        HK_LET     = fun () do HK_LET = 1 end,
-        HK_ASSIGN  = fun () do HK_ASSIGN = 1 end,
-        HK_DISCARD = fun () do HK_DISCARD = 1 end,
-        HK_AND     = fun () do HK_AND = 1 end,
-        HK_OR      = fun () do HK_OR = 1 end,
-        HK_SIG     = fun () do HK_SIG = 1 end
-      ])
+      LANG_SPEC.emit_scan_hooks m
     end
-    HK_ANY = HK_IF | HK_WHILE | HK_FOR | HK_NOT | HK_LET | HK_ASSIGN | HK_DISCARD
+    LANG_SPEC.emit_hk_any ()
   end
 
   -- ==========================================================================

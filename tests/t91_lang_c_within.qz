@@ -2,7 +2,8 @@
 --   `c.within do … end` runs generator code outside a unit in the current unit's vocabulary
 --   (`switch`, `case`, `char`, the unit's own names); a `return` leaving it is a C return.
 --   `c.stmt(cb, x)` runs a callback the same way. A `return` in a nested switch does not
---   suppress the enclosing case's `break`.
+--   suppress the enclosing case's `break`. Unit-level declarations (not just functions) are unit names a
+--   fragment sees, directly or by string with `name`.
 import lib.c
 
 fun classify(x, words) = c.within do       -- defined outside the unit
@@ -14,6 +15,10 @@ fun classify(x, words) = c.within do       -- defined outside the unit
   end
 end
 
+fun bump() = c.within do
+  set_ref(name "COUNT", COUNT + 1)
+end
+
 fun each_pair(a, b, cb) =
   c.stmt(cb, a)
   c.stmt(cb, b)
@@ -21,6 +26,8 @@ end
 
 c.unit w = do
   enum Lim = [ LIMIT = 7 ]
+  var int COUNT = 0
+  export fun k(): void = bump ()
   export fun f(x: char): int = classify(x, "ab")
   export fun g(x: int, y: int): int =
     each_pair(x, y, do(v) if v > 3 then return v end)
