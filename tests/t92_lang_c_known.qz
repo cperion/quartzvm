@@ -1,0 +1,24 @@
+-- t92: lib/c.qz — `known` parameters: a C function staged once per generation-time value
+--   The first call with given known values stages `f__<suffix>` (suffix: a record's `name`, a string, an
+--   int) taking only the C parameters; later calls with the same values reuse it, recursion included.
+import lib.c
+
+let TARGET = [ name = "target", field = "t" ]
+let BAIL   = [ name = "bail",   field = "b" ]
+
+c.unit k = do
+  struct Pair = [ t = int, b = int ]
+  static fun put(k: known, p: ptr Pair, v: int): void =
+    p[k.field] = v
+  end
+  static fun scale(n: known, x: int): int =
+    if n == 0 then x else scale(n - 1, x + x) end    -- known recursion: unrolled into specializations
+  end
+  export fun f(p: ptr Pair, v: int): int =
+    put(TARGET, p, v)
+    put(BAIL, p, v + 1)
+    put(TARGET, p, v + 2)
+    scale(2, v)
+  end
+end
+print k.text

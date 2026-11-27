@@ -17,6 +17,11 @@
 -- `fun lookup_kw(s, words) = c.within do switch s[0]: … end end` runs its block in the current unit's
 -- vocabulary (its names, then the C words), and a `return` that leaves the block is a C `return`.
 -- `c.stmt(cb, x)` runs any callback that way, so a combinator's block arguments emit C returns too.
+-- Unit-level declarations are unit names (a fragment sees them); `name "X"` reads one by string.
+--
+-- A `known` parameter is a generation-time value, not a C parameter: `static fun bind(k: known, p: ptr T)`
+-- stages one C function per distinct value it is called with (`bind__<k.name>`), so a value the generator
+-- knows never turns into runtime dispatch by crossing a C call.
 --
 -- This library never binds a C value or a pending declaration with `let`/`var`, and never compares one with
 -- `==`: the staging hooks and operators see every binding and comparison in the program, and here they would
@@ -44,6 +49,7 @@ meta ModM = []
 meta RangeM = []
 meta LabelM = []
 meta TailM = []
+meta KnownM = []              -- a C function with generation-time parameters: one C function per known value
 meta PathM = []
 let forward = [ forward = true ]    -- `struct T = forward`: declared now, completed later
 let opaque = [ opaque = true ]      -- `type T = opaque`: a type a C header defines
@@ -116,6 +122,8 @@ let T_VOID = prim "void"
 let T_CHAR = prim "char"
 let T_CSTR = ptr (const T_CHAR)
 let T_SIZE = prim "size_t"
+let known = mk_ty("known", nil)    -- `fun f(k: known, x: int)`: k is a generation-time parameter (any value)
+fun is_known t = is_ty t and t.k == "known"
 let T_ISIZE = prim "ptrdiff_t"
 
 fun dict_new cap =
@@ -442,7 +450,7 @@ fun emit_record(kw, name, spec) =
   r.fields = grow ()
   if not same(spec, forward) and not is_nil spec then
     let ext = spec is ExtM
-    let fs = @.fields (if ext then spec.spec else spec end)
+    let fs = entries (if ext then spec.spec else spec end)
     var body = ""
     for f in fs do
       let ft = f.val
@@ -464,13 +472,13 @@ fun emit_record(kw, name, spec) =
 end
 fun complete r spec =         -- a `forward` record's fields
   var body = ""
-  for f in @.fields spec do body = body .. "  " .. decl(f.val, f.name) .. ";\n"; r.fields:push [ name = f.name, ty = f.val ] end
+  for f in entries spec do body = body .. "  " .. decl(f.val, f.name) .. ";\n"; r.fields:push [ name = f.name, ty = f.val ] end
   put(U.types, r.kw .. " " .. r.cname .. " {\n" .. body .. "};\n\n")
   r
 end
 fun anon(kw, spec) =          -- an anonymous member: a field named `_`
   let fs = grow ()
-  for f in @.fields spec do fs:push [ name = f.name, ty = f.val ] end
+  for f in entries spec do fs:push [ name = f.name, ty = f.val ] end
   [ k = "anon", kw = kw, fields = fs ]
 end
 fun entries spec = if spec is grow then spec else @.fields spec end   -- [k = v, …] or computed [[name, val], …]
@@ -512,6 +520,7 @@ fun declare(d, nm, is_var) =
     let t = sig_ty d.spec
     put(U.protos, d.mods.attrs .. "extern " .. decl(t, nm) .. ";\n")
     cfun(nm, t)
+  else if k == "fn" and has_known d.sig.types then KnownM [ d = d, name = nm, specs = grow () ]
   else if k == "fn" then
     let s = d.sig
     let ps = grow ()
@@ -521,7 +530,79 @@ fun declare(d, nm, is_var) =
     U.pending:push [ d = d, name = nm, ty = t ]
     cfun(nm, t)
   else if k == "label" then LabelM [ name = unique nm ]
-  else fail ("cannot declare " .. k) end end end end end end end end end
+  else fail ("cannot declare " .. k) end end end end end end end end end end
+end
+
+-- A C function with `known` parameters (SPEC §17.5): each call names the known values; the first call with
+-- given values (`same`) stages a C function with them bound, named `f__<suffix>` and taking only the C
+-- parameters; later calls with the same values call it. The values may be any generation-time Quartz values.
+fun has_known ts =
+  var r = false
+  for t in ts do if is_known t then r = true end end
+  r
+end
+fun spec_suffix(v, i) =
+  if v is table and meta.of v == nil and v.name is str then v.name
+  else if v is str then v
+  else if v is int then str v
+  else "s" .. str i end end end
+end
+fun known_spec(kf, args) =            -- the specialization for these arguments' known values
+  let ts = kf.d.sig.types
+  for sp in kf.specs do
+    var hit = true
+    var i = 0
+    for i < ts.len do
+      if is_known ts[i] and not same(args[i], sp.vals[i]) then hit = false end
+      i = i + 1
+    end
+    if hit then return sp end
+  end
+  var suffix = ""
+  var i = 0
+  for i < ts.len do
+    if is_known ts[i] then
+      if is_c args[i] then fail ("known parameter " .. kf.d.sig.params[i] .. " of " .. kf.name .. " got a C value") end
+      suffix = suffix .. "__" .. spec_suffix(args[i], kf.specs.len)
+    end
+    i = i + 1
+  end
+  let ps = grow ()
+  let names = grow ()
+  let vals = grow ()
+  i = 0
+  for i < ts.len do
+    vals:push (if is_known ts[i] then args[i] else nil end)
+    if not is_known ts[i] then ps:push ts[i]; names:push kf.d.sig.params[i] end
+    i = i + 1
+  end
+  let t = fn_ty(ps, if kf.d.sig.ret == nil then T_VOID else kf.d.sig.ret end, kf.d.mods.variadic == true)
+  t.names = names
+  let cname = kf.name .. suffix
+  let body = fun (cargs) do kf.d.fn(merge_args(ts, vals, cargs)...) end
+  U.pending:push [ d = [ k = "fn", fn = body, mods = kf.d.mods, list_args = true ], name = cname, ty = t ]
+  let sp = [ vals = vals, fn = cfun(cname, t) ]
+  kf.specs:push sp
+  sp
+end
+fun merge_args(ts, vals, cargs) =     -- known values and symbolic C parameters, in declaration order
+  let all = grow ()
+  var j = 0
+  var i = 0
+  for i < ts.len do
+    if is_known ts[i] then all:push vals[i] else all:push cargs[j]; j = j + 1 end
+    i = i + 1
+  end
+  all
+end
+fun call_known(sp, a, ts) =
+  let cargs = grow ()
+  var i = 0
+  for i < ts.len do
+    if not is_known ts[i] then cargs:push a[i] end
+    i = i + 1
+  end
+  call_list(sp.fn, cargs)
 end
 
 -- words that declare (named): `struct Block = [ … ]`, `enum Op = [ … ]`, `type Val = u64`, `define K = 1`
@@ -543,6 +624,10 @@ end
 ModM.@named = fun (m, name) do m end
 ModM.@sig = fun (m, sig) do fun (x) do with_sig(apply_mod(m, x), sig) end end
 ModM.@call = fun (m, x) do apply_mod(m, x) end
+KnownM.@call = fun (kf, args...) do
+  let a = if args is grow then args else [args] end
+  call_known(known_spec(kf, a), a, kf.d.sig.types)
+end
 fun modifier f = ModM [ f = f ]
 fun attribute a = modifier fun (ms) do ms.attrs = ms.attrs .. "__attribute__((" .. a .. ")) " end
 
@@ -682,7 +767,7 @@ let V = [
   ptr = ptr, const = const, volatile = volatile, restrict = restrict, arr = arr, flex = flex, variadic = variadic,
   struct = decl_word "struct", union = decl_word "union", enum = decl_word "enum", type = decl_word "type",
   define = decl_word "define", label = decl_word "label",
-  forward = forward, opaque = opaque, undef = undef, zero = zero,
+  forward = forward, opaque = opaque, undef = undef, zero = zero, known = known,
   complete = complete,
   -- decorators
   export = modifier fun (ms) do ms.link = "export" end,

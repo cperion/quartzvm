@@ -45,6 +45,15 @@ c.unit jit = do
   enum RelocKind = [ RK_ABS64 = 0, RK_PC32 = 1, RK_ABS32 = 2, RK_ABS32S = 3, RK_WORD = 4, RK_TPOFF32 = 5 ]
   struct StencilHole = [ off = u32, kind = u8, sym = u8, add = i32 ]
   enum HoleSym = [ H_NEXT = 0, H_TARGET = 1, H_BAIL = 2, H_A = 3, H_B = 4, H_C = 5, H_K64 = 6, H_K64B = 7, H_BAIL2 = 8 ]
+  -- Branch sites: holes a stub or code address is bound to after the op is emitted. A pending op keeps one
+  -- stub and one code pointer per kind; `bind_stub(BAIL, si)` / `bind_code(TARGET, t)` stage one C
+  -- function per kind, and the site tests below are generated from this table.
+  let TARGET = [ name = "target", sym = H_TARGET, stub = "t_stub",  code = "t_code"  ]
+  let BAIL   = [ name = "bail",   sym = H_BAIL,   stub = "b_stub",  code = "b_code"  ]
+  let BAIL2  = [ name = "bail2",  sym = H_BAIL2,  stub = "b2_stub", code = "b2_code" ]
+  let SITES  = [ TARGET, BAIL, BAIL2 ]
+  fun any_site(acc, sym, i) = if i == SITES.len then acc else any_site(acc or sym == SITES[i].sym, sym, i + 1) end
+  fun is_site sym = any_site(sym == SITES[0].sym, sym, 1)     -- sym == H_TARGET or sym == H_BAIL or …
   enum SlotKind = [ K_DEAD = 0, K_DYN = 1, K_TYPED = 2, K_SHAPE = 3, K_CLOSURE = 4, K_CONST = 5, K_VCLO = 6, K_ALIAS = 7, K_VVIEW = 8 ]
   enum RepKind  = [ REP_BOX = 0, REP_INT = 1, REP_PTR = 2, REP_F = 3 ]
   enum StubKind = [ SK_EDGE = 0, SK_PEEK = 1, SK_OVERFLOW = 2, SK_RETURN = 3, SK_ENTRY = 4, SK_ERR_CALL = 5, SK_ERR_ARITY = 6 ]
@@ -91,11 +100,13 @@ c.unit jit = do
     code = ptr u8, result = ptr u8, site0 = Site, more_sites = ptr Site,
     entry_proto = ptr Proto, js = JitState
   ]
-  struct PendingOp = [
-    id = int, hv = arr u64 9,
-    t_stub = ptr StubInfo, b_stub = ptr StubInfo, b2_stub = ptr StubInfo,
-    t_code = ptr (const void), b_code = ptr (const void), b2_code = ptr (const void)
-  ]
+  fun pending_fields() =                 -- id, holes, then a stub and a code pointer per site kind
+    let fs = [ [ name = "id", val = int ], [ name = "hv", val = arr u64 9 ] ]
+    for k in SITES do fs:push [ name = k.stub, val = ptr StubInfo ] end
+    for k in SITES do fs:push [ name = k.code, val = ptr (const void) ] end
+    fs
+  end
+  struct PendingOp = pending_fields ()
   struct Ctx = [
     js = ptr JitState, peek = ptr (const Val), force_dbl = int,
     pre = JitState, bail = ptr StubInfo, ovf = ptr StubInfo,
@@ -197,9 +208,9 @@ c.unit jit = do
   fun tAK(id, a, k)     = tile(id, u64 a, 0, 0, u64 k, 0)
   fun tGC(id, js, k, k2) = tile(id, u64 (extent js), u64 (livemask js), u64 (rawmask js), u64 k, u64 k2)
 
-  fun bind_edge(key, sym) =
+  fun bind_edge(key, k) =
     let tv = vlookup key
-    if tv != null then bind_code(sym, tv) else bind_stub(sym, new_stub(SK_EDGE, key)) end
+    if tv != null then bind_code(k, tv) else bind_stub(k, new_stub(SK_EDGE, key)) end
   end
 
   let OPS_STORE_FP    = [ UOP_STORE_FP,    UOP_STORE_FP_I,    UOP_STORE_FP_P,    UOP_STORE_FP_F ]
@@ -711,10 +722,10 @@ c.unit jit = do
       if int (h.sym) >= RT_SYM_BASE then S = u64 (uintptr (rt_addr[int (h.sym) - RT_SYM_BASE]))
       else if int (h.sym) == H_NEXT then S = u64 (uintptr tend)
       else
-        if record != 0 and (int (h.sym) == H_TARGET or int (h.sym) == H_BAIL or int (h.sym) == H_BAIL2 or int (h.sym) == H_K64) then
+        if record != 0 and (is_site (int (h.sym)) or int (h.sym) == H_K64) then
           add_site(P, int (h.kind), int (h.sym), h.add, dst, int (id == UOP_JMP))
         end
-        S = select(int (h.sym) == H_TARGET or int (h.sym) == H_BAIL or int (h.sym) == H_BAIL2, u64 (uintptr tend), hv[h.sym])
+        S = select(is_site (int (h.sym)), u64 (uintptr tend), hv[h.sym])
       end end
       write_reloc(P, int (h.kind), S, i64 (h.add))
     end
@@ -761,8 +772,8 @@ c.unit jit = do
     for k in range(0, 8) do
       if (u32 m & (u32 1 << k)) == 0 then continue () end
       let sym = sym_of_opbit[k]
-      w[0] = select(sym == H_TARGET or sym == H_BAIL or sym == H_BAIL2, u64 0, hv[sym])
-      if record != 0 and (sym == H_TARGET or sym == H_BAIL or sym == H_BAIL2 or sym == H_K64) then
+      w[0] = select(is_site sym, u64 0, hv[sym])
+      if record != 0 and (is_site sym or sym == H_K64) then
         add_site((ptr u8) w, RK_WORD, sym, 0, dst, int (id == UOP_JMP))
       end
       w = w + 1
@@ -887,13 +898,13 @@ c.unit jit = do
     let p = emit_at(ecur, deref eend, op.id, op.hv, 1)
     for i in range(0, g_nsites) do
       let s = g_sites[i]
-      if int (s.sym) == H_TARGET then
-        if op.t_code != null then patch_site(ref s, op.t_code) else if op.t_stub != null then stub_site(op.t_stub, s) end end
-      else if int (s.sym) == H_BAIL then
-        if op.b_code != null then patch_site(ref s, op.b_code) else if op.b_stub != null then stub_site(op.b_stub, s) end end
-      else if int (s.sym) == H_BAIL2 then
-        if op.b2_code != null then patch_site(ref s, op.b2_code) else if op.b2_stub != null then stub_site(op.b2_stub, s) end end
-      end end end
+      switch (int (s.sym)):
+        for k in SITES do
+          case (k.sym) do
+            if op[k.code] != null then patch_site(ref s, op[k.code]) else if op[k.stub] != null then stub_site(op[k.stub], s) end end
+          end
+        end
+      end
     end
     p
   end
@@ -927,33 +938,21 @@ c.unit jit = do
     deref ecur
   end
 
-  static fun bind_stub(sym: int, si: ptr StubInfo): void =
+  static fun bind_stub(k: known, si: ptr StubInfo): void =
     if dry != 0 then return end
-    if unbuf > 0 then
-      let p = ref (ubuf[unbuf - 1])
-      if sym == H_TARGET then p.t_stub = si
-      else if sym == H_BAIL then p.b_stub = si
-      else if sym == H_BAIL2 then p.b2_stub = si end end end
-      return
-    end
+    if unbuf > 0 then ubuf[unbuf - 1][k.stub] = si; return end
     var (arr Site 16) s = zero; var int n = 0
     for i in range(0, g_nsites) do
-      if int (g_sites[i].sym) == sym then s[n] = g_sites[i]; n = n + 1 end
+      if int (g_sites[i].sym) == k.sym then s[n] = g_sites[i]; n = n + 1 end
     end
     for i in range(0, n) do stub_site(si, s[i]) end
   end
 
-  static fun bind_code(sym: int, t: ptr (const void)): void =
+  static fun bind_code(k: known, t: ptr (const void)): void =
     if dry != 0 then return end
-    if unbuf > 0 then
-      let p = ref (ubuf[unbuf - 1])
-      if sym == H_TARGET then p.t_code = t
-      else if sym == H_BAIL then p.b_code = t
-      else if sym == H_BAIL2 then p.b2_code = t end end end
-      return
-    end
+    if unbuf > 0 then ubuf[unbuf - 1][k.code] = t; return end
     for i in range(0, g_nsites) do
-      if int (g_sites[i].sym) == sym then patch_site(ref (g_sites[i]), t) end
+      if int (g_sites[i].sym) == k.sym then patch_site(ref (g_sites[i]), t) end
     end
   end
 
@@ -961,7 +960,7 @@ c.unit jit = do
     var Site z = zero
     if dry != 0 then return z end
     if target != null and jit_nosuper == 0 then
-      t0 UOP_JMP; bind_code(H_TARGET, target); ubuf_flush (); return z
+      t0 UOP_JMP; bind_code(TARGET, target); ubuf_flush (); return z
     end
     ubuf_flush ()
     var PendingOp op = zero; op.id = UOP_JMP; op.t_code = target
@@ -1489,7 +1488,7 @@ c.unit jit = do
     if generic_here c != 0 then return -1 end
     if c.peek != null then
       let r = phys(js, i); t = val_tag (c.peek[r])
-      t0 (U1(guard_of_tag[t], r)); bind_stub(H_BAIL, bail_stub c)
+      t0 (U1(guard_of_tag[t], r)); bind_stub(BAIL, bail_stub c)
       f[0] = typed t; note_loc_fact(js, r); return t
     end
     defer_compile c; 0
@@ -1500,7 +1499,7 @@ c.unit jit = do
     if jit_nofacts == 0 then
       for i in range(u8 0, js.nksh) do if js.ksh[i].obj == a and js.ksh[i].shape == sh then return end end
     end
-    tAK(UOP_GUARD_SHAPE_K, sh, a); bind_stub(H_BAIL, bail_stub c)
+    tAK(UOP_GUARD_SHAPE_K, sh, a); bind_stub(BAIL, bail_stub c)
     if jit_nofacts != 0 then return end
     for i in range(u8 0, js.nksh) do if js.ksh[i].obj == a then js.ksh[i].shape = sh; return end end
     if js.nksh < MAX_KSHAPES then
@@ -1526,7 +1525,7 @@ c.unit jit = do
       let o = select(js.s[r].rep == REP_PTR, (ptr ObjHeader) (uintptr (c.peek[r])), as_hdr (c.peek[r]))
       out_aux[0] = o.aux
       tA(U1(select(js.s[r].rep == REP_PTR, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE), r), out_aux[0])
-      bind_stub(H_BAIL, bail_stub c)
+      bind_stub(BAIL, bail_stub c)
       let r0_ = f.rep; f[0] = mk(K_SHAPE, tag_const, out_aux[0], 0); f.rep = r0_
       note_loc_fact(js, r)
       leave 1
@@ -1677,7 +1676,7 @@ c.unit jit = do
       let tv = vlookup (ref kt)
       let tsi = select(tv != null, (ptr StubInfo) null, new_stub(SK_EDGE, ref kt))
       tA(st_id, A)
-      if tv != null then bind_code(H_TARGET, tv) else bind_stub(H_TARGET, tsi) end
+      if tv != null then bind_code(TARGET, tv) else bind_stub(TARGET, tsi) end
     else
       st.splits = st.splits + 1
       var JitState pre = undef; js_copy(ref pre, js)
@@ -1691,7 +1690,7 @@ c.unit jit = do
       if tsi != null then stub_site(tsi, aj) end
       ubuf_flush ()
       ecur = oc; eend = oe
-      tA(st_id, A); bind_code(H_TARGET, adapter); ubuf_flush ()
+      tA(st_id, A); bind_code(TARGET, adapter); ubuf_flush ()
       pop_and_flush(js, npop, back)
     end
     var JitState kf = undef; js_copy(ref kf, js); kf.pc = fall; normalize (ref kf)
@@ -1794,7 +1793,7 @@ c.unit jit = do
           if imm_b != 0 then tA(U2(sel.ri, dst, ra), i64 (as_int bv))
           else if imm_a != 0 then tA(U2(sel.ri, dst, rb), i64 (as_int (fa.u.val)))
           else t0 (U3(sel.rr, dst, ra, rb)) end end
-          if sel.kind == RK_IOVF or sel.kind == RK_IMOD then bind_stub(H_BAIL, ovf_stub c) end
+          if sel.kind == RK_IOVF or sel.kind == RK_IMOD then bind_stub(BAIL, ovf_stub c) end
           js.s[dst] = typed TG_INT; js.s[dst].rep = REP_INT
         else
           if imm_b != 0 then tA(U2(sel.ri, dst, ra), i64 (as_int bv))
@@ -1929,7 +1928,7 @@ c.unit jit = do
     end
     t0 (U2(sel.rr, dst, ra))
     if intop != 0 then
-      if sel.kind == RK_INEG then bind_stub(H_BAIL, ovf_stub c) end
+      if sel.kind == RK_INEG then bind_stub(BAIL, ovf_stub c) end
       js.s[dst] = typed TG_INT; js.s[dst].rep = REP_INT
     else js.s[dst] = typed (sel.res_tag) end
     if jit_nofacts != 0 then js.s[dst] = dyn () end
@@ -2123,7 +2122,7 @@ c.unit jit = do
     var JitState wk = undef
     js_copy(ref wk, js); widen_shapes(ref wk, -1); ret_key(ref wk, ref wk, next)
     tA(UOP_CHECK_EPOCH_FP, lit(u64, "8ull") * u64 ep_slot)
-    bind_edge(ref wk, H_BAIL)
+    bind_edge(ref wk, BAIL)
   end
 
   static fun check_meta_hook(c: ptr Ctx, m: ptr ObjTable, sym: u32, out: ptr (ptr ObjClosure)): int =
@@ -2439,13 +2438,13 @@ c.unit jit = do
       normalize (ref ek)
       if real_tail != 0 then
         tile(UOP_TAILCALL_STATIC, 0, 0, 0, 0, u64 (uintptr (q.closure)))
-        bind_edge(ref ek, H_TARGET); ubuf_flush (); c.ended = 1; return
+        bind_edge(ref ek, TARGET); ubuf_flush (); c.ended = 1; return
       end
       let save_ep = int (is_tail == 0 and jit_nofacts == 0 and q.shape_pure == 0 and has_surviving_shapes(js, sm, was) != 0 and extent js + u32 ns + 1 < 255)
       let ep_slot = extent js + u32 ns
       if save_ep != 0 then tA(UOP_SAVE_EPOCH_FP, lit(u64, "8ull") * u64 ep_slot) end
       tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 (ep_slot + u32 save_ep), 0, 0, 0, u64 (uintptr (q.closure)))
-      bind_code(H_BAIL, error_stack_code); bind_edge(ref ek, H_TARGET); ubuf_flush ()
+      bind_code(BAIL, error_stack_code); bind_edge(ref ek, TARGET); ubuf_flush ()
       js.depth = 0
       for k in range(1, 8) do if (u32 sm & (u32 1 << k)) == 0 and (is_live (ref (js.s[k])) != 0 or js.s[k].kind == K_VVIEW or (u32 after & (u32 1 << k)) == 0) then js.s[k] = dead () end end
       if q.shape_pure == 0 and save_ep == 0 then widen_saved js end
@@ -2462,7 +2461,7 @@ c.unit jit = do
     var JitState ek = undef; if direct_boxed == 0 then entry_key(ref ek, q, js) end
     if real_tail != 0 then
       if cr >= 0 then t0 (U1(UOP_TAILCALL_CLO, cr)) else tile(UOP_TAILCALL_STATIC, 0, 0, 0, 0, u64 (uintptr const_clo)) end
-      if direct_boxed != 0 then bind_code(H_TARGET, q.entry) else bind_edge(ref ek, H_TARGET) end
+      if direct_boxed != 0 then bind_code(TARGET, q.entry) else bind_edge(ref ek, TARGET) end
       ubuf_flush (); c.ended = 1; return
     end
     var u8 sm = 0; var (arr Slot 8) was = zero; memcpy(was, js.s, sizeof was)
@@ -2472,8 +2471,8 @@ c.unit jit = do
     if save_ep != 0 then tA(UOP_SAVE_EPOCH_FP, lit(u64, "8ull") * u64 ep_slot) end
     if cr >= 0 then tA(U1(UOP_CALL_CLO, cr), lit(u64, "8ull") * u64 (ep_slot + u32 save_ep))
     else tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 (ep_slot + u32 save_ep), 0, 0, 0, u64 (uintptr const_clo)) end
-    bind_code(H_BAIL, error_stack_code)
-    if direct_boxed != 0 then bind_code(H_TARGET, q.entry) else bind_edge(ref ek, H_TARGET) end
+    bind_code(BAIL, error_stack_code)
+    if direct_boxed != 0 then bind_code(TARGET, q.entry) else bind_edge(ref ek, TARGET) end
     ubuf_flush ()
     js.depth = 0
     for k in range(1, 8) do if (u32 sm & (u32 1 << k)) == 0 and (is_live (ref (js.s[k])) != 0 or js.s[k].kind == K_VVIEW or (u32 after & (u32 1 << k)) == 0) then js.s[k] = dead () end end
@@ -2518,14 +2517,14 @@ c.unit jit = do
     if slot_tag (ref (js.s[cr])) != TG_CLOSURE then
       if real_tail != 0 and (g_prog.has_meta != 0 or g_prog.has_meta_root != 0) then
         let ms = emit_meta_tail_stub(cr, nargs, extent js, livemask js, rawmask js)
-        t0 (U1(UOP_GUARD_CLOSURE, cr)); bind_code(H_BAIL, ms)
+        t0 (U1(UOP_GUARD_CLOSURE, cr)); bind_code(BAIL, ms)
       else
         t0 (U1(UOP_GUARD_CLOSURE, cr))
-        let e = new_stub(SK_ERR_CALL, js); e.aux = u8 cr; bind_stub(H_BAIL, e)
+        let e = new_stub(SK_ERR_CALL, js); e.aux = u8 cr; bind_stub(BAIL, e)
       end
     end
     tA(U1(UOP_GUARD_ARITY, cr), nargs)
-    let ea = new_stub(SK_ERR_ARITY, js); ea.aux = u8 cr; ea.aux2 = u8 nargs; bind_stub(H_BAIL, ea)
+    let ea = new_stub(SK_ERR_ARITY, js); ea.aux = u8 cr; ea.aux2 = u8 nargs; bind_stub(BAIL, ea)
     js.depth = 0
     if real_tail != 0 then t0 (U1(UOP_TAILCALL_DYN, cr)); ubuf_flush (); c.ended = 1; return end
     var u8 sm = 0; var (arr Slot 8) was = zero; memcpy(was, js.s, sizeof was)
@@ -2535,7 +2534,7 @@ c.unit jit = do
     let ep_slot = extent js + u32 ns
     if save_ep != 0 then tA(UOP_SAVE_EPOCH_FP, lit(u64, "8ull") * u64 ep_slot) end
     tA(U1(UOP_CALL_DYN, cr), lit(u64, "8ull") * u64 (ep_slot + u32 save_ep))
-    bind_code(H_BAIL, error_stack_code)
+    bind_code(BAIL, error_stack_code)
     for k in range(1, 8) do if (u32 sm & (u32 1 << k)) == 0 and (is_live (ref (js.s[k])) != 0 or js.s[k].kind == K_VVIEW or (u32 after & (u32 1 << k)) == 0) then js.s[k] = dead () end end
     if save_ep == 0 then widen_saved js end
     reload_window(js, extent js, sm, null, was, save_ep, 0)
@@ -2592,7 +2591,7 @@ c.unit jit = do
           if sm_ok != 0 then
             guard_shape_k(c, g_grow_ns, gs); to_ptr(c, o)
             tK(U1(UOP_GUARD_GROW_STD_ITER, phys(js, o)), uintptr g_string_meta)
-            bind_stub(H_BAIL, bail_stub c); set_const(js, o, fv); return
+            bind_stub(BAIL, bail_stub c); set_const(js, o, fv); return
           end
         end
       end
@@ -2884,10 +2883,10 @@ c.unit jit = do
         end
         if bslot < 255 then
           if bslot == extent js then js.vspill = js.vspill + 1 end
-          tAK(U3(UOP_GROW_GET_ELEM_PTR, dst, rg, ri), lit(u64, "8ull") * u64 bslot, uintptr cs); bind_code(H_BAIL, error_bounds_code)
+          tAK(U3(UOP_GROW_GET_ELEM_PTR, dst, rg, ri), lit(u64, "8ull") * u64 bslot, uintptr cs); bind_code(BAIL, error_bounds_code)
           js.s[dst] = mk(K_VVIEW, TG_GROW, u32 GK_RAW | (cs.cid << 8), 0); js.s[dst].src = u8 bslot; js.s[dst].rep = REP_PTR
         else
-          tGC(U3(UOP_GROW_GET_CSTRUCT, dst, rg, ri), js, uintptr cs, 0); bind_code(H_BAIL, error_bounds_code)
+          tGC(U3(UOP_GROW_GET_CSTRUCT, dst, rg, ri), js, uintptr cs, 0); bind_code(BAIL, error_bounds_code)
           js.s[dst] = mk(K_SHAPE, TG_GROW, u32 GK_RAW | (cs.cid << 8), 0); js.s[dst].rep = REP_PTR
         end
         pop_slot js; return
@@ -2899,13 +2898,13 @@ c.unit jit = do
       let rg = phys(js, g); let ri = phys(js, idx)
       retire_operands(js, dst, g, idx)
       if kind == GK_F64 then
-        t0 (UFGG(UOP_GROW_GET_F64, int (FHOME[dst]), rg, ri)); bind_code(H_BAIL, error_bounds_code)
+        t0 (UFGG(UOP_GROW_GET_F64, int (FHOME[dst]), rg, ri)); bind_code(BAIL, error_bounds_code)
         js.s[dst] = typed TG_DBL; js.s[dst].rep = REP_F
       else if kind == GK_U8 or kind == GK_I32 then
-        t0 (U3(select(kind == GK_U8, UOP_GROW_GET_U8, UOP_GROW_GET_I32), dst, rg, ri)); bind_code(H_BAIL, error_bounds_code)
+        t0 (U3(select(kind == GK_U8, UOP_GROW_GET_U8, UOP_GROW_GET_I32), dst, rg, ri)); bind_code(BAIL, error_bounds_code)
         js.s[dst] = typed TG_INT; js.s[dst].rep = REP_INT
       else
-        t0 (U3(UOP_GROW_GET_VAL, dst, rg, ri)); bind_code(H_BAIL, error_bounds_code)
+        t0 (U3(UOP_GROW_GET_VAL, dst, rg, ri)); bind_code(BAIL, error_bounds_code)
         js.s[dst] = dyn ()
       end end
       if jit_nofacts != 0 then box_reg(js, dst); js.s[dst] = dyn () end
@@ -2945,7 +2944,7 @@ c.unit jit = do
       if kind == GK_F64 then
         var u32 used = 0; let fv = place_f(c, val, tv, ref used)
         if fv >= 0 then
-          t0 (UGGF(UOP_GROW_SET_F64, rg, ri, fv)); bind_code(H_BAIL, error_bounds_code)
+          t0 (UGGF(UOP_GROW_SET_F64, rg, ri, fv)); bind_code(BAIL, error_bounds_code)
           pop_slot js; pop_slot js; pop_slot js; return
         end
       else if kind == GK_U8 or kind == GK_I32 then
@@ -2955,14 +2954,14 @@ c.unit jit = do
           if js.s[val].kind == K_CONST then materialize_const(js, val, 0) end
           t0 (U3(select(kind == GK_U8, UOP_GROW_SET_U8, UOP_GROW_SET_I32), rg, ri, phys(js, val)))
         end
-        bind_code(H_BAIL, error_bounds_code); pop_slot js; pop_slot js; pop_slot js; return
+        bind_code(BAIL, error_bounds_code); pop_slot js; pop_slot js; pop_slot js; return
       else
         if (fact(js, val)).kind == K_CONST then
           tK(U2(UOP_GROW_SET_VAL_K, rg, ri), (fact(js, val)).u.val)
         else
           to_box(c, val); t0 (U3(UOP_GROW_SET_VAL, rg, ri, phys(js, val)))
         end
-        bind_code(H_BAIL, error_bounds_code); pop_slot js; pop_slot js; pop_slot js; return
+        bind_code(BAIL, error_bounds_code); pop_slot js; pop_slot js; pop_slot js; return
       end end
     end
     flush_vrets_for_hook js; to_box(c, g); to_box(c, idx); to_box(c, val)
@@ -3058,7 +3057,7 @@ c.unit jit = do
         if cur_t == wt then pop_slot js; return end
         if cur_t == 0 and fv.kind == K_DYN then
           let rv = phys(js, v)
-          t0 (U1(guard_of_tag[wt], rv)); bind_code(H_BAIL, error_type_code)
+          t0 (U1(guard_of_tag[wt], rv)); bind_code(BAIL, error_type_code)
           fv[0] = typed wt; pop_slot js; return
         end
       else if tid == TY_STR then
@@ -3078,8 +3077,8 @@ c.unit jit = do
           if fv.kind == K_SHAPE and fv.tag == TG_GROW and fv.u.shape == exp_aux then pop_slot js; return end
           if fv.kind == K_DYN or (fv.kind == K_TYPED and fv.tag == TG_GROW) then
             let rv = phys(js, v); let is_p = int (js.s[rv].rep == REP_PTR)
-            if is_p == 0 and slot_tag fv != TG_GROW then t0 (U1(UOP_GUARD_GROW, rv)); bind_code(H_BAIL, error_type_code) end
-            tA(U1(select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE), rv), exp_aux); bind_code(H_BAIL, error_type_code)
+            if is_p == 0 and slot_tag fv != TG_GROW then t0 (U1(UOP_GUARD_GROW, rv)); bind_code(BAIL, error_type_code) end
+            tA(U1(select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE), rv), exp_aux); bind_code(BAIL, error_type_code)
             let r0_ = fv.rep; fv[0] = mk(K_SHAPE, TG_GROW, exp_aux, 0); fv.rep = r0_
             note_loc_fact(js, rv); pop_slot js; return
           end
@@ -3094,8 +3093,8 @@ c.unit jit = do
             if ptag == TG_TABLE then
               let po = select(is_p != 0, (ptr ObjTable) (uintptr (c.peek[rv])), as_ptr(ObjTable, c.peek[rv]))
               if shape_satisfies_type(po.h.aux, tt) != 0 then
-                if is_p == 0 and slot_tag fv != TG_TABLE then t0 (U1(UOP_GUARD_TABLE, rv)); bind_stub(H_BAIL, bail_stub c) end
-                tA(U1(select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE), rv), po.h.aux); bind_stub(H_BAIL, bail_stub c)
+                if is_p == 0 and slot_tag fv != TG_TABLE then t0 (U1(UOP_GUARD_TABLE, rv)); bind_stub(BAIL, bail_stub c) end
+                tA(U1(select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE), rv), po.h.aux); bind_stub(BAIL, bail_stub c)
                 let r0_ = fv.rep; fv[0] = mk(K_SHAPE, TG_TABLE, po.h.aux, 0); fv.rep = r0_
                 pop_slot js; return
               end
@@ -3453,8 +3452,8 @@ c.unit jit = do
       let clo = select(is_p != 0, (ptr ObjClosure) (uintptr (c.peek[r])), as_ptr(ObjClosure, c.peek[r]))
       let q = (ptr Proto) (clo.proto)
       if int (q.nargs) == nargs and q.vararg == 0 then
-        if is_p == 0 and slot_tag f != TG_CLOSURE then t0 (U1(UOP_GUARD_CLOSURE, r)); bind_stub(H_BAIL, bail_stub c) end
-        tK(U1(select(is_p != 0, UOP_GUARD_PROTO_P, UOP_GUARD_PROTO), r), uintptr q); bind_stub(H_BAIL, bail_stub c)
+        if is_p == 0 and slot_tag f != TG_CLOSURE then t0 (U1(UOP_GUARD_CLOSURE, r)); bind_stub(BAIL, bail_stub c) end
+        tK(U1(select(is_p != 0, UOP_GUARD_PROTO_P, UOP_GUARD_PROTO), r), uintptr q); bind_stub(BAIL, bail_stub c)
         if q.cfunc != null then pop_slot js; call_known(c, clo, q, -1, next, is_tail); return end
         js.s[r] = mk(K_CLOSURE, TG_CLOSURE, u32 (q.id), 0); js.s[r].rep = select(is_p != 0, u8 REP_PTR, u8 REP_BOX)
         note_loc_fact(js, r); call_known(c, null, q, top, next, is_tail); return
@@ -3468,8 +3467,8 @@ c.unit jit = do
       let aid = act.h.aux >> 8
       if aid != 0 and ((ak == u32 ACT_CFN and ((ptr CFnSpec) (act.state)).jit_ok != 0 and int (act.nargs) == nargs) or
                        (ak == u32 ACT_CSTRUCT and nargs == 1)) then
-        if slot_tag f != TG_ACTOR then t0 (U1(UOP_GUARD_ACTOR, r)); bind_stub(H_BAIL, bail_stub c) end
-        tA(U1(UOP_GUARD_SHAPE, r), act.h.aux); bind_stub(H_BAIL, bail_stub c)
+        if slot_tag f != TG_ACTOR then t0 (U1(UOP_GUARD_ACTOR, r)); bind_stub(BAIL, bail_stub c) end
+        tA(U1(UOP_GUARD_SHAPE, r), act.h.aux); bind_stub(BAIL, bail_stub c)
         js.s[r] = mk(K_SHAPE, TG_ACTOR, act.h.aux, 0); js.s[r].rep = REP_BOX
         note_loc_fact(js, r)
         if try_emit_ffi_actor(c, act, nargs, next, is_tail) != 0 then return end
@@ -3480,8 +3479,8 @@ c.unit jit = do
       let tbl = select(is_p != 0, (ptr ObjTable) (uintptr (c.peek[r])), as_ptr(ObjTable, c.peek[r]))
       let sh = tbl.h.aux; let m = shape_meta sh
       if m != null then
-        if is_p == 0 and slot_tag f != TG_TABLE then t0 (U1(UOP_GUARD_TABLE, r)); bind_stub(H_BAIL, bail_stub c) end
-        tA(U1(select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE), r), sh); bind_stub(H_BAIL, bail_stub c)
+        if is_p == 0 and slot_tag f != TG_TABLE then t0 (U1(UOP_GUARD_TABLE, r)); bind_stub(BAIL, bail_stub c) end
+        tA(U1(select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE), r), sh); bind_stub(BAIL, bail_stub c)
         js.s[r] = mk(K_SHAPE, TG_TABLE, sh, 0); js.s[r].rep = select(is_p != 0, u8 REP_PTR, u8 REP_BOX)
         note_loc_fact(js, r)
         var (ptr ObjClosure) hclo = null
@@ -3578,7 +3577,7 @@ c.unit jit = do
     if js.entry != 0 then
       if js.proto.nlocals <= 8 then t0 (UOP_PROLOGUE_0 + (UOP_PROLOGUE_1 - UOP_PROLOGUE_0) * int (js.proto.nlocals))
       else tA(UOP_PROLOGUE, js.proto.nlocals) end
-      bind_code(H_BAIL, error_stack_code)
+      bind_code(BAIL, error_stack_code)
       js.entry = 0
       slot_init_locals(js.loc, u32 (js.proto.nlocals))
       memset(js.sloc, 0, usize NREGS); js.vspill = 0; js.clo_const = 0; clear_vrets js
@@ -3821,7 +3820,7 @@ c.unit jit = do
             var u32 gk = 0; let wg = want_gkind(c, top, ref gk); if wg == 0 then break () end
             if wg > 0 then
               to_ptr(c, top); guard_shape_k(c, g_string_meta, g_string_meta.h.aux)
-              tK(U1(UOP_GUARD_GROW_STD_ITER, phys(js, top)), uintptr g_string_meta); bind_stub(H_BAIL, bail_stub c)
+              tK(U1(UOP_GUARD_GROW_STD_ITER, phys(js, top)), uintptr g_string_meta); bind_stub(BAIL, bail_stub c)
               if try_inline_meta(c, (grow_iter_proto ()).closure, ref top, 1, top, js.depth, next) != 0 then break () end
             end
           end

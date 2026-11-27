@@ -304,8 +304,6 @@ static uint8_t *emit_pending(const PendingOp *op);
 static void ubuf_step(void);
 static void ubuf_flush(void);
 static uint8_t *tile(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, uint64_t K2);
-static void bind_stub(int sym, StubInfo *si);
-static void bind_code(int sym, const void *t);
 static Site emit_jmp(const void *target);
 static void emit_mov(int d, int s);
 static void emit_movimm(int d, Val v);
@@ -429,6 +427,10 @@ static void prof_add_agg(ProfAgg **arrp, uint32_t *np, uint32_t *capp, const cha
 static uint64_t prof_variants(int ng, int nf);
 static void prof_dump_table(FILE *f, const char *title, ProfAgg *a, uint32_t n, int limit);
 void jit_print_profile(FILE *f);
+static void bind_code__target(const void *t);
+static void bind_stub__bail(StubInfo *si);
+static void bind_stub__target(StubInfo *si);
+static void bind_code__bail(const void *t);
 
 #include "stencils_gen.h"
 _Static_assert(ST_COUNT == UOP__COUNT, "stencil table and micro-op table disagree");
@@ -2209,16 +2211,18 @@ static uint8_t *emit_pending(const PendingOp *op) {
   uint8_t *p = emit_at(ecur, *eend, op->id, op->hv, 1);
   for (int i = 0; i < g_nsites; i++) {
     Site s = g_sites[i];
-    if ((int)s.sym == H_TARGET) {
-      if (op->t_code != NULL) {
-        patch_site(&s, op->t_code);
-      } else {
-        if (op->t_stub != NULL) {
-          stub_site(op->t_stub, s);
+    switch ((int)s.sym) {
+      case H_TARGET: {
+        if (op->t_code != NULL) {
+          patch_site(&s, op->t_code);
+        } else {
+          if (op->t_stub != NULL) {
+            stub_site(op->t_stub, s);
+          }
         }
+        break;
       }
-    } else {
-      if ((int)s.sym == H_BAIL) {
+      case H_BAIL: {
         if (op->b_code != NULL) {
           patch_site(&s, op->b_code);
         } else {
@@ -2226,16 +2230,17 @@ static uint8_t *emit_pending(const PendingOp *op) {
             stub_site(op->b_stub, s);
           }
         }
-      } else {
-        if ((int)s.sym == H_BAIL2) {
-          if (op->b2_code != NULL) {
-            patch_site(&s, op->b2_code);
-          } else {
-            if (op->b2_stub != NULL) {
-              stub_site(op->b2_stub, s);
-            }
+        break;
+      }
+      case H_BAIL2: {
+        if (op->b2_code != NULL) {
+          patch_site(&s, op->b2_code);
+        } else {
+          if (op->b2_stub != NULL) {
+            stub_site(op->b2_stub, s);
           }
         }
+        break;
       }
     }
   }
@@ -2287,64 +2292,6 @@ static uint8_t *tile(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, uin
   return *ecur;
 }
 
-static void bind_stub(int sym, StubInfo *si) {
-  if (dry != 0) {
-    return;
-  }
-  if (unbuf > 0) {
-    PendingOp *p = &ubuf[unbuf - 1];
-    if (sym == H_TARGET) {
-      p->t_stub = si;
-    } else {
-      if (sym == H_BAIL) {
-        p->b_stub = si;
-      } else {
-        if (sym == H_BAIL2) {
-          p->b2_stub = si;
-        }
-      }
-    }
-    return;
-  }
-  Site s[16] = {0};
-  int n = 0;
-  for (int i = 0; i < g_nsites; i++) {
-    if ((int)g_sites[i].sym == sym) {
-      s[n] = g_sites[i];
-      n = n + 1;
-    }
-  }
-  for (int i = 0; i < n; i++) {
-    stub_site(si, s[i]);
-  }
-}
-
-static void bind_code(int sym, const void *t) {
-  if (dry != 0) {
-    return;
-  }
-  if (unbuf > 0) {
-    PendingOp *p = &ubuf[unbuf - 1];
-    if (sym == H_TARGET) {
-      p->t_code = t;
-    } else {
-      if (sym == H_BAIL) {
-        p->b_code = t;
-      } else {
-        if (sym == H_BAIL2) {
-          p->b2_code = t;
-        }
-      }
-    }
-    return;
-  }
-  for (int i = 0; i < g_nsites; i++) {
-    if ((int)g_sites[i].sym == sym) {
-      patch_site(&g_sites[i], t);
-    }
-  }
-}
-
 static Site emit_jmp(const void *target) {
   Site z = {0};
   if (dry != 0) {
@@ -2352,7 +2299,7 @@ static Site emit_jmp(const void *target) {
   }
   if ((target != NULL) && (jit_nosuper == 0)) {
     tile(UOP_JMP, 0, 0, 0, 0, 0);
-    bind_code(H_TARGET, target);
+    bind_code__target(target);
     ubuf_flush();
     return z;
   }
@@ -3332,7 +3279,7 @@ static int want_tag(Ctx *c, int i) {
     int r = phys(js, i);
     t = val_tag(c->peek[r]);
     tile(guard_of_tag[t] + r, 0, 0, 0, 0, 0);
-    bind_stub(H_BAIL, bail_stub(c));
+    bind_stub__bail(bail_stub(c));
     f[0] = typed(t);
     note_loc_fact(js, r);
     return t;
@@ -3352,7 +3299,7 @@ static void guard_shape_k(Ctx *c, const void *obj, uint32_t sh) {
     }
   }
   tile(UOP_GUARD_SHAPE_K, (uint64_t)sh, 0, 0, (uint64_t)a, 0);
-  bind_stub(H_BAIL, bail_stub(c));
+  bind_stub__bail(bail_stub(c));
   if (jit_nofacts != 0) {
     return;
   }
@@ -3394,7 +3341,7 @@ static int want_shape(Ctx *c, int i, uint32_t *shape) {
     ObjHeader *o = (js->s[r].rep == REP_PTR) ? (ObjHeader *)(uintptr_t)c->peek[r] : (ObjHeader *)AS_PTR(c->peek[r]);
     shape[0] = o->aux;
     tile(((js->s[r].rep == REP_PTR) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + r, (uint64_t)shape[0], 0, 0, 0, 0);
-    bind_stub(H_BAIL, bail_stub(c));
+    bind_stub__bail(bail_stub(c));
     uint8_t r0_ = f->rep;
     f[0] = mk(K_SHAPE, TG_TABLE, shape[0], 0);
     f->rep = r0_;
@@ -3426,7 +3373,7 @@ static int want_gkind(Ctx *c, int i, uint32_t *kind) {
     ObjHeader *o = (js->s[r].rep == REP_PTR) ? (ObjHeader *)(uintptr_t)c->peek[r] : (ObjHeader *)AS_PTR(c->peek[r]);
     kind[0] = o->aux;
     tile(((js->s[r].rep == REP_PTR) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + r, (uint64_t)kind[0], 0, 0, 0, 0);
-    bind_stub(H_BAIL, bail_stub(c));
+    bind_stub__bail(bail_stub(c));
     uint8_t r0_ = f->rep;
     f[0] = mk(K_SHAPE, TG_GROW, kind[0], 0);
     f->rep = r0_;
@@ -3689,9 +3636,9 @@ static void branch(Ctx *c, int st_id, uint64_t A, const int *cr, int ncr_npop, u
     StubInfo *tsi = (tv != NULL) ? (StubInfo *)NULL : new_stub(SK_EDGE, &kt);
     tile(st_id, (uint64_t)A, 0, 0, 0, 0);
     if (tv != NULL) {
-      bind_code(H_TARGET, tv);
+      bind_code__target(tv);
     } else {
-      bind_stub(H_TARGET, tsi);
+      bind_stub__target(tsi);
     }
   } else {
     st.splits = st.splits + 1;
@@ -3716,7 +3663,7 @@ static void branch(Ctx *c, int st_id, uint64_t A, const int *cr, int ncr_npop, u
     ecur = oc;
     eend = oe;
     tile(st_id, (uint64_t)A, 0, 0, 0, 0);
-    bind_code(H_TARGET, adapter);
+    bind_code__target(adapter);
     ubuf_flush();
     pop_and_flush(js, npop, back);
   }
@@ -3898,7 +3845,7 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
           }
         }
         if ((sel.kind == RK_IOVF) || (sel.kind == RK_IMOD)) {
-          bind_stub(H_BAIL, ovf_stub(c));
+          bind_stub__bail(ovf_stub(c));
         }
         js->s[dst] = typed(TG_INT);
         js->s[dst].rep = REP_INT;
@@ -4157,7 +4104,7 @@ static void prim1(Ctx *c, int p, int dst, int a, uint32_t next) {
   tile(sel.rr + dst * NREGS + ra, 0, 0, 0, 0, 0);
   if (intop != 0) {
     if (sel.kind == RK_INEG) {
-      bind_stub(H_BAIL, ovf_stub(c));
+      bind_stub__bail(ovf_stub(c));
     }
     js->s[dst] = typed(TG_INT);
     js->s[dst].rep = REP_INT;
@@ -4534,9 +4481,9 @@ static void check_epoch_after_call(JitState *js, uint32_t ep_slot, uint32_t next
   tile(UOP_CHECK_EPOCH_FP, (uint64_t)(8ull * (uint64_t)ep_slot), 0, 0, 0, 0);
   uint8_t *tv = vlookup(&wk);
   if (tv != NULL) {
-    bind_code(H_BAIL, tv);
+    bind_code__bail(tv);
   } else {
-    bind_stub(H_BAIL, new_stub(SK_EDGE, &wk));
+    bind_stub__bail(new_stub(SK_EDGE, &wk));
   }
 }
 
@@ -5059,9 +5006,9 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
       tile(UOP_TAILCALL_STATIC, 0, 0, 0, 0, (uint64_t)(uintptr_t)q->closure);
       uint8_t *tv = vlookup(&ek);
       if (tv != NULL) {
-        bind_code(H_TARGET, tv);
+        bind_code__target(tv);
       } else {
-        bind_stub(H_TARGET, new_stub(SK_EDGE, &ek));
+        bind_stub__target(new_stub(SK_EDGE, &ek));
       }
       ubuf_flush();
       c->ended = 1;
@@ -5073,12 +5020,12 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
       tile(UOP_SAVE_EPOCH_FP, (uint64_t)(8ull * (uint64_t)ep_slot), 0, 0, 0, 0);
     }
     tile(UOP_CALL_STATIC, 8ull * (uint64_t)(ep_slot + (uint32_t)save_ep), 0, 0, 0, (uint64_t)(uintptr_t)q->closure);
-    bind_code(H_BAIL, error_stack_code);
+    bind_code__bail(error_stack_code);
     uint8_t *tv = vlookup(&ek);
     if (tv != NULL) {
-      bind_code(H_TARGET, tv);
+      bind_code__target(tv);
     } else {
-      bind_stub(H_TARGET, new_stub(SK_EDGE, &ek));
+      bind_stub__target(new_stub(SK_EDGE, &ek));
     }
     ubuf_flush();
     js->depth = 0;
@@ -5124,13 +5071,13 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
       tile(UOP_TAILCALL_STATIC, 0, 0, 0, 0, (uint64_t)(uintptr_t)const_clo);
     }
     if (direct_boxed != 0) {
-      bind_code(H_TARGET, q->entry);
+      bind_code__target(q->entry);
     } else {
       uint8_t *tv = vlookup(&ek);
       if (tv != NULL) {
-        bind_code(H_TARGET, tv);
+        bind_code__target(tv);
       } else {
-        bind_stub(H_TARGET, new_stub(SK_EDGE, &ek));
+        bind_stub__target(new_stub(SK_EDGE, &ek));
       }
     }
     ubuf_flush();
@@ -5151,15 +5098,15 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
   } else {
     tile(UOP_CALL_STATIC, 8ull * (uint64_t)(ep_slot + (uint32_t)save_ep), 0, 0, 0, (uint64_t)(uintptr_t)const_clo);
   }
-  bind_code(H_BAIL, error_stack_code);
+  bind_code__bail(error_stack_code);
   if (direct_boxed != 0) {
-    bind_code(H_TARGET, q->entry);
+    bind_code__target(q->entry);
   } else {
     uint8_t *tv = vlookup(&ek);
     if (tv != NULL) {
-      bind_code(H_TARGET, tv);
+      bind_code__target(tv);
     } else {
-      bind_stub(H_TARGET, new_stub(SK_EDGE, &ek));
+      bind_stub__target(new_stub(SK_EDGE, &ek));
     }
   }
   ubuf_flush();
@@ -5245,19 +5192,19 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     if ((real_tail != 0) && ((g_prog->has_meta != 0) || (g_prog->has_meta_root != 0))) {
       uint8_t *ms = emit_meta_tail_stub(cr, nargs, extent(js), livemask(js), rawmask(js));
       tile(UOP_GUARD_CLOSURE + cr, 0, 0, 0, 0, 0);
-      bind_code(H_BAIL, ms);
+      bind_code__bail(ms);
     } else {
       tile(UOP_GUARD_CLOSURE + cr, 0, 0, 0, 0, 0);
       StubInfo *e = new_stub(SK_ERR_CALL, js);
       e->aux = (uint8_t)cr;
-      bind_stub(H_BAIL, e);
+      bind_stub__bail(e);
     }
   }
   tile(UOP_GUARD_ARITY + cr, (uint64_t)nargs, 0, 0, 0, 0);
   StubInfo *ea = new_stub(SK_ERR_ARITY, js);
   ea->aux = (uint8_t)cr;
   ea->aux2 = (uint8_t)nargs;
-  bind_stub(H_BAIL, ea);
+  bind_stub__bail(ea);
   js->depth = 0;
   if (real_tail != 0) {
     tile(UOP_TAILCALL_DYN + cr, 0, 0, 0, 0, 0);
@@ -5276,7 +5223,7 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     tile(UOP_SAVE_EPOCH_FP, (uint64_t)(8ull * (uint64_t)ep_slot), 0, 0, 0, 0);
   }
   tile(UOP_CALL_DYN + cr, (uint64_t)(8ull * (uint64_t)(ep_slot + (uint32_t)save_ep)), 0, 0, 0, 0);
-  bind_code(H_BAIL, error_stack_code);
+  bind_code__bail(error_stack_code);
   for (int i = 1; i < 8; i++) {
     if ((((uint32_t)sm & ((uint32_t)1 << i)) == 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW) || (((uint32_t)after & ((uint32_t)1 << i)) == 0))) {
       js->s[i] = dead();
@@ -5374,7 +5321,7 @@ static void getf(Ctx *c, uint32_t sym) {
           guard_shape_k(c, g_grow_ns, gs);
           to_ptr(c, o);
           tile(UOP_GUARD_GROW_STD_ITER + phys(js, o), 0, 0, 0, (uint64_t)(uintptr_t)g_string_meta, 0);
-          bind_stub(H_BAIL, bail_stub(c));
+          bind_stub__bail(bail_stub(c));
           set_const(js, o, fv);
           return;
         }
@@ -5911,13 +5858,13 @@ static void geti(Ctx *c, uint32_t next) {
           js->vspill = js->vspill + 1;
         }
         tile(UOP_GROW_GET_ELEM_PTR + (dst * NREGS + rg) * NREGS + ri, (uint64_t)(8ull * (uint64_t)bslot), 0, 0, (uint64_t)(uintptr_t)cs, 0);
-        bind_code(H_BAIL, error_bounds_code);
+        bind_code__bail(error_bounds_code);
         js->s[dst] = mk(K_VVIEW, TG_GROW, (uint32_t)GK_RAW | (cs->cid << 8), 0);
         js->s[dst].src = (uint8_t)bslot;
         js->s[dst].rep = REP_PTR;
       } else {
         tile(UOP_GROW_GET_CSTRUCT + (dst * NREGS + rg) * NREGS + ri, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)(uintptr_t)cs, (uint64_t)0);
-        bind_code(H_BAIL, error_bounds_code);
+        bind_code__bail(error_bounds_code);
         js->s[dst] = mk(K_SHAPE, TG_GROW, (uint32_t)GK_RAW | (cs->cid << 8), 0);
         js->s[dst].rep = REP_PTR;
       }
@@ -5935,18 +5882,18 @@ static void geti(Ctx *c, uint32_t next) {
     retire_operands(js, dst, g, idx);
     if (kind == GK_F64) {
       tile(UOP_GROW_GET_F64 + ((int)FHOME[dst] * NREGS + rg) * NREGS + ri, 0, 0, 0, 0, 0);
-      bind_code(H_BAIL, error_bounds_code);
+      bind_code__bail(error_bounds_code);
       js->s[dst] = typed(TG_DBL);
       js->s[dst].rep = REP_F;
     } else {
       if ((kind == GK_U8) || (kind == GK_I32)) {
         tile(((kind == GK_U8) ? UOP_GROW_GET_U8 : UOP_GROW_GET_I32) + (dst * NREGS + rg) * NREGS + ri, 0, 0, 0, 0, 0);
-        bind_code(H_BAIL, error_bounds_code);
+        bind_code__bail(error_bounds_code);
         js->s[dst] = typed(TG_INT);
         js->s[dst].rep = REP_INT;
       } else {
         tile(UOP_GROW_GET_VAL + (dst * NREGS + rg) * NREGS + ri, 0, 0, 0, 0, 0);
-        bind_code(H_BAIL, error_bounds_code);
+        bind_code__bail(error_bounds_code);
         js->s[dst] = dyn();
       }
     }
@@ -6031,7 +5978,7 @@ static void seti(Ctx *c, uint32_t next) {
       int fv = place_f(c, val, tv, &used);
       if (fv >= 0) {
         tile(UOP_GROW_SET_F64 + (rg * NREGS + ri) * NFREGS + fv, 0, 0, 0, 0, 0);
-        bind_code(H_BAIL, error_bounds_code);
+        bind_code__bail(error_bounds_code);
         pop_slot(js);
         pop_slot(js);
         pop_slot(js);
@@ -6047,7 +5994,7 @@ static void seti(Ctx *c, uint32_t next) {
           }
           tile(((kind == GK_U8) ? UOP_GROW_SET_U8 : UOP_GROW_SET_I32) + (rg * NREGS + ri) * NREGS + phys(js, val), 0, 0, 0, 0, 0);
         }
-        bind_code(H_BAIL, error_bounds_code);
+        bind_code__bail(error_bounds_code);
         pop_slot(js);
         pop_slot(js);
         pop_slot(js);
@@ -6059,7 +6006,7 @@ static void seti(Ctx *c, uint32_t next) {
           to_box(c, val);
           tile(UOP_GROW_SET_VAL + (rg * NREGS + ri) * NREGS + phys(js, val), 0, 0, 0, 0, 0);
         }
-        bind_code(H_BAIL, error_bounds_code);
+        bind_code__bail(error_bounds_code);
         pop_slot(js);
         pop_slot(js);
         pop_slot(js);
@@ -6239,7 +6186,7 @@ static void check_type(Ctx *c) {
       if ((cur_t == 0) && (fv->kind == K_DYN)) {
         int rv = phys(js, v);
         tile(guard_of_tag[wt] + rv, 0, 0, 0, 0, 0);
-        bind_code(H_BAIL, error_type_code);
+        bind_code__bail(error_type_code);
         fv[0] = typed(wt);
         pop_slot(js);
         return;
@@ -6272,10 +6219,10 @@ static void check_type(Ctx *c) {
               int is_p = (int)(js->s[rv].rep == REP_PTR);
               if ((is_p == 0) && (slot_tag(fv) != TG_GROW)) {
                 tile(UOP_GUARD_GROW + rv, 0, 0, 0, 0, 0);
-                bind_code(H_BAIL, error_type_code);
+                bind_code__bail(error_type_code);
               }
               tile(((is_p != 0) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + rv, (uint64_t)exp_aux, 0, 0, 0, 0);
-              bind_code(H_BAIL, error_type_code);
+              bind_code__bail(error_type_code);
               uint8_t r0_ = fv->rep;
               fv[0] = mk(K_SHAPE, TG_GROW, exp_aux, 0);
               fv->rep = r0_;
@@ -6298,10 +6245,10 @@ static void check_type(Ctx *c) {
                 if (shape_satisfies_type(po->h.aux, tt) != 0) {
                   if ((is_p == 0) && (slot_tag(fv) != TG_TABLE)) {
                     tile(UOP_GUARD_TABLE + rv, 0, 0, 0, 0, 0);
-                    bind_stub(H_BAIL, bail_stub(c));
+                    bind_stub__bail(bail_stub(c));
                   }
                   tile(((is_p != 0) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + rv, (uint64_t)po->h.aux, 0, 0, 0, 0);
-                  bind_stub(H_BAIL, bail_stub(c));
+                  bind_stub__bail(bail_stub(c));
                   uint8_t r0_ = fv->rep;
                   fv[0] = mk(K_SHAPE, TG_TABLE, po->h.aux, 0);
                   fv->rep = r0_;
@@ -7277,10 +7224,10 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
     if (((int)q->nargs == nargs) && (q->vararg == 0)) {
       if ((is_p == 0) && (slot_tag(f) != TG_CLOSURE)) {
         tile(UOP_GUARD_CLOSURE + r, 0, 0, 0, 0, 0);
-        bind_stub(H_BAIL, bail_stub(c));
+        bind_stub__bail(bail_stub(c));
       }
       tile(((is_p != 0) ? UOP_GUARD_PROTO_P : UOP_GUARD_PROTO) + r, 0, 0, 0, (uint64_t)(uintptr_t)q, 0);
-      bind_stub(H_BAIL, bail_stub(c));
+      bind_stub__bail(bail_stub(c));
       if (q->cfunc != NULL) {
         pop_slot(js);
         call_known(c, clo, q, -1, next, is_tail);
@@ -7306,10 +7253,10 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
     if ((aid != 0) && (((ak == (uint32_t)ACT_CFN) && (((CFnSpec *)act->state)->jit_ok != 0) && ((int)act->nargs == nargs)) || ((ak == (uint32_t)ACT_CSTRUCT) && (nargs == 1)))) {
       if (slot_tag(f) != TG_ACTOR) {
         tile(UOP_GUARD_ACTOR + r, 0, 0, 0, 0, 0);
-        bind_stub(H_BAIL, bail_stub(c));
+        bind_stub__bail(bail_stub(c));
       }
       tile(UOP_GUARD_SHAPE + r, (uint64_t)act->h.aux, 0, 0, 0, 0);
-      bind_stub(H_BAIL, bail_stub(c));
+      bind_stub__bail(bail_stub(c));
       js->s[r] = mk(K_SHAPE, TG_ACTOR, act->h.aux, 0);
       js->s[r].rep = REP_BOX;
       note_loc_fact(js, r);
@@ -7327,10 +7274,10 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
     if (m != NULL) {
       if ((is_p == 0) && (slot_tag(f) != TG_TABLE)) {
         tile(UOP_GUARD_TABLE + r, 0, 0, 0, 0, 0);
-        bind_stub(H_BAIL, bail_stub(c));
+        bind_stub__bail(bail_stub(c));
       }
       tile(((is_p != 0) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + r, (uint64_t)sh, 0, 0, 0, 0);
-      bind_stub(H_BAIL, bail_stub(c));
+      bind_stub__bail(bail_stub(c));
       js->s[r] = mk(K_SHAPE, TG_TABLE, sh, 0);
       js->s[r].rep = (is_p != 0) ? (uint8_t)REP_PTR : (uint8_t)REP_BOX;
       note_loc_fact(js, r);
@@ -7488,7 +7435,7 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
     } else {
       tile(UOP_PROLOGUE, (uint64_t)js->proto->nlocals, 0, 0, 0, 0);
     }
-    bind_code(H_BAIL, error_stack_code);
+    bind_code__bail(error_stack_code);
     js->entry = 0;
     slot_init_locals(js->loc, (uint32_t)js->proto->nlocals);
     memset(js->sloc, 0, (size_t)NREGS);
@@ -7995,7 +7942,7 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
             to_ptr(c, top);
             guard_shape_k(c, g_string_meta, g_string_meta->h.aux);
             tile(UOP_GUARD_GROW_STD_ITER + phys(js, top), 0, 0, 0, (uint64_t)(uintptr_t)g_string_meta, 0);
-            bind_stub(H_BAIL, bail_stub(c));
+            bind_stub__bail(bail_stub(c));
             if (try_inline_meta(c, grow_iter_proto()->closure, &top, 1, top, js->depth, next) != 0) {
               break;
             }
@@ -8877,5 +8824,77 @@ void jit_print_profile(FILE *f) {
   free(s1);
   free(s2);
   free(s3);
+}
+
+static void bind_code__target(const void *t) {
+  if (dry != 0) {
+    return;
+  }
+  if (unbuf > 0) {
+    ubuf[unbuf - 1].t_code = t;
+    return;
+  }
+  for (int i = 0; i < g_nsites; i++) {
+    if ((int)g_sites[i].sym == H_TARGET) {
+      patch_site(&g_sites[i], t);
+    }
+  }
+}
+
+static void bind_stub__bail(StubInfo *si) {
+  if (dry != 0) {
+    return;
+  }
+  if (unbuf > 0) {
+    ubuf[unbuf - 1].b_stub = si;
+    return;
+  }
+  Site s[16] = {0};
+  int n = 0;
+  for (int i = 0; i < g_nsites; i++) {
+    if ((int)g_sites[i].sym == H_BAIL) {
+      s[n] = g_sites[i];
+      n = n + 1;
+    }
+  }
+  for (int i = 0; i < n; i++) {
+    stub_site(si, s[i]);
+  }
+}
+
+static void bind_stub__target(StubInfo *si) {
+  if (dry != 0) {
+    return;
+  }
+  if (unbuf > 0) {
+    ubuf[unbuf - 1].t_stub = si;
+    return;
+  }
+  Site s[16] = {0};
+  int n = 0;
+  for (int i = 0; i < g_nsites; i++) {
+    if ((int)g_sites[i].sym == H_TARGET) {
+      s[n] = g_sites[i];
+      n = n + 1;
+    }
+  }
+  for (int i = 0; i < n; i++) {
+    stub_site(si, s[i]);
+  }
+}
+
+static void bind_code__bail(const void *t) {
+  if (dry != 0) {
+    return;
+  }
+  if (unbuf > 0) {
+    ubuf[unbuf - 1].b_code = t;
+    return;
+  }
+  for (int i = 0; i < g_nsites; i++) {
+    if ((int)g_sites[i].sym == H_BAIL) {
+      patch_site(&g_sites[i], t);
+    }
+  }
 }
 
