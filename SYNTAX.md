@@ -376,6 +376,15 @@ end
 A program that defines no hook pays nothing: hooks are fields written literally, and constructs whose
 hook name appears nowhere in the program compile as if hooks did not exist.
 
+**Generation-time variables in staged control flow.** A symbolic `if` runs both arms at generation time,
+one after the other, and a symbolic loop runs its body once; the generated code decides at run time. So,
+as in partial evaluation, each arm starts from the same generation-time state: a plain `var` declared
+outside the construct and assigned in it is restored before the `else` arm, and its value must be the same
+(identity) in both arms — or, without an `else`, the same as on entry — and unchanged by a loop body.
+Otherwise generation stops with an error naming the variable. State that differs at run time is C state,
+declared with a type word (`var int r = 0`, whose assignments emit code). The check covers assignments made
+directly in the construct, not in functions called from it, and not mutations of tables.
+
 `lib/c.qz` builds C on this (SPEC §17.6):
 ```quartz
 import lib.c

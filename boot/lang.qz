@@ -3328,6 +3328,112 @@ c.unit lang = do
     put_label(f, lp2)
   end
 
+  -- ---- staged control flow and generation-time variables (SYNTAX §11) ----
+  -- A symbolic `if` runs its arms one after the other at generation time, and a symbolic loop runs its body
+  -- once. PE's rule for its own branches applies: each arm starts from the same generation-time state, and
+  -- the state must agree where they join. The plain (unworded) `var`s declared outside a staged construct
+  -- and assigned directly in it are saved on entry, restored between the arms, and compared (identity, no
+  -- hook) at the join; a difference is an error, since only C state (`var T x`) can differ at run time.
+  struct StageVar = [ vr = ptr Var, upv = int, t0 = int, t1 = int ]
+  struct StageSet = [ v = ptr StageVar, n = int, cap = int ]
+  static fun stage_put(s: ptr StageSet, vr: ptr Var, upv: int): void =
+    if vr == null then return end
+    for i in range(0, s.n) do if s.v[i].vr == vr then return end end
+    if s.n == s.cap then
+      s.cap = select(s.cap != 0, s.cap * 2, 4)
+      s.v = (ptr StageVar) (realloc(s.v, usize s.cap * sizeof StageVar))
+    end
+    s.v[s.n] = StageVar [ vr = vr, upv = upv, t0 = -1, t1 = -1 ]; s.n = s.n + 1
+  end
+  static fun stage_assigned(s: ptr StageSet, vr: ptr Var, upv: int): void =
+    if vr != null and vr.is_var != 0 and vr.worded == 0 then stage_put(s, vr, upv) end
+  end
+  static fun stage_scan(n: ptr Node, s: ptr StageSet, d: ptr StageSet): void =   -- s: assigned directly in n; d: declared in n
+    if n == null or n.k == N_FN then return end
+    switch (n.k):
+      case(N_ASSIGN) do stage_assigned(s, n.vr, select(n.op != 0, int (n.i), -1)) end
+      case(N_MASSIGN) do
+        for i in range(0, n.n) do
+          let t = n.v[i]
+          if t.k == N_VAR then stage_assigned(s, t.vr, -1) else if t.k == N_UPV then stage_assigned(s, t.vr, int (t.i)) end end
+        end
+      end
+      case(N_LET, N_LETIN) do stage_put(d, n.vr, -1) end
+      case(N_MLET, N_MLETIN, N_LOOP) do
+        for i in range(0, n.nvars) do stage_put(d, n.vars[i], -1) end
+        for i in range(0, n.nivars) do stage_put(d, n.ivars[i], -1) end
+        stage_put(d, n.step_var, -1); stage_put(d, n.st_var, -1)
+      end
+      default do nil end
+    end
+    LANG_SPEC.each_child(n, do(ch) stage_scan(ch, s, d))
+  end
+  static fun stage_vars(f: ptr Fn, a: ptr Node, b: ptr Node, out: ptr StageSet): void =   -- with two temps each
+    var StageSet d = zero
+    out.n = 0; out.cap = 0; out.v = null
+    stage_scan(a, out, ref d); stage_scan(b, out, ref d)
+    var int k = 0
+    for i in range(0, out.n) do
+      var int inner = 0
+      for j in range(0, d.n) do if d.v[j].vr == out.v[i].vr then inner = 1 end end
+      if inner == 0 then out.v[k] = out.v[i]; k = k + 1 end
+    end
+    out.n = k
+    for i in range(0, out.n) do out.v[i].t0 = temp f; out.v[i].t1 = temp f end
+    free (d.v)
+  end
+  static fun stage_done(f: ptr Fn, s: ptr StageSet): void =
+    untemp(f, 2 * s.n); free (s.v)
+  end
+  static fun stage_load(f: ptr Fn, sv: ptr StageVar): void =
+    if sv.upv >= 0 then
+      Ef(f, "upv.get %d", sv.upv); push f
+      if sv.vr.boxed != 0 then E0(f, "obj.get.s sym.v") end
+    else load_var(f, sv.vr) end
+  end
+  static fun stage_save(f: ptr Fn, s: ptr StageSet, second: int): void =
+    for i in range(0, s.n) do
+      let sv = ref (s.v[i])
+      stage_load(f, sv); Ef(f, "pop.l %d", select(second != 0, sv.t1, sv.t0)); pop(f, 1)
+    end
+  end
+  static fun stage_restore(f: ptr Fn, s: ptr StageSet, line: int): void =   -- each var gets its entry value back
+    for i in range(0, s.n) do
+      let sv = ref (s.v[i])
+      let t = mk(N_TEMP, line); t.i = i64 (sv.t0)
+      let asg = mk(N_ASSIGN, line); asg.vr = sv.vr; asg.op = int (sv.upv >= 0); asg.i = i64 (sv.upv); asg.a = t
+      gen(f, asg, 0)
+    end
+  end
+  -- each var's current value must be the one in its t0 (`second` = 0) or t1 temp, or the generator stops
+  static fun stage_check(f: ptr Fn, s: ptr StageSet, second: int, line: int, loop: int): void =
+    for i in range(0, s.n) do
+      let sv = ref (s.v[i])
+      let lok = label ()
+      let cur = temp f
+      stage_load(f, sv); Ef(f, "pop.l %d", cur); pop(f, 1)
+      let a = mk(N_TEMP, line); a.i = i64 cur
+      let b = mk(N_TEMP, line); b.i = i64 (select(second != 0, sv.t1, sv.t0))
+      let same = mk(N_CALL, line)
+      same.a = mk(N_GETF, line); same.a.a = mk(N_META_ROOT, line); snprintf(same.a.name, 48, "same")
+      same.n = 2; same.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * 2)); same.v[0] = a; same.v[1] = b
+      gen(f, same, 1); Ef(f, "jt L%d", lok); pop(f, 1)
+      var (arr char 256) msg = zero
+      if loop != 0 then
+        snprintf(msg, 256, "`%s` is changed by the body of a staged loop (line %d): the loop runs in the generated code, so declare it `var T %s` (C state) or compute it outside the loop", sv.vr.name, line, sv.vr.name)
+      else
+        snprintf(msg, 256, "`%s` gets different generation-time values in the arms of a staged `if` (line %d): declare it `var T %s` (C state) or compute it outside the branch", sv.vr.name, line, sv.vr.name)
+      end
+      let ms = mk(N_STR, line); ms.str = strdup msg; ms.slen = u32 (strlen msg)
+      let err = mk(N_CALL, line)
+      err.a = mk(N_GETF, line); err.a.a = mk(N_META_ROOT, line); snprintf(err.a.name, 48, "error")
+      err.n = 1; err.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node))); err.v[0] = ms
+      gen(f, err, 0)
+      put_label(f, lok)
+      untemp(f, 1)
+    end
+  end
+
   static fun hk_enter(f: ptr Fn, hv: int, hook: cstr, exit_label: int, sd: int): void =
     if f.nhk == 32 then lerr(0, "staging constructs nested more than 32 deep in '%s'", f.name) end
     f.hk_hv[f.nhk] = hv; f.hk_name[f.nhk] = hook; f.hk_exit[f.nhk] = exit_label; f.hk_sd[f.nhk] = sd
@@ -3749,6 +3855,7 @@ c.unit lang = do
     end
     if n.op == 0 then
       let cv = temp f; let hv = temp f
+      var StageSet sv = zero; stage_vars(f, n.b, null, ref sv)
       let lst = label (); let lbody = label (); let lbend = label (); let lsend = label (); let le = label ()
       E0(f, "push.nil ()"); Ef(f, "pop.l %d", hv)
       gen(f, n.a, 1); Ef(f, "pop.l %d", cv); pop(f, 1)
@@ -3758,6 +3865,7 @@ c.unit lang = do
       put_label(f, lst)
       Ef(f, "push.l %d", cv); Ef(f, "pop.l %d", hv)
       emit_hook_phase(f, hv, "@while", 0, -1, 0)
+      stage_save(f, ref sv, 0)
       put_label(f, lbody)
       hk_enter(f, hv, "@while", lbend, 0); gen(f, n.b, 0); f.nhk = f.nhk - 1
       put_label(f, lbend)
@@ -3765,8 +3873,10 @@ c.unit lang = do
       gen(f, n.a, 1); Ef(f, "jf L%d", le); pop(f, 1)
       Ef(f, "jmp L%d", lbody)
       put_label(f, lsend)
+      stage_check(f, ref sv, 0, n.line, 1)
       emit_hook_phase(f, hv, "@while", 2, -1, 0)
       put_label(f, le)
+      stage_done(f, ref sv)
       untemp(f, 2)
       return
     end
@@ -3791,6 +3901,8 @@ c.unit lang = do
     var int cv = -1; var int hv = -1
     let lst = label (); let lbody = label (); let lsend = label ()
     if stg then cv = temp f; hv = temp f; E0(f, "push.nil ()"); Ef(f, "pop.l %d", hv) end
+    var StageSet sv = zero
+    if stg then stage_vars(f, n.b, null, ref sv) end
     if n.a.k == N_TUPLE then
       var (arr int 2) id = [ step_d, st_d ]
       let m = select(n.a.n >= 2, 2, 1)
@@ -3845,8 +3957,10 @@ c.unit lang = do
         for j in range(1, n.nivars) do
           if n.ivars[j] != null then Ef(f, "ret.get %d", j); push f; store_dst(f, var_dst (n.ivars[j])) end
         end
+        stage_save(f, ref sv, 0)
         Ef(f, "jmp L%d", lbody)
         put_label(f, lsend)
+        stage_check(f, ref sv, 0, n.line, 1)
         emit_hook_phase(f, hv, "@for", 2, -1, 0)
         Ef(f, "jmp L%d", le)
       end
@@ -3857,7 +3971,7 @@ c.unit lang = do
     Ef(f, "jmp L%d", lt)
     put_label(f, le)
     if ls >= 0 then sa_exit(f, ls); f.sa_nopen = f.sa_nopen - 1; untemp(f, 1) end
-    if stg then untemp(f, 2) end
+    if stg then stage_done(f, ref sv); untemp(f, 2) end
   end
 
   static fun gen_seq_items(f: ptr Fn, s: ptr Node, upto: int): void =
@@ -4025,6 +4139,7 @@ c.unit lang = do
       return
     end
     let cv = temp f; let hv = temp f; let vt = temp f; let sd0 = f.sd
+    var StageSet sv = zero; stage_vars(f, n.b, n.c, ref sv)
     let lst = label (); let lthen = label (); let lthen_x = label (); let lthen_n = label ()
     let lelse = label (); let lelse_x = label (); let lend = label ()
     gen(f, n.a, 1); Ef(f, "pop.l %d", cv); pop(f, 1)
@@ -4035,15 +4150,18 @@ c.unit lang = do
     put_label(f, lst)
     Ef(f, "push.l %d", cv); Ef(f, "pop.l %d", hv)
     emit_hook_phase(f, hv, "@if", 0, -1, 0)
+    stage_save(f, ref sv, 0)
     put_label(f, lthen)
     hk_enter(f, hv, "@if", lthen_x, sd0 + want); gen(f, n.b, want); f.nhk = f.nhk - 1
     put_label(f, lthen_x)
     Ef(f, "push.l %d", hv); Ef(f, "jf L%d", lthen_n)
     if want != 0 then Ef(f, "pop.l %d", vt); pop(f, 1) end
     if n.c != null then
+      stage_save(f, ref sv, 1); stage_restore(f, ref sv, n.line)     -- the else arm starts from the entry state
       emit_hook_phase(f, hv, "@if", 1, select(want != 0, vt, -1), 0)
       Ef(f, "jmp L%d", lelse)
     else
+      stage_check(f, ref sv, 0, n.line, 0)                            -- no else arm: it keeps the entry state
       emit_hook_phase(f, hv, "@if", 2, select(want != 0, vt, -1), want)
       Ef(f, "jmp L%d", lend)
     end
@@ -4057,11 +4175,13 @@ c.unit lang = do
       put_label(f, lelse_x)
       Ef(f, "push.l %d", hv); Ef(f, "jf L%d", lend)
       if want != 0 then Ef(f, "pop.l %d", vt); pop(f, 1) end
+      stage_check(f, ref sv, 1, n.line, 0)                            -- both arms must agree
       emit_hook_phase(f, hv, "@if", 2, select(want != 0, vt, -1), want)
     else
       if want != 0 then E0(f, "push.nil ()"); push f end
     end
     put_label(f, lend); f.sd = sd0 + want
+    stage_done(f, ref sv)
     untemp(f, 3)
   end
 

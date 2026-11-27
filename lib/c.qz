@@ -286,6 +286,7 @@ fun bin_c(op, prec, non_assoc, cmp, a, b) =
   mk_expr(wrap_l(a, prec) .. " " .. op .. " " .. wrap_r(b, prec, non_assoc), rt, prec, false)
 end
 fun un(op, t, a0) = un_c(op, t, coerce a0)
+fun is_bool e = strip e._t == T_BOOL
 fun un_c(op, t, a) = mk_expr(op .. (if a._p < 90 then "(" .. a._c .. ")" else a._c end), if t == nil then a._t else t end, 90, false)
 
 EM.@add  = fun (a, b) do bin("+",  70, false, false, a, b) end
@@ -304,8 +305,10 @@ EM.@gt   = fun (a, b) do bin(">",  60, true,  true,  a, b) end
 EM.@ge   = fun (a, b) do bin(">=", 60, true,  true,  a, b) end
 EM.@eq   = fun (a, b) do bin("==", 55, true,  true,  a, b) end
 EM.@ne   = fun (a, b) do bin("!=", 55, true,  true,  a, b) end
-EM.@and  = fun (a, b) do bin("&&", 35, false, true,  a, b) end
-EM.@or   = fun (a, b) do bin("||", 30, false, true,  a, b) end
+-- `x and true` / `x or false` are x when x is already 0/1 (a comparison or a logical result); the other known
+-- cases keep x, which may have effects
+EM.@and  = fun (a, b) do if is_bool a and same(b, true) then a else bin("&&", 35, false, true,  a, b) end end
+EM.@or   = fun (a, b) do if is_bool a and same(b, false) then a else bin("||", 30, false, true,  a, b) end end
 EM.@neg  = fun a do un("-", nil, a) end
 EM.@bnot = fun a do un("~", nil, a) end
 EM.@not  = fun a do un("!", T_BOOL, a) end

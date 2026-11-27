@@ -1,0 +1,10 @@
+-- t97: likewise for a staged `for` (a C loop), including a multiple assignment
+import lib.c
+c.unit s = do
+  export fun f(x: int): int =
+    var a = 0
+    var b = 1
+    for i in range(0, x) do a, b = b, a end
+    a
+  end
+end

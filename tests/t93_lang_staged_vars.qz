@@ -1,0 +1,27 @@
+-- t93: generation-time `var`s in staged control flow (SYNTAX §11): each arm of a symbolic `if` starts from
+-- the entry state; agreeing arms, vars declared inside, C state (`var T x`) and known conditions are fine.
+import lib.c
+let K = [ wide = true ]
+c.unit s = do
+  export fun f(x: int): int =
+    var n = 1                         -- a generation-time var
+    var int r = 0                     -- C state
+    if x > 0 then
+      n = 2
+      r = n
+    else
+      r = n + 10                      -- the else arm sees the entry value (11), not the then arm's (12)
+      n = 2                           -- both arms leave n = 2: they agree at the join
+    end
+    if x > 5 then n = 2 end           -- the value it already has: fine
+    if x > 9 then
+      var m = 3                       -- declared inside the arm: not checked
+      m = m + 1
+      r = r + m
+    end
+    if K.wide then n = 7 end          -- a known condition: ordinary Quartz
+    for i in range(0, x) do r = r + n end
+    r
+  end
+end
+print s.text

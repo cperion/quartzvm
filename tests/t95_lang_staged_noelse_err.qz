@@ -1,0 +1,9 @@
+-- t95: a staged `if` without else keeps the entry state on that path; a then arm that changes it is an error
+import lib.c
+c.unit s = do
+  export fun f(x: int): int =
+    var n = 1
+    if x > 0 then n = 2 end
+    n
+  end
+end

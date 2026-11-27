@@ -1147,6 +1147,8 @@ c.unit grow_mod = do
     V_NIL
   end
 
+  -- `@.same(a, b)`: identity, never a hook (staged values define @eq; comparing them must not emit code)
+  static fun vm_same_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val = select(args[0] == args[1], V_TRUE, V_FALSE)
   static fun vm_sym_name_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
     if not (is_int (args[0])) then vm_error "@.sym_name: expected symbol id" end
     let id = u32 (as_int (args[0]))
@@ -1617,6 +1619,7 @@ c.unit grow_mod = do
     vm_set_field(root, "extern", mk_ptr (vm_mk_builtin("extern", 1, BuiltinFn vm_extern_path_fn, 0)))
     vm_set_field(root, "union",  mk_ptr (vm_mk_builtin("union",  1, BuiltinFn vm_union_fn, 1)))
     reg_builtins(root, "@.", [
+      [ name = "same",        nargs = 2,   fn = vm_same_fn ],
       [ name = "sym_name",    nargs = 1,   fn = vm_sym_name_fn ],
       [ name = "fields",      nargs = 1,   fn = vm_fields_fn ],
       [ name = "spread",      nargs = 2,   fn = vm_spread_fn, world = true ],

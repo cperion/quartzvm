@@ -5930,7 +5930,7 @@ static void geti(Ctx *c, uint32_t next) {
     if (ws == 1) {
       ObjTable *m = shape_meta(sh);
       ObjClosure *hook = NULL;
-      if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_GET, &hook) == 1) && true) {
+      if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_GET, &hook) == 1)) {
         int args[2] = { g, idx };
         if (try_inline_meta(c, hook, args, 2, dst, 1, next) != 0) {
           return;
@@ -6056,7 +6056,7 @@ static void seti(Ctx *c, uint32_t next) {
     if (ws == 1) {
       ObjTable *m = shape_meta(sh);
       ObjClosure *hook = NULL;
-      if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_SET, &hook) == 1) && true) {
+      if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_SET, &hook) == 1)) {
         int args[3] = { g, idx, val };
         if (try_inline_meta(c, hook, args, 3, (int)REG_T0, 0, next) != 0) {
           return;
@@ -7397,7 +7397,7 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
       note_loc_fact(js, r);
       ObjTable *m_1 = m;
       ObjClosure *hook = NULL;
-      if ((is_tail == 0) && (m_1 != NULL) && (check_meta_hook(c, m_1, SYM_AT_CALL, &hook) == 1) && true) {
+      if ((is_tail == 0) && (m_1 != NULL) && (check_meta_hook(c, m_1, SYM_AT_CALL, &hook) == 1)) {
         if (try_inline_call_meta(c, hook, top, nargs, next) != 0) {
           return;
         }
@@ -7523,7 +7523,7 @@ static void compile_call_s(Ctx *c, int nargs, uint32_t next, int is_tail) {
   if ((jit_nofacts == 0) && (f->kind == K_SHAPE) && (f->tag == TG_TABLE) && (nargs < 8)) {
     ObjTable *m = shape_meta(f->u.shape);
     ObjClosure *hook = NULL;
-    if ((is_tail == 0) && (m != NULL) && (check_meta_hook(c, m, SYM_AT_CALL, &hook) == 1) && true) {
+    if ((is_tail == 0) && (m != NULL) && (check_meta_hook(c, m, SYM_AT_CALL, &hook) == 1)) {
       if (try_inline_call_meta(c, hook, top, nargs, next) != 0) {
         return;
       }
@@ -8046,7 +8046,7 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
           if (ws > 0) {
             ObjTable *m = shape_meta(sh);
             ObjClosure *hook = NULL;
-            if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_ITER, &hook) == 1) && true) {
+            if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_ITER, &hook) == 1)) {
               if (try_inline_meta(c, hook, &top, 1, top, js->depth, next) != 0) {
                 break;
               }

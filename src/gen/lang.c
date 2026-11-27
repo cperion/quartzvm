@@ -256,6 +256,19 @@ typedef enum {
   HA_TEMP = 3,
 } HookArg;
 
+typedef struct StageVar {
+  Var *vr;
+  int upv;
+  int t0;
+  int t1;
+} StageVar;
+
+typedef struct StageSet {
+  StageVar *v;
+  int n;
+  int cap;
+} StageSet;
+
 typedef struct ICtx {
   Fn *root;
   Fn *owner;
@@ -448,6 +461,15 @@ static int sa_loop_slot(Fn *f, Node *n);
 static void store_var(Fn *f, Var *v, Node *init);
 static void gen_hook(Fn *f, int hv, const char *hook, int flags, long v1, const char *s1, int t2);
 static void gen_hook_test(Fn *f, int t, const char *hook, int lstaged);
+static void stage_put(StageSet *s, Var *vr, int upv);
+static void stage_assigned(StageSet *s, Var *vr, int upv);
+static void stage_scan(Node *n, StageSet *s, StageSet *d);
+static void stage_vars(Fn *f, Node *a, Node *b, StageSet *out);
+static void stage_done(Fn *f, StageSet *s);
+static void stage_load(Fn *f, StageVar *sv);
+static void stage_save(Fn *f, StageSet *s, int second);
+static void stage_restore(Fn *f, StageSet *s, int line);
+static void stage_check(Fn *f, StageSet *s, int second, int line, int loop);
 static void hk_enter(Fn *f, int hv, const char *hook, int exit_label, int sd);
 static Node tmpnode(int t);
 static int let_hookable(Var *v, Node *init);
@@ -6388,6 +6410,192 @@ static void gen_hook_test(Fn *f, int t, const char *hook, int lstaged) {
   put_label(f, lp2);
 }
 
+static void stage_put(StageSet *s, Var *vr, int upv) {
+  if (vr == NULL) {
+    return;
+  }
+  for (int i = 0; i < s->n; i++) {
+    if (s->v[i].vr == vr) {
+      return;
+    }
+  }
+  if (s->n == s->cap) {
+    s->cap = (s->cap != 0) ? s->cap * 2 : 4;
+    s->v = (StageVar *)realloc(s->v, (size_t)s->cap * sizeof(StageVar));
+  }
+  s->v[s->n] = (StageVar){ .vr = vr, .upv = upv, .t0 = -1, .t1 = -1 };
+  s->n = s->n + 1;
+}
+
+static void stage_assigned(StageSet *s, Var *vr, int upv) {
+  if ((vr != NULL) && (vr->is_var != 0) && (vr->worded == 0)) {
+    stage_put(s, vr, upv);
+  }
+}
+
+static void stage_scan(Node *n, StageSet *s, StageSet *d) {
+  if ((n == NULL) || (n->k == N_FN)) {
+    return;
+  }
+  switch (n->k) {
+    case N_ASSIGN: {
+      stage_assigned(s, n->vr, (n->op != 0) ? (int)n->i : -1);
+      break;
+    }
+    case N_MASSIGN: {
+      for (int i = 0; i < n->n; i++) {
+        Node *t = n->v[i];
+        if (t->k == N_VAR) {
+          stage_assigned(s, t->vr, -1);
+        } else {
+          if (t->k == N_UPV) {
+            stage_assigned(s, t->vr, (int)t->i);
+          }
+        }
+      }
+      break;
+    }
+    case N_LET: case N_LETIN: {
+      stage_put(d, n->vr, -1);
+      break;
+    }
+    case N_MLET: case N_MLETIN: case N_LOOP: {
+      for (int i = 0; i < n->nvars; i++) {
+        stage_put(d, n->vars[i], -1);
+      }
+      for (int i = 0; i < n->nivars; i++) {
+        stage_put(d, n->ivars[i], -1);
+      }
+      stage_put(d, n->step_var, -1);
+      stage_put(d, n->st_var, -1);
+      break;
+    }
+    default: {
+    }
+  }
+  stage_scan(n->a, s, d);
+  stage_scan(n->b, s, d);
+  stage_scan(n->c, s, d);
+  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    for (int i = 0; i < n->n; i++) {
+      stage_scan(n->v[i], s, d);
+    }
+  }
+}
+
+static void stage_vars(Fn *f, Node *a, Node *b, StageSet *out) {
+  StageSet d = {0};
+  out->n = 0;
+  out->cap = 0;
+  out->v = NULL;
+  stage_scan(a, out, &d);
+  stage_scan(b, out, &d);
+  int k = 0;
+  for (int i = 0; i < out->n; i++) {
+    int inner = 0;
+    for (int i_1 = 0; i_1 < d.n; i_1++) {
+      if (d.v[i_1].vr == out->v[i].vr) {
+        inner = 1;
+      }
+    }
+    if (inner == 0) {
+      out->v[k] = out->v[i];
+      k = k + 1;
+    }
+  }
+  out->n = k;
+  for (int i = 0; i < out->n; i++) {
+    out->v[i].t0 = temp(f);
+    out->v[i].t1 = temp(f);
+  }
+  free(d.v);
+}
+
+static void stage_done(Fn *f, StageSet *s) {
+  untemp(f, 2 * s->n);
+  free(s->v);
+}
+
+static void stage_load(Fn *f, StageVar *sv) {
+  if (sv->upv >= 0) {
+    asm_fn_op(f->fid, BC_GETU, (int32_t)sv->upv);
+    push(f);
+    if (sv->vr->boxed != 0) {
+      asm_fn_op(f->fid, BC_GETF, (int32_t)asm_intern_sym("v"));
+    }
+  } else {
+    load_var(f, sv->vr);
+  }
+}
+
+static void stage_save(Fn *f, StageSet *s, int second) {
+  for (int i = 0; i < s->n; i++) {
+    StageVar *sv = &s->v[i];
+    stage_load(f, sv);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)((second != 0) ? sv->t1 : sv->t0));
+    pop(f, 1);
+  }
+}
+
+static void stage_restore(Fn *f, StageSet *s, int line) {
+  for (int i = 0; i < s->n; i++) {
+    StageVar *sv = &s->v[i];
+    Node *t = mk(N_TEMP, line);
+    t->i = (int64_t)sv->t0;
+    Node *asg = mk(N_ASSIGN, line);
+    asg->vr = sv->vr;
+    asg->op = (int)(sv->upv >= 0);
+    asg->i = (int64_t)sv->upv;
+    asg->a = t;
+    gen(f, asg, 0);
+  }
+}
+
+static void stage_check(Fn *f, StageSet *s, int second, int line, int loop) {
+  for (int i = 0; i < s->n; i++) {
+    StageVar *sv = &s->v[i];
+    int lok = label();
+    int cur = temp(f);
+    stage_load(f, sv);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)cur);
+    pop(f, 1);
+    Node *a = mk(N_TEMP, line);
+    a->i = (int64_t)cur;
+    Node *b = mk(N_TEMP, line);
+    b->i = (int64_t)((second != 0) ? sv->t1 : sv->t0);
+    Node *same = mk(N_CALL, line);
+    same->a = mk(N_GETF, line);
+    same->a->a = mk(N_META_ROOT, line);
+    snprintf(same->a->name, 48, "same");
+    same->n = 2;
+    same->v = (Node **)malloc(sizeof(Node *) * 2);
+    same->v[0] = a;
+    same->v[1] = b;
+    gen(f, same, 1);
+    asm_fn_jmp(f->fid, BC_JT, (int)lok + 1);
+    pop(f, 1);
+    char msg[256] = {0};
+    if (loop != 0) {
+      snprintf(msg, 256, "`%s` is changed by the body of a staged loop (line %d): the loop runs in the generated code, so declare it `var T %s` (C state) or compute it outside the loop", sv->vr->name, line, sv->vr->name);
+    } else {
+      snprintf(msg, 256, "`%s` gets different generation-time values in the arms of a staged `if` (line %d): declare it `var T %s` (C state) or compute it outside the branch", sv->vr->name, line, sv->vr->name);
+    }
+    Node *ms = mk(N_STR, line);
+    ms->str = strdup(msg);
+    ms->slen = (uint32_t)strlen(msg);
+    Node *err = mk(N_CALL, line);
+    err->a = mk(N_GETF, line);
+    err->a->a = mk(N_META_ROOT, line);
+    snprintf(err->a->name, 48, "error");
+    err->n = 1;
+    err->v = (Node **)malloc(sizeof(Node *));
+    err->v[0] = ms;
+    gen(f, err, 0);
+    put_label(f, lok);
+    untemp(f, 1);
+  }
+}
+
 static void hk_enter(Fn *f, int hv, const char *hook, int exit_label, int sd) {
   if (f->nhk == 32) {
     lerr(0, "staging constructs nested more than 32 deep in '%s'", f->name);
@@ -7119,6 +7327,8 @@ static void gen_loop_exec(Fn *f, Node *n) {
   if (n->op == 0) {
     int cv = temp(f);
     int hv = temp(f);
+    StageSet sv = {0};
+    stage_vars(f, n->b, NULL, &sv);
     int lst = label();
     int lbody = label();
     int lbend = label();
@@ -7137,6 +7347,7 @@ static void gen_loop_exec(Fn *f, Node *n) {
     asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
     asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
     gen_hook(f, hv, "@while", 50, (long)0, NULL, -1);
+    stage_save(f, &sv, 0);
     put_label(f, lbody);
     hk_enter(f, hv, "@while", lbend, 0);
     gen(f, n->b, 0);
@@ -7149,8 +7360,10 @@ static void gen_loop_exec(Fn *f, Node *n) {
     pop(f, 1);
     asm_fn_jmp(f->fid, BC_JMP, (int)lbody + 1);
     put_label(f, lsend);
+    stage_check(f, &sv, 0, n->line, 1);
     gen_hook(f, hv, "@while", 50, (long)2, NULL, -1);
     put_label(f, le);
+    stage_done(f, &sv);
     untemp(f, 2);
     return;
   }
@@ -7195,6 +7408,10 @@ static void gen_loop_exec(Fn *f, Node *n) {
     hv = temp(f);
     asm_fn_op(f->fid, BC_PUSH_NIL, 0);
     asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
+  }
+  StageSet sv = {0};
+  if (stg) {
+    stage_vars(f, n->b, NULL, &sv);
   }
   if (n->a->k == N_TUPLE) {
     int id[2] = { step_d, st_d };
@@ -7304,8 +7521,10 @@ static void gen_loop_exec(Fn *f, Node *n) {
           store_dst(f, var_dst(n->ivars[i]));
         }
       }
+      stage_save(f, &sv, 0);
       asm_fn_jmp(f->fid, BC_JMP, (int)lbody + 1);
       put_label(f, lsend);
+      stage_check(f, &sv, 0, n->line, 1);
       gen_hook(f, hv, "@for", 50, (long)2, NULL, -1);
       asm_fn_jmp(f->fid, BC_JMP, (int)le + 1);
     }
@@ -7323,6 +7542,7 @@ static void gen_loop_exec(Fn *f, Node *n) {
     untemp(f, 1);
   }
   if (stg) {
+    stage_done(f, &sv);
     untemp(f, 2);
   }
 }
@@ -7640,6 +7860,8 @@ static void gen_if(Fn *f, Node *n, int want) {
   int hv = temp(f);
   int vt = temp(f);
   int sd0 = f->sd;
+  StageSet sv = {0};
+  stage_vars(f, n->b, n->c, &sv);
   int lst = label();
   int lthen = label();
   int lthen_x = label();
@@ -7660,6 +7882,7 @@ static void gen_if(Fn *f, Node *n, int want) {
   asm_fn_op(f->fid, BC_PUSH_L, (int32_t)cv);
   asm_fn_op(f->fid, BC_POP_L, (int32_t)hv);
   gen_hook(f, hv, "@if", 50, (long)0, NULL, -1);
+  stage_save(f, &sv, 0);
   put_label(f, lthen);
   hk_enter(f, hv, "@if", lthen_x, sd0 + want);
   gen(f, n->b, want);
@@ -7672,9 +7895,12 @@ static void gen_if(Fn *f, Node *n, int want) {
     pop(f, 1);
   }
   if (n->c != NULL) {
+    stage_save(f, &sv, 1);
+    stage_restore(f, &sv, n->line);
     gen_hook(f, hv, "@if", 50, (long)1, NULL, (want != 0) ? vt : -1);
     asm_fn_jmp(f->fid, BC_JMP, (int)lelse + 1);
   } else {
+    stage_check(f, &sv, 0, n->line, 0);
     gen_hook(f, hv, "@if", 50 | want, (long)2, NULL, (want != 0) ? vt : -1);
     asm_fn_jmp(f->fid, BC_JMP, (int)lend + 1);
   }
@@ -7694,6 +7920,7 @@ static void gen_if(Fn *f, Node *n, int want) {
       asm_fn_op(f->fid, BC_POP_L, (int32_t)vt);
       pop(f, 1);
     }
+    stage_check(f, &sv, 1, n->line, 0);
     gen_hook(f, hv, "@if", 50 | want, (long)2, NULL, (want != 0) ? vt : -1);
   } else {
     if (want != 0) {
@@ -7703,6 +7930,7 @@ static void gen_if(Fn *f, Node *n, int want) {
   }
   put_label(f, lend);
   f->sd = sd0 + want;
+  stage_done(f, &sv);
   untemp(f, 3);
 }
 

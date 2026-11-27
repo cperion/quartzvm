@@ -92,6 +92,7 @@ static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r);
 static Val apply_arg(Val self, int nself, Val *a, int nfront, Val lst, int i);
 static Val vm_apply_builtin(Val *a, int n, GcRoots *r);
 static Val vm_error_builtin(Val *a, int n, GcRoots *r);
+static Val vm_same_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_sym_name_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_fields_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_spread_fn(Val *args, int nargs, GcRoots *r);
@@ -1652,6 +1653,10 @@ static Val vm_error_builtin(Val *a, int n, GcRoots *r) {
   return V_NIL;
 }
 
+static Val vm_same_fn(Val *args, int nargs, GcRoots *r) {
+  return (args[0] == args[1]) ? V_TRUE : V_FALSE;
+}
+
 static Val vm_sym_name_fn(Val *args, int nargs, GcRoots *r) {
   if (!IS_INT(args[0])) {
     vm_error("@.sym_name: expected symbol id");
@@ -2253,6 +2258,7 @@ ObjTable *meta_init(void) {
   vm_set_field(root, "extern_lib", MKPTR(vm_extern_init()));
   vm_set_field(root, "extern", MKPTR(vm_mk_builtin("extern", 1, (BuiltinFn)vm_extern_path_fn, 0)));
   vm_set_field(root, "union", MKPTR(vm_mk_builtin("union", 1, (BuiltinFn)vm_union_fn, 1)));
+  vm_set_field(root, "same", MKPTR(vm_mk_builtin("@.same", 2, (BuiltinFn)vm_same_fn, 1)));
   vm_set_field(root, "sym_name", MKPTR(vm_mk_builtin("@.sym_name", 1, (BuiltinFn)vm_sym_name_fn, 1)));
   vm_set_field(root, "fields", MKPTR(vm_mk_builtin("@.fields", 1, (BuiltinFn)vm_fields_fn, 1)));
   vm_set_field(root, "spread", MKPTR(vm_mk_builtin("@.spread", 2, (BuiltinFn)vm_spread_fn, 0)));

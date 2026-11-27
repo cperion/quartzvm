@@ -1,0 +1,10 @@
+-- t96: the body of a staged loop runs in the generated code; changing a generation-time var in it is an error
+import lib.c
+c.unit s = do
+  export fun f(x: int): int =
+    var n = 0
+    var int i = 0
+    for i < x do i = i + 1; n = n + 1 end
+    n
+  end
+end
