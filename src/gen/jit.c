@@ -3730,13 +3730,20 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       return;
     }
   }
-  int ta = (aconst != 0) ? val_tag(fa.u.val) : want_tag(c, a);
-  if (ta == 0) {
+  int t = want_tag(c, a);
+  if (t == 0) {
     return;
   }
-  int tb = (bconst != 0) ? val_tag(bv) : want_tag(c, b);
-  if (tb == 0) {
-    return;
+  int ta = t;
+  int tb = 0;
+  if (b < 0) {
+    tb = val_tag(bimm);
+  } else {
+    int t_1 = want_tag(c, b);
+    if (t_1 == 0) {
+      return;
+    }
+    tb = t_1;
   }
   if ((jit_nofacts == 0) && (eq_ne != 0) && (ta == TG_CLOSURE) && (tb == TG_CLOSURE) && ((fa.kind == K_VCLO) || ((b >= 0) && (fact(js, b)->kind == K_VCLO)))) {
     int eq = (int)((fa.kind == K_VCLO) && (b >= 0) && (fact(js, b)->kind == K_VCLO) && (fa.u.shape == fact(js, b)->u.shape));
@@ -3751,24 +3758,20 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
     gen = 1;
   }
   if ((check_meta != 0) && ((gen != 0) || (eq_ne != 0))) {
-    uint32_t sa = 0;
-    uint32_t sb = 0;
-    int sha = 0;
-    int shb = 0;
-    if ((ta == TG_TABLE) && (aconst == 0)) {
-      sha = want_shape(c, a, &sa);
-      if (sha == 0) {
-        return;
-      }
+    uint32_t sh = 0;
+    int ws = ((ta == TG_TABLE) && (fact(c->js, a)->kind != K_CONST)) ? want_shape(c, a, &sh) : -1;
+    if (ws == 0) {
+      return;
     }
-    if ((tb == TG_TABLE) && (bconst == 0)) {
-      shb = want_shape(c, b, &sb);
-      if (shb == 0) {
-        return;
-      }
+    ObjTable *m = (ws == 1) ? shape_meta(sh) : ((ta == TG_TABLE) && (fact(c->js, a)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, a)->u.val))->aux) : (ObjTable *)NULL;
+    ObjTable *ma = m;
+    uint32_t sh_1 = 0;
+    int ws_1 = ((tb == TG_TABLE) && (fact(c->js, b)->kind != K_CONST)) ? want_shape(c, b, &sh_1) : -1;
+    if (ws_1 == 0) {
+      return;
     }
-    ObjTable *ma = (sha == 1) ? shape_meta(sa) : ((aconst != 0) && (ta == TG_TABLE)) ? shape_meta(((ObjHeader *)AS_PTR(fa.u.val))->aux) : (ObjTable *)NULL;
-    ObjTable *mb = (shb == 1) ? shape_meta(sb) : ((bconst != 0) && (tb == TG_TABLE)) ? shape_meta(((ObjHeader *)AS_PTR(bv))->aux) : (ObjTable *)NULL;
+    ObjTable *m_1 = (ws_1 == 1) ? shape_meta(sh_1) : ((tb == TG_TABLE) && (fact(c->js, b)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, b)->u.val))->aux) : (ObjTable *)NULL;
+    ObjTable *mb = m_1;
     if ((ma != NULL) || (mb != NULL)) {
       if (mb == ma) {
         mb = NULL;
@@ -4006,12 +4009,13 @@ static void prim1(Ctx *c, int p, int dst, int a, uint32_t next) {
     }
     if ((jit_nofacts == 0) && (t > 0) && (t != TG_BOOL)) {
       if (t == TG_TABLE) {
-        uint32_t sa = 0;
-        int sha = (fa.kind == K_CONST) ? 0 : want_shape(c, a, &sa);
-        if ((fa.kind != K_CONST) && (sha == 0)) {
+        uint32_t sh = 0;
+        int ws = ((t == TG_TABLE) && (fact(c->js, a)->kind != K_CONST)) ? want_shape(c, a, &sh) : -1;
+        if (ws == 0) {
           return;
         }
-        ObjTable *ma = (sha == 1) ? shape_meta(sa) : (fa.kind == K_CONST) ? shape_meta(((ObjHeader *)AS_PTR(fa.u.val))->aux) : (ObjTable *)NULL;
+        ObjTable *m = (ws == 1) ? shape_meta(sh) : ((t == TG_TABLE) && (fact(c->js, a)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, a)->u.val))->aux) : (ObjTable *)NULL;
+        ObjTable *ma = m;
         if (ma == NULL) {
           set_const(js, dst, V_FALSE);
           return;
@@ -4043,27 +4047,27 @@ static void prim1(Ctx *c, int p, int dst, int a, uint32_t next) {
     }
     ta = (t > 0) ? t : TG_BOOL;
   } else {
-    ta = (fa.kind == K_CONST) ? val_tag(fa.u.val) : want_tag(c, a);
-    if (ta == 0) {
+    int t = want_tag(c, a);
+    if (t == 0) {
       return;
     }
+    ta = t;
   }
   PrimSel sel = {0};
   int gen = (int)((force_gen != 0) || (ta < 0) || (prim_select(p, ta, 0, c->force_dbl, &sel) == 0));
   if ((gen != 0) && ((p == PRIM_NEG) || (p == PRIM_BNOT)) && (ta == TG_TABLE) && (jit_nofacts == 0)) {
-    uint32_t sa = 0;
-    int sha = (fa.kind == K_CONST) ? 0 : want_shape(c, a, &sa);
-    if ((fa.kind != K_CONST) && (sha == 0)) {
+    uint32_t sh = 0;
+    int ws = ((ta == TG_TABLE) && (fact(c->js, a)->kind != K_CONST)) ? want_shape(c, a, &sh) : -1;
+    if (ws == 0) {
       return;
     }
-    ObjTable *ma = (sha == 1) ? shape_meta(sa) : (fa.kind == K_CONST) ? shape_meta(((ObjHeader *)AS_PTR(fa.u.val))->aux) : (ObjTable *)NULL;
-    if (ma != NULL) {
-      ObjClosure *hook = NULL;
-      if ((check_meta_hook(c, ma, sym_of_prim(p), &hook) == 1) && (js->depth == 1) && (dst == (int)REG_T0)) {
-        int args[1] = { a };
-        if (try_inline_meta(c, hook, args, 1, dst, 1, next) != 0) {
-          return;
-        }
+    ObjTable *m = (ws == 1) ? shape_meta(sh) : ((ta == TG_TABLE) && (fact(c->js, a)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, a)->u.val))->aux) : (ObjTable *)NULL;
+    ObjTable *m_1 = m;
+    ObjClosure *hook = NULL;
+    if ((m_1 != NULL) && (check_meta_hook(c, m_1, sym_of_prim(p), &hook) == 1) && (js->depth == 1) && (dst == (int)REG_T0)) {
+      int args[1] = { a };
+      if (try_inline_meta(c, hook, args, 1, dst, 1, next) != 0) {
+        return;
       }
     }
   }
@@ -4134,14 +4138,16 @@ static void compare_branch(Ctx *c, int p, int jt, uint32_t target, uint32_t fall
   int gen = 1;
   PrimSel sel = {0};
   if (known < 0) {
-    ta = (fa.kind == K_CONST) ? val_tag(fa.u.val) : want_tag(c, a);
-    if (ta == 0) {
+    int t = want_tag(c, a);
+    if (t == 0) {
       return;
     }
-    tb = (fb.kind == K_CONST) ? val_tag(fb.u.val) : want_tag(c, b);
-    if (tb == 0) {
+    ta = t;
+    int t_1 = want_tag(c, b);
+    if (t_1 == 0) {
       return;
     }
+    tb = t_1;
     if ((jit_nofacts == 0) && (eq_ne != 0) && (ta == TG_CLOSURE) && (tb == TG_CLOSURE) && ((fa.kind == K_VCLO) || (fb.kind == K_VCLO))) {
       int eq = (int)((fa.kind == K_VCLO) && (fb.kind == K_VCLO) && (fa.u.shape == fb.u.shape));
       known = (p == PRIM_EQ) ? eq : (int)(eq == 0);
@@ -4153,24 +4159,20 @@ static void compare_branch(Ctx *c, int p, int jt, uint32_t target, uint32_t fall
         gen = 1;
       }
       if ((gen == 0) && ((ta == TG_TABLE) || (tb == TG_TABLE)) && (eq_meta_ok != 0)) {
-        uint32_t sa = 0;
-        uint32_t sb = 0;
-        int sha = 0;
-        int shb = 0;
-        if ((ta == TG_TABLE) && (fa.kind != K_CONST)) {
-          sha = want_shape(c, a, &sa);
-          if (sha == 0) {
-            return;
-          }
+        uint32_t sh = 0;
+        int ws = ((ta == TG_TABLE) && (fact(c->js, a)->kind != K_CONST)) ? want_shape(c, a, &sh) : -1;
+        if (ws == 0) {
+          return;
         }
-        if ((tb == TG_TABLE) && (fb.kind != K_CONST)) {
-          shb = want_shape(c, b, &sb);
-          if (shb == 0) {
-            return;
-          }
+        ObjTable *m = (ws == 1) ? shape_meta(sh) : ((ta == TG_TABLE) && (fact(c->js, a)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, a)->u.val))->aux) : (ObjTable *)NULL;
+        ObjTable *ma = m;
+        uint32_t sh_1 = 0;
+        int ws_1 = ((tb == TG_TABLE) && (fact(c->js, b)->kind != K_CONST)) ? want_shape(c, b, &sh_1) : -1;
+        if (ws_1 == 0) {
+          return;
         }
-        ObjTable *ma = (sha == 1) ? shape_meta(sa) : ((fa.kind == K_CONST) && (ta == TG_TABLE)) ? shape_meta(((ObjHeader *)AS_PTR(fa.u.val))->aux) : (ObjTable *)NULL;
-        ObjTable *mb = (shb == 1) ? shape_meta(sb) : ((fb.kind == K_CONST) && (tb == TG_TABLE)) ? shape_meta(((ObjHeader *)AS_PTR(fb.u.val))->aux) : (ObjTable *)NULL;
+        ObjTable *m_1 = (ws_1 == 1) ? shape_meta(sh_1) : ((tb == TG_TABLE) && (fact(c->js, b)->kind == K_CONST)) ? shape_meta(((ObjHeader *)AS_PTR(fact(c->js, b)->u.val))->aux) : (ObjTable *)NULL;
+        ObjTable *mb = m_1;
         if ((ma != NULL) || (mb != NULL)) {
           gen = 1;
         }
@@ -5805,10 +5807,11 @@ static void geti(Ctx *c, uint32_t next) {
   if (tg == 0) {
     return;
   }
-  int ti = (js->s[idx].kind == K_CONST) ? val_tag(js->s[idx].u.val) : want_tag(c, idx);
-  if (ti == 0) {
+  int t = want_tag(c, idx);
+  if (t == 0) {
     return;
   }
+  int ti = t;
   if ((jit_nofacts == 0) && (tg == TG_TABLE) && (ti > 0) && (ti != TG_GROW) && (js->depth == 2) && (dst == (int)REG_T0)) {
     uint32_t sh = 0;
     int ws = want_shape(c, g, &sh);
@@ -5818,7 +5821,7 @@ static void geti(Ctx *c, uint32_t next) {
     if (ws == 1) {
       ObjTable *m = shape_meta(sh);
       ObjClosure *hook = NULL;
-      if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_GET, &hook) == 1)) {
+      if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_GET, &hook) == 1) && true) {
         int args[2] = { g, idx };
         if (try_inline_meta(c, hook, args, 2, dst, 1, next) != 0) {
           return;
@@ -5925,14 +5928,16 @@ static void seti(Ctx *c, uint32_t next) {
   if (tg == 0) {
     return;
   }
-  int ti = (js->s[idx].kind == K_CONST) ? val_tag(js->s[idx].u.val) : want_tag(c, idx);
-  if (ti == 0) {
+  int t = want_tag(c, idx);
+  if (t == 0) {
     return;
   }
-  int tv = (js->s[val].kind == K_CONST) ? val_tag(js->s[val].u.val) : want_tag(c, val);
-  if (tv == 0) {
+  int ti = t;
+  int t_1 = want_tag(c, val);
+  if (t_1 == 0) {
     return;
   }
+  int tv = t_1;
   if ((jit_nofacts == 0) && (tg == TG_TABLE) && (ti > 0) && (ti != TG_GROW) && (js->depth == 3)) {
     uint32_t sh = 0;
     int ws = want_shape(c, g, &sh);
@@ -5942,7 +5947,7 @@ static void seti(Ctx *c, uint32_t next) {
     if (ws == 1) {
       ObjTable *m = shape_meta(sh);
       ObjClosure *hook = NULL;
-      if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_SET, &hook) == 1)) {
+      if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_SET, &hook) == 1) && true) {
         int args[3] = { g, idx, val };
         if (try_inline_meta(c, hook, args, 3, (int)REG_T0, 0, next) != 0) {
           return;
@@ -7281,9 +7286,12 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
       js->s[r] = mk(K_SHAPE, TG_TABLE, sh, 0);
       js->s[r].rep = (is_p != 0) ? (uint8_t)REP_PTR : (uint8_t)REP_BOX;
       note_loc_fact(js, r);
-      ObjClosure *hclo = NULL;
-      if ((is_tail == 0) && (check_meta_hook(c, m, SYM_AT_CALL, &hclo) == 1) && (try_inline_call_meta(c, hclo, top, nargs, next) != 0)) {
-        return;
+      ObjTable *m_1 = m;
+      ObjClosure *hook = NULL;
+      if ((is_tail == 0) && (m_1 != NULL) && (check_meta_hook(c, m_1, SYM_AT_CALL, &hook) == 1) && true) {
+        if (try_inline_call_meta(c, hook, top, nargs, next) != 0) {
+          return;
+        }
       }
     }
     call_meta_dyn(c, nargs, next, is_tail);
@@ -7405,9 +7413,11 @@ static void compile_call_s(Ctx *c, int nargs, uint32_t next, int is_tail) {
   }
   if ((jit_nofacts == 0) && (f->kind == K_SHAPE) && (f->tag == TG_TABLE) && (nargs < 8)) {
     ObjTable *m = shape_meta(f->u.shape);
-    ObjClosure *hclo = NULL;
-    if ((is_tail == 0) && (m != NULL) && (check_meta_hook(c, m, SYM_AT_CALL, &hclo) == 1) && (try_inline_call_meta(c, hclo, top, nargs, next) != 0)) {
-      return;
+    ObjClosure *hook = NULL;
+    if ((is_tail == 0) && (m != NULL) && (check_meta_hook(c, m, SYM_AT_CALL, &hook) == 1) && true) {
+      if (try_inline_call_meta(c, hook, top, nargs, next) != 0) {
+        return;
+      }
     }
     call_meta_dyn(c, nargs, next, is_tail);
     return;
@@ -7926,9 +7936,11 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
           }
           if (ws > 0) {
             ObjTable *m = shape_meta(sh);
-            ObjClosure *hclo = NULL;
-            if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_ITER, &hclo) == 1) && (try_inline_meta(c, hclo, &top, 1, top, js->depth, next) != 0)) {
-              break;
+            ObjClosure *hook = NULL;
+            if ((m != NULL) && (check_meta_hook(c, m, SYM_AT_ITER, &hook) == 1) && true) {
+              if (try_inline_meta(c, hook, &top, 1, top, js->depth, next) != 0) {
+                break;
+              }
             }
           }
         }

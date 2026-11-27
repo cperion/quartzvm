@@ -655,14 +655,18 @@ end
 -- `stmt(f, x)` runs f(x) as C statements: a `return` that leaves f (a block's `return` is non-local) is a
 -- C `return`, and generation goes on. Its value is f's value when f did not leave, else nil.
 fun stmt(f, x) = after_stmt(@.trap_return(f, x))
-fun after_stmt r = if r.returned then emit_return r.value; F.left = true; nil else r.value end
+fun after_stmt r = if r.returned then emit_return r.value; left_here (); nil else r.value end
+fun left_here() = if F.ind == F.left_ind then F.left = true end    -- a C return at the block's own level (not under an if or loop)
 fun discard_call v = if is_c v and v._x == true then emit (v._c .. ";") end
 fun run_block blk =            -- a C block's body, in the unit's vocabulary: did it leave?
   let outer = F.left
+  let outer_ind = F.left_ind
   F.left = false
+  F.left_ind = F.ind
   discard_call(stmt(blk, VOCAB))
   let left = F.left
   F.left = outer
+  F.left_ind = outer_ind
   left
 end
 fun select_c(c, a, b) = mk_expr(wrap_l(c, 21) .. " ? " .. wrap_l(a, 21) .. " : " .. wrap_l(b, 20), decay a._t, 20, false)
@@ -791,7 +795,7 @@ let V = [
   offsetof = fun fd do mk_expr("offsetof(" .. fd.rec.cname .. ", " .. fd.field .. ")", T_SIZE, 100, false) end,
   select = fun (c, a, b) do select_c(coerce c, coerce a, coerce b) end,
   musttail = fun e do TailM [ e = e ] end,
-  leave = fun v do emit_return v; F.left = true end,         -- a C `return` from a generation-time helper (its own `return` is its own)
+  leave = fun v do emit_return v; left_here () end,         -- a C `return` from a generation-time helper (its own `return` is its own)
   stmt = stmt,                                               -- run a callback as C statements (its leaving `return` is a C return)
   within = fun blk do stmt(blk, VOCAB) end,                  -- a fragment: a block run in the current unit's vocabulary
   atomic = [

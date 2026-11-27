@@ -10,6 +10,7 @@ typedef enum {
 void k(void);
 int f(char x);
 int g(int x, int y);
+int m(int x, int y);
 int h(int x, int y);
 
 static int COUNT = 0;
@@ -37,6 +38,18 @@ int g(int x, int y) {
   }
   if (y > 3) {
     return y;
+  }
+  return 0;
+}
+
+int m(int x, int y) {
+  switch (x) {
+    case 1: {
+      if (y > 0) {
+        return 9;
+      }
+      break;
+    }
   }
   return 0;
 }

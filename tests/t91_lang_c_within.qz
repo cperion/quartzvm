@@ -33,6 +33,14 @@ c.unit w = do
     each_pair(x, y, do(v) if v > 3 then return v end)
     0
   end
+  export fun m(x: int, y: int): int =        -- a callback's return under an if keeps the case's break
+    switch x:
+      case 1 do
+        if y > 0 then c.stmt((do(_) return 9), nil) end
+      end
+    end
+    0
+  end
   export fun h(x: int, y: int): int =
     var int r = 0
     switch x:

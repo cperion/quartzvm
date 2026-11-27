@@ -1535,6 +1535,36 @@ c.unit jit = do
   static fun want_shape(c: ptr Ctx, i: int, shape: ptr u32): int = emit_want_aux(c, i, shape, TG_TABLE)
   static fun want_gkind(c: ptr Ctx, i: int, kind: ptr u32): int  = emit_want_aux(c, i, kind,  TG_GROW)
 
+  -- Operand facts shared by the op compilers (generation-time: inlined where used). A `return` under a C
+  -- `if` here is the op compiler's return: the op is left to a later, better-informed compile.
+  fun need_tag(c, s) =                   -- slot s's tag; unknown (0) leaves the op
+    let t = want_tag(c, s)
+    if t == 0 then return end
+    t
+  end
+  fun operand_meta(c, s, t) =            -- slot s's metatable when its tag t is TG_TABLE, else null; an unlearnable shape leaves the op
+    var u32 sh = 0
+    let ws = select(t == TG_TABLE and (fact(c.js, s)).kind != K_CONST, want_shape(c, s, ref sh), -1)
+    if ws == 0 then return end
+    let m = select(ws == 1, shape_meta sh,
+      select(t == TG_TABLE and (fact(c.js, s)).kind == K_CONST, shape_meta ((as_hdr ((fact(c.js, s)).u.val)).aux), (ptr ObjTable) null))
+    m
+  end
+  -- m's hook `sym` is a constant closure: inline it with `inline(hook)` and run `exit` when that succeeds.
+  -- check_meta_hook guards m's shape, so `pre` is tested before it and `post` after, as each op needs.
+  fun inline_hook(c, m0, sym, pre, post, inline, exit) =
+    let m = m0
+    var (ptr ObjClosure) hook = null
+    if pre and m != null and check_meta_hook(c, m, sym, ref hook) == 1 and post then
+      if inline hook != 0 then stmt(exit, nil) end
+    end
+  end
+  fun leave_op(_) = leave nil            -- the usual `exit`: the op is compiled (a C `return`)
+  fun fold_skips_eq(eq_ne, ca, cb, va, vb) =   -- folding constant a == b would bypass an @eq hook
+    int (eq_ne != 0 and ca and cb and va != V_NIL and vb != V_NIL and va != V_TRUE and va != V_FALSE and vb != V_TRUE and vb != V_FALSE and
+      (has_meta_val va != 0 or has_meta_val vb != 0))
+  end
+
   static fun note_conv(c: ptr Ctx, p: int): void =
     if is_live (ref (c.pre.s[p])) != 0 then c.pre.s[p].rep = c.js.s[p].rep end
     c.bail = null; c.ovf = null
@@ -1725,9 +1755,7 @@ c.unit jit = do
     let bv = select(b < 0, bimm, (fact(js, b)).u.val)
     let aconst = int (fa.kind == K_CONST)
     let eq_ne = int (p == PRIM_EQ or p == PRIM_NE)
-    let skip_eq_fold = int (eq_ne != 0 and aconst != 0 and bconst != 0 and
-      fa.u.val != V_NIL and bv != V_NIL and fa.u.val != V_TRUE and fa.u.val != V_FALSE and bv != V_TRUE and bv != V_FALSE and
-      (has_meta_val (fa.u.val) != 0 or has_meta_val bv != 0))
+    let skip_eq_fold = fold_skips_eq(eq_ne, aconst != 0, bconst != 0, fa.u.val, bv)
     var Val r = 0
     if jit_nofacts == 0 and aconst != 0 and bconst != 0 and skip_eq_fold == 0 then
       gc_immortal_begin ()
@@ -1735,8 +1763,9 @@ c.unit jit = do
       gc_immortal_end ()
       if folded != 0 then set_const(js, dst, r); return end
     end
-    let ta = select(aconst != 0, val_tag (fa.u.val), want_tag(c, a)); if ta == 0 then return end
-    let tb = select(bconst != 0, val_tag bv,         want_tag(c, b)); if tb == 0 then return end
+    let ta = need_tag(c, a)
+    var int tb = 0
+    if b < 0 then tb = val_tag bimm else tb = need_tag(c, b) end
     if jit_nofacts == 0 and eq_ne != 0 and ta == TG_CLOSURE and tb == TG_CLOSURE and (fa.kind == K_VCLO or (b >= 0 and (fact(js, b)).kind == K_VCLO)) then
       let eq = int (fa.kind == K_VCLO and b >= 0 and (fact(js, b)).kind == K_VCLO and fa.u.shape == (fact(js, b)).u.shape)
       set_const(js, dst, mk_bool (select(p == PRIM_EQ, eq, int (eq == 0))))
@@ -1749,11 +1778,8 @@ c.unit jit = do
     var int gen = int (ta < 0 or tb < 0 or prim_select(p, ta, tb, c.force_dbl, ref sel) == 0)
     if (ta == TG_GROW or tb == TG_GROW) and eq_meta_ok != 0 then gen = 1 end
     if check_meta != 0 and (gen != 0 or eq_ne != 0) then
-      var u32 sa = 0; var u32 sb = 0; var int sha = 0; var int shb = 0
-      if ta == TG_TABLE and aconst == 0 then sha = want_shape(c, a, ref sa); if sha == 0 then return end end
-      if tb == TG_TABLE and bconst == 0 then shb = want_shape(c, b, ref sb); if shb == 0 then return end end
-      let ma = select(sha == 1, shape_meta sa, select(aconst != 0 and ta == TG_TABLE, shape_meta ((as_hdr (fa.u.val)).aux), (ptr ObjTable) null))
-      var (ptr ObjTable) mb = select(shb == 1, shape_meta sb, select(bconst != 0 and tb == TG_TABLE, shape_meta ((as_hdr bv).aux), (ptr ObjTable) null))
+      let ma = operand_meta(c, a, ta)
+      var (ptr ObjTable) mb = operand_meta(c, b, tb)
       if ma != null or mb != null then
         if mb == ma then mb = null end
         var (ptr ObjClosure) hook = null; var int found = 0
@@ -1875,9 +1901,7 @@ c.unit jit = do
       end
       if jit_nofacts == 0 and t > 0 and t != TG_BOOL then
         if t == TG_TABLE then
-          var u32 sa = 0; let sha = select(fa.kind == K_CONST, 0, want_shape(c, a, ref sa))
-          if fa.kind != K_CONST and sha == 0 then return end
-          let ma = select(sha == 1, shape_meta sa, select(fa.kind == K_CONST, shape_meta ((as_hdr (fa.u.val)).aux), (ptr ObjTable) null))
+          let ma = operand_meta(c, a, t)
           if ma == null then set_const(js, dst, V_FALSE); return end
           var (ptr ObjClosure) hook = null
           let found = check_meta_hook(c, ma, SYM_AT_NOT, ref hook)
@@ -1893,21 +1917,13 @@ c.unit jit = do
       if t <= 0 and (g_prog.has_meta != 0 or g_prog.has_meta_root != 0) then force_gen = 1 end
       ta = select(t > 0, t, TG_BOOL)
     else
-      ta = select(fa.kind == K_CONST, val_tag (fa.u.val), want_tag(c, a)); if ta == 0 then return end
+      ta = need_tag(c, a)
     end
     var PrimSel sel = zero
     let gen = int (force_gen != 0 or ta < 0 or prim_select(p, ta, 0, c.force_dbl, ref sel) == 0)
     if gen != 0 and (p == PRIM_NEG or p == PRIM_BNOT) and ta == TG_TABLE and jit_nofacts == 0 then
-      var u32 sa = 0; let sha = select(fa.kind == K_CONST, 0, want_shape(c, a, ref sa))
-      if fa.kind != K_CONST and sha == 0 then return end
-      let ma = select(sha == 1, shape_meta sa, select(fa.kind == K_CONST, shape_meta ((as_hdr (fa.u.val)).aux), (ptr ObjTable) null))
-      if ma != null then
-        var (ptr ObjClosure) hook = null
-        if check_meta_hook(c, ma, sym_of_prim p, ref hook) == 1 and js.depth == 1 and dst == int REG_T0 then
-          var (arr int 1) args = [ a ]
-          if try_inline_meta(c, hook, args, 1, dst, 1, next) != 0 then return end
-        end
-      end
+      inline_hook(c, operand_meta(c, a, ta), sym_of_prim p, true, js.depth == 1 and dst == int REG_T0,
+        fun (h) do var (arr int 1) args = [ a ]; try_inline_meta(c, h, args, 1, dst, 1, next) end, leave_op)
     end
     if gen == 0 and sel.kind == RK_DNEG and FHOME[dst] >= 0 then
       prep_write(js, dst); var u32 used = 0; let fa_ = place_f(c, a, ta, ref used)
@@ -1938,17 +1954,15 @@ c.unit jit = do
     let js = c.js; let a = TOS(js, 1); let b = TOS(js, 0)
     let fa = deref (fact(js, a)); let fb = deref (fact(js, b))
     let eq_ne = int (p == PRIM_EQ or p == PRIM_NE)
-    let skip_eq_fold = int (eq_ne != 0 and fa.kind == K_CONST and fb.kind == K_CONST and
-      fa.u.val != V_NIL and fb.u.val != V_NIL and fa.u.val != V_TRUE and fa.u.val != V_FALSE and fb.u.val != V_TRUE and fb.u.val != V_FALSE and
-      (has_meta_val (fa.u.val) != 0 or has_meta_val (fb.u.val) != 0))
+    let skip_eq_fold = fold_skips_eq(eq_ne, fa.kind == K_CONST, fb.kind == K_CONST, fa.u.val, fb.u.val)
     var int known = -1; var Val r = 0
     if fa.kind == K_CONST and fb.kind == K_CONST and skip_eq_fold == 0 and prim_fold2(p, fa.u.val, fb.u.val, ref r) != 0 then
       known = int (r == V_TRUE)
     end
     var int ta = 0; var int tb = 0; var int gen = 1; var PrimSel sel = zero
     if known < 0 then
-      ta = select(fa.kind == K_CONST, val_tag (fa.u.val), want_tag(c, a)); if ta == 0 then return end
-      tb = select(fb.kind == K_CONST, val_tag (fb.u.val), want_tag(c, b)); if tb == 0 then return end
+      ta = need_tag(c, a)
+      tb = need_tag(c, b)
       if jit_nofacts == 0 and eq_ne != 0 and ta == TG_CLOSURE and tb == TG_CLOSURE and (fa.kind == K_VCLO or fb.kind == K_VCLO) then
         let eq = int (fa.kind == K_VCLO and fb.kind == K_VCLO and fa.u.shape == fb.u.shape)
         known = select(p == PRIM_EQ, eq, int (eq == 0))
@@ -1958,11 +1972,8 @@ c.unit jit = do
         let eq_meta_ok = int (eq_ne == 0 or (ta != TG_NIL and tb != TG_NIL and ta != TG_BOOL and tb != TG_BOOL))
         if gen == 0 and (ta == TG_GROW or tb == TG_GROW) and eq_meta_ok != 0 then gen = 1 end
         if gen == 0 and (ta == TG_TABLE or tb == TG_TABLE) and eq_meta_ok != 0 then
-          var u32 sa = 0; var u32 sb = 0; var int sha = 0; var int shb = 0
-          if ta == TG_TABLE and fa.kind != K_CONST then sha = want_shape(c, a, ref sa); if sha == 0 then return end end
-          if tb == TG_TABLE and fb.kind != K_CONST then shb = want_shape(c, b, ref sb); if shb == 0 then return end end
-          let ma = select(sha == 1, shape_meta sa, select(fa.kind == K_CONST and ta == TG_TABLE, shape_meta ((as_hdr (fa.u.val)).aux), (ptr ObjTable) null))
-          let mb = select(shb == 1, shape_meta sb, select(fb.kind == K_CONST and tb == TG_TABLE, shape_meta ((as_hdr (fb.u.val)).aux), (ptr ObjTable) null))
+          let ma = operand_meta(c, a, ta)
+          let mb = operand_meta(c, b, tb)
           if ma != null or mb != null then gen = 1 end
         end
         if gen == 0 and sel.kind == RK_LIT then known = sel.lit end
@@ -2856,15 +2867,12 @@ c.unit jit = do
   static fun geti(c: ptr Ctx, next: u32): void =
     let js = c.js; let g = TOS(js, 1); let idx = TOS(js, 0); let dst = g
     let tg = want_tag(c, g); if tg == 0 then return end
-    let ti = select(js.s[idx].kind == K_CONST, val_tag (js.s[idx].u.val), want_tag(c, idx)); if ti == 0 then return end
+    let ti = need_tag(c, idx)
     if jit_nofacts == 0 and tg == TG_TABLE and ti > 0 and ti != TG_GROW and js.depth == 2 and dst == int REG_T0 then
       var u32 sh = 0; let ws = want_shape(c, g, ref sh); if ws == 0 then return end
       if ws == 1 then
-        let m = shape_meta sh; var (ptr ObjClosure) hook = null
-        if m != null and check_meta_hook(c, m, SYM_AT_GET, ref hook) == 1 then
-          var (arr int 2) args = [ g, idx ]
-          if try_inline_meta(c, hook, args, 2, dst, 1, next) != 0 then return end
-        end
+        inline_hook(c, shape_meta sh, SYM_AT_GET, true, true,
+          fun (h) do var (arr int 2) args = [ g, idx ]; try_inline_meta(c, h, args, 2, dst, 1, next) end, leave_op)
       end
     end
     var u32 kind = 0; var int gk = -1
@@ -2919,16 +2927,13 @@ c.unit jit = do
   static fun seti(c: ptr Ctx, next: u32): void =
     let js = c.js; let g = TOS(js, 2); let idx = TOS(js, 1); let val = TOS(js, 0)
     let tg = want_tag(c, g); if tg == 0 then return end
-    let ti = select(js.s[idx].kind == K_CONST, val_tag (js.s[idx].u.val), want_tag(c, idx)); if ti == 0 then return end
-    let tv = select(js.s[val].kind == K_CONST, val_tag (js.s[val].u.val), want_tag(c, val)); if tv == 0 then return end
+    let ti = need_tag(c, idx)
+    let tv = need_tag(c, val)
     if jit_nofacts == 0 and tg == TG_TABLE and ti > 0 and ti != TG_GROW and js.depth == 3 then
       var u32 sh = 0; let ws = want_shape(c, g, ref sh); if ws == 0 then return end
       if ws == 1 then
-        let m = shape_meta sh; var (ptr ObjClosure) hook = null
-        if m != null and check_meta_hook(c, m, SYM_AT_SET, ref hook) == 1 then
-          var (arr int 3) args = [ g, idx, val ]
-          if try_inline_meta(c, hook, args, 3, int REG_T0, 0, next) != 0 then return end
-        end
+        inline_hook(c, shape_meta sh, SYM_AT_SET, true, true,
+          fun (h) do var (arr int 3) args = [ g, idx, val ]; try_inline_meta(c, h, args, 3, int REG_T0, 0, next) end, leave_op)
       end
     end
     var u32 kind = 0; var int gk = -1
@@ -3483,8 +3488,7 @@ c.unit jit = do
         tA(U1(select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE), r), sh); bind_stub(BAIL, bail_stub c)
         js.s[r] = mk(K_SHAPE, TG_TABLE, sh, 0); js.s[r].rep = select(is_p != 0, u8 REP_PTR, u8 REP_BOX)
         note_loc_fact(js, r)
-        var (ptr ObjClosure) hclo = null
-        if is_tail == 0 and check_meta_hook(c, m, SYM_AT_CALL, ref hclo) == 1 and try_inline_call_meta(c, hclo, top, nargs, next) != 0 then return end
+        inline_hook(c, m, SYM_AT_CALL, is_tail == 0, true, fun (h) do try_inline_call_meta(c, h, top, nargs, next) end, leave_op)
       end
       call_meta_dyn(c, nargs, next, is_tail); return
     end
@@ -3557,8 +3561,7 @@ c.unit jit = do
       end
     end
     if jit_nofacts == 0 and f.kind == K_SHAPE and f.tag == TG_TABLE and nargs < 8 then
-      let m = shape_meta (f.u.shape); var (ptr ObjClosure) hclo = null
-      if is_tail == 0 and m != null and check_meta_hook(c, m, SYM_AT_CALL, ref hclo) == 1 and try_inline_call_meta(c, hclo, top, nargs, next) != 0 then return end
+      inline_hook(c, shape_meta (f.u.shape), SYM_AT_CALL, is_tail == 0, true, fun (h) do try_inline_call_meta(c, h, top, nargs, next) end, leave_op)
       call_meta_dyn(c, nargs, next, is_tail); return
     end
     if jit_nofacts == 0 and generic_here c == 0 and (f.kind == K_DYN or (f.kind == K_TYPED and (f.tag == TG_CLOSURE or f.tag == TG_TABLE or f.tag == TG_ACTOR))) then
@@ -3812,8 +3815,8 @@ c.unit jit = do
           if jit_nofacts == 0 and tg == TG_TABLE then
             var u32 sh = 0; let ws = want_shape(c, top, ref sh); if ws == 0 then break () end
             if ws > 0 then
-              let m = shape_meta sh; var (ptr ObjClosure) hclo = null
-              if m != null and check_meta_hook(c, m, SYM_AT_ITER, ref hclo) == 1 and try_inline_meta(c, hclo, ref top, 1, top, js.depth, next) != 0 then break () end
+              inline_hook(c, shape_meta sh, SYM_AT_ITER, true, true,
+                fun (h) do try_inline_meta(c, h, ref top, 1, top, js.depth, next) end, do(_) break ())
             end
           end
           if jit_nofacts == 0 and tg == TG_GROW and g_string_meta != null and table_get(g_string_meta, SYM_AT_ITER) == V_NIL then
