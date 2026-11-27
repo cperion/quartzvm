@@ -1,6 +1,6 @@
 error: `n` is changed by the body of a staged loop (line 7): the loop runs in the generated code, so declare it `var T n` (C state) or compute it outside the loop
   at @.error
   at f (tests/t96_lang_staged_while_err.qz:4)
-  at stage_fn (lib/c.qz:698)
-  at run_unit (lib/c.qz:735)
+  at stage_fn (lib/c.qz:706)
+  at run_unit (lib/c.qz:743)
   at main (tests/t96_lang_staged_while_err.qz:1)

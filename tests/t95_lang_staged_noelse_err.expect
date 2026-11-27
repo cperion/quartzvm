@@ -1,6 +1,6 @@
 error: `n` gets different generation-time values in the arms of a staged `if` (line 6): declare it `var T n` (C state) or compute it outside the branch
   at @.error
   at f (tests/t95_lang_staged_noelse_err.qz:4)
-  at stage_fn (lib/c.qz:698)
-  at run_unit (lib/c.qz:735)
+  at stage_fn (lib/c.qz:706)
+  at run_unit (lib/c.qz:743)
   at main (tests/t95_lang_staged_noelse_err.qz:1)
