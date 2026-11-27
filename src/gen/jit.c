@@ -3828,62 +3828,121 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
     return;
   }
   switch (sel.kind) {
-    case RK_IOVF: case RK_IMOD: case RK_IBIT: case RK_ICMP: {
+    case RK_IOVF: {
       int imm_b = bconst;
-      int imm_a = (int)((bconst == 0) && (aconst != 0) && ((prim_commut[p] != 0) || (sel.kind == RK_ICMP)));
+      int imm_a = (int)((prim_commut[p] != 0) && (bconst == 0) && (aconst != 0));
       if ((aconst != 0) && (imm_a == 0)) {
         materialize_const(js, a, 0);
       }
       int ra = phys(js, a);
       int rb = ((b >= 0) && (bconst == 0)) ? phys(js, b) : -1;
       retire_operands(js, dst, a, b);
-      if ((sel.kind == RK_IOVF) || (sel.kind == RK_IMOD) || (sel.kind == RK_IBIT)) {
-        if (imm_b != 0) {
-          tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
-        } else {
-          if (imm_a != 0) {
-            tile(sel.ri + dst * NREGS + rb, (uint64_t)(int64_t)AS_INT(fa.u.val), 0, 0, 0, 0);
-          } else {
-            tile(sel.rr + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
-          }
-        }
-        if ((sel.kind == RK_IOVF) || (sel.kind == RK_IMOD)) {
-          bind_stub__bail(ovf_stub(c));
-        }
-        js->s[dst] = typed(TG_INT);
-        js->s[dst].rep = REP_INT;
+      if (imm_b != 0) {
+        tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
       } else {
-        if (imm_b != 0) {
-          tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
+        if (imm_a != 0) {
+          tile(sel.ri + dst * NREGS + rb, (uint64_t)(int64_t)AS_INT(fa.u.val), 0, 0, 0, 0);
         } else {
-          if (imm_a != 0) {
-            PrimSel m = {0};
-            prim_select(prim_mirror(p), tb, ta, 0, &m);
-            tile(m.ri + dst * NREGS + rb, (uint64_t)(int64_t)AS_INT(fa.u.val), 0, 0, 0, 0);
-          } else {
-            tile(sel.rr + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
-          }
+          tile(sel.rr + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
         }
-        js->s[dst] = typed(TG_BOOL);
       }
+      bind_stub__bail(ovf_stub(c));
+      js->s[dst] = typed(TG_INT);
+      js->s[dst].rep = REP_INT;
       if (jit_nofacts != 0) {
         js->s[dst] = dyn();
       }
       return;
     }
-    case RK_DOP: case RK_DCMP: {
-      int isop = (int)(sel.kind == RK_DOP);
-      if ((isop == 0) || (FHOME[dst] >= 0)) {
+    case RK_IMOD: {
+      int imm_b = bconst;
+      int imm_a = (int)((prim_commut[p] != 0) && (bconst == 0) && (aconst != 0));
+      if ((aconst != 0) && (imm_a == 0)) {
+        materialize_const(js, a, 0);
+      }
+      int ra = phys(js, a);
+      int rb = ((b >= 0) && (bconst == 0)) ? phys(js, b) : -1;
+      retire_operands(js, dst, a, b);
+      if (imm_b != 0) {
+        tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
+      } else {
+        if (imm_a != 0) {
+          tile(sel.ri + dst * NREGS + rb, (uint64_t)(int64_t)AS_INT(fa.u.val), 0, 0, 0, 0);
+        } else {
+          tile(sel.rr + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
+        }
+      }
+      bind_stub__bail(ovf_stub(c));
+      js->s[dst] = typed(TG_INT);
+      js->s[dst].rep = REP_INT;
+      if (jit_nofacts != 0) {
+        js->s[dst] = dyn();
+      }
+      return;
+    }
+    case RK_IBIT: {
+      int imm_b = bconst;
+      int imm_a = (int)((prim_commut[p] != 0) && (bconst == 0) && (aconst != 0));
+      if ((aconst != 0) && (imm_a == 0)) {
+        materialize_const(js, a, 0);
+      }
+      int ra = phys(js, a);
+      int rb = ((b >= 0) && (bconst == 0)) ? phys(js, b) : -1;
+      retire_operands(js, dst, a, b);
+      if (imm_b != 0) {
+        tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
+      } else {
+        if (imm_a != 0) {
+          tile(sel.ri + dst * NREGS + rb, (uint64_t)(int64_t)AS_INT(fa.u.val), 0, 0, 0, 0);
+        } else {
+          tile(sel.rr + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
+        }
+      }
+      js->s[dst] = typed(TG_INT);
+      js->s[dst].rep = REP_INT;
+      if (jit_nofacts != 0) {
+        js->s[dst] = dyn();
+      }
+      return;
+    }
+    case RK_ICMP: {
+      int imm_b = bconst;
+      int imm_a = (int)((bconst == 0) && (aconst != 0));
+      if ((aconst != 0) && (imm_a == 0)) {
+        materialize_const(js, a, 0);
+      }
+      int ra = phys(js, a);
+      int rb = ((b >= 0) && (bconst == 0)) ? phys(js, b) : -1;
+      retire_operands(js, dst, a, b);
+      if (imm_b != 0) {
+        tile(sel.ri + dst * NREGS + ra, (uint64_t)(int64_t)AS_INT(bv), 0, 0, 0, 0);
+      } else {
+        if (imm_a != 0) {
+          PrimSel m = {0};
+          prim_select(prim_mirror(p), tb, ta, 0, &m);
+          tile(m.ri + dst * NREGS + rb, (uint64_t)(int64_t)AS_INT(fa.u.val), 0, 0, 0, 0);
+        } else {
+          tile(sel.rr + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
+        }
+      }
+      js->s[dst] = typed(TG_BOOL);
+      if (jit_nofacts != 0) {
+        js->s[dst] = dyn();
+      }
+      return;
+    }
+    case RK_DOP: {
+      if (FHOME[dst] >= 0) {
         prep_write(js, dst);
         uint32_t used = 0;
         int fa_ = -1;
         int fb_ = -1;
         int kform = 0;
         int swapped = 0;
-        if ((isop != 0) && (bconst != 0)) {
+        if (bconst != 0) {
           kform = 1;
         } else {
-          if ((isop != 0) && (aconst != 0) && (prim_commut[p] != 0)) {
+          if ((aconst != 0) && (prim_commut[p] != 0)) {
             kform = 1;
             swapped = 1;
           }
@@ -3911,24 +3970,19 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
           if (js->s[dst].kind == K_ALIAS) {
             js->s[dst] = dead();
           }
-          if (isop != 0) {
-            int fd = (int)FHOME[dst];
-            if (kform != 0) {
-              tile(sel.xfk + fd * NFREGS + fa_, 0, 0, 0, (uint64_t)dbits((swapped != 0) ? fa.u.val : bv), 0);
-            } else {
-              tile(sel.xff + (fd * NFREGS + fa_) * NFREGS + fb_, 0, 0, 0, 0, 0);
-            }
-            js->s[dst] = typed(TG_DBL);
-            js->s[dst].rep = REP_F;
+          int fd = (int)FHOME[dst];
+          if (kform != 0) {
+            tile(sel.xfk + fd * NFREGS + fa_, 0, 0, 0, (uint64_t)dbits((swapped != 0) ? fa.u.val : bv), 0);
           } else {
-            tile(sel.xff + (dst * NFREGS + fa_) * NFREGS + fb_, 0, 0, 0, 0, 0);
-            js->s[dst] = typed(TG_BOOL);
+            tile(sel.xff + (fd * NFREGS + fa_) * NFREGS + fb_, 0, 0, 0, 0, 0);
           }
+          js->s[dst] = typed(TG_DBL);
+          js->s[dst].rep = REP_F;
           return;
         }
       }
-      int imm_b = (int)((isop != 0) && (bconst != 0));
-      int imm_a = (int)((isop != 0) && (bconst == 0) && (aconst != 0) && (prim_commut[p] != 0));
+      int imm_b = (int)(bconst != 0);
+      int imm_a = (int)((bconst == 0) && (aconst != 0) && (prim_commut[p] != 0));
       if ((aconst != 0) && (imm_a == 0)) {
         materialize_const(js, a, 1);
       } else {
@@ -3946,23 +4000,71 @@ static void prim2(Ctx *c, int p, int dst, int a, int b, Val bimm, uint32_t next)
       int ra = phys(js, a);
       int rb = (b >= 0) ? phys(js, b) : -1;
       retire_operands(js, dst, a, b);
-      if (isop != 0) {
-        int adbl = (int)((imm_a != 0) ? (tb == TG_DBL) : (ta == TG_DBL));
-        int bdbl = (int)((imm_b != 0) || (imm_a != 0) || (tb == TG_DBL));
-        if (imm_b != 0) {
-          tile(((adbl != 0) ? sel.drk : sel.rk) + dst * NREGS + ra, 0, 0, 0, (uint64_t)dbits(bv), 0);
-        } else {
-          if (imm_a != 0) {
-            tile(((adbl != 0) ? sel.drk : sel.rk) + dst * NREGS + rb, 0, 0, 0, (uint64_t)dbits(fa.u.val), 0);
-          } else {
-            tile((((adbl != 0) && (bdbl != 0)) ? sel.drr : sel.rr) + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
-          }
-        }
-        js->s[dst] = typed(TG_DBL);
+      int adbl = (int)((imm_a != 0) ? (tb == TG_DBL) : (ta == TG_DBL));
+      int bdbl = (int)((imm_b != 0) || (imm_a != 0) || (tb == TG_DBL));
+      if (imm_b != 0) {
+        tile(((adbl != 0) ? sel.drk : sel.rk) + dst * NREGS + ra, 0, 0, 0, (uint64_t)dbits(bv), 0);
       } else {
-        tile(sel.rr + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
-        js->s[dst] = typed(TG_BOOL);
+        if (imm_a != 0) {
+          tile(((adbl != 0) ? sel.drk : sel.rk) + dst * NREGS + rb, 0, 0, 0, (uint64_t)dbits(fa.u.val), 0);
+        } else {
+          tile((((adbl != 0) && (bdbl != 0)) ? sel.drr : sel.rr) + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
+        }
       }
+      js->s[dst] = typed(TG_DBL);
+      return;
+    }
+    case RK_DCMP: {
+      prep_write(js, dst);
+      uint32_t used = 0;
+      int fa_ = -1;
+      int fb_ = -1;
+      int kform = 0;
+      int swapped = 0;
+      int ok = 1;
+      if (swapped == 0) {
+        fa_ = place_f(c, a, ta, &used);
+        ok = (int)(fa_ >= 0);
+      }
+      if ((ok != 0) && (kform == 0)) {
+        fb_ = place_f(c, b, tb, &used);
+        ok = (int)(fb_ >= 0);
+      }
+      if ((ok != 0) && (swapped != 0)) {
+        fa_ = place_f(c, b, tb, &used);
+        ok = (int)(fa_ >= 0);
+      }
+      if (ok != 0) {
+        if ((a != dst) && (js->s[a].kind == K_ALIAS)) {
+          js->s[a] = dead();
+        }
+        if ((b >= 0) && (b != dst) && (js->s[b].kind == K_ALIAS)) {
+          js->s[b] = dead();
+        }
+        if (js->s[dst].kind == K_ALIAS) {
+          js->s[dst] = dead();
+        }
+        tile(sel.xff + (dst * NFREGS + fa_) * NFREGS + fb_, 0, 0, 0, 0, 0);
+        js->s[dst] = typed(TG_BOOL);
+        return;
+      }
+      if (aconst != 0) {
+        materialize_const(js, a, 1);
+      } else {
+        to_box(c, a);
+      }
+      if ((b >= 0) && (bconst != 0)) {
+        materialize_const(js, b, 1);
+      } else {
+        if ((b >= 0) && (bconst == 0)) {
+          to_box(c, b);
+        }
+      }
+      int ra = phys(js, a);
+      int rb = (b >= 0) ? phys(js, b) : -1;
+      retire_operands(js, dst, a, b);
+      tile(sel.rr + (dst * NREGS + ra) * NREGS + rb, 0, 0, 0, 0, 0);
+      js->s[dst] = typed(TG_BOOL);
       return;
     }
     default: {
@@ -4106,14 +4208,21 @@ static void prim1(Ctx *c, int p, int dst, int a, uint32_t next) {
     return;
   }
   tile(sel.rr + dst * NREGS + ra, 0, 0, 0, 0, 0);
-  if (intop != 0) {
-    if (sel.kind == RK_INEG) {
+  switch (sel.kind) {
+    case RK_INEG: {
       bind_stub__bail(ovf_stub(c));
+      js->s[dst] = typed(TG_INT);
+      js->s[dst].rep = REP_INT;
+      break;
     }
-    js->s[dst] = typed(TG_INT);
-    js->s[dst].rep = REP_INT;
-  } else {
-    js->s[dst] = typed(sel.res_tag);
+    case RK_IBNOT: {
+      js->s[dst] = typed(TG_INT);
+      js->s[dst].rep = REP_INT;
+      break;
+    }
+    default: {
+      js->s[dst] = typed(sel.res_tag);
+    }
   }
   if (jit_nofacts != 0) {
     js->s[dst] = dyn();
