@@ -8,6 +8,7 @@
 
 import lib.c
 import boot.spec.model
+import boot.spec.bc_spec
 
 c.unit svm = do
   use VM
@@ -37,14 +38,38 @@ c.unit svm = do
   export var int svm_on = 0      -- 1: protos run on the stack VM (`--tier=stack`)
 
   -- the variant a handler's composition takes, from a fact fixed when the proto is threaded
+  -- How the loader computes each variant selector and operand kind. bc_spec.qz lists them (and the generator
+  -- emits the tables over them); the dispatch below is generated from those lists, so a selector or kind
+  -- missing here stops generation instead of failing at run time.
+  let VARIANT = [
+    a      = do(a) int a,
+    a1     = do(a) int (a & 1),
+    audit  = do(a) int (a & 1) + select(gc_audit != 0, 2, 0),
+    gconst = do(a) select(g_prog.gconst[a] != 0, 0, 1),
+    vararg = do(a) select(g_prog.has_vararg != 0, 1, 0),
+    a0     = do(a) select(a == 0, 0, 1)
+  ]
+  let OPERAND = [
+    nloc   = do(p, ins, next, code, pos) u64 (p.nlocals),
+    a      = do(p, ins, next, code, pos) u64 (i64 (ins.a)),
+    const  = do(p, ins, next, code, pos) u64 (p.consts[ins.a]),
+    target = do(p, ins, next, code, pos) u64 (uintptr (ref (code[pos[u32 (i64 next + i64 (ins.a))]]))),
+    global = do(p, ins, next, code, pos) u64 (uintptr (ref (g_globals[ins.a]))),
+    proto  = do(p, ins, next, code, pos) u64 (uintptr ((as_ptr(ObjClosure, p.consts[ins.a])).proto)),
+    nupv   = do(p, ins, next, code, pos) u64 ((as_ptr(ObjClosure, p.consts[ins.a])).proto.nupv)
+  ]
+  fun spec_entry(t, key, what) =
+    if t[key] == nil then @.error ("boot/svm.qz: no " .. what .. " '" .. key .. "' (see bc_spec.qz)") end
+    t[key]
+  end
+
+  -- the variant a handler's composition takes, from a fact fixed when the proto is threaded
   static fun variant(op: int, a: i32): int =
-    let s = svm_sel_of op
-    if s == SVS_A      then return int a end
-    if s == SVS_A1     then return int (a & 1) end
-    if s == SVS_AUDIT  then return int (a & 1) + select(gc_audit != 0, 2, 0) end
-    if s == SVS_GCONST then return select(g_prog.gconst[a] != 0, 0, 1) end
-    if s == SVS_VARARG then return select(g_prog.has_vararg != 0, 1, 0) end
-    if s == SVS_A0     then return select(a == 0, 0, 1) end
+    switch (svm_sel_of op):
+      for s in SVM_SELS do
+        case (name (enum_name("SVS", s))) do return spec_entry(VARIANT, s, "variant selector")(a) end
+      end
+    end
     0
   end
 
@@ -60,13 +85,11 @@ c.unit svm = do
 
   -- pos: pc -> the word a branch to that pc lands on
   static fun operand(p: ptr Proto, kind: int, ins: Ins, next: u32, code: ptr u64, pos: ptr u32): u64 =
-    if kind == SVK_NLOC   then return u64 (p.nlocals) end
-    if kind == SVK_A      then return u64 (i64 (ins.a)) end
-    if kind == SVK_CONST  then return u64 (p.consts[ins.a]) end
-    if kind == SVK_TARGET then return u64 (uintptr (ref (code[pos[u32 (i64 next + i64 (ins.a))]]))) end
-    if kind == SVK_GLOBAL then return u64 (uintptr (ref (g_globals[ins.a]))) end
-    if kind == SVK_PROTO  then return u64 (uintptr ((as_ptr(ObjClosure, p.consts[ins.a])).proto)) end
-    if kind == SVK_NUPV   then return u64 ((as_ptr(ObjClosure, p.consts[ins.a])).proto.nupv) end
+    switch kind:
+      for k in SVM_KINDS do
+        case (name (enum_name("SVK", k))) do return spec_entry(OPERAND, k, "operand kind")(p, ins, next, code, pos) end
+      end
+    end
     vm_error "stack VM: bad operand kind"
     0
   end

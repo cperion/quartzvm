@@ -777,47 +777,86 @@ static void verify(Proto *p) {
       m = m | bit;
       p->wmask = p->wmask | bit;
     }
-    if (((cls == CLS_LDL) || (cls == CLS_STL) || (cls == CLS_PUSH_L) || (cls == CLS_POP_L)) && (ins.a >= (int32_t)p->nlocals)) {
-      vfail_fn(p, pc, "local %d out of range", (int)ins.a);
-    }
-    if (((cls == CLS_MOVK) || (cls == CLS_PUSH_K) || (cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC) || (cls == CLS_NEWCLO)) && ((uint32_t)ins.a >= p->nconsts)) {
-      vfail_fn(p, pc, "constant out of range");
-    }
-    if (((cls == CLS_MOVK) || (cls == CLS_PUSH_K)) && IS_PTR(p->consts[ins.a]) && (((ObjHeader *)AS_PTR(p->consts[ins.a]))->type == OBJ_CLOSURE)) {
-      ObjClosure *cl = (ObjClosure *)AS_PTR(p->consts[ins.a]);
-      if ((cl->proto->nupv > 0) && (cl == cl->proto->closure)) {
-        vfail_fn(p, pc, "closure with upvalues must be created with NEWCLO");
+    switch (cls) {
+      case CLS_MOVK: case CLS_PUSH_K: {
+        if ((uint32_t)ins.a >= p->nconsts) {
+          vfail_fn(p, pc, "constant out of range");
+        }
+        if (IS_PTR(p->consts[ins.a]) && (((ObjHeader *)AS_PTR(p->consts[ins.a]))->type == OBJ_CLOSURE)) {
+          ObjClosure *cl = (ObjClosure *)AS_PTR(p->consts[ins.a]);
+          if ((cl->proto->nupv > 0) && (cl == cl->proto->closure)) {
+            vfail_fn(p, pc, "closure with upvalues must be created with NEWCLO");
+          }
+        }
+        break;
       }
-    }
-    if ((cls == CLS_NEWCLO) && !(IS_PTR(p->consts[ins.a]) && (((ObjHeader *)AS_PTR(p->consts[ins.a]))->type == OBJ_CLOSURE))) {
-      vfail_fn(p, pc, "NEWCLO target is not a function");
-    }
-    if ((cls == CLS_GETU) && ((uint32_t)ins.a >= (uint32_t)p->nupv)) {
-      vfail_fn(p, pc, "upvalue %d out of range", (int)ins.a);
-    }
-    if (((cls == CLS_GETG) || (cls == CLS_SETG)) && ((uint32_t)ins.a >= P.nglobals)) {
-      vfail_fn(p, pc, "global out of range");
-    }
-    if ((cls == CLS_SETG) && (P.gconst[ins.a] != 0)) {
-      vfail_fn(p, pc, "SETG on const global '%s'", P.gnames[ins.a]);
-    }
-    if (((cls == CLS_GETF) || (cls == CLS_SETF)) && ((uint32_t)ins.a >= P.nsyms)) {
-      vfail_fn(p, pc, "symbol out of range");
-    }
-    if ((cls == CLS_SCOPE_ENTER) || (cls == CLS_SCOPE_EXIT)) {
-      if ((ins.a >> 1) >= (int32_t)p->nlocals) {
-        vfail_fn(p, pc, "scope slot %d out of range", (int)(ins.a >> 1));
+      case CLS_LDL: case CLS_STL: case CLS_PUSH_L: case CLS_POP_L: {
+        if (ins.a >= (int32_t)p->nlocals) {
+          vfail_fn(p, pc, "local %d out of range", (int)ins.a);
+        }
+        break;
       }
-      if (cls == CLS_SCOPE_ENTER) {
+      case CLS_CALL_STATIC: case CLS_TAILCALL_STATIC: {
+        if ((uint32_t)ins.a >= p->nconsts) {
+          vfail_fn(p, pc, "constant out of range");
+        }
+        break;
+      }
+      case CLS_GETG: {
+        if ((uint32_t)ins.a >= P.nglobals) {
+          vfail_fn(p, pc, "global out of range");
+        }
+        break;
+      }
+      case CLS_SETG: {
+        if ((uint32_t)ins.a >= P.nglobals) {
+          vfail_fn(p, pc, "global out of range");
+        }
+        if (P.gconst[ins.a] != 0) {
+          vfail_fn(p, pc, "SETG on const global '%s'", P.gnames[ins.a]);
+        }
+        break;
+      }
+      case CLS_GETF: case CLS_SETF: {
+        if ((uint32_t)ins.a >= P.nsyms) {
+          vfail_fn(p, pc, "symbol out of range");
+        }
+        break;
+      }
+      case CLS_NEWCLO: {
+        if ((uint32_t)ins.a >= p->nconsts) {
+          vfail_fn(p, pc, "constant out of range");
+        }
+        if (!(IS_PTR(p->consts[ins.a]) && (((ObjHeader *)AS_PTR(p->consts[ins.a]))->type == OBJ_CLOSURE))) {
+          vfail_fn(p, pc, "NEWCLO target is not a function");
+        }
+        break;
+      }
+      case CLS_GETU: {
+        if ((uint32_t)ins.a >= (uint32_t)p->nupv) {
+          vfail_fn(p, pc, "upvalue %d out of range", (int)ins.a);
+        }
+        break;
+      }
+      case CLS_SCOPE_ENTER: {
+        if ((ins.a >> 1) >= (int32_t)p->nlocals) {
+          vfail_fn(p, pc, "scope slot %d out of range", (int)(ins.a >> 1));
+        }
         if (sd >= 200) {
           vfail_fn(p, pc, "scopes nested too deep");
         }
         sd = sd + 1;
-      } else {
+        break;
+      }
+      case CLS_SCOPE_EXIT: {
+        if ((ins.a >> 1) >= (int32_t)p->nlocals) {
+          vfail_fn(p, pc, "scope slot %d out of range", (int)(ins.a >> 1));
+        }
         if (sd == 0) {
           vfail_fn(p, pc, "SCOPE_EXIT without an open scope");
         }
         sd = sd - 1;
+        break;
       }
     }
     int nd = d - (int)bi->pop + (int)bi->push;
@@ -895,7 +934,7 @@ static void verify(Proto *p) {
         continue;
       }
     }
-    if (((cls == CLS_RET) || (cls == CLS_RET_PASS) || (cls == CLS_RET_N)) && (sd != 0)) {
+    if (((cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS)) && (sd != 0)) {
       vfail_fn(p, pc, "return with %d open scope(s)", (int)sd);
     }
     if ((cls == CLS_RET) || (cls == CLS_RET_PASS)) {
@@ -933,7 +972,7 @@ static void verify(Proto *p) {
       p->leader[t] = 1;
       succ[ns] = (uint32_t)t;
       ns = ns + 1;
-      if (cls != CLS_JMP) {
+      if ((cls == CLS_JF) || (cls == CLS_JT)) {
         succ[ns] = next;
         ns = ns + 1;
       }
@@ -989,12 +1028,12 @@ static void verify(Proto *p) {
         uint32_t t = (uint32_t)((int64_t)next + (int64_t)ins.a);
         out = out | p->live[t];
         rout = rout | p->ret_live[t];
-        if (cls != CLS_JMP) {
+        if ((cls == CLS_JF) || (cls == CLS_JT)) {
           out = out | p->live[next];
           rout = rout | p->ret_live[next];
         }
       } else {
-        if ((cls != CLS_RET) && (cls != CLS_RET_N) && (cls != CLS_RET_PASS) && (cls != CLS_TAILCALL_STATIC) && (cls != CLS_TAILCALL_S)) {
+        if (!((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS))) {
           out = p->live[next];
           rout = p->ret_live[next];
         }

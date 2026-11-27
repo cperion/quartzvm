@@ -25,24 +25,25 @@ static inline uint64_t svm_sym_fn_of(int h) { return (uint64_t)(uintptr_t)svm_sy
 static inline uint64_t svm_sym_rt_fn(void) { return (uint64_t)(uintptr_t)svm_sym_leader; }
 int svm_on = 0;
 static int variant(int op, int32_t a) {
-  int s = svm_sel_of(op);
-  if (s == SVS_A) {
-    return (int)a;
-  }
-  if (s == SVS_A1) {
-    return (int)(a & 1);
-  }
-  if (s == SVS_AUDIT) {
-    return (int)(a & 1) + ((gc_audit != 0) ? 2 : 0);
-  }
-  if (s == SVS_GCONST) {
-    return (g_prog->gconst[a] != 0) ? 0 : 1;
-  }
-  if (s == SVS_VARARG) {
-    return (g_prog->has_vararg != 0) ? 1 : 0;
-  }
-  if (s == SVS_A0) {
-    return (a == 0) ? 0 : 1;
+  switch (svm_sel_of(op)) {
+    case SVS_A: {
+      return (int)a;
+    }
+    case SVS_A1: {
+      return (int)(a & 1);
+    }
+    case SVS_AUDIT: {
+      return (int)(a & 1) + ((gc_audit != 0) ? 2 : 0);
+    }
+    case SVS_GCONST: {
+      return (g_prog->gconst[a] != 0) ? 0 : 1;
+    }
+    case SVS_VARARG: {
+      return (g_prog->has_vararg != 0) ? 1 : 0;
+    }
+    case SVS_A0: {
+      return (a == 0) ? 0 : 1;
+    }
   }
   return 0;
 }
@@ -61,26 +62,28 @@ static int handler(Proto *p, uint32_t pc, Ins ins) {
 }
 
 static uint64_t operand(Proto *p, int kind, Ins ins, uint32_t next, uint64_t *code, uint32_t *pos) {
-  if (kind == SVK_NLOC) {
-    return (uint64_t)p->nlocals;
-  }
-  if (kind == SVK_A) {
-    return (uint64_t)(int64_t)ins.a;
-  }
-  if (kind == SVK_CONST) {
-    return (uint64_t)p->consts[ins.a];
-  }
-  if (kind == SVK_TARGET) {
-    return (uint64_t)(uintptr_t)&code[pos[(uint32_t)((int64_t)next + (int64_t)ins.a)]];
-  }
-  if (kind == SVK_GLOBAL) {
-    return (uint64_t)(uintptr_t)&g_globals[ins.a];
-  }
-  if (kind == SVK_PROTO) {
-    return (uint64_t)(uintptr_t)((ObjClosure *)AS_PTR(p->consts[ins.a]))->proto;
-  }
-  if (kind == SVK_NUPV) {
-    return (uint64_t)((ObjClosure *)AS_PTR(p->consts[ins.a]))->proto->nupv;
+  switch (kind) {
+    case SVK_NLOC: {
+      return (uint64_t)p->nlocals;
+    }
+    case SVK_A: {
+      return (uint64_t)(int64_t)ins.a;
+    }
+    case SVK_CONST: {
+      return (uint64_t)p->consts[ins.a];
+    }
+    case SVK_TARGET: {
+      return (uint64_t)(uintptr_t)&code[pos[(uint32_t)((int64_t)next + (int64_t)ins.a)]];
+    }
+    case SVK_GLOBAL: {
+      return (uint64_t)(uintptr_t)&g_globals[ins.a];
+    }
+    case SVK_PROTO: {
+      return (uint64_t)(uintptr_t)((ObjClosure *)AS_PTR(p->consts[ins.a]))->proto;
+    }
+    case SVK_NUPV: {
+      return (uint64_t)((ObjClosure *)AS_PTR(p->consts[ins.a]))->proto->nupv;
+    }
   }
   vm_error("stack VM: bad operand kind");
   return 0;

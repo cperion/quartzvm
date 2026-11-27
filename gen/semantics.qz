@@ -13,6 +13,7 @@
 --   ./quartz gen/semantics.qz extract OUT.h OUT.bin IN1.o [IN2.o ...]
 
 import lib.c
+import boot.spec.bc_spec
 
 let SEM_IO = @.io
 fun buf_new() = SEM_IO.buf ()
@@ -934,7 +935,6 @@ end
 -- A variant is chosen by the loader from a fact fixed at threading time (`sel`): the operand (RET_N's count, a
 -- scope stack), the global being constant (GETG), the program having vararg functions (calls), `--gc-audit`.
 
-let SV_KINDS = [ "nloc", "a", "const", "target", "global", "proto", "nupv" ]
 let SV_T = [ 8, 9, 10 ]                                 -- REGS index of t0, t1, t2
 let SV_MASK = [ "255", "511", "1023", "2047" ]          -- GC roots before an op at depth d: r0..r7, t0..t(d-1)
 let SV_EXT = "({nloc} + 7)"                             -- the frame's extent: locals, then the r1..r7 save slots
@@ -980,7 +980,12 @@ fun sv_call_meta(ps, d) =
 end
 
 let SV_COMP = sdict_new 64
-fun sv_def(cls, sel, nv, f) = sdict_set(SV_COMP, cls, [ f = f, sel = sel, nv = nv ])
+fun sv_def(cls, sel, nv, f) =                -- sel: one of SVM_SELS' enum names (bc_spec.qz)
+  var known = false
+  for n in enum_names("SVS", SVM_SELS) do if n == sel then known = true end end
+  if not known then die ("stack VM: " .. cls .. " has unknown variant selector " .. sel) end
+  sdict_set(SV_COMP, cls, [ f = f, sel = sel, nv = nv ])
+end
 fun sv_none(b, d, k, v, ps) = nil
 
 sv_def("nop",  "SVS_NONE", 1, sv_none)
@@ -1139,8 +1144,8 @@ end
 fun sv_depth_ok(b, d) =
   let po = if b.pop != nil then b.pop else 0 end
   let pu = if b.push != nil then b.push else 0 end
-  let fixed = (b.cls == "call_static" or b.cls == "call_s" or b.cls == "tailcall_static" or b.cls == "tailcall_s" or
-               b.cls == "ret" or b.cls == "ret_n" or b.cls == "ret_pass")
+  let k = class_named b.cls
+  let fixed = k.call != nil or k.ret != nil
   if d < po or d - po + pu > 3 then false else if fixed then d == po else true end end
 end
 
@@ -1383,7 +1388,7 @@ fun sv_bind(e, ops) =
   if e == nil then nil
   else
     var s = e
-    for kd in SV_KINDS:
+    for kd in SVM_KINDS:
       let pat = "{" .. kd .. "}"
       if has_str(s, pat) then s = IO.str_replace(s, pat, sv_slot(ops, kd)) end
     end
@@ -1565,7 +1570,7 @@ fun svm_gen dir =
     buf_put(f, "  {")
     for i = 0:
       if i < 4 then
-        buf_put(f, if i < o.len then "SVK_" .. IO.to_upper (o[i]) else "SVK_NONE" end)
+        buf_put(f, if i < o.len then enum_name("SVK", o[i]) else "SVK_NONE" end)
         buf_put(f, ",")
         i + 1
       end
@@ -1690,18 +1695,13 @@ fun run_gen(dir, nchunks) =
     buf_put(bc_h, "_LAST_ = BC_"); buf_put(bc_h, b.name); buf_put(bc_h, " + "); buf_put(bc_h, span); buf_put(bc_h, ",\n")
   end
   buf_put(bc_h, "  BC__COUNT\n};\n")
-  let cls_seen = sdict_new 256
-  let cls_list = grow ()
-  for b in BC:
-    if sdict_get(cls_seen, b.cls) == nil then
-      sdict_set(cls_seen, b.cls, cls_list.len)
-      cls_list:push b.cls
-    end
+  for b in BC do                            -- the classes are bc_spec.qz's, in its order
+    if class_named b.cls == nil then die ("bytecode op " .. b.name .. ": class " .. b.cls .. " is not in bc_spec.qz CLASSES") end
   end
   buf_put(bc_h, "enum {\n")
   for i = 0:
-    if i < cls_list.len then
-      buf_put(bc_h, "  CLS_"); buf_put(bc_h, IO.to_upper (cls_list[i])); buf_put(bc_h, " = "); buf_put(bc_h, str i); buf_put(bc_h, ",\n")
+    if i < CLASSES.len then
+      buf_put(bc_h, "  "); buf_put(bc_h, enum_name("CLS", CLASSES[i].name)); buf_put(bc_h, " = "); buf_put(bc_h, str i); buf_put(bc_h, ",\n")
       i + 1
     end
   end
@@ -1734,8 +1734,8 @@ fun run_gen(dir, nchunks) =
     ]
     raw.decl "extern const BcInfo bc_info[BC__COUNT];"
     raw.decl "/* the stack VM (svm_gen.c): operand kinds the loader computes, and the facts that pick a variant */"
-    raw.decl "enum { SVK_NONE, SVK_NLOC, SVK_A, SVK_CONST, SVK_TARGET, SVK_GLOBAL, SVK_PROTO, SVK_NUPV };"
-    raw.decl "enum { SVS_NONE, SVS_A, SVS_A1, SVS_AUDIT, SVS_GCONST, SVS_VARARG, SVS_A0 };"
+    raw.decl (enum_decl("SVK", SVM_KINDS))
+    raw.decl (enum_decl("SVS", SVM_SELS))
     raw.decl "enum { SVM_NV = 9 };"
     raw.decl "extern const void* const svm_fn[];\nextern const uint8_t svm_nops[];\nextern const uint8_t svm_opk[][4];"
     raw.decl "extern const void* const svm_sym_fn[];\nextern const void* const svm_sym_leader;\nextern const void* const svm_sym_exit;\nextern const int svm_nhandlers;"

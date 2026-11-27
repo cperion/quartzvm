@@ -1,0 +1,73 @@
+-- boot/spec/bc_spec.qz — the bytecode's static facts, shared by the generator (gen/semantics.qz) and the VM
+-- units (boot/svm.qz, boot/asm.qz, via boot/spec/model.qz). Each fact is one list here; the C enums, the
+-- names the units see, and the dispatch over them are generated from it, so they cannot drift apart.
+
+-- Stack VM operand kinds: the value the loader computes for an operand word (`SVK_<KIND>`; `SVK_NONE` is 0).
+-- The generator's handler templates name them as `{kind}`; boot/svm.qz says how each is computed.
+let SVM_KINDS = [ "nloc", "a", "const", "target", "global", "proto", "nupv" ]
+
+-- Stack VM variant selectors: the fact, fixed when a proto is threaded, that picks a handler's variant
+-- (`SVS_<SEL>`; `SVS_NONE`, variant 0, is 0). boot/svm.qz says how each is computed.
+let SVM_SELS = [ "a", "a1", "audit", "gconst", "vararg", "a0" ]
+
+-- Instruction classes, in CLS_* enum order (the generator emits the enum from this list and checks every
+-- opcode's class is here). What the verifier (boot/asm.qz) and the liveness pass need to know about a class:
+--   a      what operand A indexes, range-checked: "local", "const", "upv", "global", "sym", "scope" (a >> 1)
+--   kclo   its constant must not be a closure that needs upvalues (those are made by NEWCLO)
+--   clo    its constant must be a function (NEWCLO)
+--   setg   it must not store to a constant global
+--   scope  the scopes it opens (1) or closes (-1)
+--   call   "static" (callee in the constants) or "dyn" (callee on the stack; A = the argument count)
+--   tail   the call does not return here
+--   jump   "always" or "cond" (also falls through)
+--   ret    "r0" (returns r0) or "n" (returns r0..r(A-1))
+--   rets   A indexes the multiple-return registers (0..7)
+--   defrets  it defines the multiple-return registers (a call that returns here, ITER)
+fun cl(name, t) =
+  t.name = name
+  t
+end
+let CLASSES = [
+  cl("nop", []), cl("push_r", []), cl("pop_r", []), cl("reg_prim", []), cl("movi", []),
+  cl("movk", [ a = "const", kclo = true ]),
+  cl("ldl", [ a = "local" ]), cl("stl", [ a = "local" ]), cl("push_l", [ a = "local" ]), cl("pop_l", [ a = "local" ]),
+  cl("push_i", []),
+  cl("push_k", [ a = "const", kclo = true ]),
+  cl("push_lit", []), cl("dup", []), cl("drop", []), cl("swap", []),
+  cl("binop_s", []), cl("binop_si", []), cl("unop_s", []),
+  cl("jmp", [ jump = "always" ]), cl("jf", [ jump = "cond" ]), cl("jt", [ jump = "cond" ]),
+  cl("call_static", [ a = "const", call = "static", defrets = true ]), cl("call_s", [ call = "dyn", defrets = true ]),
+  cl("tailcall_static", [ a = "const", call = "static", tail = true ]), cl("tailcall_s", [ call = "dyn", tail = true ]),
+  cl("ret", [ ret = "r0" ]), cl("ret_n", [ ret = "n" ]), cl("ret_pass", [ ret = "r0" ]), cl("get_ret", [ rets = true ]),
+  cl("push_nrets", []), cl("iter", [ defrets = true ]),
+  cl("getg", [ a = "global" ]), cl("setg", [ a = "global", setg = true ]),
+  cl("newobj", []),
+  cl("getf", [ a = "sym" ]), cl("setf", [ a = "sym" ]),
+  cl("newgrow", []), cl("geti", []), cl("seti", []), cl("push", []), cl("check", []), cl("is", []),
+  cl("newclo", [ a = "const", clo = true ]), cl("setu", []), cl("getu", [ a = "upv" ]), cl("print", []),
+  cl("scope_enter", [ a = "scope", scope = 1 ]), cl("scope_exit", [ a = "scope", scope = -1 ]),
+  cl("newobj_s", []), cl("newgrow_s", [])
+]
+fun class_named name =
+  var r = nil
+  for k in CLASSES do if k.name == name then r = k end end
+  r
+end
+
+fun enum_name(prefix, name) = prefix .. "_" .. @.io.to_upper name
+fun enum_names(prefix, names) =                -- [ "SVK_NONE", "SVK_NLOC", … ]: the values 0, 1, …
+  let r = [ prefix .. "_NONE" ]
+  for n in names do r:push (enum_name(prefix, n)) end
+  r
+end
+fun enum_decl(prefix, names) =                 -- "enum { SVK_NONE, SVK_NLOC, … };"
+  var s = "enum { "
+  var first = true
+  for n in enum_names(prefix, names) do
+    s = s .. (if first then "" else ", " end) .. n
+    first = false
+  end
+  s .. " };"
+end
+
+let BC_SPEC = [ SVM_KINDS = SVM_KINDS, SVM_SELS = SVM_SELS, CLASSES = CLASSES, class_named = class_named, enum_name = enum_name, enum_names = enum_names, enum_decl = enum_decl ]
