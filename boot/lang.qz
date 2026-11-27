@@ -218,7 +218,7 @@ c.unit lang = do
   var int nimported = 0
 
   static fun is_keyword(s: cstr): int =
-    LANG_SPEC.emit_str_in_set(strcmp, s, LANG_SPEC.KEYWORDS)
+    LANG_SPEC.emit_str_in_set(s, LANG_SPEC.KEYWORDS)
   end
 
   static fun already_imported(p: cstr): int =
@@ -604,7 +604,7 @@ c.unit lang = do
   end
 
   static fun is_qasm_res(s: cstr): int =
-    LANG_SPEC.emit_str_in_set(strcmp, s, LANG_SPEC.QASM_RES)
+    LANG_SPEC.emit_str_in_set(s, LANG_SPEC.QASM_RES)
   end
 
   static fun name_taken(s: cstr): int =
@@ -754,7 +754,7 @@ c.unit lang = do
   end
 
   static fun is_builtin_name(s: cstr): int =
-    LANG_SPEC.emit_str_in_set(strcmp, s, LANG_SPEC.BUILTINS)
+    LANG_SPEC.emit_str_in_set(s, LANG_SPEC.BUILTINS)
   end
 
   static fun resolve(name: cstr, line: int): ptr Node =

@@ -13,6 +13,11 @@
 -- Declarations are pending until bound (decorators apply first); C functions are staged when their
 -- unit closes, so they may call each other and themselves. A plain `fun` is a generation-time helper.
 --
+-- A fragment is generator code written outside a unit (e.g. a spec file) that reads like code inside one:
+-- `fun lookup_kw(s, words) = c.within do switch s[0]: … end end` runs its block in the current unit's
+-- vocabulary (its names, then the C words), and a `return` that leaves the block is a C `return`.
+-- `c.stmt(cb, x)` runs any callback that way, so a combinator's block arguments emit C returns too.
+--
 -- This library never binds a C value or a pending declaration with `let`/`var`, and never compares one with
 -- `==`: the staging hooks and operators see every binding and comparison in the program, and here they would
 -- emit C. Such values travel as parameters, and identity uses `same` / `is_nil` (a C value has a metatable).
@@ -558,12 +563,18 @@ RangeM.@for = fun (r, phase, v) do
   else if phase == 2 then dedent (); emit "}"
   else emit_return v end end
 end
-fun run_block blk =            -- a C block's body: a `return` in it is a C return, and generation goes on
+-- `stmt(f, x)` runs f(x) as C statements: a `return` that leaves f (a block's `return` is non-local) is a
+-- C `return`, and generation goes on. Its value is f's value when f did not leave, else nil.
+fun stmt(f, x) = after_stmt(@.trap_return(f, x))
+fun after_stmt r = if r.returned then emit_return r.value; F.left = true; nil else r.value end
+fun discard_call v = if is_c v and v._x == true then emit (v._c .. ";") end
+fun run_block blk =            -- a C block's body, in the unit's vocabulary: did it leave?
+  let outer = F.left
   F.left = false
-  let r = @.trap_return(blk, VOCAB)
-  if r.returned then emit_return r.value
-  else if is_c r.value and r.value._x == true then emit (r.value._c .. ";") end end
-  r.returned or F.left
+  discard_call(stmt(blk, VOCAB))
+  let left = F.left
+  F.left = outer
+  left
 end
 fun select_c(c, a, b) = mk_expr(wrap_l(c, 21) .. " ? " .. wrap_l(a, 21) .. " : " .. wrap_l(b, 20), decay a._t, 20, false)
 fun for_head(r, lo, i) =
@@ -692,6 +703,8 @@ let V = [
   select = fun (c, a, b) do select_c(coerce c, coerce a, coerce b) end,
   musttail = fun e do TailM [ e = e ] end,
   leave = fun v do emit_return v; F.left = true end,         -- a C `return` from a generation-time helper (its own `return` is its own)
+  stmt = stmt,                                               -- run a callback as C statements (its leaving `return` is a C return)
+  within = fun blk do stmt(blk, VOCAB) end,                  -- a fragment: a block run in the current unit's vocabulary
   atomic = [
     load = fun x do mk_expr("__atomic_load_n(&" .. wrap_l(x, 90) .. ", __ATOMIC_SEQ_CST)", x._t, 100, false) end,
     load_acq = fun x do mk_expr("__atomic_load_n(&" .. wrap_l(x, 90) .. ", __ATOMIC_ACQUIRE)", x._t, 100, false) end,

@@ -1,0 +1,42 @@
+-- t91: lib/c.qz — fragments and C-statement callbacks
+--   `c.within do … end` runs generator code outside a unit in the current unit's vocabulary
+--   (`switch`, `case`, `char`, the unit's own names); a `return` leaving it is a C return.
+--   `c.stmt(cb, x)` runs a callback the same way. A `return` in a nested switch does not
+--   suppress the enclosing case's `break`.
+import lib.c
+
+fun classify(x, words) = c.within do       -- defined outside the unit
+  switch x:
+    for w in words do
+      case (char w) do return LIMIT end    -- LIMIT: a name the unit declares
+    end
+    default do return 0 end
+  end
+end
+
+fun each_pair(a, b, cb) =
+  c.stmt(cb, a)
+  c.stmt(cb, b)
+end
+
+c.unit w = do
+  enum Lim = [ LIMIT = 7 ]
+  export fun f(x: char): int = classify(x, "ab")
+  export fun g(x: int, y: int): int =
+    each_pair(x, y, do(v) if v > 3 then return v end)
+    0
+  end
+  export fun h(x: int, y: int): int =
+    var int r = 0
+    switch x:
+      case 1 do
+        switch y:
+          case 2 do return 5 end
+        end
+        r = 1
+      end
+    end
+    r
+  end
+end
+print w.text

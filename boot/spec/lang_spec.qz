@@ -169,52 +169,41 @@ fun eq_tail(strcmp_fn, cs, lit, off) =
 end
 
 -- Emits a switch on `s[0]` returning 1 if `s` is in `words`, else 0.
-fun emit_str_in_set(strcmp_fn, s, words) =
-  let buckets = bucket_by_byte(words, 0, do(w) w)
-  c.switch (s[0]) (fun (_) do
-    for bk in buckets do
-      c.case (c.char bk.ch) (fun (_) do
+fun emit_str_in_set(s, words) = c.within do
+  switch s[0]:
+    for bk in bucket_by_byte(words, 0, do(w) w) do
+      case (char bk.ch) do
         for w in bk.items do
-          if eq_tail(strcmp_fn, s, w, 1) then c.leave 1 end
+          if eq_tail(strcmp, s, w, 1) then return 1 end
         end
-        c.leave 0
-      end)
+        return 0
+      end
     end
-    c.default (fun (_) do c.leave 0 end)
-  end)
+    default do return 0 end
+  end
 end
 
 -- Emits a switch on `s[0]` matching longest operator in `OPS` with zero strncmp/strlen!
 -- Calls `on_match(op_str, op_len)` when matched; `on_miss()` otherwise.
-fun emit_lex_op(s, on_match, on_miss) =
-  let buckets = bucket_by_byte(OPS, 0, do(w) w)
-  c.switch (s[0]) (fun (_) do
-    for bk in buckets do
-      c.case (c.char bk.ch) (fun (_) do
+fun emit_lex_op(s, on_match, on_miss) = c.within do
+  switch s[0]:
+    for bk in bucket_by_byte(OPS, 0, do(w) w) do
+      case (char bk.ch) do
         var has_1 = false
         for op in bk.items do
           if op.len == 3 then
-            if s[1] == c.char op[1] and s[2] == c.char op[2] then
-              on_match(op, 3)
-              c.break ()
-            end
+            if s[1] == char op[1] and s[2] == char op[2] then on_match(op, 3); break () end
           end
           if op.len == 2 then
-            if s[1] == c.char op[1] then
-              on_match(op, 2)
-              c.break ()
-            end
+            if s[1] == char op[1] then on_match(op, 2); break () end
           end
-          if op.len == 1 then
-            has_1 = true
-            on_match(op, 1)
-          end
+          if op.len == 1 then has_1 = true; on_match(op, 1) end
         end
         if not has_1 then on_miss () end
-      end)
+      end
     end
-    c.default (fun (_) do on_miss () end)
-  end)
+    default do on_miss () end
+  end
 end
 
 -- ============================================================================
