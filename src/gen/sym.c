@@ -298,6 +298,9 @@ static Val virtualize_clo(Val c);
 static const uint64_t *do_return(Val *regs, int kind, int n);
 static const uint64_t *frame_done(void);
 static const uint64_t *tail_replace(Val *regs, Proto *q, Val cw, int n);
+static int try_spread(Val dst, Val src);
+static int try_meta_of_pe(Val x, Val *out);
+static int try_set_meta_pe(Val target, Val mt, Val nm, Val *out);
 static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t static_k, const uint64_t *nxt);
 static int try_prim2(int p, Val a, Val b, Val *out);
 static int try_prim1(int p, Val a, Val *out);
@@ -1020,6 +1023,9 @@ static int is_mutable_real(Val v) {
   if (h->type == OBJ_CLOSURE) {
     return (int)(h->aux != 0);
   }
+  if ((h->type == OBJ_ACTOR) && ((h->aux & 255) != (uint32_t)ACT_VM)) {
+    return 0;
+  }
   return 1;
 }
 
@@ -1068,7 +1074,7 @@ static int meta_chain_clean(Val v) {
   }
   ObjTable *m = val_meta_of(v);
   for (int i = 0; i < 16; i++) {
-    if (m == NULL) {
+    if ((m == NULL) || (m == g_meta_type)) {
       return 1;
     }
     if (real_clean(MKPTR(m)) == 0) {
@@ -1079,7 +1085,12 @@ static int meta_chain_clean(Val v) {
       if (real_clean(g) == 0) {
         return 0;
       }
-      m = shape_meta(((ObjTable *)AS_PTR(g))->h.aux);
+      ObjTable *gt = (ObjTable *)AS_PTR(g);
+      if (gt == m) {
+        return 1;
+      }
+      ObjTable *gm = shape_meta(gt->h.aux);
+      m = ((gm != NULL) && (gm != g_meta_type)) ? gm : (shape_find(gt->h.aux, SYM_AT_GET) >= 0) ? gt : (ObjTable *)NULL;
     } else {
       return 1;
     }
@@ -3098,6 +3109,148 @@ static const uint64_t *tail_replace(Val *regs, Proto *q, Val cw, int n) {
   return (const uint64_t *)fr->sc->code;
 }
 
+static int try_spread(Val dst, Val src) {
+  if (SYM_IS_V(dst) && (rec_of(SYM_PAYLOAD(dst))->escaped == 0) && (rec_of(SYM_PAYLOAD(dst))->kind == RK_TABLE)) {
+    Rec *dst_rec = rec_of(SYM_PAYLOAD(dst));
+    if (SYM_IS_V(src) && (rec_of(SYM_PAYLOAD(src))->escaped == 0) && (rec_of(SYM_PAYLOAD(src))->kind == RK_TABLE)) {
+      Rec *src_rec = rec_of(SYM_PAYLOAD(src));
+      for (int i = 0; i < src_rec->nf; i++) {
+        fld_set(dst_rec, src_rec->f[i].key, src_rec->f[i].w);
+      }
+      return 1;
+    }
+    if (IS_PTR(src) && (((ObjHeader *)AS_PTR(src))->type == OBJ_TABLE) && (real_readable(src) != 0)) {
+      ObjTable *st = (ObjTable *)AS_PTR(src);
+      uint32_t sh = st->h.aux;
+      for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+        fld_set(dst_rec, shape_field_sym(sh, (int)i), (i < TABLE_INLINE) ? st->slot[i] : st->ext->v[i - TABLE_INLINE]);
+      }
+      ObjTable *sm = shape_meta(sh);
+      if (sm != NULL) {
+        fld_set(dst_rec, SYM_META, MKPTR(sm));
+      }
+      int ri = real_rec_in(&L, (ObjHeader *)AS_PTR(src));
+      if (ri >= 0) {
+        for (int i = 0; i < L.rec[ri].nf; i++) {
+          fld_set(dst_rec, L.rec[ri].f[i].key, L.rec[ri].f[i].w);
+        }
+      }
+      return 1;
+    }
+    return 0;
+  }
+  if ((L.once != 0) && (rf()->kind == RF_MAIN) && IS_PTR(dst) && (((ObjHeader *)AS_PTR(dst))->type == OBJ_TABLE) && (real_clean(dst) != 0) && IS_PTR(src) && (((ObjHeader *)AS_PTR(src))->type == OBJ_TABLE) && (real_clean(src) != 0) && (real_readable(src) != 0)) {
+    Val dstv = dst;
+    ObjTable *st = (ObjTable *)AS_PTR(src);
+    uint32_t sh = st->h.aux;
+    for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+      table_set_raw(&dstv, shape_field_sym(sh, (int)i), (i < TABLE_INLINE) ? st->slot[i] : st->ext->v[i - TABLE_INLINE], NULL);
+    }
+    ObjTable *sm = shape_meta(sh);
+    if (sm != NULL) {
+      table_set_raw(&dstv, SYM_META, MKPTR(sm), NULL);
+    }
+    S_real_mut = S_real_mut + 1;
+    return 1;
+  }
+  return 0;
+}
+
+static int try_meta_of_pe(Val x, Val *out) {
+  if (SYM_IS_V(x)) {
+    Rec *rx = rec_of(SYM_PAYLOAD(x));
+    if (rx->escaped != 0) {
+      return 0;
+    }
+    if (rx->kind == RK_TABLE) {
+      int mi = fld_find(rx, SYM_META);
+      out[0] = (mi >= 0) ? rx->f[mi].w : V_NIL;
+      return 1;
+    }
+    out[0] = V_NIL;
+    return 1;
+  }
+  if (!SYM_IS_U(x) && !SYM_IS_V(x)) {
+    if (!IS_PTR(x)) {
+      out[0] = V_NIL;
+      return 1;
+    }
+    if (IS_PTR(x) && (((ObjHeader *)AS_PTR(x))->type == OBJ_TABLE) && (real_readable(x) != 0)) {
+      int ri = real_rec_in(&L, (ObjHeader *)AS_PTR(x));
+      if (ri >= 0) {
+        if (L.rec[ri].escaped != 0) {
+          return 0;
+        }
+        int fi = fld_find(&L.rec[ri], SYM_META);
+        if (fi >= 0) {
+          Val w = L.rec[ri].f[fi].w;
+          if (SYM_IS_U(w) && (SYM_PAYLOAD(w) == LOC_HEAP)) {
+            return 0;
+          }
+          out[0] = w;
+          return 1;
+        }
+      }
+      ObjTable *m = shape_meta(((ObjTable *)AS_PTR(x))->h.aux);
+      out[0] = (m != NULL) ? MKPTR(m) : V_NIL;
+      return 1;
+    }
+    if (real_clean(x) != 0) {
+      ObjTable *m = val_meta_of(x);
+      out[0] = (m != NULL) ? MKPTR(m) : V_NIL;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int try_set_meta_pe(Val target, Val mt, Val nm, Val *out) {
+  if (SYM_IS_V(target) && (rec_of(SYM_PAYLOAD(target))->escaped == 0) && (rec_of(SYM_PAYLOAD(target))->kind == RK_TABLE)) {
+    Rec *r = rec_of(SYM_PAYLOAD(target));
+    if (nm != V_NIL) {
+      fld_set(r, asm_intern_sym("@name"), nm);
+    }
+    fld_set(r, SYM_META, mt);
+    if ((g_prog != NULL) && (mt != V_NIL)) {
+      g_prog->has_meta = 1;
+    }
+    out[0] = target;
+    return 1;
+  }
+  if ((L.once != 0) && (rf()->kind == RF_MAIN) && !SYM_IS_U(target) && !SYM_IS_V(target) && (real_readable(target) != 0)) {
+    if (IS_PTR(target) && (((ObjHeader *)AS_PTR(target))->type == OBJ_TABLE)) {
+      int ri = real_rec_in(&L, (ObjHeader *)AS_PTR(target));
+      if ((ri < 0) || ((L.rec[ri].escaped == 0) && (fld_find(&L.rec[ri], SYM_META) < 0))) {
+        Val tv = target;
+        if (nm != V_NIL) {
+          table_set_raw(&tv, asm_intern_sym("@name"), nm, NULL);
+        }
+        table_set_raw(&tv, SYM_META, mt, NULL);
+        if ((g_prog != NULL) && (mt != V_NIL)) {
+          g_prog->has_meta = 1;
+        }
+        S_real_mut = S_real_mut + 1;
+        out[0] = tv;
+        return 1;
+      }
+    } else {
+      if (IS_PTR(target) && (((ObjHeader *)AS_PTR(target))->type == OBJ_GROW) && (nm == V_NIL)) {
+        ObjGrow *g = (ObjGrow *)AS_PTR(target);
+        if (((g->h.aux & 255) != GK_CARRAY) && !(((g->h.aux & 255) == GK_RAW) && ((g->h.aux >> 8) != 0))) {
+          g->meta = (mt == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mt);
+          if ((g_prog != NULL) && (mt != V_NIL)) {
+            g_prog->has_meta = 1;
+          }
+          S_real_mut = S_real_mut + 1;
+          out[0] = target;
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t static_k, const uint64_t *nxt) {
   Val args[8];
   for (int i = 0; i < 8; i++) {
@@ -3145,10 +3298,23 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
   if (IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE)) {
     Proto *q = ((ObjClosure *)AS_PTR(cw))->proto;
     if (q->cfunc != NULL) {
-      r = builtin_call(q, cw, args, n, is_tt, 0);
-      done = 1;
-      if ((is_tt != 0) && SYM_IS_U(r) && (SYM_PAYLOAD(r) == U_HERE)) {
-        return path_end(END_LEFT);
+      if ((strcmp(q->name, "@.spread") == 0) && (n == 2) && (try_spread(args[0], args[1]) != 0)) {
+        r = V_NIL;
+        done = 1;
+      } else {
+        if ((strcmp(q->name, "@meta.of") == 0) && (n == 1) && (try_meta_of_pe(args[0], &r) != 0)) {
+          done = 1;
+        } else {
+          if ((strcmp(q->name, "@meta.clear") == 0) && (n == 1) && (try_set_meta_pe(args[0], V_NIL, V_NIL, &r) != 0)) {
+            done = 1;
+          } else {
+            r = builtin_call(q, cw, args, n, is_tt, 0);
+            done = 1;
+            if ((is_tt != 0) && SYM_IS_U(r) && (SYM_PAYLOAD(r) == U_HERE)) {
+              return path_end(END_LEFT);
+            }
+          }
+        }
       }
     } else {
       int pn = (static_k >= 0) ? n : pack_vararg(q, args, n);
@@ -3174,51 +3340,71 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
     } else {
       if (IS_PTR(cw) && (n < 8) && (meta_chain_clean(cw) != 0)) {
         ObjTable *m = val_meta_of(cw);
-        if (m != NULL) {
-          Val hv = table_get(m, SYM_AT_CALL);
-          if (IS_PTR(hv) && (((ObjHeader *)AS_PTR(hv))->type == OBJ_CLOSURE)) {
-            ObjClosure *h = (ObjClosure *)AS_PTR(hv);
-            if (h->proto->cfunc != NULL) {
-              Val av[8] = {0};
-              av[0] = cw;
-              for (int i = 0; i < n; i++) {
-                av[i + 1] = args[i];
-              }
-              if (try_builtin(h->proto, av, n + 1, &r) != 0) {
-                done = 1;
-              }
-            } else {
-              if (((h->proto->vararg == 0) && ((int)h->proto->nargs == (n + 1))) || ((h->proto->vararg != 0) && ((n + 1) >= ((int)h->proto->nargs - 1)))) {
-                Val av[8];
-                int atmp[8];
-                for (int i = 0; i < 8; i++) {
-                  atmp[i] = -1;
-                }
-                av[0] = cw;
-                for (int i = 0; i < 7; i++) {
-                  av[i + 1] = args[i];
-                }
-                for (int i = 0; i < n; i++) {
-                  if (SYM_IS_U(args[i])) {
-                    int l = new_local();
-                    e_opr(BC_STL_R, i, (int32_t)l);
-                    av[i + 1] = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
-                    atmp[i] = l;
+        if ((g_meta_type != NULL) && (m == g_meta_type) && (n == 1) && (try_set_meta_pe(args[0], cw, V_NIL, &r) != 0)) {
+          done = 1;
+        } else {
+          if ((g_meta_named_meta != NULL) && (m == g_meta_named_meta) && (n == 1) && (try_set_meta_pe(args[0], MKPTR(g_meta_type), table_get((ObjTable *)AS_PTR(cw), asm_intern_sym("name")), &r) != 0)) {
+            done = 1;
+          } else {
+            if (m != NULL) {
+              Val hv = table_get(m, SYM_AT_CALL);
+              if (IS_PTR(hv) && (((ObjHeader *)AS_PTR(hv))->type == OBJ_CLOSURE)) {
+                ObjClosure *h = (ObjClosure *)AS_PTR(hv);
+                if (h->proto->cfunc != NULL) {
+                  if ((strcmp(h->proto->name, "@meta.@call") == 0) && (n == 1)) {
+                    if (args[0] == V_NIL) {
+                      r = MKPTR(g_meta_clear_clo);
+                      done = 1;
+                    } else {
+                      if (try_set_meta_pe(args[0], MKPTR(g_meta_type), V_NIL, &r) != 0) {
+                        done = 1;
+                      }
+                    }
                   }
-                }
-                int pn = pack_vararg(h->proto, av, n + 1);
-                r = enter(h->proto, hv, av, pn, 0, 1);
-                done = 1;
-                for (int i = 0; i < n; i++) {
-                  if (atmp[i] >= 0) {
-                    free_local(atmp[i]);
+                  if (done == 0) {
+                    Val av[8] = {0};
+                    av[0] = cw;
+                    for (int i = 0; i < n; i++) {
+                      av[i + 1] = args[i];
+                    }
+                    if (try_builtin(h->proto, av, n + 1, &r) != 0) {
+                      done = 1;
+                    }
                   }
-                }
-                if ((S_noreturn == 0) && SYM_IS_U(r) && (SYM_PAYLOAD(r) != U_HERE)) {
-                  int rl = (int)SYM_PAYLOAD(r) - 1;
-                  e_opr(BC_LDL_R, 0, (int32_t)rl);
-                  free_local(rl);
-                  r = SYM_U((uint32_t)U_HERE);
+                } else {
+                  if (((h->proto->vararg == 0) && ((int)h->proto->nargs == (n + 1))) || ((h->proto->vararg != 0) && ((n + 1) >= ((int)h->proto->nargs - 1)))) {
+                    Val av[8];
+                    int atmp[8];
+                    for (int i = 0; i < 8; i++) {
+                      atmp[i] = -1;
+                    }
+                    av[0] = cw;
+                    for (int i = 0; i < 7; i++) {
+                      av[i + 1] = args[i];
+                    }
+                    for (int i = 0; i < n; i++) {
+                      if (SYM_IS_U(args[i])) {
+                        int l = new_local();
+                        e_opr(BC_STL_R, i, (int32_t)l);
+                        av[i + 1] = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
+                        atmp[i] = l;
+                      }
+                    }
+                    int pn = pack_vararg(h->proto, av, n + 1);
+                    r = enter(h->proto, hv, av, pn, 0, 1);
+                    done = 1;
+                    for (int i = 0; i < n; i++) {
+                      if (atmp[i] >= 0) {
+                        free_local(atmp[i]);
+                      }
+                    }
+                    if ((S_noreturn == 0) && SYM_IS_U(r) && (SYM_PAYLOAD(r) != U_HERE)) {
+                      int rl = (int)SYM_PAYLOAD(r) - 1;
+                      e_opr(BC_LDL_R, 0, (int32_t)rl);
+                      free_local(rl);
+                      r = SYM_U((uint32_t)U_HERE);
+                    }
+                  }
                 }
               }
             }
@@ -3313,21 +3499,36 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
           return nxt;
         }
         if (IS_PTR(r->f[mi].w) && (((ObjHeader *)AS_PTR(r->f[mi].w))->type == OBJ_TABLE) && (meta_chain_clean(r->f[mi].w) != 0)) {
+          int pub = (int)(g_prog->syms[sym][0] != '@');
           ObjTable *m = (ObjTable *)AS_PTR(r->f[mi].w);
           for (int i = 0; i < 16; i++) {
-            if (m == NULL) {
+            if ((m == NULL) || (m == g_meta_type)) {
               set_t(regs, d - 1, V_NIL);
               return nxt;
+            }
+            if (pub != 0) {
+              int midx = shape_find(m->h.aux, sym);
+              if (midx >= 0) {
+                put_out(regs, d - 1, ((uint32_t)midx < TABLE_INLINE) ? m->slot[(uint32_t)midx] : m->ext->v[(uint32_t)midx - TABLE_INLINE]);
+                return nxt;
+              }
             }
             Val g = table_get(m, SYM_AT_GET);
             if (IS_PTR(g) && (((ObjHeader *)AS_PTR(g))->type == OBJ_TABLE)) {
               ObjTable *gt = (ObjTable *)AS_PTR(g);
-              int idx = shape_find(gt->h.aux, sym);
-              if (idx >= 0) {
-                put_out(regs, d - 1, ((uint32_t)idx < TABLE_INLINE) ? gt->slot[(uint32_t)idx] : gt->ext->v[(uint32_t)idx - TABLE_INLINE]);
+              if ((pub != 0) || (shape_meta(gt->h.aux) != g_meta_type)) {
+                int idx = shape_find(gt->h.aux, sym);
+                if (idx >= 0) {
+                  put_out(regs, d - 1, ((uint32_t)idx < TABLE_INLINE) ? gt->slot[(uint32_t)idx] : gt->ext->v[(uint32_t)idx - TABLE_INLINE]);
+                  return nxt;
+                }
+              }
+              if (gt == m) {
+                set_t(regs, d - 1, V_NIL);
                 return nxt;
               }
-              m = shape_meta(gt->h.aux);
+              ObjTable *gm = shape_meta(gt->h.aux);
+              m = ((gm != NULL) && (gm != g_meta_type)) ? gm : (shape_find(gt->h.aux, SYM_AT_GET) >= 0) ? gt : (ObjTable *)NULL;
               continue;
             }
             if (IS_PTR(g) && (((ObjHeader *)AS_PTR(g))->type == OBJ_CLOSURE)) {
@@ -3344,6 +3545,10 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                 free_word_loc(rv);
                 return nxt;
               }
+            }
+            if (g == V_NIL) {
+              set_t(regs, d - 1, V_NIL);
+              return nxt;
             }
             break;
           }
@@ -3648,6 +3853,23 @@ static const uint64_t *op_check(Val *regs, int d, int cls, const uint64_t *nxt) 
       if (m != 0) {
         set_t(regs, d - 1, V_NIL);
         return nxt;
+      }
+    }
+    if (SYM_IS_V(v) && (rec_of(SYM_PAYLOAD(v))->escaped == 0) && IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE)) {
+      ObjTable *tt = (ObjTable *)AS_PTR(ty);
+      if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0) && (real_clean(ty) != 0)) {
+        Rec *rv = rec_of(SYM_PAYLOAD(v));
+        int mi = (rv->kind == RK_TABLE) ? fld_find(rv, SYM_META) : -1;
+        int m = (int)((mi >= 0) && (rv->f[mi].w == ty));
+        if (cls == CLS_IS) {
+          set_t(regs, d - 1, V_NIL);
+          set_t(regs, d - 2, MKBOOL(m));
+          return nxt;
+        }
+        if (m != 0) {
+          set_t(regs, d - 1, V_NIL);
+          return nxt;
+        }
       }
     }
     if (!SYM_IS_U(v) && !SYM_IS_V(v) && ((pid >= 0) || ((real_clean(v) != 0) && (meta_chain_clean(ty) != 0)))) {

@@ -27,18 +27,18 @@ var F = nil                   -- current function being staged
 var VOCAB = nil               -- opened vocabulary inside `staged.jit:` / `staged.text:`
 var WORDS = nil
 var QUARTZ_MAP = nil
-let QUARTZ = @fields [ grow = grow, str = str, dbl = dbl, int = int, bool = bool, table = table, val = val, void = void, actor = actor, string = string, union = union, extern = extern ]
+let QUARTZ = @fields [ grow = grow, str = str, dbl = dbl, int = int, bool = bool, table = table, val = val, void = void, actor = actor, string = string, union = union, extern = extern, meta = meta ]
 
-let TM     = []               -- symbolic Quartz values (emit clean, hygienic .qz source)
-let MTy    = []               -- staging-safe wrappers around Quartz types
-let DeclM  = []               -- pending declarations (`staged fun`, `var int x = 0`, `struct`)
-let RangeM = []               -- staged `range(lo, hi[, step])` / `down(hi, lo)`
-let TailM  = []               -- `tailcall(f, args...)`
+meta TM     = []              -- symbolic Quartz values (emit clean, hygienic .qz source)
+meta MTy    = []              -- staging-safe wrappers around Quartz types
+meta DeclM  = []              -- pending declarations (`staged fun`, `var int x = 0`, `struct`)
+meta RangeM = []              -- staged `range(lo, hi[, step])` / `down(hi, lo)`
+meta TailM  = []              -- `tailcall(f, args...)`
 
 fun fail msg = @error("staged: " .. msg)
-fun is_t x   = x@meta == TM
-fun is_mty x = x@meta == MTy
-fun is_nil x = x@meta == nil and x == nil
+fun is_t x   = x is TM
+fun is_mty x = meta.of x == MTy
+fun is_nil x = meta.of x == nil and x == nil
 
 fun dict_new cap =
   let bs = grow ()
@@ -81,7 +81,7 @@ end
 fun unwrap_type t =
   if is_nil t then nil
   else if is_mty t then t.real
-  else if t is table and t@meta == nil then
+  else if t is table and meta.of t == nil then
     let out = []
     for f in @fields t do out[f.name] = unwrap_type (f.val) end
     out
@@ -92,7 +92,7 @@ fun fmt_type t =
   if is_nil t then nil
   else if is_mty t then
     if t.qname != nil then t.qname else fmt_type (t.real) end
-  else if t is table and t@meta == nil then
+  else if t is table and meta.of t == nil then
     var s = "["
     var first = true
     for f in @fields t do
@@ -115,10 +115,10 @@ fun fmt_type t =
   else nil end end end end end end end end end end end end end
 end
 
-fun mk_mty(real_ty, qname) = [ real = real_ty, qname = qname, @meta = MTy ]
+fun mk_mty(real_ty, qname) = MTy [ real = real_ty, qname = qname ]
 
 MTy.@check = fun (t, v) do
-  if is_t v or v@meta == TailM then true else v is t.real end
+  if is_t v or v is TailM then true else v is t.real end
 end
 
 let T_INT   = mk_mty(int,   "int")
@@ -140,7 +140,7 @@ end
 -- Single Backend: Clean, Hygienic Quartz (`.qz`) Source Emitter (`TM`)
 -- ============================================================================
 fun mk_tv(code, prec, is_lval, is_call) =
-  [ _c = code, _p = prec, _l = is_lval, _x = is_call, @meta = TM ]
+  TM [ _c = code, _p = prec, _l = is_lval, _x = is_call ]
 end
 
 fun t_esc s =
@@ -154,10 +154,10 @@ end
 fun t_coerce v =
   if is_t v then v
   else if is_nil v then mk_tv("nil", 100, false, false)
-  else if v@meta == nil and v == true then mk_tv("true", 100, false, false)
-  else if v@meta == nil and v == false then mk_tv("false", 100, false, false)
-  else if v@meta == nil and v is int then mk_tv(str v, 100, false, false)
-  else if v@meta == nil and v is dbl then mk_tv(str v, 100, false, false)
+  else if meta.of v == nil and v == true then mk_tv("true", 100, false, false)
+  else if meta.of v == nil and v == false then mk_tv("false", 100, false, false)
+  else if meta.of v == nil and v is int then mk_tv(str v, 100, false, false)
+  else if meta.of v == nil and v is dbl then mk_tv(str v, 100, false, false)
   else if not (is_t v) and v is str then mk_tv("\"" .. t_esc v .. "\"", 100, false, false)
   else if U != nil and U.env != nil then mk_tv(env_add v, 100, false, false)
   else fail "cannot format non-scalar runtime value in staged.text (pass a name to lift(v, \"name\"))" end end end end end end end end
@@ -275,7 +275,7 @@ TM.@call = fun (self, args...) do
 end
 
 fun t_emit_return v =
-  if v@meta == TailM then
+  if v is TailM then
     t_emit ("return " .. (t_call_list(t_coerce (v.callee), v.args))._c)
   else if is_nil v then t_emit "return nil"
   else t_emit ("return " .. t_code v) end end
@@ -341,7 +341,7 @@ MTy.@call = fun (t, x) do
 end
 
 MTy.@named = fun (t, name) do
-  fun (init) do [ k = "var", name = name, ty = t, init = init, @meta = DeclM ] end
+  fun (init) do DeclM [ k = "var", name = name, ty = t, init = init ] end
 end
 
 RangeM.@for = fun (r, phase, v) do
@@ -372,20 +372,20 @@ RangeM.@for = fun (r, phase, v) do
   else t_emit_return v end end
 end
 
-fun range(lo, hi, step...) = [ lo = lo, hi = hi, step = (if step.len > 0 then step[0] else nil end), down = false, @meta = RangeM ]
-fun down(hi, lo) = [ lo = lo, hi = hi, step = nil, down = true, @meta = RangeM ]
-let forever = [ @meta = [ @while = fun (c, phase, v) do
+fun range(lo, hi, step...) = RangeM [ lo = lo, hi = hi, step = (if step.len > 0 then step[0] else nil end), down = false ]
+fun down(hi, lo) = RangeM [ lo = lo, hi = hi, step = nil, down = true ]
+let forever = meta [ @while = fun (c, phase, v) do
   if phase == 0 then t_emit "for true do"; t_indent (); nil
   else if phase == 2 then t_dedent (); t_emit "end"; nil
   else t_emit_return v end end
-end ] ]
+end ] []
 
 -- ============================================================================
 -- Staging Functions & Units (`staged.text`, `staged.file`, `staged.jit` via `@loadstring`)
 -- ============================================================================
 fun t_finish_fn(p, prev, res) =
   if not is_nil res then
-    if res@meta == TailM then t_emit_return res
+    if res is TailM then t_emit_return res
     else t_emit (t_code res) end
   end
   var ps = ""
@@ -470,38 +470,33 @@ DeclM.@let = fun (d, name, is_var) do
   end end
 end
 
-fun make_mod exported = [
-  exported = exported,
-  @meta = [
-    @named = fun (m, name) do m end,
-    @sig   = fun (m, sig)  do fun (f) do [ k = "fn", fn = f, sig = sig, exported = m.exported, @meta = DeclM ] end end,
-    @call  = fun (m, x) do
-      if x is table and x@meta == DeclM then x.exported = m.exported; x
-      else fail "decorator applies to `fun name(...) = ...`" end
-    end
-  ]
-]
+fun make_mod exported = meta [
+  @named = fun (m, name) do m end,
+  @sig   = fun (m, sig)  do fun (f) do DeclM [ k = "fn", fn = f, sig = sig, exported = m.exported ] end end,
+  @call  = fun (m, x) do
+    if x is DeclM then x.exported = m.exported; x
+    else fail "decorator applies to `fun name(...) = ...`" end
+  end
+] [ exported = exported ]
 
-let fn_builder = [
-  @meta = [
-    @named = fun (self, name) do self end,
-    @sig   = fun (self, sig) do
-      fun (body) do
-        if U != nil then [ k = "fn", fn = body, sig = sig, exported = true, @meta = DeclM ]
-        else compile_standalone(sig.name, sig.params, sig.types, sig.ret, body) end
-      end
-    end,
-    @call  = fun (self, spec...) do
-      let ptypes = spec[0]
-      let rty    = if spec.len >= 2 then spec[1] else nil end
-      let name   = if spec.len >= 3 then spec[2] else "staged_fn" end
-      let params = grow ()
-      var i = 0
-      for i < ptypes.len do params:push ("p" .. str i); i = i + 1 end
-      fun body do compile_standalone(name, params, ptypes, rty, body) end
+let fn_builder = meta [
+  @named = fun (self, name) do self end,
+  @sig   = fun (self, sig) do
+    fun (body) do
+      if U != nil then DeclM [ k = "fn", fn = body, sig = sig, exported = true ]
+      else compile_standalone(sig.name, sig.params, sig.types, sig.ret, body) end
     end
-  ]
-]
+  end,
+  @call  = fun (self, spec...) do
+    let ptypes = spec[0]
+    let rty    = if spec.len >= 2 then spec[1] else nil end
+    let name   = if spec.len >= 3 then spec[2] else "staged_fn" end
+    let params = grow ()
+    var i = 0
+    for i < ptypes.len do params:push ("p" .. str i); i = i + 1 end
+    fun body do compile_standalone(name, params, ptypes, rty, body) end
+  end
+] []
 
 -- ============================================================================
 -- Staged Unit Activities (`staged.text`, `staged.file`, `staged.jit`)
@@ -522,10 +517,10 @@ fun run_unit(mode, name, blk) =
   defer do U = prev_u; VOCAB = prev_v end
   let env_tbl = if mode == "jit" then [] else nil end
   U = [ mode = mode, name = name, defs = IO.buf (), env = env_tbl, nenv = 0, pending = grow (), names = dict_new 128 ]
-  VOCAB = [ @meta = [
+  VOCAB = meta [
     @get = fun (self, key) do lookup key end,
     @set = fun (self, key, val) do fail ("cannot assign to staged unit name '" .. key .. "'") end
-  ] ]
+  ] []
   blk VOCAB
   let fns_buf = IO.buf ()
   var i = 0
@@ -582,13 +577,13 @@ fun s_lift(v, nm...) =
   else t_coerce v end end end
 end
 fun s_tailcall(callee, args...) =
-  [ callee = callee, args = (if args is grow then args else [args] end), @meta = TailM ]
+  TailM [ callee = callee, args = (if args is grow then args else [args] end) ]
 end
 
-let struct_word = [ @meta = [
-  @named = fun (self, name) do fun spec do [ k = "struct", name = name, spec = spec, @meta = DeclM ] end end,
+let struct_word = meta [
+  @named = fun (self, name) do fun spec do DeclM [ k = "struct", name = name, spec = spec ] end end,
   @call  = fun (self, spec) do wrap_ty spec end
-] ]
+] []
 
 -- ============================================================================
 -- Public Module Table (`staged` — ALSO works directly as `staged fun f(...) = ...`!)
@@ -617,29 +612,29 @@ let V = [
   -- staging Activities: `.text` / `.file` emit `.qz`; `.jit` emits `.qz` + `@loadstring`!
   jit  = fun blk do run_unit("jit",  "jit",  blk) end,
   text = fun blk do run_unit("text", "text", blk) end,
-  file = [ @meta = [
+  file = meta [
     @named = fun (self, name) do
       fun blk do
         let txt = run_unit("text", name, blk)
         [ name = name, text = txt, write = fun (self, dir) do IO.write(dir .. "/" .. self.name .. ".qz", self.text) end ]
       end
     end
-  ] ],
+  ] [],
   -- low-level raw `@micro` binary Proto builder
   raw = @micro
 ]
 
 -- `staged` itself is BOTH the module namespace AND the `staged fun` decorator!
-V@meta = [
+meta [
   @named = fun (self, name) do self end,
   @sig   = fun (self, sig) do
     fun (body) do
-      if U != nil then [ k = "fn", fn = body, sig = sig, exported = true, @meta = DeclM ]
+      if U != nil then DeclM [ k = "fn", fn = body, sig = sig, exported = true ]
       else compile_standalone(sig.name, sig.params, sig.types, sig.ret, body) end
     end
   end,
   @call  = fun (self, blk) do run_unit("jit", "staged", blk) end
-]
+] V
 V.staged = V
 
 WORDS = dict_new 128

@@ -1,0 +1,135 @@
+-- t83: `..` table spread and `let ..expr` lexical vocabulary opening
+
+-- 1. Basic `..` spread in `[ ... ]` and `def ... end`
+let base = [x = 1, y = 2]
+let over = [..base, y = 20, z = 3]
+print over.x                             -- 1
+print over.y                             -- 20
+print over.z                             -- 3
+
+-- Explicit field before `..` still overrides the spread
+let pre = [x = 99, ..base]
+print pre.x                              -- 99
+print pre.y                              -- 2
+
+-- Multiple spreads: later overrides earlier; `.name` shorthand works alongside
+let extra = [y = 200, w = 4]
+let w = 40
+let merged = [..base, ..extra, .w]
+print merged.x                           -- 1
+print merged.y                           -- 200
+print merged.w                           -- 40
+
+-- `def` block spread
+def OpsA =
+  fun add(a, b) = a + b
+  fun sub(a, b) = a - b
+end
+def OpsB =
+  ..OpsA
+  fun sub(a, b) = b - a
+  fun mul(a, b) = a * b
+end
+print OpsB.add(3, 4)                     -- 7
+print OpsB.sub(3, 10)                    -- 7
+print OpsB.mul(3, 4)                     -- 12
+
+-- `meta` preservation & override, and raw copy without triggering `@set`
+var set_calls = 0
+meta MetaA = [
+  fun @add(a, b) = a.v + b.v,
+  fun @set(self, k, v) = set_calls = set_calls + 1
+]
+meta MetaB = [ fun @add(a, b) = a.v * b.v ]
+let a1 = MetaA [v = 3]
+let a2 = [..a1, v = 4]
+let a3 = MetaB [..a1, v = 5]
+let a4 = meta nil [..a1]
+print (a1 + a2)                          -- 7
+print (a1 + a3)                          -- 8 (MetaA.@add: 3 + 5)
+print (a3 + a2)                          -- 20 (MetaB.@add: 5 * 4)
+print (meta.of a4 == nil)                -- true
+print set_calls                          -- 0
+
+-- Local/function-scoped spread (exercises S0/S1 and PE SYM_V folding)
+fun make_cfg(k) =
+  let defaults = [host = "local", port = 8080]
+  let c = [..defaults, port = k]
+  c.port + 1
+end
+print make_cfg 9000                      -- 9001
+
+fun ret_cfg(k) =
+  let defaults = [a = 10, b = 20]
+  [..defaults, b = k]
+end
+let rc = ret_cfg 77
+print(rc.a + rc.b)                       -- 87
+
+-- 2. `let ..expr` lexical opening with fallback
+let ..OpsB
+print add(10, 5)                         -- 15
+print sub(2, 9)                          -- 7
+
+-- Builtins still work when not shadowed, and can be shadowed intentionally
+let g = grow ()
+g:push 42
+print g[0]                               -- 42
+let ..[int = fun x do x + 100 end]
+print (int 5)                            -- 105
+
+-- Lexical stack order with fallback: later `let ..` shadows earlier, missing falls back
+let v1 = [p = 1, q = 2, flag = true]
+let v2 = [q = 20, r = 30, flag = false, zero = 0]
+let ..v1
+let ..v2
+print p                                  -- 1 (from v1)
+print q                                  -- 20 (from v2)
+print r                                  -- 30 (from v2)
+print flag                               -- false (v2.flag is false, not nil!)
+print zero                               -- 0
+print missing_sym                        -- nil
+
+-- Outer `let` before `let ..` is shadowed if present, else fallback reaches outer `let`
+let x_outer = 1000
+let y_outer = 2000
+let ..[x_outer = 11]
+print x_outer                            -- 11
+print y_outer                            -- 2000
+
+-- Inner `let` after `let ..` shadows `let ..`
+let p = 999
+print p                                  -- 999
+
+-- `let ..expr in ... end` expression scoping
+let scoped = let ..[alpha = 7, beta = 8] in alpha + beta end
+print scoped                             -- 15
+
+-- Closures capture opened tables; `.name` shorthand works with `let ..`
+fun make_adder(tbl) =
+  let ..tbl
+  fun k do offset + k end
+end
+let adder = make_adder [offset = 50]
+print adder 7                            -- 57
+let snap = let ..[m = 3, n = 4] in [.m, .n] end
+print(snap.m * 10 + snap.n)              -- 34
+
+-- Interaction with `do ... end` blocks (outer lexical `let ..` first, fallback to `do`)
+fun using vocab block = block vocab
+let do_outer = [d1 = 100, d2 = 200]
+let do_inner = [d2 = 20, d3 = 30]
+print using do_outer do
+  using do_inner do
+    d1 + d2 + d3
+  end
+end                                      -- 150
+print using [y_outer = 555, z_do = 666] do
+  y_outer + z_do
+end                                      -- 2666 (y_outer from outer `let`, z_do from `do`)
+
+-- Inside a `do` block, `let ..` overrides `do` and falls back to `do`
+print using [d1 = 1, d2 = 2] do
+  let ..[d2 = 22]
+  d1 + d2
+end                                      -- 23

@@ -1,0 +1,1 @@
+tests/t86_lang_err_let_open_assign.qz:3: cannot assign to a name opened by `let ..`: assign via the table field or declare a `var`

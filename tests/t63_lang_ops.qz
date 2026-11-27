@@ -58,8 +58,8 @@ end
 print (bit_mix 200)
 
 -- 4. Metatable overloads (`@and`, `@or`, `@not`, `@mod`, `@band`, `@bor`, `@bxor`, `@bnot`, `@shl`, `@shr`)
-let ExprM = []
-fun E s = [ s = s, @meta = ExprM ]
+meta ExprM = []
+fun E s = ExprM [ s = s ]
 ExprM@str  = fun e do e.s end
 ExprM@and  = fun (a, b) do E ("(" .. a.s .. " && " .. b.s .. ")") end
 ExprM@or   = fun (a, b) do E ("(" .. a.s .. " || " .. b.s .. ")") end

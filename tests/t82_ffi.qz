@@ -1,0 +1,140 @@
+-- t82: Unified zero-copy C FFI (`cptr`, universal SysV calls, `lib/ffi.qz` structs, views & arrays)
+
+import lib.ffi
+
+-- 1. First-class unboxed `cptr` (`TAG_CPTR`)
+let np = ffi.null
+print (np is cptr)
+print np
+print (ffi.is_null np)
+print (ffi.is_null nil)
+print (np == cptr nil)
+print (cptr () == np)
+
+-- 2. Standard C / libm bindings with `ffi.*` (`lib/c.qz`) types across GPRs and XMMs
+extern libc nil = def
+  strlen = fun (ffi.cstr): ffi.usize
+  memcmp = fun (ffi.ptr (ffi.const ffi.void), ffi.ptr (ffi.const ffi.void), ffi.usize): ffi.int
+  strchr = fun (ffi.cstr, ffi.int): cptr
+end
+
+extern libm "libm.so.6" = def
+  fma   = fun (ffi.f64, ffi.f64, ffi.f64): ffi.f64
+  hypot = fun (ffi.f64, ffi.f64): ffi.f64
+end
+
+print (libc.strlen "hello quartz ffi")
+print (libc.memcmp("abcd", "abce", 3))
+print (libc.memcmp("abcd", "abce", 4) < 0)
+let slash = libc.strchr("hello/world", 47)
+print (slash is cptr)
+print (ffi.is_null slash)
+print (ffi.string slash)
+let miss = libc.strchr("hello", 47)
+print (ffi.is_null miss)
+print (ffi.string miss)
+print (libm.fma(2.5, 4.0, 0.5))
+
+-- 3. Narrow ints, f32, i64, NULL/grow pointers, and hoisted loop calls
+ffi.struct BodyIn  = [ x = ffi.f64, y = ffi.f64, vx = ffi.f64, vy = ffi.f64, dt = ffi.f64 ]
+ffi.struct BodyOut = [ x = ffi.f64, y = ffi.f64, vx = ffi.f64, vy = ffi.f64 ]
+
+extern plug "./build/c_actor_plugin.so" = def
+  ffi_neg_i8        = fun (ffi.u8): ffi.i8
+  ffi_u16_add       = fun (ffi.u16, ffi.u16): ffi.u16
+  ffi_fma_f32       = fun (ffi.f32, ffi.f32, ffi.f32): ffi.f32
+  ffi_mix_abi       = fun (ffi.i8, ffi.u16, ffi.f32, ffi.i64, ffi.f64, ffi.ptr (ffi.const ffi.i32)): ffi.f64
+  step_body         = fun (ffi.ptr (ffi.const BodyIn), ffi.ptr BodyOut): ffi.void
+  step_body_inplace = fun (ffi.ptr BodyOut, ffi.f64, ffi.i32): ffi.void
+end
+
+print (plug.ffi_neg_i8 250)
+print (plug.ffi_u16_add(60000, 5000))
+print (plug.ffi_fma_f32(1.5, 3.0, 0.25))
+
+fun run_mix_loop(n: int): dbl =
+  grow.i32 pair = 2
+  pair[0] = 10
+  pair[1] = 20
+  let f = plug.ffi_mix_abi
+  var acc: dbl = 0.0
+  var i: int = 0
+  for i < n do
+    acc = acc + f(-5, 60000, 1.5, 1000, 0.25, pair)
+    i = i + 1
+  end
+  acc + f(-5, 60000, 1.5, 1000, 0.25, nil)
+end
+print (run_mix_loop 10)
+
+-- 4. Native C struct ABI layout (`sizeof`, `alignof`, `offsetof`) and nested structs
+ffi.struct Packet = [
+  tag   = ffi.u8,
+  count = ffi.i32,
+  val   = ffi.f64,
+  next  = ffi.ptr ffi.void
+]
+print (ffi.sizeof Packet .. ":" .. ffi.alignof Packet)
+print (ffi.offsetof(Packet, "tag") .. "," .. ffi.offsetof(Packet, "count") .. "," .. ffi.offsetof(Packet, "val") .. "," .. ffi.offsetof(Packet, "next"))
+
+ffi.struct Vec2 = [ x = ffi.f64, y = ffi.f64 ]
+ffi.struct Entity = [ id = ffi.i32, pos = Vec2, vel = Vec2 ]
+print (ffi.sizeof Entity .. ":" .. ffi.offsetof(Entity, "pos") .. ":" .. ffi.offsetof(Entity, "vel"))
+
+let ent = Entity [ id = 7 ]
+ent.pos.x = 12.5
+ent.pos.y = -4.0
+ent.vel.x = 1.25
+ent.vel.y = 3.75
+print (ent is Entity)
+print (ent.id .. ":" .. ent.pos.x .. ":" .. ent.pos.y .. ":" .. ent.vel.x .. ":" .. ent.vel.y)
+
+-- 5. Zero-copy C struct pointers + LBBV CGET_*/CSET_* field access with progressive typing
+fun sim_zero_copy(bin: BodyIn, bout: BodyOut, steps: int): int =
+  let step = plug.step_body
+  var i: int = 0
+  for i < steps do
+    step(bin, bout)
+    bin.x  = bout.x
+    bin.y  = bout.y
+    bin.vx = bout.vx
+    bin.vy = bout.vy
+    i = i + 1
+  end
+  int (bout.x * 1000.0 + 0.5) + int (bout.y * 1000.0 + 0.5)
+end
+
+let b_in  = BodyIn [ x = 0.0, y = 10.0, vx = 2.0, vy = 5.0, dt = 0.5 ]
+let b_out = BodyOut ()
+print (sim_zero_copy(b_in, b_out, 4))
+
+let b_ip = BodyOut [ x = 0.0, y = 10.0, vx = 2.0, vy = 5.0 ]
+plug.step_body_inplace(b_ip, 0.25, 8)
+print (int (b_ip.x * 1000.0 + 0.5))
+
+-- 6. Contiguous `ffi.array`, raw `ffi.read`/`ffi.write`, and GC safety of interior `ffi.view`
+fun make_survivor_view(): Vec2 =
+  var pts = ffi.array(Vec2, 4)
+  for k in [0, 1, 2, 3] do
+    let p = pts[k]
+    p.x = k * 10.0 + 1.5
+    p.y = k * 20.0 + 2.5
+  end
+  let keep = pts[2]
+  pts = nil
+  var g: int = 0
+  for g < 64 do
+    let _tmp = [ a = g, b = g + 1 ]
+    g = g + 1
+  end
+  keep
+end
+
+let sv = make_survivor_view ()
+print (sv is Vec2)
+print (sv.x .. ":" .. sv.y)
+
+let raw = ffi.bytes 16
+ffi.write(raw, ffi.i32, 0, -123456)
+ffi.write(raw, ffi.f64, 8, 3.125)
+print (ffi.read(raw, ffi.i32, 0) .. ":" .. ffi.read(raw, ffi.f64, 8))

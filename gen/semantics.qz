@@ -406,15 +406,110 @@ tpl("GUARD_CLOSURE",  "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR
 tpl("GUARD_TABLE",    "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_TABLE) BAIL(); NEXT();")
 tpl("GUARD_GROW",     "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_GROW) BAIL(); NEXT();")
 tpl("GUARD_ACTOR",    "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_ACTOR) BAIL(); NEXT();")
+tpl("GUARD_CPTR",     "d",     "if (TAG_OF($D) != TAG_CPTR) BAIL(); NEXT();")
 tpl("GUARD_ACTOR_K",  "d",     "if ($D != K64()) BAIL(); NEXT();")
 
-tpl("CALL_FFI_D_D",   "", "f0 = ((double(*)(double))K64())(f0); NEXT();")
-tpl("CALL_FFI_DD_D",  "", "f0 = ((double(*)(double, double))K64())(f0, f1); NEXT();")
-tpl("CALL_FFI_I_I",   "", "r0 = (uint32_t)((int32_t(*)(int32_t))K64())(AS_INT(r0)); NEXT();")
-tpl("CALL_FFI_II_I",  "", "r0 = (uint32_t)((int32_t(*)(int32_t, int32_t))K64())(AS_INT(r0), AS_INT(r1)); NEXT();")
-tpl("CALL_FFI_G_D",   "", "ObjGrow* g = (ObjGrow*)(uintptr_t)r0; f0 = ((double(*)(void*, uint32_t))K64())(g->data, g->len); NEXT();")
-tpl("CALL_FFI_GI_D",  "", "ObjGrow* g = (ObjGrow*)(uintptr_t)r0; f0 = ((double(*)(void*, uint32_t, int32_t))K64())(g->data, g->len, AS_INT(r1)); NEXT();")
+-- Universal zero-spill SysV x86-64 C ABI call templates (r3..t0 = rdi,rsi,rdx,rcx,r8,r9; f0..f7 = xmm0..xmm7; r0..r2 preserved in r13..r15)
+tpl2("CALL_SYSV_I", "",
+  "r0 = ((SysVIntFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_GPR();",
+  "r0 = ((SysVIntFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_GPR();")
+tpl2("CALL_SYSV_F", "",
+  "f0 = ((SysVDblFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();",
+  "f0 = ((SysVDblFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();")
+tpl2("CALL_SYSV_F32", "",
+  "f0 = (double)((SysVFltFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();",
+  "f0 = (double)((SysVFltFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();")
+tpl2("CALL_SYSV_V", "",
+  "((SysVVoidFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); r0 = V_NIL; POSTFFI_GPR();",
+  "((SysVVoidFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); r0 = V_NIL; POSTFFI_GPR();")
 tpl("CALL_CSTRUCT",   "", "SPILL; r0 = vm_cstruct_call((ObjActor*)K64(), r0, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
+
+-- FFI scalar coercions, pointer boxing, and raw C-offset loads/stores on ObjGrow->data
+tpl("BOX_CPTR",        "d",     "$D = MKCPTR($D); NEXT();")
+tpl("BOX_BOOL",        "d",     "$D = MKBOOL((uint8_t)$D != 0); NEXT();")
+tpl("BOX_I64",         "d",     "int64_t _x = (int64_t)$D; $D = (_x >= INT32_MIN && _x <= INT32_MAX) ? MKINT((int32_t)_x) : val_mkdbl((double)_x); NEXT();")
+tpl("BOX_U64",         "d",     "$D = ffi_box_u64((uint64_t)$D); NEXT();")
+tpl("UNBOX_BOOL",      "ds",    "$D = IS_INT($S) ? (uint64_t)(AS_INT($S) != 0) : (uint64_t)(!IS_FALSY($S)); NEXT();")
+tpl("UNBOX_I64_NUM",   "ds",    "$D = IS_INT($S) ? (uint64_t)(int64_t)AS_INT($S) : (IS_CPTR($S) ? ($S & PTR_MASK) : (uint64_t)(int64_t)val_todbl($S)); NEXT();")
+tpl("UNBOX_U64_NUM",   "ds",    "$D = ffi_unbox_u64($S); NEXT();")
+tpl("SX_I8",           "ds",    "$D = (uint32_t)(int32_t)(int8_t)$S; NEXT();")
+tpl("ZX_U8",           "ds",    "$D = (uint32_t)(uint8_t)$S; NEXT();")
+tpl("SX_I16",          "ds",    "$D = (uint32_t)(int32_t)(int16_t)$S; NEXT();")
+tpl("ZX_U16",          "ds",    "$D = (uint32_t)(uint16_t)$S; NEXT();")
+tpl("SX_I32_64",       "ds",    "$D = (uint64_t)(int64_t)(int32_t)$S; NEXT();")
+tpl("ZX_U32_64",       "ds",    "$D = (uint64_t)(uint32_t)$S; NEXT();")
+tpl("F64_TO_F32_BITS", "Df Sf", "float _f = (float)$S; uint32_t _u; __builtin_memcpy(&_u, &_f, 4); uint64_t _z = _u; __builtin_memcpy(&$D, &_z, 8); NEXT();")
+tpl("GROW_DATA",       "ds",    "$D = (Val)(uintptr_t)((ObjGrow*)(uintptr_t)$S)->data; NEXT();")
+tpl("ACTOR_STATE",     "ds",    "$D = (Val)(uintptr_t)((ObjActor*)AS_PTR($S))->state; NEXT();")
+
+tpl("CGET_I8",   "ds",   "int8_t _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 1); $D = (uint32_t)(int32_t)_x; NEXT();")
+tpl("CGET_U8",   "ds",   "uint8_t _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 1); $D = (uint32_t)_x; NEXT();")
+tpl("CGET_I16",  "ds",   "int16_t _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 2); $D = (uint32_t)(int32_t)_x; NEXT();")
+tpl("CGET_U16",  "ds",   "uint16_t _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 2); $D = (uint32_t)_x; NEXT();")
+tpl("CGET_I32",  "ds",   "int32_t _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 4); $D = (uint32_t)_x; NEXT();")
+tpl("CGET_U32",  "ds",   "uint32_t _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 4); $D = (_x <= (uint32_t)INT32_MAX) ? MKINT((int32_t)_x) : val_mkdbl((double)_x); NEXT();")
+tpl("CGET_I64",  "ds",   "int64_t _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 8); $D = (_x >= INT32_MIN && _x <= INT32_MAX) ? MKINT((int32_t)_x) : val_mkdbl((double)_x); NEXT();")
+tpl("CGET_U64",  "ds",   "uint64_t _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 8); $D = ffi_box_u64(_x); NEXT();")
+tpl("CGET_F32",  "Df S", "float _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 4); $D = (double)_x; NEXT();")
+tpl("CGET_F64",  "Df S", "double _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, 8); $D = _x; NEXT();")
+tpl("CGET_CPTR", "ds",   "void* _x; __builtin_memcpy(&_x, (char*)((ObjGrow*)(uintptr_t)$S)->data + (intptr_t)HOLE_A, sizeof(void*)); $D = MKCPTR(_x); NEXT();")
+
+tpl("CSET_I8",   "ds",   "int8_t _x = (int8_t)AS_INT($S); __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, 1); NEXT();")
+tpl("CSET_I16",  "ds",   "int16_t _x = (int16_t)AS_INT($S); __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, 2); NEXT();")
+tpl("CSET_I32",  "ds",   "int32_t _x = AS_INT($S); __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, 4); NEXT();")
+tpl("CSET_I64",  "ds",   "int64_t _x = IS_INT($S) ? (int64_t)AS_INT($S) : (int64_t)val_todbl($S); __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, 8); NEXT();")
+tpl("CSET_U64",  "ds",   "uint64_t _x = ffi_unbox_u64($S); __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, 8); NEXT();")
+tpl("CSET_F32",  "D Sf", "float _x = (float)$S; __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, 4); NEXT();")
+tpl("CSET_F64",  "D Sf", "double _x = $S; __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, 8); NEXT();")
+tpl("CSET_CPTR", "ds",   "void* _x = (void*)(uintptr_t)($S & PTR_MASK); __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, sizeof(void*)); NEXT();")
+tpl("GROW_GET_CSTRUCT", "das",
+  "ObjGrow* _arr = (ObjGrow*)(uintptr_t)$A; uint32_t _idx = (uint32_t)AS_INT($B);\n" ..
+  "  if (__builtin_expect(_idx >= _arr->len, 0)) BAIL();\n" ..
+  "  uint8_t* _p = g_alloc.cur; uint8_t* _n = _p + GROW_SIZE;\n" ..
+  "  if (__builtin_expect(_n > g_alloc.limit, 0)) {\n" ..
+  "    SPILL; _p = (uint8_t*)vm_alloc_slow(GROW_SIZE, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+  "    _arr = (ObjGrow*)(uintptr_t)$A; _idx = (uint32_t)AS_INT($B);\n" ..
+  "  } else g_alloc.cur = _n;\n" ..
+  "  StCStructMeta* _cs = (StCStructMeta*)K64(); ObjGrow* _g = (ObjGrow*)_p;\n" ..
+  "  *(uint64_t*)&_g->h = OBJ_GROW | ((uint64_t)(GK_RAW | (_cs->cid << 8)) << 32);\n" ..
+  "  _g->meta = _cs->meta; _g->data = (uint8_t*)_arr->data + (uintptr_t)_idx * _cs->size;\n" ..
+  "  _g->len = _cs->size; _g->cap = _cs->size; _g->buf = _arr->buf;\n" ..
+  "  $D = (Val)(uintptr_t)_g; NEXT();")
+tpl("GROW_GET_ELEM_PTR", "das",
+  "ObjGrow* _arr = (ObjGrow*)(uintptr_t)$A; uint32_t _idx = (uint32_t)AS_INT($B);\n" ..
+  "  if (__builtin_expect(_idx >= _arr->len, 0)) BAIL();\n" ..
+  "  FPSLOT(HOLE_A) = _arr->buf ? MKPTR(_arr->buf) : V_NIL;\n" ..
+  "  $D = (Val)(uintptr_t)((uint8_t*)_arr->data + (uintptr_t)_idx * ((StCStructMeta*)K64())->size); NEXT();")
+tpl("MAT_CVIEW", "d",
+  "uint8_t* _p = g_alloc.cur; uint8_t* _n = _p + GROW_SIZE;\n" ..
+  "  if (__builtin_expect(_n > g_alloc.limit, 0)) {\n" ..
+  "    SPILL; _p = (uint8_t*)vm_alloc_slow(GROW_SIZE, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+  "  } else g_alloc.cur = _n;\n" ..
+  "  void* _ep = (void*)(uintptr_t)$D; StCStructMeta* _cs = (StCStructMeta*)K64(); ObjGrow* _g = (ObjGrow*)_p;\n" ..
+  "  Val _bv = FPSLOT(K64B());\n" ..
+  "  *(uint64_t*)&_g->h = OBJ_GROW | ((uint64_t)(GK_RAW | (_cs->cid << 8)) << 32);\n" ..
+  "  _g->meta = _cs->meta; _g->data = _ep; _g->len = _cs->size; _g->cap = _cs->size;\n" ..
+  "  _g->buf = (_bv == V_NIL) ? (ObjHeader*)0 : (ObjHeader*)AS_PTR(_bv);\n" ..
+  "  $D = (Val)(uintptr_t)_g; NEXT();")
+tpl("PGET_I8",   "ds",   "int8_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 1); $D = (uint32_t)(int32_t)_x; NEXT();")
+tpl("PGET_U8",   "ds",   "uint8_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 1); $D = (uint32_t)_x; NEXT();")
+tpl("PGET_I16",  "ds",   "int16_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 2); $D = (uint32_t)(int32_t)_x; NEXT();")
+tpl("PGET_U16",  "ds",   "uint16_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 2); $D = (uint32_t)_x; NEXT();")
+tpl("PGET_I32",  "ds",   "int32_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 4); $D = (uint32_t)_x; NEXT();")
+tpl("PGET_U32",  "ds",   "uint32_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 4); $D = (_x <= (uint32_t)INT32_MAX) ? MKINT((int32_t)_x) : val_mkdbl((double)_x); NEXT();")
+tpl("PGET_I64",  "ds",   "int64_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 8); $D = (_x >= INT32_MIN && _x <= INT32_MAX) ? MKINT((int32_t)_x) : val_mkdbl((double)_x); NEXT();")
+tpl("PGET_U64",  "ds",   "uint64_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 8); $D = ffi_box_u64(_x); NEXT();")
+tpl("PGET_F32",  "Df S", "float _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 4); $D = (double)_x; NEXT();")
+tpl("PGET_F64",  "Df S", "double _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 8); $D = _x; NEXT();")
+tpl("PGET_CPTR", "ds",   "void* _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, sizeof(void*)); $D = MKCPTR(_x); NEXT();")
+tpl("PSET_I8",   "ds",   "int8_t _x = (int8_t)AS_INT($S); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 1); NEXT();")
+tpl("PSET_I16",  "ds",   "int16_t _x = (int16_t)AS_INT($S); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 2); NEXT();")
+tpl("PSET_I32",  "ds",   "int32_t _x = AS_INT($S); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 4); NEXT();")
+tpl("PSET_I64",  "ds",   "int64_t _x = IS_INT($S) ? (int64_t)AS_INT($S) : (int64_t)val_todbl($S); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 8); NEXT();")
+tpl("PSET_U64",  "ds",   "uint64_t _x = ffi_unbox_u64($S); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 8); NEXT();")
+tpl("PSET_F32",  "D Sf", "float _x = (float)$S; __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 4); NEXT();")
+tpl("PSET_F64",  "D Sf", "double _x = $S; __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 8); NEXT();")
+tpl("PSET_CPTR", "ds",   "void* _x = (void*)(uintptr_t)($S & PTR_MASK); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, sizeof(void*)); NEXT();")
 
 tpl("ALLOC_GROW", "d",
   "uint8_t* p = g_alloc.cur; uint8_t* n = p + GROW_SIZE;\n" ..
@@ -1135,10 +1230,26 @@ end
 -- 5. C Code Generation (`gen BUILD_DIR NCHUNKS`)
 -- ============================================================================
 let COMMON =
+  "typedef struct StCStructMeta { uint32_t cid, size, align, nfields; struct ObjTable* meta; void* fields; } StCStructMeta;\n" ..
   "#define AS_DBL(v) ({ uint64_t _v = (v); double _d; __builtin_memcpy(&_d, &_v, 8); _d; })\n" ..
   "#define DBITS(x)  ({ double _x = (x); uint64_t _u; __builtin_memcpy(&_u, &_x, 8); _u; })\n" ..
   "#define FPSLOT(off) (*(Val*)((char*)fp + (intptr_t)(off)))\n" ..
-  "#define CALLEE_FP ((Val*)((char*)fp + (intptr_t)HOLE_A))\n"
+  "#define CALLEE_FP ((Val*)((char*)fp + (intptr_t)HOLE_A))\n" ..
+  "static inline Val ffi_box_u64(uint64_t x) {\n" ..
+  "  if (x <= (uint64_t)INT32_MAX) return MKINT((int32_t)x);\n" ..
+  "  if ((int64_t)x >= 0) return val_mkdbl((double)(int64_t)x);\n" ..
+  "  double d = (double)(int64_t)((x >> 1) | (x & 1u));\n" ..
+  "  return val_mkdbl(d + d);\n" ..
+  "}\n" ..
+  "static inline uint64_t ffi_unbox_u64(Val s) {\n" ..
+  "  if (IS_INT(s)) return (uint64_t)(uint32_t)AS_INT(s);\n" ..
+  "  if (IS_CPTR(s)) return s & PTR_MASK;\n" ..
+  "  double d; __builtin_memcpy(&d, &s, 8);\n" ..
+  "  uint64_t b = s;\n" ..
+  "  if ((b >> 63) || b < 0x43E0000000000000ull) return (uint64_t)(int64_t)d;\n" ..
+  "  uint64_t hb = b - (1ULL << 52); double hd; __builtin_memcpy(&hd, &hb, 8);\n" ..
+  "  return ((uint64_t)(int64_t)hd) << 1;\n" ..
+  "}\n"
 
 let JIT_PRELUDE =
   "/* GENERATED by gen/semantics.qz — JIT tier stencils. */\n" ..
@@ -1166,6 +1277,16 @@ let JIT_PRELUDE =
   "#define POSTCALL(r) do { fp = (g_vm.cf + 1)->fp; r0 = (r); \\\n" ..
   "  __asm__(\"\" : \"=r\"(r1), \"=r\"(r2), \"=r\"(r3), \"=r\"(r4), \"=r\"(r5), \"=r\"(r6), \"=r\"(r7), \"=r\"(t0), \"=r\"(t1), \"=r\"(t2)); \\\n" ..
   "  __asm__(\"\" : \"=x\"(f0), \"=x\"(f1), \"=x\"(f2), \"=x\"(f3), \"=x\"(f4), \"=x\"(f5), \"=x\"(f6), \"=x\"(f7)); NEXT(); } while (0)\n" ..
+  "typedef uint64_t (*SysVIntFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);\n" ..
+  "typedef double   (*SysVDblFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);\n" ..
+  "typedef float    (*SysVFltFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);\n" ..
+  "typedef void     (*SysVVoidFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);\n" ..
+  "#define POSTFFI_GPR() do { \\\n" ..
+  "  __asm__(\"\" : \"=r\"(r3), \"=r\"(r4), \"=r\"(r5), \"=r\"(r6), \"=r\"(r7), \"=r\"(t0), \"=r\"(t1), \"=r\"(t2)); \\\n" ..
+  "  __asm__(\"\" : \"=x\"(f0), \"=x\"(f1), \"=x\"(f2), \"=x\"(f3), \"=x\"(f4), \"=x\"(f5), \"=x\"(f6), \"=x\"(f7)); NEXT(); } while (0)\n" ..
+  "#define POSTFFI_XMM() do { \\\n" ..
+  "  __asm__(\"\" : \"=r\"(r3), \"=r\"(r4), \"=r\"(r5), \"=r\"(r6), \"=r\"(r7), \"=r\"(t0), \"=r\"(t1), \"=r\"(t2)); \\\n" ..
+  "  __asm__(\"\" : \"=x\"(f1), \"=x\"(f2), \"=x\"(f3), \"=x\"(f4), \"=x\"(f5), \"=x\"(f6), \"=x\"(f7)); NEXT(); } while (0)\n" ..
   COMMON
 
 let INT_PRELUDE =
@@ -1177,6 +1298,16 @@ let INT_PRELUDE =
   "#define POSTCALL(r) do { fp = (g_vm.cf + 1)->fp; r0 = (r); \\\n" ..
   "  __asm__(\"\" : \"=r\"(r1), \"=r\"(r2), \"=r\"(r3), \"=r\"(r4), \"=r\"(r5), \"=r\"(r6), \"=r\"(t0), \"=r\"(t1), \"=r\"(t2)); \\\n" ..
   "  __asm__(\"\" : \"=x\"(f0), \"=x\"(f1), \"=x\"(f2), \"=x\"(f3), \"=x\"(f4), \"=x\"(f5), \"=x\"(f6), \"=x\"(f7)); NEXT(); } while (0)\n" ..
+  "typedef uint64_t (*SysVIntFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);\n" ..
+  "typedef double   (*SysVDblFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);\n" ..
+  "typedef float    (*SysVFltFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);\n" ..
+  "typedef void     (*SysVVoidFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);\n" ..
+  "#define POSTFFI_GPR() do { \\\n" ..
+  "  __asm__(\"\" : \"=r\"(r3), \"=r\"(r4), \"=r\"(r5), \"=r\"(r6), \"=r\"(t0), \"=r\"(t1), \"=r\"(t2)); \\\n" ..
+  "  __asm__(\"\" : \"=x\"(f0), \"=x\"(f1), \"=x\"(f2), \"=x\"(f3), \"=x\"(f4), \"=x\"(f5), \"=x\"(f6), \"=x\"(f7)); NEXT(); } while (0)\n" ..
+  "#define POSTFFI_XMM() do { \\\n" ..
+  "  __asm__(\"\" : \"=r\"(r3), \"=r\"(r4), \"=r\"(r5), \"=r\"(r6), \"=r\"(t0), \"=r\"(t1), \"=r\"(t2)); \\\n" ..
+  "  __asm__(\"\" : \"=x\"(f1), \"=x\"(f2), \"=x\"(f3), \"=x\"(f4), \"=x\"(f5), \"=x\"(f6), \"=x\"(f7)); NEXT(); } while (0)\n" ..
   COMMON
 
 let INT_UNDEFS =

@@ -21,12 +21,12 @@ print add5 4
 fun scale(k: dbl) v = v * k          -- parenthesized stage, then a bare one
 print scale 2.5 4.0
 
-def M =
+meta M = def
   fun sq x = x * x                       -- table entries
-  fun @neg a = [v = 0 - a.v, @meta = a@meta]
+  fun @neg a = M [v = 0 - a.v]
 end
 print M.sq 5
-let p = [v = 3, @meta = M]
+let p = M [v = 3]
 print (-p).v
 
 fun ev n = if n == 0 then true else od (n - 1) end   -- mutual recursion

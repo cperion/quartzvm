@@ -54,6 +54,7 @@ typedef enum {
   K_CONST = 5,
   K_VCLO = 6,
   K_ALIAS = 7,
+  K_VVIEW = 8,
 } SlotKind;
 
 typedef enum {
@@ -267,6 +268,7 @@ static int aliased(const JitState *js, int p);
 static int vclo_uses_reg(const JitState *js, int p);
 static uint8_t vclo_live_mask(const JitState *js);
 static void vclo_sweep_dead(JitState *js);
+static uint64_t spill_used_mask(JitState *js, int *out_max);
 static void vclo_rewind_spill(JitState *js);
 static void vclo_compact(JitState *js);
 static void normalize(JitState *js);
@@ -326,6 +328,7 @@ static void prep_write_avoid(JitState *js, int p, uint32_t avoid);
 static void prep_write(JitState *js, int p);
 static void materialize_vclo_id(JitState *js, uint32_t id, int p, int8_t *mat_reg, int16_t *mat_slot);
 static void materialize_slot(JitState *js, int i);
+static void materialize_view(JitState *js, int i);
 static void flush_vrets(JitState *js);
 static void flush_vrets_for_hook(JitState *js);
 static void evict_vrets(JitState *js, int p, int retarget, uint32_t avoid);
@@ -398,7 +401,7 @@ static int prim_type_to_tag(int tid);
 static int shape_satisfies_type(uint32_t sh, ObjTable *tt);
 static void check_type(Ctx *c);
 static void is_type(Ctx *c);
-static int try_emit_ffi_actor(Ctx *c, ObjActor *act, int nargs);
+static int try_emit_ffi_actor(Ctx *c, ObjActor *act, int nargs, uint32_t next, int is_tail);
 static void load_local_slot(JitState *js, int dst, uint32_t idx);
 static void compile_prim_ctor(Ctx *c, int tid, int nargs, uint32_t next, int is_tail);
 static inline int any_count(Proto *q);
@@ -448,7 +451,7 @@ int jit_trace = 0;
 int jit_ready = 0;
 int jit_self_inline = MAX_SELF_INLINE;
 static const int8_t FHOME[11] = { 0, 1, 2, 3, 4, -1, -1, -1, 5, 6, 7 };
-static const int guard_of_tag[9] = { 0, UOP_GUARD_INT, UOP_GUARD_DBL, UOP_GUARD_NIL, UOP_GUARD_BOOL, UOP_GUARD_CLOSURE, UOP_GUARD_TABLE, UOP_GUARD_GROW, UOP_GUARD_ACTOR };
+static const int guard_of_tag[10] = { 0, UOP_GUARD_INT, UOP_GUARD_DBL, UOP_GUARD_NIL, UOP_GUARD_BOOL, UOP_GUARD_CLOSURE, UOP_GUARD_TABLE, UOP_GUARD_GROW, UOP_GUARD_ACTOR, UOP_GUARD_CPTR };
 static const int sym_of_opbit[8] = { H_A, H_B, H_C, H_K64, H_K64B, H_TARGET, H_BAIL, H_BAIL2 };
 static JitStats st = {0};
 static uint8_t *jmeta_cur = NULL;
@@ -667,7 +670,7 @@ static inline Slot alias(int src) {
 }
 
 static inline void widen_slot(Slot *s) {
-  if (s->kind == K_SHAPE) {
+  if (((int)s->kind == K_SHAPE) && !(((int)s->tag == TG_ACTOR) || (((int)s->tag == TG_GROW) && (((s->u.shape & (uint32_t)255) == GK_RAW) || ((s->u.shape & (uint32_t)255) == GK_CARRAY))))) {
     s->kind = K_TYPED;
     s->u.shape = 0;
   }
@@ -697,6 +700,9 @@ static int slot_tag(const Slot *f) {
     }
     case K_CLOSURE: case K_VCLO: {
       return TG_CLOSURE;
+    }
+    case K_VVIEW: {
+      return TG_GROW;
     }
     default: {
       return 0;
@@ -837,42 +843,146 @@ static void vclo_sweep_dead(JitState *js) {
   js->nvclos = nv;
 }
 
-static void vclo_rewind_spill(JitState *js) {
-  if (js->proto == NULL) {
-    return;
-  }
-  if ((js->nvclos == 0) && (js->idepth == 0) && (js->clo_slot == 255)) {
-    js->vspill = 0;
-    return;
-  }
+static uint64_t spill_used_mask(JitState *js, int *out_max) {
   int base = (int)js->bias + (int)js->proto->nlocals;
   int max_sl = -1;
-  if (js->nvclos != 0) {
-    for (int i = 0; i < MAX_VCLOS; i++) {
-      if (js->vclos[i].used != 0) {
-        for (int i_1 = 0; i_1 < (int)js->vclos[i].nupv; i_1++) {
-          Slot *up = &js->vclos[i].upv[i_1];
-          if ((is_live(up) != 0) && ((int)up->src >= base) && ((int)up->src > max_sl)) {
-            max_sl = (int)up->src;
+  uint64_t used = 0;
+  for (int i = 0; i < (int)NREGS; i++) {
+    if (js->s[i].kind == K_VVIEW) {
+      int sv = (int)js->s[i].src;
+      if (sv >= base) {
+        if (sv > max_sl) {
+          max_sl = sv;
+        }
+        if ((sv - base) < 64) {
+          used = used | (1ull << (uint32_t)(sv - base));
+        }
+      }
+    }
+  }
+  for (int i = 0; i < NLOC; i++) {
+    if (js->loc[i].kind == K_VVIEW) {
+      int sv = (int)js->loc[i].src;
+      if (sv >= base) {
+        if (sv > max_sl) {
+          max_sl = sv;
+        }
+        if ((sv - base) < 64) {
+          used = used | (1ull << (uint32_t)(sv - base));
+        }
+      }
+    }
+  }
+  if (js->last_nrets >= 2) {
+    for (int i = 1; i < (int)js->last_nrets; i++) {
+      if (js->ret[i].kind == K_VVIEW) {
+        int sv = (int)js->ret[i].src;
+        if (sv >= base) {
+          if (sv > max_sl) {
+            max_sl = sv;
+          }
+          if ((sv - base) < 64) {
+            used = used | (1ull << (uint32_t)(sv - base));
           }
         }
       }
     }
   }
-  if ((js->clo_slot != 255) && ((int)js->clo_slot >= base) && ((int)js->clo_slot > max_sl)) {
-    max_sl = (int)js->clo_slot;
-  }
-  for (int i = 0; i < (int)js->idepth; i++) {
-    IFrame *fr = &js->istack[i];
-    if ((fr->clo_slot != 255) && ((int)fr->clo_slot >= base) && ((int)fr->clo_slot > max_sl)) {
-      max_sl = (int)fr->clo_slot;
-    }
-    for (int i_1 = 0; i_1 < 8; i_1++) {
-      if ((((uint32_t)fr->smask & ((uint32_t)1 << i_1)) != 0) && ((int)fr->sslot[i_1] >= base) && ((int)fr->sslot[i_1] > max_sl)) {
-        max_sl = (int)fr->sslot[i_1];
+  if (js->nvclos != 0) {
+    for (int i = 0; i < MAX_VCLOS; i++) {
+      if (js->vclos[i].used != 0) {
+        for (int i_1 = 0; i_1 < (int)js->vclos[i].nupv; i_1++) {
+          Slot *up = &js->vclos[i].upv[i_1];
+          if ((is_live(up) != 0) || (up->kind == K_VVIEW)) {
+            int sv = (int)up->src;
+            if (sv >= base) {
+              if (sv > max_sl) {
+                max_sl = sv;
+              }
+              if ((sv - base) < 64) {
+                used = used | (1ull << (uint32_t)(sv - base));
+              }
+            }
+          }
+        }
       }
     }
   }
+  if (js->clo_slot != 255) {
+    int sv = (int)js->clo_slot;
+    if (sv >= base) {
+      if (sv > max_sl) {
+        max_sl = sv;
+      }
+      if ((sv - base) < 64) {
+        used = used | (1ull << (uint32_t)(sv - base));
+      }
+    }
+  }
+  for (int i = 0; i < (int)js->idepth; i++) {
+    IFrame *fr = &js->istack[i];
+    if (fr->clo_slot != 255) {
+      int sv = (int)fr->clo_slot;
+      if (sv >= base) {
+        if (sv > max_sl) {
+          max_sl = sv;
+        }
+        if ((sv - base) < 64) {
+          used = used | (1ull << (uint32_t)(sv - base));
+        }
+      }
+    }
+    for (int i_1 = 0; i_1 < NLOC; i_1++) {
+      if (fr->loc[i_1].kind == K_VVIEW) {
+        int sv = (int)fr->loc[i_1].src;
+        if (sv >= base) {
+          if (sv > max_sl) {
+            max_sl = sv;
+          }
+          if ((sv - base) < 64) {
+            used = used | (1ull << (uint32_t)(sv - base));
+          }
+        }
+      }
+    }
+    for (int i_1 = 0; i_1 < 8; i_1++) {
+      if (((uint32_t)fr->smask & ((uint32_t)1 << i_1)) != 0) {
+        int sv = (int)fr->sslot[i_1];
+        if (sv >= base) {
+          if (sv > max_sl) {
+            max_sl = sv;
+          }
+          if ((sv - base) < 64) {
+            used = used | (1ull << (uint32_t)(sv - base));
+          }
+        }
+      }
+      if ((((uint32_t)fr->cmask & ((uint32_t)1 << i_1)) != 0) && (fr->saved[i_1].kind == K_VVIEW)) {
+        int sv = (int)fr->saved[i_1].src;
+        if (sv >= base) {
+          if (sv > max_sl) {
+            max_sl = sv;
+          }
+          if ((sv - base) < 64) {
+            used = used | (1ull << (uint32_t)(sv - base));
+          }
+        }
+      }
+    }
+  }
+  if (out_max != NULL) {
+    out_max[0] = max_sl;
+  }
+  return used;
+}
+
+static void vclo_rewind_spill(JitState *js) {
+  if (js->proto == NULL) {
+    return;
+  }
+  int base = (int)js->bias + (int)js->proto->nlocals;
+  int max_sl = -1;
+  spill_used_mask(js, &max_sl);
   js->vspill = (max_sl >= base) ? (uint8_t)(max_sl - base + 1) : (uint8_t)0;
 }
 
@@ -1065,6 +1175,14 @@ static void normalize(JitState *js) {
         s[0] = mk_vclo(s->u.shape);
         break;
       }
+      case K_VVIEW: {
+        uint8_t r = s->src;
+        uint32_t sh = s->u.shape;
+        s[0] = mk(K_VVIEW, TG_GROW, sh, 0);
+        s[0].src = r;
+        s[0].rep = REP_PTR;
+        break;
+      }
       default: {
       }
     }
@@ -1130,6 +1248,13 @@ static inline size_t ser_slot(uint8_t *b, size_t n, const Slot *s, int with_src)
     }
     case K_VCLO: {
       b[n] = (uint8_t)s->u.shape;
+      n = n + 1;
+      break;
+    }
+    case K_VVIEW: {
+      memcpy(b + n, &s->u.shape, 4);
+      n = n + 4;
+      b[n] = s->src;
       n = n + 1;
       break;
     }
@@ -2429,14 +2554,14 @@ static void evict_vclos(JitState *js, int p, int retarget) {
 static void evict_vclos_all_regs(JitState *js) {
   vclo_sweep_dead(js);
   for (int i = 0; i < (int)NREGS; i++) {
-    if ((is_live(&js->s[i]) != 0) && (vclo_uses_reg(js, i) != 0)) {
+    if (((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW)) && (vclo_uses_reg(js, i) != 0)) {
       evict_vclos(js, i, -1);
     }
   }
 }
 
 static void prep_write_avoid(JitState *js, int p, uint32_t avoid) {
-  if (is_live(&js->s[p]) != 0) {
+  if ((is_live(&js->s[p]) != 0) || (js->s[p].kind == K_VVIEW)) {
     int first = evict(js, p);
     evict_vclos(js, p, first);
     evict_vrets(js, p, first, avoid);
@@ -2646,6 +2771,24 @@ static void materialize_slot(JitState *js, int i) {
   }
   materialize_vclo_id(js, id, i, mat_reg, mat_slot);
   scrub_above(js);
+}
+
+static void materialize_view(JitState *js, int i) {
+  if ((js->s[i].kind == K_ALIAS) && (js->s[phys(js, i)].kind == K_VVIEW)) {
+    copy_reg(js, i, phys(js, i));
+  }
+  Slot *s = &js->s[i];
+  if (s->kind != K_VVIEW) {
+    return;
+  }
+  CStructMeta *cs = cstruct_by_aux(s->u.shape);
+  if (cs == NULL) {
+    fatal("bad vview cstruct");
+  }
+  evict(js, i);
+  tile(UOP_MAT_CVIEW + i, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)(uintptr_t)cs, (uint64_t)(8ull * (uint64_t)(uint32_t)s->src));
+  js->s[i] = mk(K_SHAPE, TG_GROW, s->u.shape, 0);
+  js->s[i].rep = REP_PTR;
 }
 
 static void flush_vrets(JitState *js) {
@@ -2981,6 +3124,9 @@ static void box_reg(JitState *js, int p) {
   if (s->kind == K_VCLO) {
     materialize_slot(js, p);
   }
+  if (s->kind == K_VVIEW) {
+    materialize_view(js, p);
+  }
   if (is_live(s) == 0) {
     return;
   }
@@ -3042,10 +3188,10 @@ static void flush(JitState *js) {
     }
   }
   for (int i = (int)REG_T0 + (int)js->depth; i < (int)NREGS; i++) {
-    if ((is_live(&js->s[i]) != 0) && (vclo_uses_reg(js, i) != 0)) {
+    if (((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW)) && (vclo_uses_reg(js, i) != 0)) {
       evict_vclos(js, i, -1);
     }
-    if ((is_live(&js->s[i]) != 0) && (vret_uses_reg(js, i) != 0)) {
+    if (((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW)) && (vret_uses_reg(js, i) != 0)) {
       evict_vrets(js, i, -1, 0);
     }
   }
@@ -3230,7 +3376,7 @@ static void guard_shape_k(Ctx *c, const void *obj, uint32_t sh) {
 static int want_shape(Ctx *c, int i, uint32_t *shape) {
   JitState *js = c->js;
   Slot *f = fact(js, i);
-  if ((f->kind == K_SHAPE) && ((int)f->tag == TG_TABLE)) {
+  if (((f->kind == K_SHAPE) || (f->kind == K_VVIEW)) && ((int)f->tag == TG_TABLE)) {
     shape[0] = f->u.shape;
     return 1;
   }
@@ -3262,7 +3408,7 @@ static int want_shape(Ctx *c, int i, uint32_t *shape) {
 static int want_gkind(Ctx *c, int i, uint32_t *kind) {
   JitState *js = c->js;
   Slot *f = fact(js, i);
-  if ((f->kind == K_SHAPE) && ((int)f->tag == TG_GROW)) {
+  if (((f->kind == K_SHAPE) || (f->kind == K_VVIEW)) && ((int)f->tag == TG_GROW)) {
     kind[0] = f->u.shape;
     return 1;
   }
@@ -3312,6 +3458,13 @@ static void to_box(Ctx *c, int i) {
     c->ovf = NULL;
     return;
   }
+  if (fact(js, i)->kind == K_VVIEW) {
+    materialize_view(js, i);
+    box_reg(js, i);
+    c->bail = NULL;
+    c->ovf = NULL;
+    return;
+  }
   int p = phys(js, i);
   if (js->s[p].rep != REP_BOX) {
     box_reg(js, p);
@@ -3331,6 +3484,12 @@ static void to_ptr(Ctx *c, int i) {
   }
   if (js->s[i].kind == K_VCLO) {
     materialize_slot(js, i);
+    c->bail = NULL;
+    c->ovf = NULL;
+    return;
+  }
+  if (fact(js, i)->kind == K_VVIEW) {
+    materialize_view(js, i);
     c->bail = NULL;
     c->ovf = NULL;
     return;
@@ -3429,7 +3588,7 @@ static void scrub(JitState *js, uint8_t live) {
       continue;
     }
     Slot *s = &js->s[i];
-    if ((s->kind == K_ALIAS) || (s->kind == K_CONST) || (s->kind == K_VCLO) || ((is_live(s) != 0) && (aliased(js, i) == 0) && (vclo_uses_reg(js, i) == 0) && (vret_uses_reg(js, i) == 0))) {
+    if ((s->kind == K_ALIAS) || (s->kind == K_CONST) || (s->kind == K_VCLO) || (((is_live(s) != 0) || (s->kind == K_VVIEW)) && (aliased(js, i) == 0) && (vclo_uses_reg(js, i) == 0) && (vret_uses_reg(js, i) == 0))) {
       s[0] = dead();
     }
   }
@@ -3439,10 +3598,11 @@ static void scrub(JitState *js, uint8_t live) {
       continue;
     }
     Slot *s = &js->s[i];
-    if ((is_live(s) != 0) && (aliased(js, i) == 0) && (vclo_uses_reg(js, i) == 0) && (vret_uses_reg(js, i) == 0)) {
+    if (((is_live(s) != 0) || (s->kind == K_VVIEW)) && (aliased(js, i) == 0) && (vclo_uses_reg(js, i) == 0) && (vret_uses_reg(js, i) == 0)) {
       s[0] = dead();
     }
   }
+  vclo_rewind_spill(js);
 }
 
 static void flush_for_edges(JitState *js, int back) {
@@ -4228,6 +4388,10 @@ static void prep_call_regs(JitState *js, int nargs, int boxed) {
     } else {
       if (js->s[i].kind == K_CONST) {
         materialize_const(js, i, 0);
+      } else {
+        if (js->s[i].kind == K_VVIEW) {
+          materialize_view(js, i);
+        }
       }
     }
   }
@@ -4237,27 +4401,31 @@ static int save_window(JitState *js, uint32_t base, uint8_t only, uint8_t *smask
   int n = 0;
   smask[0] = 0;
   for (int i = (r0_too != 0) ? 0 : 1; i < 8; i++) {
-    if ((((uint32_t)only & ((uint32_t)1 << i)) == 0) || (is_live(&js->s[i]) == 0)) {
+    if ((((uint32_t)only & ((uint32_t)1 << i)) == 0) || ((is_live(&js->s[i]) == 0) && (js->s[i].kind != K_VVIEW))) {
       continue;
     }
     js->s[i].fresh = 0;
     uint32_t sl = base + (uint32_t)n;
-    int f_op = UOP_STORE_FP_F + (int)FHOME[i];
-    switch ((int)js->s[i].rep) {
-      case REP_INT: {
-        tile(UOP_STORE_FP_I + i, 8ull * (uint64_t)sl, 0, 0, 0, 0);
-        break;
-      }
-      case REP_PTR: {
-        tile(UOP_STORE_FP_P + i, 8ull * (uint64_t)sl, 0, 0, 0, 0);
-        break;
-      }
-      case REP_F: {
-        tile(f_op, 8ull * (uint64_t)sl, 0, 0, 0, 0);
-        break;
-      }
-      default: {
-        tile(UOP_STORE_FP + i, 8ull * (uint64_t)sl, 0, 0, 0, 0);
+    if (js->s[i].kind == K_VVIEW) {
+      tile(UOP_STORE_FP + i, (uint64_t)(8ull * (uint64_t)sl), 0, 0, 0, 0);
+    } else {
+      int f_op = UOP_STORE_FP_F + (int)FHOME[i];
+      switch ((int)js->s[i].rep) {
+        case REP_INT: {
+          tile(UOP_STORE_FP_I + i, 8ull * (uint64_t)sl, 0, 0, 0, 0);
+          break;
+        }
+        case REP_PTR: {
+          tile(UOP_STORE_FP_P + i, 8ull * (uint64_t)sl, 0, 0, 0, 0);
+          break;
+        }
+        case REP_F: {
+          tile(f_op, 8ull * (uint64_t)sl, 0, 0, 0, 0);
+          break;
+        }
+        default: {
+          tile(UOP_STORE_FP + i, 8ull * (uint64_t)sl, 0, 0, 0, 0);
+        }
       }
     }
     if (sslot != NULL) {
@@ -4270,7 +4438,7 @@ static int save_window(JitState *js, uint32_t base, uint8_t only, uint8_t *smask
 }
 
 static Slot reloaded(const Slot *was, int keep_shape) {
-  Slot s = (was->kind == K_SHAPE) ? ((keep_shape != 0) ? mk(K_SHAPE, (int)was->tag, was->u.shape, 0) : typed((int)was->tag)) : (was->kind == K_CLOSURE) ? mk(K_CLOSURE, TG_CLOSURE, was->u.shape, 0) : (was->kind == K_TYPED) ? typed((int)was->tag) : dyn();
+  Slot s = (was->kind == K_SHAPE) ? (((keep_shape != 0) || ((int)was->tag == TG_ACTOR) || (((int)was->tag == TG_GROW) && (((was->u.shape & (uint32_t)255) == GK_RAW) || ((was->u.shape & (uint32_t)255) == GK_CARRAY)))) ? mk(K_SHAPE, (int)was->tag, was->u.shape, 0) : typed((int)was->tag)) : (was->kind == K_CLOSURE) ? mk(K_CLOSURE, TG_CLOSURE, was->u.shape, 0) : (was->kind == K_TYPED) ? typed((int)was->tag) : dyn();
   s.rep = REP_BOX;
   return s;
 }
@@ -4291,18 +4459,24 @@ static void reload_window_avoid(JitState *js, uint32_t base, uint8_t smask, cons
       n = n + 1;
     }
     prep_write_avoid(js, i, avoid | ((uint32_t)1 << i));
-    if ((jit_nofacts == 0) && (was[i].rep == REP_PTR) && ((was[i].kind == K_SHAPE) || (was[i].kind == K_TYPED) || (was[i].kind == K_CLOSURE))) {
-      tile(UOP_LOAD_FP_P + i, (uint64_t)(8ull * (uint64_t)sl), 0, 0, 0, 0);
-      js->s[i] = reloaded(&was[i], keep_shape);
-      js->s[i].rep = REP_PTR;
+    if ((jit_nofacts == 0) && (was[i].kind == K_VVIEW)) {
+      tile(UOP_LOAD_FP + i, (uint64_t)(8ull * (uint64_t)sl), 0, 0, 0, 0);
+      js->s[i] = was[i];
+      js->s[i].fresh = 0;
     } else {
-      if ((jit_nofacts == 0) && (was[i].rep == REP_F) && (FHOME[i] >= 0) && (was[i].kind == K_TYPED) && (was[i].tag == TG_DBL)) {
-        tile(UOP_LOAD_FP_F + (int)FHOME[i], (uint64_t)(8ull * (uint64_t)sl), 0, 0, 0, 0);
-        js->s[i] = typed(TG_DBL);
-        js->s[i].rep = REP_F;
+      if ((jit_nofacts == 0) && (was[i].rep == REP_PTR) && ((was[i].kind == K_SHAPE) || (was[i].kind == K_TYPED) || (was[i].kind == K_CLOSURE))) {
+        tile(UOP_LOAD_FP_P + i, (uint64_t)(8ull * (uint64_t)sl), 0, 0, 0, 0);
+        js->s[i] = reloaded(&was[i], keep_shape);
+        js->s[i].rep = REP_PTR;
       } else {
-        tile(UOP_LOAD_FP + i, (uint64_t)(8ull * (uint64_t)sl), 0, 0, 0, 0);
-        js->s[i] = (jit_nofacts != 0) ? dyn() : reloaded(&was[i], keep_shape);
+        if ((jit_nofacts == 0) && (was[i].rep == REP_F) && (FHOME[i] >= 0) && (was[i].kind == K_TYPED) && (was[i].tag == TG_DBL)) {
+          tile(UOP_LOAD_FP_F + (int)FHOME[i], (uint64_t)(8ull * (uint64_t)sl), 0, 0, 0, 0);
+          js->s[i] = typed(TG_DBL);
+          js->s[i].rep = REP_F;
+        } else {
+          tile(UOP_LOAD_FP + i, (uint64_t)(8ull * (uint64_t)sl), 0, 0, 0, 0);
+          js->s[i] = (jit_nofacts != 0) ? dyn() : reloaded(&was[i], keep_shape);
+        }
       }
     }
   }
@@ -4317,23 +4491,23 @@ static int has_surviving_shapes(const JitState *js, uint8_t sm, const Slot *was)
     return 1;
   }
   for (int i = 1; i < 8; i++) {
-    if ((((uint32_t)sm & ((uint32_t)1 << i)) != 0) && (was[i].kind == K_SHAPE)) {
+    if ((((uint32_t)sm & ((uint32_t)1 << i)) != 0) && ((int)(&was[i])->kind == K_SHAPE) && !(((int)(&was[i])->tag == TG_ACTOR) || (((int)(&was[i])->tag == TG_GROW) && ((((&was[i])->u.shape & (uint32_t)255) == GK_RAW) || (((&was[i])->u.shape & (uint32_t)255) == GK_CARRAY))))) {
       return 1;
     }
   }
   for (int i = 0; i < NLOC; i++) {
-    if (js->loc[i].kind == K_SHAPE) {
+    if (((int)(&js->loc[i])->kind == K_SHAPE) && !(((int)(&js->loc[i])->tag == TG_ACTOR) || (((int)(&js->loc[i])->tag == TG_GROW) && ((((&js->loc[i])->u.shape & (uint32_t)255) == GK_RAW) || (((&js->loc[i])->u.shape & (uint32_t)255) == GK_CARRAY))))) {
       return 1;
     }
   }
   for (int i = 0; i < (int)js->idepth; i++) {
     for (int i_1 = 0; i_1 < NLOC; i_1++) {
-      if (js->istack[i].loc[i_1].kind == K_SHAPE) {
+      if (((int)(&js->istack[i].loc[i_1])->kind == K_SHAPE) && !(((int)(&js->istack[i].loc[i_1])->tag == TG_ACTOR) || (((int)(&js->istack[i].loc[i_1])->tag == TG_GROW) && ((((&js->istack[i].loc[i_1])->u.shape & (uint32_t)255) == GK_RAW) || (((&js->istack[i].loc[i_1])->u.shape & (uint32_t)255) == GK_CARRAY))))) {
         return 1;
       }
     }
     for (int i_1 = 0; i_1 < 8; i_1++) {
-      if (js->istack[i].saved[i_1].kind == K_SHAPE) {
+      if (((int)(&js->istack[i].saved[i_1])->kind == K_SHAPE) && !(((int)(&js->istack[i].saved[i_1])->tag == TG_ACTOR) || (((int)(&js->istack[i].saved[i_1])->tag == TG_GROW) && ((((&js->istack[i].saved[i_1])->u.shape & (uint32_t)255) == GK_RAW) || (((&js->istack[i].saved[i_1])->u.shape & (uint32_t)255) == GK_CARRAY))))) {
         return 1;
       }
     }
@@ -4342,7 +4516,7 @@ static int has_surviving_shapes(const JitState *js, uint8_t sm, const Slot *was)
     for (int i = 0; i < MAX_VCLOS; i++) {
       if (js->vclos[i].used != 0) {
         for (int i_1 = 0; i_1 < (int)js->vclos[i].nupv; i_1++) {
-          if (js->vclos[i].upv[i_1].kind == K_SHAPE) {
+          if (((int)(&js->vclos[i].upv[i_1])->kind == K_SHAPE) && !(((int)(&js->vclos[i].upv[i_1])->tag == TG_ACTOR) || (((int)(&js->vclos[i].upv[i_1])->tag == TG_GROW) && ((((&js->vclos[i].upv[i_1])->u.shape & (uint32_t)255) == GK_RAW) || (((&js->vclos[i].upv[i_1])->u.shape & (uint32_t)255) == GK_CARRAY))))) {
             return 1;
           }
         }
@@ -4395,7 +4569,7 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
   int need_clo = (int)((q->nupv > 0) && (const_imm == 0));
   int nsave_inline = 0;
   for (int i = 0; i < 8; i++) {
-    if ((((uint32_t)wm & ((uint32_t)1 << i)) != 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_ALIAS))) {
+    if ((((uint32_t)wm & ((uint32_t)1 << i)) != 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW) || (js->s[i].kind == K_ALIAS))) {
       nsave_inline = nsave_inline + 1;
     }
   }
@@ -4415,7 +4589,7 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
     }
   }
   for (int i = 0; i < 8; i++) {
-    if ((((uint32_t)wsave & ((uint32_t)1 << i)) != 0) && (is_live(&js->s[i]) != 0) && (vclo_uses_reg(js, i) != 0)) {
+    if ((((uint32_t)wsave & ((uint32_t)1 << i)) != 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW)) && (vclo_uses_reg(js, i) != 0)) {
       evict_vclos(js, i, -1);
     }
   }
@@ -4437,9 +4611,11 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
   for (int i = 0; i < 8; i++) {
     if (((uint32_t)wm & ((uint32_t)1 << i)) != 0) {
       Slot *sk = &js->s[i];
-      if ((sk->kind == K_CONST) || (sk->kind == K_VCLO) || (is_live(sk) != 0)) {
+      if ((sk->kind == K_CONST) || (sk->kind == K_VCLO) || (sk->kind == K_VVIEW) || (is_live(sk) != 0)) {
         f->saved[i] = *sk;
-        f->saved[i].rep = REP_BOX;
+        if (sk->kind != K_VVIEW) {
+          f->saved[i].rep = REP_BOX;
+        }
         if ((sk->kind == K_CONST) || (sk->kind == K_VCLO)) {
           f->cmask = f->cmask | (uint8_t)((uint32_t)1 << i);
         }
@@ -4500,7 +4676,7 @@ static int try_inline_call_meta(Ctx *c, ObjClosure *hook, int top, int nargs, ui
   int need_clo = (int)((q->nupv > 0) && (const_imm == 0));
   int nsave_inline = 0;
   for (int i = 1; i < 8; i++) {
-    if ((((uint32_t)wm & ((uint32_t)1 << i)) != 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_ALIAS))) {
+    if ((((uint32_t)wm & ((uint32_t)1 << i)) != 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW) || (js->s[i].kind == K_ALIAS))) {
       nsave_inline = nsave_inline + 1;
     }
   }
@@ -4518,7 +4694,7 @@ static int try_inline_call_meta(Ctx *c, ObjClosure *hook, int top, int nargs, ui
     copy_reg(js, top, (int)js->s[top].src);
   }
   for (int i = 0; i < 8; i++) {
-    if ((((uint32_t)wclob & ((uint32_t)1 << i)) != 0) && (is_live(&js->s[i]) != 0) && (vclo_uses_reg(js, i) != 0)) {
+    if ((((uint32_t)wclob & ((uint32_t)1 << i)) != 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW)) && (vclo_uses_reg(js, i) != 0)) {
       evict_vclos(js, i, -1);
     }
   }
@@ -4539,9 +4715,11 @@ static int try_inline_call_meta(Ctx *c, ObjClosure *hook, int top, int nargs, ui
   for (int i = 1; i < 8; i++) {
     if (((uint32_t)wm & ((uint32_t)1 << i)) != 0) {
       Slot *sk = &js->s[i];
-      if ((sk->kind == K_CONST) || (sk->kind == K_VCLO) || (is_live(sk) != 0)) {
+      if ((sk->kind == K_CONST) || (sk->kind == K_VCLO) || (sk->kind == K_VVIEW) || (is_live(sk) != 0)) {
         f->saved[i] = *sk;
-        f->saved[i].rep = REP_BOX;
+        if (sk->kind != K_VVIEW) {
+          f->saved[i].rep = REP_BOX;
+        }
         if ((sk->kind == K_CONST) || (sk->kind == K_VCLO)) {
           f->cmask = f->cmask | (uint8_t)((uint32_t)1 << i);
         }
@@ -4620,6 +4798,9 @@ static void inline_ret(Ctx *c, int is_pass, int nr) {
         if (((uint32_t)rlive & ((uint32_t)1 << i)) == 0) {
           js->ret[i] = cnst(V_NIL);
           continue;
+        }
+        if (fact(js, i)->kind == K_VVIEW) {
+          materialize_view(js, i);
         }
         Slot *sf = fact(js, i);
         if ((sf->kind == K_CONST) || (sf->kind == K_VCLO)) {
@@ -4727,7 +4908,7 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
   int need_clo = (int)((q->nupv > 0) && (vclo_id < 0) && (const_imm == 0));
   int nsave_inline = 0;
   for (int i = 1; i < 8; i++) {
-    if ((((uint32_t)wm & ((uint32_t)1 << i)) != 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_ALIAS))) {
+    if ((((uint32_t)wm & ((uint32_t)1 << i)) != 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW) || (js->s[i].kind == K_ALIAS))) {
       nsave_inline = nsave_inline + 1;
     }
   }
@@ -4739,7 +4920,7 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
       }
     }
     for (int i = 0; i < 8; i++) {
-      if ((((uint32_t)q->wmask & ((uint32_t)1 << i)) != 0) && (is_live(&js->s[i]) != 0) && (vclo_uses_reg(js, i) != 0)) {
+      if ((((uint32_t)q->wmask & ((uint32_t)1 << i)) != 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW)) && (vclo_uses_reg(js, i) != 0)) {
         evict_vclos(js, i, -1);
       }
     }
@@ -4759,9 +4940,11 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
     for (int i = 1; i < 8; i++) {
       if (((uint32_t)wm & ((uint32_t)1 << i)) != 0) {
         Slot *sk = &js->s[i];
-        if ((sk->kind == K_CONST) || (sk->kind == K_VCLO) || (is_live(sk) != 0)) {
+        if ((sk->kind == K_CONST) || (sk->kind == K_VCLO) || (sk->kind == K_VVIEW) || (is_live(sk) != 0)) {
           f->saved[i] = *sk;
-          f->saved[i].rep = REP_BOX;
+          if (sk->kind != K_VVIEW) {
+            f->saved[i].rep = REP_BOX;
+          }
           if ((sk->kind == K_CONST) || (sk->kind == K_VCLO)) {
             f->cmask = f->cmask | (uint8_t)((uint32_t)1 << i);
           }
@@ -4900,7 +5083,7 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
     ubuf_flush();
     js->depth = 0;
     for (int i = 1; i < 8; i++) {
-      if ((((uint32_t)sm & ((uint32_t)1 << i)) == 0) && ((is_live(&js->s[i]) != 0) || (((uint32_t)after & ((uint32_t)1 << i)) == 0))) {
+      if ((((uint32_t)sm & ((uint32_t)1 << i)) == 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW) || (((uint32_t)after & ((uint32_t)1 << i)) == 0))) {
         js->s[i] = dead();
       }
     }
@@ -4982,7 +5165,7 @@ static void call_known(Ctx *c, ObjClosure *const_clo, Proto *q, int cr, uint32_t
   ubuf_flush();
   js->depth = 0;
   for (int i = 1; i < 8; i++) {
-    if ((((uint32_t)sm & ((uint32_t)1 << i)) == 0) && ((is_live(&js->s[i]) != 0) || (((uint32_t)after & ((uint32_t)1 << i)) == 0))) {
+    if ((((uint32_t)sm & ((uint32_t)1 << i)) == 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW) || (((uint32_t)after & ((uint32_t)1 << i)) == 0))) {
       js->s[i] = dead();
     }
   }
@@ -5095,7 +5278,7 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
   tile(UOP_CALL_DYN + cr, (uint64_t)(8ull * (uint64_t)(ep_slot + (uint32_t)save_ep)), 0, 0, 0, 0);
   bind_code(H_BAIL, error_stack_code);
   for (int i = 1; i < 8; i++) {
-    if ((((uint32_t)sm & ((uint32_t)1 << i)) == 0) && ((is_live(&js->s[i]) != 0) || (((uint32_t)after & ((uint32_t)1 << i)) == 0))) {
+    if ((((uint32_t)sm & ((uint32_t)1 << i)) == 0) && ((is_live(&js->s[i]) != 0) || (js->s[i].kind == K_VVIEW) || (((uint32_t)after & ((uint32_t)1 << i)) == 0))) {
       js->s[i] = dead();
     }
   }
@@ -5149,7 +5332,7 @@ static void getf(Ctx *c, uint32_t sym) {
     }
     return;
   }
-  if ((t == TG_GROW) && (jit_nofacts == 0) && (generic_here(c) == 0) && (g_grow_ns != NULL) && (strcmp(g_prog->syms[sym], "cap") != 0)) {
+  if ((t == TG_GROW) && (jit_nofacts == 0) && (generic_here(c) == 0) && (fact(js, o)->kind != K_VVIEW) && (g_grow_ns != NULL) && (strcmp(g_prog->syms[sym], "cap") != 0)) {
     uint32_t gs = g_grow_ns->h.aux;
     int gi = shape_find(gs, sym);
     Val fv = 0;
@@ -5172,13 +5355,15 @@ static void getf(Ctx *c, uint32_t sym) {
         int sm_ok = 1;
         if (g_string_meta != NULL) {
           uint32_t sms = g_string_meta->h.aux;
-          int gm = shape_find(sms, SYM_AT_GET);
-          if (gm >= 0) {
-            Val gmv = V_NIL;
-            if ((shape_field_const(sms, gm, &gmv) != 0) && (gmv == MKPTR(g_string_meta))) {
-              sm_ok = (int)(shape_find(sms, sym) < 0);
-            } else {
-              sm_ok = 0;
+          if (shape_find(sms, sym) >= 0) {
+            sm_ok = 0;
+          } else {
+            int gm = shape_find(sms, SYM_AT_GET);
+            if (gm >= 0) {
+              Val gmv = V_NIL;
+              if ((shape_field_const(sms, gm, &gmv) == 0) || (gmv != MKPTR(g_string_meta))) {
+                sm_ok = 0;
+              }
             }
           }
           if (sm_ok != 0) {
@@ -5192,6 +5377,112 @@ static void getf(Ctx *c, uint32_t sym) {
           bind_stub(H_BAIL, bail_stub(c));
           set_const(js, o, fv);
           return;
+        }
+      }
+    }
+  }
+  if ((t == TG_GROW) && (jit_nofacts == 0) && (generic_here(c) == 0)) {
+    uint32_t gaux = 0;
+    int gk = want_gkind(c, o, &gaux);
+    if (gk == 0) {
+      return;
+    }
+    if ((gk == 1) && ((gaux & 255) == GK_CARRAY) && (sym == SYM_META)) {
+      set_const(js, o, V_NIL);
+      return;
+    }
+    if ((gk == 1) && ((gaux & 255) == GK_RAW) && ((gaux >> 8) != 0)) {
+      CStructMeta *cs = cstruct_by_aux(gaux);
+      if (cs != NULL) {
+        if (sym == SYM_META) {
+          set_const(js, o, (cs->meta != NULL) ? MKPTR(cs->meta) : V_NIL);
+          return;
+        }
+        int fi = -1;
+        for (uint32_t i = (uint32_t)0; i < cs->nfields; i++) {
+          if (cs->fields[i].sym == sym) {
+            fi = (int)i;
+            break;
+          }
+        }
+        if (fi >= 0) {
+          CField *fld = &cs->fields[fi];
+          int fct = (int)fld->ctype;
+          uint64_t off = (uint64_t)fld->offset;
+          int is_vv = (int)(fact(js, o)->kind == K_VVIEW);
+          if ((fct != CT_STRUCT) && (fct != CT_CSTR) && !(((fct == CT_F32) || (fct == CT_F64)) && (FHOME[o] < 0))) {
+            if (is_vv == 0) {
+              to_ptr(c, o);
+            }
+            int ro = phys(js, o);
+            if (js->s[o].kind == K_ALIAS) {
+              js->s[o] = dead();
+            }
+            prep_write(js, o);
+            if ((fct == CT_F64) || (fct == CT_F32)) {
+              int op = (is_vv != 0) ? ((fct == CT_F64) ? UOP_PGET_F64 : UOP_PGET_F32) : (fct == CT_F64) ? UOP_CGET_F64 : UOP_CGET_F32;
+              tile(op + (int)FHOME[o] * NREGS + ro, (uint64_t)off, 0, 0, 0, 0);
+              js->s[o] = typed(TG_DBL);
+              js->s[o].rep = REP_F;
+              return;
+            }
+            if ((fct >= CT_I8) && (fct <= CT_I32)) {
+              int op = (is_vv != 0) ? ((fct == CT_I8) ? UOP_PGET_I8 : (fct == CT_U8) ? UOP_PGET_U8 : (fct == CT_I16) ? UOP_PGET_I16 : (fct == CT_U16) ? UOP_PGET_U16 : UOP_PGET_I32) : (fct == CT_I8) ? UOP_CGET_I8 : (fct == CT_U8) ? UOP_CGET_U8 : (fct == CT_I16) ? UOP_CGET_I16 : (fct == CT_U16) ? UOP_CGET_U16 : UOP_CGET_I32;
+              tile(op + o * NREGS + ro, (uint64_t)off, 0, 0, 0, 0);
+              js->s[o] = typed(TG_INT);
+              js->s[o].rep = REP_INT;
+              return;
+            }
+            if (fct == CT_BOOL) {
+              tile(((is_vv != 0) ? UOP_PGET_U8 : UOP_CGET_U8) + o * NREGS + ro, (uint64_t)off, 0, 0, 0, 0);
+              tile(UOP_BOX_BOOL + o, 0, 0, 0, 0, 0);
+              js->s[o] = typed(TG_BOOL);
+              return;
+            }
+            if (fct == CT_CPTR) {
+              tile(((is_vv != 0) ? UOP_PGET_CPTR : UOP_CGET_CPTR) + o * NREGS + ro, (uint64_t)off, 0, 0, 0, 0);
+              js->s[o] = typed(TG_CPTR);
+              return;
+            }
+            if ((fct == CT_U32) || (fct == CT_I64) || (fct == CT_U64)) {
+              int op = (is_vv != 0) ? ((fct == CT_U32) ? UOP_PGET_U32 : (fct == CT_I64) ? UOP_PGET_I64 : UOP_PGET_U64) : (fct == CT_U32) ? UOP_CGET_U32 : (fct == CT_I64) ? UOP_CGET_I64 : UOP_CGET_U64;
+              tile(op + o * NREGS + ro, (uint64_t)off, 0, 0, 0, 0);
+              js->s[o] = dyn();
+              return;
+            }
+          }
+        } else {
+          if ((cs->meta != NULL) && (cs->meta != g_meta_type)) {
+            uint32_t ms = cs->meta->h.aux;
+            guard_shape_k(c, cs->meta, ms);
+            if (g_prog->syms[sym][0] != '@') {
+              int mi = shape_find(ms, sym);
+              if (mi >= 0) {
+                Val mv = 0;
+                if (shape_field_const(ms, mi, &mv) != 0) {
+                  set_const(js, o, mv);
+                  return;
+                }
+              }
+            }
+            int gi = shape_find(ms, SYM_AT_GET);
+            if (gi >= 0) {
+              Val gv = 0;
+              if ((shape_field_const(ms, gi, &gv) != 0) && (val_tag(gv) == TG_TABLE)) {
+                ObjTable *pt = (ObjTable *)AS_PTR(gv);
+                uint32_t ps = pt->h.aux;
+                guard_shape_k(c, pt, ps);
+                int pi = shape_find(ps, sym);
+                if (pi >= 0) {
+                  Val pv = 0;
+                  if (shape_field_const(ps, pi, &pv) != 0) {
+                    set_const(js, o, pv);
+                    return;
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -5213,18 +5504,31 @@ static void getf(Ctx *c, uint32_t sym) {
     int idx = shape_find(shape, sym);
     if (idx < 0) {
       ObjTable *m = shape_meta(shape);
-      if (m == NULL) {
+      if ((m == NULL) || (m == g_meta_type)) {
         set_const(js, o, V_NIL);
         return;
       }
       sh = -1;
+      int pub = (int)(g_prog->syms[sym][0] != '@');
       ObjTable *cur = m;
       for (int i = 0; i < 8; i++) {
-        if (cur == NULL) {
-          break;
+        if ((cur == NULL) || (cur == g_meta_type)) {
+          set_const(js, o, V_NIL);
+          return;
         }
         uint32_t ms = cur->h.aux;
         guard_shape_k(c, cur, ms);
+        if (pub != 0) {
+          int mi = shape_find(ms, sym);
+          if (mi >= 0) {
+            Val mv = 0;
+            if (shape_field_const(ms, mi, &mv) != 0) {
+              set_const(js, o, mv);
+              return;
+            }
+            break;
+          }
+        }
         int gi = shape_find(ms, SYM_AT_GET);
         if (gi < 0) {
           set_const(js, o, V_NIL);
@@ -5237,20 +5541,23 @@ static void getf(Ctx *c, uint32_t sym) {
         ObjTable *proto = (ObjTable *)AS_PTR(gv);
         uint32_t ps = proto->h.aux;
         guard_shape_k(c, proto, ps);
-        int pi = shape_find(ps, sym);
-        if (pi >= 0) {
-          Val pv = 0;
-          if (shape_field_const(ps, pi, &pv) != 0) {
-            set_const(js, o, pv);
-            return;
+        if ((pub != 0) || (shape_meta(ps) != g_meta_type)) {
+          int pi = shape_find(ps, sym);
+          if (pi >= 0) {
+            Val pv = 0;
+            if (shape_field_const(ps, pi, &pv) != 0) {
+              set_const(js, o, pv);
+              return;
+            }
+            break;
           }
-          break;
         }
-        cur = shape_meta(ps);
-        if (cur == NULL) {
+        if (proto == cur) {
           set_const(js, o, V_NIL);
           return;
         }
+        ObjTable *gm = shape_meta(ps);
+        cur = ((gm != NULL) && (gm != g_meta_type)) ? gm : (shape_find(ps, SYM_AT_GET) >= 0) ? proto : (ObjTable *)NULL;
       }
     }
   }
@@ -5301,6 +5608,99 @@ static void setf(Ctx *c, uint32_t sym) {
   int t = want_tag(c, o);
   if (t == 0) {
     return;
+  }
+  if ((t == TG_GROW) && (sym != SYM_META) && (jit_nofacts == 0) && (generic_here(c) == 0)) {
+    uint32_t gaux = 0;
+    int gk = want_gkind(c, o, &gaux);
+    if (gk == 0) {
+      return;
+    }
+    if ((gk == 1) && ((gaux & 255) == GK_CARRAY) && (sym == SYM_META)) {
+      set_const(js, o, V_NIL);
+      return;
+    }
+    if ((gk == 1) && ((gaux & 255) == GK_RAW) && ((gaux >> 8) != 0)) {
+      CStructMeta *cs = cstruct_by_aux(gaux);
+      if (cs != NULL) {
+        if (sym == SYM_META) {
+          set_const(js, o, (cs->meta != NULL) ? MKPTR(cs->meta) : V_NIL);
+          return;
+        }
+        int fi = -1;
+        for (uint32_t i = (uint32_t)0; i < cs->nfields; i++) {
+          if (cs->fields[i].sym == sym) {
+            fi = (int)i;
+            break;
+          }
+        }
+        if (fi >= 0) {
+          int tv = (js->s[v].kind == K_CONST) ? val_tag(js->s[v].u.val) : want_tag(c, v);
+          if (tv == 0) {
+            return;
+          }
+          CField *fld = &cs->fields[fi];
+          int fct = (int)fld->ctype;
+          uint64_t off = (uint64_t)fld->offset;
+          int is_vv = (int)(fact(js, o)->kind == K_VVIEW);
+          fact(js, v)->fresh = 0;
+          if (phys(js, o) == phys(js, v)) {
+            materialize(js, (js->s[v].kind == K_ALIAS) ? v : o);
+          }
+          if (((fct == CT_F64) || (fct == CT_F32)) && ((tv == TG_DBL) || (tv == TG_INT))) {
+            if (is_vv == 0) {
+              to_ptr(c, o);
+            }
+            int ro = phys(js, o);
+            uint32_t used = 0;
+            int fv = place_f(c, v, tv, &used);
+            if (fv >= 0) {
+              int op = (is_vv != 0) ? ((fct == CT_F64) ? UOP_PSET_F64 : UOP_PSET_F32) : (fct == CT_F64) ? UOP_CSET_F64 : UOP_CSET_F32;
+              tile(op + ro * NFREGS + fv, (uint64_t)off, 0, 0, 0, 0);
+              pop_slot(js);
+              pop_slot(js);
+              return;
+            }
+          } else {
+            if ((fct >= CT_I8) && (fct <= CT_U32) && (tv == TG_INT)) {
+              if (is_vv == 0) {
+                to_ptr(c, o);
+              }
+              if (js->s[v].kind == K_CONST) {
+                materialize_const(js, v, 0);
+              }
+              int op = (is_vv != 0) ? (((fct == CT_I8) || (fct == CT_U8)) ? UOP_PSET_I8 : ((fct == CT_I16) || (fct == CT_U16)) ? UOP_PSET_I16 : UOP_PSET_I32) : ((fct == CT_I8) || (fct == CT_U8)) ? UOP_CSET_I8 : ((fct == CT_I16) || (fct == CT_U16)) ? UOP_CSET_I16 : UOP_CSET_I32;
+              tile(op + phys(js, o) * NREGS + phys(js, v), (uint64_t)off, 0, 0, 0, 0);
+              pop_slot(js);
+              pop_slot(js);
+              return;
+            } else {
+              if (((fct == CT_I64) || (fct == CT_U64)) && ((tv == TG_INT) || (tv == TG_DBL))) {
+                to_box(c, v);
+                if (is_vv == 0) {
+                  to_ptr(c, o);
+                }
+                int op = (is_vv != 0) ? ((fct == CT_I64) ? UOP_PSET_I64 : UOP_PSET_U64) : (fct == CT_I64) ? UOP_CSET_I64 : UOP_CSET_U64;
+                tile(op + phys(js, o) * NREGS + phys(js, v), (uint64_t)off, 0, 0, 0, 0);
+                pop_slot(js);
+                pop_slot(js);
+                return;
+              } else {
+                if (((fct == CT_CPTR) || (fct == CT_CSTR)) && ((tv == TG_CPTR) || (tv == TG_NIL))) {
+                  to_box(c, v);
+                  if (is_vv == 0) {
+                    to_ptr(c, o);
+                  }
+                  tile(((is_vv != 0) ? UOP_PSET_CPTR : UOP_CSET_CPTR) + phys(js, o) * NREGS + phys(js, v), (uint64_t)off, 0, 0, 0, 0);
+                  pop_slot(js);
+                  pop_slot(js);
+                  return;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
   uint32_t shape = 0;
   int sh = -1;
@@ -5484,6 +5884,44 @@ static void geti(Ctx *c, uint32_t next) {
   if ((tg == TG_GROW) && (ti == TG_INT)) {
     gk = want_gkind(c, g, &kind);
     if (gk == 0) {
+      return;
+    }
+  }
+  if ((gk == 1) && ((kind & 255) == GK_CARRAY) && ((kind >> 8) != 0) && (jit_nofacts == 0)) {
+    CStructMeta *cs = cstruct_by_aux(kind);
+    if (cs != NULL) {
+      to_ptr(c, g);
+      if (js->s[idx].kind == K_CONST) {
+        materialize_const(js, idx, 0);
+      }
+      int rg = phys(js, g);
+      int ri = phys(js, idx);
+      retire_operands(js, dst, g, idx);
+      uint32_t base = (uint32_t)js->bias + (uint32_t)js->proto->nlocals;
+      uint64_t used = spill_used_mask(js, NULL);
+      uint32_t bslot = extent(js);
+      for (uint32_t i = base; i < extent(js); i++) {
+        if ((i < (base + 64)) && ((used & (1ull << (i - base))) == 0)) {
+          bslot = i;
+          break;
+        }
+      }
+      if (bslot < 255) {
+        if (bslot == extent(js)) {
+          js->vspill = js->vspill + 1;
+        }
+        tile(UOP_GROW_GET_ELEM_PTR + (dst * NREGS + rg) * NREGS + ri, (uint64_t)(8ull * (uint64_t)bslot), 0, 0, (uint64_t)(uintptr_t)cs, 0);
+        bind_code(H_BAIL, error_bounds_code);
+        js->s[dst] = mk(K_VVIEW, TG_GROW, (uint32_t)GK_RAW | (cs->cid << 8), 0);
+        js->s[dst].src = (uint8_t)bslot;
+        js->s[dst].rep = REP_PTR;
+      } else {
+        tile(UOP_GROW_GET_CSTRUCT + (dst * NREGS + rg) * NREGS + ri, (uint64_t)extent(js), (uint64_t)livemask(js), (uint64_t)rawmask(js), (uint64_t)(uintptr_t)cs, (uint64_t)0);
+        bind_code(H_BAIL, error_bounds_code);
+        js->s[dst] = mk(K_SHAPE, TG_GROW, (uint32_t)GK_RAW | (cs->cid << 8), 0);
+        js->s[dst].rep = REP_PTR;
+      }
+      pop_slot(js);
       return;
     }
   }
@@ -5732,6 +6170,9 @@ static int prim_type_to_tag(int tid) {
     case TY_ACTOR: {
       return TG_ACTOR;
     }
+    case TY_CPTR: {
+      return TG_CPTR;
+    }
     default: {
       return 0;
     }
@@ -5740,6 +6181,9 @@ static int prim_type_to_tag(int tid) {
 
 static int shape_satisfies_type(uint32_t sh, ObjTable *tt) {
   ObjTable *tm = shape_meta(tt->h.aux);
+  if ((g_meta_type != NULL) && (tm == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0)) {
+    return (int)(shape_meta(sh) == tt);
+  }
   if (tm == g_union_meta) {
     ObjTable *vm = shape_meta(sh);
     return (int)((vm != NULL) && (table_get(vm, asm_intern_sym("_union")) == MKPTR(tt)));
@@ -5809,11 +6253,42 @@ static void check_type(Ctx *c) {
       } else {
         if ((tid < 0) && IS_PTR(tyv) && (((ObjHeader *)AS_PTR(tyv))->type == OBJ_TABLE)) {
           ObjTable *tt = (ObjTable *)AS_PTR(tyv);
+          if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0) && (fv->kind == K_CONST)) {
+            Val kv = fv->u.val;
+            if (((val_tag(kv) == TG_TABLE) && (shape_meta(((ObjTable *)AS_PTR(kv))->h.aux) == tt)) || ((val_tag(kv) == TG_GROW) && (((ObjGrow *)AS_PTR(kv))->meta == tt))) {
+              pop_slot(js);
+              return;
+            }
+          }
+          Val cidv = table_get(tt, asm_intern_sym("_cid"));
+          if (IS_INT(cidv) && (AS_INT(cidv) > 0)) {
+            uint32_t exp_aux = (uint32_t)GK_RAW | ((uint32_t)AS_INT(cidv) << 8);
+            if ((fv->kind == K_SHAPE) && (fv->tag == TG_GROW) && (fv->u.shape == exp_aux)) {
+              pop_slot(js);
+              return;
+            }
+            if ((fv->kind == K_DYN) || ((fv->kind == K_TYPED) && (fv->tag == TG_GROW))) {
+              int rv = phys(js, v);
+              int is_p = (int)(js->s[rv].rep == REP_PTR);
+              if ((is_p == 0) && (slot_tag(fv) != TG_GROW)) {
+                tile(UOP_GUARD_GROW + rv, 0, 0, 0, 0, 0);
+                bind_code(H_BAIL, error_type_code);
+              }
+              tile(((is_p != 0) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + rv, (uint64_t)exp_aux, 0, 0, 0, 0);
+              bind_code(H_BAIL, error_type_code);
+              uint8_t r0_ = fv->rep;
+              fv[0] = mk(K_SHAPE, TG_GROW, exp_aux, 0);
+              fv->rep = r0_;
+              note_loc_fact(js, rv);
+              pop_slot(js);
+              return;
+            }
+          }
           if ((fv->kind == K_SHAPE) && (fv->tag == TG_TABLE) && (shape_satisfies_type(fv->u.shape, tt) != 0)) {
             pop_slot(js);
             return;
           }
-          if (((fv->kind == K_DYN) || ((fv->kind == K_TYPED) && (fv->tag == TG_TABLE))) && (generic_here(c) == 0) && ((shape_meta(tt->h.aux) == NULL) || (shape_meta(tt->h.aux) == g_union_meta) || (table_get(tt, asm_intern_sym("_inst_meta")) != V_NIL))) {
+          if (((fv->kind == K_DYN) || ((fv->kind == K_TYPED) && (fv->tag == TG_TABLE))) && (generic_here(c) == 0) && ((shape_meta(tt->h.aux) == NULL) || (shape_meta(tt->h.aux) == g_union_meta) || (table_get(tt, asm_intern_sym("_inst_meta")) != V_NIL) || ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0)))) {
             if (c->peek != NULL) {
               int rv = phys(js, v);
               int is_p = (int)(js->s[rv].rep == REP_PTR);
@@ -5875,10 +6350,38 @@ static void is_type(Ctx *c) {
       pop_slot(js);
       return;
     }
-    if ((tid < 0) && IS_PTR(tyv) && (((ObjHeader *)AS_PTR(tyv))->type == OBJ_TABLE) && (fv->kind == K_SHAPE) && (fv->tag == TG_TABLE) && (shape_satisfies_type(fv->u.shape, (ObjTable *)AS_PTR(tyv)) != 0)) {
-      set_const(js, v, V_TRUE);
-      pop_slot(js);
-      return;
+    if ((tid < 0) && IS_PTR(tyv) && (((ObjHeader *)AS_PTR(tyv))->type == OBJ_TABLE)) {
+      ObjTable *tt = (ObjTable *)AS_PTR(tyv);
+      if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0)) {
+        if (fv->kind == K_CONST) {
+          Val kv = fv->u.val;
+          int ok = (int)(((val_tag(kv) == TG_TABLE) && (shape_meta(((ObjTable *)AS_PTR(kv))->h.aux) == tt)) || ((val_tag(kv) == TG_GROW) && (((ObjGrow *)AS_PTR(kv))->meta == tt)));
+          set_const(js, v, MKBOOL(ok));
+          pop_slot(js);
+          return;
+        }
+        if ((fv->kind == K_SHAPE) && (fv->tag == TG_TABLE)) {
+          set_const(js, v, MKBOOL((int)(shape_meta(fv->u.shape) == tt)));
+          pop_slot(js);
+          return;
+        }
+        if ((slot_tag(fv) > 0) && (slot_tag(fv) != TG_TABLE) && (slot_tag(fv) != TG_GROW)) {
+          set_const(js, v, V_FALSE);
+          pop_slot(js);
+          return;
+        }
+      }
+      Val cidv = table_get(tt, asm_intern_sym("_cid"));
+      if (IS_INT(cidv) && (AS_INT(cidv) > 0) && (fv->kind == K_SHAPE) && (fv->tag == TG_GROW)) {
+        set_const(js, v, MKBOOL((int)(fv->u.shape == ((uint32_t)GK_RAW | ((uint32_t)AS_INT(cidv) << 8)))));
+        pop_slot(js);
+        return;
+      }
+      if ((fv->kind == K_SHAPE) && (fv->tag == TG_TABLE) && (shape_satisfies_type(fv->u.shape, tt) != 0)) {
+        set_const(js, v, V_TRUE);
+        pop_slot(js);
+        return;
+      }
     }
   }
   flush_vrets_for_hook(js);
@@ -5893,128 +6396,696 @@ static void is_type(Ctx *c) {
   pop_slot(js);
 }
 
-static int try_emit_ffi_actor(Ctx *c, ObjActor *act, int nargs) {
+static int try_emit_ffi_actor(Ctx *c, ObjActor *act, int nargs, uint32_t next, int is_tail) {
   JitState *js = c->js;
-  if ((act->h.aux == (uint32_t)ACT_CFN) && ((int)act->sig_id >= FFI_D_D) && ((int)act->sig_id <= FFI_GI_D) && ((int)act->nargs == nargs)) {
-    if (((int)act->sig_id == FFI_D_D) || ((int)act->sig_id == FFI_DD_D)) {
-      int t0_ = (fact(js, 0)->kind == K_CONST) ? val_tag(fact(js, 0)->u.val) : want_tag(c, 0);
-      if (t0_ == 0) {
+  uint32_t ak = act->h.aux & 255;
+  if (ak == (uint32_t)ACT_CFN) {
+    CFnSpec *sp = (CFnSpec *)act->state;
+    if (((int)sp->nargs != nargs) || (sp->jit_ok == 0)) {
+      return 0;
+    }
+    int tags[8] = {0};
+    int8_t gdst[8] = {0};
+    int gi = 3;
+    for (int i = 0; i < nargs; i++) {
+      int at = (int)sp->args[i];
+      Slot *fi = fact(js, i);
+      int ti = (fi->kind == K_CONST) ? val_tag(fi->u.val) : want_tag(c, i);
+      if (ti == 0) {
         return 1;
       }
-      if ((t0_ != TG_DBL) && (t0_ != TG_INT)) {
-        return 0;
-      }
-      int t1_ = 0;
-      if (nargs == 2) {
-        t1_ = (fact(js, 1)->kind == K_CONST) ? val_tag(fact(js, 1)->u.val) : want_tag(c, 1);
-        if (t1_ == 0) {
-          return 1;
-        }
-        if ((t1_ != TG_DBL) && (t1_ != TG_INT)) {
+      tags[i] = ti;
+      if ((at == CT_F64) || (at == CT_F32)) {
+        if ((ti != TG_DBL) && (ti != TG_INT)) {
           return 0;
         }
-      }
-      pop_slot(js);
-      flush(js);
-      prep_write(js, 0);
-      if (js->s[0].kind == K_CONST) {
-        emit_fimm(0, val_mkdbl(val_todbl(js->s[0].u.val)));
+        gdst[i] = -1;
       } else {
-        if (js->s[0].rep != REP_F) {
-          if (t0_ == TG_INT) {
-            tile(UOP_I2F + 0 * NREGS + 0, 0, 0, 0, 0, 0);
-          } else {
-            emit_g2f(0, 0);
+        if (at == CT_GROW) {
+          if (ti != TG_GROW) {
+            return 0;
           }
-        }
-      }
-      if (nargs == 2) {
-        if (js->s[1].kind == K_CONST) {
-          emit_fimm(1, val_mkdbl(val_todbl(js->s[1].u.val)));
+          gdst[i] = (int8_t)gi;
+          gi = gi + 2;
         } else {
-          if (js->s[1].rep != REP_F) {
-            if (t1_ == TG_INT) {
-              tile(UOP_I2F + 1 * NREGS + 1, 0, 0, 0, 0, 0);
+          if (at == CT_ACTOR) {
+            if (ti != TG_ACTOR) {
+              return 0;
+            }
+            gdst[i] = (int8_t)gi;
+            gi = gi + 1;
+          } else {
+            if (at == CT_CPTR) {
+              if ((ti != TG_CPTR) && (ti != TG_NIL) && (ti != TG_GROW)) {
+                return 0;
+              }
+              gdst[i] = (int8_t)gi;
+              gi = gi + 1;
             } else {
-              emit_g2f(1, 1);
-              js->s[1].rep = REP_F;
+              if (at == CT_CSTR) {
+                if (ti == TG_GROW) {
+                  uint32_t gk = 0;
+                  int w = want_gkind(c, i, &gk);
+                  if (w == 0) {
+                    return 1;
+                  }
+                  if ((w < 0) || ((gk & 255) != GK_U8)) {
+                    return 0;
+                  }
+                } else {
+                  if ((ti != TG_CPTR) && (ti != TG_NIL)) {
+                    return 0;
+                  }
+                }
+                gdst[i] = (int8_t)gi;
+                gi = gi + 1;
+              } else {
+                if (at == CT_BOOL) {
+                  if ((ti != TG_BOOL) && (ti != TG_INT) && (ti != TG_NIL)) {
+                    return 0;
+                  }
+                  gdst[i] = (int8_t)gi;
+                  gi = gi + 1;
+                } else {
+                  if ((at >= CT_I8) && (at <= CT_I32)) {
+                    if (ti != TG_INT) {
+                      return 0;
+                    }
+                    gdst[i] = (int8_t)gi;
+                    gi = gi + 1;
+                  } else {
+                    if ((ti != TG_INT) && (ti != TG_DBL) && (ti != TG_CPTR)) {
+                      return 0;
+                    }
+                    gdst[i] = (int8_t)gi;
+                    gi = gi + 1;
+                  }
+                }
+              }
             }
           }
         }
       }
-      tile(((int)act->sig_id == FFI_D_D) ? UOP_CALL_FFI_D_D : UOP_CALL_FFI_DD_D, 0, 0, 0, (uint64_t)(uintptr_t)act->fn, 0);
-      js->s[0] = typed(TG_DBL);
-      js->s[0].rep = REP_F;
-      clear_vrets(js);
-      js->last_nrets = 1;
-      return 1;
     }
-    if (((int)act->sig_id == FFI_I_I) || ((int)act->sig_id == FFI_II_I)) {
-      int t0_ = (fact(js, 0)->kind == K_CONST) ? val_tag(fact(js, 0)->u.val) : want_tag(c, 0);
-      if (t0_ == 0) {
-        return 1;
+    pop_slot(js);
+    for (int i = 0; i < nargs; i++) {
+      if (((int)sp->args[i] == CT_GROW) && (fact(js, i)->kind == K_VVIEW)) {
+        materialize_view(js, i);
       }
-      if (t0_ != TG_INT) {
-        return 0;
-      }
-      if (nargs == 2) {
-        int t1_ = (fact(js, 1)->kind == K_CONST) ? val_tag(fact(js, 1)->u.val) : want_tag(c, 1);
-        if (t1_ == 0) {
-          return 1;
-        }
-        if (t1_ != TG_INT) {
-          return 0;
-        }
-      }
-      pop_slot(js);
-      flush(js);
-      prep_write(js, 0);
-      if (js->s[0].kind == K_CONST) {
-        materialize_const(js, 0, 0);
-      }
-      if ((nargs == 2) && (js->s[1].kind == K_CONST)) {
-        materialize_const(js, 1, 0);
-      }
-      tile(((int)act->sig_id == FFI_I_I) ? UOP_CALL_FFI_I_I : UOP_CALL_FFI_II_I, 0, 0, 0, (uint64_t)(uintptr_t)act->fn, 0);
-      js->s[0] = typed(TG_INT);
-      js->s[0].rep = REP_INT;
-      clear_vrets(js);
-      js->last_nrets = 1;
-      return 1;
     }
-    if (((int)act->sig_id == FFI_G_D) || ((int)act->sig_id == FFI_GI_D)) {
-      int t0_ = (fact(js, 0)->kind == K_CONST) ? val_tag(fact(js, 0)->u.val) : want_tag(c, 0);
-      if (t0_ == 0) {
-        return 1;
+    for (int i = 1; i < 8; i++) {
+      if (js->s[i].kind == K_VCLO) {
+        materialize_slot(js, i);
       }
-      if (t0_ != TG_GROW) {
-        return 0;
-      }
-      if (nargs == 2) {
-        int t1_ = (fact(js, 1)->kind == K_CONST) ? val_tag(fact(js, 1)->u.val) : want_tag(c, 1);
-        if (t1_ == 0) {
-          return 1;
-        }
-        if (t1_ != TG_INT) {
-          return 0;
-        }
-      }
-      pop_slot(js);
-      flush(js);
-      prep_write(js, 0);
-      to_ptr(c, 0);
-      if ((nargs == 2) && (js->s[1].kind == K_CONST)) {
-        materialize_const(js, 1, 0);
-      }
-      tile(((int)act->sig_id == FFI_G_D) ? UOP_CALL_FFI_G_D : UOP_CALL_FFI_GI_D, 0, 0, 0, (uint64_t)(uintptr_t)act->fn, 0);
-      js->s[0] = typed(TG_DBL);
-      js->s[0].rep = REP_F;
-      clear_vrets(js);
-      js->last_nrets = 1;
-      return 1;
     }
+    flush(js);
+    clear_vrets(js);
+    evict_vclos_all_regs(js);
+    int real_tail = (int)((is_tail != 0) && (js->idepth == 0));
+    uint8_t after = (real_tail != 0) ? (uint8_t)0 : (is_tail != 0) ? live_mask_caller(js) : live_mask(js, next);
+    for (int i = 1; i < 3; i++) {
+      if ((((uint32_t)after & ((uint32_t)1 << i)) != 0) && (js->s[i].kind != K_CONST) && (js->s[i].rep == REP_F)) {
+        box_reg(js, i);
+      }
+    }
+    uint8_t sm = 0;
+    Slot was[8] = {0};
+    memcpy(was, js->s, sizeof(was));
+    uint8_t save_m = (uint8_t)(248 & (uint32_t)after);
+    for (int i = 3; i < 8; i++) {
+      if ((((uint32_t)save_m & ((uint32_t)1 << i)) != 0) && (js->s[i].kind == K_SHAPE) && ((int)js->s[i].tag == TG_ACTOR) && ((js->s[i].u.shape >> 8) != 0)) {
+        save_m = save_m & (uint8_t)~((uint32_t)1 << i);
+      }
+    }
+    save_window(js, extent(js), save_m, &sm, NULL, 0);
+    int xi = 0;
+    for (int i = 0; i < nargs; i++) {
+      int at = (int)sp->args[i];
+      if ((at != CT_F64) && (at != CT_F32)) {
+        continue;
+      }
+      if (js->s[i].kind == K_CONST) {
+        double dv = val_todbl(js->s[i].u.val);
+        if (at == CT_F32) {
+          float fv = (float)dv;
+          uint32_t u = 0;
+          memcpy(&u, &fv, 4);
+          emit_fimm(xi, (uint64_t)u);
+        } else {
+          emit_fimm(xi, val_mkdbl(dv));
+        }
+      } else {
+        if (js->s[i].rep == REP_F) {
+          int sf = (int)FHOME[i];
+          if (at == CT_F32) {
+            tile(UOP_F64_TO_F32_BITS + xi * NFREGS + sf, 0, 0, 0, 0, 0);
+          } else {
+            if (xi != sf) {
+              emit_fmov(xi, sf);
+            }
+          }
+        } else {
+          if (tags[i] == TG_INT) {
+            tile(UOP_I2F + xi * NREGS + i, 0, 0, 0, 0, 0);
+          } else {
+            emit_g2f(xi, i);
+          }
+          if (at == CT_F32) {
+            tile(UOP_F64_TO_F32_BITS + xi * NFREGS + xi, 0, 0, 0, 0, 0);
+          }
+        }
+      }
+      xi = xi + 1;
+    }
+    for (int i = 0; i < nargs; i++) {
+      if ((gdst[i] >= 0) && (js->s[i].kind != K_CONST) && (js->s[i].rep == REP_F)) {
+        box_reg(js, i);
+      }
+    }
+    for (int i = 0; i < nargs; i++) {
+      int d0 = (int)gdst[i];
+      if ((d0 >= 0) && (d0 < i)) {
+        int at = (int)sp->args[i];
+        int ti = tags[i];
+        if (at == CT_GROW) {
+          if (js->s[i].kind == K_CONST) {
+            emit_movimm(d0, (uint64_t)(uintptr_t)(ObjGrow *)AS_PTR(js->s[i].u.val));
+            tile(UOP_GROW_LEN + (d0 + 1) * NREGS + d0, 0, 0, 0, 0, 0);
+            tile(UOP_GROW_DATA + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+          } else {
+            if (js->s[i].rep == REP_BOX) {
+              tile(UOP_UNBOX_PTR + i, 0, 0, 0, 0, 0);
+            }
+            if (d0 < i) {
+              tile(UOP_GROW_DATA + d0 * NREGS + i, 0, 0, 0, 0, 0);
+              tile(UOP_GROW_LEN + (d0 + 1) * NREGS + i, 0, 0, 0, 0, 0);
+            } else {
+              tile(UOP_GROW_LEN + (d0 + 1) * NREGS + i, 0, 0, 0, 0, 0);
+              tile(UOP_GROW_DATA + d0 * NREGS + i, 0, 0, 0, 0, 0);
+            }
+          }
+        } else {
+          if (js->s[i].kind == K_CONST) {
+            Val kv = js->s[i].u.val;
+            if (((at == CT_CPTR) || (at == CT_CSTR)) && (ti == TG_GROW) && !(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+              emit_movimm(d0, (uint64_t)(uintptr_t)(ObjGrow *)AS_PTR(kv));
+              tile(UOP_GROW_DATA + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+            } else {
+              uint64_t imm = 0;
+              if ((at == CT_CPTR) || (at == CT_CSTR)) {
+                imm = (kv == V_NIL) ? (uint64_t)0 : IS_CPTR(kv) ? (uint64_t)(uintptr_t)AS_CPTR(kv) : (uint64_t)(uintptr_t)((ObjGrow *)AS_PTR(kv))->data;
+              } else {
+                if (at == CT_ACTOR) {
+                  imm = (uint64_t)(uintptr_t)((ObjActor *)AS_PTR(kv))->state;
+                } else {
+                  if (at == CT_BOOL) {
+                    imm = IS_INT(kv) ? (uint64_t)(int)(AS_INT(kv) != 0) : (uint64_t)(int)!IS_FALSY(kv);
+                  } else {
+                    if ((at >= CT_I8) && (at <= CT_I32)) {
+                      int32_t iv = AS_INT(kv);
+                      imm = (at == CT_I8) ? (uint64_t)(int64_t)(int8_t)iv : (at == CT_U8) ? (uint64_t)(uint8_t)iv : (at == CT_I16) ? (uint64_t)(int64_t)(int16_t)iv : (at == CT_U16) ? (uint64_t)(uint16_t)iv : (uint64_t)(int64_t)iv;
+                    } else {
+                      if (at == CT_I64) {
+                        imm = (uint64_t)(IS_INT(kv) ? (int64_t)AS_INT(kv) : IS_CPTR(kv) ? (int64_t)(uintptr_t)AS_CPTR(kv) : (int64_t)val_todbl(kv));
+                      } else {
+                        uint64_t uv = IS_INT(kv) ? (uint64_t)(uint32_t)AS_INT(kv) : IS_CPTR(kv) ? (uint64_t)(uintptr_t)AS_CPTR(kv) : (uint64_t)val_todbl(kv);
+                        imm = (at == CT_U32) ? (uint64_t)(uint32_t)uv : uv;
+                      }
+                    }
+                  }
+                }
+              }
+              emit_movimm(d0, imm);
+            }
+          } else {
+            if ((at == CT_CPTR) || (at == CT_CSTR)) {
+              if (ti == TG_NIL) {
+                emit_movimm(d0, 0);
+              } else {
+                if (ti == TG_CPTR) {
+                  if (d0 != i) {
+                    emit_mov(d0, i);
+                  }
+                  tile(UOP_UNBOX_PTR + d0, 0, 0, 0, 0, 0);
+                } else {
+                  if (js->s[i].kind == K_VVIEW) {
+                    if (d0 != i) {
+                      emit_mov(d0, i);
+                    }
+                  } else {
+                    if (js->s[i].rep == REP_PTR) {
+                      tile(UOP_GROW_DATA + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                    } else {
+                      if (d0 != i) {
+                        emit_mov(d0, i);
+                      }
+                      tile(UOP_UNBOX_PTR + d0, 0, 0, 0, 0, 0);
+                      tile(UOP_GROW_DATA + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+                    }
+                  }
+                }
+              }
+            } else {
+              if (at == CT_ACTOR) {
+                tile(UOP_ACTOR_STATE + d0 * NREGS + i, 0, 0, 0, 0, 0);
+              } else {
+                if (at == CT_BOOL) {
+                  tile(UOP_UNBOX_BOOL + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                } else {
+                  if (at == CT_I8) {
+                    tile(UOP_SX_I8 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                  } else {
+                    if (at == CT_U8) {
+                      tile(UOP_ZX_U8 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                    } else {
+                      if (at == CT_I16) {
+                        tile(UOP_SX_I16 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                      } else {
+                        if (at == CT_U16) {
+                          tile(UOP_ZX_U16 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                        } else {
+                          if (at == CT_I32) {
+                            tile(UOP_SX_I32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                          } else {
+                            if (at == CT_U32) {
+                              if (ti == TG_INT) {
+                                tile(UOP_ZX_U32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                              } else {
+                                tile(UOP_UNBOX_U64_NUM + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                tile(UOP_ZX_U32_64 + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+                              }
+                            } else {
+                              if (at == CT_I64) {
+                                if (js->s[i].rep == REP_INT) {
+                                  tile(UOP_SX_I32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                } else {
+                                  tile(UOP_UNBOX_I64_NUM + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                }
+                              } else {
+                                if (js->s[i].rep == REP_INT) {
+                                  tile(UOP_ZX_U32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                } else {
+                                  tile(UOP_UNBOX_U64_NUM + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    for (int i = nargs; i-- > 0; ) {
+      int d0 = (int)gdst[i];
+      if (d0 > i) {
+        int at = (int)sp->args[i];
+        int ti = tags[i];
+        if (at == CT_GROW) {
+          if (js->s[i].kind == K_CONST) {
+            emit_movimm(d0, (uint64_t)(uintptr_t)(ObjGrow *)AS_PTR(js->s[i].u.val));
+            tile(UOP_GROW_LEN + (d0 + 1) * NREGS + d0, 0, 0, 0, 0, 0);
+            tile(UOP_GROW_DATA + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+          } else {
+            if (js->s[i].rep == REP_BOX) {
+              tile(UOP_UNBOX_PTR + i, 0, 0, 0, 0, 0);
+            }
+            if (d0 < i) {
+              tile(UOP_GROW_DATA + d0 * NREGS + i, 0, 0, 0, 0, 0);
+              tile(UOP_GROW_LEN + (d0 + 1) * NREGS + i, 0, 0, 0, 0, 0);
+            } else {
+              tile(UOP_GROW_LEN + (d0 + 1) * NREGS + i, 0, 0, 0, 0, 0);
+              tile(UOP_GROW_DATA + d0 * NREGS + i, 0, 0, 0, 0, 0);
+            }
+          }
+        } else {
+          if (js->s[i].kind == K_CONST) {
+            Val kv = js->s[i].u.val;
+            if (((at == CT_CPTR) || (at == CT_CSTR)) && (ti == TG_GROW) && !(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+              emit_movimm(d0, (uint64_t)(uintptr_t)(ObjGrow *)AS_PTR(kv));
+              tile(UOP_GROW_DATA + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+            } else {
+              uint64_t imm = 0;
+              if ((at == CT_CPTR) || (at == CT_CSTR)) {
+                imm = (kv == V_NIL) ? (uint64_t)0 : IS_CPTR(kv) ? (uint64_t)(uintptr_t)AS_CPTR(kv) : (uint64_t)(uintptr_t)((ObjGrow *)AS_PTR(kv))->data;
+              } else {
+                if (at == CT_ACTOR) {
+                  imm = (uint64_t)(uintptr_t)((ObjActor *)AS_PTR(kv))->state;
+                } else {
+                  if (at == CT_BOOL) {
+                    imm = IS_INT(kv) ? (uint64_t)(int)(AS_INT(kv) != 0) : (uint64_t)(int)!IS_FALSY(kv);
+                  } else {
+                    if ((at >= CT_I8) && (at <= CT_I32)) {
+                      int32_t iv = AS_INT(kv);
+                      imm = (at == CT_I8) ? (uint64_t)(int64_t)(int8_t)iv : (at == CT_U8) ? (uint64_t)(uint8_t)iv : (at == CT_I16) ? (uint64_t)(int64_t)(int16_t)iv : (at == CT_U16) ? (uint64_t)(uint16_t)iv : (uint64_t)(int64_t)iv;
+                    } else {
+                      if (at == CT_I64) {
+                        imm = (uint64_t)(IS_INT(kv) ? (int64_t)AS_INT(kv) : IS_CPTR(kv) ? (int64_t)(uintptr_t)AS_CPTR(kv) : (int64_t)val_todbl(kv));
+                      } else {
+                        uint64_t uv = IS_INT(kv) ? (uint64_t)(uint32_t)AS_INT(kv) : IS_CPTR(kv) ? (uint64_t)(uintptr_t)AS_CPTR(kv) : (uint64_t)val_todbl(kv);
+                        imm = (at == CT_U32) ? (uint64_t)(uint32_t)uv : uv;
+                      }
+                    }
+                  }
+                }
+              }
+              emit_movimm(d0, imm);
+            }
+          } else {
+            if ((at == CT_CPTR) || (at == CT_CSTR)) {
+              if (ti == TG_NIL) {
+                emit_movimm(d0, 0);
+              } else {
+                if (ti == TG_CPTR) {
+                  if (d0 != i) {
+                    emit_mov(d0, i);
+                  }
+                  tile(UOP_UNBOX_PTR + d0, 0, 0, 0, 0, 0);
+                } else {
+                  if (js->s[i].kind == K_VVIEW) {
+                    if (d0 != i) {
+                      emit_mov(d0, i);
+                    }
+                  } else {
+                    if (js->s[i].rep == REP_PTR) {
+                      tile(UOP_GROW_DATA + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                    } else {
+                      if (d0 != i) {
+                        emit_mov(d0, i);
+                      }
+                      tile(UOP_UNBOX_PTR + d0, 0, 0, 0, 0, 0);
+                      tile(UOP_GROW_DATA + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+                    }
+                  }
+                }
+              }
+            } else {
+              if (at == CT_ACTOR) {
+                tile(UOP_ACTOR_STATE + d0 * NREGS + i, 0, 0, 0, 0, 0);
+              } else {
+                if (at == CT_BOOL) {
+                  tile(UOP_UNBOX_BOOL + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                } else {
+                  if (at == CT_I8) {
+                    tile(UOP_SX_I8 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                  } else {
+                    if (at == CT_U8) {
+                      tile(UOP_ZX_U8 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                    } else {
+                      if (at == CT_I16) {
+                        tile(UOP_SX_I16 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                      } else {
+                        if (at == CT_U16) {
+                          tile(UOP_ZX_U16 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                        } else {
+                          if (at == CT_I32) {
+                            tile(UOP_SX_I32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                          } else {
+                            if (at == CT_U32) {
+                              if (ti == TG_INT) {
+                                tile(UOP_ZX_U32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                              } else {
+                                tile(UOP_UNBOX_U64_NUM + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                tile(UOP_ZX_U32_64 + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+                              }
+                            } else {
+                              if (at == CT_I64) {
+                                if (js->s[i].rep == REP_INT) {
+                                  tile(UOP_SX_I32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                } else {
+                                  tile(UOP_UNBOX_I64_NUM + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                }
+                              } else {
+                                if (js->s[i].rep == REP_INT) {
+                                  tile(UOP_ZX_U32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                } else {
+                                  tile(UOP_UNBOX_U64_NUM + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    for (int i = 0; i < nargs; i++) {
+      int d0 = (int)gdst[i];
+      if (d0 == i) {
+        int at = (int)sp->args[i];
+        int ti = tags[i];
+        if (at == CT_GROW) {
+          if (js->s[i].kind == K_CONST) {
+            emit_movimm(d0, (uint64_t)(uintptr_t)(ObjGrow *)AS_PTR(js->s[i].u.val));
+            tile(UOP_GROW_LEN + (d0 + 1) * NREGS + d0, 0, 0, 0, 0, 0);
+            tile(UOP_GROW_DATA + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+          } else {
+            if (js->s[i].rep == REP_BOX) {
+              tile(UOP_UNBOX_PTR + i, 0, 0, 0, 0, 0);
+            }
+            if (d0 < i) {
+              tile(UOP_GROW_DATA + d0 * NREGS + i, 0, 0, 0, 0, 0);
+              tile(UOP_GROW_LEN + (d0 + 1) * NREGS + i, 0, 0, 0, 0, 0);
+            } else {
+              tile(UOP_GROW_LEN + (d0 + 1) * NREGS + i, 0, 0, 0, 0, 0);
+              tile(UOP_GROW_DATA + d0 * NREGS + i, 0, 0, 0, 0, 0);
+            }
+          }
+        } else {
+          if (js->s[i].kind == K_CONST) {
+            Val kv = js->s[i].u.val;
+            if (((at == CT_CPTR) || (at == CT_CSTR)) && (ti == TG_GROW) && !(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+              emit_movimm(d0, (uint64_t)(uintptr_t)(ObjGrow *)AS_PTR(kv));
+              tile(UOP_GROW_DATA + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+            } else {
+              uint64_t imm = 0;
+              if ((at == CT_CPTR) || (at == CT_CSTR)) {
+                imm = (kv == V_NIL) ? (uint64_t)0 : IS_CPTR(kv) ? (uint64_t)(uintptr_t)AS_CPTR(kv) : (uint64_t)(uintptr_t)((ObjGrow *)AS_PTR(kv))->data;
+              } else {
+                if (at == CT_ACTOR) {
+                  imm = (uint64_t)(uintptr_t)((ObjActor *)AS_PTR(kv))->state;
+                } else {
+                  if (at == CT_BOOL) {
+                    imm = IS_INT(kv) ? (uint64_t)(int)(AS_INT(kv) != 0) : (uint64_t)(int)!IS_FALSY(kv);
+                  } else {
+                    if ((at >= CT_I8) && (at <= CT_I32)) {
+                      int32_t iv = AS_INT(kv);
+                      imm = (at == CT_I8) ? (uint64_t)(int64_t)(int8_t)iv : (at == CT_U8) ? (uint64_t)(uint8_t)iv : (at == CT_I16) ? (uint64_t)(int64_t)(int16_t)iv : (at == CT_U16) ? (uint64_t)(uint16_t)iv : (uint64_t)(int64_t)iv;
+                    } else {
+                      if (at == CT_I64) {
+                        imm = (uint64_t)(IS_INT(kv) ? (int64_t)AS_INT(kv) : IS_CPTR(kv) ? (int64_t)(uintptr_t)AS_CPTR(kv) : (int64_t)val_todbl(kv));
+                      } else {
+                        uint64_t uv = IS_INT(kv) ? (uint64_t)(uint32_t)AS_INT(kv) : IS_CPTR(kv) ? (uint64_t)(uintptr_t)AS_CPTR(kv) : (uint64_t)val_todbl(kv);
+                        imm = (at == CT_U32) ? (uint64_t)(uint32_t)uv : uv;
+                      }
+                    }
+                  }
+                }
+              }
+              emit_movimm(d0, imm);
+            }
+          } else {
+            if ((at == CT_CPTR) || (at == CT_CSTR)) {
+              if (ti == TG_NIL) {
+                emit_movimm(d0, 0);
+              } else {
+                if (ti == TG_CPTR) {
+                  if (d0 != i) {
+                    emit_mov(d0, i);
+                  }
+                  tile(UOP_UNBOX_PTR + d0, 0, 0, 0, 0, 0);
+                } else {
+                  if (js->s[i].kind == K_VVIEW) {
+                    if (d0 != i) {
+                      emit_mov(d0, i);
+                    }
+                  } else {
+                    if (js->s[i].rep == REP_PTR) {
+                      tile(UOP_GROW_DATA + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                    } else {
+                      if (d0 != i) {
+                        emit_mov(d0, i);
+                      }
+                      tile(UOP_UNBOX_PTR + d0, 0, 0, 0, 0, 0);
+                      tile(UOP_GROW_DATA + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+                    }
+                  }
+                }
+              }
+            } else {
+              if (at == CT_ACTOR) {
+                tile(UOP_ACTOR_STATE + d0 * NREGS + i, 0, 0, 0, 0, 0);
+              } else {
+                if (at == CT_BOOL) {
+                  tile(UOP_UNBOX_BOOL + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                } else {
+                  if (at == CT_I8) {
+                    tile(UOP_SX_I8 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                  } else {
+                    if (at == CT_U8) {
+                      tile(UOP_ZX_U8 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                    } else {
+                      if (at == CT_I16) {
+                        tile(UOP_SX_I16 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                      } else {
+                        if (at == CT_U16) {
+                          tile(UOP_ZX_U16 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                        } else {
+                          if (at == CT_I32) {
+                            tile(UOP_SX_I32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                          } else {
+                            if (at == CT_U32) {
+                              if (ti == TG_INT) {
+                                tile(UOP_ZX_U32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                              } else {
+                                tile(UOP_UNBOX_U64_NUM + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                tile(UOP_ZX_U32_64 + d0 * NREGS + d0, 0, 0, 0, 0, 0);
+                              }
+                            } else {
+                              if (at == CT_I64) {
+                                if (js->s[i].rep == REP_INT) {
+                                  tile(UOP_SX_I32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                } else {
+                                  tile(UOP_UNBOX_I64_NUM + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                }
+                              } else {
+                                if (js->s[i].rep == REP_INT) {
+                                  tile(UOP_ZX_U32_64 + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                } else {
+                                  tile(UOP_UNBOX_U64_NUM + d0 * NREGS + i, 0, 0, 0, 0, 0);
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    int rt = (int)sp->ret;
+    if (rt == CT_VOID) {
+      tile(UOP_CALL_SYSV_V, 0, 0, 0, (uint64_t)(uintptr_t)act->fn, 0);
+      js->s[0] = typed(TG_NIL);
+    } else {
+      if ((rt == CT_F64) || (rt == CT_F32)) {
+        tile((rt == CT_F64) ? UOP_CALL_SYSV_F : UOP_CALL_SYSV_F32, 0, 0, 0, (uint64_t)(uintptr_t)act->fn, 0);
+        js->s[0] = typed(TG_DBL);
+        js->s[0].rep = REP_F;
+      } else {
+        tile(UOP_CALL_SYSV_I, 0, 0, 0, (uint64_t)(uintptr_t)act->fn, 0);
+        switch (rt) {
+          case CT_BOOL: {
+            tile(UOP_BOX_BOOL + 0, 0, 0, 0, 0, 0);
+            js->s[0] = typed(TG_BOOL);
+            break;
+          }
+          case CT_I8: {
+            tile(UOP_SX_I8 + 0 * NREGS + 0, 0, 0, 0, 0, 0);
+            js->s[0] = typed(TG_INT);
+            js->s[0].rep = REP_INT;
+            break;
+          }
+          case CT_U8: {
+            tile(UOP_ZX_U8 + 0 * NREGS + 0, 0, 0, 0, 0, 0);
+            js->s[0] = typed(TG_INT);
+            js->s[0].rep = REP_INT;
+            break;
+          }
+          case CT_I16: {
+            tile(UOP_SX_I16 + 0 * NREGS + 0, 0, 0, 0, 0, 0);
+            js->s[0] = typed(TG_INT);
+            js->s[0].rep = REP_INT;
+            break;
+          }
+          case CT_U16: {
+            tile(UOP_ZX_U16 + 0 * NREGS + 0, 0, 0, 0, 0, 0);
+            js->s[0] = typed(TG_INT);
+            js->s[0].rep = REP_INT;
+            break;
+          }
+          case CT_I32: {
+            tile(UOP_ZX_U32_64 + 0 * NREGS + 0, 0, 0, 0, 0, 0);
+            js->s[0] = typed(TG_INT);
+            js->s[0].rep = REP_INT;
+            break;
+          }
+          case CT_U32: {
+            tile(UOP_ZX_U32_64 + 0 * NREGS + 0, 0, 0, 0, 0, 0);
+            tile(UOP_BOX_U64 + 0, 0, 0, 0, 0, 0);
+            js->s[0] = dyn();
+            break;
+          }
+          case CT_I64: {
+            tile(UOP_BOX_I64 + 0, 0, 0, 0, 0, 0);
+            js->s[0] = dyn();
+            break;
+          }
+          case CT_U64: {
+            tile(UOP_BOX_U64 + 0, 0, 0, 0, 0, 0);
+            js->s[0] = dyn();
+            break;
+          }
+          case CT_CPTR: {
+            tile(UOP_BOX_CPTR + 0, 0, 0, 0, 0, 0);
+            js->s[0] = typed(TG_CPTR);
+            break;
+          }
+          default: {
+            js->s[0] = dyn();
+          }
+        }
+      }
+    }
+    if (jit_nofacts != 0) {
+      box_reg(js, 0);
+      js->s[0] = dyn();
+    }
+    for (int i = 1; i < 3; i++) {
+      if (((uint32_t)after & ((uint32_t)1 << i)) == 0) {
+        js->s[i] = dead();
+      }
+    }
+    for (int i = 3; i < 8; i++) {
+      if ((((uint32_t)after & ((uint32_t)1 << i)) != 0) && (was[i].kind == K_CONST)) {
+        js->s[i] = was[i];
+      } else {
+        if ((((uint32_t)after & ((uint32_t)1 << i)) != 0) && (was[i].kind == K_SHAPE) && ((int)was[i].tag == TG_ACTOR) && ((was[i].u.shape >> 8) != 0)) {
+          emit_movimm(i, MKPTR(actor_by_aux(was[i].u.shape)));
+          js->s[i] = mk(K_SHAPE, TG_ACTOR, was[i].u.shape, 0);
+          js->s[i].rep = REP_BOX;
+        } else {
+          js->s[i] = dead();
+        }
+      }
+    }
+    for (int i = 8; i < (int)NREGS; i++) {
+      js->s[i] = dead();
+    }
+    reload_window(js, extent(js), sm, NULL, was, 1, 0);
+    js->last_nrets = 1;
+    if (is_tail != 0) {
+      finish_tail_val(c, 0);
+    }
+    return 1;
   }
-  if ((act->h.aux == (uint32_t)ACT_CSTRUCT) && (nargs == 1)) {
+  if ((ak == (uint32_t)ACT_CSTRUCT) && (nargs == 1)) {
     pop_slot(js);
     flush(js);
     prep_write(js, 0);
@@ -6024,6 +7095,9 @@ static int try_emit_ffi_actor(Ctx *c, ObjActor *act, int nargs) {
     js->s[0] = dyn();
     clear_vrets(js);
     js->last_nrets = 1;
+    if (is_tail != 0) {
+      finish_tail_val(c, 0);
+    }
     return 1;
   }
   return 0;
@@ -6042,15 +7116,21 @@ static void load_local_slot(JitState *js, int dst, uint32_t idx) {
       return;
     }
     prep_write(js, dst);
-    if ((l.kind == K_TYPED) && (l.tag == TG_DBL) && (FHOME[dst] >= 0)) {
-      tile(UOP_LOAD_FP_F + (int)FHOME[dst], (uint64_t)fpoff(js, idx), 0, 0, 0, 0);
-      js->s[dst] = typed(TG_DBL);
-      js->s[dst].rep = REP_F;
-    } else {
+    if (l.kind == K_VVIEW) {
       tile(UOP_LOAD_FP + dst, (uint64_t)fpoff(js, idx), 0, 0, 0, 0);
-      js->s[dst] = (is_live(&l) != 0) ? l : dyn();
-      if ((l.kind != K_SHAPE) && (l.kind != K_CLOSURE)) {
-        js->sloc[dst] = (uint8_t)(idx + 1);
+      js->s[dst] = l;
+      js->sloc[dst] = (uint8_t)(idx + 1);
+    } else {
+      if ((l.kind == K_TYPED) && (l.tag == TG_DBL) && (FHOME[dst] >= 0)) {
+        tile(UOP_LOAD_FP_F + (int)FHOME[dst], (uint64_t)fpoff(js, idx), 0, 0, 0, 0);
+        js->s[dst] = typed(TG_DBL);
+        js->s[dst].rep = REP_F;
+      } else {
+        tile(UOP_LOAD_FP + dst, (uint64_t)fpoff(js, idx), 0, 0, 0, 0);
+        js->s[dst] = (is_live(&l) != 0) ? l : dyn();
+        if ((l.kind != K_SHAPE) && (l.kind != K_CLOSURE)) {
+          js->sloc[dst] = (uint8_t)(idx + 1);
+        }
       }
     }
     return;
@@ -6104,30 +7184,60 @@ static void compile_prim_ctor(Ctx *c, int tid, int nargs, uint32_t next, int is_
       done = 1;
     }
   } else {
-    if (ta == TG_DBL) {
-      pop_slot(js);
-      clear_vrets(js);
-      done = 1;
-    }
-    if ((done == 0) && (ta == TG_INT)) {
-      if (a0->kind == K_CONST) {
+    if (tid == TY_CPTR) {
+      if (ta == TG_CPTR) {
         pop_slot(js);
         clear_vrets(js);
-        set_const(js, 0, val_mkdbl((double)AS_INT(a0->u.val)));
         done = 1;
       } else {
-        if (FHOME[0] >= 0) {
-          int p0 = phys(js, 0);
+        if (ta == TG_NIL) {
           pop_slot(js);
           clear_vrets(js);
-          if (js->s[0].kind == K_ALIAS) {
-            js->s[0] = dead();
-          }
-          prep_write(js, 0);
-          tile(UOP_I2F + (int)FHOME[0] * NREGS + p0, 0, 0, 0, 0, 0);
-          js->s[0] = typed(TG_DBL);
-          js->s[0].rep = REP_F;
+          set_const(js, 0, MKCPTR(NULL));
           done = 1;
+        } else {
+          if (ta == TG_GROW) {
+            to_ptr(c, 0);
+            int p0 = phys(js, 0);
+            pop_slot(js);
+            clear_vrets(js);
+            if (js->s[0].kind == K_ALIAS) {
+              js->s[0] = dead();
+            }
+            prep_write(js, 0);
+            tile(UOP_GROW_DATA + 0 * NREGS + p0, 0, 0, 0, 0, 0);
+            tile(UOP_BOX_CPTR + 0, 0, 0, 0, 0, 0);
+            js->s[0] = typed(TG_CPTR);
+            done = 1;
+          }
+        }
+      }
+    } else {
+      if (ta == TG_DBL) {
+        pop_slot(js);
+        clear_vrets(js);
+        done = 1;
+      }
+      if ((done == 0) && (ta == TG_INT)) {
+        if (a0->kind == K_CONST) {
+          pop_slot(js);
+          clear_vrets(js);
+          set_const(js, 0, val_mkdbl((double)AS_INT(a0->u.val)));
+          done = 1;
+        } else {
+          if (FHOME[0] >= 0) {
+            int p0 = phys(js, 0);
+            pop_slot(js);
+            clear_vrets(js);
+            if (js->s[0].kind == K_ALIAS) {
+              js->s[0] = dead();
+            }
+            prep_write(js, 0);
+            tile(UOP_I2F + (int)FHOME[0] * NREGS + p0, 0, 0, 0, 0, 0);
+            js->s[0] = typed(TG_DBL);
+            js->s[0].rep = REP_F;
+            done = 1;
+          }
         }
       }
     }
@@ -6191,13 +7301,19 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
   }
   if ((ptag == TG_ACTOR) && (is_p == 0)) {
     ObjActor *act = (ObjActor *)AS_PTR(c->peek[r]);
-    if (((act->h.aux == (uint32_t)ACT_CFN) && ((int)act->sig_id >= FFI_D_D) && ((int)act->sig_id <= FFI_GI_D) && ((int)act->nargs == nargs)) || ((act->h.aux == (uint32_t)ACT_CSTRUCT) && (nargs == 1))) {
-      tile(UOP_GUARD_ACTOR_K + r, 0, 0, 0, (uint64_t)MKPTR(act), 0);
+    uint32_t ak = act->h.aux & 255;
+    uint32_t aid = act->h.aux >> 8;
+    if ((aid != 0) && (((ak == (uint32_t)ACT_CFN) && (((CFnSpec *)act->state)->jit_ok != 0) && ((int)act->nargs == nargs)) || ((ak == (uint32_t)ACT_CSTRUCT) && (nargs == 1)))) {
+      if (slot_tag(f) != TG_ACTOR) {
+        tile(UOP_GUARD_ACTOR + r, 0, 0, 0, 0, 0);
+        bind_stub(H_BAIL, bail_stub(c));
+      }
+      tile(UOP_GUARD_SHAPE + r, (uint64_t)act->h.aux, 0, 0, 0, 0);
       bind_stub(H_BAIL, bail_stub(c));
-      if (try_emit_ffi_actor(c, act, nargs) != 0) {
-        if (is_tail != 0) {
-          finish_tail_val(c, 0);
-        }
+      js->s[r] = mk(K_SHAPE, TG_ACTOR, act->h.aux, 0);
+      js->s[r].rep = REP_BOX;
+      note_loc_fact(js, r);
+      if (try_emit_ffi_actor(c, act, nargs, next, is_tail) != 0) {
         return;
       }
     }
@@ -6276,18 +7392,69 @@ static void compile_call_s(Ctx *c, int nargs, uint32_t next, int is_tail) {
     }
   }
   if ((jit_nofacts == 0) && (f->kind == K_CONST) && (val_tag(f->u.val) == TG_ACTOR)) {
-    if (try_emit_ffi_actor(c, (ObjActor *)AS_PTR(f->u.val), nargs) != 0) {
-      if (is_tail != 0) {
-        finish_tail_val(c, 0);
-      }
-    } else {
+    if (try_emit_ffi_actor(c, (ObjActor *)AS_PTR(f->u.val), nargs, next, is_tail) == 0) {
       call_meta_dyn(c, nargs, next, is_tail);
     }
     return;
   }
-  if ((jit_nofacts == 0) && (f->kind == K_CONST) && (nargs == 1) && ((type_prim_id(f->u.val) == TY_INT) || (type_prim_id(f->u.val) == TY_DBL))) {
+  if ((jit_nofacts == 0) && (f->kind == K_SHAPE) && (f->tag == TG_ACTOR)) {
+    ObjActor *act = actor_by_aux(f->u.shape);
+    if ((act == NULL) || (try_emit_ffi_actor(c, act, nargs, next, is_tail) == 0)) {
+      call_meta_dyn(c, nargs, next, is_tail);
+    }
+    return;
+  }
+  if ((jit_nofacts == 0) && (f->kind == K_CONST) && (nargs == 0) && (type_prim_id(f->u.val) == TY_CPTR)) {
+    pop_slot(js);
+    clear_vrets(js);
+    set_const(js, 0, MKCPTR(NULL));
+    if (is_tail != 0) {
+      finish_tail_val(c, 0);
+    }
+    return;
+  }
+  if ((jit_nofacts == 0) && (f->kind == K_CONST) && (nargs == 1) && ((type_prim_id(f->u.val) == TY_INT) || (type_prim_id(f->u.val) == TY_DBL) || (type_prim_id(f->u.val) == TY_CPTR))) {
     compile_prim_ctor(c, type_prim_id(f->u.val), nargs, next, is_tail);
     return;
+  }
+  if ((jit_nofacts == 0) && (f->kind == K_CONST) && (nargs == 1) && (val_tag(f->u.val) == TG_TABLE)) {
+    ObjTable *mt = (ObjTable *)AS_PTR(f->u.val);
+    if ((g_meta_type != NULL) && (shape_meta(mt->h.aux) == g_meta_type)) {
+      int ta = want_tag(c, 0);
+      if (ta == 0) {
+        return;
+      }
+      if (ta == TG_TABLE) {
+        uint32_t sh = 0;
+        int ws = want_shape(c, 0, &sh);
+        if (ws == 0) {
+          return;
+        }
+        if (ws == 1) {
+          uint32_t ns = shape_set_meta(sh, mt);
+          pop_slot(js);
+          clear_vrets(js);
+          js->last_nrets = 1;
+          to_ptr(c, 0);
+          int r0 = phys(js, 0);
+          if (ns != sh) {
+            uint8_t fr_ = js->s[r0].fresh;
+            tile(UOP_SET_SHAPE + r0, (uint64_t)ns, 0, 0, 0, 0);
+            if (fr_ == 0) {
+              tile(UOP_BUMP_EPOCH, 0, 0, 0, 0, 0);
+            }
+            widen_shapes(js, r0);
+            js->s[r0] = mk(K_SHAPE, TG_TABLE, ns, 0);
+            js->s[r0].rep = REP_PTR;
+            js->s[r0].fresh = fr_;
+          }
+          if (is_tail != 0) {
+            finish_tail_val(c, 0);
+          }
+          return;
+        }
+      }
+    }
   }
   if ((jit_nofacts == 0) && (f->kind == K_SHAPE) && (f->tag == TG_TABLE) && (nargs < 8)) {
     ObjTable *m = shape_meta(f->u.shape);
@@ -6405,26 +7572,34 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
           materialize_slot(js, src);
           f = fact(js, src);
         }
+        if ((f->kind == K_VVIEW) && ((jit_nofacts != 0) || (ins.a >= NLOC))) {
+          materialize_view(js, src);
+          f = fact(js, src);
+        }
         int ps = phys(js, src);
         if (f->kind == K_CONST) {
           tile(UOP_STORE_FP_IMM, (uint64_t)fpoff(js, (uint32_t)ins.a), 0, 0, (uint64_t)f->u.val, 0);
         } else {
-          int f_op = UOP_STORE_FP_F + (int)FHOME[ps];
-          switch ((int)js->s[ps].rep) {
-            case REP_INT: {
-              tile(UOP_STORE_FP_I + ps, fpoff(js, (uint32_t)ins.a), 0, 0, 0, 0);
-              break;
-            }
-            case REP_PTR: {
-              tile(UOP_STORE_FP_P + ps, fpoff(js, (uint32_t)ins.a), 0, 0, 0, 0);
-              break;
-            }
-            case REP_F: {
-              tile(f_op, fpoff(js, (uint32_t)ins.a), 0, 0, 0, 0);
-              break;
-            }
-            default: {
-              tile(UOP_STORE_FP + ps, fpoff(js, (uint32_t)ins.a), 0, 0, 0, 0);
+          if (f->kind == K_VVIEW) {
+            tile(UOP_STORE_FP + ps, (uint64_t)fpoff(js, (uint32_t)ins.a), 0, 0, 0, 0);
+          } else {
+            int f_op = UOP_STORE_FP_F + (int)FHOME[ps];
+            switch ((int)js->s[ps].rep) {
+              case REP_INT: {
+                tile(UOP_STORE_FP_I + ps, fpoff(js, (uint32_t)ins.a), 0, 0, 0, 0);
+                break;
+              }
+              case REP_PTR: {
+                tile(UOP_STORE_FP_P + ps, fpoff(js, (uint32_t)ins.a), 0, 0, 0, 0);
+                break;
+              }
+              case REP_F: {
+                tile(f_op, fpoff(js, (uint32_t)ins.a), 0, 0, 0, 0);
+                break;
+              }
+              default: {
+                tile(UOP_STORE_FP + ps, fpoff(js, (uint32_t)ins.a), 0, 0, 0, 0);
+              }
             }
           }
         }
@@ -6432,8 +7607,9 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
           if (jit_nofacts != 0) {
             js->loc[ins.a] = dyn();
           } else {
-            if (f->kind == K_CONST) {
+            if ((f->kind == K_CONST) || (f->kind == K_VVIEW)) {
               js->loc[ins.a] = *f;
+              js->loc[ins.a].fresh = 0;
             } else {
               if (is_live(f) != 0) {
                 Slot s = *f;
@@ -6483,24 +7659,51 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
       case CLS_SWAP: {
         int a = REG_T0 + (int)js->depth - 1 - 1;
         int b = REG_T0 + (int)js->depth - 1 - 0;
-        if ((is_live(&js->s[a]) != 0) && (js->s[a].rep == REP_F)) {
-          box_reg(js, a);
-          note_conv(c, a);
-        }
-        if ((is_live(&js->s[b]) != 0) && (js->s[b].rep == REP_F)) {
-          box_reg(js, b);
-          note_conv(c, b);
-        }
-        int la = is_live(&js->s[a]);
-        int lb = is_live(&js->s[b]);
-        if ((la != 0) && (lb != 0)) {
-          tile(UOP_SWAP_RR + a * NREGS + b, 0, 0, 0, 0, 0);
-        } else {
-          if (la != 0) {
-            emit_mov(b, a);
+        uint8_t ra = js->s[a].rep;
+        uint8_t rb = js->s[b].rep;
+        int la0 = (int)((is_live(&js->s[a]) != 0) || (js->s[a].kind == K_VVIEW));
+        int lb0 = (int)((is_live(&js->s[b]) != 0) || (js->s[b].kind == K_VVIEW));
+        if ((la0 != 0) && (ra == REP_F) && (lb0 != 0) && (rb == REP_F) && (FHOME[a] >= 0) && (FHOME[b] >= 0)) {
+          int tmp = pick_scratch(js, 0);
+          if (tmp >= 0) {
+            emit_fmov(tmp, (int)FHOME[a]);
+            emit_fmov((int)FHOME[a], (int)FHOME[b]);
+            emit_fmov((int)FHOME[b], tmp);
           } else {
-            if (lb != 0) {
-              emit_mov(a, b);
+            box_reg(js, a);
+            note_conv(c, a);
+            box_reg(js, b);
+            note_conv(c, b);
+            tile(UOP_SWAP_RR + a * NREGS + b, 0, 0, 0, 0, 0);
+          }
+        } else {
+          if ((la0 == 0) && (lb0 != 0) && (rb == REP_F) && (FHOME[a] >= 0) && (FHOME[b] >= 0)) {
+            emit_fmov((int)FHOME[a], (int)FHOME[b]);
+          } else {
+            if ((lb0 == 0) && (la0 != 0) && (ra == REP_F) && (FHOME[a] >= 0) && (FHOME[b] >= 0)) {
+              emit_fmov((int)FHOME[b], (int)FHOME[a]);
+            } else {
+              if ((la0 != 0) && (js->s[a].rep == REP_F)) {
+                box_reg(js, a);
+                note_conv(c, a);
+              }
+              if ((lb0 != 0) && (js->s[b].rep == REP_F)) {
+                box_reg(js, b);
+                note_conv(c, b);
+              }
+              int la = (int)((is_live(&js->s[a]) != 0) || (js->s[a].kind == K_VVIEW));
+              int lb = (int)((is_live(&js->s[b]) != 0) || (js->s[b].kind == K_VVIEW));
+              if ((la != 0) && (lb != 0)) {
+                tile(UOP_SWAP_RR + a * NREGS + b, 0, 0, 0, 0, 0);
+              } else {
+                if (la != 0) {
+                  emit_mov(b, a);
+                } else {
+                  if (lb != 0) {
+                    emit_mov(a, b);
+                  }
+                }
+              }
             }
           }
         }
@@ -6991,6 +8194,9 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
         if ((jit_nofacts == 0) && (js->s[o].kind == K_VCLO)) {
           VClo *vc = &js->vclos[js->s[o].u.shape];
           if (idx < (uint32_t)vc->nupv) {
+            if (fact(js, v)->kind == K_VVIEW) {
+              materialize_view(js, v);
+            }
             Slot *vf = fact(js, v);
             if ((vf->kind == K_CONST) || (vf->kind == K_VCLO)) {
               vc->upv[idx] = *vf;

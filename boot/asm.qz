@@ -1949,9 +1949,21 @@ c.unit asm_mod = do
           case(BC_JMP)        do fprintf(out, "    jmp L%u\n", u32 (i64 next + i64 (ins.a))) end
           case(BC_JF)         do fprintf(out, "    jf L%u\n", u32 (i64 next + i64 (ins.a))) end
           case(BC_JT)         do fprintf(out, "    jt L%u\n", u32 (i64 next + i64 (ins.a))) end
-          case(BC_CALL_STATIC) do fprintf(out, "    call %s\n", (as_ptr(ObjClosure, q.consts[ins.a])).proto.name) end
+          case(BC_CALL_STATIC):
+            let cv = q.consts[ins.a]; let cp = (as_ptr(ObjClosure, cv)).proto
+            if cp.cfunc != null then
+              fputs("    push.k ", out); dump_const(out, cv); fputc(10, out)
+              fprintf(out, "    call_s.s %u\n", u32 (cp.nargs))
+            else fprintf(out, "    call %s\n", cp.name) end
+          end
           case(BC_CALL_S)     do fprintf(out, "    call_s.s %d\n", int (ins.a)) end
-          case(BC_TAILCALL_STATIC) do fprintf(out, "    tailcall %s\n", (as_ptr(ObjClosure, q.consts[ins.a])).proto.name) end
+          case(BC_TAILCALL_STATIC):
+            let cv = q.consts[ins.a]; let cp = (as_ptr(ObjClosure, cv)).proto
+            if cp.cfunc != null then
+              fputs("    push.k ", out); dump_const(out, cv); fputc(10, out)
+              fprintf(out, "    tailcall_s.s %u\n", u32 (cp.nargs))
+            else fprintf(out, "    tailcall %s\n", cp.name) end
+          end
           case(BC_TAILCALL_S) do fprintf(out, "    tailcall_s.s %d\n", int (ins.a)) end
           case(BC_RET)        do fputs("    ret.s ()\n", out) end
           case(BC_RET_N)      do fprintf(out, "    ret.n %d\n", int (ins.a)) end

@@ -1,0 +1,2 @@
+error: type check failed: expected table, got 42
+  at main (tests/t85_lang_err_let_open_type.qz:1)

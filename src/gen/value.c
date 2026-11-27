@@ -25,6 +25,7 @@ Val vm_call_closure(ObjClosure *h, const Val *args, int nargs, GcRoots *roots);
 int vm_vals_eq(Val a, Val b, GcRoots *roots);
 Val vm_to_str(Val v, GcRoots *roots);
 void vm_print_m(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
+static int is_public_sym(uint32_t sym);
 static Val proto_get(Val o, ObjTable *m, uint32_t sym, GcRoots *roots);
 Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 Val vm_getf(uint32_t sym, Val o);
@@ -35,8 +36,9 @@ int type_matches_fast(Val v, Val ty);
 Val vm_is_type(Val v, Val ty, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 Val vm_check_type(Val v, Val ty, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
-static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots);
+static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int raw_set);
 void table_set_slot(Val *op, uint32_t sym, Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask);
+void table_set_raw(Val *op, uint32_t sym, Val v, GcRoots *roots);
 void vm_setf(uint32_t sym, Val *regs, uint32_t oi, uint32_t si, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 void vm_setu(uint32_t idx, Val clo, Val v);
 ObjClosure *closure_new(Proto *p);
@@ -145,6 +147,9 @@ const char *val_type_name(Val v) {
   if (IS_INT(v)) {
     return "int";
   }
+  if (IS_CPTR(v)) {
+    return "cptr";
+  }
   if (v == V_NIL) {
     return "nil";
   }
@@ -161,7 +166,7 @@ const char *val_type_name(Val v) {
         return "table";
       }
       case OBJ_GROW: {
-        return (h->aux == GK_U8) ? (const char *)"str" : (const char *)"grow";
+        return ((h->aux & (uint32_t)255) == GK_U8) ? (const char *)"str" : (const char *)"grow";
       }
       case OBJ_ACTOR: {
         return "actor";
@@ -177,6 +182,9 @@ const char *val_type_name(Val v) {
 int val_tag(Val v) {
   if (IS_INT(v)) {
     return TG_INT;
+  }
+  if (IS_CPTR(v)) {
+    return TG_CPTR;
   }
   if (v == V_NIL) {
     return TG_NIL;
@@ -195,6 +203,14 @@ void vm_format(Val v, char *buf, size_t n) {
   switch (val_tag(v)) {
     case TG_INT: {
       snprintf(buf, n, "%d", AS_INT(v));
+      break;
+    }
+    case TG_CPTR: {
+      if (AS_CPTR(v) == NULL) {
+        snprintf(buf, n, "<cptr null>");
+      } else {
+        snprintf(buf, n, "<cptr %p>", AS_CPTR(v));
+      }
       break;
     }
     case TG_NIL: {
@@ -219,10 +235,18 @@ void vm_format(Val v, char *buf, size_t n) {
     }
     case TG_GROW: {
       ObjGrow *g = (ObjGrow *)AS_PTR(v);
-      if (g->h.aux == GK_U8) {
+      if ((g->h.aux & (uint32_t)255) == GK_U8) {
         snprintf(buf, n, "%.*s", (int)g->len, (g->data != NULL) ? (const char *)g->data : (const char *)"");
       } else {
-        snprintf(buf, n, "<grow len=%u>", g->len);
+        if (((g->h.aux & (uint32_t)255) == GK_RAW) && ((g->h.aux >> 8) != 0)) {
+          snprintf(buf, n, "<cstruct size=%u>", g->len);
+        } else {
+          if ((g->h.aux & (uint32_t)255) == GK_CARRAY) {
+            snprintf(buf, n, "<carray len=%u>", g->len);
+          } else {
+            snprintf(buf, n, "<grow len=%u>", g->len);
+          }
+        }
       }
       break;
     }
@@ -356,10 +380,21 @@ void vm_print_m(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t
   vm_print(v);
 }
 
+static int is_public_sym(uint32_t sym) {
+  return (int)((g_prog != NULL) && (sym < g_prog->nsyms) && (g_prog->syms[sym][0] != '@'));
+}
+
 static Val proto_get(Val o, ObjTable *m, uint32_t sym, GcRoots *roots) {
+  int pub = is_public_sym(sym);
   for (int i = 0; i < 16; i++) {
-    if (m == NULL) {
+    if ((m == NULL) || (m == g_meta_type)) {
       return V_NIL;
+    }
+    if (pub != 0) {
+      int midx = shape_find(m->h.aux, sym);
+      if (midx >= 0) {
+        return (midx < (int)TABLE_INLINE) ? m->slot[midx] : m->ext->v[midx - (int)TABLE_INLINE];
+      }
     }
     Val g = table_get(m, SYM_AT_GET);
     if (!IS_PTR(g)) {
@@ -368,11 +403,17 @@ static Val proto_get(Val o, ObjTable *m, uint32_t sym, GcRoots *roots) {
     ObjHeader *gh = (ObjHeader *)AS_PTR(g);
     if (gh->type == OBJ_TABLE) {
       ObjTable *gt = (ObjTable *)gh;
-      int idx = shape_find(gt->h.aux, sym);
-      if (idx >= 0) {
-        return (idx < (int)TABLE_INLINE) ? gt->slot[idx] : gt->ext->v[idx - (int)TABLE_INLINE];
+      if ((pub != 0) || (shape_meta(gt->h.aux) != g_meta_type)) {
+        int idx = shape_find(gt->h.aux, sym);
+        if (idx >= 0) {
+          return (idx < (int)TABLE_INLINE) ? gt->slot[idx] : gt->ext->v[idx - (int)TABLE_INLINE];
+        }
       }
-      m = shape_meta(gt->h.aux);
+      if (gt == m) {
+        return V_NIL;
+      }
+      ObjTable *gm = shape_meta(gt->h.aux);
+      m = ((gm != NULL) && (gm != g_meta_type)) ? gm : (shape_find(gt->h.aux, SYM_AT_GET) >= 0) ? gt : (ObjTable *)NULL;
       continue;
     }
     if (gh->type == OBJ_CLOSURE) {
@@ -396,6 +437,13 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
   GcRoots *r = (regs != NULL) ? &_r : (GcRoots *)NULL;
   if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW)) {
     ObjGrow *g = (ObjGrow *)AS_PTR(o);
+    if (((g->h.aux & 255) == GK_RAW) && ((g->h.aux >> 8) != 0)) {
+      CStructMeta *cs = cstruct_by_aux(g->h.aux);
+      Val fv = V_NIL;
+      if ((cs != NULL) && (cstruct_get_field(g, cs, sym, r, &fv) != 0)) {
+        return fv;
+      }
+    }
     const char *nm = (const char *)g_prog->syms[sym];
     if (strcmp(nm, "len") == 0) {
       return MKINT((int32_t)g->len);
@@ -547,6 +595,9 @@ static int type_matches(Val v, Val ty, GcRoots *roots) {
       case TY_VOID: {
         return (int)(v == V_NIL);
       }
+      case TY_CPTR: {
+        return (int)IS_CPTR(v);
+      }
       default: {
         return 0;
       }
@@ -554,6 +605,14 @@ static int type_matches(Val v, Val ty, GcRoots *roots) {
   }
   if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE)) {
     ObjTable *tt = (ObjTable *)AS_PTR(ty);
+    if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type)) {
+      Val cv = table_get(tt, SYM_AT_CHECK);
+      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
+        Val av[2] = { ty, v };
+        return (int)!IS_FALSY(call_hook((ObjClosure *)AS_PTR(cv), av, 2, roots));
+      }
+      return (int)(val_meta(v) == tt);
+    }
     ObjClosure *chk = find_hook(ty, SYM_AT_CHECK);
     if (chk == NULL) {
       Val cv = table_get(tt, SYM_AT_CHECK);
@@ -637,9 +696,18 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
   return call_hook(h, av, (int)nargs + 1, r);
 }
 
-static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots) {
+static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int raw_set) {
   if (IS_PTR(op[0]) && (((ObjHeader *)AS_PTR(op[0]))->type == OBJ_GROW)) {
     ObjGrow *g = (ObjGrow *)AS_PTR(op[0]);
+    if (((g->h.aux & 255) == GK_RAW) && ((g->h.aux >> 8) != 0)) {
+      if (sym == SYM_META) {
+        vm_error("cannot change @meta of C struct");
+      }
+      CStructMeta *cs = cstruct_by_aux(g->h.aux);
+      if ((cs != NULL) && (cstruct_set_field(g, cs, sym, vp[0]) != 0)) {
+        return;
+      }
+    }
     if (sym == SYM_META) {
       if (vp[0] == V_NIL) {
         g->meta = NULL;
@@ -672,7 +740,7 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots) {
     return;
   }
   int idx = shape_find(t->h.aux, sym);
-  if (idx < 0) {
+  if ((idx < 0) && (raw_set == 0)) {
     ObjClosure *h = find_hook(op[0], SYM_AT_SET);
     if (h != NULL) {
       Val av[3] = { op[0], asm_sym_str(sym), vp[0] };
@@ -715,13 +783,18 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots) {
 
 void table_set_slot(Val *op, uint32_t sym, Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask) {
   Val vv = v;
-  table_set_impl(op, sym, &vv, NULL);
+  table_set_impl(op, sym, &vv, NULL, 0);
+}
+
+void table_set_raw(Val *op, uint32_t sym, Val v, GcRoots *roots) {
+  Val vv = v;
+  table_set_impl(op, sym, &vv, roots, 1);
 }
 
 void vm_setf(uint32_t sym, Val *regs, uint32_t oi, uint32_t si, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
   uint32_t bits = ((uint32_t)1 << oi) | ((uint32_t)1 << si);
   GcRoots r = { .regs = regs, .mask = mask | bits, .fp = fp, .extent = ext, .rawmask = rawmask & ~bits, .prev = NULL };
-  table_set_impl(&regs[oi], sym, &regs[si], &r);
+  table_set_impl(&regs[oi], sym, &regs[si], &r, 0);
 }
 
 void vm_setu(uint32_t idx, Val clo, Val v) {

@@ -2,8 +2,8 @@
 fun imod(a, m) = a - (int (a / m)) * m
 fun iabs x = if x < 0 then -x else x end
 
-def Random =
-  fun new cls = [seed = 74755, @meta = cls]
+meta Random = def
+  fun new cls = cls [seed = 74755]
   fun next self =
     let s = self.seed * 1309 + 13849
     let r = s - (int (s / 65536.0)) * 65536
@@ -11,16 +11,14 @@ def Random =
     r
   end
 end
-Random@get = Random
 
-def Ball =
+meta Ball = def
   fun new(cls, random) =
-    [
+    cls [
       x = imod(random:next(), 500),
       y = imod(random:next(), 500),
       x_vel = imod(random:next(), 300) - 150,
-      y_vel = imod(random:next(), 300) - 150,
-      @meta = cls
+      y_vel = imod(random:next(), 300) - 150
     ]
   end
   fun bounce self =
@@ -52,7 +50,6 @@ def Ball =
     bounced
   end
 end
-Ball@get = Ball
 
 fun run_once() =
   let random = Random:new()

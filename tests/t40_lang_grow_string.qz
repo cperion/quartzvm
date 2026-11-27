@@ -4,7 +4,7 @@
 -- 1. Root `@` meta namespace and clean global bindings
 print (@.grow == grow)
 print (@.micro == @micro)
-print ("hi"@meta == string)
+print (meta.of "hi" == string)
 
 -- 2. String literals (grow of u8), escapes, .len, indexing, .. concat, comparisons
 let a = "hello"
@@ -25,8 +25,7 @@ print ("tab:\there\"q\"\\end")
 
 -- Pure .qz string slice running on native JIT g[i] / g:push v tiles (zero C library!)
 fun str_slice(s, start, len) =
-    let out = grow.u8 0
-    out@meta = string
+    let out = string (grow.u8 0)
     var i = 0
     for i < len do
         out:push s[start + i]
@@ -37,32 +36,20 @@ end
 print (str_slice(hw, 6, 5))
 
 -- 3. @str and @concat on user tables
-def Vec2 =
+meta Vec2 = def
     fun @str v = "(" .. v.x .. "," .. v.y .. ")"
-    fun @add(u, v) =
-        let r = [x = u.x + v.x, y = u.y + v.y]
-        r@meta = u@meta
-        r
-    end
+    fun @add(u, v) = Vec2 [x = u.x + v.x, y = u.y + v.y]
 end
-fun v2(x, y) =
-  let r = [x = x, y = y]; r@meta = Vec2; r
-end
+fun v2(x, y) = Vec2 [x = x, y = y]
 let p = v2(3, 4)
 print p
 print ("pos=" .. (p + v2(1, 2)))
 
-def Path =
-    fun @concat(u, v) =
-        let r = [s = u.s .. "/" .. v.s]
-        r@meta = u@meta
-        r
-    end
+meta Path = def
+    fun @concat(u, v) = Path [s = u.s .. "/" .. v.s]
     fun @str u = "path:" .. u.s
 end
-fun path s =
-  let r = [s = s]; r@meta = Path; r
-end
+fun path s = Path [s = s]
 print (path "usr" .. path "local" .. path "bin")
 
 -- 4. grow literals [...], indexing g[i], mutation g[i] = v, append g:push v, auto-widening
@@ -102,11 +89,10 @@ for fi < fbuf.len do
 end
 print fsum
 
--- 5. User-defined Array @meta on top of `[...]` (`@concat`, `@str`)
-def Array =
+-- 5. User-defined Array `meta` on top of `[...]` (`@concat`, `@str`)
+meta Array = def
     fun @concat(u, v) =
-        grow out = ()
-        out@meta = u@meta
+        let out = Array (grow ())
         var i = 0
         for i < u.len do out:push u[i]; i = i + 1 end
         var j = 0
@@ -124,10 +110,8 @@ def Array =
         s .. "]"
     end
 end
-let arr1 = [10, 20, 30]
-arr1@meta = Array
-let arr2 = ["hi", v2(7, 8)]
-arr2@meta = Array
+let arr1 = Array [10, 20, 30]
+let arr2 = Array ["hi", v2(7, 8)]
 let arr3 = arr1 .. arr2
 print arr3
 print arr3[3]

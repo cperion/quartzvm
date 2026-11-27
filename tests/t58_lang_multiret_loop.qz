@@ -132,14 +132,13 @@ end
 print weighted
 
 -- 7. General `@iter` hook on a user-defined table/class!
-def Range =
-  fun new(cls, lo, hi) = [lo = lo, hi = hi, @meta = cls]
+meta Range = def
+  fun new(cls, lo, hi) = cls [lo = lo, hi = hi]
   fun @iter self =
     let hi = self.hi
     fun i do if i < hi then i + 1, i end end, self.lo
   end
 end
-Range@get = Range
 
 let rng = Range:new(10, 15)
 print (for acc = 0, x in rng do acc + x end)

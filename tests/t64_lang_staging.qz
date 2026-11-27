@@ -10,8 +10,8 @@ fun line s =
   out = out .. s .. "\n"
 end
 var ntemp = 0
-let SymM = []
-fun sym code = [code = code, @meta = SymM]
+meta SymM = []
+fun sym code = SymM [code = code]
 fun code v = if v is int then str v else v.code end
 SymM.@add = fun (a, b) do sym ("(" .. code a .. " + " .. code b .. ")") end
 SymM.@lt = fun (a, b) do sym ("(" .. code a .. " < " .. code b .. ")") end
@@ -30,8 +30,8 @@ SymM.@while = fun (c, phase, v) do
   else if phase == 2 then depth = depth - 1; line "}"
   else line ("return " .. code v .. ";") end end
 end
-let RangeM = []
-fun range(lo, hi) = [lo = lo, hi = hi, @meta = RangeM]
+meta RangeM = []
+fun range(lo, hi) = RangeM [lo = lo, hi = hi]
 RangeM.@for = fun (r, phase, v) do
   if phase == 0 then line ("for (int i = " .. code r.lo .. "; i < " .. code r.hi .. "; i++) {"); depth = depth + 1; sym "i"
   else if phase == 2 then depth = depth - 1; line "}"

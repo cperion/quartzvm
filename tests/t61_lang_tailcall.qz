@@ -51,9 +51,9 @@ end
 print caller 50
 
 -- 6. Tail call through `@call` metatable hook
-def Adder =
+meta Adder = def
   fun @call(self, x) = self.k + x
 end
-let add10 = [k = 10, @meta = Adder]
+let add10 = Adder [k = 10]
 fun tail_meta x = add10 x
 print tail_meta 32

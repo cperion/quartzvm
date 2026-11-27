@@ -1,0 +1,220 @@
+-- lib/ffi.qz — Unified Zero-Copy C FFI for Quartz
+--
+-- Shares `lib/c.qz`'s C type descriptors (`ffi.i32 == c.i32`, `ffi.f64 == c.f64`, `ffi.ptr == c.ptr`),
+-- computes native System V C struct layouts in pure Quartz, and binds directly to QuartzVM's
+-- unboxed `cptr` (`TAG_CPTR`), 16-byte-aligned `GK_RAW` C structs/arrays, and zero-spill
+-- `CALL_SYSV_*` / `CGET_*` / `CSET_*` LBBV JIT stencils.
+
+import lib.c
+
+let ACT      = @actor
+let PTR_SIZE = ACT.c_sizeof_ptr ()
+let CT_STRUCT = 16
+
+fun align_up(off: int, al: int): int =
+  let m = al - 1
+  (off + m) & (~m)
+end
+
+fun strip_qual ty =
+  var t = ty
+  for t is table and t.k == "qual" do t = t.inner end
+  t
+end
+
+fun ctype_id ty = ACT.c_ctype ty
+
+fun prim_size_align(ct: int) =
+  if ct == 0 then return [ sz = 0, al = 1 ] end
+  if ct >= 1 and ct <= 3 then return [ sz = 1, al = 1 ] end
+  if ct == 4 or ct == 5 then return [ sz = 2, al = 2 ] end
+  if ct == 6 or ct == 7 or ct == 10 then return [ sz = 4, al = 4 ] end
+  if ct == 8 or ct == 9 or ct == 11 then return [ sz = 8, al = 8 ] end
+  if ct == 12 or ct == 13 then return [ sz = PTR_SIZE, al = PTR_SIZE ] end
+  @.error "ffi: unsupported C type in layout"
+end
+
+meta StructTypeM = [
+  @str   = fun (self) do "cstruct<" .. self.cname .. ">" end,
+  @check = fun (self, v) do meta.of v == self._inst_meta end,
+  @call  = fun (self, init...) do
+    let s = ACT.c_new_struct self._cid
+    if init.len > 0 and init[0] != nil then
+      let src = init[0]
+      for f in @.fields src do s[f.name] = f.val end
+    end
+    s
+  end
+]
+
+fun layout_of ty =
+  let t = strip_qual ty
+  if t is table then
+    if meta.of t == StructTypeM then return [ sz = t._size, al = t._align ] end
+    if t.k == "arr" then
+      let sub = layout_of t.inner
+      return [ sz = sub.sz * t.n, al = sub.al ]
+    end
+    if t.k == "rec" and meta.of t == nil and t.fields != nil then
+      var off = 0
+      var max_al = 1
+      for f in t.fields do
+        let fl = layout_of f.ty
+        if fl.al > max_al then max_al = fl.al end
+        off = align_up(off, fl.al) + fl.sz
+      end
+      return [ sz = align_up(off, max_al), al = max_al ]
+    end
+  end
+  let ct = ctype_id t
+  if ct < 0 then @.error "ffi: unknown type in sizeof/alignof" end
+  prim_size_align ct
+end
+
+fun sizeof ty = (layout_of ty).sz
+fun alignof ty = (layout_of ty).al
+
+fun offsetof(ty, field_name: str): int =
+  let t = strip_qual ty
+  if not (t is table) or meta.of t != StructTypeM then @.error "ffi.offsetof: expected ffi.struct type" end
+  let off = t._offsets[field_name]
+  if off == nil then @.error ("ffi.offsetof: no field '" .. field_name .. "'") end
+  off
+end
+
+fun build_struct(name: str, spec) =
+  if not (spec is table) then @.error "ffi.struct: expected field specification table" end
+  let offsets = []
+  let cfields = grow ()
+  let rfields = grow ()
+  var off = 0
+  var max_al = 1
+  for f in @.fields spec do
+    let ft = strip_qual f.val
+    let fl = layout_of ft
+    if fl.al > max_al then max_al = fl.al end
+    off = align_up(off, fl.al)
+    offsets[f.name] = off
+    rfields:push [ name = f.name, ty = f.val ]
+    if ft is table and meta.of ft == StructTypeM then
+      cfields:push [ name = f.name, offset = off, ctype = CT_STRUCT, sub_cid = ft._cid ]
+    else if not (ft is table and ft.k == "arr") then
+      let ct = ctype_id ft
+      if ct <= 0 then @.error ("ffi.struct: unsupported field type for '" .. f.name .. "'") end
+      cfields:push [ name = f.name, offset = off, ctype = ct, sub_cid = 0 ]
+    end end
+    off = off + fl.sz
+  end
+  let total_sz = align_up(off, max_al)
+  let inst_meta = meta [
+    addr = fun (self) do cptr self end,
+    size = total_sz,
+    @str = fun (self) do "<" .. name .. " size=" .. str total_sz .. ">" end
+  ]
+  let cid = ACT.c_def_struct(inst_meta, total_sz, max_al, cfields)
+  StructTypeM [
+    k = "rec",
+    cname = "struct " .. name,
+    fields = rfields,
+    _cid = cid,
+    _size = total_sz,
+    _align = max_al,
+    _offsets = offsets,
+    _inst_meta = inst_meta
+  ]
+end
+
+let struct_word = meta [
+  @named = fun (self, name) do fun (spec) do build_struct(name, spec) end end,
+  @call  = fun (self, spec) do build_struct("anon", spec) end
+] []
+
+fun new_val ty =
+  let t = strip_qual ty
+  if t is table and meta.of t == StructTypeM then ACT.c_new_struct t._cid
+  else ACT.c_new_raw(sizeof t, nil) end
+end
+
+fun bytes(n: int) = ACT.c_new_raw(n, nil)
+
+fun view(src, ty, byte_off...) =
+  let off = if byte_off.len > 0 then byte_off[0] else 0 end
+  let t = strip_qual ty
+  let cid = if t is table and meta.of t == StructTypeM then t._cid else 0 end
+  ACT.c_view(src, off, sizeof t, cid)
+end
+
+fun array(ty, count: int) =
+  if count < 0 then @.error "ffi.array: negative count" end
+  let t = strip_qual ty
+  let stride = sizeof t
+  if t is table and meta.of t == StructTypeM then return ACT.c_new_carray(t._cid, count) end
+  let ct = ctype_id t
+  if ct <= 0 then @.error "ffi.array: unsupported element type" end
+  let m = meta [
+    @get = fun (self, idx) do
+      if not (idx is int) or idx < 0 or idx >= count then @.error "ffi.array: index out of bounds" end
+      ACT.c_read(self, idx * stride, ct)
+    end,
+    @set = fun (self, idx, val) do
+      if not (idx is int) or idx < 0 or idx >= count then @.error "ffi.array: index out of bounds" end
+      ACT.c_write(self, idx * stride, ct, val)
+    end
+  ]
+  ACT.c_new_raw(count * stride, m)
+end
+
+fun read_mem(src, ty, byte_off...) =
+  let off = if byte_off.len > 0 then byte_off[0] else 0 end
+  let t = strip_qual ty
+  if t is table and meta.of t == StructTypeM then return ACT.c_view(src, off, t._size, t._cid) end
+  let ct = ctype_id t
+  if ct <= 0 then @.error "ffi.read: unsupported type" end
+  ACT.c_read(src, off, ct)
+end
+
+fun write_mem(dst, ty, a, b...) =
+  let off = if b.len > 0 then a else 0 end
+  let val = if b.len > 0 then b[0] else a end
+  let t = strip_qual ty
+  let ct = ctype_id t
+  if ct <= 0 then @.error "ffi.write: unsupported type" end
+  ACT.c_write(dst, off, ct, val)
+end
+
+let null_ptr = cptr nil
+fun is_null p = p == nil or p == null_ptr
+fun addr x = cptr x
+fun ptr_add(p, byte_off: int) = ACT.c_ptr_add(p, byte_off)
+fun string_of(p, len...) = ACT.c_str(p, if len.len > 0 then len[0] else nil end)
+fun open_lib(path, spec) = (extern path) spec
+
+let ffi = [
+  -- Shared `lib/c.qz` C type vocabulary
+  void = c.void, bool = c.bool, char = c.char, schar = c.schar, uchar = c.uchar,
+  short = c.short, ushort = c.ushort, int = c.int, uint = c.uint,
+  long = c.long, ulong = c.ulong, llong = c.llong, ullong = c.ullong,
+  i8 = c.i8, u8 = c.u8, i16 = c.i16, u16 = c.u16,
+  i32 = c.i32, u32 = c.u32, i64 = c.i64, u64 = c.u64,
+  f32 = c.f32, f64 = c.f64, usize = c.usize, isize = c.isize,
+  uintptr = c.uintptr, intptr = c.intptr, cstr = c.cstr,
+  ptr = c.ptr, const = c.const, arr = c.arr,
+
+  -- Structs, layouts, zero-copy views & pointers
+  struct   = struct_word,
+  sizeof   = sizeof,
+  alignof  = alignof,
+  offsetof = offsetof,
+  new      = new_val,
+  bytes    = bytes,
+  view     = view,
+  array    = array,
+  read     = read_mem,
+  write    = write_mem,
+  null     = null_ptr,
+  is_null  = is_null,
+  addr     = addr,
+  ptr_add  = ptr_add,
+  string   = string_of,
+  open     = open_lib
+]

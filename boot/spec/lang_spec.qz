@@ -18,7 +18,7 @@ let KEYWORDS = [
 
 let BUILTINS = [
   "int", "dbl", "bool", "str", "table", "ptr", "val",
-  "void", "grow", "actor", "extern", "union", "string"
+  "void", "cptr", "grow", "actor", "extern", "union", "string", "meta"
 ]
 
 let QASM_RES = [

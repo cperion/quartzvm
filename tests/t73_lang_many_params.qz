@@ -28,11 +28,10 @@ fun outer k =                                                       -- lifted: 3
 end
 print outer 10
 
-def M =
+meta M = def
   fun many(self, a, b, c, d, e, f, g, h) = self.base + a + h       -- a method: 9 with the receiver
 end
-M@get = M
-let o = [base = 100, @meta = M]
+let o = M [base = 100]
 print o:many(1, 2, 3, 4, 5, 6, 7, 8)
 
 fun wide a b c d e f g h i j = a + j                                -- curried: every stage takes one

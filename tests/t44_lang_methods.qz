@@ -1,21 +1,19 @@
 -- t44: Lua/Microbe methods (`o:m a b`, `o:m ()`, `o:m`, chaining `o:m1:m2`)
---      with JIT-folded & inlined `@get` prototype dispatch
+--      with JIT-folded & inlined 3-step `meta` + `@get` dispatch
 
--- 1. Prototype methods on Vec2 (`Vec2@get = Vec2`)
-def Vec2 =
-    fun @call(cls, x: dbl, y: dbl) = [x = x, y = y, @meta = cls]
+-- 1. Prototype methods on Vec2 (3-step lookup: zero `@get` boilerplate!)
+meta Vec2 = def
     fun dot(self, o): dbl = self.x * o.x + self.y * o.y
     fun len2(self): dbl = self.x * self.x + self.y * self.y
-    fun add(self, o) = [x = self.x + o.x, y = self.y + o.y, @meta = self@meta]
-    fun scale(self, s) = [x = self.x * s, y = self.y * s, @meta = self@meta]
-    fun neg self = [x = -self.x, y = -self.y, @meta = self@meta]
+    fun add(self, o) = Vec2 [x = self.x + o.x, y = self.y + o.y]
+    fun scale(self, s) = Vec2 [x = self.x * s, y = self.y * s]
+    fun neg self = Vec2 [x = -self.x, y = -self.y]
     fun @str self = "(" .. self.x .. "," .. self.y .. ")"
 end
-Vec2@meta = [@call = Vec2@call]
-Vec2@get  = Vec2
+fun vec2(x: dbl, y: dbl) = Vec2 [x = x, y = y]
 
-let v1 = Vec2(3.0, 4.0)
-let v2 = Vec2(1.0, 2.0)
+let v1 = vec2(3.0, 4.0)
+let v2 = vec2(1.0, 2.0)
 print (v1:dot v2)
 print (v1:len2 ())
 print v1:len2
@@ -26,25 +24,23 @@ print (v1:neg:scale 3.0)
 var calls = 0
 fun make_v(x, y) =
     calls = calls + 1
-    Vec2(x, y)
+    vec2(x, y)
 end
 print ((make_v(2.0, 3.0)):dot v2)
 print calls
 
--- 2. Multi-hop prototype inheritance (`Dog` -> `Animal`)
-def Animal =
+-- 2. Multi-hop prototype inheritance (`Dog` -> `Animal` via `@get = Animal`)
+meta Animal = def
     fun greet(self, who) = self.name .. " greets " .. who
     fun legs self = 4
 end
-Animal@get = Animal
 
-def Dog =
+meta Dog = def
+    @get = Animal
     fun speak self = self.name .. ": woof"
-    @meta = [@get = Animal]
 end
-Dog@get = Dog
 
-let rex = [name = "Rex", @meta = Dog]
+let rex = Dog [name = "Rex"]
 print rex:speak
 print (rex:greet "world")
 print rex:legs
@@ -64,11 +60,9 @@ Counter:apply:
     print (n + 100)
 end
 
--- 4. Methods on `string` (`grow(u8)` with `@meta = string`)
-string@get = string
+-- 4. Methods on `string` (`grow(u8)` with `string` meta — zero `string@get = string` needed!)
 string.slice = fun (self, start, len) do
-    let out = grow.u8 0
-    out@meta = string
+    let out = string (grow.u8 0)
     var i = 0
     for i < len do
         out:push self[start + i]

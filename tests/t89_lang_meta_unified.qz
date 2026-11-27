@@ -1,0 +1,113 @@
+-- t89: unified `meta` word, `@` hooks, 3-step lookup, nominal `is`/type-checking, `meta.of`, `meta.clear`
+
+-- 1. Named `meta` with methods + `@` hooks (zero `@get` boilerplate!)
+meta Vec2 = def
+  fun norm2(self): dbl = self.x * self.x + self.y * self.y
+  fun shift(self, dx: dbl, dy: dbl) = (meta.of self) [x = self.x + dx, y = self.y + dy]
+  fun @add(a, b) = (meta.of a) [x = a.x + b.x, y = a.y + b.y]
+  fun @eq(a, b)  = a.x == b.x and a.y == b.y
+  fun @str(self) = "(" .. self.x .. "," .. self.y .. ")"
+end
+
+print Vec2
+print (meta [])
+
+Vec2 origin = [x = 0.0, y = 0.0]
+let p = Vec2 [x = 3.0, y = 4.0]
+print p
+print (p:norm2 ())
+print (origin + p == Vec2 [x = 3.0, y = 4.0])
+print (p is Vec2)
+print ([x = 3.0, y = 4.0] is Vec2)
+print (42 is Vec2)
+print (nil is Vec2)
+print (meta.of p == Vec2)
+print (meta.of [x = 1] == nil)
+print (meta.of 42 == nil)
+
+-- `@`-prefixed fields on M (like `@name` or `@str`) never leak as public fields on instances!
+print (p["@name"] == nil)
+print (p["@str"] == nil)
+
+-- 2. Typed parameter `x: Vec2` + JIT `GUARD_SHAPE` + hot loop construction
+fun step_sum(n: int, v: Vec2): dbl =
+  var acc = 0.0
+  var cur = v
+  var i = 0
+  for i < n do
+    cur = cur:shift(1.0, -0.5)
+    if cur is Vec2 then acc = acc + cur:norm2 () end
+    i = i + 1
+  end
+  acc
+end
+print (step_sum(50, origin))
+
+-- 3. Flat `..Vec2` composition into `Vec3`
+meta Vec3 = def
+  ..Vec2
+  fun norm3(self): dbl = self:norm2 () + self.z * self.z
+  fun @str(self) = "(" .. self.x .. "," .. self.y .. "," .. self.z .. ")"
+end
+print Vec3
+let p3 = Vec3 [x = 1.0, y = 2.0, z = 2.0]
+print p3
+print (p3:norm3 ())
+print (p3 is Vec3)
+print (p3 is Vec2)
+
+-- 4. Refinement `meta` with custom `@check`
+meta Positive = def
+  fun @check(self, v) = v is int and v > 0
+end
+fun take_pos(n: Positive): int = n * 2
+print (5 is Positive)
+print (0 is Positive)
+print (-3 is Positive)
+print ("hi" is Positive)
+print (take_pos 21)
+
+-- 5. 3-step lookup: own field > own method on M > fallback `M.@get` (closure and table)
+meta Bag = def
+  fun count(self) = self._n
+  fun @get(self, k) =
+    if k == "magic" then 777
+    else self._items[k] end
+  end
+  fun @set(self, k, v) =
+    self._n = self._n + 1
+    self._items[k] = v
+  end
+end
+let bag = Bag [_n = 0, _items = []]
+bag.a = 10
+bag["b"] = 20
+print (bag:count ())
+print bag.a
+print bag["b"]
+print bag.magic
+print bag._n
+
+let parent = Vec2 [x = 5.0, y = 12.0, tag = "base"]
+let child = meta [@get = parent] [extra = 99]
+print child.extra
+print child.tag
+print (child:norm2 ())
+
+-- 6. `string` as a `meta` on `grow.u8`, plus `meta.clear` and `meta nil`
+let raw_g = grow.u8 0
+raw_g:push 65; raw_g:push 66
+print (raw_g is string)
+let s_g = string raw_g
+print (s_g is string)
+print s_g
+print ("hello" is string)
+
+let stripped = meta.clear [..p]
+print (stripped is Vec2)
+print (meta.of stripped == nil)
+print stripped.x
+
+let stripped2 = meta nil [..p]
+print (meta.of stripped2 == nil)
+print stripped2.y

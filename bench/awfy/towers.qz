@@ -1,8 +1,8 @@
 -- AWFY Towers (ported from are-we-fast-yet/benchmarks/Lua/towers.lua)
 fun create_disk size = [size = size, next = nil]
 
-def Towers =
-  fun new cls = [piles = nil, moves_done = 0, @meta = cls]
+meta Towers = def
+  fun new cls = cls [piles = nil, moves_done = 0]
   fun push_disk(self, disk, pile) =
     let top = self.piles[pile]
     if top != nil then
@@ -48,7 +48,6 @@ def Towers =
     self.moves_done
   end
 end
-Towers@get = Towers
 
 let bench = Towers:new()
 var ok = true

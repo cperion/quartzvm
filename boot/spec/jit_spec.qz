@@ -38,10 +38,23 @@ let JIT_UOPS_A = [
   "UOP_LOAD_FP", "UOP_LOAD_FP_F", "UOP_LOAD_FP_F2", "UOP_LOAD_FP_P",
   "UOP_BUMP_EPOCH", "UOP_SAVE_EPOCH_FP", "UOP_CHECK_EPOCH_FP",
   "UOP_STORE_FP", "UOP_STORE_FP_IMM", "UOP_BR_TRUTHY", "UOP_BR_FALSY",
-  "UOP_GUARD_NIL", "UOP_GUARD_BOOL", "UOP_GUARD_CLOSURE", "UOP_GUARD_ACTOR",
-  "UOP_GUARD_ACTOR_K", "UOP_CALL_FFI_D_D", "UOP_CALL_FFI_DD_D",
-  "UOP_CALL_FFI_I_I", "UOP_CALL_FFI_II_I", "UOP_CALL_FFI_G_D", "UOP_CALL_FFI_GI_D",
+  "UOP_GUARD_NIL", "UOP_GUARD_BOOL", "UOP_GUARD_CLOSURE", "UOP_GUARD_ACTOR", "UOP_GUARD_CPTR",
+  "UOP_GUARD_ACTOR_K",
+  "UOP_CALL_SYSV_I", "UOP_CALL_SYSV_F", "UOP_CALL_SYSV_F32", "UOP_CALL_SYSV_V",
   "UOP_CALL_CSTRUCT", "UOP_ALLOC_GROW",
+  "UOP_BOX_CPTR", "UOP_BOX_BOOL", "UOP_BOX_I64", "UOP_BOX_U64",
+  "UOP_UNBOX_BOOL", "UOP_UNBOX_I64_NUM", "UOP_UNBOX_U64_NUM",
+  "UOP_SX_I8", "UOP_ZX_U8", "UOP_SX_I16", "UOP_ZX_U16", "UOP_SX_I32_64", "UOP_ZX_U32_64",
+  "UOP_F64_TO_F32_BITS", "UOP_GROW_DATA", "UOP_ACTOR_STATE",
+  "UOP_CGET_I8", "UOP_CGET_U8", "UOP_CGET_I16", "UOP_CGET_U16", "UOP_CGET_I32",
+  "UOP_CGET_U32", "UOP_CGET_I64", "UOP_CGET_U64", "UOP_CGET_F32", "UOP_CGET_F64", "UOP_CGET_CPTR",
+  "UOP_CSET_I8", "UOP_CSET_I16", "UOP_CSET_I32", "UOP_CSET_I64", "UOP_CSET_U64",
+  "UOP_CSET_F32", "UOP_CSET_F64", "UOP_CSET_CPTR", "UOP_GROW_GET_CSTRUCT",
+  "UOP_GROW_GET_ELEM_PTR", "UOP_MAT_CVIEW",
+  "UOP_PGET_I8", "UOP_PGET_U8", "UOP_PGET_I16", "UOP_PGET_U16", "UOP_PGET_I32",
+  "UOP_PGET_U32", "UOP_PGET_I64", "UOP_PGET_U64", "UOP_PGET_F32", "UOP_PGET_F64", "UOP_PGET_CPTR",
+  "UOP_PSET_I8", "UOP_PSET_I16", "UOP_PSET_I32", "UOP_PSET_I64", "UOP_PSET_U64",
+  "UOP_PSET_F32", "UOP_PSET_F64", "UOP_PSET_CPTR",
   "UOP_ALLOC_GROW_S0", "UOP_ALLOC_TABLE_S0", "UOP_SCOPE_ENTER_0", "UOP_SCOPE_EXIT_0", "UOP_SCOPE_EXIT_AUD_0",
   "UOP_ALLOC_GROW_S1", "UOP_ALLOC_TABLE_S1", "UOP_SCOPE_ENTER_1", "UOP_SCOPE_EXIT_1", "UOP_SCOPE_EXIT_AUD_1",
   "UOP_GROW_SET_U8_K", "UOP_GROW_SET_I32_K", "UOP_GROW_SET_VAL_K",
@@ -145,6 +158,16 @@ fun UFFG(b, d, a, s)     = b + (d * NFREGS_I + a) * NREGS_I + s
 fun UGFFF(b, d, a, x, s) = b + ((d * NFREGS_I + a) * NFREGS_I + x) * NFREGS_I + s
 fun FBIT(k)              = c.lit(c.u32, "1u") << (c.lit(c.int, "16") + k)
 fun TOS(js, p)           = c.lit(c.int, "REG_T0") + c.int (js.depth) - 1 - p
+
+-- Eternal K_SHAPE predicates (ObjActor.h.aux and GK_RAW ObjGrow.h.aux never mutate at runtime)
+fun is_eternal_shape(s) =
+  c.int (s.tag) == c.lit(c.int, "TG_ACTOR") or
+  (c.int (s.tag) == c.lit(c.int, "TG_GROW") and
+    ((s.u.shape & c.u32 255) == c.lit(c.u32, "GK_RAW") or (s.u.shape & c.u32 255) == c.lit(c.u32, "GK_CARRAY")))
+end
+fun is_mut_shape(s) =
+  c.int (s.kind) == c.lit(c.int, "K_SHAPE") and not (is_eternal_shape s)
+end
 
 -- Staged representation-aware store switch (eliminates 8 copy-pasted switches in jit.c)
 -- `ops` = [ box_base, int_base, ptr_base, f_base ]
@@ -454,6 +477,8 @@ let JIT_SPEC = [
   U1 = U1, U2 = U2, U3 = U3, UFG = UFG, UGF = UGF, UFF = UFF, UFFF = UFFF,
   UFGG = UFGG, UGGF = UGGF, UFFG = UFFG, UGFFF = UGFFF,
   FBIT = FBIT, TOS = TOS,
+  is_eternal_shape = is_eternal_shape,
+  is_mut_shape = is_mut_shape,
   emit_store_rep = emit_store_rep,
   emit_uop_try_fuse = emit_uop_try_fuse
 ]

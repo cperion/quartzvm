@@ -55,3 +55,21 @@ int32_t start_c_producer(void* vm_actor, int32_t count) {
     pthread_detach(thr);
     return count;
 }
+
+/* 5. Multi-register mixed SysV ABI + zero-copy in-place C struct helpers for `lib/ffi.qz` */
+int8_t   ffi_neg_i8(uint8_t x) { return (int8_t)x; }
+uint16_t ffi_u16_add(uint16_t a, uint16_t b) { return (uint16_t)(a + b); }
+float    ffi_fma_f32(float a, float b, float c) { return a * b + c; }
+
+double ffi_mix_abi(int8_t a, uint16_t b, float c, int64_t d, double e, const int32_t* p) {
+    int32_t pv = p ? (p[0] + p[1]) : -100;
+    return (double)a + (double)b + (double)c + (double)d + e + (double)pv;
+}
+
+void step_body_inplace(BodyOut* b, double dt, int32_t steps) {
+    for (int32_t i = 0; i < steps; i++) {
+        b->vy -= 9.8 * dt;
+        b->x  += b->vx * dt;
+        b->y  += b->vy * dt;
+    }
+}

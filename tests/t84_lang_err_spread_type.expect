@@ -1,0 +1,3 @@
+error: table spread `..` expects a table, got int
+  at @.spread
+  at main (tests/t84_lang_err_spread_type.qz:1)

@@ -104,6 +104,7 @@ c.unit lang = do
     if op == "obj.get.s sym.@and"    then asm_fn_op(f.fid, BC_GETF, i32 SYM_AT_AND); return nil end
     if op == "obj.get.s sym.@or"     then asm_fn_op(f.fid, BC_GETF, i32 SYM_AT_OR); return nil end
     if op == "obj.get.s sym.error"   then asm_fn_op(f.fid, BC_GETF, i32 (asm_intern_sym "error")); return nil end
+    if op == "obj.get.s sym.spread"  then asm_fn_op(f.fid, BC_GETF, i32 (asm_intern_sym "spread")); return nil end
     if op == "obj.get.s sym.v"       then asm_fn_op(f.fid, BC_GETF, i32 (asm_intern_sym "v")); return nil end
     if op == "obj.set.s sym.v"       then asm_fn_op(f.fid, BC_SETF, i32 (asm_intern_sym "v")); return nil end
     if op == "pop.r r0"              then asm_fn_opr(f.fid, BC_POP_R, 0, 0); return nil end
@@ -382,6 +383,9 @@ c.unit lang = do
         for isalnum(int (u8 (s[n]))) != 0 or s[n] == char 95 do n = n + 1 end
         if n > 40 then lerr(line, "meta name too long") end
         memcpy(t.s, s, usize n); t.s[n] = char 0
+        if strcmp(t.s, "@meta") == 0 then
+          lerr(line, "`@meta` is not valid syntax; use `meta` to declare or attach a metatable, `meta.of` to inspect it, and `meta.clear` (or `meta nil`) to clear it")
+        end
         s = s + n; t.k = TK_META
         push_tok(t, cap_p); continue ()
       end
@@ -510,7 +514,7 @@ c.unit lang = do
   complete Var [
     name = arr char 48, fn = ptr Fn, kind = int,
     home = int, idx = int,
-    is_var = int, boxed = int, worded = int, selfref = int,
+    is_var = int, boxed = int, worded = int, selfref = int, is_open = u8,
     sfn = ptr Fn,                -- kind V_NONE: the function the name is bound to, or (null) a constant:
     cval = Val,                  --   an `@load` environment's value
     top = int, is_float = u8,
@@ -669,7 +673,8 @@ c.unit lang = do
     let v = bind(name, select(top != 0, V_GLOBAL, V_LOCAL))
     if top != 0 then
       v.top = 1
-      snprintf(v.gname, 48, "%s__%s%d", name, tag, gcount)
+      let gprefix = select(u8 (name[0]) < u8 32, cstr (name + 1), name)
+      snprintf(v.gname, 48, "%s__%s%d", gprefix, tag, gcount)
       gcount = gcount + 1
     end
     v
@@ -753,26 +758,65 @@ c.unit lang = do
   end
 
   static fun resolve(name: cstr, line: int): ptr Node =
+    var (arr (ptr Var) 64) cands = zero
+    var (arr u8 64) from_let = zero
+    var int nc = 0
+    var (ptr Node) term = null
     var (ptr Var) v = scope
     for v != null do
-      if strcmp(v.name, name) == 0 then
-        let n = mk(N_VAR, line); n.vr = v; return n
-      end
+      if v.is_open != 0 then
+        if nc >= 64 then lerr(line, "too many nested opened tables") end
+        cands[nc] = v; from_let[nc] = 1; nc = nc + 1
+      else if strcmp(v.name, name) == 0 then
+        let n = mk(N_VAR, line); n.vr = v; term = n; break ()
+      end end
       v = v.next
     end
-    var (ptr Fn) ob = cur
-    for ob != null and ob.openvar == null do ob = ob.parent end
-    if ob != null then
-      let o = mk(N_VAR, line); o.vr = ob.openvar
+    if term == null then
+      var (ptr Fn) ob = cur
+      for ob != null do
+        if ob.openvar != null then
+          if nc >= 64 then lerr(line, "too many nested opened tables") end
+          cands[nc] = ob.openvar; from_let[nc] = 0; nc = nc + 1
+        end
+        ob = ob.parent
+      end
+      if (nc == 0 or from_let[nc - 1] != 0) and is_builtin_name name != 0 then
+        let g = mk(N_GETF, line); g.a = mk(N_META_ROOT, line); snprintf(g.name, 48, "%s", name)
+        term = g
+      end
+    end
+    if term == null and nc == 0 then
+      lerr(line, "unknown name '%s'", name)
+      return null
+    end
+    if nc == 0 then return term end
+    var (ptr Node) acc = term
+    var int idx = nc - 1
+    if acc == null then
+      let o = mk(N_VAR, line); o.vr = cands[idx]
       let g = mk(N_GETF, line); g.a = o; snprintf(g.name, 48, "%s", name)
-      return g
+      g.op = int (from_let[idx])
+      acc = g
+      idx = idx - 1
     end
-    if is_builtin_name name != 0 then
-      let g = mk(N_GETF, line); g.a = mk(N_META_ROOT, line); snprintf(g.name, 48, "%s", name)
-      return g
+    for idx >= 0 do
+      let o = mk(N_VAR, line); o.vr = cands[idx]
+      let g = mk(N_GETF, line); g.a = o; snprintf(g.name, 48, "%s", name)
+      let tv = bind_detached (hidden_name "fb")
+      let r1 = mk(N_VAR, line); r1.vr = tv
+      let r2 = mk(N_VAR, line); r2.vr = tv
+      let ne = mk(N_BIN, line); ne.op = B_NE; ne.a = r1; ne.b = mk(N_NIL, line)
+      let th = mk(N_SEQ, line); th.n = 1
+      th.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node))); th.v[0] = r2
+      let el = mk(N_SEQ, line); el.n = 1
+      el.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node))); el.v[0] = acc
+      let ifn = mk(N_IF, line); ifn.a = ne; ifn.b = th; ifn.c = el
+      let ln = mk(N_LETIN, line); ln.vr = tv; ln.a = g; ln.b = ifn
+      acc = ln
+      idx = idx - 1
     end
-    lerr(line, "unknown name '%s'", name)
-    null
+    acc
   end
 
   -- Staged hook scanner (`switch (m[1])`)
@@ -1072,6 +1116,7 @@ c.unit lang = do
 
   static fun is_table_entry(p: int): int =
     if is_fn_def_any p != 0 or is_def_table_any p != 0 or is_head_def_any p != 0 then return 1 end
+    if tk[p].k == TK_OP and strcmp(tk[p].s, "..") == 0 then return 1 end
     if tk[p].k == TK_OP and strcmp(tk[p].s, ".") == 0 and tk[p + 1].k == TK_ID then return 1 end
     if tk[p].k != TK_ID and tk[p].k != TK_META then return 0 end
     if tk[p + 1].k == TK_OP and strcmp(tk[p + 1].s, "=") == 0 then return 1 end
@@ -1246,6 +1291,18 @@ c.unit lang = do
     skip_nl ()
     let o = mk(N_OBJ, line)
     for select(brackets != 0, isop "]" == 0, iskw "end" == 0 and iskw "endall" == 0) do
+      if isop ".." != 0 then
+        pos = pos + 1; skip_nl ()
+        o.v = (ptr (ptr Node)) (realloc(o.v, sizeof (ptr Node) * usize (o.n + 1)))
+        o.names = (ptr NameBuf) (realloc(o.names, sizeof NameBuf * usize (o.n + 1)))
+        o.names[o.n].s[0] = char 0
+        o.v[o.n] = parse_expr (); o.n = o.n + 1
+        o.op = 1
+        skip_nl ()
+        if isop "," != 0 then pos = pos + 1 end
+        skip_nl ()
+        continue ()
+      end
       if is_fn_def_any pos != 0 then
         let fline = peek().line
         o.v = (ptr (ptr Node)) (realloc(o.v, sizeof (ptr Node) * usize (o.n + 1)))
@@ -1781,6 +1838,22 @@ c.unit lang = do
 
   static fun parse_let(allow_stmt: int, is_var: int): ptr Node =
     let line = peek().line; pos = pos + 1
+    if isop ".." != 0 then
+      if is_var != 0 then lerr(line, "`var ..` is not supported: use `let ..expr`") end
+      pos = pos + 1; skip_nl ()
+      var (ptr Node) init = parse_expr ()
+      let tbl_ty = mk(N_GETF, line); tbl_ty.a = mk(N_META_ROOT, line); snprintf(tbl_ty.name, 48, "table")
+      let chk = mk(N_CHECK, line); chk.a = init; chk.b = tbl_ty; init = chk
+      let has_in = iskw "in"
+      let v = bind_binding(hidden_name "open", int (lines_depth == 0 and cur.is_main != 0 and has_in == 0), "o")
+      v.is_open = 1
+      if has_in != 0 then
+        if v.kind == V_GLOBAL then lerr(line, "internal: global binding with in") end
+        return parse_let_in_body(v, init, line)
+      end
+      if allow_stmt == 0 then lerr(line, "a `let ..` inside an expression needs `in … end`") end
+      let n = mk(N_LET, line); n.vr = v; n.a = init; return n
+    end
     if is_head_def pos != 0 then return parse_head_def(allow_stmt, select(is_var != 0, 2, 1)) end
     if peek().k != TK_ID then lerr(line, "expected a name after %s", select(is_var != 0, "var", "let")) end
     let nt = peek ()
@@ -1930,7 +2003,8 @@ c.unit lang = do
     var (ptr Node) ty = null
     if isop ":" != 0 then pos = pos + 1; ty = parse_type () end
     expect_op "="; skip_nl ()
-    if bindk != 0 and out != null and fn_literal_ahead () != 0 then
+    -- a function literal or a `def` table sees its own name: their `fun` bodies run after the binding is stored
+    if bindk != 0 and out != null and (fn_literal_ahead () != 0 or iskw "def" != 0) then
       let v = bind_binding(name, int (lines_depth == 0 and cur.is_main != 0), "h")
       v.is_var = int (bindk == 2); v.selfref = 1; v.worded = 1; out[0] = v
     end
@@ -1962,6 +2036,15 @@ c.unit lang = do
     finish_decl(v, init, line, allow_stmt, name)
   end
 
+  static fun subst_var(n: ptr Node, old_v: ptr Var, new_v: ptr Var): void =
+    if n == null or n.k == N_FN then return end
+    if n.vr == old_v then n.vr = new_v end
+    subst_var(n.a, old_v, new_v); subst_var(n.b, old_v, new_v); subst_var(n.c, old_v, new_v)
+    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
+      for i in range(0, n.n) do subst_var(n.v[i], old_v, new_v) end
+    end
+  end
+
   static fun copy_node(n: ptr Node): ptr Node =
     if n == null then return null end
     let c = mk(n.k, n.line)
@@ -1972,6 +2055,11 @@ c.unit lang = do
     if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_COPY) then
       c.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * usize (select(n.n != 0, n.n, 1))))
       for i in range(0, n.n) do c.v[i] = copy_node (n.v[i]) end
+    end
+    if c.k == N_LETIN and c.vr != null and c.vr.fn != null and c.vr.fn != cur then
+      let nv = bind_detached (c.vr.name)
+      subst_var(c.b, c.vr, nv)
+      c.vr = nv
     end
     c
   end
@@ -2228,6 +2316,7 @@ c.unit lang = do
       return ma
     end
     if e.k == N_GETF then
+      if e.op != 0 then lerr(line, "cannot assign to a name opened by `let ..`: assign via the table field or declare a `var`") end
       pos = pos + 1; skip_nl ()
       let s = mk(N_SETF, line); s.a = e.a; snprintf(s.name, 48, "%s", e.name); s.b = parse_expr ()
       return s
@@ -2281,7 +2370,7 @@ c.unit lang = do
         let line = peek().line; pos = pos + 1; skip_nl ()
         for i in range(0, t.n) do
           let lhs = t.v[i]
-          let ok = lhs.k == N_DISCARD or lhs.k == N_GETF or lhs.k == N_GETI or
+          let ok = lhs.k == N_DISCARD or (lhs.k == N_GETF and lhs.op == 0) or lhs.k == N_GETI or
             (lhs.k == N_VAR and lhs.vr.is_var != 0) or
             (lhs.k == N_UPV and lhs.vr != null and lhs.vr.is_var != 0)
           if not ok then lerr(line, "only fields, grow elements, `_`, and `var` names can be assigned") end
@@ -2622,7 +2711,11 @@ c.unit lang = do
         r = int (n.tail == 0) | has_call (n.a)
         for i in range(0, n.n) do r = r | has_call (n.v[i]) end
       end
-      case(N_SEQ, N_OBJ, N_ARR, N_TUPLE):
+      case(N_OBJ):
+        if n.op != 0 then r = 1 end
+        for i in range(0, n.n) do r = r | has_call (n.v[i]) end
+      end
+      case(N_SEQ, N_ARR, N_TUPLE):
         for i in range(0, n.n) do r = r | has_call (n.v[i]) end
       end
       case(N_MASSIGN):
@@ -2658,7 +2751,11 @@ c.unit lang = do
           if n.vars[i] != null and n.vars[i].kind == V_GLOBAL then r = 1 end
         end
       end
-      case(N_SEQ, N_OBJ, N_ARR, N_TUPLE):
+      case(N_OBJ):
+        if n.op != 0 then r = 1 end
+        for i in range(0, n.n) do r = r | has_eff (n.v[i]) end
+      end
+      case(N_SEQ, N_ARR, N_TUPLE):
         for i in range(0, n.n) do r = r | has_eff (n.v[i]) end
       end
       default do r = has_eff (n.a) | has_eff (n.b) | has_eff (n.c) end
@@ -2783,7 +2880,11 @@ c.unit lang = do
         let xa = maxcall (n.a); if xa > r then r = xa end
         for i in range(0, n.n) do let x = maxcall (n.v[i]); if x > r then r = x end end
       end
-      case(N_SEQ, N_OBJ, N_ARR, N_TUPLE):
+      case(N_OBJ):
+        if n.op != 0 then r = 2 end
+        for i in range(0, n.n) do let x = maxcall (n.v[i]); if x > r then r = x end end
+      end
+      case(N_SEQ, N_ARR, N_TUPLE):
         for i in range(0, n.n) do let x = maxcall (n.v[i]); if x > r then r = x end end
       end
       case(N_MASSIGN):
@@ -4039,6 +4140,40 @@ c.unit lang = do
     let tb = f.maxL + f.ntemp; var int nt = 0
     var (arr int 256) heavy = zero
     if n.n > 256 then lerr(n.line, "more than 256 fields in one constructor") end
+    if n.op != 0 then
+      if f.sd != 0 then fprintf(stderr, "internal: spread obj at depth %d in %s\n", f.sd, f.name); exit 3 end
+      var int last_sp = -1
+      for i in range(0, n.n) do if n.names[i].s[0] == char 0 then last_sp = i end end
+      for i in range(0, n.n) do
+        if i <= last_sp or has_call (n.v[i]) != 0 or need (n.v[i]) > 1 then
+          let t = temp f; nt = nt + 1
+          gen(f, n.v[i], 1); Ef(f, "pop.l %d", t); pop(f, 1)
+          heavy[i] = t + 1
+        end
+      end
+      let tobj = temp f; nt = nt + 1
+      let stk = sa_alloc_stack(f, n)
+      if stk >= 0 then asm_fn_op(f.fid, BC_NEWOBJ_S, i32 stk) else E0(f, "obj.new ()") end
+      push f; Ef(f, "pop.l %d", tobj); pop(f, 1)
+      for i in range(0, last_sp + 1) do
+        if n.names[i].s[0] == char 0 then
+          Ef(f, "push.l %d", tobj); E0(f, "pop.r r0")
+          Ef(f, "push.l %d", heavy[i] - 1); E0(f, "pop.r r1")
+          E0(f, "global.get __meta"); E0(f, "obj.get.s sym.spread")
+          E0(f, "call_s.s 2")
+        end
+      end
+      Ef(f, "push.l %d", tobj); push f
+      for i in range(0, n.n) do
+        if n.names[i].s[0] != char 0 then
+          E0(f, "dup ()"); push f
+          if heavy[i] != 0 then Ef(f, "push.l %d", heavy[i] - 1); push f else gen(f, n.v[i], 1) end
+          Ef(f, "obj.set.s sym.%s", n.names[i].s); pop(f, 2)
+        end
+      end
+      untemp(f, nt)
+      return
+    end
     for i in range(0, n.n) do
       if has_call (n.v[i]) != 0 or need (n.v[i]) > 1 then
         heavy[i] = tb + nt; nt = nt + 1; temp f
@@ -4806,6 +4941,8 @@ c.unit lang = do
     sa_apply(e, SC_BIND, v, null, 0)
   end
   static fun sa_site(n: ptr Node): void =
+    -- a new site: uses recorded before it was walked missed it, so the fixpoint walks again
+    if n.sa_gen != sa_f.sa_gen or n.sa_site == 0 then sa_changed = 1 end
     if n.sa_gen != sa_f.sa_gen then
       n.sa_gen = sa_f.sa_gen; n.sa_esc = 0; n.sa_ret = 0; n.sa_out = 0; n.sa_k = 0
     end

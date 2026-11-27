@@ -23,7 +23,10 @@ c.unit grow_mod = do
   export var (ptr ObjTable) g_type_meta   = null
   export var (ptr ObjTable) g_arrow_meta  = null
   export var (ptr ObjTable) g_union_meta  = null
-  var (arr (ptr ObjTable) 12) g_prim_types = zero
+  export var (ptr ObjTable) g_meta_type   = null
+  export var (ptr ObjTable) g_meta_named_meta = null
+  export var (ptr ObjClosure) g_meta_clear_clo = null
+  var (arr (ptr ObjTable) 16) g_prim_types = zero
   var (ptr ObjClosure) g_union_fallback_clo = null
   var (ptr ObjClosure) g_union_check_clo    = null
   var (ptr ObjClosure) g_variant_check_clo  = null
@@ -86,7 +89,7 @@ c.unit grow_mod = do
       widen_dbl = false ]
   ]
 
-  fun elem_size k = select(k == u8 GK_U8, u32 1, select(k == u8 GK_I32, u32 4, u32 8))
+  fun elem_size k = select(k == u8 GK_U8 or k == u8 GK_RAW, u32 1, select(k == u8 GK_I32, u32 4, u32 8))
 
   static fun alloc_raw(bytes: u32, roots: ptr GcRoots): ptr ObjRaw =
     let r = (ptr ObjRaw) (gc_alloc(u32 (sizeof ObjRaw) + bytes, roots))
@@ -114,12 +117,17 @@ c.unit grow_mod = do
         if kind == u8 GK_VAL then
           let a = alloc_val_buf(cap, roots)
           g.buf = ref (a.h); g.data = a.v; g.cap = cap
+        else if kind == u8 GK_RAW then
+          let r = alloc_raw(cap + 16, roots)
+          let p = (ptr void) ((uintptr (r.data) + usize 15) & ~usize 15)
+          if cap != 0 then memset(p, 0, usize cap) end
+          g.buf = ref (r.h); g.data = p; g.cap = cap; g.len = cap
         else if kind != u8 GK_EMPTY then
           let bytes = cap * elem_size kind + select(kind == u8 GK_U8, u32 1, u32 0)
           let r = alloc_raw(bytes, roots)
           if bytes != 0 then memset(r.data, 0, usize bytes) end
           g.buf = ref (r.h); g.data = r.data; g.cap = cap
-        end end
+        end end end
       end)
     end
     g
@@ -225,9 +233,14 @@ c.unit grow_mod = do
         let idx = shape_find(t.h.aux, sym)
         if idx >= 0 then return slot_of(t, u32 idx) end
       end
+      let pub = int (has_sym != 0 and g_prog != null and sym < g_prog.nsyms and g_prog.syms[sym][0] != char "@")
       var (ptr ObjTable) m = shape_meta (t.h.aux)
       for hop in range(0, 16) do
-        if m == null then break () end
+        if m == null or m == g_meta_type then break () end
+        if pub != 0 then
+          let midx = shape_find(m.h.aux, sym)
+          if midx >= 0 then return slot_of(m, u32 midx) end
+        end
         let gh_v = table_get(m, SYM_AT_GET)
         if not (is_ptr gh_v) then break () end
         let gh = as_hdr gh_v
@@ -237,11 +250,13 @@ c.unit grow_mod = do
         end
         if gh.type == OBJ_TABLE then
           let gt = obj_as(ObjTable, gh)
-          if has_sym != 0 then
+          if has_sym != 0 and (pub != 0 or shape_meta (gt.h.aux) != g_meta_type) then
             let idx = shape_find(gt.h.aux, sym)
             if idx >= 0 then return slot_of(gt, u32 idx) end
           end
-          m = shape_meta (gt.h.aux)
+          if gt == m then break () end
+          let gm = shape_meta (gt.h.aux)
+          m = select(gm != null and gm != g_meta_type, gm, select(shape_find(gt.h.aux, SYM_AT_GET) >= 0, gt, (ptr ObjTable) null))
           continue ()
         end
         break ()
@@ -250,6 +265,33 @@ c.unit grow_mod = do
       vm_error "cannot index table without @get hook"
     end
     let g = as_grow(gv, "index")
+    if (g.h.aux & 255) == GK_CARRAY then
+      if not (is_int iv) then vm_error "grow index must be an int" end
+      return cstruct_elem_get(g, as_int iv, roots)
+    end
+    if (g.h.aux & 255) == GK_RAW then
+      if (g.h.aux >> 8) != 0 then
+        var u32 sym = 0
+        if str_key_sym(iv, ref sym) != 0 then
+          let cs = cstruct_by_aux (g.h.aux)
+          var Val fv = V_NIL
+          if cs != null and cstruct_get_field(g, cs, sym, roots, ref fv) != 0 then return fv end
+          if g.meta != null then return vm_getf_m(sym, gv, null, null, 0, 0, 0) end
+          return V_NIL
+        end
+      end
+      if g.meta != null then
+        let gh_v = table_get(g.meta, SYM_AT_GET)
+        if is_obj(gh_v, OBJ_CLOSURE) then
+          var (arr Val 2) av = [ gv, iv ]
+          return vm_call_closure(as_ptr(ObjClosure, gh_v), av, 2, roots)
+        end
+      end
+      if not (is_int iv) then vm_error "grow index must be an int" end
+      let ridx = as_int iv
+      if ridx < 0 or u32 ridx >= g.len then vm_error_bounds () end
+      return mk_int (i32 (((ptr u8) (g.data))[ridx]))
+    end
     if not (is_int iv) then vm_error "grow index must be an int" end
     let idx = as_int iv
     if idx < 0 or u32 idx >= g.len then vm_error_bounds () end
@@ -288,6 +330,35 @@ c.unit grow_mod = do
       vm_error "cannot index-assign table without @set hook"
     end
     let g = as_grow(gv, "index-assign")
+    if (g.h.aux & 255) == GK_CARRAY then
+      if not (is_int iv) then vm_error "grow index must be an int" end
+      cstruct_elem_set(g, as_int iv, v)
+      return
+    end
+    if (g.h.aux & 255) == GK_RAW then
+      if (g.h.aux >> 8) != 0 then
+        var u32 sym = 0
+        if str_key_sym(iv, ref sym) != 0 then
+          let cs = cstruct_by_aux (g.h.aux)
+          if cs != null and cstruct_set_field(g, cs, sym, v) != 0 then return end
+          vm_error("cstruct has no field '%s'", g_prog.syms[sym])
+        end
+      end
+      if g.meta != null then
+        let sv = table_get(g.meta, SYM_AT_SET)
+        if is_obj(sv, OBJ_CLOSURE) then
+          var (arr Val 3) av = [ gv, iv, v ]
+          vm_call_closure(as_ptr(ObjClosure, sv), av, 3, roots)
+          return
+        end
+      end
+      if not (is_int iv) then vm_error "grow index must be an int" end
+      let ridx = as_int iv
+      if ridx < 0 or u32 ridx >= g.len then vm_error_bounds () end
+      if not (is_int v) then vm_error "raw byte buffer assignment expects int" end
+      ((ptr u8) (g.data))[ridx] = u8 (as_int v)
+      return
+    end
     if not (is_int iv) then vm_error "grow index must be an int" end
     let idx = as_int iv
     if idx < 0 or u32 idx >= g.len then vm_error_bounds () end
@@ -311,6 +382,7 @@ c.unit grow_mod = do
 
   export fun grow_push_raw(gv: Val, v: Val, roots: ptr GcRoots): void =
     let g = as_grow(gv, "push to")
+    if (g.h.aux & 255) == GK_RAW or (g.h.aux & 255) == GK_CARRAY then vm_error "cannot push to fixed-size C struct or array" end
     with_root(v, roots, fun vv do
       if g.h.aux == GK_EMPTY then
         let k = u8 (select(is_int vv, GK_I32, select(is_dbl vv, GK_F64, GK_VAL)))
@@ -532,7 +604,7 @@ c.unit grow_mod = do
   export fun type_prim_id(ty: Val): int =
     if not (is_obj(ty, OBJ_TABLE)) then return -1 end
     let t = as_ptr(ObjTable, ty)
-    for i in range(0, TY_VOID + 1) do
+    for i in range(0, TY_CPTR + 1) do
       if g_prim_types[i] == t then return i end
     end
     -1
@@ -556,6 +628,7 @@ c.unit grow_mod = do
         case TY_TABLE do tg = TG_TABLE end
         case(TY_GROW, TY_STR) do tg = TG_GROW end
         case TY_ACTOR do tg = TG_ACTOR end
+        case TY_CPTR  do tg = TG_CPTR end
         default:
           if tid < 0 and is_obj(fv, OBJ_TABLE) then tg = TG_TABLE end
         end
@@ -590,6 +663,7 @@ c.unit grow_mod = do
       if n == 2 then return mk_sized(u8 GK_VAL, a[1], null, roots) end
       vm_error "grow: expected 0 or 1 argument"
     end
+    if tid == TY_CPTR and n == 1 then return mk_cptr null end
     if n != 2 then vm_error("wrong number of arguments to type constructor (expected 1, got %d)", n - 1) end
     let x = a[1]
     switch tid:
@@ -612,6 +686,13 @@ c.unit grow_mod = do
         return mk_ptr (grow_from_str(buf, u32 (strlen buf), roots))
       end
       case TY_VAL do return x end
+      case TY_CPTR:
+        if is_cptr x then return x end
+        if x == V_NIL then return mk_cptr null end
+        if is_obj(x, OBJ_GROW) then return mk_cptr ((as_ptr(ObjGrow, x)).data) end
+        if is_int x or is_dbl x then return mk_cptr ((ptr void) (uintptr (as_i64_arg x))) end
+        vm_error "cptr: expected nil, grow, str, int, or cptr"
+      end
       default do vm_error "type is not callable as a constructor" end
     end
     V_NIL
@@ -1093,6 +1174,23 @@ c.unit grow_mod = do
     outv
   end
 
+  static fun vm_spread_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    if not (is_obj(args[0], OBJ_TABLE)) then vm_error "spread: destination must be a table" end
+    if not (is_obj(args[1], OBJ_TABLE)) then
+      vm_error("table spread `..` expects a table, got %s", val_type_name (args[1]))
+    end
+    var Val dstv = args[0]
+    let src = as_ptr(ObjTable, args[1])
+    let sh = src.h.aux
+    let nf = shape_nfields sh
+    for i in range(u32 0, nf) do
+      table_set_raw(ref dstv, shape_field_sym(sh, int i), slot_of(src, i), r)
+    end
+    let smeta = shape_meta sh
+    if smeta != null then table_set_raw(ref dstv, SYM_META, mk_ptr smeta, r) end
+    V_NIL
+  end
+
   export fun vm_set_args(argc: int, argv: ptr (ptr char)): void =
     g_script_argc = argc; g_script_argv = argv
   end
@@ -1346,11 +1444,135 @@ c.unit grow_mod = do
     io
   end
 
+  static fun meta_set_target(target: Val, mt: ptr ObjTable, r: ptr GcRoots): Val =
+    if g_prog != null and mt != null then g_prog.has_meta = 1 end
+    if is_obj(target, OBJ_TABLE) then
+      var Val tv = target
+      table_set_raw(ref tv, SYM_META, select(mt != null, mk_ptr mt, V_NIL), r)
+      return tv
+    end
+    if is_obj(target, OBJ_GROW) then
+      let g = as_ptr(ObjGrow, target)
+      if (g.h.aux & 255) == GK_CARRAY or ((g.h.aux & 255) == GK_RAW and (g.h.aux >> 8) != 0) then
+        vm_error "cannot set metatable on C struct or C array"
+      end
+      g.meta = mt
+      return target
+    end
+    vm_error("meta target must be a table or grow, got %s", val_type_name target)
+    V_NIL
+  end
+
+  static fun meta_clear_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    meta_set_target(a[0], null, r)
+  end
+
+  static fun meta_of_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let x = a[0]
+    if is_ptr x then
+      let h = as_hdr x
+      if h.type == OBJ_TABLE then
+        let m = shape_meta (h.aux)
+        return select(m != null, mk_ptr m, V_NIL)
+      end
+      if h.type == OBJ_GROW then
+        let m = (obj_as(ObjGrow, h)).meta
+        return select(m != null, mk_ptr m, V_NIL)
+      end
+    end
+    V_NIL
+  end
+
+  static fun meta_type_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    meta_set_target(a[1], as_ptr(ObjTable, a[0]), r)
+  end
+
+  static fun meta_type_at_check(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let mt = as_ptr(ObjTable, a[0]); let v = a[1]
+    let cv = table_get(mt, SYM_AT_CHECK)
+    if is_obj(cv, OBJ_CLOSURE) then
+      var (arr Val 2) av = [ a[0], v ]
+      return mk_bool (not (is_falsy (vm_call_closure(as_ptr(ObjClosure, cv), av, 2, r))))
+    end
+    if is_ptr v then
+      let h = as_hdr v
+      if h.type == OBJ_TABLE then return mk_bool (shape_meta (h.aux) == mt) end
+      if h.type == OBJ_GROW  then return mk_bool ((obj_as(ObjGrow, h)).meta == mt) end
+    end
+    V_FALSE
+  end
+
+  static fun meta_type_at_str(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if is_obj(a[0], OBJ_TABLE) then
+      let nm = table_get(as_ptr(ObjTable, a[0]), asm_intern_sym "@name")
+      if is_str nm then return nm end
+    end
+    mk_ptr (grow_from_str("<meta>", 6, r))
+  end
+
+  static fun meta_named_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let box = as_ptr(ObjTable, a[0]); let spec = a[1]
+    if not (is_obj(spec, OBJ_TABLE)) then
+      vm_error("meta expects a table, got %s", val_type_name spec)
+    end
+    if g_prog != null then g_prog.has_meta = 1 end
+    let nm = table_get(box, asm_intern_sym "name")
+    var Val sv = spec
+    if nm != V_NIL then table_set_raw(ref sv, asm_intern_sym "@name", nm, r) end
+    table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
+    sv
+  end
+
+  static fun meta_ns_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let spec = a[1]
+    if spec == V_NIL then return mk_ptr g_meta_clear_clo end
+    if not (is_obj(spec, OBJ_TABLE)) then
+      vm_error("meta expects a table or nil, got %s", val_type_name spec)
+    end
+    if g_prog != null then g_prog.has_meta = 1 end
+    var Val sv = spec
+    table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
+    sv
+  end
+
+  static fun meta_ns_at_named(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    var Val out = V_NIL
+    let b = table_new_unrooted ()
+    var Val bv = mk_ptr b
+    table_set_raw(ref bv, asm_intern_sym "name", a[1], r)
+    table_set_raw(ref bv, SYM_META, mk_ptr g_meta_named_meta, r)
+    out = bv
+    out
+  end
+
   export fun meta_init(): ptr ObjTable =
     let root  = table_new_unrooted ()
     let micro = micro_init ()
     let gr    = grow_init ()
     let act   = actor_init ()
+
+    g_meta_type = table_new_unrooted ()
+    reg_builtins(g_meta_type, "@meta_type.", [
+      [ name = "@call",  nargs = 2, fn = meta_type_at_call, world = true ],
+      [ name = "@check", nargs = 2, fn = meta_type_at_check ],
+      [ name = "@str",   nargs = 1, fn = meta_type_at_str ]
+    ])
+    g_meta_named_meta = table_new_unrooted ()
+    reg_builtins(g_meta_named_meta, "@meta_named.", [
+      [ name = "@call", nargs = 2, fn = meta_named_at_call, world = true ]
+    ])
+    g_meta_clear_clo = vm_mk_builtin("@meta.clear", 1, BuiltinFn meta_clear_fn, 0)
+
+    let meta_ns = table_new_unrooted ()
+    let meta_ns_m = table_new_unrooted ()
+    reg_builtins(meta_ns_m, "@meta.", [
+      [ name = "@call",  nargs = 2, fn = meta_ns_at_call, world = true ],
+      [ name = "@named", nargs = 2, fn = meta_ns_at_named ]
+    ])
+    var Val meta_ns_v = mk_ptr meta_ns
+    table_set_raw(ref meta_ns_v, SYM_META, mk_ptr meta_ns_m, null)
+    vm_set_field(meta_ns, "of",    mk_ptr (vm_mk_builtin("@meta.of", 1, BuiltinFn meta_of_fn, 1)))
+    vm_set_field(meta_ns, "clear", mk_ptr g_meta_clear_clo)
 
     g_type_meta = table_new_unrooted ()
     reg_builtins(g_type_meta, "@type.", [
@@ -1358,6 +1580,12 @@ c.unit grow_mod = do
       [ name = "@call", nargs = 255, fn = type_at_call ]
     ])
     g_arrow_meta = table_new_unrooted ()
+    var Val smv = mk_ptr g_string_meta
+    table_set_raw(ref smv, asm_intern_sym "@name", mk_ptr (grow_from_str("string", 6, null)), null)
+    table_set_raw(ref smv, SYM_META, mk_ptr g_meta_type, null)
+    var Val amv = mk_ptr g_arrow_meta
+    table_set_raw(ref amv, asm_intern_sym "@name", mk_ptr (grow_from_str("arrow", 5, null)), null)
+    table_set_raw(ref amv, SYM_META, mk_ptr g_meta_type, null)
 
     g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, BuiltinFn union_fallback_fn, 1)
     g_union_check_clo    = vm_mk_builtin("@union.@check",   2, BuiltinFn union_check_fn, 1)
@@ -1382,6 +1610,7 @@ c.unit grow_mod = do
     vm_set_field(root, "grow",   mk_ptr gr)
     vm_set_field(root, "actor",  mk_ptr act)
     vm_set_field(root, "string", mk_ptr g_string_meta)
+    vm_set_field(root, "meta",   mk_ptr meta_ns)
     vm_set_field(root, "type",   mk_ptr g_type_meta)
     vm_set_field(root, "arrow",  mk_ptr g_arrow_meta)
     vm_set_field(root, "extern_lib", mk_ptr (vm_extern_init ()))
@@ -1390,6 +1619,7 @@ c.unit grow_mod = do
     reg_builtins(root, "@.", [
       [ name = "sym_name",    nargs = 1,   fn = vm_sym_name_fn ],
       [ name = "fields",      nargs = 1,   fn = vm_fields_fn ],
+      [ name = "spread",      nargs = 2,   fn = vm_spread_fn, world = true ],
       [ name = "error",       nargs = 1,   fn = vm_error_builtin ],
       [ name = "scope",       nargs = 3,   fn = vm_scope_builtin ],
       [ name = "return_to",   nargs = 2,   fn = vm_return_to_builtin ],

@@ -4,7 +4,7 @@
 ;   a name being bound          fun f … =   let x =   struct Block =   [k = v]   (a, b) params
 ;   the word that binds it      `struct` in `struct Block = …` (a word declaration), `u32` in `let u32 n`
 ;   decorators                  the words before `fun` / `let` / `var`: export static inline …
-;   meta slots                  @get @meta @if …  and the meta root @ / @.io
+;   meta slots                  @get @str @if …  and the meta root @ / @.io
 ;   types                       after `:`, in a let word position, Capitalized names, and the C DSL's types
 
 ; ---- general --------------------------------------------------------------------------------
@@ -53,7 +53,7 @@
 ; Quartz builtins
 ((identifier) @function.builtin
   (#any-of? @function.builtin
-    "grow" "str" "dbl" "int" "table" "val" "actor" "string" "len" "entries" "keys"))
+    "grow" "str" "dbl" "int" "bool" "table" "val" "void" "cptr" "actor" "string" "meta" "union" "extern" "len" "entries" "keys"))
 
 ; the meta root and its modules: @  @.io  @.fields
 (meta_root) @module.builtin

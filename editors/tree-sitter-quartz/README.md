@@ -48,7 +48,7 @@ The external scanner (`src/scanner.c`) handles the whitespace-sensitive tokens:
 | `struct` / `union` / `enum` / `type`, `define`, `label` | `@keyword.type` / `@keyword.directive`; their names are `@type.definition` / `@constant` / `@label` |
 | the word in `let u32 n` / `var VM vm` | `@type` |
 | decorators (`export`, `static`, `inline`, `aligned(16)` …) | `@attribute` |
-| meta slots `@get` `@meta` `@named` …, meta root `@` / `@.io` | `@attribute.builtin`, `@module.builtin` |
+| meta slots `@get` `@str` `@named` …, meta root `@` / `@.io` | `@attribute.builtin`, `@module.builtin` |
 | types after `:`, in signatures, Capitalized names | `@type`; the C DSL's types (`i64`, `ptr`, `cstr` …) `@type.builtin` |
 | `o:m`, `f(x)`, `f x` | `@function.method.call`, `@function.call` |
 

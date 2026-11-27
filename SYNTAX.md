@@ -10,13 +10,13 @@ Quartz (`.qz`) is a compact, expression-oriented, Microbe-inspired language comp
 
 - **Comments:** `--` to end of line.
 - **Line separators:** newlines and `;` separate statements. A newline right after an infix operator, `=`, `,`, or `(` continues the expression.
-- **Keywords (20):** `let`, `var`, `in`, `do`, `end`, `endall`, `def`, `fun`, `if`, `then`, `else`, `for`, `is`, `and`, `or`, `not`, `nil`, `true`, `false`, `print`.
+- **Keywords (22):** `let`, `var`, `in`, `do`, `end`, `endall`, `def`, `fun`, `if`, `then`, `else`, `for`, `is`, `and`, `or`, `not`, `nil`, `true`, `false`, `print`, `return`, `defer`.
 - **Identifiers:** `[A-Za-z_][A-Za-z0-9_]*` (up to 40 chars).
-- **Meta names:** `@[A-Za-z_][A-Za-z0-9_]*` (`@meta`, `@add`, `@get`, `@call`, `@iter`, `@micro`, …).
+- **Hook & root-meta names:** `@[A-Za-z_][A-Za-z0-9_]*` (`@add`, `@str`, `@get`, `@call`, `@iter`, `@if`, `@micro`, …; note `@meta` is not valid surface syntax — use `meta`, `meta.of`, and `meta.clear`).
 - **Numbers:**
   - `int`: 32-bit signed integers (`0`, `42`, `-1`). Values beyond `2147483647` or arithmetic overflows automatically promote to `dbl`.
   - `dbl`: IEEE-754 64-bit floating-point (`3.14`, `1e-5`, `2.0`).
-- **Strings:** double-quoted `"..."` with escapes `\n`, `\t`, `\r`, `\0`, `\\`, `\"`. Strings are mutable `grow(u8)` buffers with `@meta = string`.
+- **Strings:** double-quoted `"..."` with escapes `\n`, `\t`, `\r`, `\0`, `\\`, `\"`. Strings are mutable `grow(u8)` buffers stamped with `string` (`meta.of "hi" == string`).
 - **Truthiness:** only `nil` and `false` are falsy; every other value (including `0`, `0.0`, `""`) is truthy.
 
 ### Whitespace-Sensitive Disambiguations
@@ -29,7 +29,7 @@ Quartz uses a small set of clean spacing rules (same family as Microbe / Ruby):
 | `do (x) … end` (space before `(`) | Opened block whose first line is `(x)` |
 | `g[i]` (no space before `[`) | Indexing into `grow` `g` |
 | `f [1, 2]` (space before `[`) | Calling `f` with a `grow` literal argument |
-| `o@meta` (no space before `@`) | Accessing meta-field `@meta` on `o` |
+| `M@add` (no space before `@`) | Accessing hook field `@add` on metatable `M` |
 | `f @grow` (space before `@`) | Calling `f` with root meta field `@.grow` |
 | `f -1` (space before `-`, touching `1`) | Calling `f` with negative atom `-1` |
 | `n - 1` (spaces around `-`) | Subtraction `n - 1` |
@@ -90,6 +90,8 @@ count = count + 1
 let y = 20 in y * 2           -- expression-scoped let-in
 let a, b = swap(1, 2)         -- multi-value destructuring
 var p, _, q = triple ()       -- `_` discards a return slot
+let ..vocab                   -- opens a table's fields into scope (fallback to outer names on nil)
+let ..vocab in alpha + beta end
 ```
 
 Top-level `fun` definitions are hoisted (supporting mutual recursion). Lexical closures capture enclosing `let` bindings by value (free) and automatically box captured `var`s in a shared 1-field cell `{v = init}` so mutations are visible across closures. Uncaptured `var`s stay unboxed in registers/locals.
@@ -230,29 +232,32 @@ end
 
 ---
 
-## 6. Tables & Prototypes
+## 6. Tables, `meta` & 3-Step Lookup
 
 ```quartz
--- Block form
-def Point =
-  x = 0.0
-  y = 0.0
+-- `meta` defines a metatable: methods, `@` hooks, callable attachment, and nominal type
+meta Point = def
   fun norm self = self.x * self.x + self.y * self.y
+  fun @str self = "(" .. self.x .. "," .. self.y .. ")"
 end
 
--- Bracket literal form (and `.name` shorthand ≡ `name = name`)
-let p = [x = 3.0, y = 4.0, @meta = Point]
+-- Attach `Point` by calling it on a table (or `grow`); `.name` ≡ `name = name`, `..base` spreads
+let p = Point [x = 3.0, y = 4.0]
 let x, y = 3.0, 4.0
-let q = [.x, .y, @meta = Point]   -- ≡ [x = x, y = y, @meta = Point]
-def Pair = .x, .y end             -- also works in `def` tables
+let q = Point [.x, .y]            -- ≡ Point [x = x, y = y]
+def Pair = .x, .y end             -- `.name` also works in `def` tables
+let r = [..p, x = 5.0]            -- spreads `p` (preserves `p`'s metatable; explicit fields win)
 
--- Field & meta access
-let a = p.x
-p.y = 5.0
-Point@get = Point             -- prototype lookup: p:norm finds Point.norm
+-- 3-step lookup on `p.k` / `p["k"]`:
+--   1. own field of `p` (`p.x` -> 3.0)
+--   2. own non-`@` entry of `Point` (`p:norm` -> `Point.norm(p)`, zero `@get` boilerplate!)
+--   3. fallback `Point@get` (`fun @get(self, key)` or `@get = delegate_table`)
+let n = p:norm
+print (p is Point)                -- true (nominal check; or delegates to `Point@check` if defined)
+print (meta.of p == Point)        -- true (`meta.clear x` / `meta nil x` strips a metatable)
 ```
 
-Unescaped, unmutated tables without `@meta` (`let cfg = def a = 4; b = 6; mul = fun(x, y) do x * y end end`) are **virtualized (`F_VOBJ`)** during Transition 1: static fields fold directly even when other fields are dynamic, and pure non-escaping tables emit zero `NEWOBJ`/`SETF` instructions.
+Unescaped, unmutated tables (`let cfg = def a = 4; b = 6; mul = fun(x, y) do x * y end end`, as well as unescaped `Point [...]` instances) are **virtualized (`SYM_V`)** during Transition 1: static fields and `is Point` checks fold directly even when other fields are dynamic, and pure non-escaping tables emit zero `NEWOBJ`/`SETF` instructions.
 
 ---
 
@@ -311,7 +316,7 @@ let empty = grow ()           -- empty auto-specializing grow
 xs:push 4                     -- push (JIT-tiling fast path; also `grow.push(xs, 4)`)
 xs[0] = xs[1] + xs.len        -- 0-based index read/write & .len
 
-let s = "hello" .. " " .. "quartz"   -- strings are grow(u8) with @meta = string
+let s = "hello" .. " " .. "quartz"   -- strings are grow(u8) stamped with `string` (`string (grow.u8 0)`)
 s:push 33                            -- mutable: appends '!'
 ```
 
@@ -319,8 +324,8 @@ s:push 33                            -- mutable: appends '!'
 
 ## 9. First-Class Types, Progressive Typing & `union`
 
-Built-in types live in the global namespace (shadowable by `let`/`var`):
-`int`, `dbl`, `bool`, `str`, `table`, `grow`, `actor`, `val`, `void`, `union`, `extern`, `string`.
+Built-in types & metatable words live in the global namespace (shadowable by `let`/`var`):
+`int`, `dbl`, `bool`, `str`, `table`, `grow`, `actor`, `val`, `void`, `union`, `extern`, `string`, `meta`.
 
 ```quartz
 -- Callable constructors (int/dbl compile directly to 1-instruction F2I/I2F tiles!)
@@ -345,9 +350,9 @@ end
 
 ---
 
-## 10. Meta Layer (`@`), `@micro`, `actor` & `extern`
+## 10. `meta`, `@` Hooks, `@micro`, `actor` & `extern`
 
-- **Meta hooks (`@`):** `@meta`, `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`. `@get(self, key)` and `@set(self, key, val)` unify both `.field` (passing the field name string) and `[key]` indexing on tables. Constant hooks on constant metatables inline directly into the caller in QuartzVM.
+- **`meta` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) creates a metatable value; calling `Name target` (or `meta spec target`) attaches it to a `table` or `grow` and returns `target`. `meta.of x` returns `x`'s metatable (or `nil`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check`. Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
 - **`@loadstring`, `@load`, `@loadfile`, `@env` & `lib/staged.qz`:** Lua-style runtime Quartz compilation (`@loadstring(src[, name[, env]])`, `@load(reader_or_str[, name[, env]])`, `@loadfile(path[, env])`) returning 0-arg closures compiled through Transition-1 PE and QuartzVM's unified LBBV JIT, plus `@env` (`@.env`) exposing the current lexical environment as a table (pass directly as `env` to `@loadstring`/`@load`/`@loadfile`). On top of `@loadstring`, [lib/staged.qz](file:///home/cedric/dev/tilevm/lib/staged.qz) provides first-class staged Quartz (`staged fun`, `staged.text`, `staged.file`, `staged.jit`) from a single hygienic `.qz` emitter — Quartz's macro system in the same language (see [examples/micro_dsl.qz](file:///home/cedric/dev/tilevm/examples/micro_dsl.qz)). Low-level binary `Proto` emission remains available via `@micro` (used by `lib/qasm.qz`).
 - **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and zero-copy `grow` slabs, unified with declarative C FFI (`extern "libm.so.6" libm = def fun hypot(dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_FFI_*` machine calls (see [examples/actors.qz](file:///home/cedric/dev/tilevm/examples/actors.qz)).
 

@@ -49,6 +49,17 @@ T_GcRoots.fields:push [ name = "extent",  ty = c.u32 ]
 T_GcRoots.fields:push [ name = "rawmask", ty = c.u32 ]
 T_GcRoots.fields:push [ name = "prev",    ty = c.ptr T_GcRoots ]
 
+let T_CFnSpec = c.ext_struct("CFnSpec", [
+  nargs = c.u8, ret = c.u8, ngpr = c.u8, nxmm = c.u8, jit_ok = c.u8, args = c.arr c.u8 8
+])
+let T_CField = c.ext_struct("CField", [
+  sym = c.u32, offset = c.u32, ctype = c.u8, _pad = c.arr c.u8 3, sub_cid = c.u32
+])
+let T_CStructMeta = c.ext_struct("CStructMeta", [
+  cid = c.u32, size = c.u32, align = c.u32, nfields = c.u32,
+  meta = c.ptr T_ObjTable, fields = c.ptr T_CField
+])
+
 let T_BuiltinFn  = c.raw.type "BuiltinFn"
 let T_HookCallFn = c.raw.type "HookCallFn"
 let T_VmFunc     = c.raw.type "VmFunc"
@@ -125,12 +136,15 @@ let V_FALSE_C = c.lit(T_VAL, "V_FALSE")
 let V_TRUE_C  = c.lit(T_VAL, "V_TRUE")
 
 fun mk_int i   = c.raw.expr(T_VAL, "MKINT(" .. (c.i32 i)._c .. ")")
+fun mk_cptr p  = c.raw.expr(T_VAL, "MKCPTR(" .. p._c .. ")")
 fun mk_ptr p   = c.raw.expr(T_VAL, "MKPTR(" .. p._c .. ")")
 fun mk_bool b  = c.raw.expr(T_VAL, "MKBOOL(" .. b._c .. ")")
 fun as_int v   = c.raw.expr(c.i32, "AS_INT(" .. v._c .. ")")
+fun as_cptr v  = c.raw.expr(c.ptr c.void, "AS_CPTR(" .. v._c .. ")")
 fun as_ptr(ty, v) = (c.ptr ty) (c.raw.expr(c.ptr c.void, "AS_PTR(" .. v._c .. ")"))
 fun as_hdr v   = as_ptr(T_ObjHeader, v)
 fun is_int v   = c.raw.expr(c.bool, "IS_INT(" .. v._c .. ")")
+fun is_cptr v  = c.raw.expr(c.bool, "IS_CPTR(" .. v._c .. ")")
 fun is_ptr v   = c.raw.expr(c.bool, "IS_PTR(" .. v._c .. ")")
 fun is_dbl v   = c.raw.expr(c.bool, "IS_DBL(" .. v._c .. ")")
 fun is_falsy v = c.raw.expr(c.bool, "IS_FALSY(" .. v._c .. ")")
@@ -191,7 +205,8 @@ let PRIM_TYPES = [
   [ id = "TY_GROW",  name = "grow",  match = do(v) c.int (is_obj(v, k_int "OBJ_GROW")) ],
   [ id = "TY_ACTOR", name = "actor", match = do(v) c.int (is_obj(v, k_int "OBJ_ACTOR")) ],
   [ id = "TY_STR",   name = "str",   match = do(v) c.int (is_str v) ],
-  [ id = "TY_VOID",  name = "void",  match = do(v) c.int (v == V_NIL_C) ]
+  [ id = "TY_VOID",  name = "void",  match = do(v) c.int (v == V_NIL_C) ],
+  [ id = "TY_CPTR",  name = "cptr",  match = do(v) c.int (is_cptr v) ]
 ]
 
 -- ============================================================================
@@ -249,19 +264,20 @@ let TYPE_BINDS = [
   VmGlobals = T_VmGlobals, AllocState = T_AllocState, GcRoots = T_GcRoots,
   Proto = T_Proto, SymCode = T_SymCode, Program = T_Program, Ins = T_Ins, PbItem = T_PbItem, Site = T_Site,
   GcStats = T_GcStats, BcInfo = T_BcInfo, PrimSel = T_PrimSel,
+  CFnSpec = T_CFnSpec, CField = T_CField, CStructMeta = T_CStructMeta,
   BuiltinFn = T_BuiltinFn, HookCallFn = T_HookCallFn, VmFunc = T_VmFunc, IFunc = T_IFunc
 ]
 for f in @.fields TYPE_BINDS do vm_bind(f.name, f.val) end
 
 -- Constants & enums from objs.h / vm.h / sem_gen.h
-let VAL_CONSTS = [ "V_NIL", "V_FALSE", "V_TRUE", "V_INTBASE", "V_PTRBASE", "PTR_MASK", "CANON_NAN", "SIGN_BIT" ]
+let VAL_CONSTS = [ "V_NIL", "V_FALSE", "V_TRUE", "V_INTBASE", "V_CPTRBASE", "V_PTRBASE", "PTR_MASK", "CANON_NAN", "SIGN_BIT" ]
 for n in VAL_CONSTS do vm_bind(n, c.lit(T_VAL, n)) end
 
 let U32_CONSTS = [
   "NREGS", "NFREGS", "REG_T0", "TABLE_INLINE", "TABLE_SIZE", "GROW_SIZE", "ACTOR_SIZE",
   "DATA_STACK_SLOTS", "CALL_STACK_DEPTH", "MAX_GLOBALS",
   "OF_LARGE", "OF_IMMORTAL",
-  "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL",
+  "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL", "GK_RAW", "GK_CARRAY",
   "SYM_META", "SYM_AT_ADD", "SYM_AT_SUB", "SYM_AT_MUL", "SYM_AT_DIV",
   "SYM_AT_LT", "SYM_AT_LE", "SYM_AT_GT", "SYM_AT_GE", "SYM_AT_EQ", "SYM_AT_NE",
   "SYM_AT_NEG", "SYM_AT_GET", "SYM_AT_SET", "SYM_AT_CALL", "SYM_AT_CONCAT", "SYM_AT_STR",
@@ -275,9 +291,11 @@ let INT_CONSTS = [
   "OBJ_CLOSURE", "OBJ_TABLE", "OBJ_ARRAY", "OBJ_GROW", "OBJ_RAW", "OBJ_ACTOR",
   "ACT_VM", "ACT_CFN", "ACT_CSTRUCT",
   "FFI_NONE", "FFI_D_D", "FFI_DD_D", "FFI_I_I", "FFI_II_I", "FFI_G_D", "FFI_GI_D",
-  "TG_NONE", "TG_INT", "TG_DBL", "TG_NIL", "TG_BOOL", "TG_CLOSURE", "TG_TABLE", "TG_GROW", "TG_ACTOR",
+  "CT_VOID", "CT_BOOL", "CT_I8", "CT_U8", "CT_I16", "CT_U16", "CT_I32", "CT_U32",
+  "CT_I64", "CT_U64", "CT_F32", "CT_F64", "CT_CPTR", "CT_CSTR", "CT_GROW", "CT_ACTOR", "CT_STRUCT",
+  "TG_NONE", "TG_INT", "TG_DBL", "TG_NIL", "TG_BOOL", "TG_CLOSURE", "TG_TABLE", "TG_GROW", "TG_ACTOR", "TG_CPTR",
   "FT_ANY", "ARG_N", "ARG_U", "ARG_I", "ARG_J",
-  "TY_VAL", "TY_INT", "TY_DBL", "TY_NIL", "TY_BOOL", "TY_FN", "TY_TABLE", "TY_GROW", "TY_ACTOR", "TY_STR", "TY_VOID",
+  "TY_VAL", "TY_INT", "TY_DBL", "TY_NIL", "TY_BOOL", "TY_FN", "TY_TABLE", "TY_GROW", "TY_ACTOR", "TY_STR", "TY_VOID", "TY_CPTR",
   "PRIM_ADD", "PRIM_SUB", "PRIM_MUL", "PRIM_DIV", "PRIM_LT", "PRIM_LE", "PRIM_GT", "PRIM_GE",
   "PRIM_EQ", "PRIM_NE", "PRIM_NEG", "PRIM_NOT", "PRIM_CONCAT", "PRIM_MOD", "PRIM_BAND",
   "PRIM_BOR", "PRIM_BXOR", "PRIM_SHL", "PRIM_SHR", "PRIM_BNOT", "PRIM__COUNT",
@@ -362,6 +380,9 @@ let GLOBAL_BINDS = [
   [ "g_type_meta", c.ptr T_ObjTable ],
   [ "g_arrow_meta", c.ptr T_ObjTable ],
   [ "g_union_meta", c.ptr T_ObjTable ],
+  [ "g_meta_type", c.ptr T_ObjTable ],
+  [ "g_meta_named_meta", c.ptr T_ObjTable ],
+  [ "g_meta_clear_clo", c.ptr T_ObjClosure ],
   [ "g_multithreaded", c.int ],
   [ "svm_on", c.int ],
   [ "jit_nofacts", c.int ],
@@ -471,6 +492,7 @@ let FN_BINDS = [
   [ "vm_getf",       fun (c.u32, T_VAL): T_VAL ],
   [ "vm_getf_m",     fun (c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
   [ "table_set_slot", fun (c.ptr T_VAL, c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32): c.void ],
+  [ "table_set_raw", fun (c.ptr T_VAL, c.u32, T_VAL, c.ptr T_GcRoots): c.void ],
   [ "vm_setu",       fun (c.u32, T_VAL, T_VAL): c.void ],
   [ "closure_new",   fun (c.ptr T_Proto): c.ptr T_ObjClosure ],
   [ "meta_init",     fun (): c.ptr T_ObjTable ],
@@ -556,6 +578,12 @@ let FN_BINDS = [
   [ "svm_load",      fun (c.ptr T_Program): c.void ],
   [ "micro_init",    fun (): c.ptr T_ObjTable ],
   [ "actor_init",    fun (): c.ptr T_ObjTable ],
+  [ "actor_by_aux",  fun (c.u32): c.ptr T_ObjActor ],
+  [ "cstruct_by_aux", fun (c.u32): c.ptr T_CStructMeta ],
+  [ "cstruct_get_field", fun (c.ptr T_ObjGrow, c.ptr T_CStructMeta, c.u32, c.ptr T_GcRoots, c.ptr T_VAL): c.int ],
+  [ "cstruct_set_field", fun (c.ptr T_ObjGrow, c.ptr T_CStructMeta, c.u32, T_VAL): c.int ],
+  [ "cstruct_elem_get", fun (c.ptr T_ObjGrow, c.i32, c.ptr T_GcRoots): T_VAL ],
+  [ "cstruct_elem_set", fun (c.ptr T_ObjGrow, c.i32, T_VAL): c.void ],
   [ "vm_extern_init", fun (): c.ptr T_ObjTable ],
   [ "vm_extern_path_fn", fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_extern_fn",  fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
@@ -579,9 +607,9 @@ for f in FN_BINDS do vm_bind(f[0], c.ext_fn(f[0], f[1])) end
 
 -- Generation-time helpers also in `use VM`
 let HELPER_BINDS = [
-  mk_int = mk_int, mk_ptr = mk_ptr, mk_bool = mk_bool,
-  as_int = as_int, as_ptr = as_ptr, as_hdr = as_hdr,
-  is_int = is_int, is_ptr = is_ptr, is_dbl = is_dbl,
+  mk_int = mk_int, mk_cptr = mk_cptr, mk_ptr = mk_ptr, mk_bool = mk_bool,
+  as_int = as_int, as_cptr = as_cptr, as_ptr = as_ptr, as_hdr = as_hdr,
+  is_int = is_int, is_cptr = is_cptr, is_ptr = is_ptr, is_dbl = is_dbl,
   is_falsy = is_falsy, is_obj = is_obj, is_str = is_str,
   obj_init = obj_init, obj_as = obj_as,
   oom_check = oom_check, with_lock = with_lock, with_lock_ret = with_lock_ret

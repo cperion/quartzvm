@@ -1,8 +1,8 @@
 -- AWFY Storage (ported from are-we-fast-yet/benchmarks/Lua/storage.lua)
 fun imod(a, m) = a - (int (a / m)) * m
 
-def Random =
-  fun new cls = [seed = 74755, @meta = cls]
+meta Random = def
+  fun new cls = cls [seed = 74755]
   fun next self =
     let s = self.seed * 1309 + 13849
     let r = s - (int (s / 65536.0)) * 65536
@@ -10,10 +10,9 @@ def Random =
     r
   end
 end
-Random@get = Random
 
-def Storage =
-  fun new cls = [count = 0, @meta = cls]
+meta Storage = def
+  fun new cls = cls [count = 0]
   fun build_tree_depth(self, depth, random) =
     self.count = self.count + 1
     if depth == 1 then
@@ -35,7 +34,6 @@ def Storage =
     self.count
   end
 end
-Storage@get = Storage
 
 let bench = Storage:new()
 var ok = true

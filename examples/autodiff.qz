@@ -35,51 +35,50 @@ fun s_sqrt x =
   if x <= 0.0 then 0.0 else sqrt_iter x (if x > 1.0 then x * 0.5 else 1.0 end) 14 end
 end
 
--- ---- Dual number metatable using `@` hooks ----
-def Dual =
+-- ---- Dual number metatable using `meta` + `@` hooks ----
+meta Dual = def
   fun @add(a, b) =
-    if a@meta != nil then
-      if b@meta != nil then [v = a.v + b.v, d = a.d + b.d, @meta = a@meta]
-      else [v = a.v + b, d = a.d, @meta = a@meta] end
-    else [v = a + b.v, d = b.d, @meta = b@meta] end
+    if a is Dual then
+      if b is Dual then Dual [v = a.v + b.v, d = a.d + b.d]
+      else Dual [v = a.v + b, d = a.d] end
+    else Dual [v = a + b.v, d = b.d] end
   end
   fun @sub(a, b) =
-    if a@meta != nil then
-      if b@meta != nil then [v = a.v - b.v, d = a.d - b.d, @meta = a@meta]
-      else [v = a.v - b, d = a.d, @meta = a@meta] end
-    else [v = a - b.v, d = -b.d, @meta = b@meta] end
+    if a is Dual then
+      if b is Dual then Dual [v = a.v - b.v, d = a.d - b.d]
+      else Dual [v = a.v - b, d = a.d] end
+    else Dual [v = a - b.v, d = -b.d] end
   end
   fun @mul(a, b) =
-    if a@meta != nil then
-      if b@meta != nil then [v = a.v * b.v, d = a.d * b.v + a.v * b.d, @meta = a@meta]
-      else [v = a.v * b, d = a.d * b, @meta = a@meta] end
-    else [v = a * b.v, d = a * b.d, @meta = b@meta] end
+    if a is Dual then
+      if b is Dual then Dual [v = a.v * b.v, d = a.d * b.v + a.v * b.d]
+      else Dual [v = a.v * b, d = a.d * b] end
+    else Dual [v = a * b.v, d = a * b.d] end
   end
   fun @div(a, b) =
-    if a@meta != nil then
-      if b@meta != nil then [v = a.v / b.v, d = (a.d * b.v - a.v * b.d) / (b.v * b.v), @meta = a@meta]
-      else [v = a.v / b, d = a.d / b, @meta = a@meta] end
-    else [v = a / b.v, d = -a * b.d / (b.v * b.v), @meta = b@meta] end
+    if a is Dual then
+      if b is Dual then Dual [v = a.v / b.v, d = (a.d * b.v - a.v * b.d) / (b.v * b.v)]
+      else Dual [v = a.v / b, d = a.d / b] end
+    else Dual [v = a / b.v, d = -a * b.d / (b.v * b.v)] end
   end
-  fun @neg a = [v = -a.v, d = -a.d, @meta = a@meta]
-  fun @call(cls, v, d) = [v = v, d = d, @meta = cls]
+  fun @neg a = Dual [v = -a.v, d = -a.d]
 end
-Dual@meta = [ @call = Dual@call ]
+fun dual(v, d) = Dual [v = v, d = d]
 
 -- Polymorphic elementary functions (work on both plain doubles and Dual!)
 fun d_sin a =
-  if a@meta == Dual then Dual(s_sin a.v, s_cos a.v * a.d) else s_sin a end
+  if a is Dual then dual(s_sin a.v, s_cos a.v * a.d) else s_sin a end
 end
 fun d_cos a =
-  if a@meta == Dual then Dual(s_cos a.v, -s_sin a.v * a.d) else s_cos a end
+  if a is Dual then dual(s_cos a.v, -s_sin a.v * a.d) else s_cos a end
 end
 fun d_sqrt a =
-  if a@meta == Dual then let s = s_sqrt a.v; Dual(s, a.d / (2.0 * s)) else s_sqrt a end
+  if a is Dual then let s = s_sqrt a.v; dual(s, a.d / (2.0 * s)) else s_sqrt a end
 end
 
 -- ---- Opened DSL vocabulary (works identically for REAL doubles and DUAL numbers!) ----
 let MATH = [ x = 0.0, y = 0.0, sin = d_sin, cos = d_cos, sqrt = d_sqrt ]
-let MATH_D = [ x = Dual(0.0, 0.0), y = Dual(0.0, 0.0), sin = d_sin, cos = d_cos, sqrt = d_sqrt ]
+let MATH_D = [ x = dual(0.0, 0.0), y = dual(0.0, 0.0), sin = d_sin, cos = d_cos, sqrt = d_sqrt ]
 
 fun eval_at xv block =
   MATH.x = xv
@@ -87,7 +86,7 @@ fun eval_at xv block =
 end
 
 fun diff_at xv block =
-  MATH_D.x = Dual(xv, 1.0)
+  MATH_D.x = dual(xv, 1.0)
   block MATH_D
 end
 
@@ -97,9 +96,9 @@ fun eval2_at xv yv block =
 end
 
 fun grad2_at xv yv block =
-  MATH_D.x = Dual(xv, 1.0); MATH_D.y = Dual(yv, 0.0)
+  MATH_D.x = dual(xv, 1.0); MATH_D.y = dual(yv, 0.0)
   let rx = block MATH_D
-  MATH_D.x = Dual(xv, 0.0); MATH_D.y = Dual(yv, 1.0)
+  MATH_D.x = dual(xv, 0.0); MATH_D.y = dual(yv, 1.0)
   let ry = block MATH_D
   [v = rx.v, dx = rx.d, dy = ry.d]
 end

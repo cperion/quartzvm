@@ -23,10 +23,36 @@ extern Val VM_CC HOLE_BAIL2(VM_ARGS);
 #define POSTCALL(r) do { fp = (g_vm.cf + 1)->fp; r0 = (r); \
   __asm__("" : "=r"(r1), "=r"(r2), "=r"(r3), "=r"(r4), "=r"(r5), "=r"(r6), "=r"(r7), "=r"(t0), "=r"(t1), "=r"(t2)); \
   __asm__("" : "=x"(f0), "=x"(f1), "=x"(f2), "=x"(f3), "=x"(f4), "=x"(f5), "=x"(f6), "=x"(f7)); NEXT(); } while (0)
+typedef uint64_t (*SysVIntFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+typedef double   (*SysVDblFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+typedef float    (*SysVFltFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+typedef void     (*SysVVoidFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+#define POSTFFI_GPR() do { \
+  __asm__("" : "=r"(r3), "=r"(r4), "=r"(r5), "=r"(r6), "=r"(r7), "=r"(t0), "=r"(t1), "=r"(t2)); \
+  __asm__("" : "=x"(f0), "=x"(f1), "=x"(f2), "=x"(f3), "=x"(f4), "=x"(f5), "=x"(f6), "=x"(f7)); NEXT(); } while (0)
+#define POSTFFI_XMM() do { \
+  __asm__("" : "=r"(r3), "=r"(r4), "=r"(r5), "=r"(r6), "=r"(r7), "=r"(t0), "=r"(t1), "=r"(t2)); \
+  __asm__("" : "=x"(f1), "=x"(f2), "=x"(f3), "=x"(f4), "=x"(f5), "=x"(f6), "=x"(f7)); NEXT(); } while (0)
+typedef struct StCStructMeta { uint32_t cid, size, align, nfields; struct ObjTable* meta; void* fields; } StCStructMeta;
 #define AS_DBL(v) ({ uint64_t _v = (v); double _d; __builtin_memcpy(&_d, &_v, 8); _d; })
 #define DBITS(x)  ({ double _x = (x); uint64_t _u; __builtin_memcpy(&_u, &_x, 8); _u; })
 #define FPSLOT(off) (*(Val*)((char*)fp + (intptr_t)(off)))
 #define CALLEE_FP ((Val*)((char*)fp + (intptr_t)HOLE_A))
+static inline Val ffi_box_u64(uint64_t x) {
+  if (x <= (uint64_t)INT32_MAX) return MKINT((int32_t)x);
+  if ((int64_t)x >= 0) return val_mkdbl((double)(int64_t)x);
+  double d = (double)(int64_t)((x >> 1) | (x & 1u));
+  return val_mkdbl(d + d);
+}
+static inline uint64_t ffi_unbox_u64(Val s) {
+  if (IS_INT(s)) return (uint64_t)(uint32_t)AS_INT(s);
+  if (IS_CPTR(s)) return s & PTR_MASK;
+  double d; __builtin_memcpy(&d, &s, 8);
+  uint64_t b = s;
+  if ((b >> 63) || b < 0x43E0000000000000ull) return (uint64_t)(int64_t)d;
+  uint64_t hb = b - (1ULL << 52); double hd; __builtin_memcpy(&hd, &hb, 8);
+  return ((uint64_t)(int64_t)hd) << 1;
+}
 Val VM_CC st_ADD_RR__r0__r0__r0(VM_ARGS) {
   int32_t x; if (__builtin_add_overflow(AS_INT(r0), AS_INT(r0), &x)) BAIL(); r0 = (uint32_t)x; NEXT();
 }

@@ -8,7 +8,7 @@
 
 /* ---- Wordcode (SPEC §4): opcode table generated from gen/semantics.lua ---- */
 enum { ARG_N, ARG_U, ARG_I, ARG_J };
-enum { TG_NONE = 0, TG_INT, TG_DBL, TG_NIL, TG_BOOL, TG_CLOSURE, TG_TABLE, TG_GROW, TG_ACTOR };
+enum { TG_NONE = 0, TG_INT, TG_DBL, TG_NIL, TG_BOOL, TG_CLOSURE, TG_TABLE, TG_GROW, TG_ACTOR, TG_CPTR };
 #include "sem_gen.h"
 
 typedef struct { int op; int k; int32_t a; int len; } Ins;  /* op = base opcode, k = bank */
@@ -162,6 +162,7 @@ int  val_tag(Val v);            /* TG_* */
 Val  table_get(ObjTable* t, uint32_t sym);
 Val  vm_getf(uint32_t sym, Val o);
 void table_set_slot(Val* objslot, uint32_t sym, Val v, Val* regs, Val* fp, uint32_t extent, uint32_t mask);
+void table_set_raw(Val* objslot, uint32_t sym, Val v, GcRoots* roots);
 ObjClosure* closure_new(Proto* p);
 ObjClosure* closure_new_upv(Proto* p);
 ObjTable*   table_new_unrooted(void);
@@ -169,12 +170,15 @@ Val         vm_call_closure(ObjClosure* h, const Val* args, int nargs, GcRoots* 
 int         vm_vals_eq(Val a, Val b, GcRoots* roots);
 
 /* grow.c + first-class type values + union */
-enum { TY_VAL = 0, TY_INT = 1, TY_DBL = 2, TY_NIL = 3, TY_BOOL = 4, TY_FN = 5, TY_TABLE = 6, TY_GROW = 7, TY_ACTOR = 8, TY_STR = 9, TY_VOID = 10 };
+enum { TY_VAL = 0, TY_INT = 1, TY_DBL = 2, TY_NIL = 3, TY_BOOL = 4, TY_FN = 5, TY_TABLE = 6, TY_GROW = 7, TY_ACTOR = 8, TY_STR = 9, TY_VOID = 10, TY_CPTR = 11 };
 extern ObjTable* g_string_meta;
 extern ObjTable* g_grow_ns;
 extern ObjTable* g_type_meta;
 extern ObjTable* g_arrow_meta;
 extern ObjTable* g_union_meta;
+extern ObjTable* g_meta_type;
+extern ObjTable* g_meta_named_meta;
+extern ObjClosure* g_meta_clear_clo;
 Val       gb_push_fn(Val* a, int n, GcRoots* roots);
 int       type_prim_id(Val ty);   /* >= 0 if ty is a primitive type value, -1 otherwise */
 int       type_matches_fast(Val v, Val ty);
@@ -191,8 +195,37 @@ void      vm_set_args(int argc, char** argv);
 Proto*    grow_iter_proto(void);
 
 /* actor.c */
+typedef struct CFnSpec {
+    uint8_t nargs;
+    uint8_t ret;
+    uint8_t ngpr;
+    uint8_t nxmm;
+    uint8_t jit_ok;
+    uint8_t args[8];
+} CFnSpec;
+typedef struct CField {
+    uint32_t  sym;
+    uint32_t  offset;
+    uint8_t   ctype;
+    uint8_t   _pad[3];
+    uint32_t  sub_cid;
+} CField;
+typedef struct CStructMeta {
+    uint32_t  cid;
+    uint32_t  size;
+    uint32_t  align;
+    uint32_t  nfields;
+    ObjTable* meta;
+    CField*   fields;
+} CStructMeta;
 extern int g_multithreaded;
-ObjTable* actor_init(void);
+ObjTable*    actor_init(void);
+ObjActor*    actor_by_aux(uint32_t aux);
+CStructMeta* cstruct_by_aux(uint32_t aux);
+int          cstruct_get_field(ObjGrow* g, CStructMeta* cs, uint32_t sym, GcRoots* roots, Val* out);
+int          cstruct_set_field(ObjGrow* g, CStructMeta* cs, uint32_t sym, Val v);
+Val          cstruct_elem_get(ObjGrow* g, int32_t idx, GcRoots* roots);
+void         cstruct_elem_set(ObjGrow* g, int32_t idx, Val v);
 Val       vm_extern_fn(Val* a, int n, GcRoots* roots);
 Val       vm_extern_path_fn(Val* a, int n, GcRoots* roots);
 ObjTable* vm_extern_init(void);

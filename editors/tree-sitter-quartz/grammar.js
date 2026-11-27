@@ -7,7 +7,7 @@
  *   _block_colon   a `:` that ends its line opens a block (`f x:` … `end`)
  *   _neg           `f -1` / `f ~x`: a `-` or `~` with a space before and none after is an argument
  *   _endall_close  before the word `endall`: a zero-width `end` for every block it closes
- * Touching forms use token.immediate: `f(a, b)` call, `t[i]` index, `x@meta`, `o:m` method, `do(x) e`.
+ * Touching forms use token.immediate: `f(a, b)` call, `t[i]` index, `M@str`, `o:m` method, `do(x) e`.
  *
  * The tree follows Quartz's own reading, which keeps the grammar nearly unambiguous:
  *   - a statement with `=` is an assignment whose left side parses as an expression: `x = e`, `t.f = e`,

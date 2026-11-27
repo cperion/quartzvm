@@ -1,6 +1,6 @@
 -- AWFY Permute (ported from are-we-fast-yet/benchmarks/Lua/permute.lua)
-def Permute =
-  fun new cls = [count = 0, v = grow.i32 7, @meta = cls]
+meta Permute = def
+  fun new cls = cls [count = 0, v = grow.i32 7]
   fun swap(self, i, j) =
     let tmp = self.v[i]
     self.v[i] = self.v[j]
@@ -27,7 +27,6 @@ def Permute =
     self.count
   end
 end
-Permute@get = Permute
 
 let bench = Permute:new()
 var ok = true

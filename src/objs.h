@@ -48,26 +48,31 @@ Val VM_CC vm_tailcall_dyn(VM_ARGS);
 #define TAG_OF(v)   ((uint64_t)(v) >> 48)
 #define TAG_SPECIAL 0x7FF9u
 #define TAG_INT     0x7FFAu
+#define TAG_CPTR    0x7FFBu
 #define TAG_PTR     0xFFFCu
 #define V_NIL       0x7FF9000000000000ull
 #define V_FALSE     0x7FF9000000000001ull
 #define V_TRUE      0x7FF9000000000002ull
 #define V_INTBASE   0x7FFA000000000000ull
+#define V_CPTRBASE  0x7FFB000000000000ull
 #define V_PTRBASE   0xFFFC000000000000ull
 #define PTR_MASK    0x0000FFFFFFFFFFFFull
 #define CANON_NAN   0x7FF8000000000000ull
 #define SIGN_BIT    0x8000000000000000ull
 
 #define MKINT(i)    (V_INTBASE | (uint32_t)(int32_t)(i))
+#define MKCPTR(p)   (V_CPTRBASE | ((uint64_t)(uintptr_t)(p) & PTR_MASK))
 #define MKPTR(p)    (V_PTRBASE | (uint64_t)(uintptr_t)(p))
 #define MKBOOL(c)   (V_FALSE + (uint64_t)((c) != 0))
 #define AS_INT(v)   ((int32_t)(uint32_t)(v))
+#define AS_CPTR(v)  ((void*)(uintptr_t)((v) & PTR_MASK))
 #define AS_PTR(v)   ((void*)(uintptr_t)((v) & PTR_MASK))
 #define IS_INT(v)   (TAG_OF(v) == TAG_INT)
+#define IS_CPTR(v)  (TAG_OF(v) == TAG_CPTR)
 #define IS_PTR(v)   (TAG_OF(v) == TAG_PTR)
 /* Doubles: any other bit pattern. NaNs are 0x7FF8000000000000 (canonical, from the
    runtime) or 0xFFF8... (SSE default NaN / negation); neither collides with a tag. */
-#define IS_DBL(v)   (TAG_OF(v) != TAG_SPECIAL && TAG_OF(v) != TAG_INT && TAG_OF(v) != TAG_PTR)
+#define IS_DBL(v)   (TAG_OF(v) != TAG_SPECIAL && TAG_OF(v) != TAG_INT && TAG_OF(v) != TAG_CPTR && TAG_OF(v) != TAG_PTR)
 #define IS_FALSY(v) ((v) == V_NIL || (v) == V_FALSE)
 
 /* The symbolic VM's words (PE.md §3, §9.1): an ordinary Val is known; two tags no value uses mark the rest.
@@ -109,9 +114,16 @@ static inline Val val_mkdbl(double d) {
 
 /* ---- Heap objects (SPEC §9) ---- */
 enum { OBJ_CLOSURE = 1, OBJ_TABLE = 2, OBJ_ARRAY = 3, OBJ_GROW = 4, OBJ_RAW = 5, OBJ_ACTOR = 6 };
-enum { GK_EMPTY = 0, GK_U8 = 1, GK_I32 = 2, GK_F64 = 3, GK_VAL = 4 };
+enum { GK_EMPTY = 0, GK_U8 = 1, GK_I32 = 2, GK_F64 = 3, GK_VAL = 4, GK_RAW = 5, GK_CARRAY = 6 };
 enum { ACT_VM = 0, ACT_CFN = 1, ACT_CSTRUCT = 2 };
 enum { FFI_NONE = 0, FFI_D_D = 1, FFI_DD_D = 2, FFI_I_I = 3, FFI_II_I = 4, FFI_G_D = 5, FFI_GI_D = 6 };
+enum {
+    CT_VOID = 0, CT_BOOL = 1,
+    CT_I8 = 2, CT_U8 = 3, CT_I16 = 4, CT_U16 = 5,
+    CT_I32 = 6, CT_U32 = 7, CT_I64 = 8, CT_U64 = 9,
+    CT_F32 = 10, CT_F64 = 11,
+    CT_CPTR = 12, CT_CSTR = 13, CT_GROW = 14, CT_ACTOR = 15, CT_STRUCT = 16
+};
 enum { OF_LARGE = 1, OF_IMMORTAL = 2 };
 
 typedef struct ObjHeader { uint8_t type, mark, flags, _pad; uint32_t aux; } ObjHeader;

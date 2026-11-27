@@ -36,8 +36,7 @@ end
 
 -- escape <, >, & byte by byte on the grow(u8) tiles
 fun escape s =
-  let out = grow.u8 0
-  out@meta = string
+  let out = string (grow.u8 0)
   var i = 0
   for i < s.len do
     let c = s[i]

@@ -1,7 +1,7 @@
 -- AWFY Queens (ported from are-we-fast-yet/benchmarks/Lua/queens.lua)
-def Queens =
+meta Queens = def
   fun new cls =
-    [free_rows = nil, free_maxs = nil, free_mins = nil, queen_rows = nil, @meta = cls]
+    cls [free_rows = nil, free_maxs = nil, free_mins = nil, queen_rows = nil]
   end
   fun get_row_column(self, r, c) =
     if self.free_rows[r] then
@@ -75,7 +75,6 @@ def Queens =
     result
   end
 end
-Queens@get = Queens
 
 let bench = Queens:new()
 var ok = true

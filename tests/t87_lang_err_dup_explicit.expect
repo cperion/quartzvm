@@ -1,0 +1,1 @@
+tests/t87_lang_err_dup_explicit.qz:2: field 'x' given twice

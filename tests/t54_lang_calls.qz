@@ -32,13 +32,12 @@ fun pick x = if x then h else add end
 print pick(true)(6, 7)                          -- calling a call's result
 print pick false 1 2                            -- unary all the way: ((pick false) 1) 2
 
-def V =
+meta V = def
   fun dot(self, o) = self.x * o.x + self.y * o.y
-  fun scale(self, k) = [x = self.x * k, y = self.y * k, @meta = self@meta]
+  fun scale(self, k) = (meta.of self) [x = self.x * k, y = self.y * k]
   fun len2 self = self:dot self
 end
-V@get = V
-let v = [x = 3, y = 4, @meta = V]
+let v = V [x = 3, y = 4]
 print v:dot v                                   -- one method argument
 print v:scale(2):len2                           -- several in parentheses, then chained
 print (v:scale(2)).x

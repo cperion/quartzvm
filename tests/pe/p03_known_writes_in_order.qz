@@ -1,14 +1,12 @@
--- `Dog@get = Dog` is known code: it runs at compile time, in program order, before the method call,
+-- `Dog.@get = Animal` is known code: it runs at compile time, in program order, before the method call,
 -- which then runs at compile time too.
-def Animal =
+meta Animal = def
   fun legs self = 4
 end
-Animal@get = Animal
-def Dog =
+meta Dog = def
   fun speak self = self.name .. ": woof"
-  @meta = [@get = Animal]
 end
-Dog@get = Dog
-let rex = [name = "Rex", @meta = Dog]
+Dog.@get = Animal
+let rex = Dog [name = "Rex"]
 print (rex:speak)
 print (rex:legs)

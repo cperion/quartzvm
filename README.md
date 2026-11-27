@@ -21,12 +21,12 @@ fun vol a b c = a * b * c                 -- curried stages:      vol 2 3 4
 fun add(a, b) = a + b                     -- one stage of two:    add(1, 2)
 let double = do(x) x * 2                  -- a short lambda
 
-def Vec =                                 -- tables are records, modules and classes
+meta Vec = def                            -- `meta` defines a metatable (methods + `@` hooks + nominal type)
   fun len2 self = self.x * self.x + self.y * self.y
 end
-Vec@get = Vec                             -- a metatable: method lookup
-let v = [x = 3, y = 4, @meta = Vec]
-print v:len2                              -- 25
+let v = Vec [x = 3, y = 4]
+print v:len2                              -- 25 (3-step lookup: own field -> Vec methods -> Vec@get)
+print (v is Vec)                          -- true
 ```
 
 **Naming is by the head.** `fun f x = …` names a function; `<word> <name> <args…> = <expr>` lets any word declare
@@ -34,7 +34,7 @@ a name, and a word whose metatable has `@named` is told the name it declares. Wo
 decorate the definition (`export fun …`). Declarations become a DSL's vocabulary:
 
 ```quartz
-fun named f = [ @meta = [ @named = fun (self, name) do fun x do f(name, x) end end ] ]
+fun named f = meta [ @named = fun (self, name) do fun x do f(name, x) end end ] []
 let Field = named do(name, v) [name = name, v = v]
 Field answer = 42                         -- answer.name == "answer"
 ```
@@ -60,8 +60,8 @@ can then make `if x then … end` *build* something (a branch in another languag
 same code over ordinary values just runs. Programs that use no such hook pay nothing for them.
 
 ```quartz
-let Trace = [ @if = fun (c, phase, v) do print ("@if " .. c.name .. ", phase " .. phase) end ]
-let flag = [name = "flag", @meta = Trace]
+meta Trace = [ @if = fun (c, phase, v) do print ("@if " .. c.name .. ", phase " .. phase) end ]
+let flag = Trace [name = "flag"]
 if flag then print "then-branch" end      -- @if flag, phase 0 / then-branch / @if flag, phase 2
 ```
 
@@ -250,6 +250,7 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 
 ## Documentation & Layout
 
+- **[DESIGN.md](DESIGN.md)** — Opinionated guide to designing and writing idiomatic Quartz programs (vocabularies, `..` spread, `let ..`, activities, `defer`/outcomes, builders, DSLs, states, PE/LBBV design, style, and anti-patterns — all code blocks runnable end to end).
 - **[SYNTAX.md](SYNTAX.md)** — Complete Quartz language syntax, staging, and [PE adapter & fast-path guide](SYNTAX.md#12-partial-evaluation-frontend-adapters--avoiding-slow-paths).
 - **[SPEC.md](SPEC.md)** — Normative QuartzVM & Quartz architecture specification (including Transition-1 symbolic PE, scope-stack GC, and §15 departures from the paper).
 

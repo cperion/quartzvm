@@ -2,8 +2,10 @@
 --      before its arguments; other heads are applied as they are; an explicit name argument can win
 
 fun named f =
-  [ @meta = [ @named = fun (self, name) do fun x do if x is str then f x else (f name) x end end end,
-              @call  = fun (self, x) do f x end ] ]
+  meta [
+    @named = fun (self, name) do fun x do if x is str then f x else (f name) x end end end,
+    @call  = fun (self, x) do f x end
+  ] []
 end
 let Decl = named fun name ty v do [name = name, ty = ty, v = v] end
 

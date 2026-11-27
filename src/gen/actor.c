@@ -49,6 +49,8 @@ struct ActorBox {
 };
 
 #define MAX_CFIELDS 16
+#define MAX_ACTORS 4096
+#define MAX_CSTRUCTS 1024
 typedef struct CLayout {
   uint32_t nfields;
   uint32_t total_size;
@@ -64,12 +66,8 @@ typedef struct CStructSpec {
   void (*fn)(const void *, void *);
 } CStructSpec;
 
-typedef struct CFnSpec {
-  char args[8];
-  char ret;
-  int nargs;
-} CFnSpec;
-
+ObjActor *actor_by_aux(uint32_t aux);
+CStructMeta *cstruct_by_aux(uint32_t aux);
 static ActorBox *box_new(void);
 static void wire_free(WireVal *w);
 static WireVal wire_pack(Val v);
@@ -81,8 +79,21 @@ static void parse_clayout(const char *spec, CLayout *out);
 static int parse_clayout_from_table(ObjTable *t, CLayout *out);
 static Val cstruct_invoke(CStructSpec *cs, Val msg, GcRoots *roots);
 Val vm_cstruct_call(ObjActor *act, Val msg, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
+static Val box_i64_val(int64_t x);
+static Val box_u64_val(uint64_t x);
+static int64_t unbox_i64_val(Val v, const char *what);
+static uint64_t unbox_u64_val(Val v, const char *what);
+static Val raw_load_at(const uint8_t *p, int ct, GcRoots *roots);
+static void raw_store_at(uint8_t *p, int ct, Val v);
+static Val mk_cstruct_view(uint8_t *base, uint32_t sz, uint32_t cid, ObjHeader *keep_buf, GcRoots *roots);
+int cstruct_get_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, GcRoots *roots, Val *out);
+int cstruct_set_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, Val v);
 static const char *as_cstr(Val v, const char *what);
-static Val cfn_invoke(ObjActor *act, const Val *args, int nargs);
+static int ctype_of_sig_char(char ch);
+static int ctype_of_prim_cname(const char *cn);
+static int ctype_of_val(Val ty_in, int is_ret);
+static void finalize_cfn_spec(CFnSpec *sp, const char *label);
+static Val cfn_invoke(ObjActor *act, const Val *args, int nargs, GcRoots *roots);
 Val vm_call_actor(ObjActor *act, const Val *args, int nargs, GcRoots *roots);
 void tilevm_send_int(void *actor_box, int32_t v);
 void tilevm_send_dbl(void *actor_box, double v);
@@ -102,7 +113,20 @@ static Val ab_join(Val *a, int n, GcRoots *roots);
 static Val ab_c_open(Val *a, int n, GcRoots *roots);
 static Val ab_c_fn(Val *a, int n, GcRoots *roots);
 static Val ab_c_struct(Val *a, int n, GcRoots *roots);
-static char abi_char_of_type(Val ty);
+static uint8_t *ptr_from_val(Val v, const char *what);
+Val cstruct_elem_get(ObjGrow *g, int32_t idx, GcRoots *roots);
+void cstruct_elem_set(ObjGrow *g, int32_t idx, Val v);
+static Val ab_c_new_carray(Val *a, int n, GcRoots *roots);
+static Val ab_c_def_struct(Val *a, int n, GcRoots *roots);
+static Val ab_c_new_struct(Val *a, int n, GcRoots *roots);
+static Val ab_c_new_raw(Val *a, int n, GcRoots *roots);
+static Val ab_c_view(Val *a, int n, GcRoots *roots);
+static Val ab_c_ptr_add(Val *a, int n, GcRoots *roots);
+static Val ab_c_read(Val *a, int n, GcRoots *roots);
+static Val ab_c_write(Val *a, int n, GcRoots *roots);
+static Val ab_c_str(Val *a, int n, GcRoots *roots);
+static Val ab_c_sizeof_ptr(Val *a, int n, GcRoots *roots);
+static Val ab_c_ctype(Val *a, int n, GcRoots *roots);
 static int is_struct_type_table(Val v);
 static Val extern_apply_fn(Val *a, int n, GcRoots *roots);
 Val vm_extern_path_fn(Val *a, int n, GcRoots *roots);
@@ -111,12 +135,35 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots);
 ObjTable *actor_init(void);
 
 int g_multithreaded = 0;
+typedef uint64_t (*FfiSysVIntFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+typedef double   (*FfiSysVDblFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+typedef float    (*FfiSysVFltFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+typedef void     (*FfiSysVVoidFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+static inline uint64_t ffi_call_i(void* fn, const uint64_t* g, const double* x) { return ((FfiSysVIntFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }
+static inline double   ffi_call_d(void* fn, const uint64_t* g, const double* x) { return ((FfiSysVDblFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }
+static inline float    ffi_call_f(void* fn, const uint64_t* g, const double* x) { return ((FfiSysVFltFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }
+static inline void     ffi_call_v(void* fn, const uint64_t* g, const double* x) { ((FfiSysVVoidFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }
 static __thread ActorBox *t_self_box = NULL;
 static __thread ActorBox *t_last_reply = NULL;
 static ActorBox *main_box = NULL;
 static void *dl_handles[64] = {0};
 static int ndl_handles = 1;
 static ObjTable *g_extern_lib_meta = NULL;
+static pthread_mutex_t g_ffi_mu = PTHREAD_MUTEX_INITIALIZER;
+static ObjActor *g_actors[MAX_ACTORS] = {0};
+static uint32_t g_nactors = 1;
+static CStructMeta g_cstructs[MAX_CSTRUCTS] = {0};
+static uint32_t g_ncstructs = 1;
+ObjActor *actor_by_aux(uint32_t aux) {
+  uint32_t id = aux >> 8;
+  return ((id > 0) && (id < g_nactors)) ? g_actors[id] : (ObjActor *)NULL;
+}
+
+CStructMeta *cstruct_by_aux(uint32_t aux) {
+  uint32_t id = aux >> 8;
+  return ((id > 0) && (id < g_ncstructs)) ? &g_cstructs[id] : (CStructMeta *)NULL;
+}
+
 static ActorBox *box_new(void) {
   ActorBox *b = (ActorBox *)calloc(1, sizeof(ActorBox));
   pthread_mutex_init(&b->mu, NULL);
@@ -154,14 +201,14 @@ static WireVal wire_pack(Val v) {
     ObjActor *a = (ObjActor *)h;
     w.kind = (uint8_t)W_ACTOR;
     w.scalar = (Val)(uintptr_t)a->state;
-    w.aux = (uint8_t)h->aux;
+    w.aux = (uint8_t)(h->aux & 255);
     w.buf = a->fn;
-    w.shape = (uint32_t)a->sig_id | ((uint32_t)a->nargs << 8);
+    w.shape = h->aux;
     return w;
   }
   if (h->type == OBJ_GROW) {
     ObjGrow *g = (ObjGrow *)h;
-    uint8_t gk = (uint8_t)g->h.aux;
+    uint8_t gk = (uint8_t)(g->h.aux & 255);
     w.len = g->len;
     if (gk == (uint8_t)GK_VAL) {
       w.kind = (uint8_t)W_GROW_VALS;
@@ -177,7 +224,8 @@ static WireVal wire_pack(Val v) {
     } else {
       w.kind = (uint8_t)W_GROW_RAW;
       w.aux = gk | (uint8_t)((g->meta == g_string_meta) ? 128 : 0);
-      uint32_t es = (gk == (uint8_t)GK_U8) ? (uint32_t)1 : (gk == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
+      w.shape = g->h.aux >> 8;
+      uint32_t es = (gk == (uint8_t)GK_CARRAY) ? g->cap : ((gk == (uint8_t)GK_U8) || (gk == (uint8_t)GK_RAW)) ? (uint32_t)1 : (gk == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
       uint32_t nb = g->len * es;
       if (nb != 0) {
         w.buf = malloc((size_t)nb);
@@ -207,6 +255,26 @@ static WireVal wire_pack(Val v) {
 }
 
 static ObjActor *actor_new(uint32_t kind, uint8_t sig_id, uint8_t nargs, void *fn, void *state, GcRoots *roots) {
+  if ((kind == (uint32_t)ACT_CFN) || (kind == (uint32_t)ACT_CSTRUCT)) {
+    gc_immortal_begin();
+    ObjActor *a = (ObjActor *)gc_alloc(ACTOR_SIZE, NULL);
+    gc_immortal_end();
+    uint32_t aid = 0;
+    pthread_mutex_lock(&g_ffi_mu);
+    if (g_nactors < (uint32_t)MAX_ACTORS) {
+      aid = g_nactors;
+      g_nactors = g_nactors + 1;
+      g_actors[aid] = a;
+    }
+    pthread_mutex_unlock(&g_ffi_mu);
+    OBJ_INIT(&a->h, (uint8_t)OBJ_ACTOR, (uint32_t)(kind | (aid << 8)));
+    a->sig_id = sig_id;
+    a->nargs = nargs;
+    a->_pad = 0;
+    a->fn = fn;
+    a->state = state;
+    return a;
+  }
   ObjActor *a = (ObjActor *)gc_alloc(ACTOR_SIZE, roots);
   OBJ_INIT(&a->h, (uint8_t)OBJ_ACTOR, (uint32_t)kind);
   a->sig_id = sig_id;
@@ -223,15 +291,44 @@ static Val wire_unpack(const WireVal *w, GcRoots *roots) {
       return w->scalar;
     }
     case W_ACTOR: {
-      ObjActor *a = actor_new((uint32_t)w->aux, (uint8_t)(w->shape & 255), (uint8_t)(w->shape >> 8), w->buf, (void *)(uintptr_t)w->scalar, roots);
+      if ((w->shape >> 8) != 0) {
+        ObjActor *ia = actor_by_aux(w->shape);
+        if (ia != NULL) {
+          return MKPTR(ia);
+        }
+      }
+      ObjActor *a = actor_new((uint32_t)w->aux, 0, 0, w->buf, (void *)(uintptr_t)w->scalar, roots);
       return MKPTR(a);
     }
     case W_GROW_RAW: {
       uint8_t gk = w->aux & 127;
+      if ((gk == (uint8_t)GK_CARRAY) && (w->shape != 0)) {
+        CStructMeta *cs = cstruct_by_aux(w->shape << 8);
+        uint32_t nb = ((cs != NULL) && (w->len != 0)) ? w->len * cs->size : (uint32_t)1;
+        ObjGrow *g = grow_new((uint8_t)GK_RAW, nb, NULL, roots);
+        if (cs != NULL) {
+          g->h.aux = (uint32_t)GK_CARRAY | (w->shape << 8);
+          g->len = w->len;
+          g->cap = cs->size;
+          if ((w->len != 0) && (w->buf != NULL)) {
+            memcpy(g->data, w->buf, (size_t)w->len * (size_t)cs->size);
+          }
+        }
+        return MKPTR(g);
+      }
       ObjTable *meta = ((w->aux & 128) != 0) ? g_string_meta : (ObjTable *)NULL;
+      if ((gk == (uint8_t)GK_RAW) && (w->shape != 0)) {
+        CStructMeta *cs = cstruct_by_aux(w->shape << 8);
+        if (cs != NULL) {
+          meta = cs->meta;
+        }
+      }
       ObjGrow *g = grow_new(gk, w->len, meta, roots);
+      if ((gk == (uint8_t)GK_RAW) && (w->shape != 0)) {
+        g->h.aux = (uint32_t)GK_RAW | (w->shape << 8);
+      }
       if ((w->len != 0) && (w->buf != NULL)) {
-        uint32_t es = (gk == (uint8_t)GK_U8) ? (uint32_t)1 : (gk == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
+        uint32_t es = ((gk == (uint8_t)GK_U8) || (gk == (uint8_t)GK_RAW)) ? (uint32_t)1 : (gk == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
         memcpy(g->data, w->buf, (size_t)w->len * (size_t)es);
       }
       g->len = w->len;
@@ -496,6 +593,281 @@ Val vm_cstruct_call(ObjActor *act, Val msg, Val *regs, Val *fp, uint32_t ext, ui
   return cstruct_invoke((CStructSpec *)act->state, msg, (regs != NULL) ? &r : (GcRoots *)NULL);
 }
 
+static Val box_i64_val(int64_t x) {
+  return ((x >= (int64_t)INT32_MIN) && (x <= (int64_t)INT32_MAX)) ? MKINT((int32_t)(int32_t)x) : val_mkdbl((double)x);
+}
+
+static Val box_u64_val(uint64_t x) {
+  return (x <= (uint64_t)INT32_MAX) ? MKINT((int32_t)(int32_t)x) : val_mkdbl((double)x);
+}
+
+static int64_t unbox_i64_val(Val v, const char *what) {
+  if (IS_INT(v)) {
+    return (int64_t)AS_INT(v);
+  }
+  if (IS_DBL(v)) {
+    return (int64_t)val_todbl(v);
+  }
+  if (IS_CPTR(v)) {
+    return (int64_t)(uintptr_t)AS_CPTR(v);
+  }
+  vm_error("ffi: expected integer/number for %s", what);
+  return 0;
+}
+
+static uint64_t unbox_u64_val(Val v, const char *what) {
+  if (IS_INT(v)) {
+    return (uint64_t)(uint32_t)AS_INT(v);
+  }
+  if (IS_DBL(v)) {
+    return (uint64_t)val_todbl(v);
+  }
+  if (IS_CPTR(v)) {
+    return (uint64_t)(uintptr_t)AS_CPTR(v);
+  }
+  vm_error("ffi: expected integer/number for %s", what);
+  return 0;
+}
+
+static Val raw_load_at(const uint8_t *p, int ct, GcRoots *roots) {
+  switch (ct) {
+    case CT_BOOL: {
+      return MKBOOL(p[0] != 0);
+    }
+    case CT_I8: {
+      int8_t x = 0;
+      memcpy(&x, p, 1);
+      return MKINT((int32_t)(int32_t)x);
+    }
+    case CT_U8: {
+      return MKINT((int32_t)(int32_t)p[0]);
+    }
+    case CT_I16: {
+      int16_t x = 0;
+      memcpy(&x, p, 2);
+      return MKINT((int32_t)(int32_t)x);
+    }
+    case CT_U16: {
+      uint16_t x = 0;
+      memcpy(&x, p, 2);
+      return MKINT((int32_t)(int32_t)x);
+    }
+    case CT_I32: {
+      int32_t x = 0;
+      memcpy(&x, p, 4);
+      return MKINT((int32_t)x);
+    }
+    case CT_U32: {
+      uint32_t x = 0;
+      memcpy(&x, p, 4);
+      return box_u64_val((uint64_t)x);
+    }
+    case CT_I64: {
+      int64_t x = 0;
+      memcpy(&x, p, 8);
+      return box_i64_val(x);
+    }
+    case CT_U64: {
+      uint64_t x = 0;
+      memcpy(&x, p, 8);
+      return box_u64_val(x);
+    }
+    case CT_F32: {
+      float x = 0;
+      memcpy(&x, p, 4);
+      return val_mkdbl((double)x);
+    }
+    case CT_F64: {
+      double x = 0;
+      memcpy(&x, p, 8);
+      return val_mkdbl(x);
+    }
+    case CT_CPTR: {
+      void *x = NULL;
+      memcpy(&x, p, sizeof(void *));
+      return MKCPTR(x);
+    }
+    case CT_CSTR: {
+      const char *s = NULL;
+      memcpy(&s, p, sizeof(const char *));
+      if (s == NULL) {
+        return V_NIL;
+      }
+      return MKPTR(grow_from_str(s, (uint32_t)strlen(s), roots));
+    }
+    default: {
+      vm_error("ffi: unsupported C type in load");
+    }
+  }
+  return V_NIL;
+}
+
+static void raw_store_at(uint8_t *p, int ct, Val v) {
+  switch (ct) {
+    case CT_BOOL: {
+      p[0] = (uint8_t)(IS_INT(v) ? (int)(AS_INT(v) != 0) : (int)!IS_FALSY(v));
+      return;
+    }
+    case CT_I8: {
+      int8_t x = (int8_t)unbox_i64_val(v, "i8");
+      memcpy(p, &x, 1);
+      return;
+    }
+    case CT_U8: {
+      p[0] = (uint8_t)unbox_i64_val(v, "u8");
+      return;
+    }
+    case CT_I16: {
+      int16_t x = (int16_t)unbox_i64_val(v, "i16");
+      memcpy(p, &x, 2);
+      return;
+    }
+    case CT_U16: {
+      uint16_t x = (uint16_t)unbox_u64_val(v, "u16");
+      memcpy(p, &x, 2);
+      return;
+    }
+    case CT_I32: {
+      int32_t x = (int32_t)unbox_i64_val(v, "i32");
+      memcpy(p, &x, 4);
+      return;
+    }
+    case CT_U32: {
+      uint32_t x = (uint32_t)unbox_u64_val(v, "u32");
+      memcpy(p, &x, 4);
+      return;
+    }
+    case CT_I64: {
+      int64_t x = unbox_i64_val(v, "i64");
+      memcpy(p, &x, 8);
+      return;
+    }
+    case CT_U64: {
+      uint64_t x = unbox_u64_val(v, "u64");
+      memcpy(p, &x, 8);
+      return;
+    }
+    case CT_F32: {
+      if (!(IS_DBL(v) || IS_INT(v))) {
+        vm_error("ffi: expected number for f32");
+      }
+      float x = (float)val_todbl(v);
+      memcpy(p, &x, 4);
+      return;
+    }
+    case CT_F64: {
+      if (!(IS_DBL(v) || IS_INT(v))) {
+        vm_error("ffi: expected number for f64");
+      }
+      double x = val_todbl(v);
+      memcpy(p, &x, 8);
+      return;
+    }
+    case CT_CPTR: case CT_CSTR: {
+      void *x = NULL;
+      if (IS_CPTR(v)) {
+        x = AS_CPTR(v);
+      } else {
+        if (v == V_NIL) {
+          x = NULL;
+        } else {
+          if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW)) {
+            x = ((ObjGrow *)AS_PTR(v))->data;
+          } else {
+            vm_error("ffi: expected cptr, grow, str, or nil for pointer field");
+          }
+        }
+      }
+      memcpy(p, &x, sizeof(void *));
+      return;
+    }
+    default: {
+      vm_error("ffi: unsupported C type in store");
+    }
+  }
+}
+
+static Val mk_cstruct_view(uint8_t *base, uint32_t sz, uint32_t cid, ObjHeader *keep_buf, GcRoots *roots) {
+  ObjTable *meta = NULL;
+  if (cid != 0) {
+    CStructMeta *cs = cstruct_by_aux(cid << 8);
+    if (cs == NULL) {
+      vm_error("ffi: invalid C struct id %u", cid);
+    }
+    meta = cs->meta;
+  }
+  ObjGrow *g = (ObjGrow *)gc_alloc(GROW_SIZE, roots);
+  OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)((uint32_t)GK_RAW | (cid << 8)));
+  g->meta = meta;
+  g->data = base;
+  g->len = sz;
+  g->cap = sz;
+  g->buf = keep_buf;
+  return MKPTR(g);
+}
+
+int cstruct_get_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, GcRoots *roots, Val *out) {
+  for (uint32_t i = (uint32_t)0; i < cs->nfields; i++) {
+    if (cs->fields[i].sym == sym) {
+      CField *fld = &cs->fields[i];
+      uint8_t *base = (uint8_t *)g->data + fld->offset;
+      if ((int)fld->ctype == CT_STRUCT) {
+        CStructMeta *sub = cstruct_by_aux(fld->sub_cid << 8);
+        if (sub == NULL) {
+          vm_error("ffi: invalid nested C struct");
+        }
+        out[0] = mk_cstruct_view(base, sub->size, fld->sub_cid, g->buf, roots);
+      } else {
+        out[0] = raw_load_at(base, (int)fld->ctype, roots);
+      }
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int cstruct_set_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, Val v) {
+  for (uint32_t i = (uint32_t)0; i < cs->nfields; i++) {
+    if (cs->fields[i].sym == sym) {
+      CField *fld = &cs->fields[i];
+      uint8_t *base = (uint8_t *)g->data + fld->offset;
+      if ((int)fld->ctype == CT_STRUCT) {
+        CStructMeta *sub = cstruct_by_aux(fld->sub_cid << 8);
+        if (sub == NULL) {
+          vm_error("ffi: invalid nested C struct");
+        }
+        if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) {
+          ObjTable *tv = (ObjTable *)AS_PTR(v);
+          uint32_t tsh = tv->h.aux;
+          uint32_t nf = shape_nfields(tsh);
+          ObjGrow sub_g = { .h = g->h, .meta = sub->meta, .data = base, .len = sub->size, .cap = sub->size, .buf = g->buf };
+          for (uint32_t i_1 = (uint32_t)0; i_1 < nf; i_1++) {
+            if (cstruct_set_field(&sub_g, sub, shape_field_sym(tsh, (int)i_1), (i_1 < TABLE_INLINE) ? tv->slot[i_1] : tv->ext->v[i_1 - TABLE_INLINE]) == 0) {
+              vm_error("cstruct nested field not found");
+            }
+          }
+        } else {
+          if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW)) {
+            ObjGrow *sg = (ObjGrow *)AS_PTR(v);
+            if (sg->h.aux != ((uint32_t)GK_RAW | (fld->sub_cid << 8))) {
+              vm_error("ffi: nested struct type mismatch");
+            }
+            if (sub->size != 0) {
+              memcpy(base, sg->data, (size_t)sub->size);
+            }
+          } else {
+            vm_error("ffi: nested struct assignment expects matching C struct or table");
+          }
+        }
+      } else {
+        raw_store_at(base, (int)fld->ctype, v);
+      }
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static const char *as_cstr(Val v, const char *what) {
   if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8))) {
     vm_error("actor: expected string for %s", what);
@@ -503,63 +875,382 @@ static const char *as_cstr(Val v, const char *what) {
   return (const char *)((ObjGrow *)AS_PTR(v))->data;
 }
 
-static Val cfn_invoke(ObjActor *act, const Val *args, int nargs) {
+static int ctype_of_sig_char(char ch) {
+  switch (ch) {
+    case 'v': {
+      return CT_VOID;
+    }
+    case 'b': {
+      return CT_BOOL;
+    }
+    case 'c': {
+      return CT_I8;
+    }
+    case 'B': {
+      return CT_U8;
+    }
+    case 'h': {
+      return CT_I16;
+    }
+    case 'H': {
+      return CT_U16;
+    }
+    case 'i': {
+      return CT_I32;
+    }
+    case 'u': {
+      return CT_U32;
+    }
+    case 'q': {
+      return CT_I64;
+    }
+    case 'Q': {
+      return CT_U64;
+    }
+    case 'f': {
+      return CT_F32;
+    }
+    case 'd': {
+      return CT_F64;
+    }
+    case 'p': {
+      return CT_CPTR;
+    }
+    case 's': {
+      return CT_CSTR;
+    }
+    case 'g': {
+      return CT_GROW;
+    }
+    case 'a': {
+      return CT_ACTOR;
+    }
+    default: {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+static int ctype_of_prim_cname(const char *cn) {
+  if (strcmp(cn, "void") == 0) {
+    return CT_VOID;
+  }
+  if ((strcmp(cn, "bool") == 0) || (strcmp(cn, "_Bool") == 0)) {
+    return CT_BOOL;
+  }
+  if ((strcmp(cn, "char") == 0) || (strcmp(cn, "signed char") == 0) || (strcmp(cn, "int8_t") == 0)) {
+    return CT_I8;
+  }
+  if ((strcmp(cn, "unsigned char") == 0) || (strcmp(cn, "uint8_t") == 0)) {
+    return CT_U8;
+  }
+  if ((strcmp(cn, "short") == 0) || (strcmp(cn, "int16_t") == 0)) {
+    return CT_I16;
+  }
+  if ((strcmp(cn, "unsigned short") == 0) || (strcmp(cn, "uint16_t") == 0)) {
+    return CT_U16;
+  }
+  if ((strcmp(cn, "int") == 0) || (strcmp(cn, "int32_t") == 0)) {
+    return CT_I32;
+  }
+  if ((strcmp(cn, "unsigned") == 0) || (strcmp(cn, "unsigned int") == 0) || (strcmp(cn, "uint32_t") == 0)) {
+    return CT_U32;
+  }
+  if ((strcmp(cn, "long") == 0) || (strcmp(cn, "long long") == 0) || (strcmp(cn, "int64_t") == 0) || (strcmp(cn, "ptrdiff_t") == 0) || (strcmp(cn, "intptr_t") == 0) || (strcmp(cn, "ssize_t") == 0)) {
+    return ((sizeof(long) == 8) || (strcmp(cn, "long") != 0)) ? CT_I64 : CT_I32;
+  }
+  if ((strcmp(cn, "unsigned long") == 0) || (strcmp(cn, "unsigned long long") == 0) || (strcmp(cn, "uint64_t") == 0) || (strcmp(cn, "size_t") == 0) || (strcmp(cn, "uintptr_t") == 0)) {
+    return ((sizeof(unsigned long) == 8) || (strcmp(cn, "unsigned long") != 0)) ? CT_U64 : CT_U32;
+  }
+  if (strcmp(cn, "float") == 0) {
+    return CT_F32;
+  }
+  if (strcmp(cn, "double") == 0) {
+    return CT_F64;
+  }
+  return -1;
+}
+
+static int ctype_of_val(Val ty_in, int is_ret) {
+  Val ty = ty_in;
+  int pid = type_prim_id(ty);
+  if (pid >= 0) {
+    switch (pid) {
+      case TY_VOID: {
+        return CT_VOID;
+      }
+      case TY_BOOL: {
+        return CT_BOOL;
+      }
+      case TY_INT: {
+        return CT_I32;
+      }
+      case TY_DBL: {
+        return CT_F64;
+      }
+      case TY_CPTR: {
+        return CT_CPTR;
+      }
+      case TY_STR: {
+        return CT_CSTR;
+      }
+      case TY_GROW: {
+        return CT_GROW;
+      }
+      case TY_ACTOR: {
+        return CT_ACTOR;
+      }
+      default: {
+        return -1;
+      }
+    }
+  }
+  uint32_t sym_k = asm_intern_sym("k");
+  uint32_t sym_inner = asm_intern_sym("inner");
+  uint32_t sym_cname = asm_intern_sym("cname");
+  uint32_t sym_q = asm_intern_sym("q");
+  for (int i = 0; i < 8; i++) {
+    if (!(IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE))) {
+      return -1;
+    }
+    ObjTable *tt = (ObjTable *)AS_PTR(ty);
+    Val kv = table_get(tt, sym_k);
+    if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+      return -1;
+    }
+    const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
+    if (strcmp(ks, "qual") == 0) {
+      ty = table_get(tt, sym_inner);
+      continue;
+    }
+    if ((strcmp(ks, "ptr") == 0) || (strcmp(ks, "fn") == 0)) {
+      if ((is_ret == 0) && (strcmp(ks, "ptr") == 0)) {
+        Val in1 = table_get(tt, sym_inner);
+        if (IS_PTR(in1) && (((ObjHeader *)AS_PTR(in1))->type == OBJ_TABLE)) {
+          ObjTable *it1 = (ObjTable *)AS_PTR(in1);
+          Val ik1 = table_get(it1, sym_k);
+          Val iq1 = table_get(it1, sym_q);
+          if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ik1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(iq1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
+            Val in2 = table_get(it1, sym_inner);
+            if (IS_PTR(in2) && (((ObjHeader *)AS_PTR(in2))->type == OBJ_TABLE)) {
+              Val icn = table_get((ObjTable *)AS_PTR(in2), sym_cname);
+              if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(icn))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
+                return CT_CSTR;
+              }
+            }
+          }
+        }
+      }
+      return CT_CPTR;
+    }
+    if (strcmp(ks, "prim") == 0) {
+      Val cnv = table_get(tt, sym_cname);
+      if (!(IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8))) {
+        return -1;
+      }
+      return ctype_of_prim_cname((const char *)((ObjGrow *)AS_PTR(cnv))->data);
+    }
+    return -1;
+  }
+  return -1;
+}
+
+static void finalize_cfn_spec(CFnSpec *sp, const char *label) {
+  uint8_t ng = 0;
+  uint8_t nx = 0;
+  for (uint8_t i = (uint8_t)0; i < sp->nargs; i++) {
+    int at = (int)sp->args[i];
+    if (at == CT_VOID) {
+      vm_error("ffi: void argument in '%s'", label);
+    }
+    if ((at == CT_F32) || (at == CT_F64)) {
+      nx = nx + 1;
+    } else {
+      if (at == CT_GROW) {
+        ng = ng + 2;
+      } else {
+        ng = ng + 1;
+      }
+    }
+  }
+  if (((int)sp->ret == CT_GROW) || ((int)sp->ret == CT_ACTOR) || ((int)sp->ret == CT_STRUCT)) {
+    vm_error("ffi: unsupported return type in '%s'", label);
+  }
+  if ((ng > 6) || (nx > 8)) {
+    vm_error("ffi: '%s' exceeds System V register argument limit (6 GPR, 8 XMM)", label);
+  }
+  sp->ngpr = ng;
+  sp->nxmm = nx;
+  sp->jit_ok = (uint8_t)(int)((sp->nargs <= 8) && (ng <= 6) && (nx <= 8) && ((int)sp->ret != CT_CSTR));
+}
+
+static Val cfn_invoke(ObjActor *act, const Val *args, int nargs, GcRoots *roots) {
   CFnSpec *sp = (CFnSpec *)act->state;
-  if (nargs != sp->nargs) {
-    vm_error("actor: C function expects %d args, got %d", sp->nargs, nargs);
+  if (nargs != (int)sp->nargs) {
+    vm_error("actor: C function expects %d args, got %d", (int)sp->nargs, nargs);
   }
-  switch (act->sig_id) {
-    case FFI_D_D: {
-      return val_mkdbl(((double (*)(double))act->fn)(val_todbl(args[0])));
-    }
-    case FFI_DD_D: {
-      return val_mkdbl(((double (*)(double, double))act->fn)(val_todbl(args[0]), val_todbl(args[1])));
-    }
-    case FFI_I_I: {
-      return MKINT((int32_t)((int32_t (*)(int32_t))act->fn)(AS_INT(args[0])));
-    }
-    case FFI_II_I: {
-      return MKINT((int32_t)((int32_t (*)(int32_t, int32_t))act->fn)(AS_INT(args[0]), AS_INT(args[1])));
-    }
-    case FFI_G_D: {
-      if (!(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_GROW))) {
-        vm_error("actor: expected grow arg");
+  uint64_t gpr[6] = {0};
+  double xmm[8] = {0};
+  int gi = 0;
+  int xi = 0;
+  for (int i = 0; i < nargs; i++) {
+    int at = (int)sp->args[i];
+    const Val av = args[i];
+    if ((at == CT_F64) || (at == CT_F32)) {
+      if (!(IS_DBL(av) || IS_INT(av))) {
+        vm_error("ffi: arg %d expected number", i);
       }
-      ObjGrow *g = (ObjGrow *)AS_PTR(args[0]);
-      return val_mkdbl(((double (*)(void *, uint32_t))act->fn)(g->data, g->len));
-    }
-    case FFI_GI_D: {
-      if (!(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_GROW))) {
-        vm_error("actor: expected grow arg");
+      double dv = val_todbl(av);
+      if (at == CT_F32) {
+        float fv = (float)dv;
+        uint32_t u = 0;
+        memcpy(&u, &fv, 4);
+        uint64_t z = (uint64_t)u;
+        memcpy(&xmm[xi], &z, 8);
+      } else {
+        xmm[xi] = dv;
       }
-      ObjGrow *g = (ObjGrow *)AS_PTR(args[0]);
-      return val_mkdbl(((double (*)(void *, uint32_t, int32_t))act->fn)(g->data, g->len, AS_INT(args[1])));
+      xi = xi + 1;
+    } else {
+      if (at == CT_GROW) {
+        if (!(IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW))) {
+          vm_error("actor: expected grow arg");
+        }
+        ObjGrow *g = (ObjGrow *)AS_PTR(av);
+        gpr[gi] = (uint64_t)(uintptr_t)g->data;
+        gpr[gi + 1] = (uint64_t)g->len;
+        gi = gi + 2;
+      } else {
+        if (at == CT_ACTOR) {
+          if (!(IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_ACTOR))) {
+            vm_error("actor: expected actor arg");
+          }
+          gpr[gi] = (uint64_t)(uintptr_t)((ObjActor *)AS_PTR(av))->state;
+          gi = gi + 1;
+        } else {
+          if (at == CT_CPTR) {
+            if (IS_CPTR(av)) {
+              gpr[gi] = (uint64_t)(uintptr_t)AS_CPTR(av);
+            } else {
+              if (av == V_NIL) {
+                gpr[gi] = 0;
+              } else {
+                if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW)) {
+                  gpr[gi] = (uint64_t)(uintptr_t)((ObjGrow *)AS_PTR(av))->data;
+                } else {
+                  vm_error("ffi: arg %d expected cptr, grow, str, or nil", i);
+                }
+              }
+            }
+            gi = gi + 1;
+          } else {
+            if (at == CT_CSTR) {
+              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(av))->h.aux == GK_U8)) {
+                gpr[gi] = (uint64_t)(uintptr_t)((ObjGrow *)AS_PTR(av))->data;
+              } else {
+                if (IS_CPTR(av)) {
+                  gpr[gi] = (uint64_t)(uintptr_t)AS_CPTR(av);
+                } else {
+                  if (av == V_NIL) {
+                    gpr[gi] = 0;
+                  } else {
+                    vm_error("actor: expected string for arg%d", i);
+                  }
+                }
+              }
+              gi = gi + 1;
+            } else {
+              if (at == CT_BOOL) {
+                gpr[gi] = IS_INT(av) ? (uint64_t)(int)(AS_INT(av) != 0) : (uint64_t)(int)!IS_FALSY(av);
+                gi = gi + 1;
+              } else {
+                if ((at >= CT_I8) && (at <= CT_I32)) {
+                  if (!IS_INT(av)) {
+                    vm_error("ffi: arg %d expected int", i);
+                  }
+                  int32_t iv = AS_INT(av);
+                  gpr[gi] = (at == CT_I8) ? (uint64_t)(int64_t)(int8_t)iv : (at == CT_U8) ? (uint64_t)(uint8_t)iv : (at == CT_I16) ? (uint64_t)(int64_t)(int16_t)iv : (at == CT_U16) ? (uint64_t)(uint16_t)iv : (uint64_t)(int64_t)iv;
+                  gi = gi + 1;
+                } else {
+                  if (at == CT_I64) {
+                    gpr[gi] = (uint64_t)unbox_i64_val(av, "i64");
+                  } else {
+                    uint64_t uv = unbox_u64_val(av, "u64");
+                    gpr[gi] = (at == CT_U32) ? (uint64_t)(uint32_t)uv : uv;
+                  }
+                  gi = gi + 1;
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
-  if ((sp->nargs == 1) && (sp->args[0] == 'a') && (sp->ret == 'i')) {
-    if (!(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_ACTOR))) {
-      vm_error("actor: expected actor arg");
+  int rt = (int)sp->ret;
+  if (rt == CT_VOID) {
+    ffi_call_v(act->fn, gpr, xmm);
+    return V_NIL;
+  }
+  if (rt == CT_F64) {
+    return val_mkdbl(ffi_call_d(act->fn, gpr, xmm));
+  }
+  if (rt == CT_F32) {
+    return val_mkdbl((double)ffi_call_f(act->fn, gpr, xmm));
+  }
+  uint64_t rv = ffi_call_i(act->fn, gpr, xmm);
+  switch (rt) {
+    case CT_BOOL: {
+      return MKBOOL((uint8_t)rv != 0);
     }
-    return MKINT((int32_t)((int32_t (*)(void *))act->fn)(((ObjActor *)AS_PTR(args[0]))->state));
-  }
-  if ((sp->nargs == 2) && (sp->args[0] == 'a') && (sp->args[1] == 'i') && (sp->ret == 'i')) {
-    if (!(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_ACTOR))) {
-      vm_error("actor: expected actor arg");
+    case CT_I8: {
+      return MKINT((int32_t)(int32_t)(int8_t)rv);
     }
-    return MKINT((int32_t)((int32_t (*)(void *, int32_t))act->fn)(((ObjActor *)AS_PTR(args[0]))->state, AS_INT(args[1])));
+    case CT_U8: {
+      return MKINT((int32_t)(int32_t)(uint8_t)rv);
+    }
+    case CT_I16: {
+      return MKINT((int32_t)(int32_t)(int16_t)rv);
+    }
+    case CT_U16: {
+      return MKINT((int32_t)(int32_t)(uint16_t)rv);
+    }
+    case CT_I32: {
+      return MKINT((int32_t)(int32_t)rv);
+    }
+    case CT_U32: {
+      return box_u64_val((uint64_t)(uint32_t)rv);
+    }
+    case CT_I64: {
+      return box_i64_val((int64_t)rv);
+    }
+    case CT_U64: {
+      return box_u64_val(rv);
+    }
+    case CT_CPTR: {
+      return MKCPTR((void *)(uintptr_t)rv);
+    }
+    case CT_CSTR: {
+      const char *s = (const char *)(uintptr_t)rv;
+      if (s == NULL) {
+        return V_NIL;
+      }
+      return MKPTR(grow_from_str(s, (uint32_t)strlen(s), roots));
+    }
+    default: {
+      return V_NIL;
+    }
   }
-  if ((sp->nargs == 1) && (sp->args[0] == 's') && (sp->ret == 'i')) {
-    return MKINT((int32_t)((int32_t (*)(const char *))act->fn)(as_cstr(args[0], "arg0")));
-  }
-  vm_error("actor: unsupported C function signature");
   return V_NIL;
 }
 
 Val vm_call_actor(ObjActor *act, const Val *args, int nargs, GcRoots *roots) {
-  if (act->h.aux == (uint32_t)ACT_CFN) {
-    return cfn_invoke(act, args, nargs);
+  uint32_t ak = act->h.aux & 255;
+  if (ak == (uint32_t)ACT_CFN) {
+    return cfn_invoke(act, args, nargs, roots);
   }
-  if (act->h.aux == (uint32_t)ACT_CSTRUCT) {
+  if (ak == (uint32_t)ACT_CSTRUCT) {
     if (nargs != 1) {
       vm_error("actor: C struct actor expects 1 table argument");
     }
@@ -695,7 +1386,7 @@ static Val ab_send(Val *a, int n, GcRoots *roots) {
     vm_error("actor.send: expected an actor");
   }
   ObjActor *act = (ObjActor *)AS_PTR(a[0]);
-  if (act->h.aux == (uint32_t)ACT_VM) {
+  if ((act->h.aux & 255) == (uint32_t)ACT_VM) {
     box_push((ActorBox *)act->state, wire_pack(a[1]), NULL);
     return V_NIL;
   }
@@ -738,7 +1429,7 @@ static Val ab_ask(Val *a, int n, GcRoots *roots) {
     vm_error("actor.ask: expected an actor");
   }
   ObjActor *act = (ObjActor *)AS_PTR(a[0]);
-  if (act->h.aux == (uint32_t)ACT_VM) {
+  if ((act->h.aux & 255) == (uint32_t)ACT_VM) {
     ActorBox *rb = box_new();
     box_push((ActorBox *)act->state, wire_pack(a[1]), rb);
     MailItem it;
@@ -759,7 +1450,7 @@ static Val ab_join(Val *a, int n, GcRoots *roots) {
     vm_error("actor.join: expected a VM actor");
   }
   ObjActor *act = (ObjActor *)AS_PTR(a[0]);
-  if (act->h.aux != (uint32_t)ACT_VM) {
+  if ((act->h.aux & 255) != (uint32_t)ACT_VM) {
     vm_error("actor.join: not a VM actor");
   }
   ActorBox *box = (ActorBox *)act->state;
@@ -806,36 +1497,28 @@ static Val ab_c_fn(Val *a, int n, GcRoots *roots) {
   }
   CFnSpec *sp = (CFnSpec *)calloc(1, sizeof(CFnSpec));
   char *arrow = strstr(sig, "->");
-  if ((arrow == NULL) || (arrow[2] == 0)) {
+  if ((arrow == NULL) || (arrow[2] == 0) || (arrow[3] != 0)) {
     vm_error("actor.c_fn: bad signature '%s'", sig);
   }
-  sp->nargs = (int)((const char *)arrow - sig);
-  if ((sp->nargs < 0) || (sp->nargs > 6)) {
+  int na = (int)((const char *)arrow - sig);
+  if ((na < 0) || (na > 8)) {
     vm_error("actor.c_fn: bad arity in '%s'", sig);
   }
-  memcpy(sp->args, sig, (size_t)sp->nargs);
-  sp->ret = arrow[2];
-  uint8_t sid = (uint8_t)FFI_NONE;
-  if (strcmp(sig, "d->d") == 0) {
-    sid = (uint8_t)FFI_D_D;
+  sp->nargs = (uint8_t)na;
+  for (int i = 0; i < na; i++) {
+    int ct = ctype_of_sig_char(sig[i]);
+    if ((ct < 0) || (ct == CT_VOID)) {
+      vm_error("actor.c_fn: bad arg type in '%s'", sig);
+    }
+    sp->args[i] = (uint8_t)ct;
   }
-  if (strcmp(sig, "dd->d") == 0) {
-    sid = (uint8_t)FFI_DD_D;
+  int rct = ctype_of_sig_char(arrow[2]);
+  if (rct < 0) {
+    vm_error("actor.c_fn: bad return type in '%s'", sig);
   }
-  if (strcmp(sig, "i->i") == 0) {
-    sid = (uint8_t)FFI_I_I;
-  }
-  if (strcmp(sig, "ii->i") == 0) {
-    sid = (uint8_t)FFI_II_I;
-  }
-  if (strcmp(sig, "g->d") == 0) {
-    sid = (uint8_t)FFI_G_D;
-  }
-  if (strcmp(sig, "gi->d") == 0) {
-    sid = (uint8_t)FFI_GI_D;
-  }
-  uint8_t sid_1 = sid;
-  return MKPTR(actor_new((uint32_t)ACT_CFN, sid_1, (uint8_t)sp->nargs, sym, sp, roots));
+  sp->ret = (uint8_t)rct;
+  finalize_cfn_spec(sp, sig);
+  return MKPTR(actor_new((uint32_t)ACT_CFN, sp->jit_ok, sp->nargs, sym, sp, roots));
 }
 
 static Val ab_c_struct(Val *a, int n, GcRoots *roots) {
@@ -860,38 +1543,269 @@ static Val ab_c_struct(Val *a, int n, GcRoots *roots) {
   return MKPTR(actor_new((uint32_t)ACT_CSTRUCT, 0, 1, sym, cs, roots));
 }
 
-static char abi_char_of_type(Val ty) {
-  switch (type_prim_id(ty)) {
-    case TY_INT: {
-      return 'i';
-    }
-    case TY_DBL: {
-      return 'd';
-    }
-    case TY_GROW: {
-      return 'g';
-    }
-    case TY_STR: {
-      return 's';
-    }
-    case TY_ACTOR: {
-      return 'a';
-    }
-    case TY_VOID: {
-      return 'v';
-    }
-    default: {
-      return (char)0;
-    }
+static uint8_t *ptr_from_val(Val v, const char *what) {
+  if (IS_CPTR(v)) {
+    return (uint8_t *)AS_CPTR(v);
   }
-  return (char)0;
+  if (v == V_NIL) {
+    return NULL;
+  }
+  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW)) {
+    return (uint8_t *)((ObjGrow *)AS_PTR(v))->data;
+  }
+  vm_error("ffi: expected cptr, grow, str, or nil for %s", what);
+  return NULL;
+}
+
+Val cstruct_elem_get(ObjGrow *g, int32_t idx, GcRoots *roots) {
+  if ((idx < 0) || ((uint32_t)idx >= g->len)) {
+    vm_error_bounds();
+  }
+  CStructMeta *cs = cstruct_by_aux(g->h.aux);
+  if (cs == NULL) {
+    vm_error("ffi: invalid carray");
+  }
+  return mk_cstruct_view((uint8_t *)g->data + (size_t)(uint32_t)idx * (size_t)cs->size, cs->size, cs->cid, g->buf, roots);
+}
+
+void cstruct_elem_set(ObjGrow *g, int32_t idx, Val v) {
+  if ((idx < 0) || ((uint32_t)idx >= g->len)) {
+    vm_error_bounds();
+  }
+  CStructMeta *cs = cstruct_by_aux(g->h.aux);
+  if (cs == NULL) {
+    vm_error("ffi: invalid carray");
+  }
+  uint8_t *base = (uint8_t *)g->data + (size_t)(uint32_t)idx * (size_t)cs->size;
+  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW)) {
+    ObjGrow *sg = (ObjGrow *)AS_PTR(v);
+    if (sg->h.aux != ((uint32_t)GK_RAW | (cs->cid << 8))) {
+      vm_error("ffi: carray element type mismatch");
+    }
+    if (cs->size != 0) {
+      memcpy(base, sg->data, (size_t)cs->size);
+    }
+    return;
+  }
+  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) {
+    ObjTable *tv = (ObjTable *)AS_PTR(v);
+    uint32_t tsh = tv->h.aux;
+    uint32_t nf = shape_nfields(tsh);
+    ObjGrow sub_g = { .h = g->h, .meta = cs->meta, .data = base, .len = cs->size, .cap = cs->size, .buf = g->buf };
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
+      if (cstruct_set_field(&sub_g, cs, shape_field_sym(tsh, (int)i), (i < TABLE_INLINE) ? tv->slot[i] : tv->ext->v[i - TABLE_INLINE]) == 0) {
+        vm_error("ffi: carray field not found");
+      }
+    }
+    return;
+  }
+  vm_error("ffi: carray element assignment expects matching C struct or table");
+}
+
+static Val ab_c_new_carray(Val *a, int n, GcRoots *roots) {
+  if (!IS_INT(a[0]) || !IS_INT(a[1]) || (AS_INT(a[1]) < 0)) {
+    vm_error("c_new_carray: expected (cid, non-negative count)");
+  }
+  uint32_t cid = (uint32_t)AS_INT(a[0]);
+  uint32_t cnt = (uint32_t)AS_INT(a[1]);
+  CStructMeta *cs = cstruct_by_aux(cid << 8);
+  if (cs == NULL) {
+    vm_error("c_new_carray: invalid cid %u", cid);
+  }
+  uint32_t bytes = cnt * cs->size;
+  ObjGrow *g = grow_new((uint8_t)GK_RAW, (bytes > 0) ? bytes : (uint32_t)1, NULL, roots);
+  g->h.aux = (uint32_t)GK_CARRAY | (cid << 8);
+  g->len = cnt;
+  g->cap = cs->size;
+  return MKPTR(g);
+}
+
+static Val ab_c_def_struct(Val *a, int n, GcRoots *roots) {
+  if (g_prog != NULL) {
+    g_prog->has_meta = 1;
+  }
+  ObjTable *meta = NULL;
+  if (a[0] != V_NIL) {
+    if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE))) {
+      vm_error("c_def_struct: meta must be table or nil");
+    }
+    meta = (ObjTable *)AS_PTR(a[0]);
+  }
+  if (!IS_INT(a[1]) || !IS_INT(a[2]) || !(IS_PTR(a[3]) && (((ObjHeader *)AS_PTR(a[3]))->type == OBJ_GROW))) {
+    vm_error("c_def_struct: expected (meta, size, align, fields)");
+  }
+  uint32_t sz = (uint32_t)AS_INT(a[1]);
+  uint32_t al = (uint32_t)AS_INT(a[2]);
+  ObjGrow *fg = (ObjGrow *)AS_PTR(a[3]);
+  uint32_t nf = fg->len;
+  CField *flds = (nf > 0) ? (CField *)calloc((size_t)nf, sizeof(CField)) : (CField *)NULL;
+  uint32_t sym_name = asm_intern_sym("name");
+  uint32_t sym_offset = asm_intern_sym("offset");
+  uint32_t sym_ctype = asm_intern_sym("ctype");
+  uint32_t sym_sub = asm_intern_sym("sub_cid");
+  for (uint32_t i = (uint32_t)0; i < nf; i++) {
+    Val fv = grow_geti_raw(a[3], MKINT((int32_t)(int32_t)i), roots);
+    if (!(IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_TABLE))) {
+      vm_error("c_def_struct: field spec must be a table");
+    }
+    ObjTable *ft = (ObjTable *)AS_PTR(fv);
+    Val nmv = table_get(ft, sym_name);
+    Val ofv = table_get(ft, sym_offset);
+    Val ctv = table_get(ft, sym_ctype);
+    Val sbv = table_get(ft, sym_sub);
+    flds[i].sym = asm_intern_sym(as_cstr(nmv, "field name"));
+    flds[i].offset = (uint32_t)AS_INT(ofv);
+    flds[i].ctype = (uint8_t)AS_INT(ctv);
+    flds[i].sub_cid = IS_INT(sbv) ? (uint32_t)AS_INT(sbv) : (uint32_t)0;
+  }
+  uint32_t cid = 0;
+  pthread_mutex_lock(&g_ffi_mu);
+  if (g_ncstructs >= (uint32_t)MAX_CSTRUCTS) {
+    vm_error("ffi: too many C struct definitions");
+  }
+  cid = g_ncstructs;
+  g_ncstructs = g_ncstructs + 1;
+  g_cstructs[cid].cid = cid;
+  g_cstructs[cid].size = sz;
+  g_cstructs[cid].align = al;
+  g_cstructs[cid].nfields = nf;
+  g_cstructs[cid].meta = meta;
+  g_cstructs[cid].fields = flds;
+  pthread_mutex_unlock(&g_ffi_mu);
+  return MKINT((int32_t)(int32_t)cid);
+}
+
+static Val ab_c_new_struct(Val *a, int n, GcRoots *roots) {
+  if (!IS_INT(a[0])) {
+    vm_error("c_new_struct: expected struct cid");
+  }
+  uint32_t cid = (uint32_t)AS_INT(a[0]);
+  CStructMeta *cs = cstruct_by_aux(cid << 8);
+  if (cs == NULL) {
+    vm_error("c_new_struct: invalid cid %u", cid);
+  }
+  uint32_t cap = (cs->size > 0) ? cs->size : (uint32_t)1;
+  ObjGrow *g = grow_new((uint8_t)GK_RAW, cap, cs->meta, roots);
+  g->len = cs->size;
+  g->h.aux = (uint32_t)GK_RAW | (cid << 8);
+  return MKPTR(g);
+}
+
+static Val ab_c_new_raw(Val *a, int n, GcRoots *roots) {
+  if (!IS_INT(a[0]) || (AS_INT(a[0]) < 0)) {
+    vm_error("c_new_raw: expected non-negative byte size");
+  }
+  ObjTable *meta = NULL;
+  if (a[1] != V_NIL) {
+    if (!(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_TABLE))) {
+      vm_error("c_new_raw: meta must be table or nil");
+    }
+    if (g_prog != NULL) {
+      g_prog->has_meta = 1;
+    }
+    meta = (ObjTable *)AS_PTR(a[1]);
+  }
+  uint32_t sz = (uint32_t)AS_INT(a[0]);
+  ObjGrow *g = grow_new((uint8_t)GK_RAW, (sz > 0) ? sz : (uint32_t)1, meta, roots);
+  g->len = sz;
+  return MKPTR(g);
+}
+
+static Val ab_c_view(Val *a, int n, GcRoots *roots) {
+  if (!IS_INT(a[1]) || !IS_INT(a[2]) || !IS_INT(a[3])) {
+    vm_error("c_view: expected (src, byte_off, byte_size, cid)");
+  }
+  int32_t off = AS_INT(a[1]);
+  int32_t sz = AS_INT(a[2]);
+  uint32_t cid = (uint32_t)AS_INT(a[3]);
+  if (sz < 0) {
+    vm_error("c_view: negative size");
+  }
+  if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW)) {
+    ObjGrow *sg = (ObjGrow *)AS_PTR(a[0]);
+    uint8_t gk = (uint8_t)(sg->h.aux & 255);
+    if (gk == (uint8_t)GK_VAL) {
+      vm_error("c_view: cannot create raw C view over untyped val grow");
+    }
+    uint32_t es = ((gk == (uint8_t)GK_U8) || (gk == (uint8_t)GK_RAW)) ? (uint32_t)1 : (gk == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
+    size_t total = (size_t)sg->len * (size_t)es;
+    if ((off < 0) || (((size_t)off + (size_t)sz) > total)) {
+      vm_error_bounds();
+    }
+    return mk_cstruct_view((uint8_t *)sg->data + off, (uint32_t)sz, cid, sg->buf, roots);
+  }
+  if (IS_CPTR(a[0])) {
+    uint8_t *p = (uint8_t *)AS_CPTR(a[0]);
+    if (p == NULL) {
+      vm_error("c_view: NULL pointer");
+    }
+    return mk_cstruct_view(p + off, (uint32_t)sz, cid, NULL, roots);
+  }
+  vm_error("c_view: expected cptr or grow buffer");
+  return V_NIL;
+}
+
+static Val ab_c_ptr_add(Val *a, int n, GcRoots *roots) {
+  uint8_t *p = ptr_from_val(a[0], "ptr_add");
+  int64_t off = unbox_i64_val(a[1], "byte offset");
+  return MKCPTR(p + off);
+}
+
+static Val ab_c_read(Val *a, int n, GcRoots *roots) {
+  uint8_t *p = ptr_from_val(a[0], "read");
+  if (p == NULL) {
+    vm_error("ffi.read: NULL pointer");
+  }
+  int64_t off = unbox_i64_val(a[1], "byte offset");
+  if (!IS_INT(a[2])) {
+    vm_error("ffi.read: expected ctype id");
+  }
+  return raw_load_at(p + off, (int)AS_INT(a[2]), roots);
+}
+
+static Val ab_c_write(Val *a, int n, GcRoots *roots) {
+  uint8_t *p = ptr_from_val(a[0], "write");
+  if (p == NULL) {
+    vm_error("ffi.write: NULL pointer");
+  }
+  int64_t off = unbox_i64_val(a[1], "byte offset");
+  if (!IS_INT(a[2])) {
+    vm_error("ffi.write: expected ctype id");
+  }
+  raw_store_at(p + off, (int)AS_INT(a[2]), a[3]);
+  return V_NIL;
+}
+
+static Val ab_c_str(Val *a, int n, GcRoots *roots) {
+  uint8_t *p = ptr_from_val(a[0], "ffi.string");
+  if (p == NULL) {
+    return V_NIL;
+  }
+  uint32_t len = 0;
+  if (a[1] == V_NIL) {
+    len = (uint32_t)strlen((const char *)p);
+  } else {
+    if (!IS_INT(a[1]) || (AS_INT(a[1]) < 0)) {
+      vm_error("ffi.string: expected non-negative length or nil");
+    }
+    len = (uint32_t)AS_INT(a[1]);
+  }
+  return MKPTR(grow_from_str((const char *)p, len, roots));
+}
+
+static Val ab_c_sizeof_ptr(Val *a, int n, GcRoots *roots) {
+  return MKINT((int32_t)(int32_t)sizeof(void *));
+}
+
+static Val ab_c_ctype(Val *a, int n, GcRoots *roots) {
+  return MKINT((int32_t)ctype_of_val(a[0], 0));
 }
 
 static int is_struct_type_table(Val v) {
   if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) || (type_prim_id(v) >= 0)) {
     return 0;
   }
-  return (int)(shape_meta(((ObjTable *)AS_PTR(v))->h.aux) != g_arrow_meta);
+  return (int)(shape_meta(((ObjTable *)AS_PTR(v))->h.aux) == NULL);
 }
 
 static Val extern_apply_fn(Val *a, int n, GcRoots *roots) {
@@ -976,7 +1890,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
       if (is_struct_type_table(tout) != 0) {
         parse_clayout_from_table((ObjTable *)AS_PTR(tout), &cs->out_lay);
       } else {
-        if (type_prim_id(tout) != TY_VOID) {
+        if (ctype_of_val(tout, 1) != CT_VOID) {
           vm_error("extern: struct actor '%s' must return a struct table or @void", cname);
         }
       }
@@ -984,66 +1898,38 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
       act = actor_new((uint32_t)ACT_CSTRUCT, 0, 1, sym, cs, roots);
     } else {
       CFnSpec *sp = (CFnSpec *)calloc(1, sizeof(CFnSpec));
-      char sig[16];
-      int sl = 0;
       if (IS_PTR(tin) && (((ObjHeader *)AS_PTR(tin))->type == OBJ_GROW)) {
         ObjGrow *g = (ObjGrow *)AS_PTR(tin);
-        if (g->len > 6) {
+        if (g->len > 8) {
           vm_error("extern: too many arguments for '%s'", cname);
         }
-        sp->nargs = (int)g->len;
+        sp->nargs = (uint8_t)g->len;
         for (uint32_t i_1 = (uint32_t)0; i_1 < g->len; i_1++) {
-          char ch = abi_char_of_type(grow_geti_raw(tin, MKINT((int32_t)(int32_t)i_1), roots));
-          if ((ch == 0) || (ch == 'v')) {
+          int ct = ctype_of_val(grow_geti_raw(tin, MKINT((int32_t)(int32_t)i_1), roots), 0);
+          if ((ct < 0) || (ct == CT_VOID)) {
             vm_error("extern: unsupported arg type in '%s'", cname);
           }
-          sp->args[i_1] = ch;
-          sig[sl] = ch;
-          sl = sl + 1;
+          sp->args[i_1] = (uint8_t)ct;
         }
       } else {
-        if (type_prim_id(tin) == TY_VOID) {
+        if (ctype_of_val(tin, 0) == CT_VOID) {
           sp->nargs = 0;
         } else {
-          char ch = abi_char_of_type(tin);
-          if (ch == 0) {
+          int ct = ctype_of_val(tin, 0);
+          if (ct < 0) {
             vm_error("extern: unsupported arg type in '%s'", cname);
           }
           sp->nargs = 1;
-          sp->args[0] = ch;
-          sig[sl] = ch;
-          sl = sl + 1;
+          sp->args[0] = (uint8_t)ct;
         }
       }
-      char rc = abi_char_of_type(tout);
-      if (rc == 0) {
+      int rct = ctype_of_val(tout, 1);
+      if (rct < 0) {
         vm_error("extern: unsupported return type in '%s'", cname);
       }
-      sp->ret = rc;
-      sig[sl] = '-';
-      sig[sl + 1] = '>';
-      sig[sl + 2] = rc;
-      sig[sl + 3] = 0;
-      uint8_t sid = (uint8_t)FFI_NONE;
-      if (strcmp(sig, "d->d") == 0) {
-        sid = (uint8_t)FFI_D_D;
-      }
-      if (strcmp(sig, "dd->d") == 0) {
-        sid = (uint8_t)FFI_DD_D;
-      }
-      if (strcmp(sig, "i->i") == 0) {
-        sid = (uint8_t)FFI_I_I;
-      }
-      if (strcmp(sig, "ii->i") == 0) {
-        sid = (uint8_t)FFI_II_I;
-      }
-      if (strcmp(sig, "g->d") == 0) {
-        sid = (uint8_t)FFI_G_D;
-      }
-      if (strcmp(sig, "gi->d") == 0) {
-        sid = (uint8_t)FFI_GI_D;
-      }
-      act = actor_new((uint32_t)ACT_CFN, sid, (uint8_t)sp->nargs, sym, sp, roots);
+      sp->ret = (uint8_t)rct;
+      finalize_cfn_spec(sp, cname);
+      act = actor_new((uint32_t)ACT_CFN, sp->jit_ok, sp->nargs, sym, sp, roots);
     }
     table_set_slot(&outv, fsym, MKPTR(act), NULL, NULL, 0, 0);
   }
@@ -1066,6 +1952,17 @@ ObjTable *actor_init(void) {
   vm_set_field(t, "c_open", MKPTR(vm_mk_builtin("@actor.c_open", 1, (BuiltinFn)ab_c_open, 0)));
   vm_set_field(t, "c_fn", MKPTR(vm_mk_builtin("@actor.c_fn", 3, (BuiltinFn)ab_c_fn, 0)));
   vm_set_field(t, "c_struct", MKPTR(vm_mk_builtin("@actor.c_struct", 4, (BuiltinFn)ab_c_struct, 0)));
+  vm_set_field(t, "c_def_struct", MKPTR(vm_mk_builtin("@actor.c_def_struct", 4, (BuiltinFn)ab_c_def_struct, 0)));
+  vm_set_field(t, "c_new_struct", MKPTR(vm_mk_builtin("@actor.c_new_struct", 1, (BuiltinFn)ab_c_new_struct, 0)));
+  vm_set_field(t, "c_new_carray", MKPTR(vm_mk_builtin("@actor.c_new_carray", 2, (BuiltinFn)ab_c_new_carray, 0)));
+  vm_set_field(t, "c_new_raw", MKPTR(vm_mk_builtin("@actor.c_new_raw", 2, (BuiltinFn)ab_c_new_raw, 0)));
+  vm_set_field(t, "c_view", MKPTR(vm_mk_builtin("@actor.c_view", 4, (BuiltinFn)ab_c_view, 0)));
+  vm_set_field(t, "c_ptr_add", MKPTR(vm_mk_builtin("@actor.c_ptr_add", 2, (BuiltinFn)ab_c_ptr_add, 0)));
+  vm_set_field(t, "c_read", MKPTR(vm_mk_builtin("@actor.c_read", 3, (BuiltinFn)ab_c_read, 0)));
+  vm_set_field(t, "c_write", MKPTR(vm_mk_builtin("@actor.c_write", 4, (BuiltinFn)ab_c_write, 0)));
+  vm_set_field(t, "c_str", MKPTR(vm_mk_builtin("@actor.c_str", 2, (BuiltinFn)ab_c_str, 0)));
+  vm_set_field(t, "c_sizeof_ptr", MKPTR(vm_mk_builtin("@actor.c_sizeof_ptr", 0, (BuiltinFn)ab_c_sizeof_ptr, 1)));
+  vm_set_field(t, "c_ctype", MKPTR(vm_mk_builtin("@actor.c_ctype", 1, (BuiltinFn)ab_c_ctype, 0)));
   return t;
 }
 

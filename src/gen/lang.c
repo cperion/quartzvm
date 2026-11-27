@@ -126,6 +126,7 @@ struct Var {
   int boxed;
   int worded;
   int selfref;
+  uint8_t is_open;
   Fn *sfn;
   Val cval;
   int top;
@@ -381,6 +382,7 @@ static int fn_literal_ahead(void);
 static Node *finish_decl(Var *v, Node *init, int line, int allow_stmt, const char *name);
 static Node *parse_head_decl(char *name, int bindk, Var **out);
 static Node *parse_head_def(int allow_stmt, int bindk);
+static void subst_var(Node *n, Var *old_v, Var *new_v);
 static Node *copy_node(Node *n);
 static Node *sig_node(Fn *f, const char *name, int line);
 static Node *sig_head(Node *head, Node *sig, int line);
@@ -1013,6 +1015,9 @@ static void lex_into(const char *src, const char *cur_path, int *cap_p) {
       }
       memcpy(t.s, s, (size_t)n);
       t.s[n] = (char)0;
+      if (strcmp(t.s, "@meta") == 0) {
+        lerr(line, "`@meta` is not valid syntax; use `meta` to declare or attach a metatable, `meta.of` to inspect it, and `meta.clear` (or `meta nil`) to clear it");
+      }
       s = s + n;
       t.k = TK_META;
       push_tok(t, cap_p);
@@ -1735,7 +1740,8 @@ static Var *bind_binding(const char *name, int top, const char *tag) {
   Var *v = bind(name, (top != 0) ? V_GLOBAL : V_LOCAL);
   if (top != 0) {
     v->top = 1;
-    snprintf(v->gname, 48, "%s__%s%d", name, tag, gcount);
+    const char *gprefix = ((uint8_t)name[0] < (uint8_t)32) ? (const char *)(name + 1) : name;
+    snprintf(v->gname, 48, "%s__%s%d", gprefix, tag, gcount);
     gcount = gcount + 1;
   }
   return v;
@@ -1894,6 +1900,12 @@ static int is_builtin_name(const char *s) {
       }
       return 0;
     }
+    case (char)99: {
+      if (strcmp(s + 1, "ptr") == 0) {
+        return 1;
+      }
+      return 0;
+    }
     case (char)103: {
       if (strcmp(s + 1, "row") == 0) {
         return 1;
@@ -1918,6 +1930,12 @@ static int is_builtin_name(const char *s) {
       }
       return 0;
     }
+    case (char)109: {
+      if (strcmp(s + 1, "eta") == 0) {
+        return 1;
+      }
+      return 0;
+    }
     default: {
       return 0;
     }
@@ -1925,35 +1943,103 @@ static int is_builtin_name(const char *s) {
 }
 
 static Node *resolve(const char *name, int line) {
+  Var *cands[64] = {0};
+  uint8_t from_let[64] = {0};
+  int nc = 0;
+  Node *term = NULL;
   Var *v = scope;
   while (v != NULL) {
-    if (strcmp(v->name, name) == 0) {
-      Node *n = mk(N_VAR, line);
-      n->vr = v;
-      return n;
+    if (v->is_open != 0) {
+      if (nc >= 64) {
+        lerr(line, "too many nested opened tables");
+      }
+      cands[nc] = v;
+      from_let[nc] = 1;
+      nc = nc + 1;
+    } else {
+      if (strcmp(v->name, name) == 0) {
+        Node *n = mk(N_VAR, line);
+        n->vr = v;
+        term = n;
+        break;
+      }
     }
     v = v->next;
   }
-  Fn *ob = cur;
-  while ((ob != NULL) && (ob->openvar == NULL)) {
-    ob = ob->parent;
+  if (term == NULL) {
+    Fn *ob = cur;
+    while (ob != NULL) {
+      if (ob->openvar != NULL) {
+        if (nc >= 64) {
+          lerr(line, "too many nested opened tables");
+        }
+        cands[nc] = ob->openvar;
+        from_let[nc] = 0;
+        nc = nc + 1;
+      }
+      ob = ob->parent;
+    }
+    if (((nc == 0) || (from_let[nc - 1] != 0)) && (is_builtin_name(name) != 0)) {
+      Node *g = mk(N_GETF, line);
+      g->a = mk(N_META_ROOT, line);
+      snprintf(g->name, 48, "%s", name);
+      term = g;
+    }
   }
-  if (ob != NULL) {
+  if ((term == NULL) && (nc == 0)) {
+    lerr(line, "unknown name '%s'", name);
+    return NULL;
+  }
+  if (nc == 0) {
+    return term;
+  }
+  Node *acc = term;
+  int idx = nc - 1;
+  if (acc == NULL) {
     Node *o = mk(N_VAR, line);
-    o->vr = ob->openvar;
+    o->vr = cands[idx];
     Node *g = mk(N_GETF, line);
     g->a = o;
     snprintf(g->name, 48, "%s", name);
-    return g;
+    g->op = (int)from_let[idx];
+    acc = g;
+    idx = idx - 1;
   }
-  if (is_builtin_name(name) != 0) {
+  while (idx >= 0) {
+    Node *o = mk(N_VAR, line);
+    o->vr = cands[idx];
     Node *g = mk(N_GETF, line);
-    g->a = mk(N_META_ROOT, line);
+    g->a = o;
     snprintf(g->name, 48, "%s", name);
-    return g;
+    Var *tv = bind_detached("\x01" "fb");
+    Node *r1 = mk(N_VAR, line);
+    r1->vr = tv;
+    Node *r2 = mk(N_VAR, line);
+    r2->vr = tv;
+    Node *ne = mk(N_BIN, line);
+    ne->op = B_NE;
+    ne->a = r1;
+    ne->b = mk(N_NIL, line);
+    Node *th = mk(N_SEQ, line);
+    th->n = 1;
+    th->v = (Node **)malloc(sizeof(Node *));
+    th->v[0] = r2;
+    Node *el = mk(N_SEQ, line);
+    el->n = 1;
+    el->v = (Node **)malloc(sizeof(Node *));
+    el->v[0] = acc;
+    Node *ifn = mk(N_IF, line);
+    ifn->a = ne;
+    ifn->b = th;
+    ifn->c = el;
+    Node *ln = mk(N_LETIN, line);
+    ln->vr = tv;
+    ln->a = g;
+    ln->b = ifn;
+    acc = ln;
+    idx = idx - 1;
   }
-  lerr(line, "unknown name '%s'", name);
-  return NULL;
+  return acc;
 }
 
 static void scan_hooks(void) {
@@ -2383,6 +2469,9 @@ static int is_table_entry(int p) {
   if ((is_fn_def_any(p) != 0) || (is_def_table_any(p) != 0) || (is_head_def_any(p) != 0)) {
     return 1;
   }
+  if ((tk[p].k == TK_OP) && (strcmp(tk[p].s, "..") == 0)) {
+    return 1;
+  }
   if ((tk[p].k == TK_OP) && (strcmp(tk[p].s, ".") == 0) && (tk[p + 1].k == TK_ID)) {
     return 1;
   }
@@ -2658,6 +2747,22 @@ static Node *parse_entries(int line, int brackets) {
   skip_nl();
   Node *o = mk(N_OBJ, line);
   while ((brackets != 0) ? (isop("]") == 0) : ((iskw("end") == 0) && (iskw("endall") == 0))) {
+    if (isop("..") != 0) {
+      pos = pos + 1;
+      skip_nl();
+      o->v = (Node **)realloc(o->v, sizeof(Node *) * (size_t)(o->n + 1));
+      o->names = (NameBuf *)realloc(o->names, sizeof(NameBuf) * (size_t)(o->n + 1));
+      o->names[o->n].s[0] = (char)0;
+      o->v[o->n] = parse_expr();
+      o->n = o->n + 1;
+      o->op = 1;
+      skip_nl();
+      if (isop(",") != 0) {
+        pos = pos + 1;
+      }
+      skip_nl();
+      continue;
+    }
     if (is_fn_def_any(pos) != 0) {
       int fline = peek()->line;
       o->v = (Node **)realloc(o->v, sizeof(Node *) * (size_t)(o->n + 1));
@@ -3532,6 +3637,37 @@ static Node *parse_let_in_body(Var *v, Node *init, int line) {
 static Node *parse_let(int allow_stmt, int is_var) {
   int line = peek()->line;
   pos = pos + 1;
+  if (isop("..") != 0) {
+    if (is_var != 0) {
+      lerr(line, "`var ..` is not supported: use `let ..expr`");
+    }
+    pos = pos + 1;
+    skip_nl();
+    Node *init = parse_expr();
+    Node *tbl_ty = mk(N_GETF, line);
+    tbl_ty->a = mk(N_META_ROOT, line);
+    snprintf(tbl_ty->name, 48, "table");
+    Node *chk = mk(N_CHECK, line);
+    chk->a = init;
+    chk->b = tbl_ty;
+    init = chk;
+    int has_in = iskw("in");
+    Var *v = bind_binding("\x01" "open", (int)((lines_depth == 0) && (cur->is_main != 0) && (has_in == 0)), "o");
+    v->is_open = 1;
+    if (has_in != 0) {
+      if (v->kind == V_GLOBAL) {
+        lerr(line, "internal: global binding with in");
+      }
+      return parse_let_in_body(v, init, line);
+    }
+    if (allow_stmt == 0) {
+      lerr(line, "a `let ..` inside an expression needs `in … end`");
+    }
+    Node *n = mk(N_LET, line);
+    n->vr = v;
+    n->a = init;
+    return n;
+  }
   if (is_head_def(pos) != 0) {
     return parse_head_def(allow_stmt, (is_var != 0) ? 2 : 1);
   }
@@ -3822,7 +3958,7 @@ static Node *parse_head_decl(char *name, int bindk, Var **out) {
   }
   expect_op("=");
   skip_nl();
-  if ((bindk != 0) && (out != NULL) && (fn_literal_ahead() != 0)) {
+  if ((bindk != 0) && (out != NULL) && ((fn_literal_ahead() != 0) || (iskw("def") != 0))) {
     Var *v = bind_binding(name, (int)((lines_depth == 0) && (cur->is_main != 0)), "h");
     v->is_var = (int)(bindk == 2);
     v->selfref = 1;
@@ -3868,6 +4004,23 @@ static Node *parse_head_def(int allow_stmt, int bindk) {
   return finish_decl(v, init, line, allow_stmt, name);
 }
 
+static void subst_var(Node *n, Var *old_v, Var *new_v) {
+  if ((n == NULL) || (n->k == N_FN)) {
+    return;
+  }
+  if (n->vr == old_v) {
+    n->vr = new_v;
+  }
+  subst_var(n->a, old_v, new_v);
+  subst_var(n->b, old_v, new_v);
+  subst_var(n->c, old_v, new_v);
+  if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    for (int i = 0; i < n->n; i++) {
+      subst_var(n->v[i], old_v, new_v);
+    }
+  }
+}
+
 static Node *copy_node(Node *n) {
   if (n == NULL) {
     return NULL;
@@ -3889,6 +4042,11 @@ static Node *copy_node(Node *n) {
     for (int i = 0; i < n->n; i++) {
       c->v[i] = copy_node(n->v[i]);
     }
+  }
+  if ((c->k == N_LETIN) && (c->vr != NULL) && (c->vr->fn != NULL) && (c->vr->fn != cur)) {
+    Var *nv = bind_detached(c->vr->name);
+    subst_var(c->b, c->vr, nv);
+    c->vr = nv;
   }
   return c;
 }
@@ -4353,6 +4511,9 @@ static Node *parse_assign(Node *e) {
     return ma;
   }
   if (e->k == N_GETF) {
+    if (e->op != 0) {
+      lerr(line, "cannot assign to a name opened by `let ..`: assign via the table field or declare a `var`");
+    }
     pos = pos + 1;
     skip_nl();
     Node *s = mk(N_SETF, line);
@@ -4452,7 +4613,7 @@ static Node *parse_stmt_ex(int allow_decl, int allow_comma) {
       skip_nl();
       for (int i = 0; i < t->n; i++) {
         Node *lhs = t->v[i];
-        bool ok = (lhs->k == N_DISCARD) || (lhs->k == N_GETF) || (lhs->k == N_GETI) || ((lhs->k == N_VAR) && (lhs->vr->is_var != 0)) || ((lhs->k == N_UPV) && (lhs->vr != NULL) && (lhs->vr->is_var != 0));
+        bool ok = (lhs->k == N_DISCARD) || ((lhs->k == N_GETF) && (lhs->op == 0)) || (lhs->k == N_GETI) || ((lhs->k == N_VAR) && (lhs->vr->is_var != 0)) || ((lhs->k == N_UPV) && (lhs->vr != NULL) && (lhs->vr->is_var != 0));
         if (!ok) {
           lerr(line, "only fields, grow elements, `_`, and `var` names can be assigned");
         }
@@ -5015,7 +5176,16 @@ static int has_call(Node *n) {
       }
       break;
     }
-    case N_SEQ: case N_OBJ: case N_ARR: case N_TUPLE: {
+    case N_OBJ: {
+      if (n->op != 0) {
+        r = 1;
+      }
+      for (int i = 0; i < n->n; i++) {
+        r = r | has_call(n->v[i]);
+      }
+      break;
+    }
+    case N_SEQ: case N_ARR: case N_TUPLE: {
       for (int i = 0; i < n->n; i++) {
         r = r | has_call(n->v[i]);
       }
@@ -5075,7 +5245,16 @@ static int has_eff(Node *n) {
       }
       break;
     }
-    case N_SEQ: case N_OBJ: case N_ARR: case N_TUPLE: {
+    case N_OBJ: {
+      if (n->op != 0) {
+        r = 1;
+      }
+      for (int i = 0; i < n->n; i++) {
+        r = r | has_eff(n->v[i]);
+      }
+      break;
+    }
+    case N_SEQ: case N_ARR: case N_TUPLE: {
       for (int i = 0; i < n->n; i++) {
         r = r | has_eff(n->v[i]);
       }
@@ -5338,7 +5517,19 @@ static int maxcall(Node *n) {
       }
       break;
     }
-    case N_SEQ: case N_OBJ: case N_ARR: case N_TUPLE: {
+    case N_OBJ: {
+      if (n->op != 0) {
+        r = 2;
+      }
+      for (int i = 0; i < n->n; i++) {
+        int x = maxcall(n->v[i]);
+        if (x > r) {
+          r = x;
+        }
+      }
+      break;
+    }
+    case N_SEQ: case N_ARR: case N_TUPLE: {
       for (int i = 0; i < n->n; i++) {
         int x = maxcall(n->v[i]);
         if (x > r) {
@@ -7569,6 +7760,68 @@ static void gen_obj(Fn *f, Node *n) {
   if (n->n > 256) {
     lerr(n->line, "more than 256 fields in one constructor");
   }
+  if (n->op != 0) {
+    if (f->sd != 0) {
+      fprintf(stderr, "internal: spread obj at depth %d in %s\n", f->sd, f->name);
+      exit(3);
+    }
+    int last_sp = -1;
+    for (int i = 0; i < n->n; i++) {
+      if (n->names[i].s[0] == (char)0) {
+        last_sp = i;
+      }
+    }
+    for (int i = 0; i < n->n; i++) {
+      if ((i <= last_sp) || (has_call(n->v[i]) != 0) || (need(n->v[i]) > 1)) {
+        int t = temp(f);
+        nt = nt + 1;
+        gen(f, n->v[i], 1);
+        asm_fn_op(f->fid, BC_POP_L, (int32_t)t);
+        pop(f, 1);
+        heavy[i] = t + 1;
+      }
+    }
+    int tobj = temp(f);
+    nt = nt + 1;
+    int stk = sa_alloc_stack(f, n);
+    if (stk >= 0) {
+      asm_fn_op(f->fid, BC_NEWOBJ_S, (int32_t)stk);
+    } else {
+      asm_fn_op(f->fid, BC_NEWOBJ, 0);
+    }
+    push(f);
+    asm_fn_op(f->fid, BC_POP_L, (int32_t)tobj);
+    pop(f, 1);
+    for (int i = 0; i < (last_sp + 1); i++) {
+      if (n->names[i].s[0] == (char)0) {
+        asm_fn_op(f->fid, BC_PUSH_L, (int32_t)tobj);
+        asm_fn_opr(f->fid, BC_POP_R, 0, 0);
+        asm_fn_op(f->fid, BC_PUSH_L, (int32_t)(heavy[i] - 1));
+        asm_fn_opr(f->fid, BC_POP_R, 1, 0);
+        asm_fn_op(f->fid, BC_GETG, 0);
+        asm_fn_op(f->fid, BC_GETF, (int32_t)asm_intern_sym("spread"));
+        asm_fn_op(f->fid, BC_CALL_S, 2);
+      }
+    }
+    asm_fn_op(f->fid, BC_PUSH_L, (int32_t)tobj);
+    push(f);
+    for (int i = 0; i < n->n; i++) {
+      if (n->names[i].s[0] != (char)0) {
+        asm_fn_op(f->fid, BC_DUP, 0);
+        push(f);
+        if (heavy[i] != 0) {
+          asm_fn_op(f->fid, BC_PUSH_L, (int32_t)(heavy[i] - 1));
+          push(f);
+        } else {
+          gen(f, n->v[i], 1);
+        }
+        asm_fn_op(f->fid, BC_SETF, (int32_t)asm_intern_sym(n->names[i].s));
+        pop(f, 2);
+      }
+    }
+    untemp(f, nt);
+    return;
+  }
   for (int i = 0; i < n->n; i++) {
     if ((has_call(n->v[i]) != 0) || (need(n->v[i]) > 1)) {
       heavy[i] = tb + nt;
@@ -8991,6 +9244,9 @@ static void sa_bind(Var *v, Node *e) {
 }
 
 static void sa_site(Node *n) {
+  if ((n->sa_gen != sa_f->sa_gen) || (n->sa_site == 0)) {
+    sa_changed = 1;
+  }
   if (n->sa_gen != sa_f->sa_gen) {
     n->sa_gen = sa_f->sa_gen;
     n->sa_esc = 0;

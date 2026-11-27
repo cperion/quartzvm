@@ -1,0 +1,9 @@
+-- t88: dynamic table spread `..` and `let ..` (exercises runtime `@.spread` in run & emit roundtrip)
+var dyn_base = [a = 10, b = 20]
+if (@.args).len > 999 then dyn_base = [a = 0, b = 0] end
+let merged = [..dyn_base, b = 99, c = 30]
+print merged.a
+print merged.b
+print merged.c
+let ..merged
+print (a + b + c)

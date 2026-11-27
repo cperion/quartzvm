@@ -7,17 +7,16 @@ let PI = 3.141592653589793
 let SOLAR_MASS = 4.0 * PI * PI
 let DAYS_PER_YEAR = 365.24
 
-def Body =
+meta Body = def
   fun new(cls, x, y, z, vx, vy, vz, mass) =
-    [
+    cls [
       x = x,
       y = y,
       z = z,
       vx = vx * DAYS_PER_YEAR,
       vy = vy * DAYS_PER_YEAR,
       vz = vz * DAYS_PER_YEAR,
-      mass = mass * SOLAR_MASS,
-      @meta = cls
+      mass = mass * SOLAR_MASS
     ]
   end
   fun offset_momentum(self, px, py, pz) =
@@ -65,7 +64,6 @@ def Body =
     cls:new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
   end
 end
-Body@get = Body
 
 fun create_bodies() =
   let bodies = [
@@ -90,8 +88,8 @@ fun create_bodies() =
   bodies
 end
 
-def NBodySystem =
-  fun new cls = [bodies = create_bodies(), @meta = cls]
+meta NBodySystem = def
+  fun new cls = cls [bodies = create_bodies()]
   fun advance(self, dt) =
     let bodies = self.bodies
     let n = bodies.len
@@ -153,7 +151,6 @@ def NBodySystem =
     e
   end
 end
-NBodySystem@get = NBodySystem
 
 let system = NBodySystem:new()
 var step = 0

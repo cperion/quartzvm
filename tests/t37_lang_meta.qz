@@ -1,23 +1,22 @@
--- @ meta layer: @meta, @add..@ne, @neg, @get (table prototype, fields & indexing), @set, @call
--- 1. Vec2 with arithmetic, unary negation, equality, and @call constructor
-def Vec2 =
-  fun @add(a, b) = [x = a.x + b.x, y = a.y + b.y, @meta = a@meta]
-  fun @sub(a, b) = [x = a.x - b.x, y = a.y - b.y, @meta = a@meta]
+-- meta + @ hooks: @add..@ne, @neg, 3-step lookup + @get (table delegation & dynamic indexing), @set, @call
+-- 1. Vec2 with arithmetic, unary negation, equality, and constructor
+meta Vec2 = def
+  fun @add(a, b) = Vec2 [x = a.x + b.x, y = a.y + b.y]
+  fun @sub(a, b) = Vec2 [x = a.x - b.x, y = a.y - b.y]
   fun @mul(a, b) =
-    if a@meta != nil then
-      if b@meta != nil then a.x * b.x + a.y * b.y              -- dot product
-      else [x = a.x * b, y = a.y * b, @meta = a@meta] end      -- vec * scalar
-    else [x = a * b.x, y = a * b.y, @meta = b@meta] end        -- scalar * vec
+    if a is Vec2 then
+      if b is Vec2 then a.x * b.x + a.y * b.y                  -- dot product
+      else Vec2 [x = a.x * b, y = a.y * b] end                 -- vec * scalar
+    else Vec2 [x = a * b.x, y = a * b.y] end                   -- scalar * vec
   end
-  fun @neg a = [x = -a.x, y = -a.y, @meta = a@meta]
+  fun @neg a = Vec2 [x = -a.x, y = -a.y]
   fun @eq(a, b) = if a.x == b.x then a.y == b.y else false end
   fun @lt(a, b) = (a.x * a.x + a.y * a.y) < (b.x * b.x + b.y * b.y)
-  fun @call(cls, x, y) = [x = x, y = y, @meta = cls]
 end
-Vec2@meta = [ @call = Vec2@call ]
+fun vec2(x, y) = Vec2 [x = x, y = y]
 
-let v1 = Vec2(3.0, 4.0)
-let v2 = Vec2(1.0, 2.0)
+let v1 = vec2(3.0, 4.0)
+let v2 = vec2(1.0, 2.0)
 let v3 = v1 + v2 * 2.0
 print v3.x                                -- 5.0
 print v3.y                                -- 8.0
@@ -27,18 +26,18 @@ print v4.y                                -- 2.0
 let vn = -v1
 print vn.x                                -- -3.0
 print v1 * v2                             -- 11.0 (dot)
-print v1 == Vec2(3.0, 4.0)                  -- true
-print v1 != Vec2(3.0, 4.0)                  -- false
+print v1 == vec2(3.0, 4.0)                -- true
+print v1 != vec2(3.0, 4.0)                -- false
 print v1 == v2                            -- false
 print v1 != v2                            -- true
 print v1 == nil                           -- false
 print v2 < v1                             -- true
 print (if v2 < v1 then 100 else 0 end)    -- 100
 
--- 2. Prototype inheritance via @get table chain
+-- 2. Prototype delegation via @get table chain
 let Base = [ scale = 10, fun double x = x * 2 ]
-let Child = [ offset = 5, @meta = [ @get = Base ] ]
-let inst = [ val = 3, @meta = [ @get = Child ] ]
+let Child = meta [ @get = Base ] [ offset = 5 ]
+let inst = meta [ @get = Child ] [ val = 3 ]
 print inst.val                            -- 3 (own)
 print inst.offset                         -- 5 (from Child)
 print inst.scale                          -- 10 (from Base)
@@ -47,7 +46,7 @@ print inst.missing                        -- nil
 
 -- 3. Dynamic @get and @set hooks (unified for both `.field` and `[key]`)
 let log = [ reads = 0, writes = 0, last_w = "" ]
-def Proxy =
+meta Proxy = def
   fun @get(self, k) =
     log.reads = log.reads + 1
     if k == "alpha" then 111
@@ -60,7 +59,7 @@ def Proxy =
     log.last_w = str k .. "=" .. str v
   end
 end
-let p = [ own = 42, @meta = Proxy ]
+let p = Proxy [ own = 42 ]
 print p.own                               -- 42 (own field bypasses @get)
 print p["own"]                            -- 42 (string key hits own field too)
 print p.alpha                             -- 111
@@ -78,9 +77,9 @@ print log.writes                          -- 2
 print log.last_w == "5=99"                -- true
 
 -- 4. Mutating a metatable hook invalidates GUARD_SHAPE_K cleanly
-let Box = [ fun @add(a, b) = a.v + b.v ]
-let b1 = [ v = 10, @meta = Box ]
-let b2 = [ v = 20, @meta = Box ]
+meta Box = [ fun @add(a, b) = a.v + b.v ]
+let b1 = Box [ v = 10 ]
+let b2 = Box [ v = 20 ]
 fun add_boxes(x, y) = x + y
 print add_boxes(b1, b2)                     -- 30
 Box@add = fun (a, b) do a.v * b.v end
@@ -90,6 +89,6 @@ print add_boxes(b1, b2)                     -- 200
 fun sum_vecs(i, acc, step) =
   if i == 0 then acc else sum_vecs(i - 1, acc + step, step) end
 end
-let res = sum_vecs(500, Vec2(0.0, 0.0), Vec2(1.0, 2.0))
+let res = sum_vecs(500, vec2(0.0, 0.0), vec2(1.0, 2.0))
 print res.x                               -- 500.0
 print res.y                               -- 1000.0

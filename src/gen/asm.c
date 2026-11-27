@@ -4184,7 +4184,17 @@ void asm_dump(Program *prog, FILE *out) {
           break;
         }
         case BC_CALL_STATIC: {
-          fprintf(out, "    call %s\n", ((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->name);
+          Val cv = q->consts[ins.a];
+          Proto *cp = ((ObjClosure *)AS_PTR(cv))->proto;
+          int t;
+          if (cp->cfunc != NULL) {
+            fputs("    push.k ", out);
+            dump_const(out, cv);
+            fputc(10, out);
+            t = fprintf(out, "    call_s.s %u\n", (uint32_t)cp->nargs);
+          } else {
+            t = fprintf(out, "    call %s\n", cp->name);
+          }
           break;
         }
         case BC_CALL_S: {
@@ -4192,7 +4202,17 @@ void asm_dump(Program *prog, FILE *out) {
           break;
         }
         case BC_TAILCALL_STATIC: {
-          fprintf(out, "    tailcall %s\n", ((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->name);
+          Val cv = q->consts[ins.a];
+          Proto *cp = ((ObjClosure *)AS_PTR(cv))->proto;
+          int t;
+          if (cp->cfunc != NULL) {
+            fputs("    push.k ", out);
+            dump_const(out, cv);
+            fputc(10, out);
+            t = fprintf(out, "    tailcall_s.s %u\n", (uint32_t)cp->nargs);
+          } else {
+            t = fprintf(out, "    tailcall %s\n", cp->name);
+          }
           break;
         }
         case BC_TAILCALL_S: {
