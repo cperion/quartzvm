@@ -2,6 +2,8 @@
 -- units (boot/svm.qz, boot/asm.qz, via boot/spec/model.qz). Each fact is one list here; the C enums, the
 -- names the units see, and the dispatch over them are generated from it, so they cannot drift apart.
 
+import lib.c
+
 -- Stack VM operand kinds: the value the loader computes for an operand word (`SVK_<KIND>`; `SVK_NONE` is 0).
 -- The generator's handler templates name them as `{kind}`; boot/svm.qz says how each is computed.
 let SVM_KINDS = [ "nloc", "a", "const", "target", "global", "proto", "nupv" ]
@@ -23,28 +25,31 @@ let SVM_SELS = [ "a", "a1", "audit", "gconst", "vararg", "a0" ]
 --   ret    "r0" (returns r0) or "n" (returns r0..r(A-1))
 --   rets   A indexes the multiple-return registers (0..7)
 --   defrets  it defines the multiple-return registers (a call that returns here, ITER)
+--   shape  how it can change a table's shape (a proto is shape-pure if none of its instructions can):
+--          "mutates" always, "calls" (runs unknown code), "hook" (a metatable hook may run, when the program
+--          has metatables), "callee" (as its static callee does)
 fun cl(name, t) =
   t.name = name
   t
 end
 let CLASSES = [
-  cl("nop", []), cl("push_r", []), cl("pop_r", []), cl("reg_prim", []), cl("movi", []),
+  cl("nop", []), cl("push_r", []), cl("pop_r", []), cl("reg_prim", [ shape = "hook" ]), cl("movi", []),
   cl("movk", [ a = "const", kclo = true ]),
   cl("ldl", [ a = "local" ]), cl("stl", [ a = "local" ]), cl("push_l", [ a = "local" ]), cl("pop_l", [ a = "local" ]),
   cl("push_i", []),
   cl("push_k", [ a = "const", kclo = true ]),
   cl("push_lit", []), cl("dup", []), cl("drop", []), cl("swap", []),
-  cl("binop_s", []), cl("binop_si", []), cl("unop_s", []),
+  cl("binop_s", [ shape = "hook" ]), cl("binop_si", [ shape = "hook" ]), cl("unop_s", [ shape = "hook" ]),
   cl("jmp", [ jump = "always" ]), cl("jf", [ jump = "cond" ]), cl("jt", [ jump = "cond" ]),
-  cl("call_static", [ a = "const", call = "static", defrets = true ]), cl("call_s", [ call = "dyn", defrets = true ]),
-  cl("tailcall_static", [ a = "const", call = "static", tail = true ]), cl("tailcall_s", [ call = "dyn", tail = true ]),
+  cl("call_static", [ a = "const", call = "static", defrets = true, shape = "callee" ]), cl("call_s", [ call = "dyn", defrets = true, shape = "calls" ]),
+  cl("tailcall_static", [ a = "const", call = "static", tail = true, shape = "callee" ]), cl("tailcall_s", [ call = "dyn", tail = true, shape = "calls" ]),
   cl("ret", [ ret = "r0" ]), cl("ret_n", [ ret = "n" ]), cl("ret_pass", [ ret = "r0" ]), cl("get_ret", [ rets = true ]),
-  cl("push_nrets", []), cl("iter", [ defrets = true ]),
+  cl("push_nrets", []), cl("iter", [ defrets = true, shape = "calls" ]),
   cl("getg", [ a = "global" ]), cl("setg", [ a = "global", setg = true ]),
   cl("newobj", []),
-  cl("getf", [ a = "sym" ]), cl("setf", [ a = "sym" ]),
-  cl("newgrow", []), cl("geti", []), cl("seti", []), cl("push", []), cl("check", []), cl("is", []),
-  cl("newclo", [ a = "const", clo = true ]), cl("setu", []), cl("getu", [ a = "upv" ]), cl("print", []),
+  cl("getf", [ a = "sym", shape = "hook" ]), cl("setf", [ a = "sym", shape = "mutates" ]),
+  cl("newgrow", []), cl("geti", []), cl("seti", [ shape = "mutates" ]), cl("push", [ shape = "mutates" ]), cl("check", []), cl("is", []),
+  cl("newclo", [ a = "const", clo = true ]), cl("setu", []), cl("getu", [ a = "upv" ]), cl("print", [ shape = "hook" ]),
   cl("scope_enter", [ a = "scope", scope = 1 ]), cl("scope_exit", [ a = "scope", scope = -1 ]),
   cl("newobj_s", []), cl("newgrow_s", [])
 ]
@@ -52,6 +57,18 @@ fun class_named name =
   var r = nil
   for k in CLASSES do if k.name == name then r = k end end
   r
+end
+
+-- `cls_where(cls, pred)` (generation time, in a unit): the C test `cls == CLS_X or …` over the classes pred
+-- accepts — false when none does.
+fun cls_or(cls, ks, i) =
+  if i == ks.len - 1 then cls == c.name (enum_name("CLS", ks[i].name))
+  else cls == c.name (enum_name("CLS", ks[i].name)) or cls_or(cls, ks, i + 1) end
+end
+fun cls_where(cls, pred) =
+  let ks = grow ()
+  for k in CLASSES do if pred k then ks:push k end end
+  if ks.len == 0 then false else cls_or(cls, ks, 0) end
 end
 
 fun enum_name(prefix, name) = prefix .. "_" .. @.io.to_upper name
@@ -70,4 +87,4 @@ fun enum_decl(prefix, names) =                 -- "enum { SVK_NONE, SVK_NLOC, �
   s .. " };"
 end
 
-let BC_SPEC = [ SVM_KINDS = SVM_KINDS, SVM_SELS = SVM_SELS, CLASSES = CLASSES, class_named = class_named, enum_name = enum_name, enum_names = enum_names, enum_decl = enum_decl ]
+let BC_SPEC = [ SVM_KINDS = SVM_KINDS, SVM_SELS = SVM_SELS, CLASSES = CLASSES, class_named = class_named, enum_name = enum_name, enum_names = enum_names, enum_decl = enum_decl, cls_where = cls_where ]

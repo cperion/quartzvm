@@ -445,17 +445,8 @@ c.unit asm_mod = do
     exit 2
   end
 
-  -- Instruction class facts (bc_spec.qz CLASSES), at generation time. `cls_where(cls, pred)` is the test
-  -- `cls == CLS_X or …` over the classes pred accepts; A_CHECK is the range check for what operand A indexes.
-  fun cls_or(cls, ks, i) =
-    if i == ks.len - 1 then cls == name (enum_name("CLS", ks[i].name))
-    else cls == name (enum_name("CLS", ks[i].name)) or cls_or(cls, ks, i + 1) end
-  end
-  fun cls_where(cls, pred) =
-    let ks = grow ()
-    for k in CLASSES do if pred k then ks:push k end end
-    if ks.len == 0 then false else cls_or(cls, ks, 0) end
-  end
+  -- Instruction class facts (bc_spec.qz CLASSES, cls_where), at generation time. A_CHECK is the range check
+  -- for what operand A indexes.
   fun check_groups() =                   -- the classes with checks, grouped by identical checks (one arm each)
     let gs = grow ()
     for k in CLASSES do
@@ -2062,10 +2053,10 @@ c.unit asm_mod = do
         for pc < q.ncode do
           let ins = bc_decode(q.code, pc)
           let cls = int (bc_info[ins.op].cls)
-          let bad =
-            cls == CLS_SETF or cls == CLS_SETI or cls == CLS_PUSH or cls == CLS_CALL_S or cls == CLS_TAILCALL_S or cls == CLS_ITER or
-            (P.has_meta != 0 and (cls == CLS_BINOP_S or cls == CLS_BINOP_SI or cls == CLS_UNOP_S or cls == CLS_REG_PRIM or cls == CLS_GETF or cls == CLS_PRINT)) or
-            ((cls == CLS_CALL_STATIC or cls == CLS_TAILCALL_STATIC) and (as_ptr(ObjClosure, q.consts[ins.a])).proto.shape_pure == 0)
+          let bad =                              -- can it change a shape? (bc_spec.qz CLASSES `shape`)
+            cls_where(cls, do(k) k.shape == "mutates" or k.shape == "calls") or
+            (P.has_meta != 0 and cls_where(cls, do(k) k.shape == "hook")) or
+            (cls_where(cls, do(k) k.shape == "callee") and (as_ptr(ObjClosure, q.consts[ins.a])).proto.shape_pure == 0)
           if bad then q.shape_pure = 0; changed = 1; break () end
           pc = pc + u32 (ins.len)
         end

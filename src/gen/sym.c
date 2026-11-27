@@ -295,7 +295,6 @@ static Val sym_hook(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32
 static void put_out(Val *regs, int pos, Val w);
 static void emit_same(Val *regs, int d, int op, int32_t a, int npop, int npush);
 static Val virtualize_clo(Val c);
-static const uint64_t *do_return(Val *regs, int kind, int n);
 static const uint64_t *frame_done(void);
 static const uint64_t *tail_replace(Val *regs, Proto *q, Val cw, int n);
 static int try_spread(Val dst, Val src);
@@ -307,8 +306,6 @@ static int try_prim1(int p, Val a, Val *out);
 static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *nxt);
 static Val word_arg(Val *regs, int pos);
 static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *nxt);
-static const uint64_t *op_grow(Val *regs, int d, int cls, const uint64_t *nxt);
-static const uint64_t *op_check(Val *regs, int d, int cls, const uint64_t *nxt);
 static const uint64_t *op_iter(Val *regs, int d, const uint64_t *nxt);
 static const uint64_t *op_rt(uint32_t pc);
 static void gc_visit_w(Val w, void (*visit)(Val));
@@ -323,6 +320,14 @@ static void finish_rfns(void);
 static void sym_reset(void);
 void sym_run(Program *prog);
 void sym_run_chunk(Proto *entry);
+static const uint64_t *do_return__ret_pass(Val *regs, int n);
+static const uint64_t *do_return__ret(Val *regs, int n);
+static const uint64_t *do_return__ret_n(Val *regs, int n);
+static const uint64_t *op_grow__geti(Val *regs, int d, const uint64_t *nxt);
+static const uint64_t *op_grow__seti(Val *regs, int d, const uint64_t *nxt);
+static const uint64_t *op_grow__push(Val *regs, int d, const uint64_t *nxt);
+static const uint64_t *op_check__check(Val *regs, int d, const uint64_t *nxt);
+static const uint64_t *op_check__is(Val *regs, int d, const uint64_t *nxt);
 
 int sym_pe_budget = -1;
 int sym_pe_rec = 8;
@@ -2954,77 +2959,6 @@ static Val virtualize_clo(Val c) {
   return v;
 }
 
-static const uint64_t *do_return(Val *regs, int kind, int n) {
-  Frame *fr = S_fr;
-  if ((kind == CLS_RET_N) && (n == 0)) {
-    regs[0] = V_NIL;
-  }
-  if ((fr->top == 0) && (fr->top_tail == 0)) {
-    if (kind == CLS_RET) {
-      L.snrets = MKINT((int32_t)1);
-    }
-    if (kind == CLS_RET_N) {
-      L.snrets = MKINT((int32_t)(int32_t)n);
-      for (int i = 1; i < 8; i++) {
-        if (i >= n) {
-          L.srets[i] = V_NIL;
-        } else {
-          if (SYM_IS_U(regs[i])) {
-            int l = new_local();
-            e_opr(BC_STL_R, i, (int32_t)l);
-            L.srets[i] = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
-          } else {
-            L.srets[i] = regs[i];
-          }
-        }
-      }
-    }
-    if ((fr->npend == 0) && (fr->nret == 0)) {
-      S_rd = 0;
-      return ip_exit();
-    }
-    if (fr->nret == fr->capret) {
-      fr->capret = (fr->capret != 0) ? fr->capret * 2 : 4;
-      fr->ret = (Pend *)realloc(fr->ret, sizeof(Pend) * (size_t)fr->capret);
-      if (fr->ret == NULL) {
-        fprintf(stderr, "out of memory\n");
-        exit(3);
-      }
-    }
-    Pend *p = &fr->ret[fr->nret];
-    fr->nret = fr->nret + 1;
-    memset(p, 0, sizeof(Pend));
-    p->lbl = new_lbl();
-    e_jmp(BC_JMP, p->lbl);
-    st_capture(&p->st, regs);
-    return next_path();
-  }
-  if (kind == CLS_RET) {
-    e_reg_input(regs, 0);
-    e_op(BC_RET, 0);
-  } else {
-    if (kind == CLS_RET_N) {
-      for (int i = 0; i < n; i++) {
-        e_reg_input(regs, i);
-      }
-      e_op(BC_RET_N, (int32_t)n);
-    } else {
-      if (SYM_IS_U(L.snrets) && (SYM_PAYLOAD(L.snrets) == LOC_NRETS)) {
-        e_reg_input(regs, 0);
-        e_op(BC_RET_PASS, 0);
-      } else {
-        int cnt = (int)AS_INT(L.snrets);
-        e_reg_input(regs, 0);
-        for (int i = 1; i < cnt; i++) {
-          e_load_reg(i, L.srets[i]);
-        }
-        e_op(BC_RET_N, (int32_t)cnt);
-      }
-    }
-  }
-  return path_end(END_LEFT);
-}
-
 static const uint64_t *frame_done(void) {
   Frame *fr = S_fr;
   if (fr->top != 0) {
@@ -3283,7 +3217,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
           }
           S_rd = 0;
           if (tail != 0) {
-            return do_return(regs, CLS_RET_PASS, 0);
+            return do_return__ret_pass(regs, 0);
           }
           return nxt;
         } else {
@@ -3429,7 +3363,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
   }
   S_rd = 0;
   if (tail != 0) {
-    return do_return(regs, CLS_RET_PASS, 0);
+    return do_return__ret_pass(regs, 0);
   }
   return nxt;
 }
@@ -3761,134 +3695,6 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
   return nxt;
 }
 
-static const uint64_t *op_grow(Val *regs, int d, int cls, const uint64_t *nxt) {
-  int npop = (cls == CLS_SETI) ? 3 : 2;
-  Val g = t_of(regs, d - npop);
-  Val i = t_of(regs, d - npop + 1);
-  if (SYM_IS_V(g) && (rec_of(SYM_PAYLOAD(g))->escaped == 0) && (rec_of(SYM_PAYLOAD(g))->kind == RK_GROW)) {
-    Rec *r = rec_of(SYM_PAYLOAD(g));
-    if (cls == CLS_PUSH) {
-      if (SYM_IS_U(i)) {
-        int l = new_local();
-        e_op(BC_POP_L, (int32_t)l);
-        fld_set(r, (uint32_t)r->nf, SYM_U((uint32_t)((uint32_t)l + (uint32_t)1)));
-      } else {
-        fld_set(r, (uint32_t)r->nf, i);
-      }
-      set_t(regs, d - 1, V_NIL);
-      set_t(regs, d - 2, V_NIL);
-      return nxt;
-    }
-    if (IS_INT(i) && (AS_INT(i) >= 0) && (AS_INT(i) < r->nf)) {
-      if (cls == CLS_GETI) {
-        set_t(regs, d - 1, V_NIL);
-        put_out(regs, d - 2, r->f[AS_INT(i)].w);
-        return nxt;
-      }
-      Val v = t_of(regs, d - 1);
-      if (SYM_IS_U(v)) {
-        int l = slot_for(r->f[AS_INT(i)].w);
-        e_op(BC_POP_L, (int32_t)l);
-        r->f[AS_INT(i)].w = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
-      } else {
-        r->f[AS_INT(i)].w = v;
-      }
-      set_t(regs, d - 1, V_NIL);
-      set_t(regs, d - 2, V_NIL);
-      set_t(regs, d - 3, V_NIL);
-      return nxt;
-    }
-  }
-  int known = 1;
-  for (int i_1 = d - npop; i_1 < d; i_1++) {
-    if (!(!SYM_IS_U(t_of(regs, i_1)) && !SYM_IS_V(t_of(regs, i_1)))) {
-      known = 0;
-    }
-  }
-  if ((known != 0) && (real_readable(g) != 0) && ((cls == CLS_GETI) || (L.once != 0))) {
-    Catch cx = {0};
-    catch_save(&cx, 0);
-    if (setjmp(cx.jb) == 0) {
-      Val r = V_NIL;
-      if (cls == CLS_GETI) {
-        r = grow_geti_raw(g, i, NULL);
-      } else {
-        if (cls == CLS_SETI) {
-          grow_seti_raw(g, i, t_of(regs, d - 1), NULL);
-          S_real_mut = S_real_mut + 1;
-        } else {
-          grow_push_raw(g, i, NULL);
-          S_real_mut = S_real_mut + 1;
-        }
-      }
-      catch_done(&cx);
-      for (int i_1 = d - npop; i_1 < d; i_1++) {
-        set_t(regs, i_1, V_NIL);
-      }
-      if (cls == CLS_GETI) {
-        put_out(regs, d - 2, r);
-      }
-      return nxt;
-    }
-    catch_fail(&cx);
-  }
-  int op = (cls == CLS_GETI) ? BC_GETI : (cls == CLS_SETI) ? BC_SETI : BC_PUSH;
-  emit_same(regs, d, op, 0, npop, (cls == CLS_GETI) ? 1 : 0);
-  return nxt;
-}
-
-static const uint64_t *op_check(Val *regs, int d, int cls, const uint64_t *nxt) {
-  Val v = t_of(regs, d - 2);
-  Val ty = t_of(regs, d - 1);
-  if (!SYM_IS_U(ty) && !SYM_IS_V(ty) && !SYM_IS_U(v)) {
-    int pid = type_prim_id(ty);
-    if (SYM_IS_V(v) && (pid >= 0)) {
-      int k = rec_of(SYM_PAYLOAD(v))->kind;
-      int m = (int)((pid == TY_VAL) || ((pid == TY_TABLE) && (k == RK_TABLE)) || ((pid == TY_GROW) && (k == RK_GROW)) || ((pid == TY_FN) && (k == RK_CLO)));
-      if (cls == CLS_IS) {
-        set_t(regs, d - 1, V_NIL);
-        set_t(regs, d - 2, MKBOOL(m));
-        return nxt;
-      }
-      if (m != 0) {
-        set_t(regs, d - 1, V_NIL);
-        return nxt;
-      }
-    }
-    if (SYM_IS_V(v) && (rec_of(SYM_PAYLOAD(v))->escaped == 0) && IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE)) {
-      ObjTable *tt = (ObjTable *)AS_PTR(ty);
-      if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0) && (real_clean(ty) != 0)) {
-        Rec *rv = rec_of(SYM_PAYLOAD(v));
-        int mi = (rv->kind == RK_TABLE) ? fld_find(rv, SYM_META) : -1;
-        int m = (int)((mi >= 0) && (rv->f[mi].w == ty));
-        if (cls == CLS_IS) {
-          set_t(regs, d - 1, V_NIL);
-          set_t(regs, d - 2, MKBOOL(m));
-          return nxt;
-        }
-        if (m != 0) {
-          set_t(regs, d - 1, V_NIL);
-          return nxt;
-        }
-      }
-    }
-    if (!SYM_IS_U(v) && !SYM_IS_V(v) && ((pid >= 0) || ((real_clean(v) != 0) && (meta_chain_clean(ty) != 0)))) {
-      Catch cx = {0};
-      catch_save(&cx, 1);
-      if (setjmp(cx.jb) == 0) {
-        Val r = (cls == CLS_IS) ? vm_is_type(v, ty, NULL, NULL, 0, 0, 0) : vm_check_type(v, ty, NULL, NULL, 0, 0, 0);
-        catch_done(&cx);
-        set_t(regs, d - 1, V_NIL);
-        set_t(regs, d - 2, r);
-        return nxt;
-      }
-      catch_fail(&cx);
-    }
-  }
-  emit_same(regs, d, (cls == CLS_IS) ? BC_IS : BC_CHECK, 0, 2, 1);
-  return nxt;
-}
-
 static const uint64_t *op_iter(Val *regs, int d, const uint64_t *nxt) {
   Val o = t_of(regs, d - 1);
   if ((IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_CLOSURE)) || (SYM_IS_V(o) && (rec_of(SYM_PAYLOAD(o))->kind == RK_CLO))) {
@@ -4018,15 +3824,32 @@ static const uint64_t *op_rt(uint32_t pc) {
     case CLS_JMP: {
       return back_edge((uint32_t)((int64_t)pc + (int64_t)ins.len + (int64_t)a));
     }
-    case CLS_JF: case CLS_JT: {
+    case CLS_JF: {
       uint32_t target = (uint32_t)((int64_t)pc + (int64_t)ins.len + (int64_t)a);
       Val c = t_of(regs, d - 1);
       if (SYM_IS_U(c)) {
-        fork(target, pc, (int)(cls == CLS_JT), d);
+        fork(target, pc, 0, d);
         return nxt;
       }
       set_t(regs, d - 1, V_NIL);
-      int taken = (int)(((cls == CLS_JF) && IS_FALSY(c)) || ((cls == CLS_JT) && !IS_FALSY(c)));
+      int taken = (int)IS_FALSY(c);
+      if (taken == 0) {
+        return nxt;
+      }
+      if (target <= pc) {
+        return back_edge(target);
+      }
+      return ip_at(fr, target);
+    }
+    case CLS_JT: {
+      uint32_t target = (uint32_t)((int64_t)pc + (int64_t)ins.len + (int64_t)a);
+      Val c = t_of(regs, d - 1);
+      if (SYM_IS_U(c)) {
+        fork(target, pc, 1, d);
+        return nxt;
+      }
+      set_t(regs, d - 1, V_NIL);
+      int taken = (int)!IS_FALSY(c);
       if (taken == 0) {
         return nxt;
       }
@@ -4102,23 +3925,32 @@ static const uint64_t *op_rt(uint32_t pc) {
       put_out(regs, d, L.snrets);
       return nxt;
     }
-    case CLS_CALL_STATIC: case CLS_TAILCALL_STATIC: {
+    case CLS_CALL_STATIC: {
       Val cw = q->consts[a];
       int n = (int)((ObjClosure *)AS_PTR(cw))->proto->nargs;
       int32_t k = (((ObjClosure *)AS_PTR(cw))->h.aux == 0) ? (int32_t)1 : (int32_t)-1;
-      return do_call(regs, cw, n, (int)(cls == CLS_TAILCALL_STATIC), k, nxt);
+      return do_call(regs, cw, n, 0, k, nxt);
     }
-    case CLS_CALL_S: case CLS_TAILCALL_S: {
-      return do_call(regs, t_of(regs, 0), (int)a, (int)(cls == CLS_TAILCALL_S), -1, nxt);
+    case CLS_CALL_S: {
+      return do_call(regs, t_of(regs, 0), (int)a, 0, -1, nxt);
+    }
+    case CLS_TAILCALL_STATIC: {
+      Val cw = q->consts[a];
+      int n = (int)((ObjClosure *)AS_PTR(cw))->proto->nargs;
+      int32_t k = (((ObjClosure *)AS_PTR(cw))->h.aux == 0) ? (int32_t)1 : (int32_t)-1;
+      return do_call(regs, cw, n, 1, k, nxt);
+    }
+    case CLS_TAILCALL_S: {
+      return do_call(regs, t_of(regs, 0), (int)a, 1, -1, nxt);
     }
     case CLS_RET: {
-      return do_return(regs, CLS_RET, 1);
+      return do_return__ret(regs, 1);
     }
     case CLS_RET_N: {
-      return do_return(regs, CLS_RET_N, (int)a);
+      return do_return__ret_n(regs, (int)a);
     }
     case CLS_RET_PASS: {
-      return do_return(regs, CLS_RET_PASS, 0);
+      return do_return__ret_pass(regs, 0);
     }
     case CLS_GETG: {
       Val w = glob_word(&L, (uint32_t)a);
@@ -4152,31 +3984,46 @@ static const uint64_t *op_rt(uint32_t pc) {
       set_t(regs, d - 1, V_NIL);
       return nxt;
     }
-    case CLS_NEWOBJ: case CLS_NEWOBJ_S: {
+    case CLS_NEWOBJ: {
       if ((L.once != 0) && (rf()->kind == RF_MAIN)) {
         set_t(regs, d, MKPTR(table_new_unrooted()));
         return nxt;
       }
       int id = new_rec(RK_TABLE, NULL);
-      if (cls == CLS_NEWOBJ_S) {
-        rec_of((uint32_t)id)->sop = (int)a;
-        rec_of((uint32_t)id)->scid = active_scope((int)a);
-      }
       set_t(regs, d, SYM_V((uint32_t)(uint32_t)id));
       return nxt;
     }
-    case CLS_NEWGROW: case CLS_NEWGROW_S: {
-      int32_t kind = (cls == CLS_NEWGROW_S) ? (a >> 1) : a;
+    case CLS_NEWOBJ_S: {
+      if ((L.once != 0) && (rf()->kind == RF_MAIN)) {
+        set_t(regs, d, MKPTR(table_new_unrooted()));
+        return nxt;
+      }
+      int id = new_rec(RK_TABLE, NULL);
+      rec_of((uint32_t)id)->sop = (int)a;
+      rec_of((uint32_t)id)->scid = active_scope((int)a);
+      set_t(regs, d, SYM_V((uint32_t)(uint32_t)id));
+      return nxt;
+    }
+    case CLS_NEWGROW: {
+      if ((L.once != 0) && (rf()->kind == RF_MAIN)) {
+        set_t(regs, d, MKPTR(grow_new((uint8_t)a, 0, NULL, NULL)));
+        return nxt;
+      }
+      int id = new_rec(RK_GROW, NULL);
+      rec_of((uint32_t)id)->gkind = (int)a;
+      set_t(regs, d, SYM_V((uint32_t)(uint32_t)id));
+      return nxt;
+    }
+    case CLS_NEWGROW_S: {
+      int32_t kind = a >> 1;
       if ((L.once != 0) && (rf()->kind == RF_MAIN)) {
         set_t(regs, d, MKPTR(grow_new((uint8_t)kind, 0, NULL, NULL)));
         return nxt;
       }
       int id = new_rec(RK_GROW, NULL);
       rec_of((uint32_t)id)->gkind = (int)kind;
-      if (cls == CLS_NEWGROW_S) {
-        rec_of((uint32_t)id)->sop = (int)(a & 1);
-        rec_of((uint32_t)id)->scid = active_scope((int)(a & 1));
-      }
+      rec_of((uint32_t)id)->sop = (int)(a & 1);
+      rec_of((uint32_t)id)->scid = active_scope((int)(a & 1));
       set_t(regs, d, SYM_V((uint32_t)(uint32_t)id));
       return nxt;
     }
@@ -4243,11 +4090,20 @@ static const uint64_t *op_rt(uint32_t pc) {
     case CLS_SETF: {
       return op_setf(regs, d, (uint32_t)a, nxt);
     }
-    case CLS_GETI: case CLS_SETI: case CLS_PUSH: {
-      return op_grow(regs, d, cls, nxt);
+    case CLS_GETI: {
+      return op_grow__geti(regs, d, nxt);
     }
-    case CLS_CHECK: case CLS_IS: {
-      return op_check(regs, d, cls, nxt);
+    case CLS_SETI: {
+      return op_grow__seti(regs, d, nxt);
+    }
+    case CLS_PUSH: {
+      return op_grow__push(regs, d, nxt);
+    }
+    case CLS_CHECK: {
+      return op_check__check(regs, d, nxt);
+    }
+    case CLS_IS: {
+      return op_check__is(regs, d, nxt);
     }
     case CLS_ITER: {
       return op_iter(regs, d, nxt);
@@ -4680,5 +4536,322 @@ void sym_run_chunk(Proto *entry) {
   g_err_quiet = quiet0;
   g_r7 = r70;
   g_vm.cf = cf0;
+}
+
+static const uint64_t *do_return__ret_pass(Val *regs, int n) {
+  Frame *fr = S_fr;
+  if ((fr->top == 0) && (fr->top_tail == 0)) {
+    if ((fr->npend == 0) && (fr->nret == 0)) {
+      S_rd = 0;
+      return ip_exit();
+    }
+    if (fr->nret == fr->capret) {
+      fr->capret = (fr->capret != 0) ? fr->capret * 2 : 4;
+      fr->ret = (Pend *)realloc(fr->ret, sizeof(Pend) * (size_t)fr->capret);
+      if (fr->ret == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+    }
+    Pend *p = &fr->ret[fr->nret];
+    fr->nret = fr->nret + 1;
+    memset(p, 0, sizeof(Pend));
+    p->lbl = new_lbl();
+    e_jmp(BC_JMP, p->lbl);
+    st_capture(&p->st, regs);
+    return next_path();
+  }
+  if (SYM_IS_U(L.snrets) && (SYM_PAYLOAD(L.snrets) == LOC_NRETS)) {
+    e_reg_input(regs, 0);
+    e_op(BC_RET_PASS, 0);
+  } else {
+    int cnt = (int)AS_INT(L.snrets);
+    e_reg_input(regs, 0);
+    for (int i = 1; i < cnt; i++) {
+      e_load_reg(i, L.srets[i]);
+    }
+    e_op(BC_RET_N, (int32_t)cnt);
+  }
+  return path_end(END_LEFT);
+}
+
+static const uint64_t *do_return__ret(Val *regs, int n) {
+  Frame *fr = S_fr;
+  if ((fr->top == 0) && (fr->top_tail == 0)) {
+    L.snrets = MKINT((int32_t)1);
+    if ((fr->npend == 0) && (fr->nret == 0)) {
+      S_rd = 0;
+      return ip_exit();
+    }
+    if (fr->nret == fr->capret) {
+      fr->capret = (fr->capret != 0) ? fr->capret * 2 : 4;
+      fr->ret = (Pend *)realloc(fr->ret, sizeof(Pend) * (size_t)fr->capret);
+      if (fr->ret == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+    }
+    Pend *p = &fr->ret[fr->nret];
+    fr->nret = fr->nret + 1;
+    memset(p, 0, sizeof(Pend));
+    p->lbl = new_lbl();
+    e_jmp(BC_JMP, p->lbl);
+    st_capture(&p->st, regs);
+    return next_path();
+  }
+  e_reg_input(regs, 0);
+  e_op(BC_RET, 0);
+  return path_end(END_LEFT);
+}
+
+static const uint64_t *do_return__ret_n(Val *regs, int n) {
+  Frame *fr = S_fr;
+  if (n == 0) {
+    regs[0] = V_NIL;
+  }
+  if ((fr->top == 0) && (fr->top_tail == 0)) {
+    L.snrets = MKINT((int32_t)(int32_t)n);
+    for (int i = 1; i < 8; i++) {
+      if (i >= n) {
+        L.srets[i] = V_NIL;
+      } else {
+        if (SYM_IS_U(regs[i])) {
+          int l = new_local();
+          e_opr(BC_STL_R, i, (int32_t)l);
+          L.srets[i] = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
+        } else {
+          L.srets[i] = regs[i];
+        }
+      }
+    }
+    if ((fr->npend == 0) && (fr->nret == 0)) {
+      S_rd = 0;
+      return ip_exit();
+    }
+    if (fr->nret == fr->capret) {
+      fr->capret = (fr->capret != 0) ? fr->capret * 2 : 4;
+      fr->ret = (Pend *)realloc(fr->ret, sizeof(Pend) * (size_t)fr->capret);
+      if (fr->ret == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+    }
+    Pend *p = &fr->ret[fr->nret];
+    fr->nret = fr->nret + 1;
+    memset(p, 0, sizeof(Pend));
+    p->lbl = new_lbl();
+    e_jmp(BC_JMP, p->lbl);
+    st_capture(&p->st, regs);
+    return next_path();
+  }
+  for (int i = 0; i < n; i++) {
+    e_reg_input(regs, i);
+  }
+  e_op(BC_RET_N, (int32_t)n);
+  return path_end(END_LEFT);
+}
+
+static const uint64_t *op_grow__geti(Val *regs, int d, const uint64_t *nxt) {
+  Val g = t_of(regs, d - 2);
+  Val i = t_of(regs, d - 2 + 1);
+  if (SYM_IS_V(g) && (rec_of(SYM_PAYLOAD(g))->escaped == 0) && (rec_of(SYM_PAYLOAD(g))->kind == RK_GROW)) {
+    Rec *r = rec_of(SYM_PAYLOAD(g));
+    if (IS_INT(i) && (AS_INT(i) >= 0) && (AS_INT(i) < r->nf)) {
+      set_t(regs, d - 1, V_NIL);
+      put_out(regs, d - 2, r->f[AS_INT(i)].w);
+      return nxt;
+    }
+  }
+  int known = 1;
+  for (int i_1 = d - 2; i_1 < d; i_1++) {
+    if (!(!SYM_IS_U(t_of(regs, i_1)) && !SYM_IS_V(t_of(regs, i_1)))) {
+      known = 0;
+    }
+  }
+  if ((known != 0) && (real_readable(g) != 0)) {
+    Catch cx = {0};
+    catch_save(&cx, 0);
+    if (setjmp(cx.jb) == 0) {
+      Val r = V_NIL;
+      r = grow_geti_raw(g, i, NULL);
+      catch_done(&cx);
+      for (int i_1 = d - 2; i_1 < d; i_1++) {
+        set_t(regs, i_1, V_NIL);
+      }
+      put_out(regs, d - 2, r);
+      return nxt;
+    }
+    catch_fail(&cx);
+  }
+  emit_same(regs, d, BC_GETI, 0, 2, 1);
+  return nxt;
+}
+
+static const uint64_t *op_grow__seti(Val *regs, int d, const uint64_t *nxt) {
+  Val g = t_of(regs, d - 3);
+  Val i = t_of(regs, d - 3 + 1);
+  if (SYM_IS_V(g) && (rec_of(SYM_PAYLOAD(g))->escaped == 0) && (rec_of(SYM_PAYLOAD(g))->kind == RK_GROW)) {
+    Rec *r = rec_of(SYM_PAYLOAD(g));
+    if (IS_INT(i) && (AS_INT(i) >= 0) && (AS_INT(i) < r->nf)) {
+      Val v = t_of(regs, d - 1);
+      if (SYM_IS_U(v)) {
+        int l = slot_for(r->f[AS_INT(i)].w);
+        e_op(BC_POP_L, (int32_t)l);
+        r->f[AS_INT(i)].w = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
+      } else {
+        r->f[AS_INT(i)].w = v;
+      }
+      set_t(regs, d - 1, V_NIL);
+      set_t(regs, d - 2, V_NIL);
+      set_t(regs, d - 3, V_NIL);
+      return nxt;
+    }
+  }
+  int known = 1;
+  for (int i_1 = d - 3; i_1 < d; i_1++) {
+    if (!(!SYM_IS_U(t_of(regs, i_1)) && !SYM_IS_V(t_of(regs, i_1)))) {
+      known = 0;
+    }
+  }
+  if ((known != 0) && (real_readable(g) != 0) && (L.once != 0)) {
+    Catch cx = {0};
+    catch_save(&cx, 0);
+    if (setjmp(cx.jb) == 0) {
+      Val r = V_NIL;
+      grow_seti_raw(g, i, t_of(regs, d - 1), NULL);
+      S_real_mut = S_real_mut + 1;
+      catch_done(&cx);
+      for (int i_1 = d - 3; i_1 < d; i_1++) {
+        set_t(regs, i_1, V_NIL);
+      }
+      return nxt;
+    }
+    catch_fail(&cx);
+  }
+  emit_same(regs, d, BC_SETI, 0, 3, 0);
+  return nxt;
+}
+
+static const uint64_t *op_grow__push(Val *regs, int d, const uint64_t *nxt) {
+  Val g = t_of(regs, d - 2);
+  Val i = t_of(regs, d - 2 + 1);
+  if (SYM_IS_V(g) && (rec_of(SYM_PAYLOAD(g))->escaped == 0) && (rec_of(SYM_PAYLOAD(g))->kind == RK_GROW)) {
+    Rec *r = rec_of(SYM_PAYLOAD(g));
+    if (SYM_IS_U(i)) {
+      int l = new_local();
+      e_op(BC_POP_L, (int32_t)l);
+      fld_set(r, (uint32_t)r->nf, SYM_U((uint32_t)((uint32_t)l + (uint32_t)1)));
+    } else {
+      fld_set(r, (uint32_t)r->nf, i);
+    }
+    set_t(regs, d - 1, V_NIL);
+    set_t(regs, d - 2, V_NIL);
+    return nxt;
+  }
+  int known = 1;
+  for (int i_1 = d - 2; i_1 < d; i_1++) {
+    if (!(!SYM_IS_U(t_of(regs, i_1)) && !SYM_IS_V(t_of(regs, i_1)))) {
+      known = 0;
+    }
+  }
+  if ((known != 0) && (real_readable(g) != 0) && (L.once != 0)) {
+    Catch cx = {0};
+    catch_save(&cx, 0);
+    if (setjmp(cx.jb) == 0) {
+      Val r = V_NIL;
+      grow_push_raw(g, i, NULL);
+      S_real_mut = S_real_mut + 1;
+      catch_done(&cx);
+      for (int i_1 = d - 2; i_1 < d; i_1++) {
+        set_t(regs, i_1, V_NIL);
+      }
+      return nxt;
+    }
+    catch_fail(&cx);
+  }
+  emit_same(regs, d, BC_PUSH, 0, 2, 0);
+  return nxt;
+}
+
+static const uint64_t *op_check__check(Val *regs, int d, const uint64_t *nxt) {
+  Val v = t_of(regs, d - 2);
+  Val ty = t_of(regs, d - 1);
+  if (!SYM_IS_U(ty) && !SYM_IS_V(ty) && !SYM_IS_U(v)) {
+    int pid = type_prim_id(ty);
+    if (SYM_IS_V(v) && (pid >= 0)) {
+      int k = rec_of(SYM_PAYLOAD(v))->kind;
+      int m = (int)((pid == TY_VAL) || ((pid == TY_TABLE) && (k == RK_TABLE)) || ((pid == TY_GROW) && (k == RK_GROW)) || ((pid == TY_FN) && (k == RK_CLO)));
+      if (m != 0) {
+        set_t(regs, d - 1, V_NIL);
+        return nxt;
+      }
+    }
+    if (SYM_IS_V(v) && (rec_of(SYM_PAYLOAD(v))->escaped == 0) && IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE)) {
+      ObjTable *tt = (ObjTable *)AS_PTR(ty);
+      if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0) && (real_clean(ty) != 0)) {
+        Rec *rv = rec_of(SYM_PAYLOAD(v));
+        int mi = (rv->kind == RK_TABLE) ? fld_find(rv, SYM_META) : -1;
+        int m = (int)((mi >= 0) && (rv->f[mi].w == ty));
+        if (m != 0) {
+          set_t(regs, d - 1, V_NIL);
+          return nxt;
+        }
+      }
+    }
+    if (!SYM_IS_U(v) && !SYM_IS_V(v) && ((pid >= 0) || ((real_clean(v) != 0) && (meta_chain_clean(ty) != 0)))) {
+      Catch cx = {0};
+      catch_save(&cx, 1);
+      if (setjmp(cx.jb) == 0) {
+        Val r = vm_check_type(v, ty, NULL, NULL, 0, 0, 0);
+        catch_done(&cx);
+        set_t(regs, d - 1, V_NIL);
+        set_t(regs, d - 2, r);
+        return nxt;
+      }
+      catch_fail(&cx);
+    }
+  }
+  emit_same(regs, d, BC_CHECK, 0, 2, 1);
+  return nxt;
+}
+
+static const uint64_t *op_check__is(Val *regs, int d, const uint64_t *nxt) {
+  Val v = t_of(regs, d - 2);
+  Val ty = t_of(regs, d - 1);
+  if (!SYM_IS_U(ty) && !SYM_IS_V(ty) && !SYM_IS_U(v)) {
+    int pid = type_prim_id(ty);
+    if (SYM_IS_V(v) && (pid >= 0)) {
+      int k = rec_of(SYM_PAYLOAD(v))->kind;
+      int m = (int)((pid == TY_VAL) || ((pid == TY_TABLE) && (k == RK_TABLE)) || ((pid == TY_GROW) && (k == RK_GROW)) || ((pid == TY_FN) && (k == RK_CLO)));
+      set_t(regs, d - 1, V_NIL);
+      set_t(regs, d - 2, MKBOOL(m));
+      return nxt;
+    }
+    if (SYM_IS_V(v) && (rec_of(SYM_PAYLOAD(v))->escaped == 0) && IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE)) {
+      ObjTable *tt = (ObjTable *)AS_PTR(ty);
+      if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0) && (real_clean(ty) != 0)) {
+        Rec *rv = rec_of(SYM_PAYLOAD(v));
+        int mi = (rv->kind == RK_TABLE) ? fld_find(rv, SYM_META) : -1;
+        int m = (int)((mi >= 0) && (rv->f[mi].w == ty));
+        set_t(regs, d - 1, V_NIL);
+        set_t(regs, d - 2, MKBOOL(m));
+        return nxt;
+      }
+    }
+    if (!SYM_IS_U(v) && !SYM_IS_V(v) && ((pid >= 0) || ((real_clean(v) != 0) && (meta_chain_clean(ty) != 0)))) {
+      Catch cx = {0};
+      catch_save(&cx, 1);
+      if (setjmp(cx.jb) == 0) {
+        Val r = vm_is_type(v, ty, NULL, NULL, 0, 0, 0);
+        catch_done(&cx);
+        set_t(regs, d - 1, V_NIL);
+        set_t(regs, d - 2, r);
+        return nxt;
+      }
+      catch_fail(&cx);
+    }
+  }
+  emit_same(regs, d, BC_IS, 0, 2, 1);
+  return nxt;
 }
 

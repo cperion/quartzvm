@@ -14,6 +14,7 @@
 
 import lib.c
 import boot.spec.model
+import boot.spec.bc_spec
 
 c.unit sym = do
   use VM
@@ -1666,12 +1667,12 @@ c.unit sym = do
     v
   end
 
-  static fun do_return(regs: ptr Val, kind: int, n: int): ptr (const u64) =
+  static fun do_return(regs: ptr Val, kind: known, n: int): ptr (const u64) =   -- kind: the return's class (bc_spec.qz)
     let fr = S_fr
-    if kind == CLS_RET_N and n == 0 then regs[0] = V_NIL end
+    if kind.name == "ret_n" then (if n == 0 then regs[0] = V_NIL end) end
     if fr.top == 0 and fr.top_tail == 0 then
-      if kind == CLS_RET then L.snrets = mk_int 1 end
-      if kind == CLS_RET_N then
+      if kind.name == "ret" then L.snrets = mk_int 1 end
+      if kind.name == "ret_n" then
         L.snrets = mk_int (i32 n)
         for i in range(1, 8) do
           if i >= n then L.srets[i] = V_NIL
@@ -1691,8 +1692,8 @@ c.unit sym = do
       st_capture(ref (p.st), regs)
       return next_path ()
     end
-    if kind == CLS_RET then e_reg_input(regs, 0); e_op(BC_RET, 0)
-    else if kind == CLS_RET_N then
+    if kind.name == "ret" then e_reg_input(regs, 0); e_op(BC_RET, 0)
+    else if kind.name == "ret_n" then
       for i in range(0, n) do e_reg_input(regs, i) end
       e_op(BC_RET_N, i32 n)
     else
@@ -1891,7 +1892,7 @@ c.unit sym = do
             regs[0] = r
             for j in range(0, 3) do set_t(regs, j, V_NIL) end
             S_rd = 0
-            if tail != 0 then return do_return(regs, CLS_RET_PASS, 0) end
+            if tail != 0 then return do_return(regs, class_named "ret_pass", 0) end
             return nxt
           else
             S_rf_steps = S_rf_steps + 1
@@ -1977,7 +1978,7 @@ c.unit sym = do
     regs[0] = r
     for j in range(0, 3) do set_t(regs, j, V_NIL) end
     S_rd = 0
-    if tail != 0 then return do_return(regs, CLS_RET_PASS, 0) end
+    if tail != 0 then return do_return(regs, class_named "ret_pass", 0) end
     nxt
   end
 
@@ -2203,19 +2204,19 @@ c.unit sym = do
     nxt
   end
 
-  static fun op_grow(regs: ptr Val, d: int, cls: int, nxt: ptr (const u64)): ptr (const u64) =
-    let npop = select(cls == CLS_SETI, 3, 2)
+  static fun op_grow(regs: ptr Val, d: int, k: known, nxt: ptr (const u64)): ptr (const u64) =   -- k: GETI, SETI or PUSH
+    let npop = if k.name == "seti" then 3 else 2 end
     let g = t_of(regs, d - npop); let i = t_of(regs, d - npop + 1)
     if is_v g and (rec_of (payload g)).escaped == 0 and (rec_of (payload g)).kind == RK_GROW then
       let r = rec_of (payload g)
-      if cls == CLS_PUSH then
+      if k.name == "push" then
         if is_u i then
           let l = new_local (); e_op(BC_POP_L, i32 l); fld_set(r, u32 (r.nf), mk_u (u32 l + u32 1))
         else fld_set(r, u32 (r.nf), i) end
         set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, V_NIL); return nxt
       end
       if is_int i and as_int i >= 0 and as_int i < r.nf then
-        if cls == CLS_GETI then
+        if k.name == "geti" then
           set_t(regs, d - 1, V_NIL); put_out(regs, d - 2, r.f[as_int i].w); return nxt
         end
         let v = t_of(regs, d - 1)
@@ -2227,34 +2228,34 @@ c.unit sym = do
     end
     var int known = 1
     for j in range(d - npop, d) do if not (is_known (t_of(regs, j))) then known = 0 end end
-    if known != 0 and real_readable g != 0 and (cls == CLS_GETI or L.once != 0) then
+    if known != 0 and real_readable g != 0 and (k.name == "geti" or L.once != 0) then
       var Catch cx = zero
       catch_save(ref cx, 0)
       if setjmp (cx.jb) == 0 then
         var Val r = V_NIL
-        if cls == CLS_GETI then r = grow_geti_raw(g, i, null)
-        else if cls == CLS_SETI then grow_seti_raw(g, i, t_of(regs, d - 1), null); S_real_mut = S_real_mut + 1
+        if k.name == "geti" then r = grow_geti_raw(g, i, null)
+        else if k.name == "seti" then grow_seti_raw(g, i, t_of(regs, d - 1), null); S_real_mut = S_real_mut + 1
         else grow_push_raw(g, i, null); S_real_mut = S_real_mut + 1 end end
         catch_done(ref cx)
         for j in range(d - npop, d) do set_t(regs, j, V_NIL) end
-        if cls == CLS_GETI then put_out(regs, d - 2, r) end
+        if k.name == "geti" then put_out(regs, d - 2, r) end
         return nxt
       end
       catch_fail(ref cx)
     end
-    let op = select(cls == CLS_GETI, BC_GETI, select(cls == CLS_SETI, BC_SETI, BC_PUSH))
-    emit_same(regs, d, op, 0, npop, select(cls == CLS_GETI, 1, 0))
+    emit_same(regs, d, (if k.name == "geti" then BC_GETI else if k.name == "seti" then BC_SETI else BC_PUSH end end), 0, npop,
+      if k.name == "geti" then 1 else 0 end)
     nxt
   end
 
-  static fun op_check(regs: ptr Val, d: int, cls: int, nxt: ptr (const u64)): ptr (const u64) =
+  static fun op_check(regs: ptr Val, d: int, kc: known, nxt: ptr (const u64)): ptr (const u64) =   -- k: CHECK or IS
     let v = t_of(regs, d - 2); let ty = t_of(regs, d - 1)
     if is_known ty and not (is_u v) then
       let pid = type_prim_id ty
       if is_v v and pid >= 0 then
         let k = (rec_of (payload v)).kind
         let m = int (pid == TY_VAL or (pid == TY_TABLE and k == RK_TABLE) or (pid == TY_GROW and k == RK_GROW) or (pid == TY_FN and k == RK_CLO))
-        if cls == CLS_IS then set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, mk_bool m); return nxt end
+        if kc.name == "is" then set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, mk_bool m); return nxt end
         if m != 0 then set_t(regs, d - 1, V_NIL); return nxt end
       end
       if is_v v and (rec_of (payload v)).escaped == 0 and is_obj(ty, OBJ_TABLE) then
@@ -2263,7 +2264,7 @@ c.unit sym = do
           let rv = rec_of (payload v)
           let mi = select(rv.kind == RK_TABLE, fld_find(rv, SYM_META), -1)
           let m = int (mi >= 0 and rv.f[mi].w == ty)
-          if cls == CLS_IS then set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, mk_bool m); return nxt end
+          if kc.name == "is" then set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, mk_bool m); return nxt end
           if m != 0 then set_t(regs, d - 1, V_NIL); return nxt end
         end
       end
@@ -2271,13 +2272,13 @@ c.unit sym = do
         var Catch cx = zero
         catch_save(ref cx, 1)
         if setjmp (cx.jb) == 0 then
-          let r = select(cls == CLS_IS, vm_is_type(v, ty, null, null, 0, 0, 0), vm_check_type(v, ty, null, null, 0, 0, 0))
+          let r = if kc.name == "is" then vm_is_type(v, ty, null, null, 0, 0, 0) else vm_check_type(v, ty, null, null, 0, 0, 0) end
           catch_done(ref cx); set_t(regs, d - 1, V_NIL); set_t(regs, d - 2, r); return nxt
         end
         catch_fail(ref cx)
       end
     end
-    emit_same(regs, d, select(cls == CLS_IS, BC_IS, BC_CHECK), 0, 2, 1)
+    emit_same(regs, d, (if kc.name == "is" then BC_IS else BC_CHECK end), 0, 2, 1)
     nxt
   end
 
@@ -2331,7 +2332,7 @@ c.unit sym = do
     let ins = bc_decode(q.code, pc)
     let op = ins.op; let cls = int (bc_info[op].cls); let d = int (q.depth[pc]); let a = ins.a
     let nxt = ip_at(fr, pc + u32 (ins.len))
-    S_after_live = select(cls == CLS_TAILCALL_STATIC or cls == CLS_TAILCALL_S, 255, int (q.ret_live[pc + u32 (ins.len)]))
+    S_after_live = select(cls_where(cls, do(k) k.tail == true), 255, int (q.ret_live[pc + u32 (ins.len)]))
     switch cls:
       -- moves of an unknown value (real body already ran in ss_* handler)
       case(CLS_PUSH_R) do e_opr(BC_PUSH_R, ins.k, 0); return nxt end
@@ -2347,15 +2348,17 @@ c.unit sym = do
     if S_rd != rd_of(regs, d) then vm_error("internal: residue stack %d != %d at %s pc %u", S_rd, rd_of(regs, d), q.name, pc) end
     switch cls:
       case(CLS_JMP) do return back_edge (u32 (i64 pc + i64 (ins.len) + i64 a)) end
-      case(CLS_JF, CLS_JT):
-        let target = u32 (i64 pc + i64 (ins.len) + i64 a)
-        let c = t_of(regs, d - 1)
-        if is_u c then fork(target, pc, int (cls == CLS_JT), d); return nxt end
-        set_t(regs, d - 1, V_NIL)
-        let taken = int ((cls == CLS_JF and is_falsy c) or (cls == CLS_JT and not (is_falsy c)))
-        if taken == 0 then return nxt end
-        if target <= pc then return back_edge target end
-        return ip_at(fr, target)
+      for jt in [ false, true ] do             -- JF / JT: jump when the condition is falsy / truthy
+        case (if jt then CLS_JT else CLS_JF end) do
+          let target = u32 (i64 pc + i64 (ins.len) + i64 a)
+          let c = t_of(regs, d - 1)
+          if is_u c then fork(target, pc, if jt then 1 else 0 end, d); return nxt end
+          set_t(regs, d - 1, V_NIL)
+          let taken = if jt then int (not (is_falsy c)) else int (is_falsy c) end
+          if taken == 0 then return nxt end
+          if target <= pc then return back_edge target end
+          return ip_at(fr, target)
+        end
       end
       case(CLS_REG_PRIM):
         let imm = select(bc_info[op].has_imm != 0, i32 (bc_info[op].imm), a)
@@ -2399,16 +2402,22 @@ c.unit sym = do
         put_out(regs, d, w); return nxt
       end
       case(CLS_PUSH_NRETS) do put_out(regs, d, L.snrets); return nxt end
-      case(CLS_CALL_STATIC, CLS_TAILCALL_STATIC):
-        let cw = q.consts[a]
-        let n = int ((as_ptr(ObjClosure, cw)).proto.nargs)
-        let k = select((as_ptr(ObjClosure, cw)).h.aux == 0, i32 1, i32 (-1))
-        return do_call(regs, cw, n, int (cls == CLS_TAILCALL_STATIC), k, nxt)
+      for kc in CLASSES do                     -- calls: one arm per class, its tail-ness known
+        if kc.call == "static" then
+          case (name (enum_name("CLS", kc.name))) do
+            let cw = q.consts[a]
+            let n = int ((as_ptr(ObjClosure, cw)).proto.nargs)
+            let k = select((as_ptr(ObjClosure, cw)).h.aux == 0, i32 1, i32 (-1))
+            return do_call(regs, cw, n, if kc.tail == true then 1 else 0 end, k, nxt)
+          end
+        end
+        if kc.call == "dyn" then
+          case (name (enum_name("CLS", kc.name))) do return do_call(regs, t_of(regs, 0), int a, if kc.tail == true then 1 else 0 end, -1, nxt) end
+        end
       end
-      case(CLS_CALL_S, CLS_TAILCALL_S) do return do_call(regs, t_of(regs, 0), int a, int (cls == CLS_TAILCALL_S), -1, nxt) end
-      case(CLS_RET)      do return do_return(regs, CLS_RET, 1) end
-      case(CLS_RET_N)    do return do_return(regs, CLS_RET_N, int a) end
-      case(CLS_RET_PASS) do return do_return(regs, CLS_RET_PASS, 0) end
+      case(CLS_RET)      do return do_return(regs, class_named "ret", 1) end
+      case(CLS_RET_N)    do return do_return(regs, class_named "ret_n", int a) end
+      case(CLS_RET_PASS) do return do_return(regs, class_named "ret_pass", 0) end
       case(CLS_GETG):
         let w = glob_word(ref L, u32 a)
         if is_u w and payload w == LOC_HEAP then emit_same(regs, d, op, a, 0, 1); return nxt end
@@ -2427,19 +2436,23 @@ c.unit sym = do
         else gw_set(u32 a, v) end
         set_t(regs, d - 1, V_NIL); return nxt
       end
-      case(CLS_NEWOBJ, CLS_NEWOBJ_S):
-        if L.once != 0 and rf().kind == RF_MAIN then set_t(regs, d, mk_ptr (table_new_unrooted ())); return nxt end
-        let id = new_rec(RK_TABLE, null)
-        if cls == CLS_NEWOBJ_S then (rec_of (u32 id)).sop = int a; (rec_of (u32 id)).scid = active_scope (int a) end
-        set_t(regs, d, mk_v (u32 id)); return nxt
+      for scoped in [ false, true ] do         -- NEWOBJ / NEWOBJ_S: the scoped form's A is its scope stack
+        case (if scoped then CLS_NEWOBJ_S else CLS_NEWOBJ end) do
+          if L.once != 0 and rf().kind == RF_MAIN then set_t(regs, d, mk_ptr (table_new_unrooted ())); return nxt end
+          let id = new_rec(RK_TABLE, null)
+          if scoped then (rec_of (u32 id)).sop = int a; (rec_of (u32 id)).scid = active_scope (int a) end
+          set_t(regs, d, mk_v (u32 id)); return nxt
+        end
       end
-      case(CLS_NEWGROW, CLS_NEWGROW_S):
-        let kind = select(cls == CLS_NEWGROW_S, a >> 1, a)
-        if L.once != 0 and rf().kind == RF_MAIN then set_t(regs, d, mk_ptr (grow_new(u8 kind, 0, null, null))); return nxt end
-        let id = new_rec(RK_GROW, null)
-        (rec_of (u32 id)).gkind = int kind
-        if cls == CLS_NEWGROW_S then (rec_of (u32 id)).sop = int (a & 1); (rec_of (u32 id)).scid = active_scope (int (a & 1)) end
-        set_t(regs, d, mk_v (u32 id)); return nxt
+      for scoped in [ false, true ] do         -- NEWGROW / NEWGROW_S: A is the kind, or (kind << 1) | scope stack
+        case (if scoped then CLS_NEWGROW_S else CLS_NEWGROW end) do
+          let kind = if scoped then a >> 1 else a end
+          if L.once != 0 and rf().kind == RF_MAIN then set_t(regs, d, mk_ptr (grow_new(u8 kind, 0, null, null))); return nxt end
+          let id = new_rec(RK_GROW, null)
+          (rec_of (u32 id)).gkind = int kind
+          if scoped then (rec_of (u32 id)).sop = int (a & 1); (rec_of (u32 id)).scid = active_scope (int (a & 1)) end
+          set_t(regs, d, mk_v (u32 id)); return nxt
+        end
       end
       case(CLS_NEWCLO):
         let p = (as_ptr(ObjClosure, q.consts[a])).proto
@@ -2476,8 +2489,8 @@ c.unit sym = do
       end
       case(CLS_GETF)  do return op_getf(regs, d, u32 a, nxt) end
       case(CLS_SETF)  do return op_setf(regs, d, u32 a, nxt) end
-      case(CLS_GETI, CLS_SETI, CLS_PUSH) do return op_grow(regs, d, cls, nxt) end
-      case(CLS_CHECK, CLS_IS) do return op_check(regs, d, cls, nxt) end
+      for k in [ "geti", "seti", "push" ] do case (name (enum_name("CLS", k))) do return op_grow(regs, d, class_named k, nxt) end end
+      for k in [ "check", "is" ] do case (name (enum_name("CLS", k))) do return op_check(regs, d, class_named k, nxt) end end
       case(CLS_ITER)  do return op_iter(regs, d, nxt) end
       case(CLS_PRINT) do emit_same(regs, d, op, 0, 1, 0); return nxt end
       case(CLS_SCOPE_ENTER):

@@ -4426,7 +4426,7 @@ Program *asm_finish(const char *entry) {
       while (pc < q->ncode) {
         Ins ins = bc_decode(q->code, pc);
         int cls = (int)bc_info[ins.op].cls;
-        bool bad = (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || ((P.has_meta != 0) && ((cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_REG_PRIM) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == 0));
+        bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((P.has_meta != 0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == 0));
         if (bad) {
           q->shape_pure = 0;
           changed = 1;
