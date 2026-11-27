@@ -15,6 +15,7 @@ c.unit grow_mod = do
   include local.vm
   include std.stdlib
   include std.string
+  include std.unistd
 
   extern vm_to_str = fun (v: Val, roots: ptr GcRoots): Val
 
@@ -1263,21 +1264,26 @@ c.unit grow_mod = do
     fclose fp; free path
     mk_ptr g
   end
+  -- `@.io.write(path, s)`: write a sibling temp file, then rename it over path, so a reader sees the old file
+  -- or the new one, never a partial one. The temp name is this write's own (pid, then a counter shared by the
+  -- process's threads) and is created exclusively, so concurrent writers to one path never share it.
+  var u64 io_write_seq = 0
   static fun io_write_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     let p = as_u8_grow(a[0], "@.io.write")
     let b = as_u8_grow(a[1], "@.io.write")
     let path = (ptr char) (malloc (usize (p.len) + 1))
     if p.len != 0 then memcpy(path, p.data, usize (p.len)) end
     path[p.len] = 0
-    let tmp = (ptr char) (malloc (usize (p.len) + 6))
-    snprintf(tmp, usize (p.len) + 6, "%s.tmp", path)
-    let fp = fopen(tmp, "wb")
+    let tmpcap = usize (p.len) + 48
+    let tmp = (ptr char) (malloc tmpcap)
+    snprintf(tmp, tmpcap, "%s.%d.%lld.tmp", path, getpid (), llong (atomic.add(io_write_seq, 1)))
+    let fp = fopen(tmp, "wbx")
     if fp == null then free path; free tmp; vm_error "@.io.write: cannot open file" end
     if b.len > 0 and fwrite(b.data, 1, usize (b.len), fp) != usize (b.len) then
-      fclose fp; free path; free tmp; vm_error "@.io.write: write failed"
+      fclose fp; remove tmp; free path; free tmp; vm_error "@.io.write: write failed"
     end
     fclose fp
-    if rename(tmp, path) != 0 then free path; free tmp; vm_error "@.io.write: rename failed" end
+    if rename(tmp, path) != 0 then remove tmp; free path; free tmp; vm_error "@.io.write: rename failed" end
     free path; free tmp
     V_NIL
   end

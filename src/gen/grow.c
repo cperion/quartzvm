@@ -6,6 +6,7 @@
 #include "vm.h"
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct NlRec NlRec;
 struct NlRec {
@@ -154,6 +155,7 @@ static Proto *g_grow_iter_p = NULL;
 static int g_script_argc = 0;
 static char **g_script_argv = NULL;
 static __thread NlRec *nl_top = NULL;
+static uint64_t io_write_seq = 0;
 static ObjRaw *alloc_raw(uint32_t bytes, GcRoots *roots) {
   ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + bytes, roots);
   r->h.type = (uint8_t)OBJ_RAW;
@@ -1813,9 +1815,10 @@ static Val io_write_fn(Val *a, int n, GcRoots *r) {
     memcpy(path, p->data, (size_t)p->len);
   }
   path[p->len] = 0;
-  char *tmp = (char *)malloc((size_t)p->len + 6);
-  snprintf(tmp, (size_t)p->len + 6, "%s.tmp", path);
-  FILE *fp = fopen(tmp, "wb");
+  size_t tmpcap = (size_t)p->len + 48;
+  char *tmp = (char *)malloc(tmpcap);
+  snprintf(tmp, tmpcap, "%s.%d.%lld.tmp", path, getpid(), (long long)__atomic_fetch_add(&io_write_seq, 1, __ATOMIC_SEQ_CST));
+  FILE *fp = fopen(tmp, "wbx");
   if (fp == NULL) {
     free(path);
     free(tmp);
@@ -1823,12 +1826,14 @@ static Val io_write_fn(Val *a, int n, GcRoots *r) {
   }
   if ((b->len > 0) && (fwrite(b->data, 1, (size_t)b->len, fp) != (size_t)b->len)) {
     fclose(fp);
+    remove(tmp);
     free(path);
     free(tmp);
     vm_error("@.io.write: write failed");
   }
   fclose(fp);
   if (rename(tmp, path) != 0) {
+    remove(tmp);
     free(path);
     free(tmp);
     vm_error("@.io.write: rename failed");

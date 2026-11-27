@@ -435,6 +435,8 @@ let FN_BINDS = [
   [ "fseek",         fun (c.ptr T_FILE, c.long, c.int): c.int ],
   [ "ftell",         fun (c.ptr T_FILE): c.long ],
   [ "rename",        fun (c.cstr, c.cstr): c.int ],
+  [ "remove",        fun (c.cstr): c.int ],
+  [ "getpid",        fun (): c.int ],
   [ "perror",        fun (c.cstr): c.void ],
   [ "exit",          fun (c.int): c.void ],
   [ "atoi",          fun (c.cstr): c.int ],
