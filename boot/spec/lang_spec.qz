@@ -135,6 +135,24 @@ let MASK_V_COPY      = node_mask_expr [ "N_SEQ", "N_CALL", "N_OBJ", "N_ARR", "N_
 
 fun in_mask(k, mask) = ((c.u64 1 << (c.u32 k)) & mask) != c.u64 0
 
+-- A node's children: the slots a, b, c, then v[0..n) for kinds whose list holds nodes. `cb` gets each child
+-- as an lvalue and runs as C statements (`do(ch) ch = lower(F, ch)` rewrites in place; a `return` in it is
+-- the walker's C return).
+fun each_child(n, cb) = c.within do
+  c.stmt(cb, n.a); c.stmt(cb, n.b); c.stmt(cb, n.c)
+  if n.v != null and in_mask(n.k, MASK_V_ALL) then
+    for i in range(0, n.n) do c.stmt(cb, n.v[i]) end
+  end
+end
+-- `dst`'s children are `f` of `n`'s, with a fresh list for kinds in `mask`
+fun rebuild_children(dst, n, mask, f) = c.within do
+  dst.a = f(n.a); dst.b = f(n.b); dst.c = f(n.c)
+  if n.v != null and in_mask(n.k, mask) then
+    dst.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * usize (select(n.n != 0, n.n, 1))))
+    for i in range(0, n.n) do dst.v[i] = f(n.v[i]) end
+  end
+end
+
 -- ============================================================================
 -- 5. Staged String-Set Membership Compiler (`switch (s[0])`)
 -- ============================================================================
@@ -327,6 +345,8 @@ let LANG_SPEC = [
   MASK_V_NO_MASSIGN = MASK_V_NO_MASSIGN,
   MASK_V_COPY = MASK_V_COPY,
   in_mask = in_mask,
+  each_child = each_child,
+  rebuild_children = rebuild_children,
   emit_str_in_set = emit_str_in_set,
   emit_lex_op = emit_lex_op,
   emit_scan_hooks = emit_scan_hooks,

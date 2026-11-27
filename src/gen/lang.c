@@ -5327,7 +5327,13 @@ static int has_return(Node *n) {
   if (n->k == N_RETURN) {
     return 1;
   }
-  if ((has_return(n->a) != 0) || (has_return(n->b) != 0) || (has_return(n->c) != 0)) {
+  if (has_return(n->a) != 0) {
+    return 1;
+  }
+  if (has_return(n->b) != 0) {
+    return 1;
+  }
+  if (has_return(n->c) != 0) {
     return 1;
   }
   if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
@@ -6639,7 +6645,13 @@ static int reads_dst(Node *n, int d) {
     }
     return 0;
   }
-  if ((reads_dst(n->a, d) != 0) || (reads_dst(n->b, d) != 0) || (reads_dst(n->c, d) != 0)) {
+  if (reads_dst(n->a, d) != 0) {
+    return 1;
+  }
+  if (reads_dst(n->b, d) != 0) {
+    return 1;
+  }
+  if (reads_dst(n->c, d) != 0) {
     return 1;
   }
   if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
@@ -6677,7 +6689,13 @@ static int writes_dst(Node *n, int d) {
       return 1;
     }
   }
-  if ((writes_dst(n->a, d) != 0) || (writes_dst(n->b, d) != 0) || (writes_dst(n->c, d) != 0)) {
+  if (writes_dst(n->a, d) != 0) {
+    return 1;
+  }
+  if (writes_dst(n->b, d) != 0) {
+    return 1;
+  }
+  if (writes_dst(n->c, d) != 0) {
     return 1;
   }
   if ((n->v != NULL) && ((((uint64_t)1 << (uint32_t)n->k) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {

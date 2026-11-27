@@ -745,12 +745,7 @@ c.unit lang = do
       for i in range(0, n.n) do fix_self_refs(cur_f, target, v, n.v[i]) end
       return
     end
-    fix_self_refs(cur_f, target, v, n.a)
-    fix_self_refs(cur_f, target, v, n.b)
-    fix_self_refs(cur_f, target, v, n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do fix_self_refs(cur_f, target, v, n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) fix_self_refs(cur_f, target, v, ch))
   end
 
   static fun is_builtin_name(s: cstr): int =
@@ -2028,10 +2023,7 @@ c.unit lang = do
   static fun subst_var(n: ptr Node, old_v: ptr Var, new_v: ptr Var): void =
     if n == null or n.k == N_FN then return end
     if n.vr == old_v then n.vr = new_v end
-    subst_var(n.a, old_v, new_v); subst_var(n.b, old_v, new_v); subst_var(n.c, old_v, new_v)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do subst_var(n.v[i], old_v, new_v) end
-    end
+    LANG_SPEC.each_child(n, do(ch) subst_var(ch, old_v, new_v))
   end
 
   static fun copy_node(n: ptr Node): ptr Node =
@@ -2040,11 +2032,7 @@ c.unit lang = do
     c[0] = n[0]
     c.hc = -1; c.nd = -1; c.eff = -1; c.mc = -1
     if n.k == N_FN then return c end
-    c.a = copy_node (n.a); c.b = copy_node (n.b); c.c = copy_node (n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_COPY) then
-      c.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * usize (select(n.n != 0, n.n, 1))))
-      for i in range(0, n.n) do c.v[i] = copy_node (n.v[i]) end
-    end
+    LANG_SPEC.rebuild_children(c, n, LANG_SPEC.MASK_V_COPY, do(ch) copy_node ch)
     if c.k == N_LETIN and c.vr != null and c.vr.fn != null and c.vr.fn != cur then
       let nv = bind_detached (c.vr.name)
       subst_var(c.b, c.vr, nv)
@@ -2248,10 +2236,7 @@ c.unit lang = do
     for i in range(0, nb) do
       if bs[i] != null and bs[i].fn == from then bs[i].fn = to end
     end
-    rehome_vars(n.a, from, to); rehome_vars(n.b, from, to); rehome_vars(n.c, from, to)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do rehome_vars(n.v[i], from, to) end
-    end
+    LANG_SPEC.each_child(n, do(ch) rehome_vars(ch, from, to))
   end
 
   static fun wrap_scope(f: ptr Fn, line: int): void =
@@ -2771,19 +2756,13 @@ c.unit lang = do
   static fun mark_returns(f: ptr Fn, n: ptr Node): void =
     if n == null or n.k == N_FN then return end
     if n.k == N_RETURN and n.a != null and n.op == 0 then mark_tail(f, n.a) end
-    mark_returns(f, n.a); mark_returns(f, n.b); mark_returns(f, n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do mark_returns(f, n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) mark_returns(f, ch))
   end
 
   static fun has_return(n: ptr Node): int =
     if n == null or n.k == N_FN then return 0 end
     if n.k == N_RETURN then return 1 end
-    if has_return (n.a) != 0 or has_return (n.b) != 0 or has_return (n.c) != 0 then return 1 end
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do if has_return (n.v[i]) != 0 then return 1 end end
-    end
+    LANG_SPEC.each_child(n, do(ch) if has_return(ch) != 0 then return 1 end)
     0
   end
 
@@ -3500,10 +3479,7 @@ c.unit lang = do
       end
       return 0
     end
-    if reads_dst(n.a, d) != 0 or reads_dst(n.b, d) != 0 or reads_dst(n.c, d) != 0 then return 1 end
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do if reads_dst(n.v[i], d) != 0 then return 1 end end
-    end
+    LANG_SPEC.each_child(n, do(ch) if reads_dst(ch, d) != 0 then return 1 end)
     0
   end
 
@@ -3516,10 +3492,7 @@ c.unit lang = do
       if n.step_var != null and select(d >= 0, n.step_var.home == 0 and n.step_var.idx == d, n.step_var.home == 1 and n.step_var.idx == -d - 1) then return 1 end
       if n.st_var != null and select(d >= 0, n.st_var.home == 0 and n.st_var.idx == d, n.st_var.home == 1 and n.st_var.idx == -d - 1) then return 1 end
     end
-    if writes_dst(n.a, d) != 0 or writes_dst(n.b, d) != 0 or writes_dst(n.c, d) != 0 then return 1 end
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do if writes_dst(n.v[i], d) != 0 then return 1 end end
-    end
+    LANG_SPEC.each_child(n, do(ch) if writes_dst(ch, d) != 0 then return 1 end)
     0
   end
 
@@ -4655,10 +4628,7 @@ c.unit lang = do
       for i in range(0, n.nvars) do if n.vars[i] != null then reach_node (n.vars[i].type) end end
       for i in range(0, n.nivars) do if n.ivars[i] != null then reach_node (n.ivars[i].type) end end
     end
-    reach_node (n.a); reach_node (n.b); reach_node (n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do reach_node (n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) reach_node ch)
   end
 
   static fun reach_fn(f: ptr Fn): void =
@@ -4718,11 +4688,7 @@ c.unit lang = do
     c.hc = -1; c.nd = -1; c.eff = -1; c.mc = -1
     snap_var (n.vr)
     if n.k == N_FN then return c end
-    c.a = snap_node (n.a); c.b = snap_node (n.b); c.c = snap_node (n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      c.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * usize (select(n.n != 0, n.n, 1))))
-      for i in range(0, n.n) do c.v[i] = snap_node (n.v[i]) end
-    end
+    LANG_SPEC.rebuild_children(c, n, LANG_SPEC.MASK_V_ALL, do(ch) snap_node ch)
     if n.vars != null then
       c.vars = (ptr (ptr Var)) (malloc (sizeof (ptr Var) * usize (select(n.nvars != 0, n.nvars, 1))))
       for i in range(0, n.nvars) do c.vars[i] = n.vars[i]; snap_var (n.vars[i]) end
@@ -4826,11 +4792,7 @@ c.unit lang = do
     c.vr = inst_var(x, n.vr)
     if n.k == N_FN then c.proto = inst_fn(x, n.proto); return c end
     if n.proto != null and n.proto != x.root and in_region(n.proto, x.root) != 0 then c.proto = inst_fn(x, n.proto) end
-    c.a = inst_node(x, n.a); c.b = inst_node(x, n.b); c.c = inst_node(x, n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      c.v = (ptr (ptr Node)) (malloc (sizeof (ptr Node) * usize (select(n.n != 0, n.n, 1))))
-      for i in range(0, n.n) do c.v[i] = inst_node(x, n.v[i]) end
-    end
+    LANG_SPEC.rebuild_children(c, n, LANG_SPEC.MASK_V_ALL, do(ch) inst_node(x, ch))
     if n.vars != null then
       c.vars = (ptr (ptr Var)) (malloc (sizeof (ptr Var) * usize (select(n.nvars != 0, n.nvars, 1))))
       for i in range(0, n.nvars) do c.vars[i] = inst_var(x, n.vars[i]) end
@@ -4949,16 +4911,10 @@ c.unit lang = do
     c
   end
   static fun sa_walk_kids(n: ptr Node): void =
-    sa_walk(n.a); sa_walk(n.b); sa_walk(n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do sa_walk(n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) sa_walk ch)
   end
   static fun sa_esc_kids(n: ptr Node): void =
-    sa_esc(n.a); sa_esc(n.b); sa_esc(n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do sa_esc(n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) sa_esc ch)
   end
   static fun sa_new_scope(): int =
     let f = sa_f
@@ -5116,10 +5072,7 @@ c.unit lang = do
   static fun sa_clear_tc(n: ptr Node): void =
     if n == null or n.k == N_FN then return end
     n.sa_tc = 0
-    sa_clear_tc(n.a); sa_clear_tc(n.b); sa_clear_tc(n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do sa_clear_tc(n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) sa_clear_tc ch)
   end
   -- classify the sites (§2.1-2.2) and note which scopes hold local ones
   static fun sa_classify(n: ptr Node): void =
@@ -5129,10 +5082,7 @@ c.unit lang = do
       if n.sa_k == 1 then sa_f.sa_need[n.sa_sc] = 1 end
       if n.sa_k == 2 then sa_f.sa_builds = 1 end
     end
-    sa_classify(n.a); sa_classify(n.b); sa_classify(n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do sa_classify(n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) sa_classify ch)
   end
   -- analyze f (its lowered body): sites, summary (§2.4); a recursive cycle has no summary
   static fun sa_analyze(f: ptr Fn): void =
@@ -5212,10 +5162,7 @@ c.unit lang = do
       if ver == null then n.sa_k = 0                         -- no version: the original builds on the GC
       else if ver != n.proto then n.proto = ver; n.a = fn_ref(ver, n.line) end end
     end
-    sa_rewrite(n.a); sa_rewrite(n.b); sa_rewrite(n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do sa_rewrite(n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) sa_rewrite ch)
   end
   -- T: the temporary stack (0 S0, 1 S1) of a version with destination D (§1)
   static fun sa_tstack(f: ptr Fn): int = select(f.sa_D == 1, 1, 0)
@@ -5305,10 +5252,7 @@ c.unit lang = do
       end
       default do nil end
     end
-    n.a = lower(F, n.a); n.b = lower(F, n.b); n.c = lower(F, n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do n.v[i] = lower(F, n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) ch = lower(F, ch))
     n
   end
 
@@ -5336,10 +5280,7 @@ c.unit lang = do
       end
       default do nil end
     end
-    conv(F, n.a); conv(F, n.b); conv(F, n.c)
-    if n.v != null and LANG_SPEC.in_mask(n.k, LANG_SPEC.MASK_V_ALL) then
-      for i in range(0, n.n) do conv(F, n.v[i]) end
-    end
+    LANG_SPEC.each_child(n, do(ch) conv(F, ch))
   end
 
   static fun convert(F: ptr Fn): void =
