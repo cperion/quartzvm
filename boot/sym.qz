@@ -116,6 +116,7 @@ c.unit sym = do
   var int S_rd = 0
   var int S_rlive = 255
   var int S_after_live = 255
+  var int S_after_reg_live = 255
   var int S_noreturn = 0
   var int S_rf_steps = 0
   var int S_real_mut = 0
@@ -354,9 +355,9 @@ c.unit sym = do
   static fun mark_w(m: ptr u64, w: Val): void =
     if is_u w and payload w != U_HERE and payload w < SYM_RETS then mark_loc(m, int (payload w) - 1) end
   end
-  static fun mark_st(m: ptr u64, s: ptr St): void =
+  static fun mark_st_skip(m: ptr u64, s: ptr St, skip_s: int): void =
     for k in range(0, NREGS_SYM) do mark_w(m, s.regs[k]) end
-    if s.slots != null then for i in range(0, s.nslot) do mark_w(m, s.slots[i]) end end
+    if s.slots != null then for i in range(0, s.nslot) do if i != skip_s then mark_w(m, s.slots[i]) end end end
     for i in range(0, s.nrec) do
       if s.rec[i].kind != 0 then
         mark_loc(m, s.rec[i].res)
@@ -366,6 +367,50 @@ c.unit sym = do
     for i in range(0, s.ngw) do mark_w(m, s.gwv[i]) end
     for k in range(1, 8) do mark_w(m, s.srets[k]) end
     mark_w(m, s.snrets)
+  end
+  static fun mark_st(m: ptr u64, s: ptr St): void = mark_st_skip(m, s, -1)
+  static fun loc_in_mask(m: ptr u64, l: int): int =
+    if l < 0 or l >= 255 then return 0 end
+    int ((m[l >> 6] & (u64 1 << u64 (l & 63))) != 0)
+  end
+  static fun loc_used_in_st(s: ptr St, l: int, skip_s: int): int =
+    var (arr u64 4) m = zero
+    mark_st_skip(m, s, skip_s)
+    loc_in_mask(m, l)
+  end
+  static fun loc_aliased_live(l: int, cur_fr: ptr Frame, skip_s: int): int =
+    var (arr u64 4) m = zero
+    mark_st(m, ref L)
+    if S_regs != null then for k in range(0, NREGS_SYM) do mark_w(m, S_regs[k]) end end
+    for i in range(0, S_nrsv) do mark_loc(m, S_rsv[i]) end
+    for i in range(0, 3) do mark_loc(m, S_tmp[i]); mark_loc(m, S_stub_tmp[i]) end
+    for i in range(0, 8) do mark_loc(m, S_call_sv[i]) end
+    var (ptr Frame) f = S_fr
+    for f != null do
+      for i in range(0, f.nslot) do
+        if not (f == cur_fr and i == skip_s) then mark_w(m, f.fp[i]) end
+      end
+      for i in range(0, 8) do mark_loc(m, f.saved[i]); mark_w(m, f.args[i]) end
+      mark_st(m, ref (f.entry))
+      for i in range(0, f.npend) do mark_st(m, ref (f.pend[i].st)) end
+      for i in range(0, f.nret) do mark_st(m, ref (f.ret[i].st)) end
+      for i in range(0, f.nhdr) do
+        mark_st(m, ref (f.hdr[i].snap)); mark_st(m, ref (f.hdr[i].g))
+        for j in range(0, f.hdr[i].npend) do mark_st(m, ref (f.hdr[i].pend[j].st)) end
+      end
+      if f.top != 0 then break () end
+      f = f.parent
+    end
+    var (ptr Catch) cx = S_cx
+    for cx != null do mark_st(m, ref (cx.snap)); cx = cx.cx0 end
+    loc_in_mask(m, l)
+  end
+  static fun slot_write_loc(fr: ptr Frame, slot: int, old: Val): int =
+    let prev = fr.lmap[slot]
+    if prev >= 0 and loc_aliased_live(prev, fr, slot) == 0 then use_local prev; return prev end
+    let l = new_local ()
+    fr.lmap[slot] = l
+    l
   end
   static fun loc_gc(): void =
     var (arr u64 4) m = zero
@@ -685,7 +730,10 @@ c.unit sym = do
 
   static fun e_reg_input(regs: ptr Val, k: int): void =
     let w = regs[k]
-    if is_u w then return end
+    if is_u w then
+      if payload w != U_HERE then e_load_reg(k, w); regs[k] = mk_u U_HERE end
+      return
+    end
     if is_v w then e_opr(BC_LDL_R, k, i32 (mat_rec (payload w))); return end
     e_reg_val(k, w)
   end
@@ -723,10 +771,12 @@ c.unit sym = do
       return ws[0]
     end
     if explicit == 0 then return mk_u U_HERE end
-    for i in range(0, n) do
-      if is_u (ws[i]) and payload (ws[i]) != U_HERE and payload (ws[i]) < SYM_RETS then
-        use_local (int (payload (ws[i])) - 1)
-        return ws[i]
+    if explicit == 1 then
+      for i in range(0, n) do
+        if is_u (ws[i]) and payload (ws[i]) != U_HERE and payload (ws[i]) < SYM_RETS then
+          use_local (int (payload (ws[i])) - 1)
+          return ws[i]
+        end
       end
     end
     mk_u (u32 (new_local ()) + u32 1)
@@ -758,7 +808,30 @@ c.unit sym = do
       m.slots = (ptr Val) (malloc (sizeof Val * usize (select(m.nslot > 0, m.nslot, 1)))); oom_check (m.slots)
       for s in range(0, m.nslot) do
         for i in range(0, n) do ws[i] = xs[i].slots[s] end
-        m.slots[s] = mword(ws, n, 0)
+        var int same = 1
+        for i in range(1, n) do if ws[i] != ws[0] then same = 0 end end
+        if same != 0 then
+          if is_u (ws[0]) and payload (ws[0]) != U_HERE and payload (ws[0]) < SYM_RETS then use_local (int (payload (ws[0])) - 1) end
+          m.slots[s] = ws[0]
+        else
+          var int picked = -1
+          for i in range(0, n) do
+            if is_u (ws[i]) and payload (ws[i]) != U_HERE and payload (ws[i]) < SYM_RETS then
+              let cand = int (payload (ws[i])) - 1
+              var int aliased = 0
+              for j in range(0, n) do if loc_used_in_st(ref (xs[j]), cand, s) != 0 then aliased = 1; break () end end
+              if aliased == 0 and loc_aliased_live(cand, S_fr, s) != 0 then aliased = 1 end
+              if aliased == 0 then
+                for ps in range(0, s) do
+                  if is_u (m.slots[ps]) and payload (m.slots[ps]) == u32 cand + u32 1 then aliased = 1; break () end
+                end
+              end
+              if aliased == 0 then picked = cand; break () end
+            end
+          end
+          if picked >= 0 then use_local picked; m.slots[s] = mk_u (u32 picked + u32 1)
+          else m.slots[s] = mk_u (u32 (new_local ()) + u32 1) end
+        end
       end
       m.nsc = xs[0].nsc
       for i in range(0, m.nsc) do m.sc_id[i] = xs[0].sc_id[i]; m.sc_sk[i] = xs[0].sc_sk[i] end
@@ -877,11 +950,6 @@ c.unit sym = do
         e_store(int (payload mw) - 1, glob_word(ref L, m.gwk[j]))
       end end
     end
-    if full != 0 then
-      for s in range(0, m.nslot) do
-        if is_u (m.slots[s]) and not (is_u (fr.fp[s])) then e_store(lmap(fr, s), fr.fp[s]) end
-      end
-    end
     for k in range(1, 8) do
       if rlive k != 0 and is_u (m.srets[k]) and payload (m.srets[k]) < SYM_RETS then
         e_store(int (payload (m.srets[k])) - 1, L.srets[k])
@@ -892,7 +960,46 @@ c.unit sym = do
     end
     let nr = select(full != 0, 8, 1)
     for k in range(0, nr) do
-      if is_u (m.regs[k]) and not (is_u (regs[k])) then e_reg_input(regs, k) end
+      let mw = m.regs[k]
+      if is_u mw and payload mw == U_HERE then
+        if not (is_u (regs[k])) or payload (regs[k]) != U_HERE then e_load_reg(k, regs[k]) end
+      end
+    end
+    if full != 0 then
+      var (arr int 256) dsts = zero
+      var (arr Val 256) srcs = zero
+      var int nst = 0
+      for s in range(0, m.nslot) do
+        let mw = m.slots[s]
+        if is_u mw and payload mw != U_HERE and payload mw < SYM_RETS then
+          let dl = int (payload mw) - 1
+          if not (is_u (fr.fp[s]) and payload (fr.fp[s]) == u32 dl + u32 1) then
+            dsts[nst] = dl; srcs[nst] = fr.fp[s]; nst = nst + 1
+          end
+        else if is_u mw and not (is_u (fr.fp[s])) then
+          dsts[nst] = lmap(fr, s); srcs[nst] = fr.fp[s]; nst = nst + 1
+        end end
+      end
+      var int hazard = 0
+      for i in range(0, nst) do
+        for j in range(i + 1, nst) do
+          if is_u (srcs[j]) and payload (srcs[j]) == u32 (dsts[i]) + u32 1 then hazard = 1; break () end
+        end
+        if hazard != 0 then break () end
+      end
+      if hazard == 0 then
+        for i in range(0, nst) do e_store(dsts[i], srcs[i]) end
+      else
+        var (arr int 256) tmps = zero
+        for i in range(0, nst) do
+          tmps[i] = new_local ()
+          e_store(tmps[i], srcs[i])
+        end
+        for i in range(0, nst) do
+          e_op(BC_PUSH_L, i32 (tmps[i])); e_op(BC_POP_L, i32 (dsts[i]))
+          free_local (tmps[i])
+        end
+      end
     end
     if full != 0 then
       for j in range(0, d) do
@@ -907,9 +1014,17 @@ c.unit sym = do
 
   static fun fits(g: ptr St, d: int): int =
     let regs = S_regs; let fr = S_fr
-    for k in range(0, 8) do if not (is_u (g.regs[k])) and g.regs[k] != regs[k] then return 0 end end
+    for k in range(0, 8) do
+      if not (is_u (g.regs[k])) and g.regs[k] != regs[k] then return 0 end
+      if is_u (g.regs[k]) and payload (g.regs[k]) != U_HERE and g.regs[k] != regs[k] then return 0 end
+    end
     for j in range(0, d) do if not (is_u (g.regs[REG_T0 + j])) and g.regs[REG_T0 + j] != t_of(regs, j) then return 0 end end
-    for s in range(0, g.nslot) do if not (is_u (g.slots[s])) and g.slots[s] != fr.fp[s] then return 0 end end
+    for s in range(0, g.nslot) do
+      if not (is_u (g.slots[s])) and g.slots[s] != fr.fp[s] then return 0 end
+      if is_u (g.slots[s]) and payload (g.slots[s]) != U_HERE and payload (g.slots[s]) < SYM_RETS and g.slots[s] != fr.fp[s] then
+        if loc_used_in_st(g, int (payload (g.slots[s])) - 1, s) != 0 then return 0 end
+      end
+    end
     for gi in range(0, g.nrec) do
       let gr = ref (g.rec[gi])
       if gr.kind == 0 then continue () end
@@ -996,6 +1111,7 @@ c.unit sym = do
     S_rd = rd_of(regs, d); L.once = once_at_join (L.oid)
     for i in range(0, n) do st_free(ref (xs[i])) end
     free xs; st_free(ref m)
+    loc_gc ()
   end
 
   static fun next_path(): ptr (const u64) =
@@ -1307,7 +1423,7 @@ c.unit sym = do
     r
   end
   static fun merge_words(a: ptr Val, b: ptr Val, out: ptr Val, n: int): void =
-    for i in range(0, n) do out[i] = select(a[i] == b[i] and not (is_v (a[i])), a[i], mk_u U_HERE) end
+    for i in range(0, n) do out[i] = select(not (is_u (a[i])) and a[i] == b[i] and not (is_v (a[i])), a[i], mk_u U_HERE) end
   end
   static fun args_fit(e: ptr Val, args: ptr Val, n: int): int =
     for i in range(0, n) do if not (is_u (e[i])) and e[i] != args[i] then return 0 end end
@@ -1320,7 +1436,7 @@ c.unit sym = do
     var int sp = 0
     if hook != 0 then
       for i in range(0, 8) do
-        if is_u (regs[i]) then S_call_sv[i] = new_local (); e_opr(BC_STL_R, i, i32 (S_call_sv[i])) end
+        if is_u (regs[i]) and payload (regs[i]) == U_HERE then S_call_sv[i] = new_local (); e_opr(BC_STL_R, i, i32 (S_call_sv[i])) end
       end
       sp = rs_spill ()
     end
@@ -1452,12 +1568,13 @@ c.unit sym = do
     loc_save (fr.loc_used)
     fr.top_tail = is_tt
     fr.rlive = select(hook != 0, 255, S_after_live)
+    let reg_live = select(hook != 0, 255, S_after_reg_live)
     for i in range(0, 8) do fr.args[i] = select(i < n, args[i], V_NIL) end
     st_capture(ref (fr.entry), regs)
     fr.alive = S_alive[L.oid]; fr.left = S_left[L.oid]; fr.cf = g_vm.cf
     if is_tt == 0 then
       for i in range(select(hook != 0, 0, 1), 8) do
-        if is_u (regs[i]) then
+        if is_u (regs[i]) and payload (regs[i]) == U_HERE and (reg_live & (1 << i)) != 0 then
           let l = select(hook == 0, lmap(caller, int (caller.proto.nlocals) + i - 1), new_local ())
           e_opr(BC_STL_R, i, i32 l); fr.saved[i] = l
         end
@@ -1500,7 +1617,11 @@ c.unit sym = do
         let l = new_local (); e_opr(BC_STL_R, 0, i32 l); r = mk_u (u32 l + u32 1)
       end
       for i in range(0, 8) do
-        if fr.saved[i] >= 0 then e_opr(BC_LDL_R, i, i32 (fr.saved[i])); if hook != 0 then free_local (fr.saved[i]) end end
+        if fr.saved[i] >= 0 then
+          e_opr(BC_LDL_R, i, i32 (fr.saved[i])); if hook != 0 then free_local (fr.saved[i]) end
+        else if hook == 0 and i >= 1 and is_u (regs[i]) and (reg_live & (1 << i)) == 0 then
+          regs[i] = V_NIL
+        end end
       end
       if hook != 0 then rs_unspill sp else S_rd = 0 end
     end
@@ -1677,7 +1798,8 @@ c.unit sym = do
         for i in range(1, 8) do
           if i >= n then L.srets[i] = V_NIL
           else if is_u (regs[i]) then
-            let l = new_local (); e_opr(BC_STL_R, i, i32 l); L.srets[i] = mk_u (u32 l + u32 1)
+            if payload (regs[i]) != U_HERE then L.srets[i] = regs[i]
+            else let l = new_local (); e_opr(BC_STL_R, i, i32 l); L.srets[i] = mk_u (u32 l + u32 1) end
           else L.srets[i] = regs[i] end end
         end
       end
@@ -1748,7 +1870,9 @@ c.unit sym = do
     for i in range(0, fr.nslot) do fr.lmap[i] = -1 end
     if self == 0 then fr.norestart = 1; fr.clo = cw end
     g_vm.cf.closure = select(is_obj(cw, OBJ_CLOSURE), as_ptr(ObjClosure, cw), q.closure)
+    for i in range(0, fr.nslot) do fr.fp[i] = V_NIL end
     for j in range(0, 3) do set_t(regs, j, V_NIL) end
+    loc_gc ()
     S_rd = 0
     (ptr (const u64)) (fr.sc.code)
   end
@@ -1874,15 +1998,17 @@ c.unit sym = do
     var (arr Val 8) args = undef
     for i in range(0, 8) do args[i] = select(i < n, regs[i], V_NIL) end
     let is_tt = int (tail != 0 and (S_fr.top != 0 or S_fr.top_tail != 0))
-    if tail != 0 and S_fr.npend == 0 and S_fr.top == 0 and is_obj(cw, OBJ_CLOSURE) then
-      let tq = (as_ptr(ObjClosure, cw)).proto
+    var (ptr Proto) tq = null
+    if is_obj(cw, OBJ_CLOSURE) then tq = (as_ptr(ObjClosure, cw)).proto
+    else if is_v cw and (rec_of (payload cw)).kind == RK_CLO then tq = (rec_of (payload cw)).proto end end
+    if tail != 0 and S_fr.npend == 0 and S_fr.top == 0 and tq != null and (is_obj(cw, OBJ_CLOSURE) or is_v (S_fr.clo) or S_fr.top_tail != 0) then
       if tq.cfunc == null and int (tq.nargs) == n and tq.vararg == 0 and nothing_known(tq, cw, args, n) == 0 then
         let ta = active(tq, cw)
         if ta == null or L.epoch == ta.entry_epoch then
           if budget_hit () != 0 then
             budget_trip ()
             let fr = S_fr
-            if fr.proto == tq and fr.clo == cw and fr.norestart == 0 and tq.nupv == 0 and tq.vararg == 0 and asm_fn_mark (fr.rf.fid) == fr.mark and S_real_mut == fr.rmut then
+            if fr.proto == tq and fr.clo == cw and fr.norestart == 0 and tq.nupv == 0 and tq.vararg == 0 and is_obj(cw, OBJ_CLOSURE) and asm_fn_mark (fr.rf.fid) == fr.mark and S_real_mut == fr.rmut then
               reenter(fr, tq, cw, args, n, 0, 0)
               return path_end END_LEFT
             end
@@ -2333,14 +2459,53 @@ c.unit sym = do
     let op = ins.op; let cls = int (bc_info[op].cls); let d = int (q.depth[pc]); let a = ins.a
     let nxt = ip_at(fr, pc + u32 (ins.len))
     S_after_live = select(cls_where(cls, do(k) k.tail == true), 255, int (q.ret_live[pc + u32 (ins.len)]))
+    S_after_reg_live = select(cls_where(cls, do(k) k.tail == true), 255, int (q.live[pc + u32 (ins.len)]))
     switch cls:
       -- moves of an unknown value (real body already ran in ss_* handler)
-      case(CLS_PUSH_R) do e_opr(BC_PUSH_R, ins.k, 0); return nxt end
+      case(CLS_PUSH_R):
+        let w = t_of(regs, d)
+        if payload w != U_HERE then
+          let pc2 = pc + u32 (ins.len)
+          if pc2 < q.ncode and (fr.sc.rev[fr.sc.at[pc2]] & SYMC_LEADER) == 0 then
+            let ins2 = bc_decode(q.code, pc2); let cls2 = int (bc_info[ins2.op].cls)
+            if cls2 == CLS_POP_L then fr.fp[int (ins2.a)] = w; set_t(regs, d, V_NIL); return ip_at(fr, pc2 + u32 (ins2.len)) end
+            if cls2 == CLS_POP_R then regs[ins2.k] = w; set_t(regs, d, V_NIL); return ip_at(fr, pc2 + u32 (ins2.len)) end
+          end
+          e_op(BC_PUSH_L, i32 (payload w) - 1); set_t(regs, d, mk_u U_HERE)
+        else e_opr(BC_PUSH_R, ins.k, 0) end
+        return nxt
+      end
       case(CLS_POP_R)  do e_opr(BC_POP_R, ins.k, 0); return nxt end
-      case(CLS_LDL)    do e_opr(BC_LDL_R, ins.k, i32 (lmap(fr, int a))); return nxt end
-      case(CLS_STL)    do e_opr(BC_STL_R, ins.k, i32 (lmap(fr, int a))); return nxt end
-      case(CLS_PUSH_L) do e_op(BC_PUSH_L, i32 (lmap(fr, int a))); return nxt end
-      case(CLS_POP_L)  do e_op(BC_POP_L, i32 (lmap(fr, int a))); return nxt end
+      case(CLS_LDL):
+        if payload (regs[ins.k]) != U_HERE then return nxt end
+        e_opr(BC_LDL_R, ins.k, i32 (lmap(fr, int a))); return nxt
+      end
+      case(CLS_STL):
+        if payload (fr.fp[int a]) != U_HERE then return nxt end
+        let l = slot_write_loc(fr, int a, V_NIL)
+        e_opr(BC_STL_R, ins.k, i32 l)
+        fr.fp[int a] = mk_u (u32 l + u32 1)
+        return nxt
+      end
+      case(CLS_PUSH_L):
+        let w = t_of(regs, d)
+        if payload w != U_HERE then
+          let pc2 = pc + u32 (ins.len)
+          if pc2 < q.ncode and (fr.sc.rev[fr.sc.at[pc2]] & SYMC_LEADER) == 0 then
+            let ins2 = bc_decode(q.code, pc2); let cls2 = int (bc_info[ins2.op].cls)
+            if cls2 == CLS_POP_L then fr.fp[int (ins2.a)] = w; set_t(regs, d, V_NIL); return ip_at(fr, pc2 + u32 (ins2.len)) end
+            if cls2 == CLS_POP_R then regs[ins2.k] = w; set_t(regs, d, V_NIL); return ip_at(fr, pc2 + u32 (ins2.len)) end
+          end
+          e_op(BC_PUSH_L, i32 (payload w) - 1); set_t(regs, d, mk_u U_HERE)
+        else e_op(BC_PUSH_L, i32 (lmap(fr, int a))) end
+        return nxt
+      end
+      case(CLS_POP_L):
+        let l = slot_write_loc(fr, int a, V_NIL)
+        e_op(BC_POP_L, i32 l)
+        fr.fp[int a] = mk_u (u32 l + u32 1)
+        return nxt
+      end
       case(CLS_DUP)    do e_op(BC_DUP, 0); return nxt end
       case(CLS_DROP)   do e_op(BC_DROP, 0); return nxt end
       case(CLS_SWAP)   do e_op(BC_SWAP, 0); return nxt end
@@ -2495,8 +2660,9 @@ c.unit sym = do
       case(CLS_PRINT) do emit_same(regs, d, op, 0, 1, 0); return nxt end
       case(CLS_SCOPE_ENTER):
         let slot = int (a >> 1); let sk = int (a & 1)
-        e_op(BC_SCOPE_ENTER, i32 ((lmap(fr, slot) << 1) | sk))
-        fr.fp[slot] = mk_u U_HERE
+        let sl = lmap(fr, slot)
+        e_op(BC_SCOPE_ENTER, i32 ((sl << 1) | sk))
+        fr.fp[slot] = mk_u (u32 sl + u32 1)
         if L.nsc < 32 then S_nsid = S_nsid + 1; L.sc_id[L.nsc] = S_nsid; L.sc_sk[L.nsc] = u8 sk; L.nsc = L.nsc + 1 end
         return nxt
       end

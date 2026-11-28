@@ -30,7 +30,7 @@ let DEVICE_PACKET_KIND = 0
 let WORK_PACKET_KIND   = 1
 let DATA_SIZE          = 4
 
-def RBObject =
+meta RBObject = def
   fun append(self, packet, queue_head) =
     packet.link = nil
     if queue_head == nil then
@@ -47,56 +47,50 @@ def RBObject =
     end
   end
 end
-RBObject@get = RBObject
 
-def DeviceTaskDataRecord =
-  fun new cls = [pending = nil, @meta = cls]
-  @meta = [@get = RBObject]
+meta DeviceTaskDataRecord = def
+  ..RBObject
+  fun new cls = cls [pending = nil]
 end
-DeviceTaskDataRecord@get = DeviceTaskDataRecord
 
-def HandlerTaskDataRecord =
-  fun new cls = [work_in = nil, device_in = nil, @meta = cls]
+meta HandlerTaskDataRecord = def
+  ..RBObject
+  fun new cls = cls [work_in = nil, device_in = nil]
   fun device_in_add(self, packet) =
     self.device_in = self:append(packet, self.device_in)
   end
   fun work_in_add(self, packet) =
     self.work_in = self:append(packet, self.work_in)
   end
-  @meta = [@get = RBObject]
 end
-HandlerTaskDataRecord@get = HandlerTaskDataRecord
 
-def IdleTaskDataRecord =
-  fun new cls = [control = 1, count = 10000, @meta = cls]
-  @meta = [@get = RBObject]
+meta IdleTaskDataRecord = def
+  ..RBObject
+  fun new cls = cls [control = 1, count = 10000]
 end
-IdleTaskDataRecord@get = IdleTaskDataRecord
 
-def WorkerTaskDataRecord =
-  fun new cls = [destination = HANDLER_A, count = 0, @meta = cls]
-  @meta = [@get = RBObject]
+meta WorkerTaskDataRecord = def
+  ..RBObject
+  fun new cls = cls [destination = HANDLER_A, count = 0]
 end
-WorkerTaskDataRecord@get = WorkerTaskDataRecord
 
-def Packet =
+meta Packet = def
+  ..RBObject
   fun new(cls, link, identity, kind) =
-    [
+    cls [
       link = link,
       kind = kind,
       identity = identity,
       datum = 1,
-      data = grow.i32 5,
-      @meta = cls
+      data = grow.i32 5
     ]
   end
-  @meta = [@get = RBObject]
 end
-Packet@get = Packet
 
-def TaskState =
+meta TaskState = def
+  ..RBObject
   fun new cls =
-    [task_holding = false, task_waiting = false, packt_pending = false, @meta = cls]
+    cls [task_holding = false, task_waiting = false, packt_pending = false]
   end
   fun is_packet_pending self = self.packt_pending
   fun is_task_waiting self = self.task_waiting
@@ -139,13 +133,12 @@ def TaskState =
   fun create_running cls = cls:new():running()
   fun create_waiting cls = cls:new():waiting()
   fun create_waiting_with_packet cls = cls:new():waiting_with_packet()
-  @meta = [@get = RBObject]
 end
-TaskState@get = TaskState
 
-def TaskControlBlock =
+meta TaskControlBlock = def
+  ..TaskState
   fun new(cls, link, identity, priority, initial_work_queue, initial_state, private_data, fn) =
-    [
+    cls [
       link = link,
       identity = identity,
       priority = priority,
@@ -154,8 +147,7 @@ def TaskControlBlock =
       packt_pending = initial_state:is_packet_pending(),
       task_waiting = initial_state:is_task_waiting(),
       task_holding = initial_state:is_task_holding(),
-      fn = fn,
-      @meta = cls
+      fn = fn
     ]
   end
   fun add_input_and_check_priority(self, packet, old_task) =
@@ -182,21 +174,19 @@ def TaskControlBlock =
     let f = self.fn
     f(message, self.handle)
   end
-  @meta = [@get = TaskState]
 end
-TaskControlBlock@get = TaskControlBlock
 
-def Scheduler =
+meta Scheduler = def
+  ..RBObject
   fun new cls =
-    [
+    cls [
       layout = 0,
       task_list = nil,
       current_task = nil,
       current_task_identity = 0,
       task_table = grow.val 7,
       queue_count = 0,
-      hold_count = 0,
-      @meta = cls
+      hold_count = 0
     ]
   end
   fun create_packet(self, link, identity, kind) =
@@ -372,9 +362,7 @@ def Scheduler =
     self:schedule()
     if self.queue_count == 23246 then self.hold_count == 9297 else false end
   end
-  @meta = [@get = RBObject]
 end
-Scheduler@get = Scheduler
 
 var ok = true
 var iter = 0

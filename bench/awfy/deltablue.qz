@@ -23,11 +23,11 @@ end
 
 -- ---- som.Vector (1-indexed storage matching AWFY Lua) ----
 let VEC_INIT = 10
-def Vector =
+meta Vector = def
   fun new(cls, size) =
     let cap = if size == nil then 0 else size end
     let st = if cap > 0 then grow.val (cap + 1) else nil end
-    [storage = st, cap = cap, first_idx = 1, last_idx = 1, @meta = cls]
+    cls [storage = st, cap = cap, first_idx = 1, last_idx = 1]
   end
   fun with(cls, elem) =
     let v = cls:new 1
@@ -171,23 +171,21 @@ def Vector =
     end
   end
 end
-Vector@get = Vector
 
 -- ---- som.IdentityDictionary ----
-def IdEntry =
+meta IdEntry = def
   fun new(cls, hash, key, value, next) =
-    [hash = hash, key = key, value = value, next = next, @meta = cls]
+    cls [hash = hash, key = key, value = value, next = next]
   end
   fun match(self, hash, key) =
     if self.hash == hash then self.key == key else false end
   end
 end
-IdEntry@get = IdEntry
 
-def IdentityDictionary =
+meta IdentityDictionary = def
   fun new(cls, size) =
     let cap = if size == nil then 16 else size end
-    [buckets = grow.val (cap + 1), cap = cap, size = 0, @meta = cls]
+    cls [buckets = grow.val (cap + 1), cap = cap, size = 0]
   end
   fun hash(self, key) =
     if key == nil then 0
@@ -303,14 +301,12 @@ def IdentityDictionary =
     ks
   end
 end
-IdentityDictionary@get = IdentityDictionary
 
 -- ---- DeltaBlue classes ----
-def Sym =
-  fun new(cls, h) = [hash = h, @meta = cls]
+meta Sym = def
+  fun new(cls, h) = cls [hash = h]
   fun custom_hash self = self.hash
 end
-Sym@get = Sym
 
 let ABSOLUTE_STRONGEST = Sym:new 0
 let REQUIRED           = Sym:new 1
@@ -331,9 +327,9 @@ STRENGTH_TABLE:at_put(DEFAULT,                 0)
 STRENGTH_TABLE:at_put(WEAK_DEFAULT,          500)
 STRENGTH_TABLE:at_put(ABSOLUTE_WEAKEST,    10000)
 
-def Strength =
+meta Strength = def
   fun new(cls, sym) =
-    [symbolic_value = sym, arithmetic_value = STRENGTH_TABLE:at sym, @meta = cls]
+    cls [symbolic_value = sym, arithmetic_value = STRENGTH_TABLE:at sym]
   end
   fun same_as(self, o) = self.arithmetic_value == o.arithmetic_value
   fun stronger(self, o) = self.arithmetic_value < o.arithmetic_value
@@ -341,7 +337,6 @@ def Strength =
   fun strongest(self, o) = if o:stronger self then o else self end
   fun weakest(self, o) = if o:weaker self then o else self end
 end
-Strength@get = Strength
 
 let STRENGTH_CONSTANTS = IdentityDictionary:new nil
 STRENGTH_TABLE:keys():each(fun key do
@@ -353,7 +348,7 @@ let STR_ABSOLUTE_STRONGEST = strength_of ABSOLUTE_STRONGEST
 let STR_ABSOLUTE_WEAKEST   = strength_of ABSOLUTE_WEAKEST
 let STR_REQUIRED           = strength_of REQUIRED
 
-def AbstractConstraint =
+meta AbstractConstraint = def
   fun build(self, strength_sym) =
     self.strength = strength_of strength_sym
   end
@@ -400,13 +395,13 @@ def AbstractConstraint =
     end
   end
 end
-AbstractConstraint@get = AbstractConstraint
 
 let DIR_NONE = 0
 let DIR_FWD  = 1
 let DIR_BWD  = 2
 
-def BinaryConstraint =
+meta BinaryConstraint = def
+  ..AbstractConstraint
   fun build_bin(self, v1, v2, strength) =
     self.strength = strength_of strength
     self.v1 = v1
@@ -483,11 +478,10 @@ def BinaryConstraint =
     out.stay = ihn.stay
     if out.stay then self:execute() end
   end
-  @meta = [@get = AbstractConstraint]
 end
-BinaryConstraint@get = BinaryConstraint
 
-def UnaryConstraint =
+meta UnaryConstraint = def
+  ..AbstractConstraint
   fun build_un(self, v, strength, planner) =
     self.strength = strength_of strength
     self.output_ = v
@@ -520,36 +514,33 @@ def UnaryConstraint =
     self.output_.stay = (self:is_input() == false)
     if self.output_.stay then self:execute() end
   end
-  @meta = [@get = AbstractConstraint]
 end
-UnaryConstraint@get = UnaryConstraint
 
-def EditConstraint =
+meta EditConstraint = def
+  ..UnaryConstraint
   fun new(cls, v, strength, planner) =
-    let obj = [strength = nil, output_ = nil, satisfied = false, @meta = cls]
+    let obj = cls [strength = nil, output_ = nil, satisfied = false]
     obj:build_un(v, strength, planner)
     obj
   end
   fun is_input self = true
   fun execute self = nil
-  @meta = [@get = UnaryConstraint]
 end
-EditConstraint@get = EditConstraint
 
-def StayConstraint =
+meta StayConstraint = def
+  ..UnaryConstraint
   fun new(cls, v, strength, planner) =
-    let obj = [strength = nil, output_ = nil, satisfied = false, @meta = cls]
+    let obj = cls [strength = nil, output_ = nil, satisfied = false]
     obj:build_un(v, strength, planner)
     obj
   end
   fun execute self = nil
-  @meta = [@get = UnaryConstraint]
 end
-StayConstraint@get = StayConstraint
 
-def EqualityConstraint =
+meta EqualityConstraint = def
+  ..BinaryConstraint
   fun new(cls, var1, var2, strength, planner) =
-    let obj = [strength = nil, v1 = nil, v2 = nil, direction = DIR_NONE, @meta = cls]
+    let obj = cls [strength = nil, v1 = nil, v2 = nil, direction = DIR_NONE]
     obj:build_bin(var1, var2, strength)
     obj:add_constraint planner
     obj
@@ -561,13 +552,12 @@ def EqualityConstraint =
       self.v1.value = self.v2.value
     end
   end
-  @meta = [@get = BinaryConstraint]
 end
-EqualityConstraint@get = EqualityConstraint
 
-def ScaleConstraint =
+meta ScaleConstraint = def
+  ..BinaryConstraint
   fun new(cls, src, scale, offset, dest, strength, planner) =
-    let obj = [strength = nil, v1 = nil, v2 = nil, direction = DIR_NONE, scale = scale, offset = offset, @meta = cls]
+    let obj = cls [strength = nil, v1 = nil, v2 = nil, direction = DIR_NONE, scale = scale, offset = offset]
     obj:build_bin(src, dest, strength)
     obj:add_constraint planner
     obj
@@ -613,21 +603,18 @@ def ScaleConstraint =
     else false end
     if out.stay then self:execute() end
   end
-  @meta = [@get = BinaryConstraint]
 end
-ScaleConstraint@get = ScaleConstraint
 
-def Variable =
+meta Variable = def
   fun new(cls, initial_value) =
     let v = if initial_value == nil then 0 else initial_value end
-    [
+    cls [
       value = v,
       constraints = Vector:new 2,
       determined_by = nil,
       walk_strength = STR_ABSOLUTE_WEAKEST,
       stay = true,
-      mark = 0,
-      @meta = cls
+      mark = 0
     ]
   end
   fun add_constraint(self, c) = self.constraints:append c
@@ -636,22 +623,20 @@ def Variable =
     if self.determined_by == c then self.determined_by = nil end
   end
 end
-Variable@get = Variable
 
-def Plan =
+meta Plan = def
+  ..Vector
   fun new cls =
     let st = grow.val 16
-    [storage = st, cap = 15, first_idx = 1, last_idx = 1, @meta = cls]
+    cls [storage = st, cap = 15, first_idx = 1, last_idx = 1]
   end
   fun execute self =
     self:each(fun c do c:execute() end)
   end
-  @meta = [@get = Vector]
 end
-Plan@get = Plan
 
-def Planner =
-  fun new cls = [current_mark = 1, @meta = cls]
+meta Planner = def
+  fun new cls = cls [current_mark = 1]
   fun new_mark self =
     let m = self.current_mark
     self.current_mark = m + 1
@@ -766,7 +751,6 @@ def Planner =
     unsatisfied
   end
 end
-Planner@get = Planner
 
 fun chain_test n =
   let planner = Planner:new()

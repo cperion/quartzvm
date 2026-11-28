@@ -20,11 +20,11 @@ let COLOR_BLACK = 1
 
 -- ---- som.Vector ----
 let VEC_INIT = 10
-def Vector =
+meta Vector = def
   fun new(cls, size) =
     let cap = if size == nil then 0 else size end
     let st = if cap > 0 then grow.val (cap + 1) else nil end
-    [storage = st, cap = cap, first_idx = 1, last_idx = 1, @meta = cls]
+    cls [storage = st, cap = cap, first_idx = 1, last_idx = 1]
   end
   fun at(self, idx) =
     if self.storage == nil then nil
@@ -63,7 +63,6 @@ def Vector =
   end
   fun size self = self.last_idx - self.first_idx
 end
-Vector@get = Vector
 
 -- ---- Vector2D ----
 fun compare_numbers(a, b) =
@@ -79,28 +78,26 @@ fun compare_numbers(a, b) =
   end
 end
 
-def Vector2D =
-  fun new(cls, x, y) = [x = x, y = y, @meta = cls]
-  fun plus(self, other) = [x = self.x + other.x, y = self.y + other.y, @meta = self@meta]
-  fun minus(self, other) = [x = self.x - other.x, y = self.y - other.y, @meta = self@meta]
+meta Vector2D = def
+  fun new(cls, x, y) = cls [x = x, y = y]
+  fun plus(self, other) = Vector2D [x = self.x + other.x, y = self.y + other.y]
+  fun minus(self, other) = Vector2D [x = self.x - other.x, y = self.y - other.y]
   fun compare_to(self, other) =
     let r = compare_numbers(self.x, other.x)
     if r != 0 then r else compare_numbers(self.y, other.y) end
   end
 end
-Vector2D@get = Vector2D
 
 -- ---- Vector3D ----
-def Vector3D =
-  fun new(cls, x, y, z) = [x = x, y = y, z = z, @meta = cls]
-  fun plus(self, other) = [x = self.x + other.x, y = self.y + other.y, z = self.z + other.z, @meta = self@meta]
-  fun minus(self, other) = [x = self.x - other.x, y = self.y - other.y, z = self.z - other.z, @meta = self@meta]
+meta Vector3D = def
+  fun new(cls, x, y, z) = cls [x = x, y = y, z = z]
+  fun plus(self, other) = Vector3D [x = self.x + other.x, y = self.y + other.y, z = self.z + other.z]
+  fun minus(self, other) = Vector3D [x = self.x - other.x, y = self.y - other.y, z = self.z - other.z]
   fun dot(self, other) = self.x * other.x + self.y * other.y + self.z * other.z
   fun squared_magnitude self = self:dot self
   fun magnitude self = libm.sqrt (self:squared_magnitude())
-  fun times(self, amount) = [x = self.x * amount, y = self.y * amount, z = self.z * amount, @meta = self@meta]
+  fun times(self, amount) = Vector3D [x = self.x * amount, y = self.y * amount, z = self.z * amount]
 end
-Vector3D@get = Vector3D
 
 -- ---- RedBlackTree ----
 fun tree_minimum x =
@@ -111,9 +108,9 @@ fun tree_minimum x =
   cur
 end
 
-def Node =
+meta Node = def
   fun new(cls, key, value) =
-    [key = key, value = value, left = nil, right = nil, parent = nil, color = COLOR_RED, @meta = cls]
+    cls [key = key, value = value, left = nil, right = nil, parent = nil, color = COLOR_RED]
   end
   fun successor self =
     var x = self
@@ -138,7 +135,6 @@ def Node =
     end
   end
 end
-Node@get = Node
 
 fun rbt_entry(key, value) = [key = key, value = value]
 fun insert_result(is_new, new_node, old_val) =
@@ -149,8 +145,8 @@ fun is_black node =
   if node == nil then true else node.color == COLOR_BLACK end
 end
 
-def RedBlackTree =
-  fun new cls = [root = nil, @meta = cls]
+meta RedBlackTree = def
+  fun new cls = cls [root = nil]
   fun left_rotate(self, x) =
     let y = x.right
     x.right = y.left
@@ -426,23 +422,21 @@ def RedBlackTree =
     end
   end
 end
-RedBlackTree@get = RedBlackTree
 
 -- ---- CallSign, Collision, Motion ----
-def CallSign =
-  fun new(cls, value) = [value = value, @meta = cls]
+meta CallSign = def
+  fun new(cls, value) = cls [value = value]
   fun compare_to(self, other) =
     if self.value == other.value then 0
     else if self.value < other.value then -1 else 1 end end
   end
 end
-CallSign@get = CallSign
 
 fun new_collision(a, b, pos) = [aircraft_a = a, aircraft_b = b, position = pos]
 
-def Motion =
+meta Motion = def
   fun new(cls, callsign, pos_one, pos_two) =
-    [callsign = callsign, pos_one = pos_one, pos_two = pos_two, @meta = cls]
+    cls [callsign = callsign, pos_one = pos_one, pos_two = pos_two]
   end
   fun delta self = self.pos_two:minus self.pos_one
   fun find_intersection(self, other) =
@@ -492,7 +486,6 @@ def Motion =
     end
   end
 end
-Motion@get = Motion
 
 -- ---- CollisionDetector ----
 let HORIZONTAL = Vector2D:new(GOOD_VOXEL_SIZE, 0.0)
@@ -508,8 +501,8 @@ fun in_axis(dv, v_c, c0, r, v_s, lo, hi) =
   end
 end
 
-def CollisionDetector =
-  fun new cls = [state = RedBlackTree:new(), @meta = cls]
+meta CollisionDetector = def
+  fun new cls = cls [state = RedBlackTree:new()]
   fun is_in_voxel(self, voxel, motion) =
     if voxel.x > MAX_X then false
     else if voxel.x < MIN_X then false
@@ -639,12 +632,11 @@ def CollisionDetector =
     collisions
   end
 end
-CollisionDetector@get = CollisionDetector
 
 -- ---- Aircraft & Simulator ----
 fun new_aircraft(cs, pos) = [callsign = cs, position = pos]
 
-def Simulator =
+meta Simulator = def
   fun new(cls, num_aircrafts) =
     let aircraft = Vector:new nil
     var i = 1
@@ -652,7 +644,7 @@ def Simulator =
       aircraft:append(CallSign:new i)
       i = i + 1
     end
-    [aircraft = aircraft, @meta = cls]
+    cls [aircraft = aircraft]
   end
   fun simulate(self, time) =
     let frame = Vector:new nil
@@ -667,7 +659,6 @@ def Simulator =
     frame
   end
 end
-Simulator@get = Simulator
 
 fun run_cd num_aircrafts =
   let num_frames = 200

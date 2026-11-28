@@ -208,7 +208,12 @@ static void e_bind(int lbl);
 static int new_lbl(void);
 static void mark_loc(uint64_t *m, int l);
 static void mark_w(uint64_t *m, Val w);
+static void mark_st_skip(uint64_t *m, St *s, int skip_s);
 static void mark_st(uint64_t *m, St *s);
+static int loc_in_mask(uint64_t *m, int l);
+static int loc_used_in_st(St *s, int l, int skip_s);
+static int loc_aliased_live(int l, Frame *cur_fr, int skip_s);
+static int slot_write_loc(Frame *fr, int slot, Val old);
 static void loc_gc(void);
 static void use_local(int l);
 static int new_local(void);
@@ -353,6 +358,7 @@ static Val *S_base = NULL;
 static int S_rd = 0;
 static int S_rlive = 255;
 static int S_after_live = 255;
+static int S_after_reg_live = 255;
 static int S_noreturn = 0;
 static int S_rf_steps = 0;
 static int S_real_mut = 0;
@@ -788,13 +794,15 @@ static void mark_w(uint64_t *m, Val w) {
   }
 }
 
-static void mark_st(uint64_t *m, St *s) {
+static void mark_st_skip(uint64_t *m, St *s, int skip_s) {
   for (int i = 0; i < NREGS_SYM; i++) {
     mark_w(m, s->regs[i]);
   }
   if (s->slots != NULL) {
     for (int i = 0; i < s->nslot; i++) {
-      mark_w(m, s->slots[i]);
+      if (i != skip_s) {
+        mark_w(m, s->slots[i]);
+      }
     }
   }
   for (int i = 0; i < s->nrec; i++) {
@@ -812,6 +820,90 @@ static void mark_st(uint64_t *m, St *s) {
     mark_w(m, s->srets[i]);
   }
   mark_w(m, s->snrets);
+}
+
+static void mark_st(uint64_t *m, St *s) {
+  mark_st_skip(m, s, -1);
+}
+
+static int loc_in_mask(uint64_t *m, int l) {
+  if ((l < 0) || (l >= 255)) {
+    return 0;
+  }
+  return (int)((m[l >> 6] & ((uint64_t)1 << (uint64_t)(l & 63))) != 0);
+}
+
+static int loc_used_in_st(St *s, int l, int skip_s) {
+  uint64_t m[4] = {0};
+  mark_st_skip(m, s, skip_s);
+  return loc_in_mask(m, l);
+}
+
+static int loc_aliased_live(int l, Frame *cur_fr, int skip_s) {
+  uint64_t m[4] = {0};
+  mark_st(m, &L);
+  if (S_regs != NULL) {
+    for (int i = 0; i < NREGS_SYM; i++) {
+      mark_w(m, S_regs[i]);
+    }
+  }
+  for (int i = 0; i < S_nrsv; i++) {
+    mark_loc(m, S_rsv[i]);
+  }
+  for (int i = 0; i < 3; i++) {
+    mark_loc(m, S_tmp[i]);
+    mark_loc(m, S_stub_tmp[i]);
+  }
+  for (int i = 0; i < 8; i++) {
+    mark_loc(m, S_call_sv[i]);
+  }
+  Frame *f = S_fr;
+  while (f != NULL) {
+    for (int i = 0; i < f->nslot; i++) {
+      if (!((f == cur_fr) && (i == skip_s))) {
+        mark_w(m, f->fp[i]);
+      }
+    }
+    for (int i = 0; i < 8; i++) {
+      mark_loc(m, f->saved[i]);
+      mark_w(m, f->args[i]);
+    }
+    mark_st(m, &f->entry);
+    for (int i = 0; i < f->npend; i++) {
+      mark_st(m, &f->pend[i].st);
+    }
+    for (int i = 0; i < f->nret; i++) {
+      mark_st(m, &f->ret[i].st);
+    }
+    for (int i = 0; i < f->nhdr; i++) {
+      mark_st(m, &f->hdr[i].snap);
+      mark_st(m, &f->hdr[i].g);
+      for (int i_1 = 0; i_1 < f->hdr[i].npend; i_1++) {
+        mark_st(m, &f->hdr[i].pend[i_1].st);
+      }
+    }
+    if (f->top != 0) {
+      break;
+    }
+    f = f->parent;
+  }
+  Catch *cx = S_cx;
+  while (cx != NULL) {
+    mark_st(m, &cx->snap);
+    cx = cx->cx0;
+  }
+  return loc_in_mask(m, l);
+}
+
+static int slot_write_loc(Frame *fr, int slot, Val old) {
+  int prev = fr->lmap[slot];
+  if ((prev >= 0) && (loc_aliased_live(prev, fr, slot) == 0)) {
+    use_local(prev);
+    return prev;
+  }
+  int l = new_local();
+  fr->lmap[slot] = l;
+  return l;
 }
 
 static void loc_gc(void) {
@@ -1385,6 +1477,10 @@ static void e_load_reg(int k, Val w) {
 static void e_reg_input(Val *regs, int k) {
   Val w = regs[k];
   if (SYM_IS_U(w)) {
+    if (SYM_PAYLOAD(w) != U_HERE) {
+      e_load_reg(k, w);
+      regs[k] = SYM_U((uint32_t)U_HERE);
+    }
     return;
   }
   if (SYM_IS_V(w)) {
@@ -1449,10 +1545,12 @@ static Val mword(Val *ws, int n, int explicit) {
   if (explicit == 0) {
     return SYM_U((uint32_t)U_HERE);
   }
-  for (int i = 0; i < n; i++) {
-    if (SYM_IS_U(ws[i]) && (SYM_PAYLOAD(ws[i]) != U_HERE) && (SYM_PAYLOAD(ws[i]) < SYM_RETS)) {
-      use_local((int)SYM_PAYLOAD(ws[i]) - 1);
-      return ws[i];
+  if (explicit == 1) {
+    for (int i = 0; i < n; i++) {
+      if (SYM_IS_U(ws[i]) && (SYM_PAYLOAD(ws[i]) != U_HERE) && (SYM_PAYLOAD(ws[i]) < SYM_RETS)) {
+        use_local((int)SYM_PAYLOAD(ws[i]) - 1);
+        return ws[i];
+      }
     }
   }
   return SYM_U((uint32_t)((uint32_t)new_local() + (uint32_t)1));
@@ -1505,7 +1603,53 @@ static void merge(St *m, St *xs, int n, int d, int full) {
       for (int i_1 = 0; i_1 < n; i_1++) {
         ws[i_1] = xs[i_1].slots[i];
       }
-      m->slots[i] = mword(ws, n, 0);
+      int same = 1;
+      for (int i_1 = 1; i_1 < n; i_1++) {
+        if (ws[i_1] != ws[0]) {
+          same = 0;
+        }
+      }
+      if (same != 0) {
+        if (SYM_IS_U(ws[0]) && (SYM_PAYLOAD(ws[0]) != U_HERE) && (SYM_PAYLOAD(ws[0]) < SYM_RETS)) {
+          use_local((int)SYM_PAYLOAD(ws[0]) - 1);
+        }
+        m->slots[i] = ws[0];
+      } else {
+        int picked = -1;
+        for (int i_1 = 0; i_1 < n; i_1++) {
+          if (SYM_IS_U(ws[i_1]) && (SYM_PAYLOAD(ws[i_1]) != U_HERE) && (SYM_PAYLOAD(ws[i_1]) < SYM_RETS)) {
+            int cand = (int)SYM_PAYLOAD(ws[i_1]) - 1;
+            int aliased = 0;
+            for (int i_2 = 0; i_2 < n; i_2++) {
+              if (loc_used_in_st(&xs[i_2], cand, i) != 0) {
+                aliased = 1;
+                break;
+              }
+            }
+            if ((aliased == 0) && (loc_aliased_live(cand, S_fr, i) != 0)) {
+              aliased = 1;
+            }
+            if (aliased == 0) {
+              for (int i_2 = 0; i_2 < i; i_2++) {
+                if (SYM_IS_U(m->slots[i_2]) && (SYM_PAYLOAD(m->slots[i_2]) == ((uint32_t)cand + (uint32_t)1))) {
+                  aliased = 1;
+                  break;
+                }
+              }
+            }
+            if (aliased == 0) {
+              picked = cand;
+              break;
+            }
+          }
+        }
+        if (picked >= 0) {
+          use_local(picked);
+          m->slots[i] = SYM_U((uint32_t)((uint32_t)picked + (uint32_t)1));
+        } else {
+          m->slots[i] = SYM_U((uint32_t)((uint32_t)new_local() + (uint32_t)1));
+        }
+      }
     }
     m->nsc = xs[0].nsc;
     for (int i = 0; i < m->nsc; i++) {
@@ -1710,13 +1854,6 @@ static void stub(St *m, int d, int full) {
       }
     }
   }
-  if (full != 0) {
-    for (int i = 0; i < m->nslot; i++) {
-      if (SYM_IS_U(m->slots[i]) && !SYM_IS_U(fr->fp[i])) {
-        e_store(lmap(fr, i), fr->fp[i]);
-      }
-    }
-  }
   for (int i = 1; i < 8; i++) {
     if ((rlive(i) != 0) && SYM_IS_U(m->srets[i]) && (SYM_PAYLOAD(m->srets[i]) < SYM_RETS)) {
       e_store((int)SYM_PAYLOAD(m->srets[i]) - 1, L.srets[i]);
@@ -1727,8 +1864,61 @@ static void stub(St *m, int d, int full) {
   }
   int nr = (full != 0) ? 8 : 1;
   for (int i = 0; i < nr; i++) {
-    if (SYM_IS_U(m->regs[i]) && !SYM_IS_U(regs[i])) {
-      e_reg_input(regs, i);
+    Val mw = m->regs[i];
+    if (SYM_IS_U(mw) && (SYM_PAYLOAD(mw) == U_HERE)) {
+      if (!SYM_IS_U(regs[i]) || (SYM_PAYLOAD(regs[i]) != U_HERE)) {
+        e_load_reg(i, regs[i]);
+      }
+    }
+  }
+  if (full != 0) {
+    int dsts[256] = {0};
+    Val srcs[256] = {0};
+    int nst = 0;
+    for (int i = 0; i < m->nslot; i++) {
+      Val mw = m->slots[i];
+      if (SYM_IS_U(mw) && (SYM_PAYLOAD(mw) != U_HERE) && (SYM_PAYLOAD(mw) < SYM_RETS)) {
+        int dl = (int)SYM_PAYLOAD(mw) - 1;
+        if (!(SYM_IS_U(fr->fp[i]) && (SYM_PAYLOAD(fr->fp[i]) == ((uint32_t)dl + (uint32_t)1)))) {
+          dsts[nst] = dl;
+          srcs[nst] = fr->fp[i];
+          nst = nst + 1;
+        }
+      } else {
+        if (SYM_IS_U(mw) && !SYM_IS_U(fr->fp[i])) {
+          dsts[nst] = lmap(fr, i);
+          srcs[nst] = fr->fp[i];
+          nst = nst + 1;
+        }
+      }
+    }
+    int hazard = 0;
+    for (int i = 0; i < nst; i++) {
+      for (int i_1 = i + 1; i_1 < nst; i_1++) {
+        if (SYM_IS_U(srcs[i_1]) && (SYM_PAYLOAD(srcs[i_1]) == ((uint32_t)dsts[i] + (uint32_t)1))) {
+          hazard = 1;
+          break;
+        }
+      }
+      if (hazard != 0) {
+        break;
+      }
+    }
+    if (hazard == 0) {
+      for (int i = 0; i < nst; i++) {
+        e_store(dsts[i], srcs[i]);
+      }
+    } else {
+      int tmps[256] = {0};
+      for (int i = 0; i < nst; i++) {
+        tmps[i] = new_local();
+        e_store(tmps[i], srcs[i]);
+      }
+      for (int i = 0; i < nst; i++) {
+        e_op(BC_PUSH_L, (int32_t)tmps[i]);
+        e_op(BC_POP_L, (int32_t)dsts[i]);
+        free_local(tmps[i]);
+      }
     }
   }
   if (full != 0) {
@@ -1757,6 +1947,9 @@ static int fits(St *g, int d) {
     if (!SYM_IS_U(g->regs[i]) && (g->regs[i] != regs[i])) {
       return 0;
     }
+    if (SYM_IS_U(g->regs[i]) && (SYM_PAYLOAD(g->regs[i]) != U_HERE) && (g->regs[i] != regs[i])) {
+      return 0;
+    }
   }
   for (int i = 0; i < d; i++) {
     if (!SYM_IS_U(g->regs[REG_T0 + i]) && (g->regs[REG_T0 + i] != t_of(regs, i))) {
@@ -1766,6 +1959,11 @@ static int fits(St *g, int d) {
   for (int i = 0; i < g->nslot; i++) {
     if (!SYM_IS_U(g->slots[i]) && (g->slots[i] != fr->fp[i])) {
       return 0;
+    }
+    if (SYM_IS_U(g->slots[i]) && (SYM_PAYLOAD(g->slots[i]) != U_HERE) && (SYM_PAYLOAD(g->slots[i]) < SYM_RETS) && (g->slots[i] != fr->fp[i])) {
+      if (loc_used_in_st(g, (int)SYM_PAYLOAD(g->slots[i]) - 1, i) != 0) {
+        return 0;
+      }
     }
   }
   for (int i = 0; i < g->nrec; i++) {
@@ -1914,6 +2112,7 @@ static void join_at(uint32_t pc, Pend *taken, int k, int with_live) {
   }
   free(xs);
   st_free(&m);
+  loc_gc();
 }
 
 static const uint64_t *next_path(void) {
@@ -2392,7 +2591,7 @@ static RFn *new_spec(Proto *q, Val cw, Val *e, int n) {
 
 static void merge_words(Val *a, Val *b, Val *out, int n) {
   for (int i = 0; i < n; i++) {
-    out[i] = ((a[i] == b[i]) && !SYM_IS_V(a[i])) ? a[i] : SYM_U((uint32_t)U_HERE);
+    out[i] = (!SYM_IS_U(a[i]) && (a[i] == b[i]) && !SYM_IS_V(a[i])) ? a[i] : SYM_U((uint32_t)U_HERE);
   }
 }
 
@@ -2413,7 +2612,7 @@ static Val call_emit(Val cw, int32_t k, Val *args, int n, int tail, int hook) {
   int sp = 0;
   if (hook != 0) {
     for (int i = 0; i < 8; i++) {
-      if (SYM_IS_U(regs[i])) {
+      if (SYM_IS_U(regs[i]) && (SYM_PAYLOAD(regs[i]) == U_HERE)) {
         S_call_sv[i] = new_local();
         e_opr(BC_STL_R, i, (int32_t)S_call_sv[i]);
       }
@@ -2616,6 +2815,7 @@ static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
   loc_save(fr->loc_used);
   fr->top_tail = is_tt;
   fr->rlive = (hook != 0) ? 255 : S_after_live;
+  int reg_live = (hook != 0) ? 255 : S_after_reg_live;
   for (int i = 0; i < 8; i++) {
     fr->args[i] = (i < n) ? args[i] : V_NIL;
   }
@@ -2625,7 +2825,7 @@ static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
   fr->cf = g_vm.cf;
   if (is_tt == 0) {
     for (int i = (hook != 0) ? 0 : 1; i < 8; i++) {
-      if (SYM_IS_U(regs[i])) {
+      if (SYM_IS_U(regs[i]) && (SYM_PAYLOAD(regs[i]) == U_HERE) && ((reg_live & (1 << i)) != 0)) {
         int l = (hook == 0) ? lmap(caller, (int)caller->proto->nlocals + i - 1) : new_local();
         e_opr(BC_STL_R, i, (int32_t)l);
         fr->saved[i] = l;
@@ -2697,6 +2897,10 @@ static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
         e_opr(BC_LDL_R, i, (int32_t)fr->saved[i]);
         if (hook != 0) {
           free_local(fr->saved[i]);
+        }
+      } else {
+        if ((hook == 0) && (i >= 1) && SYM_IS_U(regs[i]) && ((reg_live & (1 << i)) == 0)) {
+          regs[i] = V_NIL;
         }
       }
     }
@@ -3036,9 +3240,13 @@ static const uint64_t *tail_replace(Val *regs, Proto *q, Val cw, int n) {
     fr->clo = cw;
   }
   g_vm.cf->closure = (IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE)) ? (ObjClosure *)AS_PTR(cw) : q->closure;
+  for (int i = 0; i < fr->nslot; i++) {
+    fr->fp[i] = V_NIL;
+  }
   for (int i = 0; i < 3; i++) {
     set_t(regs, i, V_NIL);
   }
+  loc_gc();
   S_rd = 0;
   return (const uint64_t *)fr->sc->code;
 }
@@ -3191,15 +3399,22 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
     args[i] = (i < n) ? regs[i] : V_NIL;
   }
   int is_tt = (int)((tail != 0) && ((S_fr->top != 0) || (S_fr->top_tail != 0)));
-  if ((tail != 0) && (S_fr->npend == 0) && (S_fr->top == 0) && IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE)) {
-    Proto *tq = ((ObjClosure *)AS_PTR(cw))->proto;
+  Proto *tq = NULL;
+  if (IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE)) {
+    tq = ((ObjClosure *)AS_PTR(cw))->proto;
+  } else {
+    if (SYM_IS_V(cw) && (rec_of(SYM_PAYLOAD(cw))->kind == RK_CLO)) {
+      tq = rec_of(SYM_PAYLOAD(cw))->proto;
+    }
+  }
+  if ((tail != 0) && (S_fr->npend == 0) && (S_fr->top == 0) && (tq != NULL) && ((IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE)) || SYM_IS_V(S_fr->clo) || (S_fr->top_tail != 0))) {
     if ((tq->cfunc == NULL) && ((int)tq->nargs == n) && (tq->vararg == 0) && (nothing_known(tq, cw, args, n) == 0)) {
       Frame *ta = active(tq, cw);
       if ((ta == NULL) || (L.epoch == ta->entry_epoch)) {
         if (budget_hit() != 0) {
           budget_trip();
           Frame *fr = S_fr;
-          if ((fr->proto == tq) && (fr->clo == cw) && (fr->norestart == 0) && (tq->nupv == 0) && (tq->vararg == 0) && (asm_fn_mark(fr->rf->fid) == fr->mark) && (S_real_mut == fr->rmut)) {
+          if ((fr->proto == tq) && (fr->clo == cw) && (fr->norestart == 0) && (tq->nupv == 0) && (tq->vararg == 0) && IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE) && (asm_fn_mark(fr->rf->fid) == fr->mark) && (S_real_mut == fr->rmut)) {
             reenter(fr, tq, cw, args, n, 0, 0);
             return path_end(END_LEFT);
           }
@@ -3779,9 +3994,31 @@ static const uint64_t *op_rt(uint32_t pc) {
   int32_t a = ins.a;
   const uint64_t *nxt = ip_at(fr, pc + (uint32_t)ins.len);
   S_after_live = ((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S)) ? 255 : (int)q->ret_live[pc + (uint32_t)ins.len];
+  S_after_reg_live = ((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S)) ? 255 : (int)q->live[pc + (uint32_t)ins.len];
   switch (cls) {
     case CLS_PUSH_R: {
-      e_opr(BC_PUSH_R, ins.k, 0);
+      Val w = t_of(regs, d);
+      if (SYM_PAYLOAD(w) != U_HERE) {
+        uint32_t pc2 = pc + (uint32_t)ins.len;
+        if ((pc2 < q->ncode) && ((fr->sc->rev[fr->sc->at[pc2]] & SYMC_LEADER) == 0)) {
+          Ins ins2 = bc_decode(q->code, pc2);
+          int cls2 = (int)bc_info[ins2.op].cls;
+          if (cls2 == CLS_POP_L) {
+            fr->fp[(int)ins2.a] = w;
+            set_t(regs, d, V_NIL);
+            return ip_at(fr, pc2 + (uint32_t)ins2.len);
+          }
+          if (cls2 == CLS_POP_R) {
+            regs[ins2.k] = w;
+            set_t(regs, d, V_NIL);
+            return ip_at(fr, pc2 + (uint32_t)ins2.len);
+          }
+        }
+        e_op(BC_PUSH_L, (int32_t)SYM_PAYLOAD(w) - 1);
+        set_t(regs, d, SYM_U((uint32_t)U_HERE));
+      } else {
+        e_opr(BC_PUSH_R, ins.k, 0);
+      }
       return nxt;
     }
     case CLS_POP_R: {
@@ -3789,19 +4026,50 @@ static const uint64_t *op_rt(uint32_t pc) {
       return nxt;
     }
     case CLS_LDL: {
+      if (SYM_PAYLOAD(regs[ins.k]) != U_HERE) {
+        return nxt;
+      }
       e_opr(BC_LDL_R, ins.k, (int32_t)lmap(fr, (int)a));
       return nxt;
     }
     case CLS_STL: {
-      e_opr(BC_STL_R, ins.k, (int32_t)lmap(fr, (int)a));
+      if (SYM_PAYLOAD(fr->fp[(int)a]) != U_HERE) {
+        return nxt;
+      }
+      int l = slot_write_loc(fr, (int)a, V_NIL);
+      e_opr(BC_STL_R, ins.k, (int32_t)l);
+      fr->fp[(int)a] = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
       return nxt;
     }
     case CLS_PUSH_L: {
-      e_op(BC_PUSH_L, (int32_t)lmap(fr, (int)a));
+      Val w = t_of(regs, d);
+      if (SYM_PAYLOAD(w) != U_HERE) {
+        uint32_t pc2 = pc + (uint32_t)ins.len;
+        if ((pc2 < q->ncode) && ((fr->sc->rev[fr->sc->at[pc2]] & SYMC_LEADER) == 0)) {
+          Ins ins2 = bc_decode(q->code, pc2);
+          int cls2 = (int)bc_info[ins2.op].cls;
+          if (cls2 == CLS_POP_L) {
+            fr->fp[(int)ins2.a] = w;
+            set_t(regs, d, V_NIL);
+            return ip_at(fr, pc2 + (uint32_t)ins2.len);
+          }
+          if (cls2 == CLS_POP_R) {
+            regs[ins2.k] = w;
+            set_t(regs, d, V_NIL);
+            return ip_at(fr, pc2 + (uint32_t)ins2.len);
+          }
+        }
+        e_op(BC_PUSH_L, (int32_t)SYM_PAYLOAD(w) - 1);
+        set_t(regs, d, SYM_U((uint32_t)U_HERE));
+      } else {
+        e_op(BC_PUSH_L, (int32_t)lmap(fr, (int)a));
+      }
       return nxt;
     }
     case CLS_POP_L: {
-      e_op(BC_POP_L, (int32_t)lmap(fr, (int)a));
+      int l = slot_write_loc(fr, (int)a, V_NIL);
+      e_op(BC_POP_L, (int32_t)l);
+      fr->fp[(int)a] = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
       return nxt;
     }
     case CLS_DUP: {
@@ -4115,8 +4383,9 @@ static const uint64_t *op_rt(uint32_t pc) {
     case CLS_SCOPE_ENTER: {
       int slot = (int)(a >> 1);
       int sk = (int)(a & 1);
-      e_op(BC_SCOPE_ENTER, (int32_t)((lmap(fr, slot) << 1) | sk));
-      fr->fp[slot] = SYM_U((uint32_t)U_HERE);
+      int sl = lmap(fr, slot);
+      e_op(BC_SCOPE_ENTER, (int32_t)((sl << 1) | sk));
+      fr->fp[slot] = SYM_U((uint32_t)((uint32_t)sl + (uint32_t)1));
       if (L.nsc < 32) {
         S_nsid = S_nsid + 1;
         L.sc_id[L.nsc] = S_nsid;
@@ -4616,9 +4885,13 @@ static const uint64_t *do_return__ret_n(Val *regs, int n) {
         L.srets[i] = V_NIL;
       } else {
         if (SYM_IS_U(regs[i])) {
-          int l = new_local();
-          e_opr(BC_STL_R, i, (int32_t)l);
-          L.srets[i] = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
+          if (SYM_PAYLOAD(regs[i]) != U_HERE) {
+            L.srets[i] = regs[i];
+          } else {
+            int l = new_local();
+            e_opr(BC_STL_R, i, (int32_t)l);
+            L.srets[i] = SYM_U((uint32_t)((uint32_t)l + (uint32_t)1));
+          }
         } else {
           L.srets[i] = regs[i];
         }

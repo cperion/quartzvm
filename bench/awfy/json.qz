@@ -3,8 +3,7 @@ fun mod_pow2(a, n) = a - (int (a / n)) * n
 
 fun str_sub(s, start, stop) =
   let n = stop - start
-  let out = grow.u8 n
-  out@meta = string
+  let out = string (grow.u8 n)
   var i = 0
   for i < n:
     out[i] = s[start + i]
@@ -14,8 +13,7 @@ fun str_sub(s, start, stop) =
 end
 
 fun str_chr code =
-  let out = grow.u8 1
-  out@meta = string
+  let out = string (grow.u8 1)
   out[0] = code
   out
 end
@@ -25,11 +23,11 @@ let CH_FF = str_chr 12
 
 -- ---- som.Vector ----
 let VEC_INIT = 10
-def Vector =
+meta Vector = def
   fun new(cls, size) =
     let cap = if size == nil then 0 else size end
     let st = if cap > 0 then grow.val (cap + 1) else nil end
-    [storage = st, cap = cap, first_idx = 1, last_idx = 1, @meta = cls]
+    cls [storage = st, cap = cap, first_idx = 1, last_idx = 1]
   end
   fun at(self, idx) =
     if self.storage == nil then nil
@@ -61,12 +59,11 @@ def Vector =
   fun is_empty self = self.last_idx == self.first_idx
   fun size self = self.last_idx - self.first_idx
 end
-Vector@get = Vector
 
 -- ---- HashIndexTable ----
-def HashIndexTable =
+meta HashIndexTable = def
   fun new cls =
-    [hash_table = grow.i32 33, length = 32, @meta = cls]
+    cls [hash_table = grow.i32 33, length = 32]
   end
   fun string_hash(self, s) = s.len * 1402589
   fun hash_slot_for(self, elem) =
@@ -85,10 +82,9 @@ def HashIndexTable =
     mod_pow2(self.hash_table[slot], 256) - 1
   end
 end
-HashIndexTable@get = HashIndexTable
 
 -- ---- Json AST ----
-def JsonValue =
+meta JsonValue = def
   fun is_object self = false
   fun is_array self = false
   fun is_number self = false
@@ -100,10 +96,10 @@ def JsonValue =
   fun as_object self = nil
   fun as_array self = nil
 end
-JsonValue@get = JsonValue
 
-def JsonArray =
-  fun new cls = [values = Vector:new nil, @meta = cls]
+meta JsonArray = def
+  ..JsonValue
+  fun new cls = cls [values = Vector:new nil]
   fun add(self, value) =
     self.values:append value; self
   end
@@ -111,18 +107,16 @@ def JsonArray =
   fun get(self, index) = self.values:at index
   fun is_array self = true
   fun as_array self = self
-  @meta = [@get = JsonValue]
 end
-JsonArray@get = JsonArray
 
-def JsonLiteral =
+meta JsonLiteral = def
+  ..JsonValue
   fun new(cls, value) =
-    [
+    cls [
       value = value,
       _is_null = (value == "null"),
       _is_true = (value == "true"),
-      _is_false = (value == "false"),
-      @meta = cls
+      _is_false = (value == "false")
     ]
   end
   fun as_string self = self.value
@@ -130,33 +124,30 @@ def JsonLiteral =
   fun is_true self = self._is_true
   fun is_false self = self._is_false
   fun is_boolean self = if self._is_true then true else self._is_false end
-  @meta = [@get = JsonValue]
 end
-JsonLiteral@get = JsonLiteral
 
 let JSON_NULL  = JsonLiteral:new "null"
 let JSON_TRUE  = JsonLiteral:new "true"
 let JSON_FALSE = JsonLiteral:new "false"
 
-def JsonNumber =
-  fun new(cls, s) = [string = s, @meta = cls]
+meta JsonNumber = def
+  ..JsonValue
+  fun new(cls, s) = cls [string = s]
   fun as_string self = self.string
   fun is_number self = true
-  @meta = [@get = JsonValue]
 end
-JsonNumber@get = JsonNumber
 
-def JsonString =
-  fun new(cls, s) = [string = s, @meta = cls]
+meta JsonString = def
+  ..JsonValue
+  fun new(cls, s) = cls [string = s]
   fun is_string self = true
   fun as_string self = self.string
-  @meta = [@get = JsonValue]
 end
-JsonString@get = JsonString
 
-def JsonObject =
+meta JsonObject = def
+  ..JsonValue
   fun new cls =
-    [names = Vector:new nil, values = Vector:new nil, table = HashIndexTable:new(), @meta = cls]
+    cls [names = Vector:new nil, values = Vector:new nil, table = HashIndexTable:new()]
   end
   fun add(self, name, value) =
     self.names:append name
@@ -178,14 +169,12 @@ def JsonObject =
   fun is_empty self = self.names:is_empty()
   fun is_object self = true
   fun as_object self = self
-  @meta = [@get = JsonValue]
 end
-JsonObject@get = JsonObject
 
 -- ---- Parser ----
-def Parser =
+meta Parser = def
   fun new(cls, s) =
-    [
+    cls [
       input = s,
       slen = s.len,
       index = -1,
@@ -193,8 +182,7 @@ def Parser =
       capture_start = -1,
       column = 0,
       current = -1,
-      capture_buffer = "",
-      @meta = cls
+      capture_buffer = ""
     ]
   end
   fun read self =
@@ -412,7 +400,6 @@ def Parser =
     result
   end
 end
-Parser@get = Parser
 
 let CHUNKS = [
   "{\"head\":{\"requestCounter\":4},\"operations\":[[\"destroy\",\"w54\"],[\"set\",\"w2\",{\"activeControl\":\"w99\"}],[\"set\",\"w21\",{\"customVariant\":\"variant_navigation\"}],[\"set\",\"w28\",{\"customVariant\":\"variant_selected\"}],[\"set\",\"w53\",{\"children\":[\"w95\"]}],[\"create\",\"w95\",\"rwt.widgets.Composite\",{\"parent\":\"w53\",\"style\":[\"NONE\"],\"bounds\":[0,0,1008,586],\"children\":[\"w96\",\"w97\"],\"tabIndex\":-1,\"clientArea\":[0,0,1008,586]}],[\"create\",\"w96\",\"rwt.widgets.Label\",{\"parent\":\"w95\",\"style\":[\"NONE\"],\"bounds\":[10,30,112,26],\"tabIndex\":-1,\"customVariant\":\"variant_pageHeadline\",\"text\":\"TableViewer\"}],[\"create\",\"w97\",\"rwt.widgets.Composite\",{\"parent\":\"w95\",\"style\":[\"NONE\"],\"bounds\":[0,61,1008,525],\"children\":[\"w98\",\"w99\",\"w226\",\"w228\"],\"tabIndex\":-1,\"clientArea\":[0,0,1008,525]}],[\"create\",\"w98\",\"rwt.widgets.Text\",{\"parent\":\"w97\",\"style\":[\"LEFT\",\"SINGLE\",\"BORDER\"],\"bounds\":[10,10,988,32],\"tabIndex\":22,\"activeKeys\":[\"#13\",\"#27\",\"#40\"]}],[\"listen\",\"w98\",{\"KeyDown\":true,\"Modify\":true}],[\"create\",\"w99\",\"rwt.widgets.Grid\",{\"par",

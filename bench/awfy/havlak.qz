@@ -23,11 +23,11 @@ end
 
 -- ---- som.Vector ----
 let VEC_INIT = 10
-def Vector =
+meta Vector = def
   fun new(cls, size) =
     let cap = if size == nil then 0 else size end
     let st = if cap > 0 then grow.val (cap + 1) else nil end
-    [storage = st, cap = cap, first_idx = 1, last_idx = 1, @meta = cls]
+    cls [storage = st, cap = cap, first_idx = 1, last_idx = 1]
   end
   fun at(self, idx) =
     if self.storage == nil then nil
@@ -122,13 +122,12 @@ def Vector =
   end
   fun size self = self.last_idx - self.first_idx
 end
-Vector@get = Vector
 
 -- ---- som.Set / som.IdentitySet ----
-def Set =
+meta Set = def
   fun new(cls, size) =
     let sz = if size == nil then 10 else size end
-    [items = Vector:new sz, @meta = cls]
+    cls [items = Vector:new sz]
   end
   fun size self = self.items:size()
   fun each(self, fn) = self.items:each fn
@@ -143,23 +142,21 @@ def Set =
   end
   fun remove_all self = self.items:remove_all()
 end
-Set@get = Set
 
 -- ---- som.IdentityDictionary ----
-def IdEntry =
+meta IdEntry = def
   fun new(cls, h, key, value, next) =
-    [hash = h, key = key, value = value, next = next, @meta = cls]
+    cls [hash = h, key = key, value = value, next = next]
   end
   fun match(self, h, key) =
     if self.hash == h then self.key == key else false end
   end
 end
-IdEntry@get = IdEntry
 
-def IdentityDictionary =
+meta IdentityDictionary = def
   fun new(cls, size) =
     let cap = if size == nil then 16 else size end
-    [buckets = grow.val (cap + 1), cap = cap, size = 0, @meta = cls]
+    cls [buckets = grow.val (cap + 1), cap = cap, size = 0]
   end
   fun hash(self, key) =
     if key == nil then 0
@@ -266,7 +263,6 @@ def IdentityDictionary =
     self.size = 0
   end
 end
-IdentityDictionary@get = IdentityDictionary
 
 -- ---- Havlak classes ----
 let BB_NONHEADER   = 0
@@ -278,16 +274,15 @@ let BB_IRREDUCIBLE = 4
 let UNVISITED       = 2147483647
 let MAXNONBACKPREDS = 32768
 
-def BasicBlock =
+meta BasicBlock = def
   fun new(cls, name) =
-    [name = name, in_edges = Vector:new 2, out_edges = Vector:new 2, @meta = cls]
+    cls [name = name, in_edges = Vector:new 2, out_edges = Vector:new 2]
   end
   fun num_pred self = self.in_edges:size()
   fun add_out_edge(self, to) = self.out_edges:append to
   fun add_in_edge(self, from) = self.in_edges:append from
   fun custom_hash self = self.name
 end
-BasicBlock@get = BasicBlock
 
 fun new_edge(cfg, from_name, to_name) =
   let from = cfg:create_node from_name
@@ -299,9 +294,9 @@ fun new_edge(cfg, from_name, to_name) =
   obj
 end
 
-def ControlFlowGraph =
+meta ControlFlowGraph = def
   fun new cls =
-    [start_node = nil, basic_block_map = Vector:new nil, edge_list = Vector:new nil, @meta = cls]
+    cls [start_node = nil, basic_block_map = Vector:new nil, edge_list = Vector:new nil]
   end
   fun create_node(self, name) =
     let existing = self.basic_block_map:at name
@@ -320,13 +315,12 @@ def ControlFlowGraph =
   fun get_start_basic_block self = self.start_node
   fun get_basic_blocks self = self.basic_block_map
 end
-ControlFlowGraph@get = ControlFlowGraph
 
-def SimpleLoop =
+meta SimpleLoop = def
   fun new(cls, bb, is_reducible) =
     let bbs = Set:new nil
     if bb != nil then bbs:add bb end
-    [
+    cls [
       header = bb,
       is_reducible = is_reducible,
       parent = nil,
@@ -335,8 +329,7 @@ def SimpleLoop =
       depth_level = 0,
       counter = 0,
       basic_blocks = bbs,
-      children = Set:new nil,
-      @meta = cls
+      children = Set:new nil
     ]
   end
   fun add_node(self, bb) = self.basic_blocks:add bb
@@ -353,16 +346,15 @@ def SimpleLoop =
     if level == 0 then self:set_is_root() end
   end
 end
-SimpleLoop@get = SimpleLoop
 
-def LoopStructureGraph =
+meta LoopStructureGraph = def
   fun new cls =
     let loops = Vector:new nil
     let root = SimpleLoop:new(nil, true)
     root:set_nesting_level 0
     root.counter = 0
     loops:append root
-    [loop_counter = 1, loops = loops, root = root, @meta = cls]
+    cls [loop_counter = 1, loops = loops, root = root]
   end
   fun create_new_loop(self, bb, is_reducible) =
     let lp = SimpleLoop:new(bb, is_reducible)
@@ -390,10 +382,9 @@ def LoopStructureGraph =
   end
   fun num_loops self = self.loops:size()
 end
-LoopStructureGraph@get = LoopStructureGraph
 
-def UnionFindNode =
-  fun new cls = [dfs_number = 0, parent = nil, bb = nil, lp = nil, @meta = cls]
+meta UnionFindNode = def
+  fun new cls = cls [dfs_number = 0, parent = nil, bb = nil, lp = nil]
   fun init_node(self, bb, dfs_number) =
     self.parent = self
     self.bb = bb
@@ -416,11 +407,10 @@ def UnionFindNode =
     node
   end
 end
-UnionFindNode@get = UnionFindNode
 
-def HavlakLoopFinder =
+meta HavlakLoopFinder = def
   fun new(cls, cfg, lsg) =
-    [
+    cls [
       cfg = cfg,
       lsg = lsg,
       non_back_preds = Vector:new nil,
@@ -430,8 +420,7 @@ def HavlakLoopFinder =
       header = nil,
       btype = nil,
       last = nil,
-      nodes = nil,
-      @meta = cls
+      nodes = nil
     ]
   end
   fun is_ancestor(self, w, v) =
@@ -589,14 +578,13 @@ def HavlakLoopFinder =
     end
   end
 end
-HavlakLoopFinder@get = HavlakLoopFinder
 
-def LoopTesterApp =
+meta LoopTesterApp = def
   fun new cls =
     let cfg = ControlFlowGraph:new()
     let lsg = LoopStructureGraph:new()
     cfg:create_node 1
-    [cfg = cfg, lsg = lsg, @meta = cls]
+    cls [cfg = cfg, lsg = lsg]
   end
   fun build_connect(self, start, end_) =
     new_edge(self.cfg, start, end_)
@@ -684,7 +672,6 @@ def LoopTesterApp =
     [self.lsg:num_loops(), self.cfg:num_nodes()]
   end
 end
-LoopTesterApp@get = LoopTesterApp
 
 let res = LoopTesterApp:new():main(1, 50, 10, 10, 5)
 print (if res[0] == 1605 then res[1] == 5213 else false end)
