@@ -277,6 +277,8 @@ static inline size_t ser_slot(uint8_t *b, size_t n, const Slot *s, int with_src)
 static size_t ser(const JitState *k, uint8_t *b);
 static uint64_t fnv(const uint8_t *b, size_t n);
 static uint8_t *vlookup(const JitState *k);
+static void put_nop(uint8_t *p, int k);
+static void align_code(uint8_t **pp, uint8_t *lim);
 static void vinsert(const JitState *k, uint8_t *code);
 static void write_reloc(uint8_t *P, int kind, uint64_t S, int64_t add);
 static void patch_site(const Site *s, const void *target);
@@ -399,7 +401,7 @@ static void compile_call_peek(Ctx *c, int top, int nargs, uint32_t next, int is_
 static void compile_call_s(Ctx *c, int nargs, uint32_t next, int is_tail);
 static void compile(JitState *js, const Val *peek, int force_dbl);
 static int inplace_ok(StubInfo *si);
-static uint8_t *resolve_shared(JitState *key);
+static uint8_t *resolve_shared(JitState *key, int inplace);
 void *jit_resolve(void *stub, Val *regs, Val *fp);
 static void ensure_micro_int(void);
 uint8_t *jit_emit_raw(int force_interp, int id, const uint64_t *hv, Site *target_site, Site *bail_site);
@@ -1389,6 +1391,101 @@ static uint8_t *vlookup(const JitState *k) {
   vcache_hash = h;
   vcache_len = n;
   return NULL;
+}
+
+static void put_nop(uint8_t *p, int k) {
+  switch (k) {
+    case 1: {
+      p[0] = (uint8_t)144;
+      break;
+    }
+    case 2: {
+      p[0] = (uint8_t)102;
+      p[1] = (uint8_t)144;
+      break;
+    }
+    case 3: {
+      p[0] = (uint8_t)15;
+      p[1] = (uint8_t)31;
+      p[2] = (uint8_t)0;
+      break;
+    }
+    case 4: {
+      p[0] = (uint8_t)15;
+      p[1] = (uint8_t)31;
+      p[2] = (uint8_t)64;
+      p[3] = (uint8_t)0;
+      break;
+    }
+    case 5: {
+      p[0] = (uint8_t)15;
+      p[1] = (uint8_t)31;
+      p[2] = (uint8_t)68;
+      p[3] = (uint8_t)0;
+      p[4] = (uint8_t)0;
+      break;
+    }
+    case 6: {
+      p[0] = (uint8_t)102;
+      p[1] = (uint8_t)15;
+      p[2] = (uint8_t)31;
+      p[3] = (uint8_t)68;
+      p[4] = (uint8_t)0;
+      p[5] = (uint8_t)0;
+      break;
+    }
+    case 7: {
+      p[0] = (uint8_t)15;
+      p[1] = (uint8_t)31;
+      p[2] = (uint8_t)128;
+      p[3] = (uint8_t)0;
+      p[4] = (uint8_t)0;
+      p[5] = (uint8_t)0;
+      p[6] = (uint8_t)0;
+      break;
+    }
+    case 8: {
+      p[0] = (uint8_t)15;
+      p[1] = (uint8_t)31;
+      p[2] = (uint8_t)132;
+      p[3] = (uint8_t)0;
+      p[4] = (uint8_t)0;
+      p[5] = (uint8_t)0;
+      p[6] = (uint8_t)0;
+      p[7] = (uint8_t)0;
+      break;
+    }
+    case 9: {
+      p[0] = (uint8_t)102;
+      p[1] = (uint8_t)15;
+      p[2] = (uint8_t)31;
+      p[3] = (uint8_t)132;
+      p[4] = (uint8_t)0;
+      p[5] = (uint8_t)0;
+      p[6] = (uint8_t)0;
+      p[7] = (uint8_t)0;
+      p[8] = (uint8_t)0;
+      break;
+    }
+  }
+}
+
+static void align_code(uint8_t **pp, uint8_t *lim) {
+  if ((jit_tier != 0) || (dry != 0)) {
+    return;
+  }
+  uint8_t *p = pp[0];
+  int pad = (int)(((uint64_t)64 - ((uint64_t)(uintptr_t)p & (uint64_t)63)) & (uint64_t)63);
+  if ((p + pad + 64) > lim) {
+    fatal("code arena full");
+  }
+  while (pad > 0) {
+    int k = (pad > 9) ? 9 : pad;
+    put_nop(p, k);
+    p = p + k;
+    pad = pad - k;
+  }
+  pp[0] = p;
 }
 
 static void vinsert(const JitState *k, uint8_t *code) {
@@ -4041,10 +4138,12 @@ static void jump_to(Ctx *c, uint32_t target, int back) {
       return;
     }
     ubuf_flush();
+    align_code(ecur, *eend);
     vinsert(js, *ecur);
     return;
   }
   ubuf_flush();
+  align_code(ecur, *eend);
   vinsert(js, *ecur);
   if (js->proto->nver[target] < 255) {
     js->proto->nver[target] = js->proto->nver[target] + 1;
@@ -8805,8 +8904,11 @@ static int inplace_ok(StubInfo *si) {
   return (int)((si->nsites == 1) && (s->is_jmp != 0) && (s->insn_end == code_cur));
 }
 
-static uint8_t *resolve_shared(JitState *key) {
+static uint8_t *resolve_shared(JitState *key, int inplace) {
   ubuf_flush();
+  if (inplace == 0) {
+    align_code(&code_cur, code_end);
+  }
   uint8_t *start = code_cur;
   JitState js;
   js_copy(&js, key);
@@ -8888,7 +8990,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp) {
         inplace = 1;
         st.inplace = st.inplace + 1;
       }
-      target = resolve_shared(&si->js);
+      target = resolve_shared(&si->js, inplace);
     }
   } else {
     if (inplace_ok(si) != 0) {

@@ -656,6 +656,33 @@ c.unit jit = do
     null
   end
 
+  -- Every Tier 0 version starts on a 64-byte boundary, so where hot code lands does not depend on what was
+  -- emitted before it (a builtin's adapter, an earlier version). Padding that is reached by falling into the
+  -- version is executable: x86's multi-byte NOPs (Intel's recommended forms, 1..9 bytes).
+  let NOP_FORMS = [ [144], [102, 144], [15, 31, 0], [15, 31, 64, 0], [15, 31, 68, 0, 0], [102, 15, 31, 68, 0, 0],
+                    [15, 31, 128, 0, 0, 0, 0], [15, 31, 132, 0, 0, 0, 0, 0], [102, 15, 31, 132, 0, 0, 0, 0, 0] ]
+  static fun put_nop(p: ptr u8, k: int): void =    -- one k-byte NOP at p (1 <= k <= 9)
+    switch k:
+      for f in NOP_FORMS do
+        case (f.len) do
+          var j = 0
+          for b in f do p[j] = u8 b; j = j + 1 end
+        end
+      end
+    end
+  end
+  static fun align_code(pp: ptr (ptr u8), lim: ptr u8): void =
+    if jit_tier != 0 or dry != 0 then return end   -- Tier 1's arena is threaded words: its handlers are aligned instead
+    var (ptr u8) p = pp[0]
+    var int pad = int ((u64 64 - (u64 (uintptr p) & u64 63)) & u64 63)
+    if p + pad + 64 > lim then fatal "code arena full" end
+    for pad > 0 do
+      let k = select(pad > 9, 9, pad)
+      put_nop(p, k); p = p + k; pad = pad - k
+    end
+    pp[0] = p
+  end
+
   static fun vinsert(k: ptr (const JitState), code: ptr u8): void =
     var usize n = 0; var u64 h = 0
     if k == vcache_ptr then n = vcache_len; h = vcache_hash; vcache_ptr = null
@@ -1650,9 +1677,9 @@ c.unit jit = do
       widen_generic js; normalize js; st.generic = st.generic + 1
       v = vlookup js
       if v != null then emit_jmp v; c.ended = 1; return end
-      ubuf_flush (); vinsert(js, deref ecur); return
+      ubuf_flush (); align_code(ecur, deref eend); vinsert(js, deref ecur); return
     end
-    ubuf_flush (); vinsert(js, deref ecur)
+    ubuf_flush (); align_code(ecur, deref eend); vinsert(js, deref ecur)
     if js.proto.nver[target] < 255 then js.proto.nver[target] = js.proto.nver[target] + 1 end
   end
 
@@ -3970,8 +3997,9 @@ c.unit jit = do
     int (si.nsites == 1 and s.is_jmp != 0 and s.insn_end == code_cur)
   end
 
-  static fun resolve_shared(key: ptr JitState): ptr u8 =
+  static fun resolve_shared(key: ptr JitState, inplace: int): ptr u8 =   -- inplace: compiled over the stub's jump site
     ubuf_flush ()
+    if inplace == 0 then align_code(ref code_cur, code_end) end         -- (an in-place version keeps the site's place)
     let start = code_cur
     var JitState js = undef; js_copy(ref js, key)
     if js.entry == 0 and js.proto.nver[js.pc] >= CAP then
@@ -4011,7 +4039,7 @@ c.unit jit = do
       target = vlookup (ref (si.js))
       if target == null then
         if inplace_ok si != 0 then code_cur = si.site0.insn; inline_span_rewind (uintptr code_cur); inplace = 1; st.inplace = st.inplace + 1 end
-        target = resolve_shared (ref (si.js))
+        target = resolve_shared(ref (si.js), inplace)
       end
     else
       if inplace_ok si != 0 then code_cur = si.site0.insn; inline_span_rewind (uintptr code_cur); inplace = 1; st.inplace = st.inplace + 1 end

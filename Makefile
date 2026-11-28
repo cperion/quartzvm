@@ -3,7 +3,8 @@ NCHUNK  = 16
 STFLAGS = -O3 -fno-pic -mcmodel=small -ffunction-sections -fno-asynchronous-unwind-tables \
           -fno-stack-protector -fcf-protection=none -fno-jump-tables -fomit-frame-pointer \
           -fno-vectorize -fno-slp-vectorize -Isrc -Ibuild
-ITFLAGS = -O2 -fno-pic -fno-stack-protector -fcf-protection=none -fno-vectorize -fno-slp-vectorize -Isrc -Ibuild
+# interpreter / stack VM handlers: each on its own 64-byte line, so their alignment does not depend on the code linked before them
+ITFLAGS = -O2 -fno-pic -fno-stack-protector -fcf-protection=none -fno-vectorize -fno-slp-vectorize -falign-functions=64 -Isrc -Ibuild
 CFLAGS ?= -O2 -g
 RTFLAGS = $(CFLAGS) -fno-pic -fno-stack-protector -fcf-protection=none -Isrc -Ibuild -Wall -Wno-unused-function
 LDFLAGS = -no-pie -rdynamic -lm -pthread -ldl
