@@ -109,10 +109,10 @@ print K.is_odd 12                         -- false
 
 -- Backend 2: Clean, hygienic, runnable `.qz` source code from the EXACT same block!
 let src = staged.text prog
-print (@.io.str_find(src, "let Vec2 = [x = dbl, y = dbl]", 0) >= 0)
-print (@.io.str_find(src, "fun pow5(x: dbl): dbl =", 0) >= 0)
-print (@.io.str_find(src, "fun dist2(a: Vec2, b: Vec2): dbl =", 0) >= 0)
-print (@.io.str_find(src, "libm.hypot(a.x - b.x, a.y - b.y)", 0) >= 0)
-print (@.io.str_find(src, "return acc_loop(n - 1, acc + n)", 0) >= 0)
-print (@.io.str_find(src, "var i_1 = 5", 0) >= 0)
-print (@.io.str_find(src, "g:push(i * i)", 0) >= 0)
+print (src:find "let Vec2 = [x = dbl, y = dbl]" >= 0)
+print (src:find "fun pow5(x: dbl): dbl =" >= 0)
+print (src:find "fun dist2(a: Vec2, b: Vec2): dbl =" >= 0)
+print (src:find "libm.hypot(a.x - b.x, a.y - b.y)" >= 0)
+print (src:find "return acc_loop(n - 1, acc + n)" >= 0)
+print (src:find "var i_1 = 5" >= 0)
+print (src:find "g:push(i * i)" >= 0)

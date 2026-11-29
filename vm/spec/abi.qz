@@ -149,7 +149,9 @@ let FIELD_SYMS = [
   [ id = "FSYM_LOADSTRING",  str = "loadstring" ],
   [ id = "FSYM_LOADFILE",    str = "loadfile" ],
   [ id = "FSYM_MICRO",       str = "micro" ],
-  [ id = "FSYM_CLEAR",       str = "clear" ]
+  [ id = "FSYM_CLEAR",       str = "clear" ],
+  [ id = "FSYM_AT_NAME",     str = "@name" ],
+  [ id = "FSYM_AT_CHECKED",  str = "@checked" ]
 ]
 
 let UNWIND_KINDS = [

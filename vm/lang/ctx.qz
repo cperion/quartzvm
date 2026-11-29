@@ -46,7 +46,7 @@ fun emit_lang_ctx () = c.within do
   enum BinOp = bop_entries
 
   let bop_bcs = grow ()
-  for b in LANG_SPEC.BINOPS do bop_bcs:push (lit(int, "BC_" .. @.io.to_upper (b.qasm) .. "_S")) end
+  for b in LANG_SPEC.BINOPS do bop_bcs:push (lit(int, "BC_" .. (b.qasm):upper () .. "_S")) end
   let (arr int 17) BOP_BC = bop_bcs
 
   define NO_ID = i32 (-1)

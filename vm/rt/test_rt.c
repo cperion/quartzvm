@@ -21,6 +21,7 @@ Val jit_run_closure(ObjClosure* clo, const Val* args, int nargs) {
   (void)clo; (void)args; (void)nargs;
   return V_NIL;
 }
+void jit_attach_proto(Proto* p) { (void)p; }
 void* sym_nl_save(void) { return NULL; }
 void sym_nl_restore(void* p) { (void)p; }
 
@@ -62,7 +63,9 @@ static void test_symtab(void) {
   assert(sym_intern("_union") == FSYM_UNION);
   assert(sym_intern("_inst_meta") == FSYM_INST_META);
   assert(sym_intern("clear") == FSYM_CLEAR);
-  assert(FSYM_CLEAR + 1 == SYM__PREINTERN_COUNT);
+  assert(sym_intern("@name") == FSYM_AT_NAME);
+  assert(sym_intern("@checked") == FSYM_AT_CHECKED);
+  assert(FSYM_AT_CHECKED + 1 == SYM__PREINTERN_COUNT);
   assert(strcmp(sym_name(FSYM_LEN), "len") == 0);
 
   Val sv = sym_str_val(FSYM_LEN);
@@ -73,7 +76,7 @@ static void test_symtab(void) {
   Val qsv = sym_str_val(qsym);
   assert(IS_PTR(qsv) && (((ObjHeader*)AS_PTR(qsv))->flags & OF_IMMORTAL) == 0);
   g_err_quiet = 0;
-  printf("  [ok] symtab (53 pre-interned syms + sym_str_val)\n");
+  printf("  [ok] symtab (%u pre-interned syms + sym_str_val)\n", (unsigned)SYM__PREINTERN_COUNT);
 }
 
 static void test_gc_and_sstack(void) {
@@ -213,32 +216,38 @@ static void test_proto_types_grow_io(ObjTable* dot) {
   grow_push_raw(MKPTR(ug), val_mkdbl(1.25), NULL);
   assert((ug->h.aux & 255) == GK_VAL); /* GK_U8 widens to GK_VAL on dbl */
 
-  /* @.io.write atomic round-trip + @.io.read + failed write cleanup */
+  /* @io.write_file atomic round-trip + @io.read_file returning Result (Ok/Err) */
   ObjTable* io = (ObjTable*)AS_PTR(table_get(dot, FSYM_IO));
-  ObjClosure* wclo = (ObjClosure*)AS_PTR(table_get(io, sym_intern("write")));
-  ObjClosure* rclo = (ObjClosure*)AS_PTR(table_get(io, sym_intern("read")));
+  Val ok_ctor = table_get(io, sym_intern("Ok"));
+  Val err_ctor = table_get(io, sym_intern("Err"));
+  ObjClosure* ok_chk = (ObjClosure*)AS_PTR(table_get(
+      shape_meta(((ObjTable*)AS_PTR(ok_ctor))->h.aux), SYM_AT_CHECK));
+  ObjClosure* err_chk = (ObjClosure*)AS_PTR(table_get(
+      shape_meta(((ObjTable*)AS_PTR(err_ctor))->h.aux), SYM_AT_CHECK));
+  ObjClosure* wclo = (ObjClosure*)AS_PTR(table_get(io, sym_intern("write_file")));
+  ObjClosure* rclo = (ObjClosure*)AS_PTR(table_get(io, sym_intern("read_file")));
   Val pathv = MKPTR(grow_from_str("/tmp/quartz_test_rt_io.txt", 26, NULL));
   Val datav = MKPTR(grow_from_str("hello atomic io\n", 16, NULL));
   Val wa[2] = { pathv, datav };
-  vm_call_closure(wclo, wa, 2, NULL);
-  Val readv = vm_call_closure(rclo, &pathv, 1, NULL);
+  Val wres = vm_call_closure(wclo, wa, 2, NULL);
+  Val wchk[2] = { ok_ctor, wres };
+  assert(vm_call_closure(ok_chk, wchk, 2, NULL) == V_TRUE);
+  Val rres = vm_call_closure(rclo, &pathv, 1, NULL);
+  Val rchk[2] = { ok_ctor, rres };
+  assert(vm_call_closure(ok_chk, rchk, 2, NULL) == V_TRUE);
+  ObjClosure* unwr = (ObjClosure*)AS_PTR(vm_getf(sym_intern("unwrap"), rres));
+  Val readv = vm_call_closure(unwr, &rres, 1, NULL);
   assert(IS_PTR(readv) && strcmp((const char*)((ObjGrow*)AS_PTR(readv))->data, "hello atomic io\n") == 0);
   remove("/tmp/quartz_test_rt_io.txt");
 
-  g_err_quiet = 1;
-  vm_catch_enter(&cf);
-  int caught_io = 0;
-  if (setjmp(cf.jb) == 0) {
-    Val badpath = MKPTR(grow_from_str("/nonexistent_qvm_dir/x.txt", 26, NULL));
-    (void)vm_call_closure(rclo, &badpath, 1, NULL);
-  } else {
-    vm_catch_restore(&cf);
-    caught_io = 1;
-  }
-  vm_catch_leave(&cf);
-  g_err_quiet = 0;
-  assert(caught_io == 1);
-  printf("  [ok] proto_lookup + types + ObjGrow widen + atomic io\n");
+  Val badpath = MKPTR(grow_from_str("/nonexistent_qvm_dir/x.txt", 26, NULL));
+  Val bres = vm_call_closure(rclo, &badpath, 1, NULL);
+  Val echk[2] = { err_ctor, bres };
+  assert(vm_call_closure(err_chk, echk, 2, NULL) == V_TRUE);
+  ObjClosure* err_m = (ObjClosure*)AS_PTR(vm_getf(sym_intern("err"), bres));
+  Val emsg = vm_call_closure(err_m, &bres, 1, NULL);
+  assert(IS_PTR(emsg) && ((ObjGrow*)AS_PTR(emsg))->len > 0);
+  printf("  [ok] proto_lookup + types + ObjGrow widen + Result atomic io\n");
 }
 
 static void test_unwind_and_ffi_deadlock_and_actor_cycles(ObjTable* dot) {

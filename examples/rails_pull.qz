@@ -90,30 +90,30 @@ fun html_escape_into(buf, s) =
   var i = 0
   for i < txt.len:
     let c = txt[i]
-    if c == 38 then @.io.append(buf, "&amp;")
-    else if c == 60 then @.io.append(buf, "&lt;")
-    else if c == 62 then @.io.append(buf, "&gt;")
-    else if c == 34 then @.io.append(buf, "&quot;")
-    else @.io.append_byte(buf, c) end end end end
+    if c == 38 then buf:put "&amp;"
+    else if c == 60 then buf:put "&lt;"
+    else if c == 62 then buf:put "&gt;"
+    else if c == 34 then buf:put "&quot;"
+    else buf:byte c end end end end
     i = i + 1
   end
   nil
 end
 
 fun json_escape_into(buf, s) =
-  @.io.append_byte(buf, 34)
+  buf:byte 34
   var i = 0
   for i < s.len:
     let c = s[i]
-    if c == 34 then @.io.append(buf, "\\\"")
-    else if c == 92 then @.io.append(buf, "\\\\")
-    else if c == 10 then @.io.append(buf, "\\n")
-    else if c == 13 then @.io.append(buf, "\\r")
-    else if c == 9  then @.io.append(buf, "\\t")
-    else @.io.append_byte(buf, c) end end end end end
+    if c == 34 then buf:put "\\\""
+    else if c == 92 then buf:put "\\\\"
+    else if c == 10 then buf:put "\\n"
+    else if c == 13 then buf:put "\\r"
+    else if c == 9  then buf:put "\\t"
+    else buf:byte c end end end end end
     i = i + 1
   end
-  @.io.append_byte(buf, 34)
+  buf:byte 34
   nil
 end
 
@@ -126,16 +126,16 @@ end
 
 fun url_decode s =
   let n = s.len
-  let buf = @.io.buf ()
+  let buf = string:new
   var i = 0
   for i < n:
     let c = s[i]
-    if c == 43 then @.io.append_byte(buf, 32); i = i + 1
+    if c == 43 then buf:byte 32; i = i + 1
     else if c == 37 and i + 2 < n then
       let h1 = hex_digit (s[i + 1]); let h2 = hex_digit (s[i + 2])
-      if h1 >= 0 and h2 >= 0 then @.io.append_byte(buf, h1 * 16 + h2); i = i + 3
-      else @.io.append_byte(buf, c); i = i + 1 end
-    else @.io.append_byte(buf, c); i = i + 1 end end
+      if h1 >= 0 and h2 >= 0 then buf:byte (h1 * 16 + h2); i = i + 3
+      else buf:byte c; i = i + 1 end
+    else buf:byte c; i = i + 1 end end
   end
   string buf
 end
@@ -159,21 +159,21 @@ fun parse_kv(s, out) =
 end
 
 fun format_wire(status, reason, ctype, body, keep_alive) =
-  let buf = @.io.buf ()
-  @.io.append(buf, "HTTP/1.1 ")
-  @.io.append(buf, str status)
-  @.io.append_byte(buf, 32)
-  @.io.append(buf, reason)
-  @.io.append(buf, "\r\nContent-Type: ")
-  @.io.append(buf, ctype)
-  @.io.append(buf, "\r\nContent-Length: ")
-  @.io.append(buf, str (body.len))
+  let buf = string:new
+  buf:put "HTTP/1.1 "
+  buf:put (str status)
+  buf:byte 32
+  buf:put reason
+  buf:put "\r\nContent-Type: "
+  buf:put ctype
+  buf:put "\r\nContent-Length: "
+  buf:put (str (body.len))
   if keep_alive then
-    @.io.append(buf, "\r\nConnection: keep-alive\r\nX-Powered-By: Quartz-Pull\r\n\r\n")
+    buf:put "\r\nConnection: keep-alive\r\nX-Powered-By: Quartz-Pull\r\n\r\n"
   else
-    @.io.append(buf, "\r\nConnection: close\r\nX-Powered-By: Quartz-Pull\r\n\r\n")
+    buf:put "\r\nConnection: close\r\nX-Powered-By: Quartz-Pull\r\n\r\n"
   end
-  @.io.append(buf, body)
+  buf:put body
   string buf
 end
 
@@ -280,14 +280,14 @@ fun build_pull_app(sq, db) =
   fun pull_post_card(id, title) =
     let k = "card:" .. str id
     memo_pull(card_memo, k, row_ver id, fun () do
-      let b = @.io.buf ()
-      @.io.append(b, "<li><a href=\"/posts/")
-      @.io.append(b, str id)
-      @.io.append(b, "\">#")
-      @.io.append(b, str id)
-      @.io.append_byte(b, 32)
+      let b = string:new
+      b:put "<li><a href=\"/posts/"
+      b:put (str id)
+      b:put "\">#"
+      b:put (str id)
+      b:byte 32
       html_escape_into(b, title)
-      @.io.append(b, "</a></li>")
+      b:put "</a></li>"
       string b
     end)
   end
@@ -296,15 +296,15 @@ fun build_pull_app(sq, db) =
   fun pull_posts_page ka =
     let k = if ka then "posts:ka" else "posts:cl" end
     memo_pull(wire_memo, k, ver.list, fun () do
-      let b = @.io.buf ()
-      @.io.append(b, "<!doctype html><html><body><h1>Posts (v")
-      @.io.append(b, str (ver.list))
-      @.io.append(b, ")</h1><ul>")
+      let b = string:new
+      b:put "<!doctype html><html><body><h1>Posts (v"
+      b:put (str (ver.list))
+      b:put ")</h1><ul>"
       -- Pull rows directly from SQLite3 into memoized HTML cards!
       for id, title, _ in sqlite_posts(sq, db):
-        @.io.append(b, pull_post_card(id, title))
+        b:put (pull_post_card(id, title))
       end
-      @.io.append(b, "</ul></body></html>")
+      b:put "</ul></body></html>"
       format_wire(200, "OK", "text/html; charset=utf-8", string b, ka)
     end)
   end
@@ -313,21 +313,21 @@ fun build_pull_app(sq, db) =
   fun pull_api_posts ka =
     let k = if ka then "api:posts:ka" else "api:posts:cl" end
     memo_pull(wire_memo, k, ver.list, fun () do
-      let b = @.io.buf ()
-      @.io.append_byte(b, 91)
+      let b = string:new
+      b:byte 91
       var first = true
       for id, title, body in sqlite_posts(sq, db):
-        if not first then @.io.append_byte(b, 44) end
+        if not first then b:byte 44 end
         first = false
-        @.io.append(b, "{\"id\":")
-        @.io.append(b, str id)
-        @.io.append(b, ",\"title\":")
+        b:put "{\"id\":"
+        b:put (str id)
+        b:put ",\"title\":"
         json_escape_into(b, title)
-        @.io.append(b, ",\"body\":")
+        b:put ",\"body\":"
         json_escape_into(b, body)
-        @.io.append_byte(b, 125)
+        b:byte 125
       end
-      @.io.append_byte(b, 93)
+      b:byte 93
       format_wire(200, "OK", "application/json", string b, ka)
     end)
   end
@@ -345,10 +345,10 @@ fun build_pull_app(sq, db) =
       let title = sq.sqlite3_column_text(st, 0)
       let body  = sq.sqlite3_column_text(st, 1)
       sq.sqlite3_finalize st
-      let b = @.io.buf ()
-      @.io.append(b, "<h1>"); html_escape_into(b, title)
-      @.io.append(b, "</h1><p>"); html_escape_into(b, body)
-      @.io.append(b, "</p>")
+      let b = string:new
+      b:put "<h1>"; html_escape_into(b, title)
+      b:put "</h1><p>"; html_escape_into(b, body)
+      b:put "</p>"
       format_wire(200, "OK", "text/html; charset=utf-8", string b, ka)
     end)
   end
@@ -357,12 +357,12 @@ fun build_pull_app(sq, db) =
   fun pull_top_posts(n, ka) =
     let k = (if ka then "top:ka:" else "top:cl:" end) .. str n
     memo_pull(wire_memo, k, ver.list, fun () do
-      let b = @.io.buf ()
-      @.io.append(b, "<ul>")
+      let b = string:new
+      b:put "<ul>"
       for id, title, _ in sqlite_posts_limit(sq, db, n):
-        @.io.append(b, pull_post_card(id, title))
+        b:put (pull_post_card(id, title))
       end
-      @.io.append(b, "</ul>")
+      b:put "</ul>"
       format_wire(200, "OK", "text/html; charset=utf-8", string b, ka)
     end)
   end
@@ -381,10 +381,10 @@ fun build_pull_app(sq, db) =
       if path == "/posts"     then return pull_posts_page ka end
       if path == "/api/posts" then return pull_api_posts ka end
       if path.len > 7 and str_slice(path, 0, 7) == "/posts/" then
-        return pull_post_show(@.io.to_int (str_slice(path, 7, path.len)), ka)
+        return pull_post_show((str_slice(path, 7, path.len)):to_int (), ka)
       end
       if path.len > 5 and str_slice(path, 0, 5) == "/top/" then
-        return pull_top_posts(@.io.to_int (str_slice(path, 5, path.len)), ka)
+        return pull_top_posts((str_slice(path, 5, path.len)):to_int (), ka)
       end
       if path == "/" then
         return memo_pull(wire_memo, if ka then "home:ka" else "home:cl" end, 1, fun () do
@@ -392,20 +392,20 @@ fun build_pull_app(sq, db) =
         end)
       end
     else if method == "POST" and path == "/posts" then
-      let sep = @.io.str_find(raw, "\r\n\r\n", sp2)
+      let sep = raw:find_from sp2 "\r\n\r\n"
       let body = if sep >= 0 and sep + 4 < n then str_slice(raw, sep + 4, n) else "" end
       let form = parse_kv(body, [])
       let id = create_post(form["title"], form["body"])
       return format_wire(201, "Created", "application/json", "{\"id\":" .. str id .. "}", ka)
     else if method == "PUT" and path.len > 7 and str_slice(path, 0, 7) == "/posts/" then
-      let id = @.io.to_int (str_slice(path, 7, path.len))
-      let sep = @.io.str_find(raw, "\r\n\r\n", sp2)
+      let id = (str_slice(path, 7, path.len)):to_int ()
+      let sep = raw:find_from sp2 "\r\n\r\n"
       let body = if sep >= 0 and sep + 4 < n then str_slice(raw, sep + 4, n) else "" end
       let form = parse_kv(body, [])
       update_post(id, form["title"], form["body"])
       return format_wire(200, "OK", "application/json", "{\"updated\":" .. str id .. "}", ka)
     else if method == "DELETE" and path.len > 7 and str_slice(path, 0, 7) == "/posts/" then
-      let id = @.io.to_int (str_slice(path, 7, path.len))
+      let id = (str_slice(path, 7, path.len)):to_int ()
       delete_post id
       return format_wire(200, "OK", "application/json", "{\"deleted\":" .. str id .. "}", ka)
     end end end end
@@ -436,7 +436,7 @@ fun epoll_del_close(libc, ep, fd) =
   libc.epoll_ctl(ep, 2, fd, nil); libc.close fd; nil
 end
 fun wants_close raw =
-  @.io.str_find(raw, "Connection: close", 0) >= 0 or @.io.str_find(raw, "connection: close", 0) >= 0
+  raw:find "Connection: close" >= 0 or raw:find "connection: close" >= 0
 end
 
 fun open_reuseport_listener(libc, port) =
@@ -538,8 +538,8 @@ end
 -- ============================================================================
 
 if @.args.len >= 1 and @.args[0] == "serve" then
-  let port = if @.args.len >= 2 then @.io.to_int (@.args[1]) else 8080 end
-  let nw   = if @.args.len >= 3 then @.io.to_int (@.args[2]) else 4 end
+  let port = if @.args.len >= 2 then (@.args[1]):to_int () else 8080 end
+  let nw   = if @.args.len >= 3 then (@.args[2]):to_int () else 4 end
   serve_pull(port, nw)
 else
   let sq = load_sqlite ()
@@ -553,7 +553,7 @@ else
     let wh0 = wm.hits; let wm0 = wm.misses
     let ch0 = cm.hits; let cm0 = cm.misses
     let out = h(raw, true)
-    let b0 = @.io.str_find(out, "\r\n\r\n", 0)
+    let b0 = out:find "\r\n\r\n"
     print (label .. " | wire(hit+" .. str (wm.hits - wh0) .. ",miss+" .. str (wm.misses - wm0) .. ") card(hit+" .. str (cm.hits - ch0) .. ",miss+" .. str (cm.misses - cm0) .. ") | " .. str_slice(out, b0 + 4, out.len))
   end
 

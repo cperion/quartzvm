@@ -1329,6 +1329,50 @@ void symtab_init(void) {
       fprintf(stderr, "symtab mismatch for %s\n", "clear");
       exit(3);
     }
+    uint32_t id_106 = 0;
+    uint32_t *p_53 = SymMap_get_ptr(&g_sym_map, "@name");
+    if (p_53 != NULL) {
+      id_106 = p_53[0];
+    } else {
+      if (g_nsyms >= MAX_SYMS) {
+        fprintf(stderr, "symtab overflow\n");
+        exit(3);
+      }
+      size_t len = strlen("@name");
+      const char *copy = SymBytes_intern(&g_sym_bytes, "@name", (size_t)len);
+      id_106 = g_nsyms;
+      g_sym_names[id_106] = copy;
+      g_sym_strs[id_106] = (uint64_t)0;
+      SymMap_put(&g_sym_map, copy, id_106);
+      __atomic_store_n(&g_nsyms, id_106 + (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    uint32_t id_107 = id_106;
+    if (id_107 != FSYM_AT_NAME) {
+      fprintf(stderr, "symtab mismatch for %s\n", "@name");
+      exit(3);
+    }
+    uint32_t id_108 = 0;
+    uint32_t *p_54 = SymMap_get_ptr(&g_sym_map, "@checked");
+    if (p_54 != NULL) {
+      id_108 = p_54[0];
+    } else {
+      if (g_nsyms >= MAX_SYMS) {
+        fprintf(stderr, "symtab overflow\n");
+        exit(3);
+      }
+      size_t len = strlen("@checked");
+      const char *copy = SymBytes_intern(&g_sym_bytes, "@checked", (size_t)len);
+      id_108 = g_nsyms;
+      g_sym_names[id_108] = copy;
+      g_sym_strs[id_108] = (uint64_t)0;
+      SymMap_put(&g_sym_map, copy, id_108);
+      __atomic_store_n(&g_nsyms, id_108 + (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    uint32_t id_109 = id_108;
+    if (id_109 != FSYM_AT_CHECKED) {
+      fprintf(stderr, "symtab mismatch for %s\n", "@checked");
+      exit(3);
+    }
     __atomic_store_n(&g_symtab_ready, (uint32_t)1, __ATOMIC_RELEASE);
   }
   t_unwind = unw.prev;

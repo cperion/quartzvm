@@ -1,9 +1,9 @@
--- t99: `@io.write` replaces a file atomically through a temp file of its own. run.sh runs this test's modes
+-- t99: `@io.write_file` replaces a file atomically through a temp file of its own. run.sh runs this test's modes
 -- in parallel, so several processes write this same path at once: every write must succeed, and a read
 -- must see a whole file (every mode writes the same content).
 let path = "/tmp/quartz_t99_io_write.txt"
 var i = 0
-for i < 20 do @io.write(path, "line one\nline two\n"); i = i + 1 end
-let s = @io.read path
+for i < 20 do (@io.write_file path "line one\nline two\n"):unwrap; i = i + 1 end
+let s = (@io.read_file path):unwrap
 print s.len
 print s

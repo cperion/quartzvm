@@ -9270,7 +9270,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
             if (vt != NULL) {
               if (nmv != V_NIL) {
                 Rec *rp = vt;
-                uint32_t k = sym_intern("@name");
+                uint32_t k = FSYM_AT_NAME;
                 int res = -1;
                 for (int i = 0; i < (int)rp->f.len; i++) {
                   if (rp->f.data[i].key == k) {
@@ -9379,7 +9379,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     if (can_set != 0) {
                       Val tv = tg;
                       if (nmv != V_NIL) {
-                        table_set_raw(&tv, sym_intern("@name"), nmv, NULL);
+                        table_set_raw(&tv, FSYM_AT_NAME, nmv, NULL);
                       }
                       table_set_raw(&tv, SYM_META, mv, NULL);
                       if ((g_prog != NULL) && (mv != V_NIL)) {
@@ -10690,7 +10690,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
               if (vt != NULL) {
                 if (nmv != V_NIL) {
                   Rec *rp = vt;
-                  uint32_t k = sym_intern("@name");
+                  uint32_t k = FSYM_AT_NAME;
                   int res_2 = -1;
                   for (int i = 0; i < (int)rp->f.len; i++) {
                     if (rp->f.data[i].key == k) {
@@ -10799,7 +10799,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                       if (can_set != 0) {
                         Val tv = tg_1;
                         if (nmv != V_NIL) {
-                          table_set_raw(&tv, sym_intern("@name"), nmv, NULL);
+                          table_set_raw(&tv, FSYM_AT_NAME, nmv, NULL);
                         }
                         table_set_raw(&tv, SYM_META, mv, NULL);
                         if ((g_prog != NULL) && (mv != V_NIL)) {
@@ -10860,7 +10860,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
               if (vt != NULL) {
                 if (nmv != V_NIL) {
                   Rec *rp = vt;
-                  uint32_t k = sym_intern("@name");
+                  uint32_t k = FSYM_AT_NAME;
                   int res_1 = -1;
                   for (int i = 0; i < (int)rp->f.len; i++) {
                     if (rp->f.data[i].key == k) {
@@ -10969,7 +10969,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                       if (can_set != 0) {
                         Val tv = tg;
                         if (nmv != V_NIL) {
-                          table_set_raw(&tv, sym_intern("@name"), nmv, NULL);
+                          table_set_raw(&tv, FSYM_AT_NAME, nmv, NULL);
                         }
                         table_set_raw(&tv, SYM_META, mv, NULL);
                         if ((g_prog != NULL) && (mv != V_NIL)) {
@@ -11029,7 +11029,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                 if (vt != NULL) {
                   if (nmv != V_NIL) {
                     Rec *rp = vt;
-                    uint32_t k = sym_intern("@name");
+                    uint32_t k = FSYM_AT_NAME;
                     int res_1 = -1;
                     for (int i = 0; i < (int)rp->f.len; i++) {
                       if (rp->f.data[i].key == k) {
@@ -11045,7 +11045,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     }
                   }
                   Rec *rp = vt;
-                  uint32_t k = sym_intern("@checked");
+                  uint32_t k = FSYM_AT_CHECKED;
                   Val wv = V_TRUE;
                   int res_1 = -1;
                   for (int i = 0; i < (int)rp->f.len; i++) {
@@ -11154,9 +11154,9 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                         if (can_set != 0) {
                           Val tv = tg;
                           if (nmv != V_NIL) {
-                            table_set_raw(&tv, sym_intern("@name"), nmv, NULL);
+                            table_set_raw(&tv, FSYM_AT_NAME, nmv, NULL);
                           }
-                          table_set_raw(&tv, sym_intern("@checked"), V_TRUE, NULL);
+                          table_set_raw(&tv, FSYM_AT_CHECKED, V_TRUE, NULL);
                           table_set_raw(&tv, SYM_META, mv, NULL);
                           if ((g_prog != NULL) && (mv != V_NIL)) {
                             g_prog->has_meta = 1;
@@ -11224,7 +11224,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                           if (vt != NULL) {
                             if (nmv != V_NIL) {
                               Rec *rp = vt;
-                              uint32_t k = sym_intern("@name");
+                              uint32_t k = FSYM_AT_NAME;
                               int res_1 = -1;
                               for (int i = 0; i < (int)rp->f.len; i++) {
                                 if (rp->f.data[i].key == k) {
@@ -11333,7 +11333,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                   if (can_set != 0) {
                                     Val tv = tg;
                                     if (nmv != V_NIL) {
-                                      table_set_raw(&tv, sym_intern("@name"), nmv, NULL);
+                                      table_set_raw(&tv, FSYM_AT_NAME, nmv, NULL);
                                     }
                                     table_set_raw(&tv, SYM_META, mv, NULL);
                                     if ((g_prog != NULL) && (mv != V_NIL)) {
@@ -11394,7 +11394,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                           if (vt != NULL) {
                             if (nmv != V_NIL) {
                               Rec *rp = vt;
-                              uint32_t k = sym_intern("@name");
+                              uint32_t k = FSYM_AT_NAME;
                               int res_1 = -1;
                               for (int i = 0; i < (int)rp->f.len; i++) {
                                 if (rp->f.data[i].key == k) {
@@ -11410,7 +11410,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                               }
                             }
                             Rec *rp = vt;
-                            uint32_t k = sym_intern("@checked");
+                            uint32_t k = FSYM_AT_CHECKED;
                             Val wv = V_TRUE;
                             int res_1 = -1;
                             for (int i = 0; i < (int)rp->f.len; i++) {
@@ -11519,9 +11519,9 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                   if (can_set != 0) {
                                     Val tv = tg;
                                     if (nmv != V_NIL) {
-                                      table_set_raw(&tv, sym_intern("@name"), nmv, NULL);
+                                      table_set_raw(&tv, FSYM_AT_NAME, nmv, NULL);
                                     }
-                                    table_set_raw(&tv, sym_intern("@checked"), V_TRUE, NULL);
+                                    table_set_raw(&tv, FSYM_AT_CHECKED, V_TRUE, NULL);
                                     table_set_raw(&tv, SYM_META, mv, NULL);
                                     if ((g_prog != NULL) && (mv != V_NIL)) {
                                       g_prog->has_meta = 1;

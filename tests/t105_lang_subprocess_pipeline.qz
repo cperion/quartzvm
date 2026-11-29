@@ -1,0 +1,92 @@
+import lib.io
+
+let clk = @sys.clock ()
+let ms = int ((clk - dbl (int clk)) * 1000000.0)
+let tmpf = "/tmp/qvm_t105_" .. str (@sys.pid ()) .. "_" .. str ms .. ".txt"
+
+-- 1. `@io.exec`: exit 0 and non-zero exit code
+let ex0 = (@io.exec "echo hello_exec"):unwrap
+print (str ex0.code .. ":" .. ex0.out)
+
+let ex7 = (@io.exec "sh -c 'echo fail_out; exit 7'"):unwrap
+print (str ex7.code .. ":" .. ex7.out)
+
+-- 2. `@io.popen` read pipe + `p:close` exit code (0 and non-zero)
+let p0 = (@io.popen "printf 'one\ntwo\n'" "r"):unwrap
+print ((p0:read_line):unwrap)
+print ((p0:read_line):unwrap)
+print ((p0:close):unwrap)
+
+let p3 = (@io.popen "sh -c 'echo p3; exit 3'" "r"):unwrap
+print ((p3:read_line):unwrap)
+print ((p3:close):unwrap)
+
+-- 3. Curried `@io.popen` write pipe + verify file written
+let pwo = @io.popen ("cat > " .. tmpf)
+let pw = (pwo "w"):unwrap
+(pw:writeln "w1"):unwrap
+(pw:writeln "w2"):unwrap
+print ((pw:close):unwrap)
+print ((@io.read_file tmpf):unwrap)
+
+-- 4. Lazy `@iter` `Stream` pipelines from `io.with_pipe`
+io.with_pipe "seq 1 20" "r" (fun p do
+  let xs = stream(p):map(do(l) l:to_int):filter(do(n) n % 2 == 0):take 5:collect
+  print (stream(xs):join ",")
+end)
+
+-- 5. Stream-to-file sinks (`write_lines` and `write_to`) without materializing
+io.with_pipe "seq 10 15" "r" (fun p do
+  io.with_file tmpf "w" (fun out do
+    let written = stream(p):take 3:map(do(s) "row:" .. s):write_lines out
+    print written
+  end)
+end)
+print ((@io.read_file tmpf):unwrap)
+
+io.with_file tmpf "w" (fun out do
+  let nbytes = stream(["A", "B", "C"]):write_to out
+  print nbytes
+end)
+print ((@io.read_file tmpf):unwrap)
+
+-- 6. Genuine laziness verification: `take 3` stops pulling early
+var pulled = 0
+meta Counter = [
+  @iter = fun self do
+    fun i do
+      if i <= self.max then
+        pulled = pulled + 1
+        i + 1, i
+      end
+    end, 1
+  end
+]
+let src = Counter [ max = 100 ]
+let taken = stream(src):map(do(x) x * 10):filter(do(x) x >= 30):take 3:collect
+print ("pulled=" .. str pulled)
+print (stream(taken):join ":")
+
+-- 7. Remaining `Stream` combinators (`flat_map`, `drop`, `take_while`, `enumerate`, `fold`, `count`, `first`, `each`, `for ... in`)
+let fm = stream([1, 2, 3]):flat_map(do(x) [x, x * 10]):collect
+print (stream(fm):join ",")
+
+print (stream([10, 20, 30, 40]):drop 2:join ",")
+print (stream([2, 4, 6, 7, 8]):take_while(do(x) x < 7):join ",")
+
+var enum_s = ""
+for e in stream(["a", "b"]):enumerate do
+  enum_s = enum_s .. str e.index .. "=" .. e.value .. ";"
+end
+print enum_s
+
+print (stream([1, 2, 3, 4]):fold 10 (fun acc x do acc + x end))
+print (stream([1, 2, 3, 4]):filter(do(x) x > 1):count)
+print (stream([9, 8, 7]):first)
+print (stream(grow ()):first)
+
+var sum_e = 0
+stream([3, 5, 7]):each(fun x do sum_e = sum_e + x end)
+print sum_e
+
+(@fs.remove tmpf):unwrap

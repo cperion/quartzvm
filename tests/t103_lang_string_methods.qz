@@ -1,0 +1,83 @@
+import lib.str
+
+-- 1. `string:new` constructors & byte-buffer methods (`put`, `byte`, `slice`, `clear`)
+let b1 = string:new
+let b2 = string:new ()
+let b3 = string:new 64
+b1:put "hello"
+b1:byte 32
+b2:put "world"
+b1:slice b2 0 5
+print b1
+
+let sl = b3:slice "0123456789" 2
+sl 4
+print b3
+b3:clear
+b3:put "fresh"
+print b3
+
+-- 2. Hot JIT loop (>500 iters) on `b:put` and `b:byte` (devirtualized `g_string_meta`)
+let hot = string:new 1024
+var hi = 0
+for hi < 600 do
+  hot:put "a"
+  hot:byte 98
+  hi = hi + 1
+end
+print hot.len
+print (hot:sub 0 6)
+
+-- 3. Curried string methods & search/case/parse/binary decoders
+let s = "alpha:beta:alpha"
+print (s:find "beta")
+print (s:find "missing")
+print (s:find_from 6 "alpha")
+let ff = s:find_from 1
+print (ff "alpha")
+print (s:sub 6 4)
+let sb = s:sub 6
+print (sb 4)
+print (s:tail 6)
+print (s:replace "alpha" "X")
+let rp = s:replace "alpha"
+print (rp "Y")
+print (("AbCd"):upper)
+print (("AbCd"):lower)
+print (s:starts_with "alpha")
+print (s:starts_with "beta")
+print (s:ends_with "alpha")
+print (s:ends_with "beta")
+print ("42":to_int)
+print ("0x2a":to_int)
+print (s:hash > 0)
+
+let raw = string:new 32
+-- "hi\0!" = 104, 105, 0, 33
+raw:byte 104; raw:byte 105; raw:byte 0; raw:byte 33
+print (raw:cstr 0)
+-- LE numbers: u16, i32, -1 (i32), small u64/i64
+let bin = string:new 32
+bin:byte 1; bin:byte 2; bin:byte 3; bin:byte 4
+print (bin:u16 0)
+print (bin:u32 0)
+print (bin:i32 0)
+let neg = string:new 8
+neg:byte 255; neg:byte 255; neg:byte 255; neg:byte 255
+print (neg:i32 0)
+let bin8 = string:new 8
+bin8:byte 10; bin8:byte 0; bin8:byte 0; bin8:byte 0; bin8:byte 0; bin8:byte 0; bin8:byte 0; bin8:byte 0
+print (bin8:u64 0)
+print (bin8:i64 0)
+
+-- 4. `lib.str` (`strings`) utilities
+let parts = strings.split "a,,b,c" ","
+print (strings.join parts "|")
+let iparts = grow ()
+for p in strings.split_iter "x:y:z" ":" do iparts:push p end
+print (strings.join iparts "-")
+print (strings.trim " \t\nhi there \r\n")
+print (strings.trim_left "  abc ")
+print (strings.trim_right " abc  ")
+let built = strings.build (fun b do b:put "built:"; b:put "ok" end)
+print built

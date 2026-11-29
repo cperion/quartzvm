@@ -1,0 +1,103 @@
+-- lib/str.qz — Pure-Quartz String & Buffer Utilities
+--
+-- Complements built-in `g_string_meta` (`s:find`, `s:find_from`, `s:sub`, `s:tail`,
+-- `s:replace`, `s:upper`, `s:lower`, `s:starts_with`, `s:ends_with`, `s:to_int`, `s:hash`,
+-- `s:cstr`, `s:u16..i64`, `string:new`, `b:put`, `b:byte`, `b:slice`, `b:clear`).
+
+let strings = (fun () do
+  meta SplitIter = [
+    @iter = fun self do
+      let s = self._s
+      let sep = self._sep
+      let slen = s.len
+      if sep.len == 0 then
+        return (fun i do
+          if i < slen then i + 1, s:sub i 1 end
+        end), 0
+      end
+      var pos = 0
+      var done = false
+      fun _ do
+        var found = false
+        var out = nil
+        if not done then
+          if pos > slen then
+            done = true
+          else
+            let idx = s:find_from pos sep
+            if idx < 0 then
+              out = s:sub pos (slen - pos)
+              done = true
+              found = true
+            else
+              out = s:sub pos (idx - pos)
+              pos = idx + sep.len
+              found = true
+            end
+          end
+        end
+        if found then nil, out end
+      end, nil
+    end
+  ]
+
+  fun split_iter s sep = SplitIter [ _s = s, _sep = sep ]
+
+  fun split s sep =
+    let out = grow ()
+    for part in split_iter s sep do out:push part end
+    out
+  end
+
+  fun join items sep =
+    let b = string:new
+    var first = true
+    for item in items do
+      if not first and sep.len > 0 then b:put sep end
+      b:put (if item is string then item else str item end)
+      first = false
+    end
+    b
+  end
+
+  fun is_ws c = c == 32 or c == 9 or c == 10 or c == 13
+
+  fun trim_left s =
+    var i = 0
+    for i < s.len and is_ws (s[i]) do i = i + 1 end
+    s:sub i (s.len - i)
+  end
+
+  fun trim_right s =
+    var j = s.len
+    for j > 0 and is_ws (s[j - 1]) do j = j - 1 end
+    s:sub 0 j
+  end
+
+  fun trim s =
+    var i = 0
+    for i < s.len and is_ws (s[i]) do i = i + 1 end
+    var j = s.len
+    for j > i and is_ws (s[j - 1]) do j = j - 1 end
+    s:sub i (j - i)
+  end
+
+  fun builder () = string:new
+
+  fun build body =
+    let b = string:new
+    body b
+    b
+  end
+
+  [
+    split      = split,
+    split_iter = split_iter,
+    join       = join,
+    trim       = trim,
+    trim_left  = trim_left,
+    trim_right = trim_right,
+    builder    = builder,
+    build      = build
+  ]
+end) ()

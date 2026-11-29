@@ -115,7 +115,7 @@ fun class_named name =
   r
 end
 
-fun enum_name prefix nm = prefix .. "_" .. @.io.to_upper nm
+fun enum_name prefix nm = prefix .. "_" .. nm:upper ()
 fun enum_names prefix names =
   let r = [ prefix .. "_NONE" ]
   for n in names do r:push (enum_name prefix n) end

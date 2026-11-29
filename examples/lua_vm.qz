@@ -15,8 +15,6 @@
 --   ./quartz run --no-pe --time examples/lua_vm.qz /tmp/loop.luac
 --   ./quartz run --pe    --time examples/lua_vm.qz /tmp/loop.luac
 
-let IO = @.io
-
 -- ============================================================================
 -- 1. Lua 5.4.8 Binary Chunk (.luac) Decoder
 -- ============================================================================
@@ -192,7 +190,7 @@ fun read_proto(b, pos) =
 end
 
 fun load_luac path =
-  let b = IO.read path
+  let b = (@io.read_file path):unwrap
   if b.len < 33 or b[0] != 27 or b[1] != 76 or b[2] != 117 or b[3] != 97 or b[4] != 84 then
     @.error ("lua_vm: not a Lua 5.4 binary chunk: " .. path)
   end
@@ -677,7 +675,7 @@ end
 
 if @.args.len >= 2 then
   let f = compile_luac_fn("lua_fn", @.args[0])
-  print (f (IO.to_int (@.args[1])))
+  print (f ((@.args[1]):to_int ()))
 else if @.args.len == 1 then
   run_luac("chunk", @.args[0])
 else

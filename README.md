@@ -109,7 +109,7 @@ Quartz source (.qz)
                 preservation across calls, F2I/I2F tiling, inline frames, O(1)-stack hardware
                 TAILCALL + TAILCALL_VCLO, 8-op superinstruction fusion
       Emits:    Residual 3-Address Micro-op Program
-                  ├── Tier 0 (`--tier=jit`):    111,652 copy-and-patch x86-64 stencils (374 templates)
+                  ├── Tier 0 (`--tier=jit`):    111,685 copy-and-patch x86-64 stencils (377 templates)
                   └── Tier 1 (`--tier=interp`): threaded micro-op interpreter from the same semantics
 
    (Stack VM: `vm/exec/svm.qz` direct-threads wordcode into 484 `sv_*` handlers / 970 stencils, `--tier=stack`)
@@ -120,7 +120,7 @@ Quartz source (.qz)
 ## Core Design Highlights
 
 - **Pinned registers (`preserve_none`):** `11` GPR slots (`r0..r7` architectural + `r8..r10` internal) and `8` hardware `xmm` double registers (`f0..f7`) pinned via Clang's `preserve_none` calling convention.
-- **One semantic source ([vm/gen/semantics.qz](vm/gen/semantics.qz)):** every primitive (`20`), wordcode instruction (`76` entries / `139` encoded opcodes), micro-op template (`374` templates → `111,652` Tier-0 stencils with `TPOFF32` local-exec TLS relocations + Tier-1 handlers), and Stack VM handler (`484` concrete `sv_*` / `970` stencils + `ss_*` symbolic siblings) is generated from one Quartz program, including the ELF64 binary stencil extractor.
+- **One semantic source ([vm/gen/semantics.qz](vm/gen/semantics.qz)):** every primitive (`20`), wordcode instruction (`76` entries / `139` encoded opcodes), micro-op template (`377` templates → `111,685` Tier-0 stencils with `TPOFF32` local-exec TLS relocations + Tier-1 handlers), and Stack VM handler (`484` concrete `sv_*` / `970` stencils + `ss_*` symbolic siblings) is generated from one Quartz program, including the ELF64 binary stencil extractor.
 - **Shape-epoch preservation across calls:** typed + constant hidden classes (`shape_child_v`) track closures, actors, and `@get` targets directly; non-fresh shape/grow transitions bump `g_vm.shape_epoch`; non-inlined calls guard surviving `KShape`s with `SAVE_EPOCH_FP` / `CHECK_EPOCH_FP`.
 - **Per-actor Immix GC & Scope Stacks ([vm/rt/gc.qz](vm/rt/gc.qz)):** non-moving per-actor mark-region collector (`32` KiB blocks / `128` B lines) paired with two O(1) lexical bump-pointer scope stacks (`S0` inner scope, `S1` caller-destination scope) verified statically by `vm/bc/verify.qz` and auditable via `--gc-audit`.
 - **Quartz language ([SYNTAX.md](SYNTAX.md)):** `22` keywords, unified `fun` parameter rule & flat currying, `def`/`[...]` tables & opened vocabulary blocks (`do … end`), multiple return values (`0..8`), unified `for` & `@iter`, auto-specializing `grow` (`u8`/`i32`/`f64`/`val`) & strings, first-class types / progressive typing / `union`, `@` meta & lexical staging hooks, `@loadstring`/`@loadfile`/`@load`/`@env`, `@micro` DSL emitter, and concurrent `actor` + JIT-erased `extern` C FFI.
@@ -261,8 +261,9 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 | `src/gen/*.c` | The 21 generated C translation units compiled by the build (do not edit: regenerate with `make bootstrap`) |
 | `src/gen/seed/` | Cold-start headers (`objs.h`, `vm.h`), stencils, and tables, copied to `build/` when there is no `./quartz` yet (`make seed` refreshes them) |
 | `src/tilevm_actor.h` | Public C->VM actor embedding header (the only hand-written `.h`; internal `objs.h`/`vm.h` are generated into `build/`) |
-| `vm/gen/semantics.qz` | Pure-Quartz staging host (imports `lib/c.qz` + `vm/spec/`): `20` primitives, `76` bytecode entries, `374` templates → `111,652` Tier-0 stencils + Tier-1 handlers, `484` Stack VM handlers / `970` stencils + `ss_*` symbolic siblings, ELF64 stencil extractor (`TPOFF32` TLS) |
+| `vm/gen/semantics.qz` | Pure-Quartz staging host (imports `lib/c.qz` + `vm/spec/`): `20` primitives, `76` bytecode entries, `377` templates → `111,685` Tier-0 stencils + Tier-1 handlers, `484` Stack VM handlers / `970` stencils + `ss_*` symbolic siblings, ELF64 stencil extractor (`TPOFF32` TLS) |
 | `lib/c.qz`, `lib/c_arena.qz` | The C DSL (`c.unit` / `c.header`, types, declarations, `frame:`/`on_exit:`) and dual-stack `S0`/`S1`/`HEAP` `grow_vec` arenas |
+| `lib/io.qz`, `lib/str.qz` | Idiomatic I/O (`Result` union `Ok`/`Err`, `with_file`, `with_pipe`, `exec`), lazy `@iter` zero-materialization `Stream` pipelines (`stream(src):map ...:filter ...:take n`), and string utilities (`split`, `split_iter`, `join`, `trim`, `build`) |
 | `lib/staged.qz` | First-class staged Quartz (`staged fun`, `staged.text`/`staged.file` -> hygienic `.qz`, `staged.jit` -> `@loadstring` live LBBV JIT) |
 | `lib/qasm.qz` | Dual-backend zero-string `.qasm` DSL (`qasm.text` -> `.qasm` for `qvm`, `qasm.jit` -> live `@micro` closures) |
 | `vm/main/{quartz,qvm}.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check`, tier & PE/JIT options, embedded QuartzVM) and standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |
@@ -271,4 +272,4 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 | `vm/jit/*.qz` | Transition-2 LBBV compiler (`ctx`, `state`, `emit`, `inline`, `ops`, `ffi`, `rt`, `unit`): unified `Slot` lattice, `KShape`, shape-epoch preservation, `F2I`/`I2F` constructor tiling, superinstruction fusion, SysV FFI erasure, lazy stubs, Tier-0 & Tier-1 emitters -> `jit.c` |
 | `vm/bc/*.qz` | Unified bytecode builder (`build.qz`), static verifier & liveness (`verify.qz`), `.qasm` arena parser/serializer (`qasm.qz`), and `@micro` Proto builder (`micro.qz`) |
 | `vm/exec/{runtime,svm}.qz` | Dispatcher tables, `vm_dispatch`, and the Stack VM loader (`svm_thread` for `--tier=stack`, `svm_thread_sym` for `SymCode`) |
-| `vm/rt/*.qz` | Focused runtime subsystems: `gc.qz` (Immix + `S0`/`S1` scope stacks), `shape.qz`, `symtab.qz`, `value.qz` + `proto_lookup.qz`, `grow.qz`, `types.qz`, `control.qz` (`NlRec`/`defer`), `io.qz`, `actor.qz`, and `ffi.qz` |
+| `vm/rt/*.qz` | Focused runtime subsystems: `gc.qz` (Immix + `S0`/`S1` scope stacks), `shape.qz`, `symtab.qz`, `value.qz` + `proto_lookup.qz`, `grow.qz`, `types.qz`, `control.qz` (`NlRec`/`defer`), `io.qz` (`@io`/`@fs`/`@sys`, `Result` union, `File`/subprocesses, `@.iter`/`@.iter_next`, `string` methods), `actor.qz`, and `ffi.qz` |

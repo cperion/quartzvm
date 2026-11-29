@@ -1,0 +1,119 @@
+import lib.io
+
+let pid = @sys.pid ()
+print (pid > 0)
+print ((@sys.clock ()) >= 0.0)
+print ((@sys.args).len >= 0)
+let cwd_r = @sys.cwd ()
+print (cwd_r:is_ok and (cwd_r:unwrap).len > 0)
+print (@sys.env "QUARTZ_DEFINITELY_UNSET_VAR_XYZ" == nil)
+let path_env = @sys.env "PATH"
+print (path_env != nil and path_env.len > 0)
+
+-- Result union: Ok / Err constructors, predicates, equality, `@str`, switch, combinators
+let r1 = @io.Ok 21
+let r2 = @io.Ok 21
+let e1 = @io.Err "boom"
+print (r1 is @io.Result)
+print (r1 is @io.Ok)
+print (r1 is @io.Err)
+print (e1 is @io.Result)
+print (e1 is @io.Err)
+print (e1 is @io.Ok)
+print (r1 == r2)
+print (r1 == @io.Ok 22)
+print (str r1)
+print (str e1)
+
+print (r1 def fun Ok v = v * 2; fun Err _ = -1 end)
+print (e1 def fun Ok v = v; fun Err msg = "caught:" .. msg end)
+print (r1 def fun Err _ = 0; fun _ x = 99 end)
+print (r1 def fun Err () = 0; _ = 88 end)
+
+print (r1:is_ok)
+print (r1:is_err)
+print (e1:is_ok)
+print (e1:is_err)
+print (r1:ok)
+print (r1:err)
+print (e1:ok)
+print (e1:err)
+print (r1:unwrap)
+print (e1:unwrap_or 77)
+print ((r1:map (do(x) x + 9)):unwrap)
+print ((r1:and_then (do(x) @io.Ok (x + 100))):unwrap)
+print ((e1:map (do(x) x + 1)):unwrap_or 55)
+print ((e1:and_then (do(x) @io.Ok 1)):unwrap_or 66)
+
+-- Directory & file round-trips with curried APIs and cleanup
+let clk = @sys.clock ()
+let ms = int ((clk - dbl (int clk)) * 1000000.0)
+let dir = "/tmp/qvm_t104_" .. str pid .. "_" .. str ms
+(@fs.mkdir dir):unwrap
+let f1 = dir .. "/one.txt"
+let f2 = dir .. "/two.txt"
+
+let w = @io.write_file f1
+(w "alpha\nbeta\ngamma\n"):unwrap
+print (@fs.exists f1)
+
+let st = (@fs.stat f1):unwrap
+print (st.kind .. ":" .. str st.size)
+print (st.mtime > 0.0)
+
+-- Open, seek, seek_from, read, read_line, read_all, `@str`, `close` idempotency
+let fh = (@io.open f1 "r"):unwrap
+print (str fh)
+print (fh:is_open)
+print ((fh:read_line):unwrap)
+print ((fh:seek_from "cur" 0):unwrap)
+print ((fh:seek 0):unwrap)
+print ((fh:read 5):unwrap)
+let end_pos = (fh:seek_from "end" 0):unwrap
+print end_pos
+(fh:seek 6):unwrap
+print ((fh:read_all):unwrap)
+(fh:close):unwrap
+(fh:close):unwrap
+print (fh:is_open)
+print (str fh)
+print (((@io.open (dir .. "/missing.txt") "r")):is_err)
+
+-- Iterators: `for line in f`, `f:chunks 4`, `f:bytes`
+io.with_file f1 "r" (fun f do
+  var lines = ""
+  for l in f do lines = lines .. "[" .. l .. "]" end
+  print lines
+end)
+io.with_file f1 "r" (fun f do
+  var chs = ""
+  for c in f:chunks 4 do chs = chs .. "<" .. c .. ">" end
+  print chs
+end)
+io.with_file f1 "r" (fun f do
+  var nb = 0
+  for _ in f:bytes do nb = nb + 1 end
+  print nb
+end)
+
+-- Early `return` inside `io.with_file` still runs `defer f:close`
+var leaked = nil
+fun early_read path =
+  io.with_file path "r" (fun f do
+    leaked = f
+    return (f:read_line):unwrap
+  end)
+end
+print (early_read f1)
+print (leaked:is_open)
+
+-- Curried `@fs.rename` + `@fs.listdir` + `@fs.remove`
+(@fs.rename f1 f2):unwrap
+print (@fs.exists f1)
+print (@fs.exists f2)
+let entries = (@fs.listdir dir):unwrap
+print (entries.len)
+print (entries[0])
+(@fs.remove f2):unwrap
+(@fs.remove dir):unwrap
+print (@fs.exists dir)

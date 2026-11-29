@@ -1,0 +1,315 @@
+-- lib/io.qz — Idiomatic Quartz I/O, Native `Result` Union, Scoped Resources (`defer`) & Lazy `@iter` Streams
+--
+-- Usage:
+--   import lib.io
+--   let data = io.read_ok "foo.txt"
+--   io.read "foo.txt" def fun Ok s = print s.len; fun Err e = io.eprint e end
+--   io.with_pipe "seq 1 20" "r" (fun p do
+--     stream(p):map(fun l do l:to_int end):filter(fun n do n % 2 == 0 end):take 5:each(fun n do print n end)
+--   end)
+--
+-- `stream` combinators: `map`, `filter`, `flat_map`, `take`, `drop`, `take_while`, `enumerate`,
+-- `each`, `fold` (curried: `st:fold init f`), `collect`, `count`, `first`, `join`, `write_to`, `write_lines`.
+
+let io = (fun () do
+  fun read path = @io.read_file path
+
+  fun read_ok path = (@io.read_file path):unwrap
+
+  fun write path data = @io.write_file path data
+
+  fun write_ok path data = (@io.write_file path data):unwrap
+
+  fun open path mode = @io.open path mode
+
+  fun open_ok path mode = (@io.open path mode):unwrap
+
+  fun popen cmd mode = @io.popen cmd mode
+
+  fun popen_ok cmd mode = (@io.popen cmd mode):unwrap
+
+  fun exec cmd = @io.exec cmd
+
+  fun exec_ok cmd =
+    let r = (@io.exec cmd):unwrap
+    if r.code != 0 then @.error("io.exec_ok: exit code " .. str r.code .. " for command: " .. cmd) end
+    r.out
+  end
+
+  fun with_file path mode body =
+    let f = (@io.open path mode):unwrap
+    defer f:close
+    body f
+  end
+
+  fun with_pipe cmd mode body =
+    let p = (@io.popen cmd mode):unwrap
+    defer p:close
+    body p
+  end
+
+  -- ==========================================================================
+  -- Lazy Zero-Materialization `@iter` Stream Pipeline
+  -- ==========================================================================
+  meta Stream = []
+
+  fun wrap iter_thunk = Stream [ _iter = iter_thunk ]
+
+  fun stream_of src =
+    if meta.of src == Stream then return src end
+    wrap (fun () do @.iter src end)
+  end
+
+  Stream.@iter = fun self do (self._iter) () end
+
+  Stream.map = fun (self, f) do
+    let mk = self._iter
+    wrap (fun () do
+      let step, st0 = mk ()
+      fun st do
+        let ok, nst, item = @.iter_next(step, st)
+        if ok then nst, f item end
+      end, st0
+    end)
+  end
+
+  Stream.filter = fun (self, pred) do
+    let mk = self._iter
+    wrap (fun () do
+      let step, st0 = mk ()
+      fun st do
+        var cur = st
+        var running = true
+        var found = false
+        var out_st = nil
+        var out_v = nil
+        for running do
+          let ok, nst, item = @.iter_next(step, cur)
+          if not ok then
+            running = false
+          else if pred item then
+            found = true
+            out_st = nst
+            out_v = item
+            running = false
+          else
+            cur = nst
+          end end
+        end
+        if found then out_st, out_v end
+      end, st0
+    end)
+  end
+
+  Stream.flat_map = fun (self, f) do
+    let mk = self._iter
+    wrap (fun () do
+      let ostep, ost0 = mk ()
+      var in_live = false
+      var istep = nil
+      var ist = nil
+      fun st do
+        var ocur = st
+        var running = true
+        var found = false
+        var out_st = nil
+        var out_v = nil
+        for running do
+          if in_live then
+            let ok, nist, iv = @.iter_next(istep, ist)
+            if ok then
+              ist = nist
+              found = true
+              out_st = ocur
+              out_v = iv
+              running = false
+            else
+              in_live = false
+            end
+          else
+            let ok, nost, ov = @.iter_next(ostep, ocur)
+            if not ok then
+              running = false
+            else
+              ocur = nost
+              let s1, s2 = @.iter (f ov)
+              istep = s1
+              ist = s2
+              in_live = true
+            end
+          end
+        end
+        if found then out_st, out_v end
+      end, ost0
+    end)
+  end
+
+  Stream.take = fun (self, n) do
+    let mk = self._iter
+    wrap (fun () do
+      let step, st0 = mk ()
+      var rem = n
+      fun st do
+        if rem > 0 then
+          let ok, nst, item = @.iter_next(step, st)
+          if ok then
+            rem = rem - 1
+            nst, item
+          end
+        end
+      end, st0
+    end)
+  end
+
+  Stream.drop = fun (self, n) do
+    let mk = self._iter
+    wrap (fun () do
+      let step, st0 = mk ()
+      var rem = n
+      var alive = true
+      fun st do
+        var cur = st
+        for rem > 0 and alive do
+          let ok, nst, _ = @.iter_next(step, cur)
+          if ok then
+            cur = nst
+            rem = rem - 1
+          else
+            alive = false
+          end
+        end
+        if alive then
+          let ok, nst, item = @.iter_next(step, cur)
+          if ok then nst, item end
+        end
+      end, st0
+    end)
+  end
+
+  Stream.take_while = fun (self, pred) do
+    let mk = self._iter
+    wrap (fun () do
+      let step, st0 = mk ()
+      var done = false
+      fun st do
+        var found = false
+        var out_st = nil
+        var out_v = nil
+        if not done then
+          let ok, nst, item = @.iter_next(step, st)
+          if ok and pred item then
+            found = true
+            out_st = nst
+            out_v = item
+          else
+            done = true
+          end
+        end
+        if found then out_st, out_v end
+      end, st0
+    end)
+  end
+
+  Stream.enumerate = fun self do
+    let mk = self._iter
+    wrap (fun () do
+      let step, st0 = mk ()
+      var idx = 0
+      fun st do
+        let ok, nst, item = @.iter_next(step, st)
+        if ok then
+          let i = idx
+          idx = idx + 1
+          nst, [ index = i, value = item ]
+        end
+      end, st0
+    end)
+  end
+
+  Stream.each = fun (self, f) do
+    for x in self do f x end
+    nil
+  end
+
+  Stream.fold = fun (self, init) f do
+    var acc = init
+    for x in self do acc = f acc x end
+    acc
+  end
+
+  Stream.collect = fun self do
+    let out = grow ()
+    for x in self do out:push x end
+    out
+  end
+
+  Stream.count = fun self do
+    var n = 0
+    for _ in self do n = n + 1 end
+    n
+  end
+
+  Stream.first = fun self do
+    let step, st = (self._iter) ()
+    let ok, _, item = @.iter_next(step, st)
+    if ok then item else nil end
+  end
+
+  Stream.join = fun (self, sep) do
+    let b = string:new
+    var first = true
+    for x in self do
+      if not first and sep.len > 0 then b:put sep end
+      b:put (if x is string then x else str x end)
+      first = false
+    end
+    b
+  end
+
+  Stream.write_to = fun (self, file) do
+    var total = 0
+    for chunk in self do
+      total = total + (file:write chunk):unwrap
+    end
+    total
+  end
+
+  Stream.write_lines = fun (self, file) do
+    var total = 0
+    for line in self do
+      total = total + (file:writeln line):unwrap
+    end
+    total
+  end
+
+  [
+    Result    = @io.Result,
+    Ok        = @io.Ok,
+    Err       = @io.Err,
+    File      = @io.File,
+    read      = read,
+    read_ok   = read_ok,
+    write     = write,
+    write_ok  = write_ok,
+    open      = open,
+    open_ok   = open_ok,
+    popen     = popen,
+    popen_ok  = popen_ok,
+    exec      = exec,
+    exec_ok   = exec_ok,
+    with_file = with_file,
+    with_pipe = with_pipe,
+    stream    = stream_of,
+    stdin     = @io.stdin,
+    stdout    = @io.stdout,
+    stderr    = @io.stderr,
+    eprint    = @io.eprint,
+    fs        = @fs,
+    sys       = @sys
+  ]
+end) ()
+
+let Result = io.Result
+let Ok     = io.Ok
+let Err    = io.Err
+let stream = io.stream

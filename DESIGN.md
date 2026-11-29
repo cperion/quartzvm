@@ -670,7 +670,7 @@ flowchart LR
     root --> Core
 ```
 
-- **Keep effects at the edges.** `@io`, `extern` C libraries, and `actor` messaging belong in thin edge modules; pass data or small capability vocabularies inward so the core runs deterministically in tests.
+- **Keep effects at the edges.** `@io`, `@fs`, `@sys`, `extern` C libraries, and `actor` messaging belong in thin edge modules; pass data or small capability vocabularies inward so the core runs deterministically in tests. Fallible runtime primitives return native `Result` (`@io.Ok` / `@io.Err`) with curried low-arity signatures; `VmFile` handles store `FILE*` in `GK_RAW` `ObjGrow` values with `g_file_meta`, and `g_string_meta` `getf` (`b:put`, `b:byte`) devirtualizes in LBBV via `UOP_GUARD_GROW_META(_P)` while `TG_GROW` generic guards preserve boxed vs pointer representations before `BAIL`.
 - **Swap backends with vocabularies.** A storage backend, renderer, or clock is a table of functions. Testing a module against a fake means passing a different table—or `[..RealOps, write = fake_write]`—with no interface boilerplate.
 - **One module, one vocabulary.** Write helpers as module locals and return (or expose) a clean vocabulary at the bottom (`def Api = .fn_a, .fn_b end`), or compose platform layers with `..Base`.
 - **Isolate concurrency with `actor`s.** Quartz actors own separate Immix heaps and communicate by message passing (with zero-copy `grow` slabs), so keep shared mutable state out of globals and make message protocols explicit `union`s or plain records.

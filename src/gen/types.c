@@ -729,12 +729,12 @@ static Val meta_of_fn(Val *a, int n, GcRoots *r) {
 static Val meta_type_at_call(Val *a, int n, GcRoots *r) {
   (void)n;
   ObjTable *mt = (ObjTable *)AS_PTR(a[0]);
-  if (table_get(mt, sym_intern("@checked")) == V_TRUE) {
+  if (table_get(mt, FSYM_AT_CHECKED) == V_TRUE) {
     Val cv = table_get(mt, SYM_AT_CHECK);
     if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
       Val av[2] = { a[0], a[1] };
       if (IS_FALSY(vm_call_closure((ObjClosure *)AS_PTR(cv), av, 2, r))) {
-        Val nm = table_get(mt, sym_intern("@name"));
+        Val nm = table_get(mt, FSYM_AT_NAME);
         if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nm))->h.aux == GK_U8)) {
           ObjGrow *g = (ObjGrow *)AS_PTR(nm);
           vm_error("type '%.*s': @check failed", (int)g->len, (const char *)g->data);
@@ -793,7 +793,7 @@ static Val meta_type_at_check(Val *a, int n, GcRoots *r) {
 static Val meta_type_at_str(Val *a, int n, GcRoots *r) {
   (void)n;
   if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE)) {
-    Val nm = table_get((ObjTable *)AS_PTR(a[0]), sym_intern("@name"));
+    Val nm = table_get((ObjTable *)AS_PTR(a[0]), FSYM_AT_NAME);
     if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nm))->h.aux == GK_U8)) {
       return nm;
     }
@@ -814,7 +814,7 @@ static Val meta_named_at_call(Val *a, int n, GcRoots *r) {
   Val nm = table_get(box, sym_intern("name"));
   Val sv = spec;
   if (nm != V_NIL) {
-    table_set_raw(&sv, sym_intern("@name"), nm, r);
+    table_set_raw(&sv, FSYM_AT_NAME, nm, r);
   }
   table_set_raw(&sv, SYM_META, MKPTR(g_meta_type), r);
   return sv;
@@ -859,9 +859,9 @@ static Val type_named_at_call(Val *a, int n, GcRoots *r) {
   }
   Val sv = spec;
   if (nm != V_NIL) {
-    table_set_raw(&sv, sym_intern("@name"), nm, r);
+    table_set_raw(&sv, FSYM_AT_NAME, nm, r);
   }
-  table_set_raw(&sv, sym_intern("@checked"), V_TRUE, r);
+  table_set_raw(&sv, FSYM_AT_CHECKED, V_TRUE, r);
   table_set_raw(&sv, SYM_META, MKPTR(g_meta_type), r);
   return sv;
 }
@@ -876,7 +876,7 @@ static Val type_ns_at_call(Val *a, int n, GcRoots *r) {
     g_prog->has_meta = 1;
   }
   Val sv = spec;
-  table_set_raw(&sv, sym_intern("@checked"), V_TRUE, r);
+  table_set_raw(&sv, FSYM_AT_CHECKED, V_TRUE, r);
   table_set_raw(&sv, SYM_META, MKPTR(g_meta_type), r);
   return sv;
 }
@@ -935,10 +935,10 @@ ObjTable *types_init(ObjTable *dot) {
   vm_set_field(g_type_meta, "@call", MKPTR(vm_mk_builtin("@type.@call", 255, (BuiltinFn)type_at_call, 1)));
   g_arrow_meta = table_new_unrooted();
   Val smv = MKPTR(g_string_meta);
-  table_set_raw(&smv, sym_intern("@name"), MKPTR(grow_from_str("string", 6, NULL)), NULL);
+  table_set_raw(&smv, FSYM_AT_NAME, MKPTR(grow_from_str("string", 6, NULL)), NULL);
   table_set_raw(&smv, SYM_META, MKPTR(g_meta_type), NULL);
   Val amv = MKPTR(g_arrow_meta);
-  table_set_raw(&amv, sym_intern("@name"), MKPTR(grow_from_str("arrow", 5, NULL)), NULL);
+  table_set_raw(&amv, FSYM_AT_NAME, MKPTR(grow_from_str("arrow", 5, NULL)), NULL);
   table_set_raw(&amv, SYM_META, MKPTR(g_meta_type), NULL);
   g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, (BuiltinFn)union_fallback_fn, 1);
   g_union_check_clo = vm_mk_builtin("@union.@check", 2, (BuiltinFn)union_check_fn, 1);

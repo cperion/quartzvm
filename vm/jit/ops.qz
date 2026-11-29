@@ -533,6 +533,29 @@ fun emit_ops () = c.within do
       return
     end
     if t == TG_GROW and jit_nofacts == 0 and (fact(js, o)).kind != u8 K_VVIEW and
+       g_string_meta != null and sym != u32 FSYM_CAP then
+      if generic_here c == 0 then
+        let sms = g_string_meta.h.aux; let si = shape_find(sms, sym); var Val sv = u64 0
+        if si >= 0 and shape_meta sms == null and shape_find(sms, u32 SYM_AT_GET) < 0 and shape_field_const(sms, si, ref sv) != 0 then
+          var int is_str_m = 0
+          if js.s[o].kind == u8 K_CONST then
+            let pg = as_ptr ObjGrow (js.s[o].u.val); is_str_m = int (pg.meta == g_string_meta)
+          else if c.peek != null then
+            let r = phys(js, o)
+            let pg = select(js.s[r].rep == u8 REP_PTR, (ptr ObjGrow) (uintptr (c.peek[r])), as_ptr ObjGrow (c.peek[r]))
+            is_str_m = int (pg.meta == g_string_meta)
+          else defer_compile c; return end end
+          if is_str_m != 0 then
+            if js.s[o].kind == u8 K_CONST then to_ptr(c, o) end
+            let r = phys(js, o)
+            guard_shape_k(c, g_string_meta, sms)
+            tK (U1 (select(js.s[r].rep == u8 REP_PTR, UOP_GUARD_GROW_META_P, UOP_GUARD_GROW_META)) r) (uintptr g_string_meta)
+            bind_stub BAIL (bail_stub c); set_const(js, o, sv); return
+          end
+        end
+      end
+    end
+    if t == TG_GROW and jit_nofacts == 0 and (fact(js, o)).kind != u8 K_VVIEW and
        g_grow_ns != null and sym != u32 FSYM_CAP then
       if generic_here c == 0 then
         let gs = g_grow_ns.h.aux; let gi = shape_find(gs, sym); var Val fv = u64 0
@@ -560,8 +583,10 @@ fun emit_ops () = c.within do
               if sm_ok != 0 then guard_shape_k(c, g_string_meta, sms) end
             end
             if sm_ok != 0 then
-              guard_shape_k(c, g_grow_ns, gs); to_ptr(c, o)
-              tK (U1 UOP_GUARD_GROW_STD_ITER (phys(js, o))) (uintptr g_string_meta)
+              if js.s[o].kind == u8 K_CONST then to_ptr(c, o) end
+              let r = phys(js, o)
+              guard_shape_k(c, g_grow_ns, gs)
+              tK (U1 (select(js.s[r].rep == u8 REP_PTR, UOP_GUARD_GROW_STD_ITER_P, UOP_GUARD_GROW_STD_ITER)) r) (uintptr g_string_meta)
               bind_stub BAIL (bail_stub c); set_const(js, o, fv); return
             end
           end
@@ -1608,15 +1633,28 @@ fun emit_ops () = c.within do
         end
       end end
     end
-    if done == 0 and jit_nofacts == 0 and tg == TG_GROW and g_string_meta != null and table_get(g_string_meta, u32 SYM_AT_ITER) == V_NIL then
-      var u32 gk = u32 0; let wg = want_gkind(cx, top, ref gk)
-      if wg == 0 then
-        done = 1
-      else if wg > 0 then
-        to_ptr(cx, top); guard_shape_k(cx, g_string_meta, g_string_meta.h.aux)
-        tK (U1 UOP_GUARD_GROW_STD_ITER (phys(js, top))) (uintptr g_string_meta); bind_stub BAIL (bail_stub cx)
-        if try_inline_meta(cx, (grow_iter_proto ()).closure, ref top, 1, top, js.depth, next) != 0 then done = 1 end
-      end end
+    if done == 0 and jit_nofacts == 0 and tg == TG_GROW and g_string_meta != null and table_get(g_string_meta, u32 SYM_AT_ITER) == V_NIL and generic_here cx == 0 then
+      var int is_std = 0
+      if js.s[top].kind == u8 K_CONST then
+        let pg = as_ptr ObjGrow (js.s[top].u.val); is_std = int (pg.meta == null or pg.meta == g_string_meta)
+      else if cx.peek != null then
+        let r = phys(js, top)
+        let pg = select(js.s[r].rep == u8 REP_PTR, (ptr ObjGrow) (uintptr (cx.peek[r])), as_ptr ObjGrow (cx.peek[r]))
+        is_std = int (pg.meta == null or pg.meta == g_string_meta)
+      else defer_compile cx; done = 1 end end
+      if done == 0 and is_std != 0 then
+        var u32 gk = u32 0; let wg = want_gkind(cx, top, ref gk)
+        if wg == 0 then
+          done = 1
+        else if wg > 0 then
+          if js.s[top].kind == u8 K_CONST then to_ptr(cx, top) end
+          let r = phys(js, top)
+          guard_shape_k(cx, g_string_meta, g_string_meta.h.aux)
+          tK (U1 (select(js.s[r].rep == u8 REP_PTR, UOP_GUARD_GROW_STD_ITER_P, UOP_GUARD_GROW_STD_ITER)) r) (uintptr g_string_meta)
+          bind_stub BAIL (bail_stub cx)
+          if try_inline_meta(cx, (grow_iter_proto ()).closure, ref top, 1, top, js.depth, next) != 0 then done = 1 end
+        end end
+      end
     end
     if done == 0 then
       clear_vrets js; to_box(cx, top); let ps = phys(js, top)

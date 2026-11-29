@@ -1,4 +1,4 @@
-²-- examples/lua2qz.qz — Pure Quartz Lua -> Quartz Source Transpiler + Lua Stdlib Runner
+-- examples/lua2qz.qz — Pure Quartz Lua -> Quartz Source Transpiler + Lua Stdlib Runner
 --
 -- Translates Lua source directly to Quartz source and executes it via `@.loadstring`
 -- (zero bytecode decoder, zero `@micro`, zero interpreter overhead -> native Quartz speed).
@@ -21,8 +21,6 @@
 --   ./quartz run examples/lua2qz.qz <file.lua>
 --   ./quartz run examples/lua2qz.qz --emit <file.lua>
 --   ./quartz run examples/lua2qz.qz                  (runs all bench/*.lua)
-
-let IO = @.io
 
 extern LIBM "libm.so.6" = def
   sqrt  = fun (dbl): dbl
@@ -1140,11 +1138,11 @@ end
 fun lua_str_rep(s, cnt, sep...) =
   if cnt <= 0 then return "" end
   let sp = if sep.len > 0 and sep[0] != nil then sep[0] else "" end
-  let buf = IO.buf ()
+  let buf = string:new
   var i = 0
   for i < cnt:
-    if i > 0 and sp.len > 0 then IO.append(buf, sp) end
-    IO.append(buf, s)
+    if i > 0 and sp.len > 0 then buf:put sp end
+    buf:put s
     i = i + 1
   end
   string buf
@@ -1206,18 +1204,18 @@ end
 
 fun lua_str_format(fmt, args...) =
   let n = fmt.len
-  let buf = IO.buf ()
+  let buf = string:new
   var p = 0
   var ai = 0
   for p < n:
     let c = fmt[p]
     if c != 37 then
-      IO.append_byte(buf, c)
+      buf:byte c
       p = p + 1
     else
       p = p + 1
       if p < n and fmt[p] == 37 then
-        IO.append_byte(buf, 37); p = p + 1
+        buf:byte 37; p = p + 1
       else
         -- Parse optional width/zero-pad and `.prec`
         var zero_pad = false
@@ -1250,14 +1248,14 @@ fun lua_str_format(fmt, args...) =
           let padc = if zero_pad and not left_align then 48 else 32 end
           let pad_n = width - piece.len
           if left_align then
-            IO.append(buf, piece)
-            var k = 0; for k < pad_n do IO.append_byte(buf, 32); k = k + 1 end
+            buf:put piece
+            var k = 0; for k < pad_n do buf:byte 32; k = k + 1 end
           else
-            var k = 0; for k < pad_n do IO.append_byte(buf, padc); k = k + 1 end
-            IO.append(buf, piece)
+            var k = 0; for k < pad_n do buf:byte padc; k = k + 1 end
+            buf:put piece
           end
         else
-          IO.append(buf, piece)
+          buf:put piece
         end
       end
     end
@@ -1303,11 +1301,11 @@ fun lua_tbl_concat(t, sep...) =
   let n = lua_len t
   let i0 = if sep.len > 1 and sep[1] != nil then sep[1] else 1 end
   let i1 = if sep.len > 2 and sep[2] != nil then sep[2] else n end
-  let buf = IO.buf ()
+  let buf = string:new
   var i = i0
   for i <= i1:
-    if i > i0 and sp.len > 0 then IO.append(buf, sp) end
-    IO.append(buf, lua_tostring (t[i]))
+    if i > i0 and sp.len > 0 then buf:put sp end
+    buf:put (lua_tostring (t[i]))
     i = i + 1
   end
   string buf
@@ -1411,11 +1409,11 @@ fun make_lua_env () =
     else lua_tostring a .. lua_tostring b end
   end
   env["_lua_print"] = fun (xs...) do
-    let buf = IO.buf ()
+    let buf = string:new
     var i = 0
     for i < xs.len:
-      if i > 0 then IO.append_byte(buf, 9) end
-      IO.append(buf, lua_tostring (xs[i]))
+      if i > 0 then buf:byte 9 end
+      buf:put (lua_tostring (xs[i]))
       i = i + 1
     end
     print (string buf)
@@ -1553,7 +1551,7 @@ fun make_lua_env () =
   env["string"] = [
     len     = fun s do s.len end,
     sub     = lua_str_sub,
-    upper   = fun s do IO.to_upper s end,
+    upper   = fun s do s:upper () end,
     lower   = lua_str_lower,
     rep     = lua_str_rep,
     reverse = lua_str_reverse,
@@ -1563,10 +1561,10 @@ fun make_lua_env () =
     find    = fun (s, pat, init...) do
       let start = if init.len > 0 and init[0] != nil then init[0] else 1 end
       let s0 = if start < 0 then s.len + start else start - 1 end
-      let idx = IO.str_find(s, pat, if s0 < 0 then 0 else s0 end)
+      let idx = s:find_from (if s0 < 0 then 0 else s0 end) pat
       if idx < 0 then nil, nil else idx + 1, idx + pat.len end
     end,
-    gsub    = fun (s, pat, rep) do IO.str_replace(s, pat, rep) end
+    gsub    = fun (s, pat, rep) do s:replace pat rep end
   ]
 
   -- `table`
@@ -1597,23 +1595,23 @@ fun make_lua_env () =
   -- `io` & `os`
   env["io"] = [
     write = fun (xs...) do
-      let buf = IO.buf ()
+      let buf = string:new
       var i = 0
-      for i < xs.len do IO.append(buf, lua_tostring (xs[i])); i = i + 1 end
+      for i < xs.len do buf:put (lua_tostring (xs[i])); i = i + 1 end
       print (string buf)
       nil
     end,
-    read_file = fun path do IO.read path end
+    read_file = fun path do (@io.read_file path):unwrap end
   ]
   env["os"] = [
-    exit = fun (code...) do IO.exit (if code.len > 0 and code[0] != nil then code[0] else 0 end) end
+    exit = fun (code...) do @sys.exit (if code.len > 0 and code[0] != nil then code[0] else 0 end) end
   ]
   env["_G"] = env
   env
 end
 
 fun run_lua_file(path, emit_only) =
-  let src = IO.read path
+  let src = (@io.read_file path):unwrap
   let qz = lua_to_qz src
   if emit_only then
     print qz

@@ -950,8 +950,8 @@ fun emit_sym_ret () = c.within do
       if r.escaped == 0 and r.kind == RK_TABLE then vt = r end
     end
     if vt != null then
-      if nmv != V_NIL then fld_set vt (sym_intern "@name") nmv end
-      if ch != 0 then fld_set vt (sym_intern "@checked") V_TRUE end
+      if nmv != V_NIL then fld_set vt FSYM_AT_NAME nmv end
+      if ch != 0 then fld_set vt FSYM_AT_CHECKED V_TRUE end
       fld_set vt SYM_META mv
       if g_prog != null and mv != V_NIL then g_prog.has_meta = 1 end
       op[0] = tg; ok = 1
@@ -968,8 +968,8 @@ fun emit_sym_ret () = c.within do
           end
           if can_set != 0 then
             var Val tv = tg
-            if nmv != V_NIL then table_set_raw(ref tv, sym_intern "@name", nmv, null) end
-            if ch != 0 then table_set_raw(ref tv, sym_intern "@checked", V_TRUE, null) end
+            if nmv != V_NIL then table_set_raw(ref tv, FSYM_AT_NAME, nmv, null) end
+            if ch != 0 then table_set_raw(ref tv, FSYM_AT_CHECKED, V_TRUE, null) end
             table_set_raw(ref tv, SYM_META, mv, null)
             if g_prog != null and mv != V_NIL then g_prog.has_meta = 1 end
             g_sym.real_mut = g_sym.real_mut + 1

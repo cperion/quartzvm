@@ -87349,6 +87349,39 @@ Val VM_CC ih_GUARD_GROW_STD_ITER__r7(VM_IARGS);
 Val VM_CC ih_GUARD_GROW_STD_ITER__t0(VM_IARGS);
 Val VM_CC ih_GUARD_GROW_STD_ITER__t1(VM_IARGS);
 Val VM_CC ih_GUARD_GROW_STD_ITER__t2(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__r0(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__r1(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__r2(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__r3(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__r4(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__r5(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__r6(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__r7(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__t0(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__t1(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_STD_ITER_P__t2(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__r0(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__r1(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__r2(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__r3(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__r4(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__r5(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__r6(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__r7(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__t0(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__t1(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META__t2(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__r0(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__r1(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__r2(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__r3(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__r4(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__r5(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__r6(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__r7(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__t0(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__t1(VM_IARGS);
+Val VM_CC ih_GUARD_GROW_META_P__t2(VM_IARGS);
 Val VM_CC ih_GENERIC_ITER__r0__r0(VM_IARGS);
 Val VM_CC ih_GENERIC_ITER__r0__r1(VM_IARGS);
 Val VM_CC ih_GENERIC_ITER__r0__r2(VM_IARGS);
@@ -199002,6 +199035,39 @@ const void* const uop_handler[] = {
 (const void*)ih_GUARD_GROW_STD_ITER__t0,
 (const void*)ih_GUARD_GROW_STD_ITER__t1,
 (const void*)ih_GUARD_GROW_STD_ITER__t2,
+(const void*)ih_GUARD_GROW_STD_ITER_P__r0,
+(const void*)ih_GUARD_GROW_STD_ITER_P__r1,
+(const void*)ih_GUARD_GROW_STD_ITER_P__r2,
+(const void*)ih_GUARD_GROW_STD_ITER_P__r3,
+(const void*)ih_GUARD_GROW_STD_ITER_P__r4,
+(const void*)ih_GUARD_GROW_STD_ITER_P__r5,
+(const void*)ih_GUARD_GROW_STD_ITER_P__r6,
+(const void*)ih_GUARD_GROW_STD_ITER_P__r7,
+(const void*)ih_GUARD_GROW_STD_ITER_P__t0,
+(const void*)ih_GUARD_GROW_STD_ITER_P__t1,
+(const void*)ih_GUARD_GROW_STD_ITER_P__t2,
+(const void*)ih_GUARD_GROW_META__r0,
+(const void*)ih_GUARD_GROW_META__r1,
+(const void*)ih_GUARD_GROW_META__r2,
+(const void*)ih_GUARD_GROW_META__r3,
+(const void*)ih_GUARD_GROW_META__r4,
+(const void*)ih_GUARD_GROW_META__r5,
+(const void*)ih_GUARD_GROW_META__r6,
+(const void*)ih_GUARD_GROW_META__r7,
+(const void*)ih_GUARD_GROW_META__t0,
+(const void*)ih_GUARD_GROW_META__t1,
+(const void*)ih_GUARD_GROW_META__t2,
+(const void*)ih_GUARD_GROW_META_P__r0,
+(const void*)ih_GUARD_GROW_META_P__r1,
+(const void*)ih_GUARD_GROW_META_P__r2,
+(const void*)ih_GUARD_GROW_META_P__r3,
+(const void*)ih_GUARD_GROW_META_P__r4,
+(const void*)ih_GUARD_GROW_META_P__r5,
+(const void*)ih_GUARD_GROW_META_P__r6,
+(const void*)ih_GUARD_GROW_META_P__r7,
+(const void*)ih_GUARD_GROW_META_P__t0,
+(const void*)ih_GUARD_GROW_META_P__t1,
+(const void*)ih_GUARD_GROW_META_P__t2,
 (const void*)ih_GENERIC_ITER__r0__r0,
 (const void*)ih_GENERIC_ITER__r0__r1,
 (const void*)ih_GENERIC_ITER__r0__r2,

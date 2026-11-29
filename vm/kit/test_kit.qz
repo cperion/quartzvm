@@ -333,7 +333,7 @@ c.unit kit_tests = do
 end
 
 if @.args.len >= 1 then
-  @.io.write(@.args[0], kit_tests.text)
+  (@io.write_file (@.args[0]) (kit_tests.text)):unwrap
 else
   print kit_tests.text
 end

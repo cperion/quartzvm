@@ -15,9 +15,8 @@
 import lib.c
 import vm.spec.bc_spec
 
-let SEM_IO = @.io
-fun buf_new() = SEM_IO.buf ()
-fun buf_put(b, s) = SEM_IO.append(b, s)
+fun buf_new () = string:new
+fun buf_put(b, s) = b:put s
 
 let REGS      = [ "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "t0", "t1", "t2" ]
 let INT_REGS  = [ "r0", "r1", "r2", "r3", "r4", "r5", "r6", "g_r7", "t0", "t1", "t2" ]
@@ -34,7 +33,7 @@ fun sdict_new cap =
   [ buckets = bs, mask = cap - 1 ]
 end
 fun sdict_get(d, key) =
-  let h = SEM_IO.band(SEM_IO.hash key, d.mask)
+  let h = (key:hash ()) & d.mask
   var cur = d.buckets[h]
   var hit = nil
   for cur != nil:
@@ -43,7 +42,7 @@ fun sdict_get(d, key) =
   hit
 end
 fun sdict_set(d, key, val) =
-  let h = SEM_IO.band(SEM_IO.hash key, d.mask)
+  let h = (key:hash ()) & d.mask
   var cur = d.buckets[h]
   var updated = false
   for cur != nil:
@@ -55,12 +54,22 @@ fun sdict_set(d, key, val) =
 end
 
 fun die msg =
-  IO.eprint ("semantics.qz error: " .. msg); IO.exit 1
+  @io.eprint ("semantics.qz error: " .. msg); @sys.exit 1
 end
-fun has_str(hay, ndl) = IO.str_find(hay, ndl, 0) >= 0
-fun starts_with(s, pfx) =
-  if s.len < pfx.len then false else IO.str_sub(s, 0, pfx.len) == pfx end
+fun must_read path =
+  @io.read_file path def
+    fun Ok s = s
+    fun Err e = die e
+  end
 end
+fun must_write(path, data) =
+  (@io.write_file path data) def
+    fun Ok _ = nil
+    fun Err e = die e
+  end
+end
+fun has_str(hay, ndl) = hay:find ndl >= 0
+fun starts_with(s, pfx) = s:starts_with pfx
 
 -- ============================================================================
 -- 1. Value Primitives
@@ -240,7 +249,7 @@ for p in PRIMS:
       r.rr = "F" .. P .. "_RR"; r.rk = "F" .. P .. "_RK"
       r.drr = "D" .. P .. "_RR"; r.drk = "D" .. P .. "_RK"
       tpl(r.rr,  "das", "$D = " .. kern_expr(r, "$A", "$B", false) .. "; NEXT();")
-      tpl(r.rk,  "da",  "$D = " .. IO.str_replace(kern_expr(r, "$A", "K64()", false), "val_todbl(K64())", "AS_DBL(K64())") .. "; NEXT();")
+      tpl(r.rk,  "da",  "$D = " .. ((kern_expr(r, "$A", "K64()", false)):replace "val_todbl(K64())" "AS_DBL(K64())") .. "; NEXT();")
       tpl(r.drr, "das", "$D = " .. kern_expr(r, "$A", "$B", true) .. "; NEXT();")
       tpl(r.drk, "da",  "$D = " .. kern_expr(r, "$A", "K64()", true) .. "; NEXT();")
       r.xff = "X" .. P .. "_FFF"; r.xfk = "X" .. P .. "_FFK"
@@ -509,7 +518,7 @@ tpl("GROW_PUSH_U8",  "ds",   grow_push_body("MKINT(AS_INT($S))", "((uint8_t*)g->
 tpl("GROW_PUSH_I32", "ds",   grow_push_body("MKINT(AS_INT($S))", "((int32_t*)g->data)[n] = AS_INT($S);"))
 tpl("GROW_PUSH_F64", "D Sf", grow_push_body("val_mkdbl($S)",     "((double*)g->data)[n] = $S;"))
 tpl("GROW_PUSH_VAL", "ds",   grow_push_body("$S",                "((Val*)g->data)[n] = $S;"))
--- `@.io.append(d, s)` on u8 buffers: copied inline in 8-byte words (the last word overlapping the one before; reads
+-- `b:put s` (`io_append_fn`) on u8 buffers: copied inline in 8-byte words (the last word overlapping the one before; reads
 -- stay inside s, so d == s is fine) when it fits; the empty asm keeps clang from turning the loop into a memcpy call
 tpl("GROW_APPEND_U8", "ds",
   "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; ObjGrow* s = (ObjGrow*)(uintptr_t)$S; uint32_t n = g->len, m = s->len;\n" ..
@@ -632,7 +641,10 @@ tpl("STORE_RET_F", "Df", "g_vm.rets[AU] = DBITS($D); NEXT();")
 tpl("STORE_NRETS", "",   "g_vm.nrets = AU; NEXT();")
 tpl("LOAD_RET",    "d",  "$D = AU < g_vm.nrets ? g_vm.rets[AU] : V_NIL; NEXT();")
 tpl("LOAD_NRETS",  "d",  "$D = (uint32_t)g_vm.nrets; NEXT();")
-tpl("GUARD_GROW_STD_ITER", "d", "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; if (__builtin_expect(g->meta != 0 && g->meta != (ObjTable*)K64(), 0)) BAIL(); NEXT();")
+tpl("GUARD_GROW_STD_ITER",   "d", "ObjGrow* g = (ObjGrow*)AS_PTR($D); if (__builtin_expect(g->meta != 0 && g->meta != (ObjTable*)K64(), 0)) BAIL(); NEXT();")
+tpl("GUARD_GROW_STD_ITER_P", "d", "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; if (__builtin_expect(g->meta != 0 && g->meta != (ObjTable*)K64(), 0)) BAIL(); NEXT();")
+tpl("GUARD_GROW_META",       "d", "ObjGrow* g = (ObjGrow*)AS_PTR($D); if (__builtin_expect(g->meta != (ObjTable*)K64(), 0)) BAIL(); NEXT();")
+tpl("GUARD_GROW_META_P",     "d", "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; if (__builtin_expect(g->meta != (ObjTable*)K64(), 0)) BAIL(); NEXT();")
 tpl("GENERIC_ITER", "ds", "SPILL; $D = vm_iter_init($S, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
 tpl("CALL_C", "", "SPILL; GcRoots _r = { regs, (uint32_t)((1u << AU) - 1u), fp, 0, 0, 0 }; g_vm.nrets = 1; r0 = ((BuiltinFn)K64())(regs, (int)AU, &_r); g_vm.cf = g_vm.cf - 1; return r0;")
 tpl("ERROR_TYPE", "", "vm_error_type();")
@@ -750,8 +762,8 @@ fun argspec t =
         let st = i
         for (if i < a.len then a[i] != 32 else false end) do i = i + 1 end
         if i > st then
-          let tok = IO.str_sub(a, st, i - st)
-          let lt = IO.str_sub(tok, 0, 1)
+          let tok = a:sub st (i - st)
+          let lt = tok:sub 0 1
           let isf = if tok.len >= 2 then tok[1] == 102 else false end
           sp:push [ letter = lt, cls = if isf then "f" else "g" end ]
         end
@@ -763,7 +775,7 @@ fun argspec t =
     else
       for i = 0:
         if i < a.len then
-          sp:push [ letter = IO.to_upper (IO.str_sub(a, i, 1)), cls = "g" ]
+          sp:push [ letter = (a:sub i 1):upper, cls = "g" ]
           i + 1
         end
       end
@@ -818,14 +830,14 @@ end
 
 fun subst_body(body, st, gnames) =
   var s = body
-  if has_str(s, "$DI") then s = IO.str_replace(s, "$DI", str st.d) end
-  if has_str(s, "$SI") then s = IO.str_replace(s, "$SI", str st.s) end
-  if has_str(s, "$AI") then s = IO.str_replace(s, "$AI", str st.a) end
-  if has_str(s, "$BI") then s = IO.str_replace(s, "$BI", str st.b) end
-  if has_str(s, "$D") then s = IO.str_replace(s, "$D", if st.dc == "f" then FREGS[st.d] else gnames[st.d] end) end
-  if has_str(s, "$S") then s = IO.str_replace(s, "$S", if st.sc == "f" then FREGS[st.s] else gnames[st.s] end) end
-  if has_str(s, "$A") then s = IO.str_replace(s, "$A", if st.ac == "f" then FREGS[st.a] else gnames[st.a] end) end
-  if has_str(s, "$B") then s = IO.str_replace(s, "$B", if st.bc == "f" then FREGS[st.b] else gnames[st.b] end) end
+  if has_str(s, "$DI") then s = s:replace "$DI" (str st.d) end
+  if has_str(s, "$SI") then s = s:replace "$SI" (str st.s) end
+  if has_str(s, "$AI") then s = s:replace "$AI" (str st.a) end
+  if has_str(s, "$BI") then s = s:replace "$BI" (str st.b) end
+  if has_str(s, "$D") then s = s:replace "$D" (if st.dc == "f" then FREGS[st.d] else gnames[st.d] end) end
+  if has_str(s, "$S") then s = s:replace "$S" (if st.sc == "f" then FREGS[st.s] else gnames[st.s] end) end
+  if has_str(s, "$A") then s = s:replace "$A" (if st.ac == "f" then FREGS[st.a] else gnames[st.a] end) end
+  if has_str(s, "$B") then s = s:replace "$B" (if st.bc == "f" then FREGS[st.b] else gnames[st.b] end) end
   s
 end
 
@@ -852,7 +864,7 @@ fun layout t =
     end
     if used then
       n = n + 1
-      mask = IO.bor(mask, o.bit)
+      mask = mask | o.bit
       if o.k == "A" then lay.A = n
       else if o.k == "B" then lay.B = n
       else if o.k == "C" then lay.C = n
@@ -1324,7 +1336,7 @@ fun sv_bind(e, ops) =
     var s = e
     for kd in SVM_KINDS:
       let pat = "{" .. kd .. "}"
-      if has_str(s, pat) then s = IO.str_replace(s, pat, sv_slot(ops, kd)) end
+      if has_str(s, pat) then s = s:replace pat (sv_slot(ops, kd)) end
     end
     s
   end
@@ -1468,7 +1480,7 @@ fun svm_gen dir =
     names:push nm
     -- its symbolic sibling: pre-seeded with the real handler's exact operand slots
     let sps = if b == nil then ps else ss_pieces(b, d, k, ps) end
-    let snm = "ss" .. IO.str_sub(nm, 2, nm.len - 2)
+    let snm = "ss" .. nm:tail 2
     let sok = sv_emit_handler(f, snm, sps, false, ok)
     if sok.len != ok.len then die ("stack VM: symbolic " .. snm .. " added operands") end
     sv_emit_handler(fs, "st_" .. snm, sps, true, ok)
@@ -1518,8 +1530,8 @@ fun svm_gen dir =
   buf_put(f, "};\nconst uint8_t svm_sel[BC__COUNT] = {\n")
   buf_put(f, sel)
   buf_put(f, "};\n")
-  IO.write(dir .. "/svm_gen.c", f)
-  IO.write(dir .. "/st_svm.c", fs)
+  must_write(dir .. "/svm_gen.c", f)
+  must_write(dir .. "/st_svm.c", fs)
   names.len
 end
 
@@ -1579,8 +1591,8 @@ fun run_gen(dir, nchunks) =
           buf_put(fi, INT_UNDEFS)
         end
       end
-      IO.write(dir .. "/st_jit_" .. str c .. ".c", fj)
-      IO.write(dir .. "/st_int_" .. str c .. ".c", fi)
+      must_write(dir .. "/st_jit_" .. str c .. ".c", fj)
+      must_write(dir .. "/st_int_" .. str c .. ".c", fi)
       c + 1
     end
   end
@@ -1602,7 +1614,7 @@ fun run_gen(dir, nchunks) =
     end)
   end
   buf_put(ft, "};\n")
-  IO.write(dir .. "/int_table.c", ft)
+  must_write(dir .. "/int_table.c", ft)
 
   -- 3. Emit sem_gen.h (using `lib/c.qz`'s `c.header`!)
   var base = 0
@@ -1807,7 +1819,7 @@ fun run_gen(dir, nchunks) =
     let reps = if b.bank == true then 8 else 1 end
     let bk = if b.bank == true then "1" else "0" end
     let ak = arg_kind b.arg
-    let cu = IO.to_upper b.cls
+    let cu = (b.cls):upper ()
     let po = if b.pop != nil then str b.pop else "0" end
     let pu = if b.push != nil then str b.push else "0" end
     let rr = if b.rread == true then "1" else "0" end
@@ -1823,12 +1835,12 @@ fun run_gen(dir, nchunks) =
     end
   end
   buf_put(fc, "};\n")
-  IO.write(dir .. "/sem_gen.c", fc)
+  must_write(dir .. "/sem_gen.c", fc)
 
   let nsv = svm_gen dir
-  IO.eprint ("semantics.qz: " .. str PRIMS.len .. " prims, " .. str BC.len .. " bytecode ops, " ..
-             str T.len .. " templates, " .. str base .. " micro-op variants in " .. str nchunks .. " chunks, " ..
-             str nsv .. " stack VM handlers")
+  @io.eprint ("semantics.qz: " .. str PRIMS.len .. " prims, " .. str BC.len .. " bytecode ops, " ..
+              str T.len .. " templates, " .. str base .. " micro-op variants in " .. str nchunks .. " chunks, " ..
+              str nsv .. " stack VM handlers")
 end
 
 -- ============================================================================
@@ -1878,14 +1890,14 @@ fun targeted(bytes, len, holes, t) =
       else if x == 233 then
         if o + 5 <= len then
           if hole_at(holes, o + 1) < 0 then
-            if o + 5 + IO.i32(bytes, o + 1) == t then hit = true end
+            if o + 5 + bytes:i32(o + 1) == t then hit = true end
           end
         end
       else if x == 15 then
         if o + 6 <= len then
           if (bytes[o + 1] >= 128 and bytes[o + 1] <= 143) then
             if hole_at(holes, o + 2) < 0 then
-              if o + 6 + IO.i32(bytes, o + 2) == t then hit = true end
+              if o + 6 + bytes:i32(o + 2) == t then hit = true end
             end
           end
         end
@@ -1908,25 +1920,25 @@ fun remove_hole(holes, idx) =
 end
 
 fun extract_one(inpath, found, rtsyms, rtidx) =
-  let elf = IO.read inpath
+  let elf = must_read inpath
   if elf.len < 64 then die ("not ELF: " .. inpath) end
   if (elf[0] != 127 or (elf[1] != 69 or (elf[2] != 76 or elf[3] != 70))) then
     die ("not ELF: " .. inpath)
   end
-  let shoff = IO.u64(elf, 40)
-  let shnum = IO.u16(elf, 60)
+  let shoff = elf:u64 40
+  let shnum = elf:u16 60
   let secs = grow ()
   var symtab_i = -1
   for i = 0:
     if i < shnum then
       let b = shoff + i * 64
-      let st = IO.u32(elf, b + 4)
+      let st = elf:u32(b + 4)
       let s = [
         type = st,
-        off  = IO.u64(elf, b + 24),
-        size = IO.u64(elf, b + 32),
-        link = IO.u32(elf, b + 40),
-        info = IO.u32(elf, b + 44)
+        off  = elf:u64(b + 24),
+        size = elf:u64(b + 32),
+        link = elf:u32(b + 40),
+        info = elf:u32(b + 44)
       ]
       secs:push s
       if st == 2 then symtab_i = i end
@@ -1945,11 +1957,11 @@ fun extract_one(inpath, found, rtsyms, rtidx) =
   for j = 0:
     if j < nsyms then
       let b = symtab.off + j * 24
-      let nm = IO.cstr(elf, strtab.off + IO.u32(elf, b))
+      let nm = elf:cstr(strtab.off + elf:u32 b)
       let info = elf[b + 4]
-      let shndx = IO.u16(elf, b + 6)
-      let val = IO.u64(elf, b + 8)
-      let sz = IO.u64(elf, b + 16)
+      let shndx = elf:u16(b + 6)
+      let val = elf:u64(b + 8)
+      let sz = elf:u64(b + 16)
       let sy = [ name = nm, info = info, shndx = shndx, value = val, size = sz ]
       syms:push sy
       if (starts_with(nm, "st_") and (shndx > 0 and shndx < 65280)) then
@@ -1972,7 +1984,7 @@ fun extract_one(inpath, found, rtsyms, rtidx) =
         if s.value != 0 then die ("function not at section start: " .. s.name) end
         var len = int s.size
         let bytes = buf_new ()
-        IO.append_slice(bytes, elf, secs[i].off, len)
+        bytes:slice elf (secs[i].off) len
         var holes = grow ()
         let r = relas[i]
         if r != nil then
@@ -1980,16 +1992,16 @@ fun extract_one(inpath, found, rtsyms, rtidx) =
           for k = 0:
             if k < nrel then
               let b = r.off + k * 24
-              let off = int (IO.u64(elf, b))
-              let typ = int (IO.u32(elf, b + 8))
-              let symi = int (IO.u32(elf, b + 12))
-              let add = IO.i64(elf, b + 16)
+              let off = int (elf:u64 b)
+              let typ = int (elf:u32(b + 8))
+              let symi = int (elf:u32(b + 12))
+              let add = elf:i64(b + 16)
               let sy = syms[symi]
               let kind = rkind_name typ
               if kind == nil then die (s.name .. ": unsupported reloc type " .. str typ) end
               var id = hole_id sy.name
               if id < 0 then
-                if (sy.name == "" or (IO.band(sy.info, 15) == 3 or starts_with(sy.name, ".L"))) then
+                if (sy.name == "" or ((sy.info & 15) == 3 or starts_with(sy.name, ".L"))) then
                   die (s.name .. ": relocation against section/literal (" .. sy.name .. ") — stencils must not use .rodata")
                 end
                 var rti = sdict_get(rtidx, sy.name)
@@ -2029,7 +2041,7 @@ fun extract_one(inpath, found, rtsyms, rtidx) =
               let hn = holes[kn]; let hx = holes[kx]
               if (hn.sym == 0 and (is_exit_hole hn and (is_exit_hole hx and hx.sym != 0))) then
                 if targeted(bytes, len, holes, len - 5) == false then
-                  bytes[len - 10] = IO.bxor(bytes[len - 10], 1)
+                  bytes[len - 10] = bytes[len - 10] ^ 1
                   hn.sym = hx.sym
                   holes = remove_hole(holes, kx)
                   len = len - 5
@@ -2051,7 +2063,7 @@ fun extract_one(inpath, found, rtsyms, rtidx) =
                   if targeted(bytes, len, holes, o + 2) == false then
                     let b3 = bytes[o + 3]; let b4 = bytes[o + 4]; let b5 = bytes[o + 5]; let b6 = bytes[o + 6]
                     bytes[o]     = 15
-                    bytes[o + 1] = 128 + IO.bxor(IO.band(x, 15), 1)
+                    bytes[o + 1] = 128 + ((x & 15) ^ 1)
                     bytes[o + 2] = b3; bytes[o + 3] = b4; bytes[o + 4] = b5; bytes[o + 5] = b6
                     bytes[o + 6] = 144
                     hx.off = o + 2
@@ -2108,15 +2120,15 @@ fun run_extract(outh, outbin, objs, keys, pfx, lp) =
   for key in keys:
     let st = sdict_get(found, key)
     if st == nil then die ("missing stencil " .. key) end
-    IO.append_slice(fb, st.bytes, 0, st.len)
+    fb:slice st.bytes 0 st.len
     buf_put(descs, "{" .. str codeoff .. "," .. str st.len .. "," .. str st.strip .. "," .. str hcount .. "," .. str st.holes.len .. "}")
     idx = idx + 1
-    buf_put(descs, if IO.band(idx, 7) == 0 then ",\n" else "," end)
+    buf_put(descs, if (idx & 7) == 0 then ",\n" else "," end)
     for h in st.holes:
       let add_s = if h.add is int then str h.add else str (int h.add) end
       buf_put(hbuf, "{" .. str h.off .. "," .. h.kind .. "," .. str h.sym .. "," .. add_s .. "}")
       hcount = hcount + 1
-      buf_put(hbuf, if IO.band(hcount, 7) == 0 then ",\n" else "," end)
+      buf_put(hbuf, if (hcount & 7) == 0 then ",\n" else "," end)
     end
     codeoff = codeoff + st.len
     nstrip = nstrip + st.strip
@@ -2134,11 +2146,11 @@ fun run_extract(outh, outbin, objs, keys, pfx, lp) =
   for nm in rtsyms do buf_put(fo, " X(" .. nm .. ")") end
   buf_put(fo, "\n#define " .. pfx .. "RT_SYM_BASE 16\n")
 
-  IO.write(outbin, fb)
-  IO.write(outh, fo)
-  IO.eprint ("stencils.qz: " .. str idx .. " binary stencils, " .. str codeoff .. " code bytes, " ..
-             str nstrip .. " with stripped tail jmp, " .. str ninv .. " inverted branches, " ..
-             str hcount .. " holes, " .. str rtsyms.len .. " runtime symbols")
+  must_write(outbin, fb)
+  must_write(outh, fo)
+  @io.eprint ("stencils.qz: " .. str idx .. " binary stencils, " .. str codeoff .. " code bytes, " ..
+              str nstrip .. " with stripped tail jmp, " .. str ninv .. " inverted branches, " ..
+              str hcount .. " holes, " .. str rtsyms.len .. " runtime symbols")
 end
 
 -- ============================================================================
@@ -2151,7 +2163,7 @@ if args.len >= 2 and (args[0] == "gen" or args[0] == "extract" or args[0] == "ex
   let cmd = args[0]
   if cmd == "gen" then
     let dir = args[1]
-    let nchunks = if args.len >= 3 then IO.to_int (args[2]) else 16 end
+    let nchunks = if args.len >= 3 then (args[2]):to_int () else 16 end
     run_gen(dir, nchunks)
   else
     if args.len < 4 then die (cmd .. " requires OUT.h OUT.bin IN.o...") end
@@ -2168,7 +2180,7 @@ if args.len >= 2 and (args[0] == "gen" or args[0] == "extract" or args[0] == "ex
       run_extract(args[1], args[2], objs, keys, "", "")
     else
       sv_each(fun (nm, ps, code, d, v, sl, b, k) do keys:push ("st_" .. nm) end)
-      sv_each(fun (nm, ps, code, d, v, sl, b, k) do keys:push ("st_ss" .. IO.str_sub(nm, 2, nm.len - 2)) end)
+      sv_each(fun (nm, ps, code, d, v, sl, b, k) do keys:push ("st_ss" .. nm:tail 2) end)
       keys:push "st_ss_LEADER"
       keys:push "st_ss_EXIT"
       run_extract(args[1], args[2], objs, keys, "SVM_", "svm_")

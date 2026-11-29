@@ -81,5 +81,5 @@ print live.arr_sum 6                      -- 0+1+4+9+16+25 = 55
 
 let txt = qasm.text prog
 print (txt.len > 200)
-print (@.io.str_find(txt, "proto fib = 1", 0) >= 0)
-print (@.io.str_find(txt, "func poly = 1:", 0) >= 0)
+print (txt:find "proto fib = 1" >= 0)
+print (txt:find "func poly = 1:" >= 0)

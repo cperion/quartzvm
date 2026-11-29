@@ -502,12 +502,12 @@ c.unit types_mod = do
   static fun meta_type_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let mt = as_ptr ObjTable (a[0])
-    if table_get(mt, sym_intern "@checked") == V_TRUE then
+    if table_get(mt, FSYM_AT_CHECKED) == V_TRUE then
       let cv = table_get(mt, SYM_AT_CHECK)
       if is_obj cv OBJ_CLOSURE then
         var (arr Val 2) av = [ a[0], a[1] ]
         if is_falsy (vm_call_closure(as_ptr ObjClosure cv, av, 2, r)) then
-          let nm = table_get(mt, sym_intern "@name")
+          let nm = table_get(mt, FSYM_AT_NAME)
           if is_str nm then
             let g = as_ptr ObjGrow nm
             vm_error("type '%.*s': @check failed", int (g.len), cstr (g.data))
@@ -539,7 +539,7 @@ c.unit types_mod = do
   static fun meta_type_at_str(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     if is_obj (a[0]) OBJ_TABLE then
-      let nm = table_get(as_ptr ObjTable (a[0]), sym_intern "@name")
+      let nm = table_get(as_ptr ObjTable (a[0]), FSYM_AT_NAME)
       if is_str nm then return nm end
     end
     mk_ptr (grow_from_str("<meta>", 6, r))
@@ -554,7 +554,7 @@ c.unit types_mod = do
     if g_prog != null then g_prog.has_meta = 1 end
     let nm = table_get(box, sym_intern "name")
     var Val sv = spec
-    if nm != V_NIL then table_set_raw(ref sv, sym_intern "@name", nm, r) end
+    if nm != V_NIL then table_set_raw(ref sv, FSYM_AT_NAME, nm, r) end
     table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
     sv
   end
@@ -590,8 +590,8 @@ c.unit types_mod = do
     let nm = table_get(box, sym_intern "name")
     if g_prog != null then g_prog.has_meta = 1 end
     var Val sv = spec
-    if nm != V_NIL then table_set_raw(ref sv, sym_intern "@name", nm, r) end
-    table_set_raw(ref sv, sym_intern "@checked", V_TRUE, r)
+    if nm != V_NIL then table_set_raw(ref sv, FSYM_AT_NAME, nm, r) end
+    table_set_raw(ref sv, FSYM_AT_CHECKED, V_TRUE, r)
     table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
     sv
   end
@@ -604,7 +604,7 @@ c.unit types_mod = do
     end
     if g_prog != null then g_prog.has_meta = 1 end
     var Val sv = spec
-    table_set_raw(ref sv, sym_intern "@checked", V_TRUE, r)
+    table_set_raw(ref sv, FSYM_AT_CHECKED, V_TRUE, r)
     table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
     sv
   end
@@ -670,10 +670,10 @@ c.unit types_mod = do
     ]
     g_arrow_meta = table_new_unrooted ()
     var Val smv = mk_ptr g_string_meta
-    table_set_raw(ref smv, sym_intern "@name", mk_ptr (grow_from_str("string", 6, null)), null)
+    table_set_raw(ref smv, FSYM_AT_NAME, mk_ptr (grow_from_str("string", 6, null)), null)
     table_set_raw(ref smv, SYM_META, mk_ptr g_meta_type, null)
     var Val amv = mk_ptr g_arrow_meta
-    table_set_raw(ref amv, sym_intern "@name", mk_ptr (grow_from_str("arrow", 5, null)), null)
+    table_set_raw(ref amv, FSYM_AT_NAME, mk_ptr (grow_from_str("arrow", 5, null)), null)
     table_set_raw(ref amv, SYM_META, mk_ptr g_meta_type, null)
 
     g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, BuiltinFn union_fallback_fn, 1)

@@ -24414,6 +24414,222 @@ static void getf(Ctx *c, uint32_t sym) {
     }
     return;
   }
+  if ((t_1 == TG_GROW) && (jit_nofacts == 0) && (fact(js, o)->kind != (uint8_t)K_VVIEW) && (g_string_meta != NULL) && (sym != (uint32_t)FSYM_CAP)) {
+    int res_1 = 0;
+    if (jit_nofacts != 0) {
+      res_1 = 1;
+    } else {
+      uint8_t *t_2;
+      if (c->js->idepth == (uint8_t)0) {
+        t_2 = &c->js->proto->nver[c->js->pc];
+      } else {
+        uint64_t h = ((uint64_t)(uintptr_t)c->js->istack[0].proto ^ ((uint64_t)c->js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
+        h = (h ^ (uint64_t)(uintptr_t)c->js->proto ^ ((uint64_t)c->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
+        t_2 = &g_jit.iver[h >> (64 - IVER_BITS)];
+      }
+      if (t_2[0] >= (uint8_t)CAP) {
+        g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
+        res_1 = 1;
+      }
+    }
+    if (res_1 == 0) {
+      uint32_t sms = g_string_meta->h.aux;
+      int si = shape_find(sms, sym);
+      Val sv = (uint64_t)0;
+      if ((si >= 0) && (shape_meta(sms) == NULL) && (shape_find(sms, (uint32_t)SYM_AT_GET) < 0) && (shape_field_const(sms, si, &sv) != 0)) {
+        int is_str_m = 0;
+        if (js->s[o].kind == (uint8_t)K_CONST) {
+          ObjGrow *pg = (ObjGrow *)AS_PTR(js->s[o].u.val);
+          is_str_m = (int)(pg->meta == g_string_meta);
+        } else {
+          if (c->peek != NULL) {
+            int r = phys(js, o);
+            ObjGrow *pg = (js->s[r].rep == (uint8_t)REP_PTR) ? (ObjGrow *)(uintptr_t)c->peek[r] : (ObjGrow *)AS_PTR(c->peek[r]);
+            is_str_m = (int)(pg->meta == g_string_meta);
+          } else {
+            StubInfo *si_1 = new_stub(SK_PEEK, &c->pre);
+            si_1->aux = (uint8_t)c->force_dbl;
+            stub_site(si_1, emit_jmp(NULL));
+            c->ended = 1;
+            return;
+          }
+        }
+        if (is_str_m != 0) {
+          if (js->s[o].kind == (uint8_t)K_CONST) {
+            JitState *js_2 = c->js;
+            if (js_2->s[o].kind == (uint8_t)K_CONST) {
+              Val v = js_2->s[o].u.val;
+              int t_2 = val_tag(v);
+              if (g_jit.dry != 0) {
+                g_jit.dry_writes = g_jit.dry_writes | ((uint32_t)1 << o);
+              }
+              tile(UOP_MOV_IMM + o, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uint64_t)(uintptr_t)(ObjHeader *)AS_PTR(v), (uint64_t)0);
+              js_2->s[o] = typed(t_2);
+              js_2->s[o].rep = (uint8_t)REP_PTR;
+            } else {
+              if (js_2->s[o].kind == (uint8_t)K_VCLO) {
+                if (js_2->s[o].kind == (uint8_t)K_VCLO) {
+                  uint32_t id = js_2->s[o].u.shape;
+                  int8_t mat_reg[8] = {0};
+                  int16_t mat_slot[8] = {0};
+                  for (int i = 0; i < MAX_VCLOS; i++) {
+                    mat_reg[i] = (int8_t)-1;
+                    mat_slot[i] = (int16_t)-1;
+                  }
+                  materialize_vclo_id(js_2, id, o, mat_reg, mat_slot);
+                  for (int i = (int)js_2->depth; i < 3; i++) {
+                    int r = (int)REG_T0 + i;
+                    int res_2 = 0;
+                    for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+                      if ((js_2->s[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_2->s[i_1].src == r)) {
+                        res_2 = 1;
+                        break;
+                      }
+                    }
+                    int res_3 = 0;
+                    if (js_2->nvclos != (uint8_t)0) {
+                      for (int i_1 = 0; i_1 < MAX_VCLOS; i_1++) {
+                        if (js_2->vclos[i_1].used != (uint8_t)0) {
+                          for (int i_2 = 0; i_2 < (int)js_2->vclos[i_1].nupv; i_2++) {
+                            if ((js_2->vclos[i_1].upv[i_2].kind == (uint8_t)K_ALIAS) && ((int)js_2->vclos[i_1].upv[i_2].src == r)) {
+                              res_3 = 1;
+                              break;
+                            }
+                          }
+                          if (res_3 != 0) {
+                            break;
+                          }
+                        }
+                      }
+                    }
+                    int res_4 = 0;
+                    if (js_2->last_nrets >= (int8_t)2) {
+                      for (int i_1 = 1; i_1 < (int)js_2->last_nrets; i_1++) {
+                        if ((js_2->ret[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_2->ret[i_1].src == r)) {
+                          res_4 = 1;
+                          break;
+                        }
+                      }
+                    }
+                    if ((res_2 == 0) && (res_3 == 0) && (res_4 == 0)) {
+                      js_2->s[r] = dead();
+                    }
+                  }
+                }
+                c->bail = NULL;
+                c->ovf = NULL;
+              } else {
+                if (fact(js_2, o)->kind == (uint8_t)K_VVIEW) {
+                  materialize_view(js_2, o);
+                  c->bail = NULL;
+                  c->ovf = NULL;
+                } else {
+                  int p = phys(js_2, o);
+                  if (js_2->s[p].rep == (uint8_t)REP_BOX) {
+                    tile(UOP_UNBOX_PTR + p, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+                    js_2->s[p].rep = (uint8_t)REP_PTR;
+                    if (is_live(&c->pre.s[p]) != 0) {
+                      c->pre.s[p].rep = c->js->s[p].rep;
+                    }
+                    c->bail = NULL;
+                    c->ovf = NULL;
+                  }
+                }
+              }
+            }
+          }
+          int r = phys(js, o);
+          JitState *js_2 = c->js;
+          uint64_t a = (uint64_t)(uintptr_t)g_string_meta;
+          int done = 0;
+          if (jit_nofacts == 0) {
+            for (uint8_t i = (uint8_t)0; i < js_2->nksh; i++) {
+              if ((js_2->ksh[i].obj == a) && (js_2->ksh[i].shape == sms)) {
+                done = 1;
+                break;
+              }
+            }
+          }
+          if (done == 0) {
+            tile(UOP_GUARD_SHAPE_K, (uint64_t)sms, (uint64_t)0, (uint64_t)0, (uint64_t)a, (uint64_t)0);
+            if (c->bail == NULL) {
+              c->bail = new_stub(SK_PEEK, &c->pre);
+              c->bail->aux = (uint8_t)c->force_dbl;
+            }
+            if (g_jit.dry == 0) {
+              if (g_jit.unbuf > 0) {
+                g_jit.ubuf[g_jit.unbuf - 1].b_stub = c->bail;
+              } else {
+                Site s[16] = {0};
+                int n = 0;
+                for (int i = 0; i < g_jit.nsites; i++) {
+                  if ((int)g_jit.sites[i].sym == H_BAIL) {
+                    s[n] = g_jit.sites[i];
+                    n = n + 1;
+                  }
+                }
+                for (int i = 0; i < n; i++) {
+                  stub_site(c->bail, s[i]);
+                }
+              }
+            }
+            if (jit_nofacts == 0) {
+              int updated = 0;
+              for (uint8_t i = (uint8_t)0; i < js_2->nksh; i++) {
+                if (js_2->ksh[i].obj == a) {
+                  js_2->ksh[i].shape = sms;
+                  updated = 1;
+                  break;
+                }
+              }
+              if ((updated == 0) && (js_2->nksh < (uint8_t)MAX_KSHAPES)) {
+                int i = (int)js_2->nksh;
+                js_2->nksh = js_2->nksh + (uint8_t)1;
+                while ((i > 0) && (js_2->ksh[i - 1].obj > a)) {
+                  js_2->ksh[i] = js_2->ksh[i - 1];
+                  i = i - 1;
+                }
+                js_2->ksh[i] = (KShape){ .obj = a, .shape = sms };
+              }
+            }
+          }
+          tile(((js->s[r].rep == (uint8_t)REP_PTR) ? UOP_GUARD_GROW_META_P : UOP_GUARD_GROW_META) + r, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uintptr_t)g_string_meta, (uint64_t)0);
+          if (c->bail == NULL) {
+            c->bail = new_stub(SK_PEEK, &c->pre);
+            c->bail->aux = (uint8_t)c->force_dbl;
+          }
+          if (g_jit.dry == 0) {
+            if (g_jit.unbuf > 0) {
+              g_jit.ubuf[g_jit.unbuf - 1].b_stub = c->bail;
+            } else {
+              Site s[16] = {0};
+              int n = 0;
+              for (int i = 0; i < g_jit.nsites; i++) {
+                if ((int)g_jit.sites[i].sym == H_BAIL) {
+                  s[n] = g_jit.sites[i];
+                  n = n + 1;
+                }
+              }
+              for (int i = 0; i < n; i++) {
+                stub_site(c->bail, s[i]);
+              }
+            }
+          }
+          prep_write_avoid(js, o, (uint32_t)1 << o);
+          if (jit_nofacts != 0) {
+            if (g_jit.dry != 0) {
+              g_jit.dry_writes = g_jit.dry_writes | ((uint32_t)1 << o);
+            }
+            tile(UOP_MOV_IMM + o, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)sv, (uint64_t)0);
+            js->s[o] = dyn();
+          } else {
+            js->s[o] = cnst(sv);
+          }
+          return;
+        }
+      }
+    }
+  }
   if ((t_1 == TG_GROW) && (jit_nofacts == 0) && (fact(js, o)->kind != (uint8_t)K_VVIEW) && (g_grow_ns != NULL) && (sym != (uint32_t)FSYM_CAP)) {
     int res_1 = 0;
     if (jit_nofacts != 0) {
@@ -24527,6 +24743,90 @@ static void getf(Ctx *c, uint32_t sym) {
             }
           }
           if (sm_ok != 0) {
+            if (js->s[o].kind == (uint8_t)K_CONST) {
+              JitState *js_2 = c->js;
+              if (js_2->s[o].kind == (uint8_t)K_CONST) {
+                Val v = js_2->s[o].u.val;
+                int t_2 = val_tag(v);
+                if (g_jit.dry != 0) {
+                  g_jit.dry_writes = g_jit.dry_writes | ((uint32_t)1 << o);
+                }
+                tile(UOP_MOV_IMM + o, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uint64_t)(uintptr_t)(ObjHeader *)AS_PTR(v), (uint64_t)0);
+                js_2->s[o] = typed(t_2);
+                js_2->s[o].rep = (uint8_t)REP_PTR;
+              } else {
+                if (js_2->s[o].kind == (uint8_t)K_VCLO) {
+                  if (js_2->s[o].kind == (uint8_t)K_VCLO) {
+                    uint32_t id = js_2->s[o].u.shape;
+                    int8_t mat_reg[8] = {0};
+                    int16_t mat_slot[8] = {0};
+                    for (int i = 0; i < MAX_VCLOS; i++) {
+                      mat_reg[i] = (int8_t)-1;
+                      mat_slot[i] = (int16_t)-1;
+                    }
+                    materialize_vclo_id(js_2, id, o, mat_reg, mat_slot);
+                    for (int i = (int)js_2->depth; i < 3; i++) {
+                      int r = (int)REG_T0 + i;
+                      int res_2 = 0;
+                      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+                        if ((js_2->s[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_2->s[i_1].src == r)) {
+                          res_2 = 1;
+                          break;
+                        }
+                      }
+                      int res_3 = 0;
+                      if (js_2->nvclos != (uint8_t)0) {
+                        for (int i_1 = 0; i_1 < MAX_VCLOS; i_1++) {
+                          if (js_2->vclos[i_1].used != (uint8_t)0) {
+                            for (int i_2 = 0; i_2 < (int)js_2->vclos[i_1].nupv; i_2++) {
+                              if ((js_2->vclos[i_1].upv[i_2].kind == (uint8_t)K_ALIAS) && ((int)js_2->vclos[i_1].upv[i_2].src == r)) {
+                                res_3 = 1;
+                                break;
+                              }
+                            }
+                            if (res_3 != 0) {
+                              break;
+                            }
+                          }
+                        }
+                      }
+                      int res_4 = 0;
+                      if (js_2->last_nrets >= (int8_t)2) {
+                        for (int i_1 = 1; i_1 < (int)js_2->last_nrets; i_1++) {
+                          if ((js_2->ret[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_2->ret[i_1].src == r)) {
+                            res_4 = 1;
+                            break;
+                          }
+                        }
+                      }
+                      if ((res_2 == 0) && (res_3 == 0) && (res_4 == 0)) {
+                        js_2->s[r] = dead();
+                      }
+                    }
+                  }
+                  c->bail = NULL;
+                  c->ovf = NULL;
+                } else {
+                  if (fact(js_2, o)->kind == (uint8_t)K_VVIEW) {
+                    materialize_view(js_2, o);
+                    c->bail = NULL;
+                    c->ovf = NULL;
+                  } else {
+                    int p = phys(js_2, o);
+                    if (js_2->s[p].rep == (uint8_t)REP_BOX) {
+                      tile(UOP_UNBOX_PTR + p, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+                      js_2->s[p].rep = (uint8_t)REP_PTR;
+                      if (is_live(&c->pre.s[p]) != 0) {
+                        c->pre.s[p].rep = c->js->s[p].rep;
+                      }
+                      c->bail = NULL;
+                      c->ovf = NULL;
+                    }
+                  }
+                }
+              }
+            }
+            int r = phys(js, o);
             JitState *js_2 = c->js;
             uint64_t a = (uint64_t)(uintptr_t)g_grow_ns;
             int done = 0;
@@ -24581,88 +24881,7 @@ static void getf(Ctx *c, uint32_t sym) {
                 }
               }
             }
-            JitState *js_3 = c->js;
-            if (js_3->s[o].kind == (uint8_t)K_CONST) {
-              Val v = js_3->s[o].u.val;
-              int t_2 = val_tag(v);
-              if (g_jit.dry != 0) {
-                g_jit.dry_writes = g_jit.dry_writes | ((uint32_t)1 << o);
-              }
-              tile(UOP_MOV_IMM + o, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uint64_t)(uintptr_t)(ObjHeader *)AS_PTR(v), (uint64_t)0);
-              js_3->s[o] = typed(t_2);
-              js_3->s[o].rep = (uint8_t)REP_PTR;
-            } else {
-              if (js_3->s[o].kind == (uint8_t)K_VCLO) {
-                if (js_3->s[o].kind == (uint8_t)K_VCLO) {
-                  uint32_t id = js_3->s[o].u.shape;
-                  int8_t mat_reg[8] = {0};
-                  int16_t mat_slot[8] = {0};
-                  for (int i = 0; i < MAX_VCLOS; i++) {
-                    mat_reg[i] = (int8_t)-1;
-                    mat_slot[i] = (int16_t)-1;
-                  }
-                  materialize_vclo_id(js_3, id, o, mat_reg, mat_slot);
-                  for (int i = (int)js_3->depth; i < 3; i++) {
-                    int r = (int)REG_T0 + i;
-                    int res_2 = 0;
-                    for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
-                      if ((js_3->s[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_3->s[i_1].src == r)) {
-                        res_2 = 1;
-                        break;
-                      }
-                    }
-                    int res_3 = 0;
-                    if (js_3->nvclos != (uint8_t)0) {
-                      for (int i_1 = 0; i_1 < MAX_VCLOS; i_1++) {
-                        if (js_3->vclos[i_1].used != (uint8_t)0) {
-                          for (int i_2 = 0; i_2 < (int)js_3->vclos[i_1].nupv; i_2++) {
-                            if ((js_3->vclos[i_1].upv[i_2].kind == (uint8_t)K_ALIAS) && ((int)js_3->vclos[i_1].upv[i_2].src == r)) {
-                              res_3 = 1;
-                              break;
-                            }
-                          }
-                          if (res_3 != 0) {
-                            break;
-                          }
-                        }
-                      }
-                    }
-                    int res_4 = 0;
-                    if (js_3->last_nrets >= (int8_t)2) {
-                      for (int i_1 = 1; i_1 < (int)js_3->last_nrets; i_1++) {
-                        if ((js_3->ret[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_3->ret[i_1].src == r)) {
-                          res_4 = 1;
-                          break;
-                        }
-                      }
-                    }
-                    if ((res_2 == 0) && (res_3 == 0) && (res_4 == 0)) {
-                      js_3->s[r] = dead();
-                    }
-                  }
-                }
-                c->bail = NULL;
-                c->ovf = NULL;
-              } else {
-                if (fact(js_3, o)->kind == (uint8_t)K_VVIEW) {
-                  materialize_view(js_3, o);
-                  c->bail = NULL;
-                  c->ovf = NULL;
-                } else {
-                  int p = phys(js_3, o);
-                  if (js_3->s[p].rep == (uint8_t)REP_BOX) {
-                    tile(UOP_UNBOX_PTR + p, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
-                    js_3->s[p].rep = (uint8_t)REP_PTR;
-                    if (is_live(&c->pre.s[p]) != 0) {
-                      c->pre.s[p].rep = c->js->s[p].rep;
-                    }
-                    c->bail = NULL;
-                    c->ovf = NULL;
-                  }
-                }
-              }
-            }
-            tile(UOP_GUARD_GROW_STD_ITER + phys(js, o), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uintptr_t)g_string_meta, (uint64_t)0);
+            tile(((js->s[r].rep == (uint8_t)REP_PTR) ? UOP_GUARD_GROW_STD_ITER_P : UOP_GUARD_GROW_STD_ITER) + r, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uintptr_t)g_string_meta, (uint64_t)0);
             if (c->bail == NULL) {
               c->bail = new_stub(SK_PEEK, &c->pre);
               c->bail->aux = (uint8_t)c->force_dbl;
@@ -39417,99 +39636,66 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
             }
           }
         }
-        if ((done == 0) && (jit_nofacts == 0) && (tg == TG_GROW) && (g_string_meta != NULL) && (table_get(g_string_meta, (uint32_t)SYM_AT_ITER) == V_NIL)) {
-          uint32_t gk = (uint32_t)0;
-          JitState *js_2 = c->js;
-          Slot *f_1 = fact(js_2, top);
-          int res_1 = 0;
-          if (((f_1->kind == (uint8_t)K_SHAPE) || (f_1->kind == (uint8_t)K_VVIEW)) && ((int)f_1->tag == TG_GROW)) {
-            (&gk)[0] = f_1->u.shape;
-            res_1 = 1;
+        int res_1 = 0;
+        if (jit_nofacts != 0) {
+          res_1 = 1;
+        } else {
+          uint8_t *t;
+          if (c->js->idepth == (uint8_t)0) {
+            t = &c->js->proto->nver[c->js->pc];
           } else {
-            if ((f_1->kind == (uint8_t)K_CONST) && (val_tag(f_1->u.val) == TG_GROW)) {
-              ObjHeader *o = (ObjHeader *)AS_PTR(f_1->u.val);
-              (&gk)[0] = o->aux;
-              JitState *js_3 = c->js;
-              uint64_t a = (uint64_t)(uintptr_t)o;
-              int done_1 = 0;
-              if (jit_nofacts == 0) {
-                for (uint8_t i = (uint8_t)0; i < js_3->nksh; i++) {
-                  if ((js_3->ksh[i].obj == a) && (js_3->ksh[i].shape == (&gk)[0])) {
-                    done_1 = 1;
-                    break;
-                  }
-                }
-              }
-              if (done_1 == 0) {
-                tile(UOP_GUARD_SHAPE_K, (uint64_t)(&gk)[0], (uint64_t)0, (uint64_t)0, (uint64_t)a, (uint64_t)0);
-                if (c->bail == NULL) {
-                  c->bail = new_stub(SK_PEEK, &c->pre);
-                  c->bail->aux = (uint8_t)c->force_dbl;
-                }
-                if (g_jit.dry == 0) {
-                  if (g_jit.unbuf > 0) {
-                    g_jit.ubuf[g_jit.unbuf - 1].b_stub = c->bail;
-                  } else {
-                    Site s[16] = {0};
-                    int n_1 = 0;
-                    for (int i = 0; i < g_jit.nsites; i++) {
-                      if ((int)g_jit.sites[i].sym == H_BAIL) {
-                        s[n_1] = g_jit.sites[i];
-                        n_1 = n_1 + 1;
-                      }
-                    }
-                    for (int i = 0; i < n_1; i++) {
-                      stub_site(c->bail, s[i]);
-                    }
-                  }
-                }
+            uint64_t h = ((uint64_t)(uintptr_t)c->js->istack[0].proto ^ ((uint64_t)c->js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
+            h = (h ^ (uint64_t)(uintptr_t)c->js->proto ^ ((uint64_t)c->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
+            t = &g_jit.iver[h >> (64 - IVER_BITS)];
+          }
+          if (t[0] >= (uint8_t)CAP) {
+            g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
+            res_1 = 1;
+          }
+        }
+        if ((done == 0) && (jit_nofacts == 0) && (tg == TG_GROW) && (g_string_meta != NULL) && (table_get(g_string_meta, (uint32_t)SYM_AT_ITER) == V_NIL) && (res_1 == 0)) {
+          int is_std = 0;
+          if (js_1->s[top].kind == (uint8_t)K_CONST) {
+            ObjGrow *pg = (ObjGrow *)AS_PTR(js_1->s[top].u.val);
+            is_std = (int)((pg->meta == NULL) || (pg->meta == g_string_meta));
+          } else {
+            if (c->peek != NULL) {
+              int r = phys(js_1, top);
+              ObjGrow *pg = (js_1->s[r].rep == (uint8_t)REP_PTR) ? (ObjGrow *)(uintptr_t)c->peek[r] : (ObjGrow *)AS_PTR(c->peek[r]);
+              is_std = (int)((pg->meta == NULL) || (pg->meta == g_string_meta));
+            } else {
+              StubInfo *si = new_stub(SK_PEEK, &c->pre);
+              si->aux = (uint8_t)c->force_dbl;
+              stub_site(si, emit_jmp(NULL));
+              c->ended = 1;
+              done = 1;
+            }
+          }
+          if ((done == 0) && (is_std != 0)) {
+            uint32_t gk = (uint32_t)0;
+            JitState *js_2 = c->js;
+            Slot *f_1 = fact(js_2, top);
+            int res_2 = 0;
+            if (((f_1->kind == (uint8_t)K_SHAPE) || (f_1->kind == (uint8_t)K_VVIEW)) && ((int)f_1->tag == TG_GROW)) {
+              (&gk)[0] = f_1->u.shape;
+              res_2 = 1;
+            } else {
+              if ((f_1->kind == (uint8_t)K_CONST) && (val_tag(f_1->u.val) == TG_GROW)) {
+                ObjHeader *o = (ObjHeader *)AS_PTR(f_1->u.val);
+                (&gk)[0] = o->aux;
+                JitState *js_3 = c->js;
+                uint64_t a = (uint64_t)(uintptr_t)o;
+                int done_1 = 0;
                 if (jit_nofacts == 0) {
-                  int updated = 0;
                   for (uint8_t i = (uint8_t)0; i < js_3->nksh; i++) {
-                    if (js_3->ksh[i].obj == a) {
-                      js_3->ksh[i].shape = (&gk)[0];
-                      updated = 1;
+                    if ((js_3->ksh[i].obj == a) && (js_3->ksh[i].shape == (&gk)[0])) {
+                      done_1 = 1;
                       break;
                     }
                   }
-                  if ((updated == 0) && (js_3->nksh < (uint8_t)MAX_KSHAPES)) {
-                    int i = (int)js_3->nksh;
-                    js_3->nksh = js_3->nksh + (uint8_t)1;
-                    while ((i > 0) && (js_3->ksh[i - 1].obj > a)) {
-                      js_3->ksh[i] = js_3->ksh[i - 1];
-                      i = i - 1;
-                    }
-                    js_3->ksh[i] = (KShape){ .obj = a, .shape = (&gk)[0] };
-                  }
                 }
-              }
-              res_1 = 1;
-            } else {
-              int res_2 = 0;
-              if (jit_nofacts != 0) {
-                res_2 = 1;
-              } else {
-                uint8_t *t;
-                if (c->js->idepth == (uint8_t)0) {
-                  t = &c->js->proto->nver[c->js->pc];
-                } else {
-                  uint64_t h = ((uint64_t)(uintptr_t)c->js->istack[0].proto ^ ((uint64_t)c->js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
-                  h = (h ^ (uint64_t)(uintptr_t)c->js->proto ^ ((uint64_t)c->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
-                  t = &g_jit.iver[h >> (64 - IVER_BITS)];
-                }
-                if (t[0] >= (uint8_t)CAP) {
-                  g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
-                  res_2 = 1;
-                }
-              }
-              if (res_2 != 0) {
-                res_1 = -1;
-              } else {
-                if (c->peek != NULL) {
-                  int r = phys(js_2, top);
-                  ObjHeader *o = (js_2->s[r].rep == (uint8_t)REP_PTR) ? (ObjHeader *)(uintptr_t)c->peek[r] : (ObjHeader *)AS_PTR(c->peek[r]);
-                  (&gk)[0] = o->aux;
-                  tile(((js_2->s[r].rep == (uint8_t)REP_PTR) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + r, (uint64_t)(&gk)[0], (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+                if (done_1 == 0) {
+                  tile(UOP_GUARD_SHAPE_K, (uint64_t)(&gk)[0], (uint64_t)0, (uint64_t)0, (uint64_t)a, (uint64_t)0);
                   if (c->bail == NULL) {
                     c->bail = new_stub(SK_PEEK, &c->pre);
                     c->bail->aux = (uint8_t)c->force_dbl;
@@ -39531,119 +39717,232 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
                       }
                     }
                   }
-                  uint8_t r0_ = f_1->rep;
-                  f_1[0] = mk(K_SHAPE, TG_GROW, (&gk)[0], (uint64_t)0);
-                  f_1->rep = r0_;
-                  note_loc_fact(js_2, r);
-                  res_1 = 1;
+                  if (jit_nofacts == 0) {
+                    int updated = 0;
+                    for (uint8_t i = (uint8_t)0; i < js_3->nksh; i++) {
+                      if (js_3->ksh[i].obj == a) {
+                        js_3->ksh[i].shape = (&gk)[0];
+                        updated = 1;
+                        break;
+                      }
+                    }
+                    if ((updated == 0) && (js_3->nksh < (uint8_t)MAX_KSHAPES)) {
+                      int i = (int)js_3->nksh;
+                      js_3->nksh = js_3->nksh + (uint8_t)1;
+                      while ((i > 0) && (js_3->ksh[i - 1].obj > a)) {
+                        js_3->ksh[i] = js_3->ksh[i - 1];
+                        i = i - 1;
+                      }
+                      js_3->ksh[i] = (KShape){ .obj = a, .shape = (&gk)[0] };
+                    }
+                  }
+                }
+                res_2 = 1;
+              } else {
+                int res_3 = 0;
+                if (jit_nofacts != 0) {
+                  res_3 = 1;
                 } else {
-                  StubInfo *si = new_stub(SK_PEEK, &c->pre);
-                  si->aux = (uint8_t)c->force_dbl;
-                  stub_site(si, emit_jmp(NULL));
-                  c->ended = 1;
+                  uint8_t *t;
+                  if (c->js->idepth == (uint8_t)0) {
+                    t = &c->js->proto->nver[c->js->pc];
+                  } else {
+                    uint64_t h = ((uint64_t)(uintptr_t)c->js->istack[0].proto ^ ((uint64_t)c->js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
+                    h = (h ^ (uint64_t)(uintptr_t)c->js->proto ^ ((uint64_t)c->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
+                    t = &g_jit.iver[h >> (64 - IVER_BITS)];
+                  }
+                  if (t[0] >= (uint8_t)CAP) {
+                    g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
+                    res_3 = 1;
+                  }
+                }
+                if (res_3 != 0) {
+                  res_2 = -1;
+                } else {
+                  if (c->peek != NULL) {
+                    int r = phys(js_2, top);
+                    ObjHeader *o = (js_2->s[r].rep == (uint8_t)REP_PTR) ? (ObjHeader *)(uintptr_t)c->peek[r] : (ObjHeader *)AS_PTR(c->peek[r]);
+                    (&gk)[0] = o->aux;
+                    tile(((js_2->s[r].rep == (uint8_t)REP_PTR) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + r, (uint64_t)(&gk)[0], (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+                    if (c->bail == NULL) {
+                      c->bail = new_stub(SK_PEEK, &c->pre);
+                      c->bail->aux = (uint8_t)c->force_dbl;
+                    }
+                    if (g_jit.dry == 0) {
+                      if (g_jit.unbuf > 0) {
+                        g_jit.ubuf[g_jit.unbuf - 1].b_stub = c->bail;
+                      } else {
+                        Site s[16] = {0};
+                        int n_1 = 0;
+                        for (int i = 0; i < g_jit.nsites; i++) {
+                          if ((int)g_jit.sites[i].sym == H_BAIL) {
+                            s[n_1] = g_jit.sites[i];
+                            n_1 = n_1 + 1;
+                          }
+                        }
+                        for (int i = 0; i < n_1; i++) {
+                          stub_site(c->bail, s[i]);
+                        }
+                      }
+                    }
+                    uint8_t r0_ = f_1->rep;
+                    f_1[0] = mk(K_SHAPE, TG_GROW, (&gk)[0], (uint64_t)0);
+                    f_1->rep = r0_;
+                    note_loc_fact(js_2, r);
+                    res_2 = 1;
+                  } else {
+                    StubInfo *si = new_stub(SK_PEEK, &c->pre);
+                    si->aux = (uint8_t)c->force_dbl;
+                    stub_site(si, emit_jmp(NULL));
+                    c->ended = 1;
+                  }
                 }
               }
             }
-          }
-          int wg = res_1;
-          if (wg == 0) {
-            done = 1;
-          } else {
-            if (wg > 0) {
-              JitState *js_3 = c->js;
-              if (js_3->s[top].kind == (uint8_t)K_CONST) {
-                Val v = js_3->s[top].u.val;
-                int t = val_tag(v);
-                if (g_jit.dry != 0) {
-                  g_jit.dry_writes = g_jit.dry_writes | ((uint32_t)1 << top);
-                }
-                tile(UOP_MOV_IMM + top, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uint64_t)(uintptr_t)(ObjHeader *)AS_PTR(v), (uint64_t)0);
-                js_3->s[top] = typed(t);
-                js_3->s[top].rep = (uint8_t)REP_PTR;
-              } else {
-                if (js_3->s[top].kind == (uint8_t)K_VCLO) {
-                  if (js_3->s[top].kind == (uint8_t)K_VCLO) {
-                    uint32_t id = js_3->s[top].u.shape;
-                    int8_t mat_reg[8] = {0};
-                    int16_t mat_slot[8] = {0};
-                    for (int i = 0; i < MAX_VCLOS; i++) {
-                      mat_reg[i] = (int8_t)-1;
-                      mat_slot[i] = (int16_t)-1;
+            int wg = res_2;
+            if (wg == 0) {
+              done = 1;
+            } else {
+              if (wg > 0) {
+                if (js_1->s[top].kind == (uint8_t)K_CONST) {
+                  JitState *js_3 = c->js;
+                  if (js_3->s[top].kind == (uint8_t)K_CONST) {
+                    Val v = js_3->s[top].u.val;
+                    int t = val_tag(v);
+                    if (g_jit.dry != 0) {
+                      g_jit.dry_writes = g_jit.dry_writes | ((uint32_t)1 << top);
                     }
-                    materialize_vclo_id(js_3, id, top, mat_reg, mat_slot);
-                    for (int i = (int)js_3->depth; i < 3; i++) {
-                      int r = (int)REG_T0 + i;
-                      int res_2 = 0;
-                      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
-                        if ((js_3->s[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_3->s[i_1].src == r)) {
-                          res_2 = 1;
-                          break;
+                    tile(UOP_MOV_IMM + top, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uint64_t)(uintptr_t)(ObjHeader *)AS_PTR(v), (uint64_t)0);
+                    js_3->s[top] = typed(t);
+                    js_3->s[top].rep = (uint8_t)REP_PTR;
+                  } else {
+                    if (js_3->s[top].kind == (uint8_t)K_VCLO) {
+                      if (js_3->s[top].kind == (uint8_t)K_VCLO) {
+                        uint32_t id = js_3->s[top].u.shape;
+                        int8_t mat_reg[8] = {0};
+                        int16_t mat_slot[8] = {0};
+                        for (int i = 0; i < MAX_VCLOS; i++) {
+                          mat_reg[i] = (int8_t)-1;
+                          mat_slot[i] = (int16_t)-1;
                         }
-                      }
-                      int res_3 = 0;
-                      if (js_3->nvclos != (uint8_t)0) {
-                        for (int i_1 = 0; i_1 < MAX_VCLOS; i_1++) {
-                          if (js_3->vclos[i_1].used != (uint8_t)0) {
-                            for (int i_2 = 0; i_2 < (int)js_3->vclos[i_1].nupv; i_2++) {
-                              if ((js_3->vclos[i_1].upv[i_2].kind == (uint8_t)K_ALIAS) && ((int)js_3->vclos[i_1].upv[i_2].src == r)) {
-                                res_3 = 1;
-                                break;
-                              }
-                            }
-                            if (res_3 != 0) {
+                        materialize_vclo_id(js_3, id, top, mat_reg, mat_slot);
+                        for (int i = (int)js_3->depth; i < 3; i++) {
+                          int r = (int)REG_T0 + i;
+                          int res_3 = 0;
+                          for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+                            if ((js_3->s[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_3->s[i_1].src == r)) {
+                              res_3 = 1;
                               break;
                             }
                           }
-                        }
-                      }
-                      int res_4 = 0;
-                      if (js_3->last_nrets >= (int8_t)2) {
-                        for (int i_1 = 1; i_1 < (int)js_3->last_nrets; i_1++) {
-                          if ((js_3->ret[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_3->ret[i_1].src == r)) {
-                            res_4 = 1;
-                            break;
+                          int res_4 = 0;
+                          if (js_3->nvclos != (uint8_t)0) {
+                            for (int i_1 = 0; i_1 < MAX_VCLOS; i_1++) {
+                              if (js_3->vclos[i_1].used != (uint8_t)0) {
+                                for (int i_2 = 0; i_2 < (int)js_3->vclos[i_1].nupv; i_2++) {
+                                  if ((js_3->vclos[i_1].upv[i_2].kind == (uint8_t)K_ALIAS) && ((int)js_3->vclos[i_1].upv[i_2].src == r)) {
+                                    res_4 = 1;
+                                    break;
+                                  }
+                                }
+                                if (res_4 != 0) {
+                                  break;
+                                }
+                              }
+                            }
+                          }
+                          int res_5 = 0;
+                          if (js_3->last_nrets >= (int8_t)2) {
+                            for (int i_1 = 1; i_1 < (int)js_3->last_nrets; i_1++) {
+                              if ((js_3->ret[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_3->ret[i_1].src == r)) {
+                                res_5 = 1;
+                                break;
+                              }
+                            }
+                          }
+                          if ((res_3 == 0) && (res_4 == 0) && (res_5 == 0)) {
+                            js_3->s[r] = dead();
                           }
                         }
                       }
-                      if ((res_2 == 0) && (res_3 == 0) && (res_4 == 0)) {
-                        js_3->s[r] = dead();
-                      }
-                    }
-                  }
-                  c->bail = NULL;
-                  c->ovf = NULL;
-                } else {
-                  if (fact(js_3, top)->kind == (uint8_t)K_VVIEW) {
-                    materialize_view(js_3, top);
-                    c->bail = NULL;
-                    c->ovf = NULL;
-                  } else {
-                    int p = phys(js_3, top);
-                    if (js_3->s[p].rep == (uint8_t)REP_BOX) {
-                      tile(UOP_UNBOX_PTR + p, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
-                      js_3->s[p].rep = (uint8_t)REP_PTR;
-                      if (is_live(&c->pre.s[p]) != 0) {
-                        c->pre.s[p].rep = c->js->s[p].rep;
-                      }
                       c->bail = NULL;
                       c->ovf = NULL;
+                    } else {
+                      if (fact(js_3, top)->kind == (uint8_t)K_VVIEW) {
+                        materialize_view(js_3, top);
+                        c->bail = NULL;
+                        c->ovf = NULL;
+                      } else {
+                        int p = phys(js_3, top);
+                        if (js_3->s[p].rep == (uint8_t)REP_BOX) {
+                          tile(UOP_UNBOX_PTR + p, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+                          js_3->s[p].rep = (uint8_t)REP_PTR;
+                          if (is_live(&c->pre.s[p]) != 0) {
+                            c->pre.s[p].rep = c->js->s[p].rep;
+                          }
+                          c->bail = NULL;
+                          c->ovf = NULL;
+                        }
+                      }
                     }
                   }
                 }
-              }
-              JitState *js_4 = c->js;
-              uint64_t a = (uint64_t)(uintptr_t)g_string_meta;
-              int done_1 = 0;
-              if (jit_nofacts == 0) {
-                for (uint8_t i = (uint8_t)0; i < js_4->nksh; i++) {
-                  if ((js_4->ksh[i].obj == a) && (js_4->ksh[i].shape == g_string_meta->h.aux)) {
-                    done_1 = 1;
-                    break;
+                int r = phys(js_1, top);
+                JitState *js_3 = c->js;
+                uint64_t a = (uint64_t)(uintptr_t)g_string_meta;
+                int done_1 = 0;
+                if (jit_nofacts == 0) {
+                  for (uint8_t i = (uint8_t)0; i < js_3->nksh; i++) {
+                    if ((js_3->ksh[i].obj == a) && (js_3->ksh[i].shape == g_string_meta->h.aux)) {
+                      done_1 = 1;
+                      break;
+                    }
                   }
                 }
-              }
-              if (done_1 == 0) {
-                tile(UOP_GUARD_SHAPE_K, (uint64_t)g_string_meta->h.aux, (uint64_t)0, (uint64_t)0, (uint64_t)a, (uint64_t)0);
+                if (done_1 == 0) {
+                  tile(UOP_GUARD_SHAPE_K, (uint64_t)g_string_meta->h.aux, (uint64_t)0, (uint64_t)0, (uint64_t)a, (uint64_t)0);
+                  if (c->bail == NULL) {
+                    c->bail = new_stub(SK_PEEK, &c->pre);
+                    c->bail->aux = (uint8_t)c->force_dbl;
+                  }
+                  if (g_jit.dry == 0) {
+                    if (g_jit.unbuf > 0) {
+                      g_jit.ubuf[g_jit.unbuf - 1].b_stub = c->bail;
+                    } else {
+                      Site s[16] = {0};
+                      int n_1 = 0;
+                      for (int i = 0; i < g_jit.nsites; i++) {
+                        if ((int)g_jit.sites[i].sym == H_BAIL) {
+                          s[n_1] = g_jit.sites[i];
+                          n_1 = n_1 + 1;
+                        }
+                      }
+                      for (int i = 0; i < n_1; i++) {
+                        stub_site(c->bail, s[i]);
+                      }
+                    }
+                  }
+                  if (jit_nofacts == 0) {
+                    int updated = 0;
+                    for (uint8_t i = (uint8_t)0; i < js_3->nksh; i++) {
+                      if (js_3->ksh[i].obj == a) {
+                        js_3->ksh[i].shape = g_string_meta->h.aux;
+                        updated = 1;
+                        break;
+                      }
+                    }
+                    if ((updated == 0) && (js_3->nksh < (uint8_t)MAX_KSHAPES)) {
+                      int i = (int)js_3->nksh;
+                      js_3->nksh = js_3->nksh + (uint8_t)1;
+                      while ((i > 0) && (js_3->ksh[i - 1].obj > a)) {
+                        js_3->ksh[i] = js_3->ksh[i - 1];
+                        i = i - 1;
+                      }
+                      js_3->ksh[i] = (KShape){ .obj = a, .shape = g_string_meta->h.aux };
+                    }
+                  }
+                }
+                tile(((js_1->s[r].rep == (uint8_t)REP_PTR) ? UOP_GUARD_GROW_STD_ITER_P : UOP_GUARD_GROW_STD_ITER) + r, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uintptr_t)g_string_meta, (uint64_t)0);
                 if (c->bail == NULL) {
                   c->bail = new_stub(SK_PEEK, &c->pre);
                   c->bail->aux = (uint8_t)c->force_dbl;
@@ -39665,50 +39964,9 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
                     }
                   }
                 }
-                if (jit_nofacts == 0) {
-                  int updated = 0;
-                  for (uint8_t i = (uint8_t)0; i < js_4->nksh; i++) {
-                    if (js_4->ksh[i].obj == a) {
-                      js_4->ksh[i].shape = g_string_meta->h.aux;
-                      updated = 1;
-                      break;
-                    }
-                  }
-                  if ((updated == 0) && (js_4->nksh < (uint8_t)MAX_KSHAPES)) {
-                    int i = (int)js_4->nksh;
-                    js_4->nksh = js_4->nksh + (uint8_t)1;
-                    while ((i > 0) && (js_4->ksh[i - 1].obj > a)) {
-                      js_4->ksh[i] = js_4->ksh[i - 1];
-                      i = i - 1;
-                    }
-                    js_4->ksh[i] = (KShape){ .obj = a, .shape = g_string_meta->h.aux };
-                  }
+                if (try_inline_meta(c, grow_iter_proto()->closure, &top, 1, top, js_1->depth, next) != 0) {
+                  done = 1;
                 }
-              }
-              tile(UOP_GUARD_GROW_STD_ITER + phys(js_1, top), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uintptr_t)g_string_meta, (uint64_t)0);
-              if (c->bail == NULL) {
-                c->bail = new_stub(SK_PEEK, &c->pre);
-                c->bail->aux = (uint8_t)c->force_dbl;
-              }
-              if (g_jit.dry == 0) {
-                if (g_jit.unbuf > 0) {
-                  g_jit.ubuf[g_jit.unbuf - 1].b_stub = c->bail;
-                } else {
-                  Site s[16] = {0};
-                  int n_1 = 0;
-                  for (int i = 0; i < g_jit.nsites; i++) {
-                    if ((int)g_jit.sites[i].sym == H_BAIL) {
-                      s[n_1] = g_jit.sites[i];
-                      n_1 = n_1 + 1;
-                    }
-                  }
-                  for (int i = 0; i < n_1; i++) {
-                    stub_site(c->bail, s[i]);
-                  }
-                }
-              }
-              if (try_inline_meta(c, grow_iter_proto()->closure, &top, 1, top, js_1->depth, next) != 0) {
-                done = 1;
               }
             }
           }
@@ -39738,39 +39996,39 @@ static void compile(JitState *js, const Val *peek, int force_dbl) {
                 materialize_vclo_id(js_2, id, top, mat_reg, mat_slot);
                 for (int i = (int)js_2->depth; i < 3; i++) {
                   int r = (int)REG_T0 + i;
-                  int res_1 = 0;
+                  int res_2 = 0;
                   for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
                     if ((js_2->s[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_2->s[i_1].src == r)) {
-                      res_1 = 1;
+                      res_2 = 1;
                       break;
                     }
                   }
-                  int res_2 = 0;
+                  int res_3 = 0;
                   if (js_2->nvclos != (uint8_t)0) {
                     for (int i_1 = 0; i_1 < MAX_VCLOS; i_1++) {
                       if (js_2->vclos[i_1].used != (uint8_t)0) {
                         for (int i_2 = 0; i_2 < (int)js_2->vclos[i_1].nupv; i_2++) {
                           if ((js_2->vclos[i_1].upv[i_2].kind == (uint8_t)K_ALIAS) && ((int)js_2->vclos[i_1].upv[i_2].src == r)) {
-                            res_2 = 1;
+                            res_3 = 1;
                             break;
                           }
                         }
-                        if (res_2 != 0) {
+                        if (res_3 != 0) {
                           break;
                         }
                       }
                     }
                   }
-                  int res_3 = 0;
+                  int res_4 = 0;
                   if (js_2->last_nrets >= (int8_t)2) {
                     for (int i_1 = 1; i_1 < (int)js_2->last_nrets; i_1++) {
                       if ((js_2->ret[i_1].kind == (uint8_t)K_ALIAS) && ((int)js_2->ret[i_1].src == r)) {
-                        res_3 = 1;
+                        res_4 = 1;
                         break;
                       }
                     }
                   }
-                  if ((res_1 == 0) && (res_2 == 0) && (res_3 == 0)) {
+                  if ((res_2 == 0) && (res_3 == 0) && (res_4 == 0)) {
                     js_2->s[r] = dead();
                   }
                 }

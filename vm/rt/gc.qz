@@ -12,6 +12,7 @@ c.unit gc = do
   c_kit.install ()
   include local.vm
   include std.pthread
+  include std.malloc
   include std.stdlib
   include std.string
 
@@ -188,6 +189,10 @@ c.unit gc = do
   end
 
   export fun gc_init(): void =
+    -- Large objects and grow buffers are malloc'd and freed by each sweep. glibc returns a freed chunk at the top
+    -- of its heap to the OS once 128 KB are free there, so the next allocation of that size faults the pages back
+    -- in (AWFY sieve: 2.6x the page faults, +50% time). Keep up to 64 MB of free top instead.
+    raw.stmt "mallopt(M_TRIM_THRESHOLD, 64 << 20);"
     t_data_stack = data_stack
     t_call_stack = call_stack
     heap_init(ref main_heap, 1, DATA_STACK_SLOTS)

@@ -7,6 +7,7 @@
 #include <string.h>
 #include "vm.h"
 #include <pthread.h>
+#include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -222,6 +223,7 @@ void gc_immortal_end(void) {
 }
 
 void gc_init(void) {
+  mallopt(M_TRIM_THRESHOLD, 64 << 20);
   t_data_stack = data_stack;
   t_call_stack = call_stack;
   GcHeap *hv = &main_heap;

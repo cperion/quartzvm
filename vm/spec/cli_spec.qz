@@ -189,7 +189,9 @@ fun build_cli cfg =
       0
     end
   end
-  [ name = cfg.unit_name, text = cli.text, write = fun (self, dir) do @.io.write(dir .. "/" .. self.name .. ".c", self.text) end ]
+  [ name = cfg.unit_name, text = cli.text, write = fun (self, dir) do
+    (@io.write_file (dir .. "/" .. self.name .. ".c") (self.text)):unwrap
+  end ]
 end
 
 let SHARED_TIER_ITEMS = [

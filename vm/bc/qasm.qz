@@ -26,7 +26,7 @@ fun emit_str_dispatch s rules on_miss = c.within do
     for bk in buckets do
       case(bk.ch):
         for r in bk.items do
-          let rest = @.io.str_sub(r.name, 1, r.name.len - 1)
+          let rest = (r.name):tail 1
           let cond =
             if rest.len == 0 then s[1] == char 0
             else if rest.len == 1 then s[1] == rest[0] and s[2] == char 0

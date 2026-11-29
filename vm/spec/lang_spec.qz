@@ -133,7 +133,7 @@ fun bucket_by_byte items byte_idx get_str =
   buckets
 end
 
-fun str_tail s from = @.io.str_sub(s, from, s.len - from)
+fun str_tail s from = s:tail from
 
 fun eq_tail strcmp_fn cs lit off =
   let rem = lit.len - off

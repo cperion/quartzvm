@@ -318,7 +318,19 @@ xs[0] = xs[1] + xs.len        -- 0-based index read/write & .len
 
 let s = "hello" .. " " .. "quartz"   -- strings are grow(u8) stamped with `string` (`string (grow.u8 0)`)
 s:push 33                            -- mutable: appends '!'
+
+let buf = string:new                 -- mutable string/byte builder (`string:new`, `string:new cap`)
+buf:put "hi "; buf:byte 65           -- appends string / byte (JIT-devirtualized inline fast path)
+buf:slice s 0 5                      -- curried slice append (`src off len`)
+print (s:sub 0 5)                    -- "hello" (curried slice; `s:tail 6` for suffix)
+print (s:find "quartz")              -- 13 (`s:find_from pos pat`, `s:replace pat rep`)
 ```
+
+Built-in OS namespaces use curried low-arity signatures and return a native `Result` union (`@io.Ok v` / `@io.Err msg`):
+- `@io`: `open path mode`, `popen cmd mode`, `exec cmd`, `read_file path`, `write_file path data`, `eprint msg`, `stdin`/`stdout`/`stderr`, `File` streams (`for line in f`, `chunks`, `bytes`, `seek_from whence off`, `close`)
+- `@fs`: `stat path`, `exists path`, `remove path`, `rename old new`, `mkdir path`, `listdir path`
+- `@sys`: `args`, `env name`, `cwd ()`, `clock ()`, `pid ()`, `exit [code]`
+- `lib/io` & `lib/str`: `io.with_file`, `io.with_pipe`, lazy `@iter` `Stream` combinators (`stream(src):map ...:filter ...:take n`), and `strings` (`split`, `join`, `trim`, `build`).
 
 ---
 

@@ -128,7 +128,7 @@ c.unit scope_demo = do
 end
 
 if @.args.len >= 1 then
-  @.io.write(@.args[0], scope_demo.text)
+  (@io.write_file (@.args[0]) (scope_demo.text)):unwrap
 else
   print scope_demo.text
 end
