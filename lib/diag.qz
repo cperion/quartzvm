@@ -1,0 +1,7 @@
+-- lib/diag.qz — Pure-Quartz Diagnostic & Source Overlay Helpers (`@.obs`)
+
+let diag = [
+  set_overlay   = fun (path: str, text: str) do @.obs.set_file(path, text) end,
+  drop_overlay  = fun (path: str) do @.obs.drop_file path end,
+  pretty_errors = fun flag do @.obs.pretty_errors flag end
+]

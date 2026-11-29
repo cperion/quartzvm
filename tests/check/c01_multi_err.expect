@@ -1,0 +1,11 @@
+tests/check/c01_multi_err.qz:3:18: error: expected a field name after '.'
+tests/check/c01_multi_err.qz:4:18: error: expected a method name after ':'
+tests/check/c01_multi_err.qz:5:19: error: expected a value, got '*'
+tests/check/c01_multi_err.qz:8:21: error: 'add2' takes 2 arguments, given 1
+tests/check/c01_multi_err.qz:10:21: error: unknown name 'unknown_name'
+tests/check/c01_multi_err.qz:14:20: error: type check failed: expected int, got oops
+tests/check/c01_multi_err.qz:14:31: error: attempt to add non-numbers (got str and int)
+tests/check/c01_multi_err.qz:17:22: error: type check failed: expected str, got int
+  note: constrained by type annotation here (tests/check/c01_multi_err.qz:18:20)
+  note: expanded from tests/check/c01_multi_err.qz:18:40
+tests/check/c01_multi_err.qz:20:49: warning: attempt to modulo non-integers or by zero (got int and int)

@@ -139,12 +139,14 @@ __attribute__((noinline)) static void ObjPtrs_grow(ObjPtrs *g, int32_t need);
 
 Val data_stack[DATA_STACK_SLOTS];
 CallFrame call_stack[CALL_STACK_DEPTH];
+static const uint64_t *frame_ip_stack[CALL_STACK_DEPTH] = {0};
 __thread __attribute__((tls_model("local-exec"))) AllocState g_alloc;
 __thread __attribute__((tls_model("local-exec"))) AllocState g_sstk[2];
 static __thread SSlab *t_sbase[2];
 __thread __attribute__((tls_model("local-exec"))) uint8_t g_is_actor = 0;
 __thread Val *t_data_stack;
 __thread CallFrame *t_call_stack;
+static __thread const uint64_t **t_frame_ips = NULL;
 static __thread GcHeap *g_heap = NULL;
 static GcHeap main_heap;
 static int g_loading = 0;
@@ -228,6 +230,9 @@ void gc_init(void) {
   mallopt(M_TRIM_THRESHOLD, 64 << 20);
   t_data_stack = data_stack;
   t_call_stack = call_stack;
+  t_frame_ips = frame_ip_stack;
+  g_vm.cf_base = call_stack;
+  g_vm.frame_ips = frame_ip_stack;
   GcHeap *hv = &main_heap;
   uint32_t ds = DATA_STACK_SLOTS;
   memset(hv, 0, sizeof(GcHeap));
@@ -258,13 +263,16 @@ void gc_init(void) {
 
 void gc_thread_init(void) {
   uint32_t dslots = (uint32_t)65536;
-  uint32_t cslots = (uint32_t)4096;
+  uint32_t cslots = (uint32_t)CALL_STACK_DEPTH;
   t_data_stack = (Val *)calloc((size_t)dslots, sizeof(Val));
   t_call_stack = (CallFrame *)calloc((size_t)cslots, sizeof(CallFrame));
-  if ((t_data_stack == NULL) || (t_call_stack == NULL)) {
+  t_frame_ips = (const uint64_t **)calloc((size_t)cslots, sizeof(const uint64_t *));
+  if ((t_data_stack == NULL) || (t_call_stack == NULL) || (t_frame_ips == NULL)) {
     fprintf(stderr, "out of memory\n");
     exit(3);
   }
+  g_vm.cf_base = t_call_stack;
+  g_vm.frame_ips = t_frame_ips;
   GcHeap *h = (GcHeap *)malloc(sizeof(GcHeap));
   if (h == NULL) {
     fprintf(stderr, "out of memory\n");
@@ -319,6 +327,7 @@ void gc_thread_destroy(void) {
     free(h);
     free(t_data_stack);
     free(t_call_stack);
+    free(t_frame_ips);
     for (int i = 0; i < 2; i++) {
       SSlab *sl = t_sbase[i];
       while (sl != NULL) {
@@ -334,6 +343,9 @@ void gc_thread_destroy(void) {
     g_heap = NULL;
     t_data_stack = NULL;
     t_call_stack = NULL;
+    t_frame_ips = NULL;
+    g_vm.cf_base = NULL;
+    g_vm.frame_ips = NULL;
     g_alloc.cur = NULL;
     g_alloc.limit = NULL;
   }

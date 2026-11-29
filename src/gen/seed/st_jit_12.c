@@ -17,6 +17,8 @@ extern Val VM_CC HOLE_BAIL2(VM_ARGS);
 #define CU  ((uint32_t)(uintptr_t)HOLE_C)
 #define K64()  ({ uint64_t _x; __asm__("movabsq $HOLE_K64, %0" : "=r"(_x)); _x; })
 #define K64B() ({ uint64_t _x; __asm__("movabsq $HOLE_K64B, %0" : "=r"(_x)); _x; })
+#define NOTE_IP ((void)0)
+#define NOTE_IP_CLR ((void)0)
 #define SPILL  Val regs[11] = { r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2 }
 #define RELOAD r0 = regs[0]; r1 = regs[1]; r2 = regs[2]; r3 = regs[3]; r4 = regs[4]; r5 = regs[5]; \
                r6 = regs[6]; r7 = regs[7]; t0 = regs[8]; t1 = regs[9]; t2 = regs[10]
@@ -53,7 +55,7 @@ static inline uint64_t ffi_unbox_u64(Val s) {
   return ((uint64_t)(int64_t)hd) << 1;
 }
 Val VM_CC st_ERROR_BOUNDS(VM_ARGS) {
-  vm_error_bounds();
+  NOTE_IP; vm_error_bounds();
 }
 Val VM_CC st_GUARD_SHAPE__r0(VM_ARGS) {
   if (((ObjHeader*)AS_PTR(r0))->aux != AU) BAIL(); NEXT();
@@ -3436,367 +3438,367 @@ Val VM_CC st_LOAD_FP_UPV__t2(VM_ARGS) {
   t2 = *(Val*)((char*)AS_PTR(FPSLOT(HOLE_A)) + (intptr_t)HOLE_B); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__r0(VM_ARGS) {
-  vm_setu(AU, r0, r0); NEXT();
+  NOTE_IP; vm_setu(AU, r0, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__r1(VM_ARGS) {
-  vm_setu(AU, r0, r1); NEXT();
+  NOTE_IP; vm_setu(AU, r0, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__r2(VM_ARGS) {
-  vm_setu(AU, r0, r2); NEXT();
+  NOTE_IP; vm_setu(AU, r0, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__r3(VM_ARGS) {
-  vm_setu(AU, r0, r3); NEXT();
+  NOTE_IP; vm_setu(AU, r0, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__r4(VM_ARGS) {
-  vm_setu(AU, r0, r4); NEXT();
+  NOTE_IP; vm_setu(AU, r0, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__r5(VM_ARGS) {
-  vm_setu(AU, r0, r5); NEXT();
+  NOTE_IP; vm_setu(AU, r0, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__r6(VM_ARGS) {
-  vm_setu(AU, r0, r6); NEXT();
+  NOTE_IP; vm_setu(AU, r0, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__r7(VM_ARGS) {
-  vm_setu(AU, r0, r7); NEXT();
+  NOTE_IP; vm_setu(AU, r0, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__t0(VM_ARGS) {
-  vm_setu(AU, r0, t0); NEXT();
+  NOTE_IP; vm_setu(AU, r0, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__t1(VM_ARGS) {
-  vm_setu(AU, r0, t1); NEXT();
+  NOTE_IP; vm_setu(AU, r0, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r0__t2(VM_ARGS) {
-  vm_setu(AU, r0, t2); NEXT();
+  NOTE_IP; vm_setu(AU, r0, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__r0(VM_ARGS) {
-  vm_setu(AU, r1, r0); NEXT();
+  NOTE_IP; vm_setu(AU, r1, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__r1(VM_ARGS) {
-  vm_setu(AU, r1, r1); NEXT();
+  NOTE_IP; vm_setu(AU, r1, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__r2(VM_ARGS) {
-  vm_setu(AU, r1, r2); NEXT();
+  NOTE_IP; vm_setu(AU, r1, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__r3(VM_ARGS) {
-  vm_setu(AU, r1, r3); NEXT();
+  NOTE_IP; vm_setu(AU, r1, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__r4(VM_ARGS) {
-  vm_setu(AU, r1, r4); NEXT();
+  NOTE_IP; vm_setu(AU, r1, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__r5(VM_ARGS) {
-  vm_setu(AU, r1, r5); NEXT();
+  NOTE_IP; vm_setu(AU, r1, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__r6(VM_ARGS) {
-  vm_setu(AU, r1, r6); NEXT();
+  NOTE_IP; vm_setu(AU, r1, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__r7(VM_ARGS) {
-  vm_setu(AU, r1, r7); NEXT();
+  NOTE_IP; vm_setu(AU, r1, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__t0(VM_ARGS) {
-  vm_setu(AU, r1, t0); NEXT();
+  NOTE_IP; vm_setu(AU, r1, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__t1(VM_ARGS) {
-  vm_setu(AU, r1, t1); NEXT();
+  NOTE_IP; vm_setu(AU, r1, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r1__t2(VM_ARGS) {
-  vm_setu(AU, r1, t2); NEXT();
+  NOTE_IP; vm_setu(AU, r1, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__r0(VM_ARGS) {
-  vm_setu(AU, r2, r0); NEXT();
+  NOTE_IP; vm_setu(AU, r2, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__r1(VM_ARGS) {
-  vm_setu(AU, r2, r1); NEXT();
+  NOTE_IP; vm_setu(AU, r2, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__r2(VM_ARGS) {
-  vm_setu(AU, r2, r2); NEXT();
+  NOTE_IP; vm_setu(AU, r2, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__r3(VM_ARGS) {
-  vm_setu(AU, r2, r3); NEXT();
+  NOTE_IP; vm_setu(AU, r2, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__r4(VM_ARGS) {
-  vm_setu(AU, r2, r4); NEXT();
+  NOTE_IP; vm_setu(AU, r2, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__r5(VM_ARGS) {
-  vm_setu(AU, r2, r5); NEXT();
+  NOTE_IP; vm_setu(AU, r2, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__r6(VM_ARGS) {
-  vm_setu(AU, r2, r6); NEXT();
+  NOTE_IP; vm_setu(AU, r2, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__r7(VM_ARGS) {
-  vm_setu(AU, r2, r7); NEXT();
+  NOTE_IP; vm_setu(AU, r2, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__t0(VM_ARGS) {
-  vm_setu(AU, r2, t0); NEXT();
+  NOTE_IP; vm_setu(AU, r2, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__t1(VM_ARGS) {
-  vm_setu(AU, r2, t1); NEXT();
+  NOTE_IP; vm_setu(AU, r2, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r2__t2(VM_ARGS) {
-  vm_setu(AU, r2, t2); NEXT();
+  NOTE_IP; vm_setu(AU, r2, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__r0(VM_ARGS) {
-  vm_setu(AU, r3, r0); NEXT();
+  NOTE_IP; vm_setu(AU, r3, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__r1(VM_ARGS) {
-  vm_setu(AU, r3, r1); NEXT();
+  NOTE_IP; vm_setu(AU, r3, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__r2(VM_ARGS) {
-  vm_setu(AU, r3, r2); NEXT();
+  NOTE_IP; vm_setu(AU, r3, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__r3(VM_ARGS) {
-  vm_setu(AU, r3, r3); NEXT();
+  NOTE_IP; vm_setu(AU, r3, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__r4(VM_ARGS) {
-  vm_setu(AU, r3, r4); NEXT();
+  NOTE_IP; vm_setu(AU, r3, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__r5(VM_ARGS) {
-  vm_setu(AU, r3, r5); NEXT();
+  NOTE_IP; vm_setu(AU, r3, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__r6(VM_ARGS) {
-  vm_setu(AU, r3, r6); NEXT();
+  NOTE_IP; vm_setu(AU, r3, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__r7(VM_ARGS) {
-  vm_setu(AU, r3, r7); NEXT();
+  NOTE_IP; vm_setu(AU, r3, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__t0(VM_ARGS) {
-  vm_setu(AU, r3, t0); NEXT();
+  NOTE_IP; vm_setu(AU, r3, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__t1(VM_ARGS) {
-  vm_setu(AU, r3, t1); NEXT();
+  NOTE_IP; vm_setu(AU, r3, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r3__t2(VM_ARGS) {
-  vm_setu(AU, r3, t2); NEXT();
+  NOTE_IP; vm_setu(AU, r3, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__r0(VM_ARGS) {
-  vm_setu(AU, r4, r0); NEXT();
+  NOTE_IP; vm_setu(AU, r4, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__r1(VM_ARGS) {
-  vm_setu(AU, r4, r1); NEXT();
+  NOTE_IP; vm_setu(AU, r4, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__r2(VM_ARGS) {
-  vm_setu(AU, r4, r2); NEXT();
+  NOTE_IP; vm_setu(AU, r4, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__r3(VM_ARGS) {
-  vm_setu(AU, r4, r3); NEXT();
+  NOTE_IP; vm_setu(AU, r4, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__r4(VM_ARGS) {
-  vm_setu(AU, r4, r4); NEXT();
+  NOTE_IP; vm_setu(AU, r4, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__r5(VM_ARGS) {
-  vm_setu(AU, r4, r5); NEXT();
+  NOTE_IP; vm_setu(AU, r4, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__r6(VM_ARGS) {
-  vm_setu(AU, r4, r6); NEXT();
+  NOTE_IP; vm_setu(AU, r4, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__r7(VM_ARGS) {
-  vm_setu(AU, r4, r7); NEXT();
+  NOTE_IP; vm_setu(AU, r4, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__t0(VM_ARGS) {
-  vm_setu(AU, r4, t0); NEXT();
+  NOTE_IP; vm_setu(AU, r4, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__t1(VM_ARGS) {
-  vm_setu(AU, r4, t1); NEXT();
+  NOTE_IP; vm_setu(AU, r4, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r4__t2(VM_ARGS) {
-  vm_setu(AU, r4, t2); NEXT();
+  NOTE_IP; vm_setu(AU, r4, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__r0(VM_ARGS) {
-  vm_setu(AU, r5, r0); NEXT();
+  NOTE_IP; vm_setu(AU, r5, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__r1(VM_ARGS) {
-  vm_setu(AU, r5, r1); NEXT();
+  NOTE_IP; vm_setu(AU, r5, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__r2(VM_ARGS) {
-  vm_setu(AU, r5, r2); NEXT();
+  NOTE_IP; vm_setu(AU, r5, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__r3(VM_ARGS) {
-  vm_setu(AU, r5, r3); NEXT();
+  NOTE_IP; vm_setu(AU, r5, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__r4(VM_ARGS) {
-  vm_setu(AU, r5, r4); NEXT();
+  NOTE_IP; vm_setu(AU, r5, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__r5(VM_ARGS) {
-  vm_setu(AU, r5, r5); NEXT();
+  NOTE_IP; vm_setu(AU, r5, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__r6(VM_ARGS) {
-  vm_setu(AU, r5, r6); NEXT();
+  NOTE_IP; vm_setu(AU, r5, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__r7(VM_ARGS) {
-  vm_setu(AU, r5, r7); NEXT();
+  NOTE_IP; vm_setu(AU, r5, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__t0(VM_ARGS) {
-  vm_setu(AU, r5, t0); NEXT();
+  NOTE_IP; vm_setu(AU, r5, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__t1(VM_ARGS) {
-  vm_setu(AU, r5, t1); NEXT();
+  NOTE_IP; vm_setu(AU, r5, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r5__t2(VM_ARGS) {
-  vm_setu(AU, r5, t2); NEXT();
+  NOTE_IP; vm_setu(AU, r5, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__r0(VM_ARGS) {
-  vm_setu(AU, r6, r0); NEXT();
+  NOTE_IP; vm_setu(AU, r6, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__r1(VM_ARGS) {
-  vm_setu(AU, r6, r1); NEXT();
+  NOTE_IP; vm_setu(AU, r6, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__r2(VM_ARGS) {
-  vm_setu(AU, r6, r2); NEXT();
+  NOTE_IP; vm_setu(AU, r6, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__r3(VM_ARGS) {
-  vm_setu(AU, r6, r3); NEXT();
+  NOTE_IP; vm_setu(AU, r6, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__r4(VM_ARGS) {
-  vm_setu(AU, r6, r4); NEXT();
+  NOTE_IP; vm_setu(AU, r6, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__r5(VM_ARGS) {
-  vm_setu(AU, r6, r5); NEXT();
+  NOTE_IP; vm_setu(AU, r6, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__r6(VM_ARGS) {
-  vm_setu(AU, r6, r6); NEXT();
+  NOTE_IP; vm_setu(AU, r6, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__r7(VM_ARGS) {
-  vm_setu(AU, r6, r7); NEXT();
+  NOTE_IP; vm_setu(AU, r6, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__t0(VM_ARGS) {
-  vm_setu(AU, r6, t0); NEXT();
+  NOTE_IP; vm_setu(AU, r6, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__t1(VM_ARGS) {
-  vm_setu(AU, r6, t1); NEXT();
+  NOTE_IP; vm_setu(AU, r6, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r6__t2(VM_ARGS) {
-  vm_setu(AU, r6, t2); NEXT();
+  NOTE_IP; vm_setu(AU, r6, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__r0(VM_ARGS) {
-  vm_setu(AU, r7, r0); NEXT();
+  NOTE_IP; vm_setu(AU, r7, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__r1(VM_ARGS) {
-  vm_setu(AU, r7, r1); NEXT();
+  NOTE_IP; vm_setu(AU, r7, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__r2(VM_ARGS) {
-  vm_setu(AU, r7, r2); NEXT();
+  NOTE_IP; vm_setu(AU, r7, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__r3(VM_ARGS) {
-  vm_setu(AU, r7, r3); NEXT();
+  NOTE_IP; vm_setu(AU, r7, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__r4(VM_ARGS) {
-  vm_setu(AU, r7, r4); NEXT();
+  NOTE_IP; vm_setu(AU, r7, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__r5(VM_ARGS) {
-  vm_setu(AU, r7, r5); NEXT();
+  NOTE_IP; vm_setu(AU, r7, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__r6(VM_ARGS) {
-  vm_setu(AU, r7, r6); NEXT();
+  NOTE_IP; vm_setu(AU, r7, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__r7(VM_ARGS) {
-  vm_setu(AU, r7, r7); NEXT();
+  NOTE_IP; vm_setu(AU, r7, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__t0(VM_ARGS) {
-  vm_setu(AU, r7, t0); NEXT();
+  NOTE_IP; vm_setu(AU, r7, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__t1(VM_ARGS) {
-  vm_setu(AU, r7, t1); NEXT();
+  NOTE_IP; vm_setu(AU, r7, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__r7__t2(VM_ARGS) {
-  vm_setu(AU, r7, t2); NEXT();
+  NOTE_IP; vm_setu(AU, r7, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__r0(VM_ARGS) {
-  vm_setu(AU, t0, r0); NEXT();
+  NOTE_IP; vm_setu(AU, t0, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__r1(VM_ARGS) {
-  vm_setu(AU, t0, r1); NEXT();
+  NOTE_IP; vm_setu(AU, t0, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__r2(VM_ARGS) {
-  vm_setu(AU, t0, r2); NEXT();
+  NOTE_IP; vm_setu(AU, t0, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__r3(VM_ARGS) {
-  vm_setu(AU, t0, r3); NEXT();
+  NOTE_IP; vm_setu(AU, t0, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__r4(VM_ARGS) {
-  vm_setu(AU, t0, r4); NEXT();
+  NOTE_IP; vm_setu(AU, t0, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__r5(VM_ARGS) {
-  vm_setu(AU, t0, r5); NEXT();
+  NOTE_IP; vm_setu(AU, t0, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__r6(VM_ARGS) {
-  vm_setu(AU, t0, r6); NEXT();
+  NOTE_IP; vm_setu(AU, t0, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__r7(VM_ARGS) {
-  vm_setu(AU, t0, r7); NEXT();
+  NOTE_IP; vm_setu(AU, t0, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__t0(VM_ARGS) {
-  vm_setu(AU, t0, t0); NEXT();
+  NOTE_IP; vm_setu(AU, t0, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__t1(VM_ARGS) {
-  vm_setu(AU, t0, t1); NEXT();
+  NOTE_IP; vm_setu(AU, t0, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t0__t2(VM_ARGS) {
-  vm_setu(AU, t0, t2); NEXT();
+  NOTE_IP; vm_setu(AU, t0, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__r0(VM_ARGS) {
-  vm_setu(AU, t1, r0); NEXT();
+  NOTE_IP; vm_setu(AU, t1, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__r1(VM_ARGS) {
-  vm_setu(AU, t1, r1); NEXT();
+  NOTE_IP; vm_setu(AU, t1, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__r2(VM_ARGS) {
-  vm_setu(AU, t1, r2); NEXT();
+  NOTE_IP; vm_setu(AU, t1, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__r3(VM_ARGS) {
-  vm_setu(AU, t1, r3); NEXT();
+  NOTE_IP; vm_setu(AU, t1, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__r4(VM_ARGS) {
-  vm_setu(AU, t1, r4); NEXT();
+  NOTE_IP; vm_setu(AU, t1, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__r5(VM_ARGS) {
-  vm_setu(AU, t1, r5); NEXT();
+  NOTE_IP; vm_setu(AU, t1, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__r6(VM_ARGS) {
-  vm_setu(AU, t1, r6); NEXT();
+  NOTE_IP; vm_setu(AU, t1, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__r7(VM_ARGS) {
-  vm_setu(AU, t1, r7); NEXT();
+  NOTE_IP; vm_setu(AU, t1, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__t0(VM_ARGS) {
-  vm_setu(AU, t1, t0); NEXT();
+  NOTE_IP; vm_setu(AU, t1, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__t1(VM_ARGS) {
-  vm_setu(AU, t1, t1); NEXT();
+  NOTE_IP; vm_setu(AU, t1, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t1__t2(VM_ARGS) {
-  vm_setu(AU, t1, t2); NEXT();
+  NOTE_IP; vm_setu(AU, t1, t2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__r0(VM_ARGS) {
-  vm_setu(AU, t2, r0); NEXT();
+  NOTE_IP; vm_setu(AU, t2, r0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__r1(VM_ARGS) {
-  vm_setu(AU, t2, r1); NEXT();
+  NOTE_IP; vm_setu(AU, t2, r1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__r2(VM_ARGS) {
-  vm_setu(AU, t2, r2); NEXT();
+  NOTE_IP; vm_setu(AU, t2, r2); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__r3(VM_ARGS) {
-  vm_setu(AU, t2, r3); NEXT();
+  NOTE_IP; vm_setu(AU, t2, r3); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__r4(VM_ARGS) {
-  vm_setu(AU, t2, r4); NEXT();
+  NOTE_IP; vm_setu(AU, t2, r4); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__r5(VM_ARGS) {
-  vm_setu(AU, t2, r5); NEXT();
+  NOTE_IP; vm_setu(AU, t2, r5); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__r6(VM_ARGS) {
-  vm_setu(AU, t2, r6); NEXT();
+  NOTE_IP; vm_setu(AU, t2, r6); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__r7(VM_ARGS) {
-  vm_setu(AU, t2, r7); NEXT();
+  NOTE_IP; vm_setu(AU, t2, r7); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__t0(VM_ARGS) {
-  vm_setu(AU, t2, t0); NEXT();
+  NOTE_IP; vm_setu(AU, t2, t0); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__t1(VM_ARGS) {
-  vm_setu(AU, t2, t1); NEXT();
+  NOTE_IP; vm_setu(AU, t2, t1); NEXT();
 }
 Val VM_CC st_GENERIC_SETU__t2__t2(VM_ARGS) {
-  vm_setu(AU, t2, t2); NEXT();
+  NOTE_IP; vm_setu(AU, t2, t2); NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL__r0(VM_ARGS) {
   r0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
@@ -3832,73 +3834,73 @@ Val VM_CC st_LOAD_GLOBAL__t2(VM_ARGS) {
   t2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__r0(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } r0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__r1(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } r1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__r2(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } r2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__r3(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r3 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } r3 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__r4(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r4 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } r4 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__r5(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r5 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } r5 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__r6(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r6 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } r6 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__r7(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); r7 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } r7 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__t0(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } t0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__t1(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } t1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_LOAD_GLOBAL_MUT__t2(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } t2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r0(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r0; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = r0; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r1(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r1; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = r1; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r2(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r2; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = r2; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r3(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r3; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = r3; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r4(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r4; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = r4; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r5(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r5; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = r5; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r6(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r6; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = r6; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__r7(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = r7; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = r7; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__t0(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t0; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = t0; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__t1(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t1; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = t1; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL__t2(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t2; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = t2; NEXT();
 }
 Val VM_CC st_STORE_GLOBAL_K(VM_ARGS) {
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = K64(); NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = K64(); NEXT();
 }
 Val VM_CC st_GENERIC2__r0__r0__r0(VM_ARGS) {
   SPILL; r0 = vm_prim2_m(A32, r0, r0, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();
@@ -9587,51 +9589,51 @@ Val VM_CC st_CALL_DYN__t2(VM_ARGS) {
   POSTCALL(r);
 }
 Val VM_CC st_TAILCALL_STATIC(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)K64B();
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)K64B();
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__r0(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(r0);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(r0);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__r1(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(r1);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(r1);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__r2(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(r2);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(r2);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__r3(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(r3);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(r3);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__r4(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(r4);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(r4);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__r5(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(r5);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(r5);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__r6(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(r6);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(r6);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__r7(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(r7);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(r7);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__t0(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(t0);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(t0);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__t1(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(t1);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(t1);
   TARGET();
 }
 Val VM_CC st_TAILCALL_CLO__t2(VM_ARGS) {
-  g_vm.cf->closure = (ObjClosure*)AS_PTR(t2);
+  NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR(t2);
   TARGET();
 }
 Val VM_CC st_TAILCALL_DYN__r0(VM_ARGS) {
@@ -10292,7 +10294,10 @@ Val VM_CC st_CALL_C(VM_ARGS) {
   SPILL; GcRoots _r = { regs, (uint32_t)((1u << AU) - 1u), fp, 0, 0, 0 }; g_vm.nrets = 1; r0 = ((BuiltinFn)K64())(regs, (int)AU, &_r); g_vm.cf = g_vm.cf - 1; return r0;
 }
 Val VM_CC st_ERROR_TYPE(VM_ARGS) {
-  vm_error_type();
+  NOTE_IP; vm_error_type();
+}
+Val VM_CC st_ERROR_HOLE(VM_ARGS) {
+  NOTE_IP; vm_error_hole();
 }
 Val VM_CC st_PROLOGUE_0(VM_ARGS) {
   if (__builtin_expect(fp + 0 > g_vm.stack_limit, 0)) BAIL();  NEXT();
@@ -10331,7 +10336,7 @@ Val VM_CC st_LAZY_STUB(VM_ARGS) {
   g_vm.pending_stub = (void*)K64(); VM_MUSTTAIL return vm_resolve_tramp(VM_PASS);
 }
 Val VM_CC st_ERROR_STACK(VM_ARGS) {
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 Val VM_CC st_FIELD_ADD_RI__r0__r0(VM_ARGS) {
   Val _v = *(Val*)((char*)(uintptr_t)r0 + (intptr_t)HOLE_A);

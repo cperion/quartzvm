@@ -41,11 +41,13 @@ fun emit_sym_merge () = c.within do
     var int found = 0
     if g_prog.gconst[ka] != 0 then
       res = g_globals[ka]; found = 1
+    else if g_sym.check_mode != 0 and (rf ()).kind != RF_MAIN and g_prog.gonce[ka] != 0 and g_globals[ka] != V_NIL then
+      res = g_globals[ka]; found = 1
     else
       for i in range(0, int (sp.gw.len)) do
         if sp.gw[i].key == ka then res = sp.gw[i].w; found = 1; break () end
       end
-    end
+    end end
     if found == 0 then res = select((rf ()).kind == RF_MAIN, g_globals[ka], mk_u LOC_HEAP) end
     res
   end
@@ -60,11 +62,19 @@ fun emit_sym_merge () = c.within do
         use_local (int (payload (wp[0])) - 1)
       end
       res = wp[0]
-    else if ex == 0 then
-      res = mk_u U_HERE
     else
-      res = mk_u (u32 (new_local ()) + u32 1)
-    end end
+      var u16 common_fac = select(is_u (wp[0]), ufac_of (wp[0]), u16 0)
+      if common_fac != u16 0 then
+        for i in range(1, nn) do
+          if not (is_u (wp[i])) or ufac_of (wp[i]) != common_fac then common_fac = u16 0; break () end
+        end
+      end
+      if ex == 0 then
+        res = mk_u_fac U_HERE common_fac
+      else
+        res = mk_u_fac (u32 (new_local ()) + u32 1) common_fac
+      end
+    end
     res
   end
 
@@ -336,26 +346,48 @@ fun emit_sym_merge () = c.within do
     end
   end
 
+  fun fit_word_ok gw lw = c.within do
+    let g = gw; let l = lw
+    var int r = 1
+    if not (is_u g) then
+      if l != g then r = 0 end
+    else if payload g != LOC_HEAP then
+      if is_u l and payload l == LOC_HEAP then r = 0
+      else if ufac_of g != u16 0 and (not (is_u l) or ufac_of l != ufac_of g) then r = 0 end end
+    end end
+    r
+  end
+
   fun fits g d = c.within do
     let gp = g; let dd = d
     let regs = g_sym.regs; let fr = g_sym.fr
     var int ok = 1
     for k in range(0, 8) do
       if klive k == 0 then continue () end
-      if not (is_u (gp.regs[k])) and gp.regs[k] != regs[k] then ok = 0; break () end
-      if is_u (gp.regs[k]) and payload (gp.regs[k]) != U_HERE and gp.regs[k] != regs[k] then ok = 0; break () end
+      let gr = gp.regs[k]; let cr = regs[k]
+      if not (is_u gr) and gr != cr then ok = 0; break () end
+      if is_u gr then
+        if ufac_of gr != u16 0 and (not (is_u cr) or ufac_of cr != ufac_of gr) then ok = 0; break () end
+        if payload gr != U_HERE and (not (is_u cr) or payload gr != payload cr) then ok = 0; break () end
+      end
     end
     if ok != 0 then
       for j in range(0, dd) do
-        if not (is_u (gp.regs[REG_T0 + j])) and gp.regs[REG_T0 + j] != t_of regs j then ok = 0; break () end
+        let gt = gp.regs[REG_T0 + j]; let ct = t_of regs j
+        if not (is_u gt) and gt != ct then ok = 0; break () end
+        if is_u gt and ufac_of gt != u16 0 and (not (is_u ct) or ufac_of ct != ufac_of gt) then ok = 0; break () end
       end
     end
     if ok != 0 then
       for s in range(0, int (gp.slots.len)) do
         if llive s == 0 then continue () end
-        if not (is_u (gp.slots[s])) and gp.slots[s] != fr.fp[s] then ok = 0; break () end
-        if is_u (gp.slots[s]) and payload (gp.slots[s]) != U_HERE and payload (gp.slots[s]) < SYM_RETS and gp.slots[s] != fr.fp[s] then
-          if loc_used_in_st gp (int (payload (gp.slots[s])) - 1) s != 0 then ok = 0; break () end
+        let gs = gp.slots[s]; let cs = fr.fp[s]
+        if not (is_u gs) and gs != cs then ok = 0; break () end
+        if is_u gs then
+          if ufac_of gs != u16 0 and (not (is_u cs) or ufac_of cs != ufac_of gs) then ok = 0; break () end
+          if payload gs != U_HERE and payload gs < SYM_RETS and (not (is_u cs) or payload gs != payload cs) then
+            if loc_used_in_st gp (int (payload gs) - 1) s != 0 then ok = 0; break () end
+          end
         end
       end
     end
@@ -369,9 +401,8 @@ fun emit_sym_merge () = c.within do
         if gr.escaped != 0 then continue () end
         for j in range(0, int (gr.f.len)) do
           let gw = gr.f[j].w
-          if not (is_u gw) then
-            if field_in (ref (g_sym.L)) (gr.id) (gr.real) (gr.f[j].key) != gw then ok = 0; break () end
-          end
+          let lw = field_in (ref (g_sym.L)) (gr.id) (gr.real) (gr.f[j].key)
+          if fit_word_ok gw lw == 0 then ok = 0; break () end
         end
         if ok == 0 then break () end
       end
@@ -386,10 +417,8 @@ fun emit_sym_merge () = c.within do
     end
     if ok != 0 then
       for j in range(0, int (gp.gw.len)) do
-        let gw = gp.gw[j].w
-        if not (is_u gw) then
-          if glob_word (ref (g_sym.L)) (gp.gw[j].key) != gw then ok = 0; break () end
-        end
+        let lw = glob_word (ref (g_sym.L)) (gp.gw[j].key)
+        if fit_word_ok (gp.gw[j].w) lw == 0 then ok = 0; break () end
       end
     end
     if ok != 0 then
@@ -402,10 +431,10 @@ fun emit_sym_merge () = c.within do
     end
     if ok != 0 then
       for k in range(1, 8) do
-        if rlive k != 0 and not (is_u (gp.srets[k])) and gp.srets[k] != g_sym.L.srets[k] then ok = 0; break () end
+        if rlive k != 0 and fit_word_ok (gp.srets[k]) (g_sym.L.srets[k]) == 0 then ok = 0; break () end
       end
     end
-    if ok != 0 and rlive 0 != 0 and not (is_u (gp.snrets)) and gp.snrets != g_sym.L.snrets then ok = 0 end
+    if ok != 0 and rlive 0 != 0 and fit_word_ok (gp.snrets) (g_sym.L.snrets) == 0 then ok = 0 end
     ok
   end
 

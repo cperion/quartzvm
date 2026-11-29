@@ -18,6 +18,8 @@ extern Val VM_CC HOLE_BAIL2(VM_ARGS);
 #define CU  ((uint32_t)(uintptr_t)HOLE_C)
 #define K64()  ({ uint64_t _x; __asm__("movabsq $HOLE_K64, %0" : "=r"(_x)); _x; })
 #define K64B() ({ uint64_t _x; __asm__("movabsq $HOLE_K64B, %0" : "=r"(_x)); _x; })
+#define NOTE_IP ((void)0)
+#define NOTE_IP_CLR ((void)0)
 #define SPILL  Val regs[11] = { r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2 }
 #define RELOAD r0 = regs[0]; r1 = regs[1]; r2 = regs[2]; r3 = regs[3]; r4 = regs[4]; r5 = regs[5]; \
                r6 = regs[6]; r7 = regs[7]; t0 = regs[8]; t1 = regs[9]; t2 = regs[10]
@@ -42138,7 +42140,7 @@ P16:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -43093,7 +43095,7 @@ P25:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -46079,7 +46081,7 @@ P0:; { /* LOAD_GLOBAL_MUT */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } t0 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -46229,7 +46231,7 @@ P0:; { /* LOAD_GLOBAL_MUT */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } t1 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -46379,7 +46381,7 @@ P0:; { /* LOAD_GLOBAL_MUT */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); t2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } t2 = *(Val*)(uintptr_t)HOLE_A; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -46454,7 +46456,7 @@ P0:; { /* STORE_GLOBAL */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t0; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = t0; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -46529,7 +46531,7 @@ P0:; { /* STORE_GLOBAL */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t1; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = t1; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -46604,7 +46606,7 @@ P0:; { /* STORE_GLOBAL */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = t2; NEXT();
+  if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = t2; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -48788,7 +48790,7 @@ P0:; { /* GENERIC_SETU */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_setu(AU, t0, t1); NEXT();
+  NOTE_IP; vm_setu(AU, t0, t1); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -48863,7 +48865,7 @@ P0:; { /* GENERIC_SETU */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_setu(AU, t1, t2); NEXT();
+  NOTE_IP; vm_setu(AU, t1, t2); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -52576,6 +52578,231 @@ P0:; { /* SYM_RT */
 #undef BAIL
 #undef BAIL2
 }
+Val VM_CC st_sv_HOLE_d1(VM_ARGS) {
+P0:; { /* ERROR_HOLE */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  NOTE_IP; vm_error_hole();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_ss_HOLE_d1(VM_ARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
+  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_sv_HOLE_d2(VM_ARGS) {
+P0:; { /* ERROR_HOLE */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  NOTE_IP; vm_error_hole();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_ss_HOLE_d2(VM_ARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
+  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_sv_HOLE_d3(VM_ARGS) {
+P0:; { /* ERROR_HOLE */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  NOTE_IP; vm_error_hole();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_ss_HOLE_d3(VM_ARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
+  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
 Val VM_CC st_sv_ENTRY_0(VM_ARGS) {
 P0:; { /* PROLOGUE */
 #define HOLE_A ((char*)(uintptr_t)((((uint64_t)(uintptr_t)SVM_HA) + 7)))
@@ -52912,7 +53139,7 @@ P9:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -53267,7 +53494,7 @@ P9:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -53587,7 +53814,7 @@ P8:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -53907,7 +54134,7 @@ P8:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -54192,7 +54419,7 @@ P7:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -54477,7 +54704,7 @@ P7:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -54727,7 +54954,7 @@ P6:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -54977,7 +55204,7 @@ P6:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -55192,7 +55419,7 @@ P5:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -55407,7 +55634,7 @@ P5:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -55587,7 +55814,7 @@ P4:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -55767,7 +55994,7 @@ P4:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -55912,7 +56139,7 @@ P3:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -56057,7 +56284,7 @@ P3:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -56167,7 +56394,7 @@ P2:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -56277,7 +56504,7 @@ P2:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -56352,7 +56579,7 @@ P1:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -56427,7 +56654,7 @@ P1:; { /* ERROR_STACK */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_error_stack();
+  NOTE_IP; vm_error_stack();
 }
 #undef TARGET_ADDR
 #undef NEXT

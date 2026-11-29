@@ -548,6 +548,22 @@ fun emit_lang_parse () = c.within do
     o
   end
 
+  fun arity_hole_replace cid = c.within do
+    let cp = nd cid
+    let h = mk_hole(HOLE_ERR, NO_ID, cp.span, cp.line)
+    if cp.n > 0 then
+      let sq = mk(N_SEQ, cp.line); nd(sq).span = cp.span
+      let nk = cp.n + 1
+      let skoff = alloc_kids nk; nd(sq).koff = skoff; nd(sq).n = nk
+      for i in range(0, cp.n) do L.kids[skoff + i] = L.kids[cp.koff + i] end
+      L.kids[skoff + cp.n] = h
+      nd(cid)[0] = nd(sq)[0]
+    else
+      nd(cid)[0] = nd(h)[0]
+    end
+    nil
+  end
+
   static fun check_call(cid: i32): void =
     let p = nd(cid).proto
     if p == NO_ID or fn_of(p).nparams < 0 then return end
@@ -557,8 +573,14 @@ fun emit_lang_parse () = c.within do
     if nover != 0 then
       if nd(cid).packed != 0 then return end
       let total = 7 + nover
-      if nd(cid).juxt != 0 then lerr(nd(cid).line, "'%s' takes %d arguments: call it %s(a, b…)", nm, total, nm) end
-      if nd(cid).n != total then lerr(nd(cid).line, "'%s' takes %d arguments, given %d", nm, total, nd(cid).n) end
+      if nd(cid).juxt != 0 then
+        rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes %d arguments: call it %s(a, b…)", nm, total, nm)
+        arity_hole_replace cid; return
+      end
+      if nd(cid).n != total then
+        rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes %d arguments, given %d", nm, total, nd(cid).n)
+        arity_hole_replace cid; return
+      end
       let l = mk(N_ARR, nd(cid).line); nd(l).packed = 1; nd(l).n = nover
       let lkoff = alloc_kids nover; nd(l).koff = lkoff
       let ckoff = nd(cid).koff
@@ -569,7 +591,9 @@ fun emit_lang_parse () = c.within do
     if fn_of(p).vararg != 0 and nd(cid).packed == 0 then
       let fixed = m - 1
       if nd(cid).n < fixed then
-        lerr(nd(cid).line, "'%s' takes at least %d argument%s, given %d", nm, fixed, select(fixed == 1, "", "s"), nd(cid).n)
+        if fixed == 1 then rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes at least 1 argument, given %d", nm, nd(cid).n)
+        else rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes at least %d arguments, given %d", nm, fixed, nd(cid).n) end
+        arity_hole_replace cid; return
       end
       let l = mk(N_ARR, nd(cid).line); nd(l).packed = 1; nd(l).n = nd(cid).n - fixed
       let lkoff = alloc_kids (nd(l).n); nd(l).koff = lkoff
@@ -586,24 +610,37 @@ fun emit_lang_parse () = c.within do
     end
     if nd(cid).juxt != 0 then
       if nd(cid).n == 0 and m != 0 then
-        lerr(nd(cid).line, "'%s' takes %d argument%s, given none", nm, m, select(m == 1, "", "s"))
+        if m == 1 then rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes 1 argument, given none", nm)
+        else rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes %d arguments, given none", nm, m) end
+        arity_hole_replace cid; return
       end
       if nd(cid).n > 0 and m != 1 then
-        if m == 0 then lerr(nd(cid).line, "'%s' takes no arguments: call it %s()", nm, nm) end
-        lerr(nd(cid).line, "'%s' takes %d arguments: call it %s(a, b…), or curry it (fun %s a b do … end)", nm, m, nm, nm)
+        if m == 0 then
+          rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes no arguments: call it %s()", nm, nm)
+          arity_hole_replace cid; return
+        end
+        if L.recover_mode != 0 then
+          rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes %d arguments: use call parentheses f(a, b…)", nm, m)
+        else
+          lerr(nd(cid).line, "'%s' takes %d arguments: call it %s(a, b…), or curry it (fun %s a b do … end)", nm, m, nm, nm)
+        end
+        arity_hole_replace cid; return
       end
       var int left = nd(cid).n - 1
       var i32 cp = fn_of(p).curry
       for cp != NO_ID and left > 0 and fn_of(cp).nparams >= 0 do
         if fn_of(cp).nparams != 1 then
-          lerr(nd(cid).line, "a stage of '%s' takes %d arguments: pass them in parentheses", nm, fn_of(cp).nparams)
+          rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "a stage of '%s' takes %d arguments: pass them in parentheses", nm, fn_of(cp).nparams)
+          arity_hole_replace cid; return
         end
         cp = fn_of(cp).curry; left = left - 1
       end
       return
     end
     if nd(cid).n != m then
-      lerr(nd(cid).line, "'%s' takes %d argument%s, given %d", nm, m, select(m == 1, "", "s"), nd(cid).n)
+      if m == 1 then rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes 1 argument, given %d", nm, nd(cid).n)
+      else rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes %d arguments, given %d", nm, m, nd(cid).n) end
+      arity_hole_replace cid
     end
   end
 
@@ -648,6 +685,7 @@ fun emit_lang_parse () = c.within do
         let cid = mk(N_CALL, line); nd(cid).a = head
         nd(cid).n = int (vs.len)
         nd(cid).koff = commit_kids (ref vs)
+        if head != NO_ID then nd(cid).span = span_join(nd(head).span, L.toks[L.pos - 1].span) end
         res = cid
       end
     end
@@ -671,8 +709,14 @@ fun emit_lang_parse () = c.within do
         continue ()
       end
       if isop "." != 0 then
+        let dot_sp = peek().span; let dot_ln = peek().line
         L.pos = L.pos + 1
         if peek().k != TK_ID and peek().k != TK_META and peek().k != TK_KW then
+          if L.recover_mode != 0 then
+            rec_err(dot_sp, dot_ln, DK_SYNTAX, "expected a field name after '.'")
+            e = mk_hole(HOLE_DOT, e, span_join(nd(e).span, dot_sp), dot_ln)
+            break ()
+          end
           lerr(peek().line, "expected a field name after '.'")
         end
       end
@@ -681,7 +725,8 @@ fun emit_lang_parse () = c.within do
         L.pos = L.pos + 1; e = build_env_obj eline
         continue ()
       end
-      let g = mk(N_GETF, peek().line); nd(g).a = e
+      let fsp = peek().span
+      let g = mk(N_GETF, peek().line); nd(g).a = e; nd(g).span = span_join(nd(e).span, fsp)
       snprintf(nd(g).name, 48, "%s", peek().s)
       L.pos = L.pos + 1; e = g
     end
@@ -704,6 +749,7 @@ fun emit_lang_parse () = c.within do
       end
       nd(cid).n = int (vs.len)
       nd(cid).koff = commit_kids (ref vs)
+      nd(cid).span = span_join(nd(head).span, L.toks[L.pos - 1].span)
     end
     cid
   end
@@ -745,10 +791,16 @@ fun emit_lang_parse () = c.within do
     var i32 head = head_in
     for forever do
       if not (isop ":" != 0 and peek().sp == 0 and colon_block () == 0) then break () end
-      let mline = peek().line; L.pos = L.pos + 1
+      let mline = peek().line; let col_sp = peek().span; L.pos = L.pos + 1
       if peek().k != TK_ID and peek().k != TK_META and peek().k != TK_KW then
+        if L.recover_mode != 0 then
+          rec_err(col_sp, mline, DK_SYNTAX, "expected a method name after ':'")
+          head = mk_hole(HOLE_COLON, head, span_join(nd(head).span, col_sp), mline)
+          break ()
+        end
         lerr(peek().line, "expected a method name after ':'")
       end
+      let mname_sp = peek().span
       var (arr char 48) mname = zero
       snprintf(mname, 48, "%s", peek().s); L.pos = L.pos + 1
       var i32 ekoff = NO_ID
@@ -767,7 +819,9 @@ fun emit_lang_parse () = c.within do
           end
         end
       end
+      let head_sp = nd(head).span
       head = make_method_call(head, mname, mline, ekoff, extra0, nargs)
+      nd(head).span = span_join(head_sp, select(L.pos > 0, L.toks[L.pos - 1].span, mname_sp))
     end
     head
   end
@@ -799,6 +853,7 @@ fun emit_lang_parse () = c.within do
       end
       nd(cid).n = int (vs.len)
       nd(cid).koff = commit_kids (ref vs)
+      nd(cid).span = span_join(nd(head).span, L.toks[L.pos - 1].span)
     end
     cid
   end
@@ -821,7 +876,10 @@ fun emit_lang_parse () = c.within do
   end
 
   fun bin(op, l, r, line) = c.within do
-    let n = mk(N_BIN, line); nd(n).op = int op; nd(n).a = i32 l; nd(n).b = i32 r; n
+    let opv = int op; let lv = i32 l; let rv = i32 r; let linev = line
+    let n = mk(N_BIN, linev); nd(n).op = opv; nd(n).a = lv; nd(n).b = rv
+    nd(n).span = span_join(nd(lv).span, nd(rv).span)
+    n
   end
 
   var prev_level = parse_unary
@@ -1620,6 +1678,34 @@ fun emit_lang_parse () = c.within do
     parse_stmt_ex(0, int (L.comma_depth == 0))
   end
 
+  fun sync_stmt_end(stop1, stop2) = c.within do
+    let s1 = stop1; let s2 = stop2
+    var int depth = 0
+    var (arr int 64) lhdr = zero
+    var int nlh = 0
+    for peek().k != TK_EOF do
+      if depth <= 0 and (peek().k == TK_NL or at_stop(s1, s2) != 0 or iskw "endall" != 0) then break () end
+      let i = L.pos
+      let t = ref (L.toks[i])
+      if block_opener(i, depth, lhdr, ref nlh) != 0 then
+        depth = depth + 1; L.pos = i + 1; continue ()
+      end
+      if t.k == TK_KW and strcmp(t.s, "end") == 0 then
+        if depth <= 0 then break () end
+        depth = depth - 1; L.pos = i + 1; continue ()
+      end
+      if t.k == TK_OP and (strcmp(t.s, "(") == 0 or strcmp(t.s, "[") == 0) then
+        depth = depth + 1; L.pos = i + 1; continue ()
+      end
+      if t.k == TK_OP and (strcmp(t.s, ")") == 0 or strcmp(t.s, "]") == 0) then
+        if depth > 0 then depth = depth - 1 end
+        L.pos = i + 1; continue ()
+      end
+      L.pos = i + 1
+    end
+    nil
+  end
+
   static fun parse_lines(stop1: cstr, stop2: cstr): i32 =
     let saved_cd = L.comma_depth; L.comma_depth = 0
     let seq = mk(N_SEQ, peek().line)
@@ -1630,18 +1716,54 @@ fun emit_lang_parse () = c.within do
         skip_nl ()
         if at_stop(stop1, stop2) != 0 then break () end
         if iskw "endall" != 0 then
-          if L.endall_seen == 0 then lerr(peek().line, "endall with no open block") end
+          if L.endall_seen == 0 then
+            if L.recover_mode != 0 then
+              rec_err(peek().span, peek().line, DK_SYNTAX, "endall with no open block")
+              L.pos = L.pos + 1; continue ()
+            end
+            lerr(peek().line, "endall with no open block")
+          end
           L.endall_seen = 0; L.pos = L.pos + 1; continue ()
         end
-        vs:push (parse_stmt ())
-        if peek().k != TK_NL and at_stop(stop1, stop2) == 0 and iskw "endall" == 0 then
-          lerr(peek().line, "unexpected '%s' after an expression", peek().s)
+        if L.recover_mode != 0 then
+          var jmp_buf rjb = undef
+          let prev_rjmp = L.rec_jmp; let prev_runw = L.rec_unw
+          let stmt_scope = L.scope; let stmt_lc = L.in_loop_cond; let stmt_cd = L.comma_depth
+          let pos0 = L.pos
+          L.rec_jmp = ref rjb; L.rec_unw = t_unwind
+          if setjmp rjb != 0 then
+            L.rec_jmp = prev_rjmp; L.rec_unw = prev_runw
+            L.scope = stmt_scope; L.in_loop_cond = stmt_lc; L.comma_depth = stmt_cd
+            let esp = L.toks[L.pos].span; let eln = L.toks[L.pos].line
+            if L.pos == pos0 and peek().k != TK_EOF and at_stop(stop1, stop2) == 0 then L.pos = L.pos + 1 end
+            sync_stmt_end(stop1, stop2)
+            vs:push (mk_hole(HOLE_ERR, NO_ID, esp, eln))
+            continue ()
+          end
+          let st_id = parse_stmt ()
+          L.rec_jmp = prev_rjmp; L.rec_unw = prev_runw
+          vs:push st_id
+          if peek().k != TK_NL and at_stop(stop1, stop2) == 0 and iskw "endall" == 0 then
+            rec_err(peek().span, peek().line, DK_SYNTAX, "unexpected '%s' after an expression", peek().s)
+            sync_stmt_end(stop1, stop2)
+          end
+        else
+          vs:push (parse_stmt ())
+          if peek().k != TK_NL and at_stop(stop1, stop2) == 0 and iskw "endall" == 0 then
+            lerr(peek().line, "unexpected '%s' after an expression", peek().s)
+          end
         end
       end
       nd(seq).n = int (vs.len)
       nd(seq).koff = commit_kids (ref vs)
     end
-    if peek().k == TK_EOF and stop1 != null then lerr(peek().line, "missing '%s'", stop1) end
+    if peek().k == TK_EOF and stop1 != null then
+      if L.recover_mode != 0 then
+        rec_err(peek().span, peek().line, DK_SYNTAX, "missing '%s'", stop1)
+      else
+        lerr(peek().line, "missing '%s'", stop1)
+      end
+    end
     L.scope = saved; L.comma_depth = saved_cd
     seq
   end
@@ -1849,6 +1971,10 @@ fun emit_lang_parse () = c.within do
     end
     over_prologue(f, line)
     wrap_scope(f, line)
+    if L.pos > 0 and fn_of(f).decl_span != u64 0 and span_file (L.toks[L.pos - 1].span) == span_file (fn_of(f).decl_span) then
+      let eoff = span_off (L.toks[L.pos - 1].span) + u32 (span_len (L.toks[L.pos - 1].span))
+      if eoff > span_off (fn_of(f).decl_span) then fn_of(f).body_len = eoff - span_off (fn_of(f).decl_span) end
+    end
     fn_of(f).done = 1
     L.cur = outer; L.scope = saved; L.lines_depth = sdepth
     let n = mk(N_FN, line); nd(n).proto = f; n
@@ -1919,7 +2045,7 @@ fun emit_lang_parse () = c.within do
             v = vr(v).next
           end
           let f = new_fn (L.toks[i + 1].s); fn_of(f).nparams = -1
-          fn_of(f).file = t.file; fn_of(f).line = t.line
+          fn_of(f).file = t.file; fn_of(f).line = t.line; fn_of(f).decl_span = L.toks[i + 1].span
           void (bind_fn(L.toks[i + 1].s, f))
           L.toks[i + 1].pre = f
         end

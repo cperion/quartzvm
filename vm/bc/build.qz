@@ -30,6 +30,7 @@ c.unit bc_build = do
   grow_vec ProtosP  = ptr Proto
   grow_vec CStrs    = ptr char
   grow_vec U8Vec    = u8
+  grow_vec U64Vec   = u64
   grow_vec MetaObjs = MetaObj
   stable_pool ProtoPool = Proto
 
@@ -43,7 +44,9 @@ c.unit bc_build = do
     nmap = Ints,
     proto = ptr Proto,
     shell = int, linked = int, vararg = int, over = int,
-    lend = arr int 16, nlend = int
+    lend = arr int 16, nlend = int,
+    decl_span = u64, decl_line = u32, body_len = u32,
+    loc_dbg = ptr LocalDbg, nloc_dbg = int
   ]
   grow_vec FnSrcs = FnSrc
 
@@ -57,8 +60,12 @@ c.unit bc_build = do
   var ProtoPool g_proto_pool = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
   var pthread_mutex_t g_proto_mu = PTHREAD_MUTEX_INITIALIZER
   var cstr g_path = null
+  var u16  g_file_id = u16 0
   var int  g_line = 0
+  var u64  g_span = u64 0
+  var u64  g_gen_span = u64 0
   var int  g_begun = 0
+  var i32  g_base_nprotos = i32 0
 
   fun sync_prog () = c.within do
     P.protos   = g_protos.data
@@ -71,6 +78,22 @@ c.unit bc_build = do
   end
 
   noreturn static fun v_die(fmt: cstr, ap: va_list): void =
+    if diag_collecting () != 0 then
+      var (arr char 512) buf = zero
+      vsnprintf(buf, sizeof buf, fmt, ap)
+      let sp = select(g_span != u64 0 and span_file g_span != u16 0, g_span, mk_span(u16 0, u32 g_line, u16 0))
+      diag_emit(u8 SEV_ERR, u8 DK_SYNTAX, sp, g_gen_span, u64 0, buf, null)
+      if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
+      exit 2
+    end
+    if diag_is_pretty () != 0 and g_span != u64 0 then
+      let color = diag_is_color ()
+      fprintf(stderr, "%serror%s: ", select(color != 0, lit(cstr, "\"\\x1b[1;31m\""), cstr ""), select(color != 0, lit(cstr, "\"\\x1b[0m\""), cstr ""))
+      vfprintf(stderr, fmt, ap)
+      fputc(10, stderr)
+      diag_render_snippet(stderr, g_span, u8 SEV_ERR, null)
+      exit 2
+    end
     fprintf(stderr, "%s:%d: ", select(g_path != null, g_path, "<asm>"), g_line)
     vfprintf(stderr, fmt, ap)
     fputc(10, stderr)
@@ -90,11 +113,59 @@ c.unit bc_build = do
   end
 
   export fun asm_set_loc(file: cstr, line: int): void =
-    if file != null then g_path = file end
+    if file != null then
+      g_path = file
+      g_file_id = src_intern_path file
+    end
     g_line = line
+    g_span = select(line > 0 and g_file_id != u16 0, src_line_span(g_file_id, u32 line), u64 0)
   end
 
   export fun asm_get_line(): int = g_line
+
+  export fun asm_set_span(sp: u64): void =
+    g_span = sp
+    if sp != u64 0 then
+      let fid = span_file sp
+      if fid != u16 0 then g_file_id = fid; g_path = src_path fid end
+    end
+  end
+
+  export fun asm_get_span(): u64 = g_span
+  export fun asm_set_gen_span(sp: u64): void =
+    g_gen_span = sp
+  end
+  export fun asm_get_gen_span(): u64 = g_gen_span
+
+  export fun asm_fn_set_dbg(fid: int, decl_span: u64, body_len: u32, locals: ptr LocalDbg, nlocals: int): void =
+    let f = ref (g_fns.data[fid])
+    f.decl_span = decl_span
+    f.body_len  = body_len
+    if decl_span != u64 0 then
+      var u32 ln = u32 0
+      let _ = span_resolve(decl_span, ref ln, null, null)
+      raw.stmt ("(void)" .. _._c .. ";")
+      if ln != u32 0 then f.decl_line = ln end
+    end
+    if f.loc_dbg != null then free (f.loc_dbg); f.loc_dbg = null; f.nloc_dbg = 0 end
+    if locals != null and nlocals > 0 then
+      let copy = (ptr LocalDbg) (malloc (usize nlocals * sizeof LocalDbg))
+      oom_check copy
+      memcpy(copy, locals, usize nlocals * sizeof LocalDbg)
+      f.loc_dbg  = copy
+      f.nloc_dbg = nlocals
+    end
+    if f.proto != null and f.proto.dbg != null then
+      let d = f.proto.dbg
+      if decl_span != u64 0 then
+        d.file_id  = span_file decl_span
+        d.anchor   = span_off decl_span
+        d.decl_len = span_len decl_span
+      end
+      if f.decl_line != u32 0 then d.decl_line = f.decl_line end
+      d.body_len = body_len
+    end
+  end
 
   -- ── Globals ─────────────────────────────────────────────────────────────────
 
@@ -285,7 +356,7 @@ c.unit bc_build = do
 
   fun add_item_raw(f, op, a, kind, lbl_slot) = c.within do
     let fv = f; let opv = op; let av = a; let kv = kind; let ls = lbl_slot
-    var PbItem it = [ op = opv, a = av, kind = kv, lbl = ls, is_long = 0, pos = u32 0 ]
+    var PbItem it = [ op = opv, a = av, kind = kv, lbl = ls, is_long = 0, pos = u32 0, span = g_span, gen_span = g_gen_span ]
     if kv == ARG_I and (av < i32 (-128) or av > i32 127) then
       if av < i32 (-32768) or av > i32 32767 then die("immediate %d out of range (use a constant)", int av) end
       it.is_long = 1
@@ -317,6 +388,146 @@ c.unit bc_build = do
     nil
   end
 
+  fun init_proto_dbg_stub(p, f) = c.within do
+    let pv = p; let fv = f
+    if pv.dbg == null then
+      let d = (ptr ProtoDbg) (calloc(usize 1, sizeof ProtoDbg))
+      oom_check d
+      pv.dbg = d
+    end
+    let d = pv.dbg
+    if fv.decl_span != u64 0 then
+      d.file_id  = span_file (fv.decl_span)
+      d.anchor   = span_off (fv.decl_span)
+      d.decl_len = span_len (fv.decl_span)
+    else if g_file_id != u16 0 then
+      d.file_id  = g_file_id
+    end end
+    d.decl_line = select(fv.decl_line != u32 0, fv.decl_line, u32 g_line)
+    d.body_len  = fv.body_len
+    nil
+  end
+
+  fun hash_u64_mix(h, x) = c.within do
+    let xv = u64 x
+    var u64 r = h
+    for b in range(0, 8) do
+      r = (r ^ ((xv >> (b * 8)) & u64 255)) * lit(u64, "1099511628211ull")
+    end
+    r
+  end
+
+  fun build_proto_dbg(p, f) = c.within do
+    let pp = p; let fp = f
+    init_proto_dbg_stub(pp, fp)
+    let d = pp.dbg
+    if d.pc_rel != null then free (d.pc_rel); d.pc_rel = null end
+    if d.ext_spans != null then free (d.ext_spans); d.ext_spans = null; d.next_ext = u16 0 end
+    if d.gen_span != null then free (d.gen_span); d.gen_span = null end
+    if d.locals != null then free (d.locals); d.locals = null; d.nloc_dbg = u16 0 end
+
+    if fp.loc_dbg != null and fp.nloc_dbg > 0 then
+      let lc = (ptr LocalDbg) (malloc (usize (fp.nloc_dbg) * sizeof LocalDbg))
+      oom_check lc
+      memcpy(lc, fp.loc_dbg, usize (fp.nloc_dbg) * sizeof LocalDbg)
+      d.locals   = lc
+      d.nloc_dbg = u16 (fp.nloc_dbg)
+    end
+
+    if d.file_id == u16 0 and fp.items.len > i32 0 then
+      for i in range(i32 0, fp.items.len) do
+        let sp = fp.items.data[i].span
+        if sp != u64 0 and span_file sp != u16 0 then
+          d.file_id = span_file sp
+          d.anchor  = span_off sp
+          break ()
+        end
+      end
+    end
+
+    let nc = pp.ncode
+    d.pc_rel = (ptr u32) (calloc(usize (nc + u32 1), sizeof u32))
+    oom_check (d.pc_rel)
+
+    scoped S0:
+      var exts = grow_on S0 U64Vec 0
+      var int has_gen = 0
+      for i in range(i32 0, fp.items.len) do
+        let it = ref (fp.items.data[i])
+        if it.gen_span != u64 0 then has_gen = 1 end
+        var u32 rel = u32 0
+        let sp = it.span
+        if sp != u64 0 then
+          if span_file sp == d.file_id and span_len sp != u16 0 and span_off sp >= d.anchor and (span_off sp - d.anchor) < u32 1048576 then
+            let sl = select(span_len sp < u16 4094, u32 (span_len sp), u32 4094)
+            rel = ((span_off sp - d.anchor) << 12) | select(sl > u32 0, sl, u32 1)
+          else
+            var int eidx = -1
+            if exts.len > i32 0 and exts.data[exts.len - i32 1] == sp then
+              eidx = int (exts.len - i32 1)
+            else if exts.len < i32 65534 then
+              eidx = int (exts.len)
+              exts:push sp
+            end end
+            if eidx >= 0 then rel = (u32 eidx << 12) | u32 4095 end
+          end
+        end
+        if it.pos < nc then
+          d.pc_rel[it.pos] = rel
+          if it.is_long != 0 and (it.pos + u32 1) < nc then d.pc_rel[it.pos + u32 1] = rel end
+        end
+      end
+      if exts.len > i32 0 then
+        let eb = (ptr u64) (malloc (usize (exts.len) * sizeof u64))
+        oom_check eb
+        memcpy(eb, exts.data, usize (exts.len) * sizeof u64)
+        d.ext_spans = eb
+        d.next_ext  = u16 (exts.len)
+      end
+      if has_gen != 0 then
+        d.gen_span = (ptr u64) (calloc(usize (nc + u32 1), sizeof u64))
+        oom_check (d.gen_span)
+        for i in range(i32 0, fp.items.len) do
+          let it = ref (fp.items.data[i])
+          if it.gen_span != u64 0 and it.pos < nc then
+            d.gen_span[it.pos] = it.gen_span
+            if it.is_long != 0 and (it.pos + u32 1) < nc then d.gen_span[it.pos + u32 1] = it.gen_span end
+          end
+        end
+      end
+    end
+
+    -- Position-independent FNV-1a `code_hash` for Salsa early-cutoff
+    var u64 h = lit(u64, "14695981039346656037ull")
+    h = hash_u64_mix(h, (u64 (pp.nargs) << 24) | (u64 (pp.nupv) << 16) | (u64 (pp.vararg) << 8) | u64 (pp.over))
+    h = hash_u64_mix(h, u64 (pp.ncode))
+    for i in range(u32 0, pp.ncode) do
+      let w = pp.code[i]
+      h = (h ^ u64 (w & u16 255)) * lit(u64, "1099511628211ull")
+      h = (h ^ u64 (w >> 8)) * lit(u64, "1099511628211ull")
+    end
+    h = hash_u64_mix(h, u64 (pp.nconsts))
+    for k in range(u32 0, pp.nconsts) do
+      let cv = pp.consts[k]
+      if is_str cv then
+        let sg = as_ptr ObjGrow cv
+        h = hash_u64_mix(h, u64 (sg.len))
+        let sb = (ptr (const u8)) (sg.data)
+        for bi in range(u32 0, sg.len) do h = (h ^ u64 (sb[bi])) * lit(u64, "1099511628211ull") end
+      else if is_obj cv OBJ_CLOSURE then
+        let cq = (as_ptr ObjClosure cv).proto
+        let ch = select(cq != null and cq.dbg != null, cq.dbg.code_hash, u64 0)
+        h = hash_u64_mix(h, ch)
+      else
+        h = hash_u64_mix(h, cv)
+      end end
+    end
+    d.code_hash = h
+    nil
+  end
+
+  use [ build_proto_dbg = build_proto_dbg ]
+
   export fun asm_fn_make_proto(i: int): void =
     let f = ref (g_fns.data[i])
     if f.proto != null then return end
@@ -328,7 +539,7 @@ c.unit bc_build = do
       p.nargs = u8 (f.nargs); p.nlocals = u8 (f.nlocals); p.nupv = u8 (f.nupv)
       p.vararg = u8 (f.vararg); p.over = u8 (f.over)
       if f.vararg != 0 then P.has_vararg = u8 1 end
-      p.src_file = g_path; p.src_line = u32 g_line
+      init_proto_dbg_stub(p, f)
       add_proto_locked p
     end
     p.closure = closure_new p
@@ -384,6 +595,7 @@ c.unit bc_build = do
     p.consts = (ptr Val) (calloc(usize (p.nconsts + u32 1), sizeof Val))
     oom_check (p.consts)
     for k in range(u32 0, p.nconsts) do p.consts[k] = resolve_lit (ref (f.lits.data[k])) end
+    build_proto_dbg(p, f)
     bc_verify_proto(p, P.nglobals)
     if p.mutates_upv != u8 0 then P.upv_immutable = u8 0 end
   end
@@ -445,8 +657,32 @@ c.unit bc_build = do
   -- ── Public Builder API ──────────────────────────────────────────────────────
 
   export fun asm_begin(path: cstr): void =
-    g_path = path
-    if g_begun != 0 then return end
+    g_path    = path
+    g_file_id = src_intern_path path
+    g_line    = 0
+    g_span    = u64 0
+    g_gen_span = u64 0
+    if g_begun != 0 then
+      for i in range(i32 0, g_fns.len) do
+        let f = ref (g_fns.data[i])
+        f.items:free (); f.labels:free (); f.lbl_item:free (); f.lits:free (); f.nmap:free ()
+        if f.loc_dbg != null then free (f.loc_dbg); f.loc_dbg = null end
+      end
+      g_fns:clear ()
+      for g in range(i32 1, g_gnames.len) do
+        free (g_gnames.data[g])
+        g_globals[g] = V_NIL
+      end
+      g_gnames:trunc (i32 1)
+      g_gconst:trunc (i32 1)
+      g_gonce:trunc (i32 1)
+      g_protos:trunc g_base_nprotos
+      P.entry = null; P.has_meta = u8 0; P.has_meta_root = u8 0; P.upv_immutable = u8 1; P.has_vararg = u8 0
+      P.nsyms = sym_count ()
+      sync_prog ()
+      g_prog = ref P
+      return
+    end
     g_begun = 1
     symtab_init ()
     let gm = asm_add_global("__meta", 1)
@@ -454,9 +690,11 @@ c.unit bc_build = do
     control_init root
     io_init root
     ffi_init root
+    diag_init root
     vm_set_field(root, "micro", mk_ptr (micro_init ()))
     g_globals[gm] = mk_ptr root
     snapshot_meta_root root
+    g_base_nprotos = g_protos.len
     P.upv_immutable = u8 1
     P.nsyms = sym_count ()
     sync_prog ()
@@ -486,7 +724,7 @@ c.unit bc_build = do
   end
 
   export fun asm_fn_decl_qasm(name: cstr, nargs: int, nupv: int, vararg: int, over: int, is_body: int, line: int): int =
-    g_line = line
+    asm_set_loc(null, line)
     var int i = asm_find_fn name
     if is_body == 0 then
       if i >= 0 then die("function '%s' declared twice", name) end
@@ -497,6 +735,7 @@ c.unit bc_build = do
       i = alloc_new_fn name
       let f = ref (g_fns.data[i])
       f.nargs = na; f.nupv = nu; f.vararg = vararg; f.over = over; f.shell = 1
+      f.decl_line = u32 line; f.decl_span = g_span
       return i
     end
     if i >= 0 then
@@ -508,6 +747,15 @@ c.unit bc_build = do
       if vararg >= 0 then f.vararg = vararg end
       if over   >= 0 then f.over   = over   end
       f.shell = 0
+      f.decl_line = u32 line; f.decl_span = g_span
+      if f.proto != null and f.proto.dbg != null then
+        f.proto.dbg.decl_line = u32 line
+        if g_span != u64 0 then
+          f.proto.dbg.file_id  = span_file g_span
+          f.proto.dbg.anchor   = span_off g_span
+          f.proto.dbg.decl_len = span_len g_span
+        end
+      end
       reset_fn_vecs f
       return i
     end
@@ -521,6 +769,7 @@ c.unit bc_build = do
     f.vararg = select(vararg >= 0, vararg, 0)
     f.over   = select(over   >= 0, over,   0)
     f.shell = 0
+    f.decl_line = u32 line; f.decl_span = g_span
     i
   end
 
@@ -606,7 +855,7 @@ c.unit bc_build = do
   end
 
   export fun asm_fn_op_raw(fid: int, op: int, a: i32, line: int): void =
-    g_line = line
+    asm_set_loc(null, line)
     asm_fn_op(fid, op, a)
   end
 

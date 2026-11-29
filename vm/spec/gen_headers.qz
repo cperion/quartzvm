@@ -147,7 +147,16 @@ c.header objs = do
     "#define SYM_IS_V(v)    (TAG_OF(v) == SYM_TAG_V)\n" ..
     "#define SYM_U(loc)     (((Val)SYM_TAG_U << 48) | (Val)(loc))\n" ..
     "#define SYM_V(n)       (((Val)SYM_TAG_V << 48) | (Val)(n))\n" ..
-    "#define SYM_PAYLOAD(v) ((uint32_t)((v) & 0xFFFFFFFFu))"
+    "#define SYM_PAYLOAD(v) ((uint32_t)((v) & 0xFFFFFFFFu))\n" ..
+    "#define UF_NONE        0u\n" ..
+    "#define UF_POISON      1u\n" ..
+    "#define SYM_U_FAC(l,f) (((Val)SYM_TAG_U << 48) | ((Val)(uint16_t)(f) << 32) | (Val)(uint32_t)(l))\n" ..
+    "#define SYM_UFAC(v)    ((uint16_t)(((uint64_t)(v) >> 32) & 0xFFFFu))\n" ..
+    "typedef uint64_t Span;\n" ..
+    "#define MK_SPAN(f,o,l) (((uint64_t)(uint16_t)(f) << 48) | ((uint64_t)(uint32_t)(o) << 16) | (uint64_t)(uint16_t)(l))\n" ..
+    "#define SPAN_FILE(s)   ((uint16_t)((uint64_t)(s) >> 48))\n" ..
+    "#define SPAN_OFF(s)    ((uint32_t)(((uint64_t)(s) >> 16) & 0xFFFFFFFFu))\n" ..
+    "#define SPAN_LEN(s)    ((uint16_t)((uint64_t)(s) & 0xFFFFu))"
   )
 
   raw.types (emit_enum_vals (ABI.OBJ_KINDS))
@@ -254,12 +263,20 @@ c.header vm = do
   raw.types (
     c.struct_text ABI.T_Ins .. "\n" ..
     "enum { SYMC_LEADER = 0x80000000u };\n" ..
-    c.struct_text ABI.T_SymCode .. "\n"
+    "enum { HOLE_ERR = 0, HOLE_DOT = 1, HOLE_COLON = 2, HOLE_SCOPE = 3 };\n" ..
+    "enum { SEV_ERR = 1, SEV_WARN = 2, SEV_INFO = 3, SEV_HINT = 4 };\n" ..
+    "enum { DK_SYNTAX = 1, DK_RESOLVE = 2, DK_ARITY = 3, DK_TYPE = 4, DK_TRAP = 5 };\n" ..
+    c.struct_text ABI.T_SymCode .. "\n" ..
+    c.struct_text ABI.T_SrcFile .. "\n" ..
+    c.struct_text ABI.T_LocalDbg .. "\n" ..
+    c.struct_text ABI.T_ProtoDbg .. "\n"
   )
 
   -- Complete Proto (forward-typedef'd in objs.h)
   raw.types (
     c.struct_text ABI.T_Proto .. "\n" ..
+    c.struct_text ABI.T_Diag .. "\n" ..
+    c.struct_text ABI.T_FrameLoc .. "\n" ..
     "_Static_assert(offsetof(Proto, entry) == offsetof(ProtoHead, entry) && offsetof(Proto, nargs) == offsetof(ProtoHead, nargs), \"Proto must share ProtoHead prefix\");"
   )
 

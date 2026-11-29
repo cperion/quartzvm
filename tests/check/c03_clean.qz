@@ -1,0 +1,8 @@
+-- c03_clean: valid typed functions, nominal types, contracts, and uncalled typed helpers
+type Box = def
+  fun @check(self, x) = x is table and x.v is int
+end
+fun make_box(n: int): Box = Box [ v = n ]
+fun read_box(b: Box): int = b.v + 1
+let b = make_box 41
+print (read_box b)

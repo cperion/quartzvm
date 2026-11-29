@@ -112,7 +112,7 @@ fun emit_lang_inst () = c.within do
     let cid = new_fn (np.name)
     x.fmap:put(n, cid)
     let cp = fn_of cid
-    cp.file = np.file; cp.line = np.line
+    cp.file = np.file; cp.line = np.line; cp.decl_span = np.decl_span; cp.body_len = np.body_len
     cp.nparams = np.nparams; cp.is_lambda = np.is_lambda; cp.vararg = np.vararg; cp.is_defer = np.is_defer
     cp.done = 1
     cp.origin = select(np.origin != NO_ID, np.origin, n)

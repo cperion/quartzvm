@@ -113,54 +113,60 @@ fun emit_lang_lower () = c.within do
 
   static fun lower(F: i32, nid: i32): i32 =
     if nid == NO_ID then return NO_ID end
-    let np = nd nid
-    switch (np.k):
-      case(N_FN) do lower_fn (np.proto); return nid end
-      case(N_SEQ):
-        var int out = 0
-        for i in range(0, np.n) do
-          let it = lower(F, L.kids[np.koff + i])
-          if i < np.n - 1 and nd(it).k == N_LET and nd(it).vr != NO_ID and vr(nd(it).vr).kind == V_NONE then continue () end
-          L.kids[np.koff + out] = it; out = out + 1
+    frame:
+      let prev = L.cur_span
+      if nd(nid).span != u64 0 then L.cur_span = nd(nid).span end
+      on_exit do L.cur_span = prev end
+      let np = nd nid
+      switch (np.k):
+        case(N_FN) do lower_fn (np.proto); return nid end
+        case(N_SEQ):
+          var int out = 0
+          for i in range(0, np.n) do
+            let it = lower(F, L.kids[np.koff + i])
+            if i < np.n - 1 and nd(it).k == N_LET and nd(it).vr != NO_ID and vr(nd(it).vr).kind == V_NONE then continue () end
+            L.kids[np.koff + out] = it; out = out + 1
+          end
+          np.n = out
+          return nid
         end
-        np.n = out
-        return nid
-      end
-      case(N_LET) do np.a = lower(F, np.a); bind_value(np.vr, np.a); return nid end
-      case(N_LETIN):
-        np.a = lower(F, np.a); bind_value(np.vr, np.a)
-        np.b = lower(F, np.b)
-        if vr(np.vr).kind == V_NONE then return np.b end
-        return nid
-      end
-      case(N_MLET, N_MLETIN):
-        np.a = lower(F, np.a); lower_vars(F, np.voff, np.nvars)
-        for i in range(0, np.nvars) do
-          let vid = L.vids[np.voff + i]
-          if vid != NO_ID then declare_global vid end
+        case(N_LET) do np.a = lower(F, np.a); bind_value(np.vr, np.a); return nid end
+        case(N_LETIN):
+          np.a = lower(F, np.a); bind_value(np.vr, np.a)
+          np.b = lower(F, np.b)
+          if vr(np.vr).kind == V_NONE then return np.b end
+          return nid
         end
-        np.b = lower(F, np.b)
-        return nid
-      end
-      case(N_LOOP) do lower_vars(F, np.voff, np.nvars); lower_vars(F, np.ivoff, np.nivars) end
-      case(N_CALL):
-        if nd(np.a).k != N_FN then np.a = lower(F, np.a) end
-        for i in range(0, np.n) do L.kids[np.koff + i] = lower(F, L.kids[np.koff + i]) end
-        resolve_call nid
-        return nid
-      end
-      case(N_HASSIGN):
-        np.a = lower(F, np.a); np.b = lower(F, np.b)
-        if is_lit (np.a) != 0 or nd(np.a).k == N_FN then
-          lerr(np.line, "'%s' is immutable (a `let` name: declare it with `var`)", vr(np.vr).name)
+        case(N_MLET, N_MLETIN):
+          np.a = lower(F, np.a); lower_vars(F, np.voff, np.nvars)
+          for i in range(0, np.nvars) do
+            let vid = L.vids[np.voff + i]
+            if vid != NO_ID then declare_global vid end
+          end
+          np.b = lower(F, np.b)
+          return nid
         end
-        np.c_ = lower(F, np.c_)
-        return nid
+        case(N_LOOP) do lower_vars(F, np.voff, np.nvars); lower_vars(F, np.ivoff, np.nivars) end
+        case(N_CALL):
+          if nd(np.a).k != N_FN then np.a = lower(F, np.a) end
+          for i in range(0, np.n) do L.kids[np.koff + i] = lower(F, L.kids[np.koff + i]) end
+          resolve_call nid
+          return nid
+        end
+        case(N_HASSIGN):
+          np.a = lower(F, np.a); np.b = lower(F, np.b)
+          if is_lit (np.a) != 0 or nd(np.a).k == N_FN then
+            rec_err(np.span, np.line, DK_TYPE, "'%s' is immutable (a `let` name: declare it with `var`)", vr(np.vr).name)
+            return mk_hole(HOLE_ERR, NO_ID, np.span, np.line)
+          end
+          np.c_ = lower(F, np.c_)
+          return nid
+        end
+        default do nil end
       end
-      default do nil end
+      each_child_id(nid, do(ch) ch = lower(F, ch))
+      nid
     end
-    each_child_id(nid, do(ch) ch = lower(F, ch))
-    nid
   end
 
   static fun conv(F: i32, nid: i32): void =

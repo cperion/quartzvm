@@ -37,7 +37,7 @@ let CLASSES = [
   cl "newgrow" [], cl "geti" [], cl "seti" [ shape = "mutates" ], cl "push" [ shape = "mutates" ], cl "check" [], cl "is" [],
   cl "newclo" [ a = "const", clo = true ], cl "setu" [], cl "getu" [ a = "upv" ], cl "print" [ shape = "hook" ],
   cl "scope_enter" [ a = "scope", scope = 1 ], cl "scope_exit" [ a = "scope", scope = -1 ],
-  cl "newobj_s" [], cl "newgrow_s" []
+  cl "newobj_s" [], cl "newgrow_s" [], cl "hole" []
 ]
 
 -- Canonical 76-entry bytecode instruction table (zero duplication with `semantics.qz`)
@@ -108,6 +108,7 @@ add_bc "SCOPE_ENTER"     [ arg = "U", cls = "scope_enter", eff = "a" ]
 add_bc "SCOPE_EXIT"      [ arg = "U", cls = "scope_exit", eff = "a" ]
 add_bc "NEWOBJ_S"        [ arg = "U", cls = "newobj_s", push = 1, eff = "a" ]
 add_bc "NEWGROW_S"       [ arg = "U", cls = "newgrow_s", push = 1, eff = "a" ]
+add_bc "HOLE"            [ arg = "U", cls = "hole", pop = 1, push = 1, eff = "re" ]
 
 fun class_named name =
   var r = nil

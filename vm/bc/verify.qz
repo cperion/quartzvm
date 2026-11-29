@@ -48,6 +48,14 @@ c.unit bc_verify = do
   noreturn attr("format(printf, 3, 4)") variadic static fun vfail_fn(p: ptr Proto, pc: u32, fmt: cstr): void =
     var va_list ap = undef
     raw.stmt "va_start(ap, fmt);"
+    if diag_collecting () != 0 then
+      var (arr char 512) msg = zero
+      vsnprintf(msg, sizeof msg, fmt, ap)
+      raw.stmt "va_end(ap);"
+      diag_emit(u8 SEV_ERR, u8 DK_TRAP, proto_pc_span(p, pc), proto_pc_gen_span(p, pc), u64 0, msg, null)
+      if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
+      exit 2
+    end
     fprintf(stderr, "verify %s pc %u (%s): ", p.name, pc, bc_info[bc_base[p.code[pc] >> 8]].name)
     vfprintf(stderr, fmt, ap)
     fputc(10, stderr)

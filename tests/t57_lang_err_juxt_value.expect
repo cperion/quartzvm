@@ -1,2 +1,2 @@
 error: wrong number of arguments to fun (expected 2, got 1)
-  at main (tests/t57_lang_err_juxt_value.qz:1)
+  at main (tests/t57_lang_err_juxt_value.qz:3)

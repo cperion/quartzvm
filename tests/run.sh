@@ -48,18 +48,46 @@ residue() {                      # the .emit and .roundtrip checks of one .qz fi
   fi
   [ -s "$D/$k.r" ] || echo pass > "$D/$k.r"
 }
-export -f mode residue; export D
-if [ $# -gt 0 ]; then files=("$@"); else files=(tests/*.qasm tests/*.qz); fi
+check_test() {                   # static/check test (`tests/check/*.qz`)
+  t=$1; k=$2; b=${t%.*}; flags=""
+  [[ "$t" == *pretty* ]] && flags="--pretty-errors"
+  if [ ! -f "$b.expect" ]; then echo "FAIL $t [check]: no $b.expect" > "$D/$k.chk"; return; fi
+  ./quartz check $flags "$t" > "$D/$k.chk.out" 2>&1; rc=$?
+  if [[ "$t" != *_err* && $rc -ne 0 ]]; then { echo "FAIL $t [check]: exited $rc"; tail -5 "$D/$k.chk.out"; } > "$D/$k.chk"; return; fi
+  if [[ "$t" == *_err* && $rc -eq 0 ]]; then echo "FAIL $t [check]: expected an error" > "$D/$k.chk"; return; fi
+  if cmp -s "$b.expect" "$D/$k.chk.out"; then echo pass > "$D/$k.chk"
+  else { echo "FAIL $t [check]"; diff "$b.expect" "$D/$k.chk.out" | head -12; } > "$D/$k.chk"; fi
+}
+export -f mode residue check_test; export D
+files=(); chk_files=()
+if [ $# -gt 0 ]; then
+  for a in "$@"; do
+    if [[ "$a" == tests/check/* ]]; then chk_files+=("$a"); else files+=("$a"); fi
+  done
+else
+  files=(tests/*.qasm tests/*.qz)
+  chk_files=(tests/check/*.qz)
+fi
 J=${JOBS:-$(nproc)}
-for i in "${!files[@]}"; do printf '%s\0%s\0' "${files[$i]}" "$i"; done | xargs -0 -n2 -P "$J" bash -c 'residue "$1" "$2"' _
-for i in "${!files[@]}"; do for j in "${!MODES[@]}"; do printf '%s\0%s\0%s\0%s\0' "${files[$i]}" "$i" "${MODES[$j]}" "$j"; done; done |
-  xargs -0 -n4 -P "$J" bash -c 'mode "$1" "$2" "$3" "$4"' _
+if [ ${#files[@]} -gt 0 ]; then
+  for i in "${!files[@]}"; do printf '%s\0%s\0' "${files[$i]}" "$i"; done | xargs -0 -n2 -P "$J" bash -c 'residue "$1" "$2"' _
+  for i in "${!files[@]}"; do for j in "${!MODES[@]}"; do printf '%s\0%s\0%s\0%s\0' "${files[$i]}" "$i" "${MODES[$j]}" "$j"; done; done |
+    xargs -0 -n4 -P "$J" bash -c 'mode "$1" "$2" "$3" "$4"' _
+fi
+if [ ${#chk_files[@]} -gt 0 ]; then
+  for i in "${!chk_files[@]}"; do printf '%s\0%s\0' "${chk_files[$i]}" "$i"; done | xargs -0 -n2 -P "$J" bash -c 'check_test "$1" "$2"' _
+fi
 pass=0; fail=0
 for i in "${!files[@]}"; do
   for f in "$D/$i.r" "$D/$i".m*; do
     [ -f "$f" ] || continue
     if [ "$(cat "$f")" == pass ]; then pass=$((pass+1)); else cat "$f"; fail=$((fail+1)); fi
   done
+done
+for i in "${!chk_files[@]}"; do
+  f="$D/$i.chk"
+  [ -f "$f" ] || continue
+  if [ "$(cat "$f")" == pass ]; then pass=$((pass+1)); else cat "$f"; fail=$((fail+1)); fi
 done
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

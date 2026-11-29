@@ -108,41 +108,6 @@ c.unit svm = do
     nil
   end
 
-  export fun svm_thread(p: ptr Proto): ptr void =
-    if p.cfunc != null then return p.entry end
-    let n = p.ncode
-    var (ptr u64) code = null
-    scoped S0:
-      var pos = grow_on S0 PosVec (i32 (n + u32 1))
-      pos:resize_zero (i32 (n + u32 1))
-      let eh = svm_entry_handler (int (p.nargs))
-      var u32 at = u32 1 + u32 (svm_nops_of eh)
-      var u32 pc = 0
-      for pc < n do
-        let ins = bc_decode(p.code, pc)
-        pos.data[pc] = at
-        at = at + u32 1 + u32 (svm_nops_of (handler(p, pc, ins)))
-        pc = pc + u32 (ins.len)
-      end
-      code = (ptr u64) (malloc (sizeof u64 * usize at))
-      oom_check code
-      var Ins none = zero
-      code[0] = svm_fn_of eh
-      put(code, u32 0, eh, p, none, u32 0, pos.data)
-      pc = u32 0
-      for pc < n do
-        let ins = bc_decode(p.code, pc)
-        let next = pc + u32 (ins.len)
-        let h = handler(p, pc, ins)
-        let dst = pos.data[pc]
-        code[dst] = svm_fn_of h
-        put(code, dst, h, p, ins, next, pos.data)
-        pc = next
-      end
-    end
-    (ptr void) code
-  end
-
   fun branch_target(p, pc, ins) = c.within do
     let pv = p; let pcv = pc; let iv = ins
     let cls = int (bc_info[iv.op].cls)
@@ -151,6 +116,69 @@ c.unit svm = do
       res = i64 pcv + i64 (iv.len) + i64 (iv.a)
     end
     res
+  end
+
+  export fun svm_thread(p: ptr Proto): ptr void =
+    if p.cfunc != null then return p.entry end
+    if p.svm != null then return (ptr void) (p.svm.code) end
+    let n = p.ncode
+    let sc = (ptr SymCode) (calloc(usize 1, sizeof SymCode)); oom_check sc
+    sc.at  = (ptr u32) (malloc (sizeof u32 * usize (n + u32 1))); oom_check (sc.at)
+    sc.hid = (ptr i16) (calloc(usize (n + u32 1), sizeof i16)); oom_check (sc.hid)
+    sc.hdr = (ptr u8)  (calloc(usize (n + u32 1), usize 1));   oom_check (sc.hdr)
+    for i in range(u32 0, n + u32 1) do sc.at[i] = lit(u32, "~0u") end
+
+    let eh = svm_entry_handler (int (p.nargs))
+    var u32 at = u32 1 + u32 (svm_nops_of eh)
+    var u32 pc = 0
+    for pc < n do
+      let ins = bc_decode(p.code, pc)
+      let t = branch_target(p, pc, ins)
+      if t >= i64 0 and t <= i64 pc then sc.hdr[t] = u8 1 end
+      sc.at[pc] = at
+      let h = handler(p, pc, ins)
+      sc.hid[pc] = i16 h
+      at = at + u32 1 + u32 (svm_nops_of h)
+      pc = pc + u32 (ins.len)
+    end
+    sc.n    = at
+    sc.code = (ptr u64) (malloc (sizeof u64 * usize at)); oom_check (sc.code)
+    sc.rev  = (ptr u32) (calloc(usize at, sizeof u32));  oom_check (sc.rev)
+    var Ins none = zero
+    sc.code[0] = svm_fn_of eh
+    sc.rev[0]  = u32 1
+    put(sc.code, u32 0, eh, p, none, u32 0, sc.at)
+    pc = u32 0
+    for pc < n do
+      let ins = bc_decode(p.code, pc)
+      let next = pc + u32 (ins.len)
+      let h = int (sc.hid[pc])
+      let dst = sc.at[pc]
+      sc.code[dst] = svm_fn_of h
+      sc.rev[dst]  = pc + u32 1
+      put(sc.code, dst, h, p, ins, next, sc.at)
+      pc = next
+    end
+    p.svm = sc
+    (ptr void) (sc.code)
+  end
+
+  export fun svm_pc_of_ip(p: ptr (const Proto), w: uintptr, out_pc: ptr u32): int =
+    if p == null or p.svm == null or w == uintptr 0 then return 0 end
+    let sc = p.svm
+    let lo = uintptr (sc.code)
+    let hi = uintptr (sc.code + sc.n)
+    if w < lo or w >= hi then return 0 end
+    var i32 idx = i32 ((w - lo) >> 3)
+    for idx >= i32 0 do
+      let r = sc.rev[idx] & ~lit(u32, "SYMC_LEADER")
+      if r != u32 0 then
+        if out_pc != null then out_pc[0] = r - u32 1 end
+        return 1
+      end
+      idx = idx - i32 1
+    end
+    0
   end
 
   export fun svm_thread_sym(p: ptr Proto): ptr SymCode =

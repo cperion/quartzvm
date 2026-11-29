@@ -72,6 +72,13 @@ typedef struct U8Vec {
   int stk;
 } U8Vec;
 
+typedef struct U64Vec {
+  uint64_t *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} U64Vec;
+
 typedef struct MetaObjs {
   MetaObj *data;
   int32_t len;
@@ -116,6 +123,11 @@ typedef struct FnSrc {
   int over;
   int lend[16];
   int nlend;
+  uint64_t decl_span;
+  uint32_t decl_line;
+  uint32_t body_len;
+  LocalDbg *loc_dbg;
+  int nloc_dbg;
 } FnSrc;
 
 typedef struct FnSrcs {
@@ -141,6 +153,11 @@ __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) static void die(
 __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void asm_die(const char *fmt, ...);
 void asm_set_loc(const char *file, int line);
 int asm_get_line(void);
+void asm_set_span(uint64_t sp);
+uint64_t asm_get_span(void);
+void asm_set_gen_span(uint64_t sp);
+uint64_t asm_get_gen_span(void);
+void asm_fn_set_dbg(int fid, uint64_t decl_span, uint32_t body_len, LocalDbg *locals, int nlocals);
 int asm_find_global(const char *s);
 uint32_t asm_add_global(const char *s, int isconst);
 uint32_t asm_global(const char *name);
@@ -185,6 +202,15 @@ static inline void CStrs_push(CStrs *g, char *v);
 static inline void U8Vec_push(U8Vec *g, uint8_t v);
 __attribute__((noinline)) static Proto *ProtoPool_alloc(ProtoPool *p);
 static inline void ProtosP_push(ProtosP *g, Proto *v);
+static inline U64Vec U64Vec_new(int stk, int32_t cap);
+static inline void U64Vec_push(U64Vec *g, uint64_t v);
+static inline void PbItems_free(PbItems *g);
+static inline void Labels_free(Labels *g);
+static inline void Ints_free(Ints *g);
+static inline void Lits_free(Lits *g);
+static inline void CStrs_trunc(CStrs *g, int32_t n);
+static inline void U8Vec_trunc(U8Vec *g, int32_t n);
+static inline void ProtosP_trunc(ProtosP *g, int32_t n);
 static inline void MetaObjs_push(MetaObjs *g, MetaObj v);
 static inline void FnSrcs_push(FnSrcs *g, FnSrc v);
 static inline void PbItems_trunc(PbItems *g, int32_t n);
@@ -198,6 +224,7 @@ __attribute__((noinline)) static void U8Vec_grow(U8Vec *g, int32_t need);
 static inline ProtoPoolPage ProtoPoolPage_new(int stk, int32_t cap);
 static inline void ProtoPoolPages_push(ProtoPoolPages *g, ProtoPoolPage v);
 __attribute__((noinline)) static void ProtosP_grow(ProtosP *g, int32_t need);
+__attribute__((noinline)) static void U64Vec_grow(U64Vec *g, int32_t need);
 __attribute__((noinline)) static void MetaObjs_grow(MetaObjs *g, int32_t need);
 __attribute__((noinline)) static void FnSrcs_grow(FnSrcs *g, int32_t need);
 __attribute__((noinline)) static void PbItems_grow(PbItems *g, int32_t need);
@@ -216,8 +243,12 @@ static MetaObjs g_meta_objs = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_
 static ProtoPool g_proto_pool = { .pages = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .len = 0, .stk = -1 };
 static pthread_mutex_t g_proto_mu = PTHREAD_MUTEX_INITIALIZER;
 static const char *g_path = NULL;
+static uint16_t g_file_id = (uint16_t)0;
 static int g_line = 0;
+static uint64_t g_span = (uint64_t)0;
+static uint64_t g_gen_span = (uint64_t)0;
 static int g_begun = 0;
+static int32_t g_base_nprotos = (int32_t)0;
 static inline size_t cstk_used_id(int id) {
   CStack *s = &t_cstk[id];
   if (s->slab == NULL) {
@@ -270,6 +301,24 @@ static inline void cstk_rewind(int id, CStackMark m) {
 }
 
 __attribute__((noreturn)) static void v_die(const char *fmt, va_list ap) {
+  if (diag_collecting() != 0) {
+    char buf[512] = {0};
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    uint64_t sp = ((g_span != (uint64_t)0) && (SPAN_FILE((uint64_t)g_span) != (uint16_t)0)) ? g_span : MK_SPAN((uint16_t)(uint16_t)0, (uint32_t)(uint32_t)g_line, (uint16_t)(uint16_t)0);
+    diag_emit((uint8_t)SEV_ERR, (uint8_t)DK_SYNTAX, sp, g_gen_span, (uint64_t)0, buf, NULL);
+    if (t_errjmp != NULL) {
+      vm_longjmp(t_errjmp, t_err_unw, 1);
+    }
+    exit(2);
+  }
+  if ((diag_is_pretty() != 0) && (g_span != (uint64_t)0)) {
+    int color = diag_is_color();
+    fprintf(stderr, "%serror%s: ", (color != 0) ? "\x1b[1;31m" : (const char *)"", (color != 0) ? "\x1b[0m" : (const char *)"");
+    vfprintf(stderr, fmt, ap);
+    fputc(10, stderr);
+    diag_render_snippet(stderr, g_span, (uint8_t)SEV_ERR, NULL);
+    exit(2);
+  }
   fprintf(stderr, "%s:%d: ", (g_path != NULL) ? g_path : "<asm>", g_line);
   vfprintf(stderr, fmt, ap);
   fputc(10, stderr);
@@ -291,12 +340,78 @@ __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void asm_die(con
 void asm_set_loc(const char *file, int line) {
   if (file != NULL) {
     g_path = file;
+    g_file_id = src_intern_path(file);
   }
   g_line = line;
+  g_span = ((line > 0) && (g_file_id != (uint16_t)0)) ? src_line_span(g_file_id, (uint32_t)line) : (uint64_t)0;
 }
 
 int asm_get_line(void) {
   return g_line;
+}
+
+void asm_set_span(uint64_t sp) {
+  g_span = sp;
+  if (sp != (uint64_t)0) {
+    uint16_t fid = SPAN_FILE((uint64_t)sp);
+    if (fid != (uint16_t)0) {
+      g_file_id = fid;
+      g_path = src_path(fid);
+    }
+  }
+}
+
+uint64_t asm_get_span(void) {
+  return g_span;
+}
+
+void asm_set_gen_span(uint64_t sp) {
+  g_gen_span = sp;
+}
+
+uint64_t asm_get_gen_span(void) {
+  return g_gen_span;
+}
+
+void asm_fn_set_dbg(int fid, uint64_t decl_span, uint32_t body_len, LocalDbg *locals, int nlocals) {
+  FnSrc *f = &g_fns.data[fid];
+  f->decl_span = decl_span;
+  f->body_len = body_len;
+  if (decl_span != (uint64_t)0) {
+    uint32_t ln = (uint32_t)0;
+    const char *_ = span_resolve(decl_span, &ln, NULL, NULL);
+    (void)_;
+    if (ln != (uint32_t)0) {
+      f->decl_line = ln;
+    }
+  }
+  if (f->loc_dbg != NULL) {
+    free(f->loc_dbg);
+    f->loc_dbg = NULL;
+    f->nloc_dbg = 0;
+  }
+  if ((locals != NULL) && (nlocals > 0)) {
+    LocalDbg *copy = (LocalDbg *)malloc((size_t)nlocals * sizeof(LocalDbg));
+    if (copy == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    memcpy(copy, locals, (size_t)nlocals * sizeof(LocalDbg));
+    f->loc_dbg = copy;
+    f->nloc_dbg = nlocals;
+  }
+  if ((f->proto != NULL) && (f->proto->dbg != NULL)) {
+    ProtoDbg *d = f->proto->dbg;
+    if (decl_span != (uint64_t)0) {
+      d->file_id = SPAN_FILE((uint64_t)decl_span);
+      d->anchor = SPAN_OFF((uint64_t)decl_span);
+      d->decl_len = SPAN_LEN((uint64_t)decl_span);
+    }
+    if (f->decl_line != (uint32_t)0) {
+      d->decl_line = f->decl_line;
+    }
+    d->body_len = body_len;
+  }
 }
 
 int asm_find_global(const char *s) {
@@ -437,11 +552,30 @@ void asm_fn_make_proto(int i) {
   if (f->vararg != 0) {
     P.has_vararg = (uint8_t)1;
   }
-  p->src_file = g_path;
-  p->src_line = (uint32_t)g_line;
   Proto *pv = p;
-  pv->id = (uint16_t)g_protos.len;
-  ProtosP_push(&g_protos, pv);
+  if (pv->dbg == NULL) {
+    ProtoDbg *d = (ProtoDbg *)calloc((size_t)1, sizeof(ProtoDbg));
+    if (d == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    pv->dbg = d;
+  }
+  ProtoDbg *d = pv->dbg;
+  if (f->decl_span != (uint64_t)0) {
+    d->file_id = SPAN_FILE((uint64_t)f->decl_span);
+    d->anchor = SPAN_OFF((uint64_t)f->decl_span);
+    d->decl_len = SPAN_LEN((uint64_t)f->decl_span);
+  } else {
+    if (g_file_id != (uint16_t)0) {
+      d->file_id = g_file_id;
+    }
+  }
+  d->decl_line = (f->decl_line != (uint32_t)0) ? f->decl_line : (uint32_t)g_line;
+  d->body_len = f->body_len;
+  Proto *pv_1 = p;
+  pv_1->id = (uint16_t)g_protos.len;
+  ProtosP_push(&g_protos, pv_1);
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
   P.gnames = g_gnames.data;
@@ -530,6 +664,193 @@ void asm_fn_link(int i) {
     }
     p->consts[i_1] = res;
   }
+  if (p->dbg == NULL) {
+    ProtoDbg *d = (ProtoDbg *)calloc((size_t)1, sizeof(ProtoDbg));
+    if (d == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    p->dbg = d;
+  }
+  ProtoDbg *d = p->dbg;
+  if (f->decl_span != (uint64_t)0) {
+    d->file_id = SPAN_FILE((uint64_t)f->decl_span);
+    d->anchor = SPAN_OFF((uint64_t)f->decl_span);
+    d->decl_len = SPAN_LEN((uint64_t)f->decl_span);
+  } else {
+    if (g_file_id != (uint16_t)0) {
+      d->file_id = g_file_id;
+    }
+  }
+  d->decl_line = (f->decl_line != (uint32_t)0) ? f->decl_line : (uint32_t)g_line;
+  d->body_len = f->body_len;
+  ProtoDbg *d_1 = p->dbg;
+  if (d_1->pc_rel != NULL) {
+    free(d_1->pc_rel);
+    d_1->pc_rel = NULL;
+  }
+  if (d_1->ext_spans != NULL) {
+    free(d_1->ext_spans);
+    d_1->ext_spans = NULL;
+    d_1->next_ext = (uint16_t)0;
+  }
+  if (d_1->gen_span != NULL) {
+    free(d_1->gen_span);
+    d_1->gen_span = NULL;
+  }
+  if (d_1->locals != NULL) {
+    free(d_1->locals);
+    d_1->locals = NULL;
+    d_1->nloc_dbg = (uint16_t)0;
+  }
+  if ((f->loc_dbg != NULL) && (f->nloc_dbg > 0)) {
+    LocalDbg *lc = (LocalDbg *)malloc((size_t)f->nloc_dbg * sizeof(LocalDbg));
+    if (lc == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    memcpy(lc, f->loc_dbg, (size_t)f->nloc_dbg * sizeof(LocalDbg));
+    d_1->locals = lc;
+    d_1->nloc_dbg = (uint16_t)f->nloc_dbg;
+  }
+  if ((d_1->file_id == (uint16_t)0) && (f->items.len > (int32_t)0)) {
+    for (int32_t i_1 = (int32_t)0; i_1 < f->items.len; i_1++) {
+      uint64_t sp = f->items.data[i_1].span;
+      if ((sp != (uint64_t)0) && (SPAN_FILE((uint64_t)sp) != (uint16_t)0)) {
+        d_1->file_id = SPAN_FILE((uint64_t)sp);
+        d_1->anchor = SPAN_OFF((uint64_t)sp);
+        break;
+      }
+    }
+  }
+  uint32_t nc = p->ncode;
+  d_1->pc_rel = (uint32_t *)calloc((size_t)(nc + (uint32_t)1), sizeof(uint32_t));
+  if (d_1->pc_rel == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  CStackMark mark = cstk_mark(0);
+  U64Vec exts = U64Vec_new(0, 0);
+  int has_gen = 0;
+  for (int32_t i_1 = (int32_t)0; i_1 < f->items.len; i_1++) {
+    PbItem *it = &f->items.data[i_1];
+    if (it->gen_span != (uint64_t)0) {
+      has_gen = 1;
+    }
+    uint32_t rel = (uint32_t)0;
+    uint64_t sp = it->span;
+    if (sp != (uint64_t)0) {
+      if ((SPAN_FILE((uint64_t)sp) == d_1->file_id) && (SPAN_LEN((uint64_t)sp) != (uint16_t)0) && (SPAN_OFF((uint64_t)sp) >= d_1->anchor) && ((SPAN_OFF((uint64_t)sp) - d_1->anchor) < (uint32_t)1048576)) {
+        uint32_t sl = (SPAN_LEN((uint64_t)sp) < (uint16_t)4094) ? (uint32_t)SPAN_LEN((uint64_t)sp) : (uint32_t)4094;
+        rel = ((SPAN_OFF((uint64_t)sp) - d_1->anchor) << 12) | ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+      } else {
+        int eidx = -1;
+        if ((exts.len > (int32_t)0) && (exts.data[exts.len - (int32_t)1] == sp)) {
+          eidx = (int)(exts.len - (int32_t)1);
+        } else {
+          if (exts.len < (int32_t)65534) {
+            eidx = (int)exts.len;
+            U64Vec_push(&exts, sp);
+          }
+        }
+        if (eidx >= 0) {
+          rel = ((uint32_t)eidx << 12) | (uint32_t)4095;
+        }
+      }
+    }
+    if (it->pos < nc) {
+      d_1->pc_rel[it->pos] = rel;
+      if ((it->is_long != 0) && ((it->pos + (uint32_t)1) < nc)) {
+        d_1->pc_rel[it->pos + (uint32_t)1] = rel;
+      }
+    }
+  }
+  if (exts.len > (int32_t)0) {
+    uint64_t *eb = (uint64_t *)malloc((size_t)exts.len * sizeof(uint64_t));
+    if (eb == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    memcpy(eb, exts.data, (size_t)exts.len * sizeof(uint64_t));
+    d_1->ext_spans = eb;
+    d_1->next_ext = (uint16_t)exts.len;
+  }
+  if (has_gen != 0) {
+    d_1->gen_span = (uint64_t *)calloc((size_t)(nc + (uint32_t)1), sizeof(uint64_t));
+    if (d_1->gen_span == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    for (int32_t i_1 = (int32_t)0; i_1 < f->items.len; i_1++) {
+      PbItem *it = &f->items.data[i_1];
+      if ((it->gen_span != (uint64_t)0) && (it->pos < nc)) {
+        d_1->gen_span[it->pos] = it->gen_span;
+        if ((it->is_long != 0) && ((it->pos + (uint32_t)1) < nc)) {
+          d_1->gen_span[it->pos + (uint32_t)1] = it->gen_span;
+        }
+      }
+    }
+  }
+  cstk_rewind(0, mark);
+  uint64_t h = 14695981039346656037ull;
+  uint64_t xv = (uint64_t)(((uint64_t)p->nargs << 24) | ((uint64_t)p->nupv << 16) | ((uint64_t)p->vararg << 8) | (uint64_t)p->over);
+  uint64_t r = h;
+  for (int i_1 = 0; i_1 < 8; i_1++) {
+    r = (r ^ ((xv >> i_1 * 8) & (uint64_t)255)) * 1099511628211ull;
+  }
+  h = r;
+  uint64_t xv_1 = (uint64_t)(uint64_t)p->ncode;
+  uint64_t r_1 = h;
+  for (int i_1 = 0; i_1 < 8; i_1++) {
+    r_1 = (r_1 ^ ((xv_1 >> i_1 * 8) & (uint64_t)255)) * 1099511628211ull;
+  }
+  h = r_1;
+  for (uint32_t i_1 = (uint32_t)0; i_1 < p->ncode; i_1++) {
+    uint16_t w = p->code[i_1];
+    h = (h ^ (uint64_t)(w & (uint16_t)255)) * 1099511628211ull;
+    h = (h ^ (uint64_t)(w >> 8)) * 1099511628211ull;
+  }
+  uint64_t xv_2 = (uint64_t)(uint64_t)p->nconsts;
+  uint64_t r_2 = h;
+  for (int i_1 = 0; i_1 < 8; i_1++) {
+    r_2 = (r_2 ^ ((xv_2 >> i_1 * 8) & (uint64_t)255)) * 1099511628211ull;
+  }
+  h = r_2;
+  for (uint32_t i_1 = (uint32_t)0; i_1 < p->nconsts; i_1++) {
+    Val cv = p->consts[i_1];
+    if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cv))->h.aux & 255u) == GK_U8)) {
+      ObjGrow *sg = (ObjGrow *)AS_PTR(cv);
+      uint64_t xv_3 = (uint64_t)(uint64_t)sg->len;
+      uint64_t r_3 = h;
+      for (int i_2 = 0; i_2 < 8; i_2++) {
+        r_3 = (r_3 ^ ((xv_3 >> i_2 * 8) & (uint64_t)255)) * 1099511628211ull;
+      }
+      h = r_3;
+      const uint8_t *sb = (const uint8_t *)sg->data;
+      for (uint32_t i_2 = (uint32_t)0; i_2 < sg->len; i_2++) {
+        h = (h ^ (uint64_t)sb[i_2]) * 1099511628211ull;
+      }
+    } else {
+      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
+        Proto *cq = ((ObjClosure *)AS_PTR(cv))->proto;
+        uint64_t ch = ((cq != NULL) && (cq->dbg != NULL)) ? cq->dbg->code_hash : (uint64_t)0;
+        uint64_t xv_3 = (uint64_t)ch;
+        uint64_t r_3 = h;
+        for (int i_2 = 0; i_2 < 8; i_2++) {
+          r_3 = (r_3 ^ ((xv_3 >> i_2 * 8) & (uint64_t)255)) * 1099511628211ull;
+        }
+        h = r_3;
+      } else {
+        uint64_t xv_3 = (uint64_t)cv;
+        uint64_t r_3 = h;
+        for (int i_2 = 0; i_2 < 8; i_2++) {
+          r_3 = (r_3 ^ ((xv_3 >> i_2 * 8) & (uint64_t)255)) * 1099511628211ull;
+        }
+        h = r_3;
+      }
+    }
+  }
+  d_1->code_hash = h;
   bc_verify_proto(p, P.nglobals);
   if (p->mutates_upv != (uint8_t)0) {
     P.upv_immutable = (uint8_t)0;
@@ -554,7 +875,45 @@ const MetaObj *asm_meta_objs(int *out_n) {
 
 void asm_begin(const char *path) {
   g_path = path;
+  g_file_id = src_intern_path(path);
+  g_line = 0;
+  g_span = (uint64_t)0;
+  g_gen_span = (uint64_t)0;
   if (g_begun != 0) {
+    for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+      FnSrc *f = &g_fns.data[i];
+      PbItems_free(&f->items);
+      Labels_free(&f->labels);
+      Ints_free(&f->lbl_item);
+      Lits_free(&f->lits);
+      Ints_free(&f->nmap);
+      if (f->loc_dbg != NULL) {
+        free(f->loc_dbg);
+        f->loc_dbg = NULL;
+      }
+    }
+    g_fns.len = (int32_t)0;
+    for (int32_t i = (int32_t)1; i < g_gnames.len; i++) {
+      free(g_gnames.data[i]);
+      g_globals[i] = V_NIL;
+    }
+    CStrs_trunc(&g_gnames, (int32_t)(int32_t)1);
+    U8Vec_trunc(&g_gconst, (int32_t)(int32_t)1);
+    U8Vec_trunc(&g_gonce, (int32_t)(int32_t)1);
+    ProtosP_trunc(&g_protos, (int32_t)g_base_nprotos);
+    P.entry = NULL;
+    P.has_meta = (uint8_t)0;
+    P.has_meta_root = (uint8_t)0;
+    P.upv_immutable = (uint8_t)1;
+    P.has_vararg = (uint8_t)0;
+    P.nsyms = sym_count();
+    P.protos = g_protos.data;
+    P.nprotos = (int)g_protos.len;
+    P.gnames = g_gnames.data;
+    P.gconst = g_gconst.data;
+    P.gonce = g_gonce.data;
+    P.nglobals = (uint32_t)g_gnames.len;
+    g_prog = &P;
     return;
   }
   g_begun = 1;
@@ -564,6 +923,7 @@ void asm_begin(const char *path) {
   control_init(root);
   io_init(root);
   ffi_init(root);
+  diag_init(root);
   vm_set_field(root, "micro", MKPTR(micro_init()));
   g_globals[gm] = MKPTR(root);
   g_meta_objs.len = (int32_t)0;
@@ -621,6 +981,7 @@ void asm_begin(const char *path) {
     }
     qi = qi + 1;
   }
+  g_base_nprotos = g_protos.len;
   P.upv_immutable = (uint8_t)1;
   P.nsyms = sym_count();
   P.protos = g_protos.data;
@@ -690,7 +1051,7 @@ int asm_fn_open(const char *name, int nargs, int nupv, int vararg, int over) {
 }
 
 int asm_fn_decl_qasm(const char *name, int nargs, int nupv, int vararg, int over, int is_body, int line) {
-  g_line = line;
+  asm_set_loc(NULL, line);
   int i = asm_find_fn(name);
   if (is_body == 0) {
     if (i >= 0) {
@@ -721,6 +1082,8 @@ int asm_fn_decl_qasm(const char *name, int nargs, int nupv, int vararg, int over
     f->vararg = vararg;
     f->over = over;
     f->shell = 1;
+    f->decl_line = (uint32_t)line;
+    f->decl_span = g_span;
     return i;
   }
   if (i >= 0) {
@@ -742,6 +1105,16 @@ int asm_fn_decl_qasm(const char *name, int nargs, int nupv, int vararg, int over
       f->over = over;
     }
     f->shell = 0;
+    f->decl_line = (uint32_t)line;
+    f->decl_span = g_span;
+    if ((f->proto != NULL) && (f->proto->dbg != NULL)) {
+      f->proto->dbg->decl_line = (uint32_t)line;
+      if (g_span != (uint64_t)0) {
+        f->proto->dbg->file_id = SPAN_FILE((uint64_t)g_span);
+        f->proto->dbg->anchor = SPAN_OFF((uint64_t)g_span);
+        f->proto->dbg->decl_len = SPAN_LEN((uint64_t)g_span);
+      }
+    }
     f->items.len = (int32_t)0;
     f->labels.len = (int32_t)0;
     f->lbl_item.len = (int32_t)0;
@@ -777,6 +1150,8 @@ int asm_fn_decl_qasm(const char *name, int nargs, int nupv, int vararg, int over
   f->vararg = (vararg >= 0) ? vararg : 0;
   f->over = (over >= 0) ? over : 0;
   f->shell = 0;
+  f->decl_line = (uint32_t)line;
+  f->decl_span = g_span;
   return i;
 }
 
@@ -896,7 +1271,7 @@ void asm_fn_op(int fid, int op, int32_t a) {
   int opv = op;
   int32_t av = a;
   int kv = (int)bc_info[op].kind;
-  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0, .span = g_span, .gen_span = g_gen_span };
   if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
     if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
       die("immediate %d out of range (use a constant)", (int)av);
@@ -914,7 +1289,7 @@ void asm_fn_op(int fid, int op, int32_t a) {
 }
 
 void asm_fn_op_raw(int fid, int op, int32_t a, int line) {
-  g_line = line;
+  asm_set_loc(NULL, line);
   asm_fn_op(fid, op, a);
 }
 
@@ -923,7 +1298,7 @@ void asm_fn_opr(int fid, int op, int reg, int32_t a) {
   int opv = op + reg;
   int32_t av = a;
   int kv = (int)bc_info[op].kind;
-  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0, .span = g_span, .gen_span = g_gen_span };
   if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
     if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
       die("immediate %d out of range (use a constant)", (int)av);
@@ -978,7 +1353,7 @@ void asm_fn_jmp(int fid, int op, int lbl) {
   int32_t av = (int32_t)0;
   int kv = ARG_J;
   int ls = slot;
-  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = ls, .is_long = 0, .pos = (uint32_t)0 };
+  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = ls, .is_long = 0, .pos = (uint32_t)0, .span = g_span, .gen_span = g_gen_span };
   if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
     if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
       die("immediate %d out of range (use a constant)", (int)av);
@@ -1021,7 +1396,7 @@ void asm_fn_jmp_name(int fid, int op, const char *lbl) {
   int32_t av = (int32_t)0;
   int kv = ARG_J;
   int ls = slot;
-  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = ls, .is_long = 0, .pos = (uint32_t)0 };
+  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = ls, .is_long = 0, .pos = (uint32_t)0, .span = g_span, .gen_span = g_gen_span };
   if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
     if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
       die("immediate %d out of range (use a constant)", (int)av);
@@ -1341,6 +1716,88 @@ static inline void ProtosP_push(ProtosP *g, Proto *v) {
   g->len = g->len + (int32_t)1;
 }
 
+static inline U64Vec U64Vec_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (U64Vec){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(uint64_t);
+  uint64_t *data = NULL;
+  if (stk < 0) {
+    data = (uint64_t *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (uint64_t *)cstk_alloc(stk, nbytes);
+  }
+  return (U64Vec){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void U64Vec_push(U64Vec *g, uint64_t v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    U64Vec_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+static inline void PbItems_free(PbItems *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
+}
+
+static inline void Labels_free(Labels *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
+}
+
+static inline void Ints_free(Ints *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
+}
+
+static inline void Lits_free(Lits *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
+}
+
+static inline void CStrs_trunc(CStrs *g, int32_t n) {
+  const int32_t nn = (n < (int32_t)0) ? (int32_t)0 : n;
+  if (nn < g->len) {
+    g->len = nn;
+  }
+}
+
+static inline void U8Vec_trunc(U8Vec *g, int32_t n) {
+  const int32_t nn = (n < (int32_t)0) ? (int32_t)0 : n;
+  if (nn < g->len) {
+    g->len = nn;
+  }
+}
+
+static inline void ProtosP_trunc(ProtosP *g, int32_t n) {
+  const int32_t nn = (n < (int32_t)0) ? (int32_t)0 : n;
+  if (nn < g->len) {
+    g->len = nn;
+  }
+}
+
 static inline void MetaObjs_push(MetaObjs *g, MetaObj v) {
   if (__builtin_expect(!!(g->len == g->cap), 0)) {
     MetaObjs_grow(g, g->len + (int32_t)1);
@@ -1582,6 +2039,57 @@ __attribute__((noinline)) static void ProtosP_grow(ProtosP *g, int32_t need) {
   Proto **nd = (Proto **)cstk_alloc(g->stk, nbytes);
   if (g->len > (int32_t)0) {
     memcpy(nd, g->data, (size_t)g->len * sizeof(Proto *));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void U64Vec_grow(U64Vec *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(uint64_t);
+  if (g->stk < 0) {
+    uint64_t *nd = (uint64_t *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(uint64_t) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  uint64_t *nd = (uint64_t *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(uint64_t));
   }
   g->data = nd;
   g->cap = ncap;

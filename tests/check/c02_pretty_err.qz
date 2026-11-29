@@ -1,0 +1,7 @@
+-- c02_pretty_err: --pretty-errors caret underlining, secondary annotation note & guarded warning
+let o = [ a = 1 ]
+let d = o.
+fun accept_str(s: str): int = s.len
+fun pass_int(n: int): int = accept_str n
+fun gmod(x: int): int = if x > 10 then 1 % 0 else x end
+print (gmod 5)

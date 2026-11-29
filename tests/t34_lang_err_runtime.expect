@@ -1,2 +1,2 @@
 error: attempt to add non-numbers (got int and nil)
-  at main (tests/t34_lang_err_runtime.qz:1)
+  at main (tests/t34_lang_err_runtime.qz:2)

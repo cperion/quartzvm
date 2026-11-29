@@ -539,7 +539,7 @@ tpl("GENERIC_SETI",  "das", "SPILL; vm_grow_seti(regs, $DI, $AI, $BI, fp, AU, (u
 tpl("GENERIC_PUSH",  "ds",  "SPILL; vm_grow_push(regs, $DI, $SI, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();")
 tpl("GENERIC_CHECK", "das", "SPILL; $D = vm_check_type($A, $B, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
 tpl("GENERIC_IS",    "das", "SPILL; $D = vm_is_type($A, $B, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
-tpl("ERROR_BOUNDS",  "",    "vm_error_bounds();")
+tpl("ERROR_BOUNDS",  "",    "NOTE_IP; vm_error_bounds();")
 tpl("GUARD_SHAPE",   "d",   "if (((ObjHeader*)AS_PTR($D))->aux != AU) BAIL(); NEXT();")
 tpl("GUARD_SHAPE_P", "d",   "if (((ObjHeader*)(uintptr_t)$D)->aux != AU) BAIL(); NEXT();")
 tpl("GUARD_SHAPE_K", "",    "if (((ObjHeader*)K64())->aux != AU) BAIL(); NEXT();")
@@ -582,11 +582,11 @@ tpl("ALLOC_CLOSURE", "d",
 
 tpl("LOAD_UPV",       "d",   "$D = *(Val*)((char*)g_vm.cf->closure + (intptr_t)HOLE_A); NEXT();")
 tpl("LOAD_FP_UPV",    "d",   "$D = *(Val*)((char*)AS_PTR(FPSLOT(HOLE_A)) + (intptr_t)HOLE_B); NEXT();")
-tpl("GENERIC_SETU",   "ds",  "vm_setu(AU, $D, $S); NEXT();")
+tpl("GENERIC_SETU",   "ds",  "NOTE_IP; vm_setu(AU, $D, $S); NEXT();")
 tpl("LOAD_GLOBAL",     "d",   "$D = *(Val*)(uintptr_t)HOLE_A; NEXT();")
-tpl("LOAD_GLOBAL_MUT", "d",   "if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); $D = *(Val*)(uintptr_t)HOLE_A; NEXT();")
-tpl("STORE_GLOBAL",    "d",   "if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = $D; NEXT();")
-tpl("STORE_GLOBAL_K",  "",    "if (__builtin_expect(g_is_actor, 0)) vm_error_actor_global(); *(Val*)(uintptr_t)HOLE_A = K64(); NEXT();")
+tpl("LOAD_GLOBAL_MUT", "d",   "if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } $D = *(Val*)(uintptr_t)HOLE_A; NEXT();")
+tpl("STORE_GLOBAL",    "d",   "if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = $D; NEXT();")
+tpl("STORE_GLOBAL_K",  "",    "if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = K64(); NEXT();")
 tpl("GENERIC2",       "das", "SPILL; $D = vm_prim2_m(A32, $A, $B, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
 tpl("GENERIC2_K",     "da",  "SPILL; $D = vm_prim2_m(A32, $A, K64(), regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64B()); NEXT();")
 tpl("GENERIC1",       "da",  "SPILL; $D = vm_prim1_m(A32, $A, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
@@ -598,19 +598,19 @@ tpl("JMP",            "",    "TARGET();")
 
 tpl2("CALL_STATIC", "",
   "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)K64B(); g_vm.cf = cf;\n  Val r = HOLE_TARGET(CALLEE_FP, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
-  "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)K64B(); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
+  "NOTE_IP; CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)K64B(); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
 tpl2("CALL_CLO", "d",
   "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)AS_PTR($D); g_vm.cf = cf;\n  Val r = HOLE_TARGET(CALLEE_FP, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
-  "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)AS_PTR($D); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
+  "NOTE_IP; CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)AS_PTR($D); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
 tpl2("CALL_DYN", "d",
   "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  cf->fp = fp; cf->closure = clo; g_vm.cf = cf;\n  Val r = ((VmFunc)((ProtoHead*)clo->proto)->entry)(CALLEE_FP, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
-  "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  cf->fp = fp; cf->closure = clo; g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)((ProtoHead*)clo->proto)->entry, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
+  "NOTE_IP; CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  cf->fp = fp; cf->closure = clo; g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)((ProtoHead*)clo->proto)->entry, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
 
-tpl("TAILCALL_STATIC", "",  "g_vm.cf->closure = (ObjClosure*)K64B();\n  TARGET();")
-tpl("TAILCALL_CLO",    "d", "g_vm.cf->closure = (ObjClosure*)AS_PTR($D);\n  TARGET();")
+tpl("TAILCALL_STATIC", "",  "NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)K64B();\n  TARGET();")
+tpl("TAILCALL_CLO",    "d", "NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR($D);\n  TARGET();")
 tpl2("TAILCALL_DYN",   "d",
   "ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  t2 = (Val)(uintptr_t)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_tailcall_dyn(VM_PASS);",
-  "ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  ip = (const uint64_t*)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
+  "NOTE_IP_CLR; ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  ip = (const uint64_t*)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
 
 tpl("RET",      "", "g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;")
 tpl("RET_0",    "", "g_vm.cf = g_vm.cf - 1; g_vm.nrets = 0; return V_NIL;")
@@ -645,7 +645,8 @@ tpl("LOAD_RET",    "d",  "$D = AU < g_vm.nrets ? g_vm.rets[AU] : V_NIL; NEXT();"
 tpl("LOAD_NRETS",  "d",  "$D = (uint32_t)g_vm.nrets; NEXT();")
 tpl("GENERIC_ITER", "ds", "SPILL; $D = vm_iter_init($S, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
 tpl("CALL_C", "", "SPILL; GcRoots _r = { regs, (uint32_t)((1u << AU) - 1u), fp, 0, 0, 0 }; g_vm.nrets = 1; r0 = ((BuiltinFn)K64())(regs, (int)AU, &_r); g_vm.cf = g_vm.cf - 1; return r0;")
-tpl("ERROR_TYPE", "", "vm_error_type();")
+tpl("ERROR_TYPE", "", "NOTE_IP; vm_error_type();")
+tpl("ERROR_HOLE", "", "NOTE_IP; vm_error_hole();")
 
 for n = 0:
   if n <= 8 then
@@ -664,8 +665,8 @@ end
 tpl("PROLOGUE", "", "uint32_t n = AU;\n  if (__builtin_expect(fp + n > g_vm.stack_limit, 0)) BAIL();\n  for (uint32_t i = 0; i < n; i++) fp[i] = V_NIL;\n  NEXT();")
 tpl2("LAZY_STUB", "",
   "g_vm.pending_stub = (void*)K64(); VM_MUSTTAIL return vm_resolve_tramp(VM_PASS);",
-  "SPILL; const uint64_t* nip = (const uint64_t*)jit_resolve((void*)K64(), regs, fp); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
-tpl("ERROR_STACK", "", "vm_error_stack();")
+  "SPILL; double _fregs[8] = { f0, f1, f2, f3, f4, f5, f6, f7 }; const uint64_t* nip = (const uint64_t*)jit_resolve((void*)K64(), regs, fp, _fregs); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
+tpl("ERROR_STACK", "", "NOTE_IP; vm_error_stack();")
 
 -- 3b. Superinstructions
 tpl("FIELD_ADD_RI", "ds",
@@ -1088,6 +1089,9 @@ sv_def("scope_exit", "SVS_AUDIT", 4, fun (b, d, k, v, ps) do
   let sk = if v == 1 or v == 3 then "1" else "0" end
   sv_add(ps, (if v >= 2 then "SCOPE_EXIT_AUD_" else "SCOPE_EXIT_" end) .. sk, [ ], [ A = "(8 * ({a} >> 1))" ])
 end)
+sv_def("hole", "SVS_NONE", 1, fun (b, d, k, v, ps) do
+  sv_add(ps, "ERROR_HOLE", [ ], [ ])
+end)
 -- a proto's entry, for nargs = v: clear the frame (locals and save slots), then the registers past the arguments
 fun sv_entry(v, ps) =
   sv_bail(sv_add(ps, "PROLOGUE", [ ], [ A = SV_EXT ]), "stack")
@@ -1235,9 +1239,11 @@ fun make_prelude is_jit =
   end
   let r7s = if is_jit then "r7" else "g_r7" end
   let post_r7 = if is_jit then "\"=r\"(r7), " else "" end
+  let note_ip = if is_jit then "#define NOTE_IP ((void)0)\n#define NOTE_IP_CLR ((void)0)\n" else "#define NOTE_IP (g_vm.frame_ips[g_vm.cf - g_vm.cf_base] = ip)\n#define NOTE_IP_CLR (g_vm.frame_ips[g_vm.cf - g_vm.cf_base] = 0)\n" end
+  let spill_ip = if is_jit then "" else "NOTE_IP; " end
   let ffi_args = "uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double"
-  hdr ..
-  "#define SPILL  Val regs[11] = { r0, r1, r2, r3, r4, r5, r6, " .. r7s .. ", t0, t1, t2 }\n" ..
+  hdr .. note_ip ..
+  "#define SPILL  " .. spill_ip .. "Val regs[11] = { r0, r1, r2, r3, r4, r5, r6, " .. r7s .. ", t0, t1, t2 }\n" ..
   "#define RELOAD r0 = regs[0]; r1 = regs[1]; r2 = regs[2]; r3 = regs[3]; r4 = regs[4]; r5 = regs[5]; \\\n" ..
   "               r6 = regs[6]; " .. r7s .. " = regs[7]; t0 = regs[8]; t1 = regs[9]; t2 = regs[10]\n" ..
   "#define POSTCALL(r) do { fp = (g_vm.cf + 1)->fp; r0 = (r); \\\n" ..

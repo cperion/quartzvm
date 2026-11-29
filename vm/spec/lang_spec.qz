@@ -23,7 +23,7 @@ let QASM_RES = [
   "nop", "push", "pop", "dup", "drop", "swap", "mov", "ldl", "stl", "reg",
   "add", "sub", "mul", "div", "mod", "band", "bor", "bxor", "shl", "shr",
   "lt", "le", "gt", "ge", "eq", "ne", "neg", "not", "bnot", "concat",
-  "call", "call_s", "tailcall", "tailcall_s", "ret", "iter", "obj", "grow", "clo", "upv",
+  "call", "call_s", "tailcall", "tailcall_s", "ret", "iter", "obj", "grow", "clo", "upv", "hole",
   "type", "io", "sym", "ct", "val", "u8", "i32", "f64", "nan", "inf",
   "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"
 ]
@@ -92,7 +92,7 @@ let NODE_KINDS = [
   "N_CALL", "N_GETF", "N_SETF", "N_GETI", "N_SETI", "N_PUSH", "N_CHECK", "N_IS",
   "N_ARR", "N_OBJ", "N_IF", "N_LOOP", "N_SEQ", "N_LET", "N_LETIN", "N_ASSIGN", "N_PRINT",
   "N_TUPLE", "N_MLET", "N_MLETIN", "N_MASSIGN", "N_DISCARD", "N_CONST",
-  "N_RETURN", "N_HASSIGN", "N_TEMP"
+  "N_RETURN", "N_HASSIGN", "N_TEMP", "N_HOLE"
 ]
 
 fun node_id name =

@@ -16,18 +16,9 @@ import vm.jit.state
 import vm.jit.inline
 import vm.jit.ops
 
-fun emit_rt () = c.within do
-  struct ProfKey = [ s = arr char 160 ]
-  grow_vec ProfAggs = ProfAgg
-  hash_map ProfMap = [
-    key  = ProfKey,
-    val  = u32,
-    hash = fun k do fnv1a_cstr (k.s) end,
-    eq   = fun a b do strcmp(a.s, b.s) == 0 end
-  ]
-
+fun emit_rt_resolve () = c.within do
   -- ==========================================================================
-  -- Stub Resolution, Raw Micro-op Emission, Setup & Attach
+  -- Stub Resolution & CodeSpan/Register Reconstruction
   -- ==========================================================================
   fun inplace_ok si = c.within do
     let sip = si
@@ -62,8 +53,52 @@ fun emit_rt () = c.within do
     start
   end
 
-  export fun jit_resolve(stub: ptr void, regs: ptr Val, fp: ptr Val): ptr void =
-    raw.stmt "(void)fp;"
+  fun reconstruct_slot(js, slot_idx, regs, fp, fregs) = c.within do
+    let jsp = js; let sidx = slot_idx; let rp = regs; let fpp = fp; let fpv = fregs
+    var Val rv = V_NIL
+    if sidx >= 0 and sidx < int NREGS then
+      var int r = sidx
+      if jsp.s[r].kind == u8 K_ALIAS then r = int (jsp.s[r].src) end
+      if r >= 0 and r < int NREGS then
+        let s = ref (jsp.s[r])
+        var int done = 1
+        switch (int (s.kind)):
+          case(K_DEAD)  do rv = V_NIL end
+          case(K_CONST) do rv = s.u.val end
+          case(K_VCLO)  do
+            let vc = ref (jsp.vclos[s.u.shape])
+            rv = mk_ptr (g_prog.protos[vc.proto_id].closure)
+          end
+          case(K_VVIEW) do
+            let cs = cstruct_by_aux (s.u.shape)
+            if cs != null then
+              let g = grow_new(u8 GK_RAW, cs.size, null, null)
+              g.h.aux = s.u.shape
+              g.data  = (ptr u8) (uintptr (rp[r]))
+              g.len   = cs.size
+              if fpp != null and is_ptr (fpp[s.src]) then g.buf = as_hdr (fpp[s.src]) end
+              rv = mk_ptr g
+            end
+          end
+          default do done = 0 end
+        end
+        if done == 0 then
+          switch (int (s.rep)):
+            case(REP_INT) do rv = mk_int (i32 (u32 (rp[r]))) end
+            case(REP_PTR) do rv = mk_ptr ((ptr void) (uintptr (rp[r]))) end
+            case(REP_F)   do
+              let fh = int (FHOME[r])
+              rv = select(fh >= 0 and fpv != null, val_mkdbl (fpv[fh]), rp[r])
+            end
+            default       do rv = rp[r] end
+          end
+        end
+      end
+    end
+    rv
+  end
+
+  export fun jit_resolve(stub: ptr void, regs: ptr Val, fp: ptr Val, fregs: ptr f64): ptr void =
     let si = (ptr StubInfo) stub
     var (ptr void) res = atomic.load_acq (si.result)
     if res != null then return res end
@@ -72,49 +107,78 @@ fun emit_rt () = c.within do
       if res == null then
         g_jit.st.resolves = g_jit.st.resolves + u64 1
         let t0_ = nsnow ()
-        if si.kind == u8 SK_ERR_CALL then
-          copy_inline_chain_to (ref (si.js)) (g_jit.err_inline_n) (g_jit.err_inline_chain)
-          vm_error("attempt to call %s (not a function)", val_type_name (regs[si.aux]))
-        else if si.kind == u8 SK_ERR_ARITY then
-          copy_inline_chain_to (ref (si.js)) (g_jit.err_inline_n) (g_jit.err_inline_chain)
-          let q = (ptr Proto) ((as_ptr ObjClosure (regs[si.aux])).proto)
-          vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, int (q.nargs), int (si.aux2))
-        else
-          var (ptr u8) target = null; var int inplace = 0
-          if si.kind == u8 SK_EDGE or si.kind == u8 SK_RETURN or si.kind == u8 SK_ENTRY then
-            target = vlookup (ref (si.js))
-            if target == null then
+        switch (int (si.kind)):
+          case(SK_ERR_CALL) do
+            copy_frames_to (ref (si.js)) (g_jit.err_frames_n) (g_jit.err_frames)
+            let cv = reconstruct_slot(ref (si.js), int (si.aux), regs, fp, fregs)
+            vm_error("attempt to call %s (not a function)", val_type_name cv)
+          end
+          case(SK_ERR_ARITY) do
+            copy_frames_to (ref (si.js)) (g_jit.err_frames_n) (g_jit.err_frames)
+            let cv = reconstruct_slot(ref (si.js), int (si.aux), regs, fp, fregs)
+            let q = (ptr Proto) ((as_ptr ObjClosure cv).proto)
+            vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, int (q.nargs), int (si.aux2))
+          end
+          case(SK_ERR_TYPE) do
+            copy_frames_to (ref (si.js)) (g_jit.err_frames_n) (g_jit.err_frames)
+            let vv = reconstruct_slot(ref (si.js), int (si.aux), regs, fp, fregs)
+            if si.aux_val != u64 0 then void (vm_check_type(vv, si.aux_val, null, null, u32 0, u32 0, u32 0)) end
+            vm_error_type ()
+          end
+          case(SK_ERR_BOUNDS) do
+            copy_frames_to (ref (si.js)) (g_jit.err_frames_n) (g_jit.err_frames)
+            vm_error_bounds ()
+          end
+          case(SK_ERR_STACK) do
+            copy_frames_to (ref (si.js)) (g_jit.err_frames_n) (g_jit.err_frames)
+            vm_error_stack ()
+          end
+          case(SK_ERR_HOLE) do
+            copy_frames_to (ref (si.js)) (g_jit.err_frames_n) (g_jit.err_frames)
+            vm_error_hole ()
+          end
+          default do
+            var (ptr u8) target = null; var int inplace = 0
+            if si.kind == u8 SK_EDGE or si.kind == u8 SK_RETURN or si.kind == u8 SK_ENTRY then
+              target = vlookup (ref (si.js))
+              if target == null then
+                if inplace_ok si != 0 then
+                  g_jit.code_cur = si.site0.insn; code_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
+                  g_jit.st.inplace = g_jit.st.inplace + u64 1
+                end
+                target = resolve_shared(ref (si.js), inplace)
+              end
+            else
               if inplace_ok si != 0 then
-                g_jit.code_cur = si.site0.insn; inline_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
+                g_jit.code_cur = si.site0.insn; code_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
                 g_jit.st.inplace = g_jit.st.inplace + u64 1
               end
-              target = resolve_shared(ref (si.js), inplace)
+              let nv = vcount(ref (si.js), si.js.pc)
+              if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+              var JitState js = undef; js_copy(ref js, ref (si.js)); target = g_jit.code_cur
+              if si.kind == u8 SK_PEEK then g_jit.st.peeks = g_jit.st.peeks + u64 1; compile(ref js, regs, int (si.aux))
+              else g_jit.st.overflows = g_jit.st.overflows + u64 1; compile(ref js, null, 1) end
             end
-          else
-            if inplace_ok si != 0 then
-              g_jit.code_cur = si.site0.insn; inline_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
-              g_jit.st.inplace = g_jit.st.inplace + u64 1
+            raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
+            if inplace == 0 or target != si.site0.insn then
+              for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), target) end
             end
-            let nv = vcount(ref (si.js), si.js.pc)
-            if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
-            var JitState js = undef; js_copy(ref js, ref (si.js)); target = g_jit.code_cur
-            if si.kind == u8 SK_PEEK then g_jit.st.peeks = g_jit.st.peeks + u64 1; compile(ref js, regs, int (si.aux))
-            else g_jit.st.overflows = g_jit.st.overflows + u64 1; compile(ref js, null, 1) end
+            if si.kind == u8 SK_ENTRY then atomic.store_rel(si.entry_proto.entry, (ptr void) target) end
+            atomic.store_rel(si.result, target)
+            g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+            res = (ptr void) target
           end
-          raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
-          if inplace == 0 or target != si.site0.insn then
-            for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), target) end
-          end
-          if si.kind == u8 SK_ENTRY then atomic.store_rel(si.entry_proto.entry, (ptr void) target) end
-          atomic.store_rel(si.result, target)
-          g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
-          res = (ptr void) target
-        end end
+        end
       end
     end
     res
   end
+end
 
+fun emit_rt () = c.within do
+  -- ==========================================================================
+  -- Raw Micro-op Emission, Setup & Execution
+  -- ==========================================================================
   fun ensure_micro_int () = c.within do
     if g_jit.micro_int_cur == null then
       let sz = usize 4 << 20
@@ -173,10 +237,6 @@ fun emit_rt () = c.within do
     g_jit.code_base = m; g_jit.code_cur = m; g_jit.code_end = m + csz
     g_jit.stub_base = m + csz; g_jit.stub_cur = m + csz; g_jit.stub_end = m + csz + ssz
     g_jit.vmap = map_on HEAP VMap 4096
-    var (arr u64 9) zhv = zero
-    g_jit.error_stack_code  = emit_at(ref (g_jit.code_cur), g_jit.code_end, UOP_ERROR_STACK,  zhv, 0)
-    g_jit.error_type_code   = emit_at(ref (g_jit.code_cur), g_jit.code_end, UOP_ERROR_TYPE,   zhv, 0)
-    g_jit.error_bounds_code = emit_at(ref (g_jit.code_cur), g_jit.code_end, UOP_ERROR_BOUNDS, zhv, 0)
     jit_ready = 1
   end
 
@@ -299,40 +359,79 @@ fun emit_rt () = c.within do
     t_errjmp = prev_jmp; t_err_unw = prev_unw
     fflush stdout; r
   end
+end
+
+fun emit_rt_trace () = c.within do
+  struct ProfKey = [ s = arr char 160 ]
+  grow_vec ProfAggs = ProfAgg
+  hash_map ProfMap = [
+    key  = ProfKey,
+    val  = u32,
+    hash = fun k do fnv1a_cstr (k.s) end,
+    eq   = fun a b do strcmp(a.s, b.s) == 0 end
+  ]
 
   -- ==========================================================================
-  -- Inline Frames, Code Dump, Statistics & O(n) Micro-Op Profile Printer
+  -- CodeSpan Stack Frames, Code Dump, Statistics & Profile Printer
   -- ==========================================================================
-  export fun jit_inline_frames(sp: ptr (const void), out: ptr (ptr (const Proto)), cap: int): int =
-    if cap <= 0 then return 0 end
-    if g_jit.err_inline_n != u8 0 then
-      var int n = int (g_jit.err_inline_n)
-      if n > cap then n = cap end
-      for i in range(0, n) do out[i] = g_jit.err_inline_chain[i] end
-      g_jit.err_inline_n = u8 0; return n
+  export fun jit_resolve_frame(sp: ptr (const void), cursor: ptr int, tier1_ip: uintptr, exp_proto: ptr (const Proto), out: ptr FrameLoc, cap: int): int =
+    if out == null or cap <= 0 then g_jit.err_frames_n = u8 0; return 0 end
+    if cursor != null and cursor[0] < 0 then
+      cursor[0] = 0
+      if g_jit.err_frames_n != u8 0 then
+        let top_n = int (g_jit.err_frames_n)
+        if exp_proto == null or g_jit.err_frames[top_n - 1].proto == exp_proto then
+          let n = select(top_n < cap, top_n, cap)
+          for i in range(0, n) do out[i] = g_jit.err_frames[i] end
+          g_jit.err_frames_n = u8 0
+          return n
+        end
+        g_jit.err_frames_n = u8 0
+      end
     end
-    let nspans = u32 (g_jit.inline_spans.len)
-    if nspans == u32 0 or g_jit.code_base == null or sp == null then return 0 end
+    let nspans = u32 (g_jit.code_spans.len)
+    if nspans == u32 0 or g_jit.code_base == null then return 0 end
     let lo0 = uintptr (g_jit.code_base); let hi0 = uintptr (g_jit.code_cur)
+    if jit_tier != 0 then
+      if tier1_ip < lo0 or tier1_ip >= hi0 then return 0 end
+      var u32 lo = u32 0; var u32 hi = nspans
+      for lo < hi do
+        let mid = lo + ((hi - lo) >> 1)
+        if g_jit.code_spans.data[mid].lo <= tier1_ip then lo = mid + u32 1 else hi = mid end
+      end
+      if lo > u32 0 then
+        let spn = ref (g_jit.code_spans.data[lo - u32 1])
+        if tier1_ip < spn.hi and (exp_proto == null or spn.frames[int (spn.n) - 1].proto == exp_proto) then
+          let n = select(int (spn.n) < cap, int (spn.n), cap)
+          for j in range(0, n) do out[j] = spn.frames[j] end
+          return n
+        end
+      end
+      return 0
+    end
+    if sp == null then return 0 end
+    let sp_lo = uintptr sp
+    let sp_hi = select(t_errjmp != null and uintptr t_errjmp > sp_lo, uintptr t_errjmp, sp_lo + usize 8192)
+    let max_w = int ((sp_hi - sp_lo) >> 3)
     let words = (ptr (const uintptr)) sp
-    for i in range(0, 128) do
+    let start_i = select(cursor != null and cursor[0] > 0, cursor[0], 0)
+    for i in range(start_i, max_w) do
       let w = words[i]
       if w <= lo0 or w > hi0 then continue () end
       var u32 lo = u32 0; var u32 hi = nspans
       for lo < hi do
         let mid = lo + ((hi - lo) >> 1)
-        if g_jit.inline_spans.data[mid].lo < w then lo = mid + u32 1 else hi = mid end
+        if g_jit.code_spans.data[mid].lo < w then lo = mid + u32 1 else hi = mid end
       end
       if lo > u32 0 then
-        let spn = ref (g_jit.inline_spans.data[lo - u32 1])
-        if w <= spn.hi then
-          var int n = int (spn.n)
-          if n > cap then n = cap end
-          for j in range(0, n) do out[j] = spn.chain[j] end
+        let spn = ref (g_jit.code_spans.data[lo - u32 1])
+        if w <= spn.hi and (exp_proto == null or spn.frames[int (spn.n) - 1].proto == exp_proto) then
+          if cursor != null then cursor[0] = i + 1 end
+          let n = select(int (spn.n) < cap, int (spn.n), cap)
+          for j in range(0, n) do out[j] = spn.frames[j] end
           return n
         end
       end
-      return 0
     end
     0
   end

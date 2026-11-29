@@ -30,6 +30,25 @@ c.unit sym = do
   -- ==========================================================================
   -- Entry from threaded handlers, residual function driver & reachability
   -- ==========================================================================
+  export fun sym_active_trace(out: ptr FrameLoc, cap: int): int =
+    if g_sym.fr == null or out == null or cap <= 0 then return 0 end
+    var int n = 0
+    if g_vm.cf != null and t_call_stack != null and g_vm.cf >= ref (t_call_stack[1]) then
+      let cl = g_vm.cf.closure
+      if cl != null and cl.proto != null and cl.proto.cfunc != null then
+        out[0] = FrameLoc [ proto = cl.proto, pc = u32 0, has_pc = u8 0 ]
+        n = 1
+      end
+    end
+    var (ptr Frame) f = g_sym.fr
+    for f != null and n < cap do
+      out[n] = FrameLoc [ proto = f.proto, pc = f.cur_pc, has_pc = u8 1 ]
+      n = n + 1
+      f = f.parent
+    end
+    n
+  end
+
   export fun sym_rt(regs: ptr Val, fp: ptr Val, ip: ptr (const u64)): ptr (const u64) =
     raw.stmt "(void)fp;"
     let fr = g_sym.fr; g_sym.regs = regs
@@ -38,7 +57,9 @@ c.unit sym = do
     let r = fr.sc.rev[w]
     if r == 0 then vm_error "internal: symbolic VM lost" end
     let pc = (r & ~SYMC_LEADER) - u32 1
+    fr.cur_pc = pc
     if (r & SYMC_LEADER) != 0 then
+      for ti in range(0, 3) do g_sym.t_src[ti] = i16 0 end
       g_sym.rd = rd_of regs (int (fr.proto.depth[pc]))
       return at_leader pc
     end
@@ -74,7 +95,7 @@ c.unit sym = do
     var (arr Val 11) regs = undef
     for i in range(0, 11) do regs[i] = V_NIL end
     for i in range(0, int (q.nargs)) do
-      regs[i] = select(r.kind == RF_SPEC and not (is_u (r.E[i])), r.E[i], mk_u U_HERE)
+      regs[i] = select(r.kind == RF_SPEC, select(is_u (r.E[i]), mk_u_fac U_HERE (ufac_of (r.E[i])), r.E[i]), mk_u U_HERE)
     end
     g_sym.fr = fr; g_sym.rd = 0
     if r.kind == RF_MAIN then
@@ -111,7 +132,7 @@ c.unit sym = do
     else if h.type == OBJ_CLOSURE then
       let cl = obj_as ObjClosure h; let q = cl.proto
       if q.cfunc == null and rfn_any q == null then
-        let fid = asm_fn_reopen q
+        let fid = open_rfn_fid q
         if fid >= 0 then
           let nr = new_rfn RF_GENERIC q fid q
           raw.stmt ("(void)" .. nr._c .. ";")
@@ -156,6 +177,7 @@ c.unit sym = do
   end
 
   fun finish_rfns () = c.within do
+    asm_set_span (u64 0); asm_set_gen_span (u64 0)
     var (ptr RFn) f = g_sym.rfn_head
     for f != null do
       asm_fn_finish(f.fid, select(f.max_loc > 0, f.max_loc, 1))
@@ -179,6 +201,7 @@ c.unit sym = do
       g_sym.real_ids:free ()
       g_sym.seen:free ()
       g_sym.oids:free ()
+      g_sym.ufacts:free ()
       memset(ref g_sym, 0, sizeof SymCtx)
     end
   end
@@ -245,6 +268,58 @@ c.unit sym = do
     g_hook_call = hook0; g_err_quiet = quiet0; g_r7 = r70; g_vm.cf = cf0
     sym_reset ()
     if failed != 0 then vm_error "compile error in @load chunk" end
+  end
+
+  export fun sym_check(prog: ptr Program): int =
+    if prog == null or prog.entry == null then return 0 end
+    sym_reset ()
+    sym_ctx_ensure ()
+    g_sym.check_mode = 1
+    let hook0 = g_hook_call; let quiet0 = g_err_quiet; let r70 = g_r7
+    let bud0  = sym_pe_budget
+    if sym_pe_budget < 0 then sym_pe_budget = 8192 end
+    g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
+    g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
+    g_sym.base = t_data_stack
+    g_sym.exit[0] = u64 (uintptr svm_sym_exit)
+    g_gc_extra_roots = sym_gc_roots
+    g_hook_call = sym_hook; g_err_quiet = 0
+    let entry_fid = select(prog.entry.dbg != null, prog.entry.dbg.file_id, u16 0)
+    let orig_nprotos = prog.nprotos
+    with_catch (fun () do
+      let mr = new_rfn RF_MAIN (prog.entry) (open_rfn_fid (prog.entry)) (prog.entry)
+      raw.stmt ("(void)" .. mr._c .. ";")
+      run_worklist 1 prog
+    end) (fun () do
+      nil
+    end)
+    -- Sweep any remaining uncalled user functions defined in the target file
+    var int added = 0
+    for i in range(0, orig_nprotos) do
+      let q = prog.protos[i]
+      if q != null and q != prog.entry and q.cfunc == null and q.ncode > u32 0 and rfn_any q == null then
+        if entry_fid == u16 0 or (q.dbg != null and q.dbg.file_id == entry_fid) then
+          let fid = open_rfn_fid q
+          if fid >= 0 then
+            let nr = new_rfn RF_GENERIC q fid q
+            raw.stmt ("(void)" .. nr._c .. ";")
+            added = 1
+          end
+        end
+      end
+    end
+    if added != 0 then
+      with_catch (fun () do
+        run_worklist 1 prog
+      end) (fun () do
+        nil
+      end)
+    end
+    g_gc_extra_roots = null
+    g_hook_call = hook0; g_err_quiet = quiet0; g_r7 = r70; sym_pe_budget = bud0
+    asm_set_span (u64 0); asm_set_gen_span (u64 0)
+    sym_reset ()
+    diag_err_count ()
   end
 end
 

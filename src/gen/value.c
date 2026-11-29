@@ -39,10 +39,12 @@ __attribute__((noreturn)) void vm_longjmp(jmp_buf *jb, UnwindNode *target, int c
 void vm_catch_enter(CatchFrame *cf);
 void vm_catch_leave(CatchFrame *cf);
 void vm_catch_restore(CatchFrame *cf);
+const char *vm_last_error(void);
 __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(const char *fmt, ...);
 __attribute__((noreturn)) void vm_error_stack(void);
 __attribute__((noreturn)) void vm_error_type(void);
 __attribute__((noreturn)) void vm_error_bounds(void);
+__attribute__((noreturn)) void vm_error_hole(void);
 const char *val_type_name(Val v);
 int val_tag(Val v);
 void vm_format(Val v, char *buf, size_t n);
@@ -81,6 +83,7 @@ __thread int t_gc_disabled = 0;
 HookCallFn g_hook_call = NULL;
 static pthread_mutex_t g_builtin_mu = PTHREAD_MUTEX_INITIALIZER;
 static ProtoPtrs g_builtin_protos = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
+static __thread char t_last_err[512] = {0};
 static inline size_t cstk_used_id(int id) {
   CStack *s = &t_cstk[id];
   if (s->slab == NULL) {
@@ -336,82 +339,263 @@ void vm_catch_restore(CatchFrame *cf) {
   t_err_unw = cf->prev_err_unw;
 }
 
+const char *vm_last_error(void) {
+  return t_last_err;
+}
+
 __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(const char *fmt, ...) {
+  uintptr_t sp_anchor = 0;
   va_list ap;
   va_start(ap, fmt);
-  if (g_err_quiet == 0) {
-    fflush(stdout);
-    fprintf(stderr, "error: ");
-    vfprintf(stderr, fmt, ap);
-    fputc((int)'\n', stderr);
-    if ((t_call_stack != NULL) && (g_vm.cf != NULL) && (g_vm.cf >= &t_call_stack[1]) && (g_vm.cf <= g_vm.cf_limit)) {
-      const Proto *prev_p = NULL;
-      int rep = 0;
-      int shown = 0;
-      const Proto *inl[8];
-      int ninl = jit_inline_frames(&ap, inl, 8);
-      for (int i = 0; i < ninl; i++) {
-        if (shown >= 16) {
-          break;
-        }
-        const Proto *p = inl[i];
-        if (p == NULL) {
-          continue;
-        }
-        if (p == prev_p) {
+  vsnprintf(t_last_err, sizeof(t_last_err), fmt, ap);
+  va_end(ap);
+  if (g_err_quiet != 0) {
+    (void)jit_resolve_frame(NULL, NULL, (uintptr_t)0, NULL, NULL, 0);
+    if (t_errjmp != NULL) {
+      vm_longjmp(t_errjmp, t_err_unw, 1);
+    }
+    exit(1);
+  }
+  FrameLoc list[40];
+  uint64_t top_span = (uint64_t)0;
+  uint64_t top_gen = (uint64_t)0;
+  uintptr_t *spp = &sp_anchor;
+  FrameLoc *lp = list;
+  uint64_t *otsp = &top_span;
+  uint64_t *otgp = &top_gen;
+  int nlist = 0;
+  int shown = 0;
+  int rep = 0;
+  int done_trace = 0;
+  const Proto *prev_p = NULL;
+  uint64_t top_span_1 = (uint64_t)0;
+  uint64_t top_gen_1 = (uint64_t)0;
+  FrameLoc sym_fr[32];
+  int nsym = sym_active_trace(sym_fr, 32);
+  if (nsym > 0) {
+    for (int i = 0; i < nsym; i++) {
+      if ((done_trace == 0) && (sym_fr[i].proto != NULL) && (nlist < 40)) {
+        if (sym_fr[i].proto == prev_p) {
           if (rep == 0) {
-            fprintf(stderr, "  ... (repeated)\n");
+            lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)1, .has_pc = (uint8_t)0 };
+            nlist = nlist + 1;
             rep = 1;
           }
-          continue;
-        }
-        rep = 0;
-        prev_p = p;
-        if (p->src_file != NULL) {
-          fprintf(stderr, "  at %s (%s:%u)\n", p->name, p->src_file, p->src_line);
         } else {
-          fprintf(stderr, "  at %s\n", p->name);
+          if (shown >= 16) {
+            lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)2, .has_pc = (uint8_t)0 };
+            nlist = nlist + 1;
+            done_trace = 1;
+          } else {
+            rep = 0;
+            prev_p = sym_fr[i].proto;
+            shown = shown + 1;
+            lp[nlist] = (FrameLoc){ .proto = sym_fr[i].proto, .pc = sym_fr[i].pc, .has_pc = sym_fr[i].has_pc };
+            nlist = nlist + 1;
+            if ((top_span_1 == (uint64_t)0) && (sym_fr[i].proto->dbg != NULL)) {
+              if (sym_fr[i].has_pc != (uint8_t)0) {
+                top_span_1 = proto_pc_span(sym_fr[i].proto, sym_fr[i].pc);
+                top_gen_1 = proto_pc_gen_span(sym_fr[i].proto, sym_fr[i].pc);
+              }
+              if ((top_span_1 == (uint64_t)0) && (sym_fr[i].proto->dbg->file_id != (uint16_t)0)) {
+                top_span_1 = MK_SPAN((uint16_t)sym_fr[i].proto->dbg->file_id, (uint32_t)sym_fr[i].proto->dbg->anchor, (uint16_t)sym_fr[i].proto->dbg->decl_len);
+              }
+            }
+          }
         }
-        shown = shown + 1;
       }
+    }
+  } else {
+    if ((t_call_stack != NULL) && (g_vm.cf != NULL) && (g_vm.cf >= &t_call_stack[1]) && (g_vm.cf <= g_vm.cf_limit)) {
+      int cursor = -1;
       CallFrame *cf = g_vm.cf;
-      while (cf >= &t_call_stack[1]) {
+      while ((cf >= &t_call_stack[1]) && (done_trace == 0)) {
         ObjClosure *cl = cf->closure;
+        CallFrame *cur_cf = cf;
         cf = cf - 1;
         if ((cl == NULL) || (cl->proto == NULL)) {
           continue;
         }
         const Proto *p = (const Proto *)cl->proto;
-        if (p == prev_p) {
-          if (rep == 0) {
-            fprintf(stderr, "  ... (repeated)\n");
-            rep = 1;
+        if (p->cfunc != NULL) {
+          if ((done_trace == 0) && (p != NULL) && (nlist < 40)) {
+            if (p == prev_p) {
+              if (rep == 0) {
+                lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)1, .has_pc = (uint8_t)0 };
+                nlist = nlist + 1;
+                rep = 1;
+              }
+            } else {
+              if (shown >= 16) {
+                lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)2, .has_pc = (uint8_t)0 };
+                nlist = nlist + 1;
+                done_trace = 1;
+              } else {
+                rep = 0;
+                prev_p = p;
+                shown = shown + 1;
+                lp[nlist] = (FrameLoc){ .proto = p, .pc = (uint32_t)0, .has_pc = (uint8_t)0 };
+                nlist = nlist + 1;
+                if ((top_span_1 == (uint64_t)0) && (p->dbg != NULL)) {
+                  if ((uint8_t)0 != (uint8_t)0) {
+                    top_span_1 = proto_pc_span(p, (uint32_t)0);
+                    top_gen_1 = proto_pc_gen_span(p, (uint32_t)0);
+                  }
+                  if ((top_span_1 == (uint64_t)0) && (p->dbg->file_id != (uint16_t)0)) {
+                    top_span_1 = MK_SPAN((uint16_t)p->dbg->file_id, (uint32_t)p->dbg->anchor, (uint16_t)p->dbg->decl_len);
+                  }
+                }
+              }
+            }
           }
-          continue;
-        }
-        if (shown >= 16) {
-          fprintf(stderr, "  ... (truncated)\n");
-          break;
-        }
-        if (p == prev_p) {
-          if (rep == 0) {
-            fprintf(stderr, "  ... (repeated)\n");
-            rep = 1;
-          }
-          continue;
-        }
-        rep = 0;
-        prev_p = p;
-        if (p->src_file != NULL) {
-          fprintf(stderr, "  at %s (%s:%u)\n", p->name, p->src_file, p->src_line);
         } else {
-          fprintf(stderr, "  at %s\n", p->name);
+          if (svm_on != 0) {
+            uint32_t pc = (uint32_t)0;
+            uintptr_t w = ((g_vm.frame_ips != NULL) && (g_vm.cf_base != NULL)) ? (uintptr_t)g_vm.frame_ips[cur_cf - g_vm.cf_base] : (uintptr_t)0;
+            uint8_t hp = (uint8_t)svm_pc_of_ip(p, w, &pc);
+            if ((done_trace == 0) && (p != NULL) && (nlist < 40)) {
+              if (p == prev_p) {
+                if (rep == 0) {
+                  lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)1, .has_pc = (uint8_t)0 };
+                  nlist = nlist + 1;
+                  rep = 1;
+                }
+              } else {
+                if (shown >= 16) {
+                  lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)2, .has_pc = (uint8_t)0 };
+                  nlist = nlist + 1;
+                  done_trace = 1;
+                } else {
+                  rep = 0;
+                  prev_p = p;
+                  shown = shown + 1;
+                  lp[nlist] = (FrameLoc){ .proto = p, .pc = pc, .has_pc = hp };
+                  nlist = nlist + 1;
+                  if ((top_span_1 == (uint64_t)0) && (p->dbg != NULL)) {
+                    if (hp != (uint8_t)0) {
+                      top_span_1 = proto_pc_span(p, pc);
+                      top_gen_1 = proto_pc_gen_span(p, pc);
+                    }
+                    if ((top_span_1 == (uint64_t)0) && (p->dbg->file_id != (uint16_t)0)) {
+                      top_span_1 = MK_SPAN((uint16_t)p->dbg->file_id, (uint32_t)p->dbg->anchor, (uint16_t)p->dbg->decl_len);
+                    }
+                  }
+                }
+              }
+            }
+          } else {
+            uintptr_t w = ((jit_tier != 0) && (g_vm.frame_ips != NULL) && (g_vm.cf_base != NULL)) ? (uintptr_t)g_vm.frame_ips[cur_cf - g_vm.cf_base] : (uintptr_t)0;
+            FrameLoc sub[5];
+            int nsub = jit_resolve_frame(spp, &cursor, w, p, sub, 5);
+            if (nsub > 0) {
+              for (int i = 0; i < nsub; i++) {
+                if ((done_trace == 0) && (sub[i].proto != NULL) && (nlist < 40)) {
+                  if (sub[i].proto == prev_p) {
+                    if (rep == 0) {
+                      lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)1, .has_pc = (uint8_t)0 };
+                      nlist = nlist + 1;
+                      rep = 1;
+                    }
+                  } else {
+                    if (shown >= 16) {
+                      lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)2, .has_pc = (uint8_t)0 };
+                      nlist = nlist + 1;
+                      done_trace = 1;
+                    } else {
+                      rep = 0;
+                      prev_p = sub[i].proto;
+                      shown = shown + 1;
+                      lp[nlist] = (FrameLoc){ .proto = sub[i].proto, .pc = sub[i].pc, .has_pc = sub[i].has_pc };
+                      nlist = nlist + 1;
+                      if ((top_span_1 == (uint64_t)0) && (sub[i].proto->dbg != NULL)) {
+                        if (sub[i].has_pc != (uint8_t)0) {
+                          top_span_1 = proto_pc_span(sub[i].proto, sub[i].pc);
+                          top_gen_1 = proto_pc_gen_span(sub[i].proto, sub[i].pc);
+                        }
+                        if ((top_span_1 == (uint64_t)0) && (sub[i].proto->dbg->file_id != (uint16_t)0)) {
+                          top_span_1 = MK_SPAN((uint16_t)sub[i].proto->dbg->file_id, (uint32_t)sub[i].proto->dbg->anchor, (uint16_t)sub[i].proto->dbg->decl_len);
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              if ((done_trace == 0) && (p != NULL) && (nlist < 40)) {
+                if (p == prev_p) {
+                  if (rep == 0) {
+                    lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)1, .has_pc = (uint8_t)0 };
+                    nlist = nlist + 1;
+                    rep = 1;
+                  }
+                } else {
+                  if (shown >= 16) {
+                    lp[nlist] = (FrameLoc){ .proto = NULL, .pc = (uint32_t)2, .has_pc = (uint8_t)0 };
+                    nlist = nlist + 1;
+                    done_trace = 1;
+                  } else {
+                    rep = 0;
+                    prev_p = p;
+                    shown = shown + 1;
+                    lp[nlist] = (FrameLoc){ .proto = p, .pc = (uint32_t)0, .has_pc = (uint8_t)0 };
+                    nlist = nlist + 1;
+                    if ((top_span_1 == (uint64_t)0) && (p->dbg != NULL)) {
+                      if ((uint8_t)0 != (uint8_t)0) {
+                        top_span_1 = proto_pc_span(p, (uint32_t)0);
+                        top_gen_1 = proto_pc_gen_span(p, (uint32_t)0);
+                      }
+                      if ((top_span_1 == (uint64_t)0) && (p->dbg->file_id != (uint16_t)0)) {
+                        top_span_1 = MK_SPAN((uint16_t)p->dbg->file_id, (uint32_t)p->dbg->anchor, (uint16_t)p->dbg->decl_len);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
-        shown = shown + 1;
       }
     }
   }
-  va_end(ap);
+  (void)jit_resolve_frame(NULL, NULL, (uintptr_t)0, NULL, NULL, 0);
+  if (otsp != NULL) {
+    otsp[0] = top_span_1;
+  }
+  if (otgp != NULL) {
+    otgp[0] = top_gen_1;
+  }
+  int nlist_1 = nlist;
+  if (diag_collecting() != 0) {
+    diag_emit((uint8_t)SEV_ERR, (uint8_t)DK_TRAP, top_span, top_gen, (uint64_t)0, t_last_err, NULL);
+    if (t_errjmp != NULL) {
+      vm_longjmp(t_errjmp, t_err_unw, 1);
+    }
+    exit(1);
+  }
+  fflush(stdout);
+  int pretty = diag_is_pretty();
+  int color = (pretty != 0) ? diag_is_color() : 0;
+  fprintf(stderr, "%serror%s: %s\n", (color != 0) ? "\x1b[1;31m" : (const char *)"", (color != 0) ? "\x1b[0m" : (const char *)"", t_last_err);
+  if ((pretty != 0) && (top_span != (uint64_t)0)) {
+    diag_render_snippet(stderr, top_span, (uint8_t)SEV_ERR, NULL);
+    if ((top_gen != (uint64_t)0) && (top_gen != top_span)) {
+      diag_render_snippet(stderr, top_gen, (uint8_t)SEV_INFO, "in code generated from here");
+    }
+  }
+  for (int i = 0; i < nlist_1; i++) {
+    if (list[i].proto == NULL) {
+      fprintf(stderr, "%s", (list[i].pc == (uint32_t)1) ? (const char *)"  ... (repeated)\n" : (const char *)"  ... (truncated)\n");
+    } else {
+      const Proto *p = list[i].proto;
+      uint32_t ln = (uint32_t)0;
+      const char *fnm = proto_loc(p, list[i].pc, (int)list[i].has_pc, &ln, NULL);
+      if (fnm != NULL) {
+        fprintf(stderr, "  at %s (%s:%u)\n", p->name, fnm, ln);
+      } else {
+        fprintf(stderr, "  at %s\n", p->name);
+      }
+    }
+  }
   if (t_errjmp != NULL) {
     vm_longjmp(t_errjmp, t_err_unw, 1);
   }
@@ -428,6 +612,10 @@ __attribute__((noreturn)) void vm_error_type(void) {
 
 __attribute__((noreturn)) void vm_error_bounds(void) {
   vm_error("grow index out of bounds");
+}
+
+__attribute__((noreturn)) void vm_error_hole(void) {
+  vm_error("cannot execute incomplete program");
 }
 
 const char *val_type_name(Val v) {

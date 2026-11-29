@@ -101,7 +101,7 @@ fun emit_emit () = c.within do
     end
     for i in range(u8 0, k.idepth) do
       let f = (ptr (const IFrame)) (ref (k.istack[i]))
-      put_m (f.ret_pc); put_m (f.proto); put_b (f.bias); put_b (f.clo_slot); put_b (f.vspill)
+      put_m (f.ret_pc); put_m (f.call_pc); put_m (f.proto); put_b (f.bias); put_b (f.clo_slot); put_b (f.vspill)
       put_b (f.clo_vclo); put_m (f.clo_const)
       put_b (f.ret_dst); put_b (f.ret_depth); put_b (f.wsave); put_b (f.smask); put_b (f.cmask)
       let fnl = select(f.proto != null and int (f.proto.nlocals) < NLOC, f.proto.nlocals, u8 NLOC)
@@ -317,8 +317,8 @@ fun emit_emit () = c.within do
     for i in range(0, g_jit.nsites) do
       if g_jit.sites[i].insn_end == null and g_jit.sites[i].insn == p then g_jit.sites[i].insn_end = curp[0] end
     end
-    if g_jit.cur_inline_n != u8 0 and curp == ref (g_jit.code_cur) then
-      inline_span_record(uintptr p, uintptr (curp[0]))
+    if g_jit.cur_frames_n != u8 0 and curp == ref (g_jit.code_cur) then
+      code_span_record(uintptr p, uintptr (curp[0]))
     end
     p
   end
@@ -338,7 +338,7 @@ fun emit_emit () = c.within do
     end
     let si = (ptr StubInfo) (jit_alloc sz)
     si.kind = u8 kind; si.nsites = u8 0; si.aux = u8 0; si.aux2 = u8 0
-    si.result = null; si.more_sites = null; si.entry_proto = null
+    si.result = null; si.more_sites = null; si.entry_proto = null; si.aux_val = u64 0
     if js != null then js_copy_compact(ref (si.js), js) end
     var (arr u64 9) hv = zero
     hv[H_K64] = u64 (uintptr si)
@@ -391,6 +391,7 @@ fun emit_emit () = c.within do
       end
       fprintf(stderr, "  %s %-26s%s\n", select(g_jit.ecur == ref (g_jit.stub_cur), "[adapter]", ""), nm, ops)
     end
+    if g_jit.cur_frames_n != u8 0 then g_jit.cur_frames[0].pc = op.pc end
     let p = emit_at(g_jit.ecur, deref (g_jit.eend), op.id, op.hv, 1)
     for i in range(0, g_jit.nsites) do
       let s = g_jit.sites[i]
@@ -411,6 +412,7 @@ fun emit_emit () = c.within do
     var int k = 0
     if jit_nosuper == 0 then k = uop_try_fuse(g_jit.ubuf, g_jit.unbuf, ref f) end
     if k > 0 then
+      f.pc = g_jit.ubuf[0].pc
       void (emit_pending (ref f))
       g_jit.st.fused = g_jit.st.fused + u64 (k - 1)
     else
@@ -431,7 +433,7 @@ fun emit_emit () = c.within do
   static fun tile(id: int, A: u64, B: u64, C: u64, K: u64, K2: u64): ptr u8 =
     if g_jit.dry != 0 then g_jit.nsites = 0; return deref (g_jit.ecur) end
     var PendingOp op = zero
-    op.id = id
+    op.id = id; op.pc = g_jit.cur_pc
     op.hv[H_A] = A; op.hv[H_B] = B; op.hv[H_C] = C; op.hv[H_K64] = K; op.hv[H_K64B] = K2
     if jit_nosuper != 0 then return emit_pending (ref op) end
     if g_jit.unbuf == UBUF_CAP then ubuf_step () end
@@ -476,7 +478,7 @@ fun emit_emit () = c.within do
         t0 UOP_JMP; bind_code TARGET target; ubuf_flush ()
       else
         ubuf_flush ()
-        var PendingOp op = zero; op.id = UOP_JMP; op.t_code = target
+        var PendingOp op = zero; op.id = UOP_JMP; op.pc = g_jit.cur_pc; op.t_code = target
         void (emit_pending (ref op))
         res = g_jit.sites[0]
       end

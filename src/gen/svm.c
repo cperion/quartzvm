@@ -28,6 +28,7 @@ static inline void *cstk_alloc(int id, size_t sz);
 static inline CStackMark cstk_mark(int id);
 static inline void cstk_rewind(int id, CStackMark m);
 void *svm_thread(Proto *p);
+int svm_pc_of_ip(const Proto *p, uintptr_t w, uint32_t *out_pc);
 SymCode *svm_thread_sym(Proto *p);
 void svm_load(Program *prog);
 static inline PosVec PosVec_new(int stk, int32_t cap);
@@ -98,20 +99,53 @@ void *svm_thread(Proto *p) {
   if (p->cfunc != NULL) {
     return p->entry;
   }
+  if (p->svm != NULL) {
+    return (void *)p->svm->code;
+  }
   uint32_t n = p->ncode;
-  uint64_t *code = NULL;
-  CStackMark mark = cstk_mark(0);
-  PosVec pos = PosVec_new(0, (int32_t)(n + (uint32_t)1));
-  PosVec_resize_zero(&pos, (int32_t)(int32_t)(n + (uint32_t)1));
+  SymCode *sc = (SymCode *)calloc((size_t)1, sizeof(SymCode));
+  if (sc == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  sc->at = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(n + (uint32_t)1));
+  if (sc->at == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  sc->hid = (int16_t *)calloc((size_t)(n + (uint32_t)1), sizeof(int16_t));
+  if (sc->hid == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  sc->hdr = (uint8_t *)calloc((size_t)(n + (uint32_t)1), (size_t)1);
+  if (sc->hdr == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  for (uint32_t i = (uint32_t)0; i < (n + (uint32_t)1); i++) {
+    sc->at[i] = ~0u;
+  }
   int eh = svm_entry_handler((int)p->nargs);
   uint32_t at = (uint32_t)1 + (uint32_t)svm_nops_of(eh);
   uint32_t pc = 0;
   while (pc < n) {
     Ins ins = bc_decode(p->code, pc);
-    pos.data[pc] = at;
     Proto *pv = p;
     uint32_t pcv = pc;
-    int d = (int)pv->depth[pcv];
+    int cls = (int)bc_info[ins.op].cls;
+    int64_t res = (int64_t)-1;
+    if ((pv->depth[pcv] != (uint8_t)255) && ((cls == CLS_JMP) || (cls == CLS_JF) || (cls == CLS_JT))) {
+      res = (int64_t)pcv + (int64_t)ins.len + (int64_t)ins.a;
+    }
+    int64_t t = res;
+    if ((t >= (int64_t)0) && (t <= (int64_t)pc)) {
+      sc->hdr[t] = (uint8_t)1;
+    }
+    sc->at[pc] = at;
+    Proto *pv_1 = p;
+    uint32_t pcv_1 = pc;
+    int d = (int)pv_1->depth[pcv_1];
     int h = 0;
     if (d == 255) {
       h = svm_handler(BC_NOP, 0, 0);
@@ -147,25 +181,34 @@ void *svm_thread(Proto *p) {
       }
       h = svm_handler(op, d, rv);
       if (h < 0) {
-        vm_error("stack VM: no handler for %s at depth %d in %s", bc_info[op].name, d, pv->name);
+        vm_error("stack VM: no handler for %s at depth %d in %s", bc_info[op].name, d, pv_1->name);
       }
     }
-    at = at + (uint32_t)1 + (uint32_t)svm_nops_of(h);
+    int h_1 = h;
+    sc->hid[pc] = (int16_t)h_1;
+    at = at + (uint32_t)1 + (uint32_t)svm_nops_of(h_1);
     pc = pc + (uint32_t)ins.len;
   }
-  code = (uint64_t *)malloc(sizeof(uint64_t) * (size_t)at);
-  if (code == NULL) {
+  sc->n = at;
+  sc->code = (uint64_t *)malloc(sizeof(uint64_t) * (size_t)at);
+  if (sc->code == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  sc->rev = (uint32_t *)calloc((size_t)at, sizeof(uint32_t));
+  if (sc->rev == NULL) {
     fprintf(stderr, "out of memory\n");
     exit(3);
   }
   Ins none = {0};
-  code[0] = svm_fn_of(eh);
-  uint64_t *cp = code;
+  sc->code[0] = svm_fn_of(eh);
+  sc->rev[0] = (uint32_t)1;
+  uint64_t *cp = sc->code;
   uint32_t atv = (uint32_t)0;
   Proto *pv = p;
   Ins iv = none;
   uint32_t nv = (uint32_t)0;
-  uint32_t *pp = pos.data;
+  uint32_t *pp = sc->at;
   for (int i = 0; i < svm_nops_of(eh); i++) {
     int kv = svm_opk_of(eh, i);
     uint64_t ov = (uint64_t)0;
@@ -216,60 +259,20 @@ void *svm_thread(Proto *p) {
   while (pc < n) {
     Ins ins = bc_decode(p->code, pc);
     uint32_t next = pc + (uint32_t)ins.len;
+    int h = (int)sc->hid[pc];
+    uint32_t dst = sc->at[pc];
+    sc->code[dst] = svm_fn_of(h);
+    sc->rev[dst] = pc + (uint32_t)1;
+    uint64_t *cp_1 = sc->code;
     Proto *pv_1 = p;
-    uint32_t pcv = pc;
-    int d = (int)pv_1->depth[pcv];
-    int h = 0;
-    if (d == 255) {
-      h = svm_handler(BC_NOP, 0, 0);
-    } else {
-      int op = ins.op + ins.k;
-      int32_t av = ins.a;
-      int rv = 0;
-      switch (svm_sel_of(op)) {
-        case SVS_A: {
-          rv = (int)av;
-          break;
-        }
-        case SVS_A1: {
-          rv = (int)(av & (int32_t)1);
-          break;
-        }
-        case SVS_AUDIT: {
-          rv = (int)(av & (int32_t)1) + ((gc_audit != 0) ? 2 : 0);
-          break;
-        }
-        case SVS_GCONST: {
-          rv = ((g_prog->gconst[av] != (uint8_t)0) || (g_prog->gonce[av] != (uint8_t)0)) ? 0 : 1;
-          break;
-        }
-        case SVS_VARARG: {
-          rv = (g_prog->has_vararg != (uint8_t)0) ? 1 : 0;
-          break;
-        }
-        case SVS_A0: {
-          rv = (av == (int32_t)0) ? 0 : 1;
-          break;
-        }
-      }
-      h = svm_handler(op, d, rv);
-      if (h < 0) {
-        vm_error("stack VM: no handler for %s at depth %d in %s", bc_info[op].name, d, pv_1->name);
-      }
-    }
-    int h_1 = h;
-    uint32_t dst = pos.data[pc];
-    code[dst] = svm_fn_of(h_1);
-    uint64_t *cp_1 = code;
-    Proto *pv_2 = p;
-    uint32_t *pp_1 = pos.data;
-    for (int i = 0; i < svm_nops_of(h_1); i++) {
-      int kv = svm_opk_of(h_1, i);
+    uint32_t *pp_1 = sc->at;
+    for (int i = 0; i < svm_nops_of(h); i++) {
+      int kv = svm_opk_of(h, i);
       uint64_t ov = (uint64_t)0;
       int ok = 0;
       switch (kv) {
         case SVK_NLOC: {
-          ov = (uint64_t)pv_2->nlocals;
+          ov = (uint64_t)pv_1->nlocals;
           ok = 1;
           break;
         }
@@ -279,7 +282,7 @@ void *svm_thread(Proto *p) {
           break;
         }
         case SVK_CONST: {
-          ov = (uint64_t)pv_2->consts[ins.a];
+          ov = (uint64_t)pv_1->consts[ins.a];
           ok = 1;
           break;
         }
@@ -294,12 +297,12 @@ void *svm_thread(Proto *p) {
           break;
         }
         case SVK_PROTO: {
-          ov = (uint64_t)(uintptr_t)((ObjClosure *)AS_PTR(pv_2->consts[ins.a]))->proto;
+          ov = (uint64_t)(uintptr_t)((ObjClosure *)AS_PTR(pv_1->consts[ins.a]))->proto;
           ok = 1;
           break;
         }
         case SVK_NUPV: {
-          ov = (uint64_t)((ObjClosure *)AS_PTR(pv_2->consts[ins.a]))->proto->nupv;
+          ov = (uint64_t)((ObjClosure *)AS_PTR(pv_1->consts[ins.a]))->proto->nupv;
           ok = 1;
           break;
         }
@@ -311,8 +314,32 @@ void *svm_thread(Proto *p) {
     }
     pc = next;
   }
-  cstk_rewind(0, mark);
-  return (void *)code;
+  p->svm = sc;
+  return (void *)sc->code;
+}
+
+int svm_pc_of_ip(const Proto *p, uintptr_t w, uint32_t *out_pc) {
+  if ((p == NULL) || (p->svm == NULL) || (w == (uintptr_t)0)) {
+    return 0;
+  }
+  SymCode *sc = p->svm;
+  uintptr_t lo = (uintptr_t)sc->code;
+  uintptr_t hi = (uintptr_t)(sc->code + sc->n);
+  if ((w < lo) || (w >= hi)) {
+    return 0;
+  }
+  int32_t idx = (int32_t)((w - lo) >> 3);
+  while (idx >= (int32_t)0) {
+    uint32_t r = sc->rev[idx] & ~SYMC_LEADER;
+    if (r != (uint32_t)0) {
+      if (out_pc != NULL) {
+        out_pc[0] = r - (uint32_t)1;
+      }
+      return 1;
+    }
+    idx = idx - (int32_t)1;
+  }
+  return 0;
 }
 
 SymCode *svm_thread_sym(Proto *p) {

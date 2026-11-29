@@ -343,6 +343,12 @@ fun emit_sym_state () = c.within do
 
   static fun sym_gc_roots(visit: ptr (fun (Val): void)): void =
     gc_visit_st (ref (g_sym.L)) visit
+    gc_visit_w (g_sym.empty_str) visit
+    for i in range(2, int (g_sym.ufacts.len)) do
+      gc_visit_w (g_sym.ufacts[i].ty) visit
+      gc_visit_w (g_sym.ufacts[i].sample) visit
+      if g_sym.ufacts[i].meta != null then visit (mk_ptr (g_sym.ufacts[i].meta)) end
+    end
     if g_sym.regs != null then for k in range(0, NREGS_SYM) do gc_visit_w (g_sym.regs[k]) visit end end
     for e in g_sym.real_ids do visit (mk_ptr (e.key)) end
     var (ptr Frame) f = g_sym.fr

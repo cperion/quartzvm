@@ -17,6 +17,8 @@ extern Val VM_CC HOLE_BAIL2(VM_ARGS);
 #define CU  ((uint32_t)(uintptr_t)HOLE_C)
 #define K64()  ({ uint64_t _x; __asm__("movabsq $HOLE_K64, %0" : "=r"(_x)); _x; })
 #define K64B() ({ uint64_t _x; __asm__("movabsq $HOLE_K64B, %0" : "=r"(_x)); _x; })
+#define NOTE_IP ((void)0)
+#define NOTE_IP_CLR ((void)0)
 #define SPILL  Val regs[11] = { r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2 }
 #define RELOAD r0 = regs[0]; r1 = regs[1]; r2 = regs[2]; r3 = regs[3]; r4 = regs[4]; r5 = regs[5]; \
                r6 = regs[6]; r7 = regs[7]; t0 = regs[8]; t1 = regs[9]; t2 = regs[10]

@@ -52,7 +52,7 @@ fun emit_lang_homes () = c.within do
     switch (np.k):
       case(N_FN) do r = 0 end
       case(N_CALL, N_SETF, N_SETI, N_PUSH, N_CHECK, N_ASSIGN, N_MASSIGN, N_LOOP) do fallthrough () end
-      case(N_PRINT, N_RETURN, N_HASSIGN):
+      case(N_PRINT, N_RETURN, N_HASSIGN, N_HOLE):
         r = 1
       end
       case(N_LET, N_LETIN):
@@ -121,6 +121,7 @@ fun emit_lang_homes () = c.within do
     var int r = 1
     switch (np.k):
       case(N_NEG, N_BNOT, N_GETF, N_PRINT) do r = need (np.a) end
+      case(N_HOLE) do r = select(np.a != NO_ID, need (np.a), 1) end
       case(N_NOT) do r = need (np.a); if L.hk_not != 0 and r < 2 then r = 2 end end
       case(N_RETURN, N_HASSIGN, N_SETI, N_CALL, N_LOOP, N_TUPLE, N_MLET, N_MLETIN) do fallthrough () end
       case(N_MASSIGN) do r = 3 end

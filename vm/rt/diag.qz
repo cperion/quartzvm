@@ -1,0 +1,565 @@
+-- vm/rt/diag.qz — Source Registry (`SrcFile`), Packed 64-bit `Span` Resolver,
+-- Cold `ProtoDbg` Queries, `Diag` Collector & TTY/Piped Snippet Renderer.
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+c.unit diag = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdlib
+  include std.string
+  include std.pthread
+  include std.unistd
+  include std.sys.mman
+
+  define MAX_SRCS = lit(u32, "65536u")
+
+  export var int diag_pretty = -1
+
+  stable_bytes DiagBytes = 65536
+  grow_vec Diags   = Diag
+  grow_vec U32Vec  = u32
+
+  hash_map SrcMap = [
+    key  = cstr,
+    val  = u16,
+    hash = fnv1a_cstr,
+    eq   = fun a b do strcmp(a, b) == 0 end
+  ]
+
+  var pthread_mutex_t g_src_mu = PTHREAD_MUTEX_INITIALIZER
+  var DiagBytes g_diag_bytes   = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], stk = -1 ]
+  var SrcMap    g_src_map      = [ entries = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], used = 0 ]
+  var (ptr SrcFile) g_srcs     = null
+  var u32 g_nsrcs              = 0
+  var u32 g_src_ready          = 0
+
+  var Diags g_diags            = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
+  var int   g_collecting       = 0
+  var int   g_nerrs            = 0
+
+  fun fnv64_bytes(p, len) = c.within do
+    let pv = (ptr (const u8)) p; let lv = usize len
+    var u64 h = lit(u64, "14695981039346656037ull")
+    for i in range(usize 0, lv) do
+      h = (h ^ u64 (pv[i])) * lit(u64, "1099511628211ull")
+    end
+    h
+  end
+
+  fun ensure_src_locked () = c.within do
+    if atomic.load_acq g_src_ready == 0 then
+      g_srcs = (ptr SrcFile) (mmap(null, usize MAX_SRCS * sizeof SrcFile, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0))
+      if g_srcs == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
+      g_diag_bytes = sbytes_on HEAP DiagBytes
+      g_src_map    = map_on HEAP SrcMap 128
+      g_srcs[0].path = "<input>"
+      atomic.store_rel(g_nsrcs, u32 1)
+      atomic.store_rel(g_src_ready, u32 1)
+    end
+    nil
+  end
+
+  fun ensure_src () = c.within do
+    if atomic.load_acq g_src_ready == 0 then
+      with_lock (ref g_src_mu):
+        ensure_src_locked ()
+      end
+    end
+    nil
+  end
+
+  fun intern_str_locked s = c.within do
+    let sv = s
+    g_diag_bytes:intern(sv, strlen sv)
+  end
+
+  fun get_or_add_fid_locked path = c.within do
+    let pv = select(path != null and path[0] != char 0, path, cstr "<input>")
+    var u16 id = u16 0
+    if strcmp(pv, "<input>") != 0 then
+      let found = g_src_map:get_ptr pv
+      if found != null then
+        id = found[0]
+      else
+        if g_nsrcs >= MAX_SRCS then fprintf(stderr, "too many source files\n"); exit 3 end
+        let copy = intern_str_locked pv
+        id = u16 g_nsrcs
+        memset(ref (g_srcs[id]), 0, sizeof SrcFile)
+        g_srcs[id].path = copy
+        g_srcs[id].file_id = id
+        g_src_map:put(copy, id)
+        atomic.store_rel(g_nsrcs, u32 id + u32 1)
+      end
+    end
+    id
+  end
+
+  fun set_src_bytes_locked(sf, data, len, is_ov) = c.within do
+    let sfv = sf; let dv = data; let lv = u32 len; let ov = u8 is_ov
+    let h = fnv64_bytes(dv, lv)
+    if sfv.data == null or sfv.len != lv or sfv.content_hash != h then
+      let copy = (ptr char) (malloc (usize lv + usize 1))
+      oom_check copy
+      if lv > u32 0 then memcpy(copy, dv, usize lv) end
+      copy[lv] = char 0
+      if sfv.data != null then free (sfv.data) end
+      if sfv.line_offs != null then free (sfv.line_offs); sfv.line_offs = null; sfv.nlines = u32 0 end
+      sfv.data = copy
+      sfv.len = lv
+      sfv.content_hash = h
+      sfv.rev = sfv.rev + u32 1
+    end
+    sfv.is_overlay = ov
+    nil
+  end
+
+  export fun src_intern_path(path: cstr): u16 =
+    if path == null or path[0] == char 0 or strcmp(path, "<input>") == 0 then return u16 0 end
+    ensure_src ()
+    var u16 id = u16 0
+    with_lock (ref g_src_mu):
+      id = get_or_add_fid_locked path
+    end
+    id
+  end
+
+  export fun src_from_mem(path: cstr, data: cstr, len: u32, is_overlay: int): u16 =
+    ensure_src ()
+    var u16 id = u16 0
+    with_lock (ref g_src_mu):
+      id = get_or_add_fid_locked (select(path != null, path, cstr "<memory>"))
+      if id != u16 0 and data != null then
+        set_src_bytes_locked(ref (g_srcs[id]), data, len, is_overlay)
+      end
+    end
+    id
+  end
+
+  fun read_disk_bytes(path, out_len) = c.within do
+    let pv = path; let olp = out_len
+    var (ptr char) buf = null
+    let fp = fopen(pv, "rb")
+    if fp != null then
+      fseek(fp, 0, SEEK_END)
+      let sz = ftell fp
+      if sz >= 0 then
+        fseek(fp, 0, SEEK_SET)
+        let b = (ptr char) (malloc (usize sz + usize 1))
+        oom_check b
+        if sz > 0 and fread(b, usize 1, usize sz, fp) != usize sz then
+          free b
+        else
+          b[sz] = char 0
+          olp[0] = u32 sz
+          buf = b
+        end
+      end
+      fclose fp
+    end
+    buf
+  end
+
+  fun ensure_line_offs_locked sf = c.within do
+    let sfp = sf
+    if sfp.line_offs == null and sfp.data != null then
+      var u32 nl = u32 1
+      for i in range(u32 0, sfp.len) do
+        if sfp.data[i] == char 10 then nl = nl + u32 1 end
+      end
+      let offs = (ptr u32) (malloc (usize nl * sizeof u32))
+      oom_check offs
+      offs[0] = u32 0
+      var u32 k = u32 1
+      for i in range(u32 0, sfp.len) do
+        if sfp.data[i] == char 10 then offs[k] = i + u32 1; k = k + u32 1 end
+      end
+      sfp.line_offs = offs
+      sfp.nlines = nl
+    end
+    nil
+  end
+
+  use [ read_disk_bytes = read_disk_bytes, ensure_line_offs_locked = ensure_line_offs_locked ]
+
+  export fun src_load_disk(path: cstr): u16 =
+    if path == null or path[0] == char 0 then return u16 0 end
+    ensure_src ()
+    with_lock (ref g_src_mu):
+      let existing = g_src_map:get_ptr path
+      if existing != null then
+        let eid = existing[0]
+        if g_srcs[eid].is_overlay != u8 0 or g_srcs[eid].data != null then return eid end
+      end
+    end
+    var u32 dlen = u32 0
+    let buf = read_disk_bytes(path, ref dlen)
+    if buf == null then return u16 0 end
+    var u16 id = u16 0
+    with_lock (ref g_src_mu):
+      id = get_or_add_fid_locked path
+      let sf = ref (g_srcs[id])
+      if sf.is_overlay == u8 0 then
+        if sf.data != null then free (sf.data) end
+        if sf.line_offs != null then free (sf.line_offs); sf.line_offs = null; sf.nlines = u32 0 end
+        sf.data = buf
+        sf.len = dlen
+        sf.content_hash = fnv64_bytes(buf, dlen)
+        sf.rev = sf.rev + u32 1
+      else
+        free buf
+      end
+    end
+    id
+  end
+
+  export fun src_get(fid: u16): ptr (const SrcFile) =
+    let n = atomic.load_acq g_nsrcs
+    if fid == u16 0 or u32 fid >= n then return null end
+    ref (g_srcs[fid])
+  end
+
+  export fun src_path(fid: u16): cstr =
+    let n = atomic.load_acq g_nsrcs
+    if fid == u16 0 or u32 fid >= n then return "<input>" end
+    g_srcs[fid].path
+  end
+
+  export fun src_line_span(fid: u16, line: u32): u64 =
+    if fid == u16 0 or line == u32 0 then return u64 0 end
+    let n = atomic.load_acq g_nsrcs
+    if u32 fid >= n then return u64 0 end
+    let sf = ref (g_srcs[fid])
+    if sf.data == null and sf.is_overlay == u8 0 and sf.path != null and sf.path[0] != char "<" then
+      let _ = src_load_disk (sf.path)
+      raw.stmt ("(void)" .. _._c .. ";")
+    end
+    with_lock (ref g_src_mu):
+      ensure_line_offs_locked sf
+    end
+    if sf.line_offs == null or line > sf.nlines then
+      return mk_span(fid, line, u16 0)
+    end
+    var u32 off = sf.line_offs[line - u32 1]
+    var u32 lend = select(line < sf.nlines, sf.line_offs[line] - u32 1, sf.len)
+    if lend > off and sf.data[lend - u32 1] == char 13 then lend = lend - u32 1 end
+    for off < lend and (sf.data[off] == char 32 or sf.data[off] == char 9) do off = off + u32 1 end
+    let slen = select(lend > off and (lend - off) < u32 65535, u16 (lend - off), u16 1)
+    mk_span(fid, off, slen)
+  end
+
+  export fun span_resolve(span: u64, out_line: ptr u32, out_col: ptr u32, out_end_col: ptr u32): cstr =
+    if out_line != null then out_line[0] = u32 0 end
+    if out_col != null then out_col[0] = u32 0 end
+    if out_end_col != null then out_end_col[0] = u32 0 end
+    let fid = span_file span
+    let n = atomic.load_acq g_nsrcs
+    if fid == u16 0 or u32 fid >= n then return "<input>" end
+    let sf = ref (g_srcs[fid])
+    if sf.data == null and sf.is_overlay == u8 0 and sf.path != null and sf.path[0] != char "<" then
+      let _ = src_load_disk (sf.path)
+      raw.stmt ("(void)" .. _._c .. ";")
+    end
+    with_lock (ref g_src_mu):
+      ensure_line_offs_locked sf
+    end
+    if sf.line_offs == null or sf.nlines == u32 0 then return sf.path end
+    var u32 off = span_off span
+    if off > sf.len then off = sf.len end
+    var u32 lo = u32 0; var u32 hi = sf.nlines
+    for lo < hi do
+      let mid = lo + ((hi - lo) >> 1)
+      if sf.line_offs[mid] <= off then lo = mid + u32 1 else hi = mid end
+    end
+    let lidx = select(lo > u32 0, lo - u32 1, u32 0)
+    let lstart = sf.line_offs[lidx]
+    var u32 lend = select(lidx + u32 1 < sf.nlines, sf.line_offs[lidx + u32 1] - u32 1, sf.len)
+    if lend > lstart and sf.data[lend - u32 1] == char 13 then lend = lend - u32 1 end
+    let col = (off - lstart) + u32 1
+    let slen = u32 (span_len span)
+    var u32 eoff = select(slen > u32 0, off + slen, off + u32 1)
+    if eoff > lend then eoff = lend end
+    let ecol = select(eoff > off, col + (eoff - off), col + u32 1)
+    if out_line != null then out_line[0] = lidx + u32 1 end
+    if out_col != null then out_col[0] = col end
+    if out_end_col != null then out_end_col[0] = ecol end
+    sf.path
+  end
+
+  -- ==========================================================================
+  -- Cold `ProtoDbg` Lookup Helpers
+  -- ==========================================================================
+  export fun proto_pc_span(p: ptr (const Proto), pc: u32): u64 =
+    if p == null or p.dbg == null then return u64 0 end
+    let d = p.dbg
+    if d.pc_rel != null and pc < p.ncode then
+      let r = d.pc_rel[pc]
+      if (r & u32 4095) == u32 4095 then
+        let idx = r >> 12
+        if d.ext_spans != null and idx < u32 (d.next_ext) then return d.ext_spans[idx] end
+      else if r != u32 0 then
+        return mk_span(d.file_id, d.anchor + (r >> 12), u16 (r & u32 4095))
+      end end
+    end
+    if d.file_id != u16 0 then return mk_span(d.file_id, d.anchor, d.decl_len) end
+    u64 0
+  end
+
+  export fun proto_pc_gen_span(p: ptr (const Proto), pc: u32): u64 =
+    if p == null or p.dbg == null or p.dbg.gen_span == null or pc >= p.ncode then return u64 0 end
+    p.dbg.gen_span[pc]
+  end
+
+  export fun proto_loc(p: ptr (const Proto), pc: u32, has_pc: int, out_line: ptr u32, out_col: ptr u32): cstr =
+    if out_line != null then out_line[0] = u32 0 end
+    if out_col != null then out_col[0] = u32 0 end
+    if p == null or p.dbg == null then return null end
+    let d = p.dbg
+    if d.file_id == u16 0 then return null end
+    let sp = select(has_pc != 0, proto_pc_span(p, pc), mk_span(d.file_id, d.anchor, d.decl_len))
+    var u32 ln = u32 0; var u32 cl = u32 0
+    let path = span_resolve(sp, ref ln, ref cl, null)
+    if ln == u32 0 then
+      -- Fallback for .qasm where line numbers are stored directly in ext_spans / decl_line
+      if has_pc != 0 and sp != u64 0 and span_len sp == u16 0 and span_off sp != u32 0 then
+        ln = span_off sp
+      else
+        ln = d.decl_line
+      end
+    end
+    if out_line != null then out_line[0] = ln end
+    if out_col != null then out_col[0] = cl end
+    path
+  end
+
+  -- ==========================================================================
+  -- TTY / ANSI Snippet Renderer & Non-Aborting `Diag` Collector
+  -- ==========================================================================
+  export fun diag_is_pretty(): int =
+    select(diag_pretty >= 0, diag_pretty, int (isatty 2 != 0))
+  end
+
+  export fun diag_is_color(): int =
+    int (isatty 2 != 0 and getenv "NO_COLOR" == null)
+  end
+
+  export fun diag_render_snippet(f: ptr FILE, span: u64, sev: u8, label: cstr): void =
+    let fid = span_file span
+    let sf = src_get fid
+    if sf == null or sf.data == null then return end
+    var u32 ln = u32 0; var u32 col = u32 0; var u32 ecol = u32 0
+    let path = span_resolve(span, ref ln, ref col, ref ecol)
+    if ln == u32 0 or sf.line_offs == null or ln > sf.nlines then return end
+
+    let color = diag_is_color ()
+    let c_rst  = select(color != 0, lit(cstr, "\"\\x1b[0m\""),    cstr "")
+    let c_blue = select(color != 0, lit(cstr, "\"\\x1b[1;34m\""), cstr "")
+    let c_hi   = select(color != 0,
+                        select(sev == u8 SEV_ERR, lit(cstr, "\"\\x1b[1;31m\""),
+                        select(sev == u8 SEV_WARN, lit(cstr, "\"\\x1b[1;33m\""), lit(cstr, "\"\\x1b[1;36m\""))),
+                        cstr "")
+
+    var (arr char 16) lbuf = zero
+    let gw = snprintf(lbuf, sizeof lbuf, "%u", ln)
+    fprintf(f, "  %s-->%s %s:%u:%u\n", c_blue, c_rst, path, ln, col)
+    for _i in range(0, gw + 1) do fputc(32, f); raw.stmt ("(void)" .. _i._c .. ";") end
+    fprintf(f, "%s|%s\n", c_blue, c_rst)
+
+    let lstart = sf.line_offs[ln - u32 1]
+    var u32 lend = select(ln < sf.nlines, sf.line_offs[ln] - u32 1, sf.len)
+    if lend > lstart and sf.data[lend - u32 1] == char 13 then lend = lend - u32 1 end
+    let llen = int (lend - lstart)
+    fprintf(f, "%s%u |%s %.*s\n", c_blue, ln, c_rst, llen, sf.data + lstart)
+
+    for _i in range(0, gw + 1) do fputc(32, f); raw.stmt ("(void)" .. _i._c .. ";") end
+    fprintf(f, "%s|%s ", c_blue, c_rst)
+    let pad = select(col > u32 0, int (col - u32 1), 0)
+    for i in range(0, pad) do
+      let ch = select(u32 i < lend - lstart and sf.data[lstart + u32 i] == char 9, 9, 32)
+      fputc(ch, f)
+    end
+    let carets = select(ecol > col, int (ecol - col), 1)
+    fputs(c_hi, f)
+    for _k in range(0, carets) do fputc(int (char "^"), f); raw.stmt ("(void)" .. _k._c .. ";") end
+    if label != null and label[0] != char 0 then fprintf(f, " %s", label) end
+    fprintf(f, "%s\n", c_rst)
+  end
+
+  export fun diag_begin_collect(): void =
+    ensure_src ()
+    g_diags:clear ()
+    g_nerrs = 0
+    g_collecting = 1
+  end
+
+  export fun diag_end_collect(): void =
+    g_collecting = 0
+  end
+
+  export fun diag_collecting(): int = g_collecting
+  export fun diag_err_count(): int  = g_nerrs
+  export fun diag_count(): int      = int (g_diags.len)
+
+  export fun diag_at(i: int): ptr (const Diag) =
+    if i < 0 or i >= int (g_diags.len) then return null end
+    ref (g_diags.data[i])
+  end
+
+  export fun diag_emit(sev: u8, kind: u8, span: u64, gen_span: u64, note_span: u64, msg: cstr, note_msg: cstr): void =
+    ensure_src ()
+    let lh = select(span_file span == u16 0, span_off span, u32 0)
+    let use_sp = select(span_file span == u16 0, u64 0, span)
+    let mv = select(msg != null, msg, cstr "error")
+    for i in range(i32 0, g_diags.len) do
+      let d = ref (g_diags.data[i])
+      if d.sev == sev and d.span == use_sp and d.line_hint == lh and strcmp(d.msg, mv) == 0 then
+        return
+      end
+    end
+    var cstr mcopy = null
+    var cstr ncopy = null
+    with_lock (ref g_src_mu):
+      mcopy = intern_str_locked mv
+      if note_msg != null and note_msg[0] != char 0 then ncopy = intern_str_locked note_msg end
+    end
+    var Diag d = zero
+    d.sev       = sev
+    d.kind      = kind
+    d.line_hint = lh
+    d.span      = use_sp
+    d.gen_span  = gen_span
+    d.note_span = note_span
+    d.msg       = mcopy
+    d.note_msg  = ncopy
+    var (arr FrameLoc 8) fl = undef
+    let ntr = sym_active_trace(fl, 8)
+    var u8 k = u8 0
+    for j in range(0, ntr) do
+      if k < u8 8 and fl[j].proto != null then
+        let fs = proto_pc_span(fl[j].proto, fl[j].pc)
+        if fs != u64 0 and fs != use_sp then d.trace[k] = fs; k = k + u8 1 end
+      end
+    end
+    d.ntrace = k
+    g_diags:push d
+    if sev == u8 SEV_ERR then g_nerrs = g_nerrs + 1 end
+  end
+
+  static fun diag_cmp(a: ptr (const void), b: ptr (const void)): int =
+    let da = (ptr (const Diag)) a; let db = (ptr (const Diag)) b
+    let fa = span_file (da.span); let fb = span_file (db.span)
+    if fa != fb then return select(fa < fb, -1, 1) end
+    let oa = span_off (da.span); let ob = span_off (db.span)
+    if oa != ob then return select(oa < ob, -1, 1) end
+    if da.line_hint != db.line_hint then return select(da.line_hint < db.line_hint, -1, 1) end
+    0
+  end
+
+  export fun diag_flush_stderr(): void =
+    if g_diags.len == i32 0 then return end
+    if g_diags.len > i32 1 then
+      qsort(g_diags.data, usize (g_diags.len), sizeof Diag, diag_cmp)
+    end
+    let pretty = diag_is_pretty ()
+    let color  = diag_is_color ()
+    let c_rst  = select(color != 0, lit(cstr, "\"\\x1b[0m\""),    cstr "")
+    let c_err  = select(color != 0, lit(cstr, "\"\\x1b[1;31m\""), cstr "")
+    let c_wrn  = select(color != 0, lit(cstr, "\"\\x1b[1;33m\""), cstr "")
+    let c_not  = select(color != 0, lit(cstr, "\"\\x1b[1;36m\""), cstr "")
+
+    for i in range(i32 0, g_diags.len) do
+      let d = ref (g_diags.data[i])
+      let sname = select(d.sev == u8 SEV_ERR, cstr "error", select(d.sev == u8 SEV_WARN, cstr "warning", cstr "note"))
+      let scol  = select(d.sev == u8 SEV_ERR, c_err, select(d.sev == u8 SEV_WARN, c_wrn, c_not))
+      var u32 ln = u32 0; var u32 cl = u32 0
+      let path = span_resolve(d.span, ref ln, ref cl, null)
+      if ln == u32 0 then ln = d.line_hint end
+
+      if pretty != 0 and d.span != u64 0 then
+        fprintf(stderr, "%s%s%s: %s\n", scol, sname, c_rst, d.msg)
+        diag_render_snippet(stderr, d.span, d.sev, null)
+        if d.note_msg != null then
+          if d.note_span != u64 0 then
+            diag_render_snippet(stderr, d.note_span, u8 SEV_INFO, d.note_msg)
+          else
+            fprintf(stderr, "   %s= note:%s %s\n", c_not, c_rst, d.note_msg)
+          end
+        end
+        if d.gen_span != u64 0 and d.gen_span != d.span then
+          diag_render_snippet(stderr, d.gen_span, u8 SEV_INFO, "expanded from staged call here")
+        end
+      else
+        if cl != u32 0 then
+          fprintf(stderr, "%s:%u:%u: %s: %s\n", path, ln, cl, sname, d.msg)
+        else
+          fprintf(stderr, "%s:%u: %s: %s\n", path, ln, sname, d.msg)
+        end
+        if d.note_msg != null then
+          if d.note_span != u64 0 then
+            var u32 nln = u32 0; var u32 ncl = u32 0
+            let npath = span_resolve(d.note_span, ref nln, ref ncl, null)
+            fprintf(stderr, "  note: %s (%s:%u:%u)\n", d.note_msg, npath, nln, ncl)
+          else
+            fprintf(stderr, "  note: %s\n", d.note_msg)
+          end
+        end
+        if d.gen_span != u64 0 and d.gen_span != d.span then
+          var u32 gln = u32 0; var u32 gcl = u32 0
+          let gpath = span_resolve(d.gen_span, ref gln, ref gcl, null)
+          fprintf(stderr, "  note: expanded from %s:%u:%u\n", gpath, gln, gcl)
+        end
+      end
+    end
+  end
+
+  -- ==========================================================================
+  -- `@.obs` Builtins for Pure-Quartz Tooling (`lib/diag.qz`, `lib/lsp.qz`)
+  -- ==========================================================================
+  static fun obs_set_file_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)r;"
+    if n < 2 or not (is_str (a[0])) or not (is_str (a[1])) then
+      vm_error "@.obs.set_file expects (path: str, text: str)"
+    end
+    let pg = as_ptr ObjGrow (a[0]); let tg = as_ptr ObjGrow (a[1])
+    let fid = src_from_mem(cstr (pg.data), cstr (tg.data), tg.len, 1)
+    mk_int (i32 fid)
+  end
+
+  static fun obs_drop_file_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)r;"
+    if n < 1 or not (is_str (a[0])) then vm_error "@.obs.drop_file expects (path: str)" end
+    let pg = as_ptr ObjGrow (a[0])
+    ensure_src ()
+    with_lock (ref g_src_mu):
+      let found = g_src_map:get_ptr (cstr (pg.data))
+      if found != null then
+        let sf = ref (g_srcs[found[0]])
+        sf.is_overlay = u8 0
+        if sf.data != null then free (sf.data); sf.data = null; sf.len = u32 0 end
+        if sf.line_offs != null then free (sf.line_offs); sf.line_offs = null; sf.nlines = u32 0 end
+      end
+    end
+    V_NIL
+  end
+
+  static fun obs_pretty_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)r;"
+    if n >= 1 then
+      diag_pretty = select(a[0] == V_NIL, -1, select(is_falsy (a[0]), 0, 1))
+    end
+    mk_bool (diag_is_pretty () != 0)
+  end
+
+  export fun diag_init(root: ptr ObjTable): void =
+    let obs = table_new_unrooted ()
+    vm_set_field(obs, "set_file",      mk_ptr (vm_mk_builtin("@obs.set_file", 2, BuiltinFn obs_set_file_fn, 0)))
+    vm_set_field(obs, "drop_file",     mk_ptr (vm_mk_builtin("@obs.drop_file", 1, BuiltinFn obs_drop_file_fn, 0)))
+    vm_set_field(obs, "pretty_errors", mk_ptr (vm_mk_builtin("@obs.pretty_errors", 1, BuiltinFn obs_pretty_fn, 0)))
+    vm_set_field(root, "obs", mk_ptr obs)
+  end
+end
+
+write_cli_unit diag

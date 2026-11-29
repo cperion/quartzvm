@@ -12,10 +12,14 @@ import vm.spec.abi
 
 fun emit_lang_load () = c.within do
   export var int lang_nope = 0
+  export var int lang_check_mode = 0
 
   static fun reset_compiler(path: cstr): void =
     L.path = intern_file path
     L.lexing = 0
+    L.cur_fid = u16 0; L.cur_src = null; L.cur_lex_p = null; L.cur_span = u64 0
+    L.recover_mode = select(L.runtime == 0 and lang_check_mode != 0, 1, 0)
+    L.rec_jmp = null; L.rec_unw = null
     L.strs = sbytes_on S0 StrPool
     L.toks = grow_on S0 Toks (i32 0)
     L.nodes = pool_on S0 Nodes
@@ -53,6 +57,8 @@ fun emit_lang_load () = c.within do
     f.is_main = is_main
     f.file = file
     f.line = 1
+    let fid = src_intern_path file
+    if fid != u16 0 then f.decl_span = mk_span(fid, u32 0, u16 1) end
     fid_id
   end
 
@@ -108,6 +114,14 @@ fun emit_lang_load () = c.within do
             end
             lower_fn m
             sa_pass m
+            if L.recover_mode != 0 then
+              for i in range(i32 0, L.fns.len) do
+                let fp = fn_of i
+                if i != m and fp.dead == 0 and fp.done != 0 and fp.state == 0 and fp.parent == m and fp.is_lambda == 0 and fp.file != null and fn_of(m).file != null and strcmp(fp.file, fn_of(m).file) == 0 then
+                  lower_fn i; sa_pass i
+                end
+              end
+            end
             L.reach:trunc (i32 0)
             for i in range(i32 0, L.fns.len) do
               if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end
@@ -241,26 +255,19 @@ fun emit_lang_load () = c.within do
         vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn, 0)))
         scoped(S0, S1):
           reset_compiler path
-          with_file path "rb":
-            if fp == null then
-              perror path
-              io_fail = 1
-            else
-              fseek(fp, 0, SEEK_END)
-              let flen = ftell fp
-              fseek(fp, 0, SEEK_SET)
-              activity S0:
-                var sbuf = tmp Chars (i32 (flen + 1))
-                sbuf:resize_zero (i32 (flen + 1))
-                if flen > 0 and fread(sbuf.data, 1, usize flen, fp) != usize flen then
-                  perror path
-                  io_fail = 1
-                else
-                  sbuf[i32 flen] = char 0
-                  lex(sbuf.data, path)
-                end
-              end
-            end
+          let root_fid = src_load_disk path
+          if root_fid == u16 0 then
+            perror path
+            io_fail = 1
+          else
+            let sf = src_get root_fid
+            L.lexing = 1
+            lex_into_fid(sf.data, path, root_fid)
+            L.lexing = 0
+            var Tok eof = zero
+            eof.k = TK_EOF; eof.file = intern_file path; eof.pre = NO_ID
+            eof.span = mk_span(root_fid, sf.len, u16 0)
+            push_tok eof
           end
           if io_fail == 0 then
             scan_hooks ()
@@ -269,15 +276,37 @@ fun emit_lang_load () = c.within do
             prescan ()
             fn_of(m).body = parse_lines(null, null)
             fn_of(m).done = 1
-            if peek().k != TK_EOF then lerr(peek().line, "unexpected '%s'", peek().s) end
+            if peek().k != TK_EOF then
+              if L.recover_mode != 0 then
+                rec_err(peek().span, peek().line, DK_SYNTAX, "unexpected '%s'", peek().s)
+              else
+                lerr(peek().line, "unexpected '%s'", peek().s)
+              end
+            end
             for i in range(i32 0, L.fns.len) do
-              if fn_of(i).done == 0 then lerr(0, "internal: function '%s' never defined", fn_of(i).name) end
+              if fn_of(i).done == 0 then
+                if L.recover_mode != 0 then
+                  if fn_of(i).nparams < 0 then fn_of(i).nparams = 0 end
+                  fn_of(i).body = mk_hole(HOLE_ERR, NO_ID, fn_of(i).decl_span, fn_of(i).line)
+                  fn_of(i).done = 1
+                else
+                  lerr(0, "internal: function '%s' never defined", fn_of(i).name)
+                end
+              end
             end
             for i in range(i32 0, L.fns.len) do
               if i != m then snap_fn i end
             end
             lower_fn m
             sa_pass m
+            if L.recover_mode != 0 then
+              for i in range(i32 0, L.fns.len) do
+                let fp = fn_of i
+                if i != m and fp.dead == 0 and fp.done != 0 and fp.state == 0 and fp.parent == m and fp.is_lambda == 0 and fp.file != null and fn_of(m).file != null and strcmp(fp.file, fn_of(m).file) == 0 then
+                  lower_fn i; sa_pass i
+                end
+              end
+            end
             L.reach:trunc (i32 0)
             for i in range(i32 0, L.fns.len) do
               if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end

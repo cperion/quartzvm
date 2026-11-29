@@ -103,7 +103,7 @@ fun emit_inline () = c.within do
     end
     let base = extent js
     let f = ref (js.istack[js.idepth]); js.idepth = js.idepth + u8 1; memset(f, 0, sizeof IFrame)
-    f.ret_pc = cfg.next; f.proto = P; f.bias = js.bias; f.clo_slot = js.clo_slot; f.vspill = js.vspill
+    f.ret_pc = cfg.next; f.call_pc = js.pc; f.proto = P; f.bias = js.bias; f.clo_slot = js.clo_slot; f.vspill = js.vspill
     f.clo_vclo = js.clo_vclo; f.clo_const = js.clo_const
     f.ret_dst = i8 (cfg.ret_dst); f.ret_depth = u8 (cfg.ret_depth); f.wsave = cfg.frame_wsave
     memcpy(f.loc, js.loc, sizeof (f.loc))
@@ -343,7 +343,10 @@ fun emit_inline () = c.within do
                        has_surviving_shapes(js, sm, was) != 0 and extent js + u32 ns + u32 1 < u32 255)
     let ep_slot = extent js + u32 ns
     if save_ep != 0 then tA UOP_SAVE_EPOCH_FP (lit(u64, "8ull") * u64 ep_slot) end
+    let tail_inl = int (cfg.is_tail != 0 and js.idepth > u8 0)
+    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 1 end
     cfg.emit_call (ep_slot + u32 save_ep)
+    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 0 end
     js.depth = u8 0
     for k in range(1, 8) do
       if (u32 sm & (u32 1 << k)) == u32 0 and (is_live (ref (js.s[k])) != 0 or js.s[k].kind == u8 K_VVIEW or (u32 (cfg.after) & (u32 1 << k)) == u32 0) then
@@ -466,7 +469,7 @@ fun emit_inline () = c.within do
         after = after, is_tail = is_tail, shape_pure = q.shape_pure, next = next,
         emit_call = fun ep do
           tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr (q.closure)))
-          bind_code BAIL (g_jit.error_stack_code); bind_edge (ref ek) TARGET; ubuf_flush ()
+          bind_stub BAIL (new_stub(SK_ERR_STACK, js)); bind_edge (ref ek) TARGET; ubuf_flush ()
         end,
         post_reload = fun j do vclo_sweep_dead j; vclo_rewind_spill j end
       ]
@@ -487,7 +490,7 @@ fun emit_inline () = c.within do
       emit_call = fun ep do
         if cr >= 0 then tA (U1 UOP_CALL_CLO cr) (lit(u64, "8ull") * u64 ep)
         else tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr const_clo)) end
-        bind_code BAIL (g_jit.error_stack_code)
+        bind_stub BAIL (new_stub(SK_ERR_STACK, js))
         if direct_boxed != 0 then bind_code TARGET (q.entry) else bind_edge (ref ek) TARGET end
         ubuf_flush ()
       end,
@@ -502,7 +505,10 @@ fun emit_inline () = c.within do
     if js.s[top].kind == u8 K_VCLO then materialize_slot(js, top) end
     prep_call_regs(js, nargs, 1); box_reg(js, top); evict_vclos(js, 0, -1)
     let cr = top; let lm = livemask js; let rm = rawmask js
+    let tail_inl = int (is_tail != 0 and js.idepth > u8 0)
+    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 1 end
     tile((U1 UOP_CALL_META cr), u64 nargs, u64 (extent js), u64 lm, u64 rm, u64 0)
+    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 0 end
     js.depth = u8 0; scrub_above js; widen_shapes(js, -1); js.s[0] = dyn (); clear_vrets js
     if is_tail != 0 then finish_tail_val(cx, 1) end
     nil
@@ -548,7 +554,7 @@ fun emit_inline () = c.within do
       after = after, is_tail = is_tail, shape_pure = 0, save_win = 1, next = next,
       emit_call = fun ep do
         tA (U1 UOP_CALL_DYN cr) (lit(u64, "8ull") * u64 ep)
-        bind_code BAIL (g_jit.error_stack_code)
+        bind_stub BAIL (new_stub(SK_ERR_STACK, js))
       end,
       post_reload = nil
     ]

@@ -5986,6 +5986,28 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
       }
       break;
     }
+    case 104: {
+      bool cond = strcmp(op + 1, "ole") == 0;
+      if (cond) {
+        if (k != (int32_t)2) {
+          asm_die("hole kind");
+        }
+        QParseCtx *cp_2 = c;
+        int32_t iv_2 = a1;
+        if ((iv_2 < (int32_t)0) || (cp_2->nodes.data[iv_2].k != QN_ATOM)) {
+          asm_die("expected %s", "kind");
+        }
+        char *sv = cp_2->nodes.data[iv_2].s;
+        char *e = NULL;
+        long v = strtol(sv, &e, 0);
+        if ((e[0] != (char)0) || (sv[0] == (char)0)) {
+          asm_die("expected integer, got '%s'", sv);
+        }
+        asm_fn_op_raw(fid, BC_HOLE, (int32_t)v, line);
+        return;
+      }
+      break;
+    }
   }
   asm_die("unknown instruction '%s'", op);
 }
@@ -8687,6 +8709,8 @@ Program *asm_load(const char *path) {
     exit(2);
   }
   src.data[len] = (char)0;
+  uint16_t _ = src_from_mem(path, src.data, (uint32_t)len, 0);
+  (void)_;
   t_unwind = unw.prev;
   if (fp != NULL) {
     fclose(fp);
@@ -10518,6 +10542,10 @@ void asm_dump(Program *prog, FILE *out) {
         }
         case BC_NEWGROW_S: {
           fprintf(out, "    grow.new.s%d %s\n", (int)(ins.a & (int32_t)1), gk_names_1[((ins.a >> 1) < (int32_t)5) ? (ins.a >> 1) : 0]);
+          break;
+        }
+        case BC_HOLE: {
+          fprintf(out, "    hole %d\n", (int)ins.a);
           break;
         }
         case BC_SCOPE_ENTER: {

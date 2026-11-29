@@ -87461,6 +87461,7 @@ Val VM_CC ih_GENERIC_ITER__t2__t1(VM_IARGS);
 Val VM_CC ih_GENERIC_ITER__t2__t2(VM_IARGS);
 Val VM_CC ih_CALL_C(VM_IARGS);
 Val VM_CC ih_ERROR_TYPE(VM_IARGS);
+Val VM_CC ih_ERROR_HOLE(VM_IARGS);
 Val VM_CC ih_PROLOGUE_0(VM_IARGS);
 Val VM_CC ih_PROLOGUE_1(VM_IARGS);
 Val VM_CC ih_PROLOGUE_2(VM_IARGS);
@@ -199103,6 +199104,7 @@ const void* const uop_handler[] = {
 (const void*)ih_GENERIC_ITER__t2__t2,
 (const void*)ih_CALL_C,
 (const void*)ih_ERROR_TYPE,
+(const void*)ih_ERROR_HOLE,
 (const void*)ih_PROLOGUE_0,
 (const void*)ih_PROLOGUE_1,
 (const void*)ih_PROLOGUE_2,

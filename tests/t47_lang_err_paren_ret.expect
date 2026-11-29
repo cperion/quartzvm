@@ -1,3 +1,3 @@
 error: type check failed: expected int, got oops
   at bad (tests/t47_lang_err_paren_ret.qz:2)
-  at main (tests/t47_lang_err_paren_ret.qz:1)
+  at main (tests/t47_lang_err_paren_ret.qz:3)

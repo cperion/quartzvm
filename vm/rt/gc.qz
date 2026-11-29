@@ -61,12 +61,14 @@ c.unit gc = do
 
   export var (arr Val DATA_STACK_SLOTS) data_stack = undef
   export var (arr CallFrame CALL_STACK_DEPTH) call_stack = undef
+  var (arr (ptr (const u64)) CALL_STACK_DEPTH) frame_ip_stack = zero
   export tls_le var AllocState g_alloc = undef
   export tls_le var (arr AllocState 2) g_sstk = undef
   tls var (arr (ptr SSlab) 2) t_sbase = undef
   export tls_le var u8 g_is_actor = 0
   export tls var (ptr Val) t_data_stack = undef
   export tls var (ptr CallFrame) t_call_stack = undef
+  tls var (ptr (ptr (const u64))) t_frame_ips = null
   tls var (ptr GcHeap) g_heap = null
   var GcHeap main_heap = undef
   var int g_loading = 0
@@ -195,6 +197,9 @@ c.unit gc = do
     raw.stmt "mallopt(M_TRIM_THRESHOLD, 64 << 20);"
     t_data_stack = data_stack
     t_call_stack = call_stack
+    t_frame_ips  = frame_ip_stack
+    g_vm.cf_base = call_stack
+    g_vm.frame_ips = frame_ip_stack
     heap_init(ref main_heap, 1, DATA_STACK_SLOTS)
     g_heap = ref main_heap
     g_alloc.cur = null; g_alloc.limit = null
@@ -203,10 +208,13 @@ c.unit gc = do
 
   export fun gc_thread_init(): void =
     let dslots = u32 65536
-    let cslots = u32 4096
+    let cslots = u32 CALL_STACK_DEPTH
     t_data_stack = (ptr Val) (calloc(usize dslots, sizeof Val))
     t_call_stack = (ptr CallFrame) (calloc(usize cslots, sizeof CallFrame))
-    if t_data_stack == null or t_call_stack == null then fprintf(stderr, "out of memory\n"); exit 3 end
+    t_frame_ips  = (ptr (ptr (const u64))) (calloc(usize cslots, sizeof (ptr (const u64))))
+    if t_data_stack == null or t_call_stack == null or t_frame_ips == null then fprintf(stderr, "out of memory\n"); exit 3 end
+    g_vm.cf_base = t_call_stack
+    g_vm.frame_ips = t_frame_ips
     let h = (ptr GcHeap) (malloc (sizeof GcHeap))
     oom_check h
     heap_init(h, 0, dslots)
@@ -228,14 +236,15 @@ c.unit gc = do
       for lg in h.larges do free (lg.o) end
       h.blocks:free (); h.freel:free (); h.recyl:free ()
       h.larges:free (); h.mstack:free (); free h
-      free t_data_stack; free t_call_stack
+      free t_data_stack; free t_call_stack; free t_frame_ips
       for k in range(0, 2) do
         var (ptr SSlab) sl = t_sbase[k]
         for sl != null do let nx = sl.next; free sl; sl = nx end
         t_sbase[k] = null; g_sstk[k].cur = null; g_sstk[k].limit = null
       end
       cstk_thread_destroy ()
-      g_heap = null; t_data_stack = null; t_call_stack = null
+      g_heap = null; t_data_stack = null; t_call_stack = null; t_frame_ips = null
+      g_vm.cf_base = null; g_vm.frame_ips = null
       g_alloc.cur = null; g_alloc.limit = null
     end
   end

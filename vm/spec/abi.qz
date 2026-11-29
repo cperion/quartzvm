@@ -210,7 +210,8 @@ let T_ProtoHead  = c.ext_struct("ProtoHead",  [ entry = c.ptr c.void, nargs = c.
 let T_VmGlobals  = c.ext_struct("VmGlobals", [
   cf = c.ptr T_CallFrame, cf_limit = c.ptr T_CallFrame, stack_limit = c.ptr T_VAL,
   pending_stub = c.ptr c.void, jmp = c.ptr c.void,
-  nrets = c.u32, shape_epoch = c.u32, rets = c.arr T_VAL 8
+  nrets = c.u32, shape_epoch = c.u32, rets = c.arr T_VAL 8,
+  cf_base = c.ptr T_CallFrame, frame_ips = c.ptr (c.ptr (c.const c.u64))
 ])
 let T_AllocState = c.ext_struct("AllocState", [ cur = c.ptr c.u8, limit = c.ptr c.u8 ])
 let T_GcRoots    = c.ext_struct("GcRoots",    nil)
@@ -255,6 +256,65 @@ let T_HookCallFn = c.raw.type "HookCallFn"
 let T_VmFunc     = c.raw.type "VmFunc"
 let T_IFunc      = c.raw.type "IFunc"
 
+let T_SrcFile = c.ext_struct("SrcFile", [
+  path         = c.cstr,
+  data         = c.ptr c.char,
+  len          = c.u32,
+  rev          = c.u32,
+  content_hash = c.u64,
+  line_offs    = c.ptr c.u32,
+  nlines       = c.u32,
+  file_id      = c.u16,
+  is_overlay   = c.u8,
+  _pad         = c.u8
+])
+
+let T_LocalDbg = c.ext_struct("LocalDbg", [
+  sym      = c.u32,
+  decl_rel = c.u32,
+  start_pc = c.u16,
+  end_pc   = c.u16,
+  home_reg = c.i8,
+  slot_idx = c.u8,
+  _pad     = c.u16
+])
+
+let T_ProtoDbg = c.ext_struct("ProtoDbg", [
+  file_id   = c.u16,
+  nloc_dbg  = c.u16,
+  decl_len  = c.u16,
+  next_ext  = c.u16,
+  decl_line = c.u32,
+  anchor    = c.u32,
+  body_len  = c.u32,
+  _pad      = c.u32,
+  code_hash = c.u64,
+  pc_rel    = c.ptr c.u32,
+  ext_spans = c.ptr c.u64,
+  gen_span  = c.ptr c.u64,
+  locals    = c.ptr T_LocalDbg
+])
+
+let T_Diag = c.ext_struct("Diag", [
+  sev       = c.u8,
+  kind      = c.u8,
+  ntrace    = c.u8,
+  _pad      = c.u8,
+  line_hint = c.u32,
+  span      = c.u64,
+  gen_span  = c.u64,
+  note_span = c.u64,
+  msg       = c.cstr,
+  note_msg  = c.cstr,
+  trace     = c.arr c.u64 8
+])
+
+let T_FrameLoc = c.ext_struct("FrameLoc", [
+  proto = c.ptr (c.const T_Proto),
+  pc    = c.u32,
+  has_pc = c.u32
+])
+
 -- Complete Proto fields (first two match ProtoHead exactly, locked by _Static_assert in vm.h)
 let PROTO_FIELDS = [
   [ name = "entry",       ty = c.ptr c.void ],
@@ -280,9 +340,9 @@ let PROTO_FIELDS = [
   [ name = "cfunc",       ty = c.ptr (fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL) ],
   [ name = "vararg",      ty = c.u8 ],
   [ name = "over",        ty = c.u8 ],
-  [ name = "src_file",    ty = c.cstr ],
-  [ name = "src_line",    ty = c.u32 ],
+  [ name = "dbg",         ty = c.ptr T_ProtoDbg ],
   [ name = "sym",         ty = c.ptr T_SymCode ],
+  [ name = "svm",         ty = c.ptr T_SymCode ],
   [ name = "pure",        ty = c.u8 ]
 ]
 for f in PROTO_FIELDS do T_Proto.fields:push f end
@@ -295,7 +355,7 @@ let T_Program = c.ext_struct("Program", [
   has_meta = c.u8, has_meta_root = c.u8, upv_immutable = c.u8, has_vararg = c.u8
 ])
 let T_Ins     = c.ext_struct("Ins",     [ op = c.int, k = c.int, a = c.i32, len = c.int ])
-let T_PbItem  = c.ext_struct("PbItem",  [ op = c.int, a = c.i32, kind = c.int, lbl = c.int, is_long = c.int, pos = c.u32 ])
+let T_PbItem  = c.ext_struct("PbItem",  [ op = c.int, a = c.i32, kind = c.int, lbl = c.int, is_long = c.int, pos = c.u32, span = c.u64, gen_span = c.u64 ])
 let T_MetaObj = c.ext_struct("MetaObj", [ h = c.ptr T_ObjHeader, parent = c.int, sym = c.u32, shape0 = c.u32 ])
 let T_CFnSpec = c.ext_struct("CFnSpec", [ nargs = c.u8, ret = c.u8, ngpr = c.u8, nxmm = c.u8, jit_ok = c.u8, args = c.arr c.u8 8 ])
 let T_GcStats = c.ext_struct("GcStats", [ collections = c.u64, bytes_alloc = c.u64, blocks = c.u64, max_blocks = c.u64, large = c.u64 ])
@@ -355,6 +415,13 @@ fun obj_as ty hdr = (c.ptr ty) hdr
 -- ============================================================================
 -- 5. GC Object Schema & Primitive Types
 -- ============================================================================
+fun mk_span(fid, off, len) = c.raw.expr(c.u64, "MK_SPAN(" .. (c.u16 fid)._c .. ", " .. (c.u32 off)._c .. ", " .. (c.u16 len)._c .. ")")
+fun span_file s     = c.raw.expr(c.u16, "SPAN_FILE(" .. (c.u64 s)._c .. ")")
+fun span_off s      = c.raw.expr(c.u32, "SPAN_OFF(" .. (c.u64 s)._c .. ")")
+fun span_len s      = c.raw.expr(c.u16, "SPAN_LEN(" .. (c.u64 s)._c .. ")")
+fun sym_u_fac(loc, fac) = c.raw.expr(T_VAL, "SYM_U_FAC(" .. (c.u32 loc)._c .. ", " .. (c.u16 fac)._c .. ")")
+fun sym_ufac v      = c.raw.expr(c.u16, "SYM_UFAC(" .. v._c .. ")")
+
 let OBJECTS = [
   [ name = "OBJ_TABLE",   id = 2, ty = T_ObjTable,
     size  = do(h) c.lit(c.u32, "TABLE_SIZE"),
@@ -420,6 +487,7 @@ let TYPE_BINDS = [
   ObjActor = T_ObjActor, CallFrame = T_CallFrame, ProtoHead = T_ProtoHead,
   VmGlobals = T_VmGlobals, AllocState = T_AllocState, GcRoots = T_GcRoots,
   Proto = T_Proto, SymCode = T_SymCode, Program = T_Program, Ins = T_Ins, PbItem = T_PbItem, MetaObj = T_MetaObj, Site = T_Site,
+  SrcFile = T_SrcFile, LocalDbg = T_LocalDbg, ProtoDbg = T_ProtoDbg, Diag = T_Diag, FrameLoc = T_FrameLoc,
   GcStats = T_GcStats, BcInfo = T_BcInfo, PrimSel = T_PrimSel,
   CFnSpec = T_CFnSpec, CField = T_CField, CStructMeta = T_CStructMeta,
   CSlab = T_CSlab, CStack = T_CStack, CStackMark = T_CStackMark,
@@ -437,7 +505,8 @@ let U32_CONSTS = [
   "DATA_STACK_SLOTS", "CALL_STACK_DEPTH", "MAX_GLOBALS",
   "OF_LARGE", "OF_IMMORTAL",
   "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL", "GK_RAW", "GK_CARRAY",
-  "SYM__META_COUNT", "SYM__PREINTERN_COUNT", "SYMC_LEADER", "SYM_TAG_U", "SYM_TAG_V", "SYM_RETS"
+  "SYM__META_COUNT", "SYM__PREINTERN_COUNT", "SYMC_LEADER", "SYM_TAG_U", "SYM_TAG_V", "SYM_RETS",
+  "UF_NONE", "UF_POISON"
 ]
 for n in U32_CONSTS do vm_bind n (c.lit(c.u32, n)) end
 for s in META_SYMS  do vm_bind (s.id) (c.lit(c.u32, s.id)) end
@@ -451,7 +520,10 @@ let INT_CONSTS = [
   "PRIM_EQ", "PRIM_NE", "PRIM_NEG", "PRIM_NOT", "PRIM_CONCAT", "PRIM_MOD", "PRIM_BAND",
   "PRIM_BOR", "PRIM_BXOR", "PRIM_SHL", "PRIM_SHR", "PRIM_BNOT", "PRIM__COUNT",
   "PROT_READ", "PROT_WRITE", "PROT_EXEC", "MAP_PRIVATE", "MAP_ANONYMOUS", "CLOCK_MONOTONIC",
-  "SEEK_SET", "SEEK_END", "RTLD_LAZY", "INT32_MAX", "INT32_MIN"
+  "SEEK_SET", "SEEK_END", "RTLD_LAZY", "INT32_MAX", "INT32_MIN",
+  "HOLE_ERR", "HOLE_DOT", "HOLE_COLON", "HOLE_SCOPE",
+  "SEV_ERR", "SEV_WARN", "SEV_INFO", "SEV_HINT",
+  "DK_SYNTAX", "DK_RESOLVE", "DK_ARITY", "DK_TYPE", "DK_TRAP"
 ]
 for n in INT_CONSTS  do vm_bind n (c.lit(c.int, n)) end
 for o in OBJ_KINDS   do vm_bind (o.name) (c.lit(c.int, o.name)) end
@@ -516,6 +588,8 @@ let VM_VARS = [
   [ "jit_ready", c.int ],
   [ "jit_self_inline", c.int ],
   [ "lang_nope", c.int ],
+  [ "lang_check_mode", c.int ],
+  [ "diag_pretty", c.int ],
   [ "sym_pe_budget", c.int ],
   [ "sym_pe_rec", c.int ],
   [ "bc_base", c.arr c.u8 256 ],
@@ -575,6 +649,8 @@ fun init_libc_fns () =
   [ "rename",        fun (c.cstr, c.cstr): c.int ],
   [ "remove",        fun (c.cstr): c.int ],
   [ "getpid",        fun (): c.int ],
+  [ "isatty",        fun (c.int): c.int ],
+  [ "getenv",        fun (c.cstr): c.ptr c.char ],
   [ "perror",        fun (c.cstr): c.void ],
   [ "exit",          fun (c.int): c.void ],
   [ "atoi",          fun (c.cstr): c.int ],
@@ -729,11 +805,12 @@ let VM_FNS_RT = [
   [ "vm_alloc_slow",    fun (c.u32, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.ptr c.void, [ hdr = "objs" ] ],
   [ "vm_salloc",        fun (c.u32, c.u32): c.ptr c.void, [ hdr = "objs", pre = "__attribute__((preserve_all))" ] ],
   [ "vm_sexit_audit",   fun (c.u32, c.ptr c.u8): c.void, [ hdr = "objs" ] ],
-  [ "jit_resolve",      fun (c.ptr c.void, c.ptr T_VAL, c.ptr T_VAL): c.ptr c.void, [ hdr = "objs" ] ],
+  [ "jit_resolve",      fun (c.ptr c.void, c.ptr T_VAL, c.ptr T_VAL, c.ptr c.f64): c.ptr c.void, [ hdr = "objs" ] ],
   [ "sym_rt",           fun (c.ptr T_VAL, c.ptr T_VAL, c.ptr (c.const c.u64)): c.ptr (c.const c.u64), [ hdr = "objs" ] ],
   [ "sym_rt_k",         fun (c.ptr T_VAL, c.ptr T_VAL, c.uintptr): c.ptr c.void, [ hdr = "objs" ] ],
   [ "vm_error_stack",   fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ],
-  [ "vm_error_type",    fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ]
+  [ "vm_error_type",    fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ],
+  [ "vm_error_hole",    fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ]
 ]
 
 let VM_FNS_UPPER = [
@@ -767,6 +844,38 @@ let VM_FNS_UPPER = [
   [ "asm_die",               c.variadic (fun (c.cstr): c.void), [ pre = "__attribute__((noreturn, format(printf, 1, 2)))" ] ],
   [ "asm_set_loc",           fun (c.cstr, c.int): c.void ],
   [ "asm_get_line",          fun (): c.int ],
+  [ "asm_set_span",          fun (c.u64): c.void ],
+  [ "asm_get_span",          fun (): c.u64 ],
+  [ "asm_set_gen_span",      fun (c.u64): c.void ],
+  [ "asm_get_gen_span",      fun (): c.u64 ],
+  [ "asm_fn_set_dbg",        fun (c.int, c.u64, c.u32, c.ptr T_LocalDbg, c.int): c.void ],
+  [ "src_from_mem",          fun (c.cstr, c.cstr, c.u32, c.int): c.u16 ],
+  [ "src_load_disk",         fun (c.cstr): c.u16 ],
+  [ "src_intern_path",       fun (c.cstr): c.u16 ],
+  [ "src_get",               fun (c.u16): c.ptr (c.const T_SrcFile) ],
+  [ "src_path",              fun (c.u16): c.cstr ],
+  [ "src_line_span",         fun (c.u16, c.u32): c.u64 ],
+  [ "span_resolve",          fun (c.u64, c.ptr c.u32, c.ptr c.u32, c.ptr c.u32): c.cstr ],
+  [ "proto_pc_span",         fun (c.ptr (c.const T_Proto), c.u32): c.u64 ],
+  [ "proto_pc_gen_span",     fun (c.ptr (c.const T_Proto), c.u32): c.u64 ],
+  [ "proto_loc",             fun (c.ptr (c.const T_Proto), c.u32, c.int, c.ptr c.u32, c.ptr c.u32): c.cstr ],
+  [ "diag_is_pretty",        fun (): c.int ],
+  [ "diag_is_color",         fun (): c.int ],
+  [ "diag_render_snippet",   fun (c.ptr T_FILE, c.u64, c.u8, c.cstr): c.void ],
+  [ "diag_begin_collect",    fun (): c.void ],
+  [ "diag_end_collect",      fun (): c.void ],
+  [ "diag_collecting",       fun (): c.int ],
+  [ "diag_err_count",        fun (): c.int ],
+  [ "diag_count",            fun (): c.int ],
+  [ "diag_at",               fun (c.int): c.ptr (c.const T_Diag) ],
+  [ "diag_emit",             fun (c.u8, c.u8, c.u64, c.u64, c.u64, c.cstr, c.cstr): c.void ],
+  [ "diag_flush_stderr",     fun (): c.void ],
+  [ "diag_init",             fun (c.ptr T_ObjTable): c.void ],
+  [ "svm_pc_of_ip",          fun (c.ptr (c.const T_Proto), c.uintptr, c.ptr c.u32): c.int ],
+  [ "jit_resolve_frame",     fun (c.ptr (c.const c.void), c.ptr c.int, c.uintptr, c.ptr (c.const T_Proto), c.ptr T_FrameLoc, c.int): c.int ],
+  [ "vm_last_error",         fun (): c.cstr ],
+  [ "sym_check",             fun (c.ptr T_Program): c.int ],
+  [ "sym_active_trace",      fun (c.ptr T_FrameLoc, c.int): c.int ],
   [ "asm_find_global",       fun (c.cstr): c.int ],
   [ "asm_add_global",        fun (c.cstr, c.int): c.u32 ],
   [ "asm_nfns",              fun (): c.int ],
@@ -824,8 +933,7 @@ let VM_FNS_UPPER = [
   [ "jit_print_stats",   fun (c.ptr T_FILE): c.void ],
   [ "jit_print_profile", fun (c.ptr T_FILE): c.void ],
   [ "jit_dump",      fun (c.cstr): c.void ],
-  [ "jit_prof_hit",  fun (c.ptr (c.const c.u64)): c.void ],
-  [ "jit_inline_frames", fun (c.ptr (c.const c.void), c.ptr (c.ptr (c.const T_Proto)), c.int): c.int ]
+  [ "jit_prof_hit",  fun (c.ptr (c.const c.u64)): c.void ]
 ]
 let VM_FNS = grow ()
 for f in VM_FNS_RT do VM_FNS:push f end
@@ -847,7 +955,9 @@ let HELPER_BINDS = [
   as_int = as_int, as_cptr = as_cptr, as_ptr = as_ptr, as_hdr = as_hdr,
   is_int = is_int, is_cptr = is_cptr, is_ptr = is_ptr, is_dbl = is_dbl,
   is_falsy = is_falsy, is_obj = is_obj, is_str = is_str,
-  obj_init = obj_init, obj_as = obj_as, oom_check = oom_check
+  obj_init = obj_init, obj_as = obj_as, oom_check = oom_check,
+  mk_span = mk_span, span_file = span_file, span_off = span_off, span_len = span_len,
+  sym_u_fac = sym_u_fac, sym_ufac = sym_ufac
 ]
 for f in @.fields HELPER_BINDS do vm_bind (f.name) (f.val) end
 
@@ -872,6 +982,7 @@ let ABI = [
   T_CallFrame = T_CallFrame, T_ProtoHead = T_ProtoHead, T_VmGlobals = T_VmGlobals,
   T_AllocState = T_AllocState, T_GcRoots = T_GcRoots,
   T_Proto = T_Proto, T_SymCode = T_SymCode, T_Program = T_Program,
+  T_SrcFile = T_SrcFile, T_LocalDbg = T_LocalDbg, T_ProtoDbg = T_ProtoDbg, T_Diag = T_Diag, T_FrameLoc = T_FrameLoc,
   T_Ins = T_Ins, T_PbItem = T_PbItem, T_MetaObj = T_MetaObj, T_Site = T_Site, T_CFnSpec = T_CFnSpec,
   T_GcStats = T_GcStats, T_BcInfo = T_BcInfo, T_PrimSel = T_PrimSel,
   T_CSlab = T_CSlab, T_CStack = T_CStack, T_CStackMark = T_CStackMark,

@@ -14,20 +14,30 @@ fun emit_sym_emit () = c.within do
   -- ---- emitting into the residue ----
   fun rf () = g_sym.fr.rf
 
+  fun sync_emit_spans () = c.within do
+    if g_sym.fr != null then
+      asm_set_span (sym_cur_span ())
+      asm_set_gen_span (sym_cur_gen_span ())
+    end
+  end
+
   fun e_op op a = c.within do
     let opp = op
+    sync_emit_spans ()
     asm_fn_op((rf ()).fid, opp, i32 a)
     g_sym.rd = g_sym.rd - int (bc_info[opp].pop) + int (bc_info[opp].push)
   end
 
   fun e_opr op k a = c.within do
     let opp = op
+    sync_emit_spans ()
     asm_fn_opr((rf ()).fid, opp, k, i32 a)
     g_sym.rd = g_sym.rd - int (bc_info[opp].pop) + int (bc_info[opp].push)
   end
 
   fun e_jmp op lbl = c.within do
     let opp = op
+    sync_emit_spans ()
     asm_fn_jmp((rf ()).fid, opp, lbl)
     g_sym.rd = g_sym.rd - int (bc_info[opp].pop)
   end
@@ -84,6 +94,7 @@ fun emit_sym_emit () = c.within do
   end
 
   static fun loc_gc_keep(extra: Val): void =
+    if g_sym.fr == null then return end
     var (arr u64 4) m = zero
     mark_st m (ref (g_sym.L))
     mark_w m extra

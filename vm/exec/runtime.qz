@@ -45,7 +45,7 @@ c.unit runtime = do
     ".globl vm_resolve_tramp\n.type vm_resolve_tramp,@function\n" ..
     "vm_resolve_tramp:\n  sub $0xa8, %rsp\n" ..
     save_s ..
-    "  mov %fs:g_vm@TPOFF+24, %rdi\n  mov %rsp, %rsi\n  mov %r12, %rdx\n  call jit_resolve\n  mov %rax, %r10\n" ..
+    "  mov %fs:g_vm@TPOFF+24, %rdi\n  mov %rsp, %rsi\n  mov %r12, %rdx\n  lea 96(%rsp), %rcx\n  call jit_resolve\n  mov %rax, %r10\n" ..
     load_s ..
     "  add $0xa8, %rsp\n  jmp *%r10\n.size vm_resolve_tramp, .-vm_resolve_tramp\n"
   )

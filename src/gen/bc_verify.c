@@ -107,6 +107,16 @@ static inline void cstk_rewind(int id, CStackMark m) {
 __attribute__((format(printf, 3, 4))) __attribute__((noreturn)) static void vfail_fn(Proto *p, uint32_t pc, const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
+  if (diag_collecting() != 0) {
+    char msg[512] = {0};
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    diag_emit((uint8_t)SEV_ERR, (uint8_t)DK_TRAP, proto_pc_span(p, pc), proto_pc_gen_span(p, pc), (uint64_t)0, msg, NULL);
+    if (t_errjmp != NULL) {
+      vm_longjmp(t_errjmp, t_err_unw, 1);
+    }
+    exit(2);
+  }
   fprintf(stderr, "verify %s pc %u (%s): ", p->name, pc, bc_info[bc_base[p->code[pc] >> 8]].name);
   vfprintf(stderr, fmt, ap);
   fputc(10, stderr);

@@ -13,8 +13,18 @@ TLS_LE Val g_r7 = V_NIL;
 Val g_globals[MAX_GLOBALS] = {0};
 Program* g_prog = NULL;
 
-int jit_inline_frames(const void* sp, const Proto** out, int max) {
-  (void)sp; (void)out; (void)max;
+int svm_on = 0;
+int jit_tier = 0;
+int jit_resolve_frame(const void* sp, int* cursor, uintptr_t tier1_ip, const Proto* exp_proto, FrameLoc* out, int cap) {
+  (void)sp; (void)cursor; (void)tier1_ip; (void)exp_proto; (void)out; (void)cap;
+  return 0;
+}
+int svm_pc_of_ip(const Proto* p, uintptr_t w, uint32_t* out_pc) {
+  (void)p; (void)w; (void)out_pc;
+  return 0;
+}
+int sym_active_trace(FrameLoc* out, int cap) {
+  (void)out; (void)cap;
   return 0;
 }
 Val jit_run_closure(ObjClosure* clo, const Val* args, int nargs) {

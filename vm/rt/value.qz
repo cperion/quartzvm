@@ -94,56 +94,132 @@ c.unit value = do
     nil
   end
 
-  fun trace_frame p prev_p rep shown = c.within do
-    if p == prev_p then
-      if rep == 0 then fprintf(stderr, "  ... (repeated)\n"); rep = 1 end
-      continue ()
+  tls var (arr char 512) t_last_err = zero
+
+  export fun vm_last_error(): cstr = t_last_err
+
+  fun collect_trace_frames(sp, list, list_cap, out_top_span, out_top_gen) = c.within do
+    let spp = sp; let lp = list; let lcap = list_cap; let otsp = out_top_span; let otgp = out_top_gen
+    var int nlist = 0
+    var int shown = 0
+    var int rep   = 0
+    var int done_trace = 0
+    var (ptr (const Proto)) prev_p = null
+    var u64 top_span = u64 0
+    var u64 top_gen  = u64 0
+
+    fun push_fl(p: ptr (const Proto), pc: u32, hp: u8) =
+      if done_trace == 0 and p != null and nlist < lcap then
+        if p == prev_p then
+          if rep == 0 then
+            lp[nlist] = FrameLoc [ proto = null, pc = u32 1, has_pc = u8 0 ]
+            nlist = nlist + 1; rep = 1
+          end
+        else if shown >= 16 then
+          lp[nlist] = FrameLoc [ proto = null, pc = u32 2, has_pc = u8 0 ]
+          nlist = nlist + 1; done_trace = 1
+        else
+          rep = 0; prev_p = p; shown = shown + 1
+          lp[nlist] = FrameLoc [ proto = p, pc = pc, has_pc = hp ]
+          nlist = nlist + 1
+          if top_span == u64 0 and p.dbg != null then
+            if hp != u8 0 then
+              top_span = proto_pc_span(p, pc)
+              top_gen  = proto_pc_gen_span(p, pc)
+            end
+            if top_span == u64 0 and p.dbg.file_id != u16 0 then
+              top_span = mk_span(p.dbg.file_id, p.dbg.anchor, p.dbg.decl_len)
+            end
+          end
+        end end
+      end
     end
-    rep = 0; prev_p = p
-    if p.src_file != null then
-      fprintf(stderr, "  at %s (%s:%u)\n", p.name, p.src_file, p.src_line)
-    else
-      fprintf(stderr, "  at %s\n", p.name)
-    end
-    shown = shown + 1
+
+    var (arr FrameLoc 32) sym_fr = undef
+    let nsym = sym_active_trace(sym_fr, 32)
+    if nsym > 0 then
+      for i in range(0, nsym) do push_fl(sym_fr[i].proto, sym_fr[i].pc, sym_fr[i].has_pc) end
+    else if t_call_stack != null and g_vm.cf != null and g_vm.cf >= ref (t_call_stack[1]) and g_vm.cf <= g_vm.cf_limit then
+      var int cursor = -1
+      var (ptr CallFrame) cf = g_vm.cf
+      for cf >= ref (t_call_stack[1]) and done_trace == 0 do
+        let cl = cf.closure
+        let cur_cf = cf
+        cf = cf - 1
+        if cl == null or cl.proto == null then continue () end
+        let p = (ptr (const Proto)) (cl.proto)
+        if p.cfunc != null then
+          push_fl(p, u32 0, u8 0)
+        else if svm_on != 0 then
+          var u32 pc = u32 0
+          let w = select(g_vm.frame_ips != null and g_vm.cf_base != null, uintptr (g_vm.frame_ips[cur_cf - g_vm.cf_base]), uintptr 0)
+          let hp = u8 (svm_pc_of_ip(p, w, ref pc))
+          push_fl(p, pc, hp)
+        else
+          let w = select(jit_tier != 0 and g_vm.frame_ips != null and g_vm.cf_base != null, uintptr (g_vm.frame_ips[cur_cf - g_vm.cf_base]), uintptr 0)
+          var (arr FrameLoc 5) sub = undef
+          let nsub = jit_resolve_frame(spp, ref cursor, w, p, sub, 5)
+          if nsub > 0 then
+            for j in range(0, nsub) do push_fl(sub[j].proto, sub[j].pc, sub[j].has_pc) end
+          else
+            push_fl(p, u32 0, u8 0)
+          end
+        end end
+      end
+    end end
+    void (jit_resolve_frame(null, null, uintptr 0, null, null, 0))
+    if otsp != null then otsp[0] = top_span end
+    if otgp != null then otgp[0] = top_gen end
+    nlist
   end
 
   noreturn attr("format(printf, 1, 2)") variadic export fun vm_error(fmt: cstr): void =
+    var uintptr sp_anchor = 0
     var va_list ap = undef
     raw.stmt "va_start(ap, fmt);"
-    if g_err_quiet == 0 then
-      fflush stdout
-      fprintf(stderr, "error: ")
-      vfprintf(stderr, fmt, ap)
-      fputc(int (char "\n"), stderr)
-      if t_call_stack != null and g_vm.cf != null and g_vm.cf >= ref (t_call_stack[1]) and g_vm.cf <= g_vm.cf_limit then
-        var (ptr (const Proto)) prev_p = null
-        var int rep = 0
-        var int shown = 0
-        var (arr (ptr (const Proto)) 8) inl = undef
-        let ninl = jit_inline_frames(ref ap, inl, 8)
-        for ii in range(0, ninl) do
-          if shown >= 16 then break () end
-          let p = inl[ii]
-          if p == null then continue () end
-          trace_frame p prev_p rep shown
-        end
-        var (ptr CallFrame) cf = g_vm.cf
-        for cf >= ref (t_call_stack[1]) do
-          let cl = cf.closure
-          cf = cf - 1
-          if cl == null or cl.proto == null then continue () end
-          let p = (ptr (const Proto)) (cl.proto)
-          if p == prev_p then
-            if rep == 0 then fprintf(stderr, "  ... (repeated)\n"); rep = 1 end
-            continue ()
-          end
-          if shown >= 16 then fprintf(stderr, "  ... (truncated)\n"); break () end
-          trace_frame p prev_p rep shown
+    raw.stmt "vsnprintf(t_last_err, sizeof(t_last_err), fmt, ap);"
+    raw.stmt "va_end(ap);"
+    if g_err_quiet != 0 then
+      void (jit_resolve_frame(null, null, uintptr 0, null, null, 0))
+      if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
+      exit 1
+    end
+    var (arr FrameLoc 40) list = undef
+    var u64 top_span = u64 0
+    var u64 top_gen  = u64 0
+    let nlist = collect_trace_frames(ref sp_anchor, list, 40, ref top_span, ref top_gen)
+    if diag_collecting () != 0 then
+      diag_emit(u8 SEV_ERR, u8 DK_TRAP, top_span, top_gen, u64 0, t_last_err, null)
+      if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
+      exit 1
+    end
+    fflush stdout
+    let pretty = diag_is_pretty ()
+    let color  = select(pretty != 0, diag_is_color (), 0)
+    fprintf(stderr, "%serror%s: %s\n",
+            select(color != 0, lit(cstr, "\"\\x1b[1;31m\""), cstr ""),
+            select(color != 0, lit(cstr, "\"\\x1b[0m\""), cstr ""),
+            t_last_err)
+    if pretty != 0 and top_span != u64 0 then
+      diag_render_snippet(stderr, top_span, u8 SEV_ERR, null)
+      if top_gen != u64 0 and top_gen != top_span then
+        diag_render_snippet(stderr, top_gen, u8 SEV_INFO, "in code generated from here")
+      end
+    end
+    for i in range(0, nlist) do
+      if list[i].proto == null then
+        fprintf(stderr, "%s", select(list[i].pc == u32 1, cstr "  ... (repeated)\n", cstr "  ... (truncated)\n"))
+      else
+        let p = list[i].proto
+        var u32 ln = u32 0
+        let fnm = proto_loc(p, list[i].pc, int (list[i].has_pc), ref ln, null)
+        if fnm != null then
+          fprintf(stderr, "  at %s (%s:%u)\n", p.name, fnm, ln)
+        else
+          fprintf(stderr, "  at %s\n", p.name)
         end
       end
     end
-    raw.stmt "va_end(ap);"
     if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
     exit 1
   end
@@ -151,7 +227,8 @@ c.unit value = do
   for err in [
     [ name = "vm_error_stack",  msg = "stack overflow" ],
     [ name = "vm_error_type",   msg = "type check failed" ],
-    [ name = "vm_error_bounds", msg = "grow index out of bounds" ]
+    [ name = "vm_error_bounds", msg = "grow index out of bounds" ],
+    [ name = "vm_error_hole",   msg = "cannot execute incomplete program" ]
   ] do
     let mods = [ link = "export", attrs = "__attribute__((noreturn)) ", cname = nil ]
     c.fn_decl(err.name, grow (), grow (), void, mods, fun args do vm_error (err.msg); nil end)

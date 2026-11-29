@@ -1,3 +1,3 @@
 3
 error: attempt to add non-numbers (got table and int)
-  at main (tests/t11_err_arith.qasm:26)
+  at main (tests/t11_err_arith.qasm:21)

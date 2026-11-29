@@ -18,7 +18,7 @@ static double now_s(void) {
 }
 
 static void show_usage(FILE *f) {
-  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|check] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (lowering + partial evaluation) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  check                      Parse, partially evaluate, and verify bytecode without running\n\nExecution tier (for `run`):\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted residual wordcode to FILE\n  --pe                       Run Transition 1 symbolic PE (default for `emit`; implied by --pe-budget/--pe-rec)\n  --no-pe                    Emit/run the plain lowering without Transition 1 PE (default for `run`/`check`)\n  --pe-budget=N              Max PE loop/rec unroll steps per function (implies --pe; default: -1, unlimited)\n  --pe-rec=N                 Max PE recursive inline depth (implies --pe; -1 = unlimited, default: 8)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
+  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|check] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (lowering + partial evaluation) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  check                      Parse, partially evaluate, and verify bytecode without running\n\nExecution tier (for `run`):\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted residual wordcode to FILE\n  --pe                       Run Transition 1 symbolic PE (default for `emit`; implied by --pe-budget/--pe-rec)\n  --no-pe                    Emit/run the plain lowering without Transition 1 PE (default for `run`/`check`)\n  --pe-budget=N              Max PE loop/rec unroll steps per function (implies --pe; default: -1, unlimited)\n  --pe-rec=N                 Max PE recursive inline depth (implies --pe; -1 = unlimited, default: 8)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
 }
 
 int main(int argc, char **argv) {
@@ -179,6 +179,16 @@ int main(int argc, char **argv) {
       dump_path = (const char *)argv[i];
       continue;
     }
+    bool cond_16 = strcmp(a, "--pretty-errors") == 0;
+    if (cond_16) {
+      diag_pretty = 1;
+      continue;
+    }
+    bool cond_17 = strcmp(a, "--no-pretty-errors") == 0;
+    if (cond_17) {
+      diag_pretty = 0;
+      continue;
+    }
     if (strncmp(a, "--tier=", (size_t)7) == 0) {
       fprintf(stderr, "quartz: unknown tier '%s' (expected jit, interp, or stack)\n", a + 7);
       return 2;
@@ -213,8 +223,12 @@ int main(int argc, char **argv) {
   }
   gc_enabled = 0;
   gc_set_loading(1);
+  if (mode == 2) {
+    lang_check_mode = 1;
+    diag_begin_collect();
+  }
   if (pe_override == 1) {
-    lang_nope = 0;
+    lang_nope = (mode == 2) ? 1 : 0;
   } else {
     if (pe_override == 0) {
       lang_nope = 1;
@@ -226,7 +240,16 @@ int main(int argc, char **argv) {
   if ((qasm_out != NULL) && (qasm_out != stdout)) {
     fclose(qasm_out);
   }
-  if ((mode == 1) || (mode == 2)) {
+  if (mode == 2) {
+    if ((prog != NULL) && (pe_override != 0)) {
+      int _ = sym_check(prog);
+      (void)_;
+    }
+    diag_end_collect();
+    diag_flush_stderr();
+    return (diag_err_count() > 0) ? 1 : 0;
+  }
+  if (mode == 1) {
     return 0;
   }
   gc_set_loading(0);

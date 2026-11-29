@@ -27,6 +27,9 @@ struct Ins {
   int len;
 };
 enum { SYMC_LEADER = 0x80000000u };
+enum { HOLE_ERR = 0, HOLE_DOT = 1, HOLE_COLON = 2, HOLE_SCOPE = 3 };
+enum { SEV_ERR = 1, SEV_WARN = 2, SEV_INFO = 3, SEV_HINT = 4 };
+enum { DK_SYNTAX = 1, DK_RESOLVE = 2, DK_ARITY = 3, DK_TYPE = 4, DK_TRAP = 5 };
 typedef struct SymCode SymCode;
 struct SymCode {
   uint64_t *code;
@@ -35,6 +38,45 @@ struct SymCode {
   uint32_t *rev;
   int16_t *hid;
   uint8_t *hdr;
+};
+typedef struct SrcFile SrcFile;
+struct SrcFile {
+  const char *path;
+  char *data;
+  uint32_t len;
+  uint32_t rev;
+  uint64_t content_hash;
+  uint32_t *line_offs;
+  uint32_t nlines;
+  uint16_t file_id;
+  uint8_t is_overlay;
+  uint8_t _pad;
+};
+typedef struct LocalDbg LocalDbg;
+struct LocalDbg {
+  uint32_t sym;
+  uint32_t decl_rel;
+  uint16_t start_pc;
+  uint16_t end_pc;
+  int8_t home_reg;
+  uint8_t slot_idx;
+  uint16_t _pad;
+};
+typedef struct ProtoDbg ProtoDbg;
+struct ProtoDbg {
+  uint16_t file_id;
+  uint16_t nloc_dbg;
+  uint16_t decl_len;
+  uint16_t next_ext;
+  uint32_t decl_line;
+  uint32_t anchor;
+  uint32_t body_len;
+  uint32_t _pad;
+  uint64_t code_hash;
+  uint32_t *pc_rel;
+  uint64_t *ext_spans;
+  uint64_t *gen_span;
+  LocalDbg *locals;
 };
 
 typedef struct Proto Proto;
@@ -62,10 +104,30 @@ struct Proto {
   Val (*cfunc)(Val *, int, GcRoots *);
   uint8_t vararg;
   uint8_t over;
-  const char *src_file;
-  uint32_t src_line;
+  ProtoDbg *dbg;
   SymCode *sym;
+  SymCode *svm;
   uint8_t pure;
+};
+typedef struct Diag Diag;
+struct Diag {
+  uint8_t sev;
+  uint8_t kind;
+  uint8_t ntrace;
+  uint8_t _pad;
+  uint32_t line_hint;
+  uint64_t span;
+  uint64_t gen_span;
+  uint64_t note_span;
+  const char *msg;
+  const char *note_msg;
+  uint64_t trace[8];
+};
+typedef struct FrameLoc FrameLoc;
+struct FrameLoc {
+  const Proto *proto;
+  uint32_t pc;
+  uint32_t has_pc;
 };
 _Static_assert(offsetof(Proto, entry) == offsetof(ProtoHead, entry) && offsetof(Proto, nargs) == offsetof(ProtoHead, nargs), "Proto must share ProtoHead prefix");
 enum {
@@ -167,6 +229,8 @@ struct PbItem {
   int lbl;
   int is_long;
   uint32_t pos;
+  uint64_t span;
+  uint64_t gen_span;
 };
 typedef struct MetaObj MetaObj;
 struct MetaObj {
@@ -299,6 +363,8 @@ extern int jit_tier;
 extern int jit_ready;
 extern int jit_self_inline;
 extern int lang_nope;
+extern int lang_check_mode;
+extern int diag_pretty;
 extern int sym_pe_budget;
 extern int sym_pe_rec;
 extern uint8_t bc_base[256];
@@ -417,6 +483,38 @@ Proto *asm_register_proto(Proto *);
 __attribute__((noreturn, format(printf, 1, 2))) void asm_die(const char *, ...);
 void asm_set_loc(const char *, int);
 int asm_get_line(void);
+void asm_set_span(uint64_t);
+uint64_t asm_get_span(void);
+void asm_set_gen_span(uint64_t);
+uint64_t asm_get_gen_span(void);
+void asm_fn_set_dbg(int, uint64_t, uint32_t, LocalDbg *, int);
+uint16_t src_from_mem(const char *, const char *, uint32_t, int);
+uint16_t src_load_disk(const char *);
+uint16_t src_intern_path(const char *);
+const SrcFile *src_get(uint16_t);
+const char *src_path(uint16_t);
+uint64_t src_line_span(uint16_t, uint32_t);
+const char *span_resolve(uint64_t, uint32_t *, uint32_t *, uint32_t *);
+uint64_t proto_pc_span(const Proto *, uint32_t);
+uint64_t proto_pc_gen_span(const Proto *, uint32_t);
+const char *proto_loc(const Proto *, uint32_t, int, uint32_t *, uint32_t *);
+int diag_is_pretty(void);
+int diag_is_color(void);
+void diag_render_snippet(FILE *, uint64_t, uint8_t, const char *);
+void diag_begin_collect(void);
+void diag_end_collect(void);
+int diag_collecting(void);
+int diag_err_count(void);
+int diag_count(void);
+const Diag *diag_at(int);
+void diag_emit(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, const char *, const char *);
+void diag_flush_stderr(void);
+void diag_init(ObjTable *);
+int svm_pc_of_ip(const Proto *, uintptr_t, uint32_t *);
+int jit_resolve_frame(const void *, int *, uintptr_t, const Proto *, FrameLoc *, int);
+const char *vm_last_error(void);
+int sym_check(Program *);
+int sym_active_trace(FrameLoc *, int);
 int asm_find_global(const char *);
 uint32_t asm_add_global(const char *, int);
 int asm_nfns(void);
@@ -475,7 +573,6 @@ void jit_print_stats(FILE *);
 void jit_print_profile(FILE *);
 void jit_dump(const char *);
 void jit_prof_hit(const uint64_t *);
-int jit_inline_frames(const void *, const Proto **, int);
 
 static inline Ins bc_decode(const uint16_t* code, uint32_t pc) {
   Ins in; uint16_t w = code[pc]; int ext = -1; in.len = 1;

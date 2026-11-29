@@ -41,7 +41,7 @@ let CSET_INT_FIELDS = [
   [ ct = "CT_U32", p = "UOP_PSET_I32", c = "UOP_CSET_I32" ]
 ]
 
-fun emit_ops () = c.within do
+fun emit_ops_helpers () = c.within do
   -- ==========================================================================
   -- Primitives & Fused Compare-Branch
   -- ==========================================================================
@@ -841,12 +841,12 @@ fun emit_ops () = c.within do
         if bslot < u32 255 then
           if bslot == extent js then js.vspill = js.vspill + u8 1 end
           tAK (U3 UOP_GROW_GET_ELEM_PTR dst rg ri) (lit(u64, "8ull") * u64 bslot) (uintptr cs)
-          bind_code BAIL (g_jit.error_bounds_code)
+          bind_stub BAIL (new_stub(SK_ERR_BOUNDS, js))
           js.s[dst] = mk(K_VVIEW, TG_GROW, u32 GK_RAW | (cs.cid << 8), u64 0)
           js.s[dst].src = u8 bslot; js.s[dst].rep = u8 REP_PTR
         else
           tGC (U3 UOP_GROW_GET_CSTRUCT dst rg ri) js (uintptr cs) 0
-          bind_code BAIL (g_jit.error_bounds_code)
+          bind_stub BAIL (new_stub(SK_ERR_BOUNDS, js))
           js.s[dst] = mk(K_SHAPE, TG_GROW, u32 GK_RAW | (cs.cid << 8), u64 0); js.s[dst].rep = u8 REP_PTR
         end
         pop_slot js; done = 1
@@ -858,14 +858,14 @@ fun emit_ops () = c.within do
       let rg = phys(js, g); let ri = phys(js, idx)
       retire_operands(js, dst, g, idx)
       if (kind & u32 255) == u32 GK_F64 then
-        t0 (UFGG UOP_GROW_GET_F64 (int (FHOME[dst])) rg ri); bind_code BAIL (g_jit.error_bounds_code)
+        t0 (UFGG UOP_GROW_GET_F64 (int (FHOME[dst])) rg ri); bind_stub BAIL (new_stub(SK_ERR_BOUNDS, js))
         js.s[dst] = typed TG_DBL; js.s[dst].rep = u8 REP_F
       else if (kind & u32 255) == u32 GK_U8 or (kind & u32 255) == u32 GK_I32 then
         t0 (U3 (select((kind & u32 255) == u32 GK_U8, UOP_GROW_GET_U8, UOP_GROW_GET_I32)) dst rg ri)
-        bind_code BAIL (g_jit.error_bounds_code)
+        bind_stub BAIL (new_stub(SK_ERR_BOUNDS, js))
         js.s[dst] = typed TG_INT; js.s[dst].rep = u8 REP_INT
       else
-        t0 (U3 UOP_GROW_GET_VAL dst rg ri); bind_code BAIL (g_jit.error_bounds_code)
+        t0 (U3 UOP_GROW_GET_VAL dst rg ri); bind_stub BAIL (new_stub(SK_ERR_BOUNDS, js))
         js.s[dst] = dyn ()
       end end
       if jit_nofacts != 0 then box_reg(js, dst); js.s[dst] = dyn () end
@@ -921,7 +921,7 @@ fun emit_ops () = c.within do
         if (kind & u32 255) == u32 GK_F64 then
           var u32 used = u32 0; let fv = place_f(cx, val, tv, ref used)
           if fv >= 0 then
-            t0 (UGGF UOP_GROW_SET_F64 rg ri fv); bind_code BAIL (g_jit.error_bounds_code)
+            t0 (UGGF UOP_GROW_SET_F64 rg ri fv); bind_stub BAIL (new_stub(SK_ERR_BOUNDS, js))
             pop_slots(js, 3); done = 1
           end
         else if (kind & u32 255) == u32 GK_U8 or (kind & u32 255) == u32 GK_I32 then
@@ -931,14 +931,14 @@ fun emit_ops () = c.within do
             if js.s[val].kind == u8 K_CONST then materialize_const(js, val, 0) end
             t0 (U3 (select((kind & u32 255) == u32 GK_U8, UOP_GROW_SET_U8, UOP_GROW_SET_I32)) rg ri (phys(js, val)))
           end
-          bind_code BAIL (g_jit.error_bounds_code); pop_slots(js, 3); done = 1
+          bind_stub BAIL (new_stub(SK_ERR_BOUNDS, js)); pop_slots(js, 3); done = 1
         else
           if (fact(js, val)).kind == u8 K_CONST then
             tK (U2 UOP_GROW_SET_VAL_K rg ri) ((fact(js, val)).u.val)
           else
             to_box(cx, val); t0 (U3 UOP_GROW_SET_VAL rg ri (phys(js, val)))
           end
-          bind_code BAIL (g_jit.error_bounds_code); pop_slots(js, 3); done = 1
+          bind_stub BAIL (new_stub(SK_ERR_BOUNDS, js)); pop_slots(js, 3); done = 1
         end end
       end
       if done == 0 then
@@ -1079,7 +1079,8 @@ fun emit_ops () = c.within do
           if cur_t == wt then pop_slot js; done = 1
           else if cur_t == 0 and fv.kind == u8 K_DYN then
             let rv = phys(js, v)
-            t0 (U1 (guard_of_tag[wt]) rv); bind_code BAIL (g_jit.error_type_code)
+            let et = new_stub(SK_ERR_TYPE, js); et.aux = u8 rv; et.aux_val = tyv
+            t0 (U1 (guard_of_tag[wt]) rv); bind_stub BAIL et
             fv[0] = typed wt; pop_slot js; done = 1
           end end
         else if tid == TY_STR then
@@ -1103,8 +1104,9 @@ fun emit_ops () = c.within do
               let exp_aux = u32 GK_RAW | (u32 (as_int cidv) << 8)
               if fv.kind == u8 K_DYN or (fv.kind == u8 K_TYPED and fv.tag == u8 TG_GROW) then
                 let rv = phys(js, v); let is_p = int (js.s[rv].rep == u8 REP_PTR)
-                if is_p == 0 and slot_tag fv != TG_GROW then t0 (U1 UOP_GUARD_GROW rv); bind_code BAIL (g_jit.error_type_code) end
-                tA (U1 (select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE)) rv) (u64 exp_aux); bind_code BAIL (g_jit.error_type_code)
+                let et = new_stub(SK_ERR_TYPE, js); et.aux = u8 rv; et.aux_val = tyv
+                if is_p == 0 and slot_tag fv != TG_GROW then t0 (U1 UOP_GUARD_GROW rv); bind_stub BAIL et end
+                tA (U1 (select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE)) rv) (u64 exp_aux); bind_stub BAIL et
                 let r0_ = fv.rep; fv[0] = mk(K_SHAPE, TG_GROW, exp_aux, u64 0); fv.rep = r0_
                 note_loc_fact(js, rv); pop_slot js; done = 1
               end
@@ -1204,6 +1206,17 @@ fun emit_ops () = c.within do
     end
     nil
   end
+
+  use [
+    dbits = dbits, retire_operands = retire_operands, has_meta_val = has_meta_val,
+    table_meta_ok = table_meta_ok, prim1 = prim1, compare_branch = compare_branch,
+    resolve_meta = resolve_meta, pop_slots = pop_slots,
+    setf = setf, geti = geti, seti = seti, gpush_slots = gpush_slots, gpush = gpush,
+    check_type = check_type, is_type = is_type
+  ]
+end
+
+fun emit_ops () = c.within do
 
   -- ==========================================================================
   -- Focused Opcode Helpers & Single-Pass LBBV Compiler (`compile`)
@@ -1789,16 +1802,17 @@ fun emit_ops () = c.within do
               select(peek != null, " (peek)", ""), select(force_dbl != 0, " (overflow)", ""), select(js.idepth != u8 0, " (inline)", ""))
     end
     if js.entry != u8 0 then
+      code_span_sync js
       if js.proto.nlocals <= u8 8 then t0 (UOP_PROLOGUE_0 + (UOP_PROLOGUE_1 - UOP_PROLOGUE_0) * int (js.proto.nlocals))
       else tA UOP_PROLOGUE (u64 (js.proto.nlocals)) end
-      bind_code BAIL (g_jit.error_stack_code)
+      bind_stub BAIL (new_stub(SK_ERR_STACK, js))
       js.entry = u8 0
       slot_init_locals(js.loc, u32 (js.proto.nlocals))
       memset(js.sloc, 0, usize NREGS); js.vspill = u8 0; js.clo_const = u64 0; clear_vrets js
       jump_to(c, u32 0, 0)
     end
     for c.ended == 0 do
-      inline_span_sync js
+      code_span_sync js
       let P = js.proto; let pc = js.pc
       if c.block_start == 0 and P.leader[pc] != u8 0 then jump_to(c, pc, 0); if c.ended != 0 then break () end end
       c.block_start = 0; c.jumped = 0; c.bail = null; c.ovf = null
@@ -1916,6 +1930,12 @@ fun emit_ops () = c.within do
           if g_prog.has_meta != u8 0 then widen_shapes(js, -1) end
           pop_slot js
         end
+        case(CLS_HOLE)    do
+          let eh = new_stub(SK_ERR_HOLE, js)
+          let s = emit_jmp null
+          stub_site(eh, s)
+          c.ended = 1
+        end
         default do fatal "unknown opcode class" end
       end
       if c.ended == 0 and c.jumped == 0 then
@@ -1925,6 +1945,6 @@ fun emit_ops () = c.within do
       c.peek = null; c.force_dbl = 0
     end
     ubuf_flush ()
-    g_jit.cur_inline_n = 0
+    g_jit.cur_frames_n = u8 0
   end
 end

@@ -26,8 +26,11 @@ c.unit jit = do
   emit_edges ()
   emit_inline ()
   emit_ffi ()
+  emit_ops_helpers ()
   emit_ops ()
+  emit_rt_resolve ()
   emit_rt ()
+  emit_rt_trace ()
 end
 
 write_cli_unit jit

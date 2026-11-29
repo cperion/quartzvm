@@ -1,4 +1,4 @@
 3
 error: after the load
   at @.error
-  at main (tests/t98_lang_load_reader_err.qz:1)
+  at main (tests/t98_lang_load_reader_err.qz:11)

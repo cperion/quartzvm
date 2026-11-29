@@ -26,8 +26,12 @@ fun emit_sym_ctx () = c.within do
     let wv = w
     c.raw.expr(c.bool, "(!SYM_IS_U(" .. wv._c .. ") && !SYM_IS_V(" .. wv._c .. "))")
   end
-  fun mk_u loc    = c.within do c.raw.expr(Val, "SYM_U(" .. (c.u32 loc)._c .. ")") end
-  fun mk_v n      = c.within do c.raw.expr(Val, "SYM_V(" .. (c.u32 n)._c .. ")") end
+  fun mk_u loc      = c.within do c.raw.expr(Val, "SYM_U(" .. (c.u32 loc)._c .. ")") end
+  fun mk_u_fac l fc = c.within do sym_u_fac(u32 l, u16 fc) end
+  fun ufac_of w     = c.within do let wv = w; select(is_u wv, sym_ufac wv, u16 0) end
+  fun is_poison w   = c.within do let wv = w; int (is_u wv and sym_ufac wv == u16 UF_POISON) end
+  fun mk_poison ()  = c.within do sym_u_fac(lit(u32, "0u"), u16 UF_POISON) end
+  fun mk_v n        = c.within do c.raw.expr(Val, "SYM_V(" .. (c.u32 n)._c .. ")") end
   fun payload w   = c.within do c.raw.expr(c.u32, "SYM_PAYLOAD(" .. w._c .. ")") end
   fun slot_of t i = c.within do let tv = t; let iv = i; select(iv < TABLE_INLINE, tv.slot[iv], tv.ext.v[iv - TABLE_INLINE]) end
 
@@ -85,6 +89,18 @@ fun emit_sym_ctx () = c.within do
   struct OidEntry = [ alive = int, left = int, once0 = int ]
   grow_vec OidVec = OidEntry
 
+  struct UFact = [
+    ty          = Val,
+    sample      = Val,
+    shape       = u32,
+    tag         = u8,
+    is_str_ty   = u8,
+    has_sample  = u8,
+    meta        = ptr ObjTable,
+    origin_span = u64
+  ]
+  grow_vec UFactVec = UFact
+
   struct RFn   = forward
   struct Frame = forward
   struct Catch = forward
@@ -104,6 +120,7 @@ fun emit_sym_ctx () = c.within do
     entry_epoch = u32, nargs = int, args = arr Val 8, spec = ptr RFn,
     entry = St, mark = int, rmut = int, nrsv = int, cf = ptr CallFrame,
     noreturn = int, alive = int, left = int, rlive = int, norestart = int,
+    cur_pc = u32, call_span = u64,
     jb = jmp_buf, entry_unw = ptr UnwindNode, cstk0 = CStackMark, cstk1 = CStackMark,
     cx0 = ptr Catch, err0 = ptr jmp_buf, err_unw0 = ptr UnwindNode,
     next_free = ptr Frame
@@ -150,6 +167,8 @@ fun emit_sym_ctx () = c.within do
     exit = arr u64 1,
     cx = ptr Catch,
     abort_pe = int,
+    trapped = int,
+    check_mode = int,
     hook_need_val = int,
     base = ptr Val,
     rd = int,
@@ -163,6 +182,9 @@ fun emit_sym_ctx () = c.within do
     noreturn = int,
     rf_steps = int,
     real_mut = int,
+    t_src = arr i16 3,
+    empty_str = Val,
+    ufacts = UFactVec,
     rsv = arr int 16,
     tmp = arr int 3,
     stub_tmp = arr int 3,
@@ -188,6 +210,10 @@ fun emit_sym_ctx () = c.within do
       g_sym.frames         = pool_on HEAP FramePool
       g_sym.free_fr        = null
       g_sym.oids           = grow_on HEAP OidVec 64
+      g_sym.ufacts         = grow_on HEAP UFactVec 16
+      var UFact zf = zero
+      g_sym.ufacts:push zf
+      g_sym.ufacts:push zf
       g_sym.real_ids       = map_on HEAP RealIdMap 64
       g_sym.seen           = map_on HEAP SeenMap 64
       g_sym.rlive          = 255
@@ -241,6 +267,103 @@ fun emit_sym_ctx () = c.within do
     res
   end
 
+  fun sym_cur_span () = c.within do
+    var u64 sp = u64 0
+    if g_sym.fr != null and g_sym.fr.proto != null then
+      sp = proto_pc_span(g_sym.fr.proto, g_sym.fr.cur_pc)
+      if sp == u64 0 and g_sym.fr.proto.dbg != null and g_sym.fr.proto.dbg.file_id != u16 0 then
+        sp = mk_span(g_sym.fr.proto.dbg.file_id, g_sym.fr.proto.dbg.anchor, g_sym.fr.proto.dbg.decl_len)
+      end
+    end
+    sp
+  end
+
+  fun sym_cur_gen_span () = c.within do
+    var u64 gsp = u64 0
+    if g_sym.fr != null then
+      var (ptr Frame) f = g_sym.fr
+      for f.parent != null and f.top == 0 do
+        if f.call_span != u64 0 then gsp = f.call_span; break () end
+        f = f.parent
+      end
+      if gsp == u64 0 and g_sym.fr.proto != null then
+        gsp = proto_pc_gen_span(g_sym.fr.proto, g_sym.fr.cur_pc)
+      end
+    end
+    gsp
+  end
+
+  fun sym_emit_diag sev kind msg note_sp note_msg = c.within do
+    if g_sym.check_mode != 0 then
+      diag_emit(u8 sev, u8 kind, sym_cur_span (), sym_cur_gen_span (), u64 note_sp, msg, note_msg)
+    end
+    nil
+  end
+
+  fun open_rfn_fid q = c.within do
+    let qp = q
+    var int fid = -1
+    if g_sym.check_mode == 0 then
+      fid = asm_fn_reopen qp
+    else
+      var (arr char 64) nm = zero
+      g_sym.nspec = g_sym.nspec + 1
+      snprintf(nm, 64, "__chk_%d", g_sym.nspec)
+      fid = asm_fn_open(nm, int (qp.nargs), int (qp.nupv), int (qp.vararg), int (qp.over))
+    end
+    fid
+  end
+
+  fun ensure_empty_str () = c.within do
+    if g_sym.empty_str == u64 0 then
+      g_sym.empty_str = mk_ptr (grow_from_str("", u32 0, null))
+    end
+    g_sym.empty_str
+  end
+
+  fun mk_ufac(ty, sp) = c.within do
+    let tyv = ty; let spv = u64 sp
+    sym_ctx_ensure ()
+    var u16 res = u16 0
+    for i in range(2, int (g_sym.ufacts.len)) do
+      if g_sym.ufacts[i].ty == tyv and g_sym.ufacts[i].origin_span == spv then
+        res = u16 i; break ()
+      end
+    end
+    if res == u16 0 and int (g_sym.ufacts.len) < 65535 then
+      var UFact uf = zero
+      uf.ty = tyv
+      uf.origin_span = spv
+      let pid = type_prim_id tyv
+      switch pid:
+        case TY_INT   do uf.tag = u8 TG_INT;     uf.sample = mk_int 1;           uf.has_sample = u8 1 end
+        case TY_DBL   do uf.tag = u8 TG_DBL;     uf.sample = val_mkdbl 1.0;      uf.has_sample = u8 1 end
+        case TY_NIL   do uf.tag = u8 TG_NIL;     uf.sample = V_NIL;              uf.has_sample = u8 1 end
+        case TY_BOOL  do uf.tag = u8 TG_BOOL;    uf.sample = V_TRUE;             uf.has_sample = u8 1 end
+        case TY_FN    do uf.tag = u8 TG_CLOSURE end
+        case TY_TABLE do uf.tag = u8 TG_TABLE end
+        case TY_GROW  do uf.tag = u8 TG_GROW end
+        case TY_STR   do uf.tag = u8 TG_GROW;    uf.is_str_ty = u8 1; uf.meta = g_string_meta; uf.sample = ensure_empty_str (); uf.has_sample = u8 1 end
+        case TY_ACTOR do uf.tag = u8 TG_ACTOR end
+        case TY_CPTR  do uf.tag = u8 TG_CPTR end
+        default:
+          if pid < 0 and is_obj tyv OBJ_TABLE then
+            let tt = as_ptr ObjTable tyv
+            if g_meta_type != null and shape_meta (tt.h.aux) == g_meta_type then
+              uf.meta = tt
+            else if shape_meta (tt.h.aux) == null and shape_find(tt.h.aux, SYM_AT_CHECK) < 0 then
+              uf.tag = u8 TG_TABLE
+              uf.shape = type_table_to_shape tt
+            end end
+          end
+        end
+      end
+      res = u16 (g_sym.ufacts.len)
+      g_sym.ufacts:push uf
+    end
+    res
+  end
+
   use [
     vm_error_stack   = vm_error_stack,
     g_gc_extra_roots = g_gc_extra_roots,
@@ -249,6 +372,10 @@ fun emit_sym_ctx () = c.within do
     is_v             = is_v,
     is_k             = is_k,
     mk_u             = mk_u,
+    mk_u_fac         = mk_u_fac,
+    ufac_of          = ufac_of,
+    is_poison        = is_poison,
+    mk_poison        = mk_poison,
     mk_v             = mk_v,
     payload          = payload,
     slot_of          = slot_of,
@@ -258,6 +385,11 @@ fun emit_sym_ctx () = c.within do
     real_id          = real_id,
     new_oid          = new_oid,
     once_at_join     = once_at_join,
-    active_scope     = active_scope
+    active_scope     = active_scope,
+    sym_cur_span     = sym_cur_span,
+    sym_cur_gen_span = sym_cur_gen_span,
+    sym_emit_diag    = sym_emit_diag,
+    open_rfn_fid     = open_rfn_fid,
+    mk_ufac          = mk_ufac
   ]
 end

@@ -67,6 +67,15 @@ typedef Val (__attribute__((preserve_none)) *IFunc)(uint64_t *, const uint64_t *
 #define SYM_U(loc)     (((Val)SYM_TAG_U << 48) | (Val)(loc))
 #define SYM_V(n)       (((Val)SYM_TAG_V << 48) | (Val)(n))
 #define SYM_PAYLOAD(v) ((uint32_t)((v) & 0xFFFFFFFFu))
+#define UF_NONE        0u
+#define UF_POISON      1u
+#define SYM_U_FAC(l,f) (((Val)SYM_TAG_U << 48) | ((Val)(uint16_t)(f) << 32) | (Val)(uint32_t)(l))
+#define SYM_UFAC(v)    ((uint16_t)(((uint64_t)(v) >> 32) & 0xFFFFu))
+typedef uint64_t Span;
+#define MK_SPAN(f,o,l) (((uint64_t)(uint16_t)(f) << 48) | ((uint64_t)(uint32_t)(o) << 16) | (uint64_t)(uint16_t)(l))
+#define SPAN_FILE(s)   ((uint16_t)((uint64_t)(s) >> 48))
+#define SPAN_OFF(s)    ((uint32_t)(((uint64_t)(s) >> 16) & 0xFFFFFFFFu))
+#define SPAN_LEN(s)    ((uint16_t)((uint64_t)(s) & 0xFFFFu))
 enum {
   OBJ_CLOSURE = 1,
   OBJ_TABLE = 2,
@@ -201,6 +210,8 @@ struct VmGlobals {
   uint32_t nrets;
   uint32_t shape_epoch;
   Val rets[8];
+  CallFrame *cf_base;
+  const uint64_t **frame_ips;
 };
 typedef struct AllocState AllocState;
 struct AllocState {
@@ -258,11 +269,12 @@ void vm_setf(uint32_t, Val *, uint32_t, uint32_t, Val *, uint32_t, uint32_t, uin
 void *vm_alloc_slow(uint32_t, Val *, Val *, uint32_t, uint32_t, uint32_t);
 __attribute__((preserve_all)) void *vm_salloc(uint32_t, uint32_t);
 void vm_sexit_audit(uint32_t, uint8_t *);
-void *jit_resolve(void *, Val *, Val *);
+void *jit_resolve(void *, Val *, Val *, double *);
 const uint64_t *sym_rt(Val *, Val *, const uint64_t *);
 void *sym_rt_k(Val *, Val *, uintptr_t);
 __attribute__((noreturn)) void vm_error_stack(void);
 __attribute__((noreturn)) void vm_error_type(void);
+__attribute__((noreturn)) void vm_error_hole(void);
 
 
 static inline double i2d(int32_t i) {

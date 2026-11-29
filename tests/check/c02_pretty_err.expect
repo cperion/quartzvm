@@ -1,0 +1,23 @@
+error: expected a field name after '.'
+  --> tests/check/c02_pretty_err.qz:3:10
+  |
+3 | let d = o.
+  |          ^
+error: type check failed: expected str, got int
+  --> tests/check/c02_pretty_err.qz:4:22
+  |
+4 | fun accept_str(s: str): int = s.len
+  |                      ^
+  --> tests/check/c02_pretty_err.qz:5:20
+  |
+5 | fun pass_int(n: int): int = accept_str n
+  |                    ^ constrained by type annotation here
+  --> tests/check/c02_pretty_err.qz:5:40
+  |
+5 | fun pass_int(n: int): int = accept_str n
+  |                                        ^ expanded from staged call here
+warning: attempt to modulo non-integers or by zero (got int and int)
+  --> tests/check/c02_pretty_err.qz:6:42
+  |
+6 | fun gmod(x: int): int = if x > 10 then 1 % 0 else x end
+  |                                          ^^^^^^^^

@@ -54,7 +54,7 @@ fun emit_lang_ctx () = c.within do
   -- Structs
   struct Tok = [
     k = int, s = arr char 48, str = cstr, slen = u32,
-    i = i64, d = f64, line = int, file = cstr, negatom = int, sp = int, pre = i32
+    i = i64, d = f64, line = int, file = cstr, span = u64, negatom = int, sp = int, pre = i32
   ]
 
   struct SaLink = [ site = i32, next = i32 ]
@@ -63,7 +63,7 @@ fun emit_lang_ctx () = c.within do
     name = arr char 48, fn = i32, kind = int,
     home = int, idx = int,
     is_var = int, boxed = int, worded = int, selfref = int, is_open = u8,
-    sfn = i32, cval = Val,
+    sfn = i32, cval = Val, decl_span = u64,
     top = int, is_float = u8,
     type = i32, gname = arr char 48, next = i32,
     seq = int, pv = i32,
@@ -71,7 +71,7 @@ fun emit_lang_ctx () = c.within do
   ]
 
   struct Node = [
-    k = int, line = int, op = int, n = int, tail = int, juxt = int,
+    k = int, line = int, span = u64, op = int, n = int, tail = int, juxt = int,
     i = i64, d = f64, str = cstr, slen = u32,
     val = Val, vr = i32, proto = i32,
     name = arr char 48,
@@ -98,7 +98,7 @@ fun emit_lang_ctx () = c.within do
 
   struct Fn = [
     name = arr char 40, nparams = int, params = arr i32 8, body = i32,
-    file = cstr, line = int,
+    file = cstr, line = int, decl_span = u64, body_len = u32,
     ret_type = i32, openvar = i32,
     parent = i32, curry = i32, self = i32,
     upvs = Upvs,
@@ -177,7 +177,9 @@ fun emit_lang_ctx () = c.within do
     hk_if = int, hk_while = int, hk_for = int, hk_not = int,
     hk_let = int, hk_assign = int, hk_discard = int,
     hk_and = int, hk_or = int, hk_sig = int, hk_any = int,
-    sa_ctr = int, sa_changed = int, sa_cursc = int, sa_f = i32
+    sa_ctr = int, sa_changed = int, sa_cursc = int, sa_f = i32,
+    cur_fid = u16, cur_src = cstr, cur_lex_p = cstr, cur_span = u64,
+    recover_mode = int, rec_jmp = ptr jmp_buf, rec_unw = ptr UnwindNode
   ]
 
   var CompCtx L = zero
@@ -219,21 +221,95 @@ fun emit_lang_ctx () = c.within do
     select(L.path != null, L.path, "<input>")
   end
 
+  fun tok_span_for line = c.within do
+    let lv = line
+    var u64 res = u64 0
+    if L.lexing != 0 then
+      let off = select(L.cur_src != null and L.cur_lex_p != null and L.cur_lex_p >= L.cur_src,
+                       u32 (L.cur_lex_p - L.cur_src), u32 0)
+      res = select(L.cur_fid != u16 0, mk_span(L.cur_fid, off, u16 1), u64 0)
+    else if L.cur_span != u64 0 then
+      res = L.cur_span
+    else
+      let ntk = int (L.toks.len)
+      if ntk > 0 then
+        let p = L.pos
+        if p >= 0 and p < ntk and L.toks[p].line == lv and L.toks[p].span != u64 0 then res = L.toks[p].span
+        else if p > 0 and p - 1 < ntk and L.toks[p - 1].line == lv and L.toks[p - 1].span != u64 0 then res = L.toks[p - 1].span
+        else
+          for d in range(1, 17) do
+            if p - d >= 0 and p - d < ntk and L.toks[p - d].line == lv and L.toks[p - d].span != u64 0 then res = L.toks[p - d].span; break () end
+            if p + d < ntk and L.toks[p + d].line == lv and L.toks[p + d].span != u64 0 then res = L.toks[p + d].span; break () end
+          end
+          if res == u64 0 and p >= 0 and p < ntk and L.toks[p].span != u64 0 then res = L.toks[p].span end
+        end end
+      end
+      if res == u64 0 and L.cur != NO_ID and (L.fns:at (L.cur)).decl_span != u64 0 then res = (L.fns:at (L.cur)).decl_span end
+    end end
+    res
+  end
+
+  fun span_join(s1, s2) = c.within do
+    let a = u64 s1; let b = u64 s2
+    var u64 res = a
+    if a == u64 0 then res = b
+    else if b != u64 0 and span_file a == span_file b and span_off b >= span_off a then
+      let tot = (span_off b - span_off a) + u32 (span_len b)
+      res = mk_span(span_file a, span_off a, select(tot < u32 65535, u16 tot, u16 65535))
+    end end
+    res
+  end
+
+  fun lerr_emit_abort(sp, line, msg) = c.within do
+    let spv = u64 sp; let lv = line; let mv = msg
+    if L.recover_mode != 0 then
+      let dk = select(L.lexing != 0 or L.rec_jmp != null, u8 DK_SYNTAX, u8 DK_ARITY)
+      let dsp = select(spv != u64 0 and span_file spv != u16 0, spv, mk_span(u16 0, u32 lv, u16 0))
+      diag_emit(u8 SEV_ERR, dk, dsp, u64 0, u64 0, mv, null)
+      if L.rec_jmp != null then vm_longjmp(L.rec_jmp, L.rec_unw, 1) end
+      if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
+      exit 2
+    end
+    if L.runtime != 0 then
+      let fnm = select(spv != u64 0 and span_file spv != u16 0, src_path (span_file spv), lerr_file_for lv)
+      vm_error("%s:%d: %s", fnm, lv, mv)
+    end
+    if diag_is_pretty () != 0 and spv != u64 0 and span_file spv != u16 0 then
+      let color = diag_is_color ()
+      fprintf(stderr, "%serror%s: %s\n", select(color != 0, lit(cstr, "\"\\x1b[1;31m\""), cstr ""), select(color != 0, lit(cstr, "\"\\x1b[0m\""), cstr ""), mv)
+      diag_render_snippet(stderr, spv, u8 SEV_ERR, null)
+      exit 2
+    end
+    let fnm = select(spv != u64 0 and span_file spv != u16 0, src_path (span_file spv), lerr_file_for lv)
+    fprintf(stderr, "%s:%d: %s\n", fnm, lv, mv)
+    exit 2
+  end
+
+  use [ tok_span_for = tok_span_for, lerr_emit_abort = lerr_emit_abort ]
+
   noreturn attr("format(printf, 2, 3)") variadic static fun lerr(line: int, fmt: cstr): void =
     var va_list ap = undef
     raw.stmt "va_start(ap, fmt);"
-    if L.runtime != 0 then
-      var (arr char 512) msg = zero
-      raw.stmt "vsnprintf(msg, sizeof(msg), fmt, ap);"
-      raw.stmt "va_end(ap);"
-      let fnm = lerr_file_for line
-      vm_error("%s:%d: %s", fnm, line, msg)
-    end
-    fprintf(stderr, "%s:%d: ", lerr_file_for line, line)
-    vfprintf(stderr, fmt, ap)
-    fputc(10, stderr)
+    var (arr char 512) msg = zero
+    raw.stmt "vsnprintf(msg, sizeof(msg), fmt, ap);"
     raw.stmt "va_end(ap);"
+    lerr_emit_abort((tok_span_for line), line, msg)
     exit 2
+  end
+
+  attr("format(printf, 4, 5)") variadic static fun rec_err(sp: u64, line: int, kind: int, fmt: cstr): void =
+    var va_list ap = undef
+    raw.stmt "va_start(ap, fmt);"
+    var (arr char 512) msg = zero
+    raw.stmt "vsnprintf(msg, sizeof(msg), fmt, ap);"
+    raw.stmt "va_end(ap);"
+    let use_sp = select(sp != u64 0, sp, tok_span_for line)
+    if L.recover_mode != 0 then
+      let dsp = select(use_sp != u64 0 and span_file use_sp != u16 0, use_sp, mk_span(u16 0, u32 line, u16 0))
+      diag_emit(u8 SEV_ERR, u8 kind, dsp, u64 0, u64 0, msg, null)
+      return
+    end
+    lerr_emit_abort(use_sp, line, msg)
   end
 
   -- ==========================================================================
@@ -250,11 +326,21 @@ fun emit_lang_ctx () = c.within do
   fun mk(k, line) = c.within do
     let i32 id = L.nodes.len
     let p = L.nodes:alloc ()
-    p.k = int k; p.line = int line
+    p.k = int k; p.line = int line; p.span = tok_span_for (int line)
     p.vr = NO_ID; p.proto = NO_ID
     p.a = NO_ID; p.b = NO_ID; p.c_ = NO_ID
     p.step_var = NO_ID; p.st_var = NO_ID
     p.hc = i8 (-1); p.nd = i8 (-1); p.eff = i8 (-1); p.mc = i8 (-1)
+    id
+  end
+
+  fun mk_hole(hk, recv_id, sp, line) = c.within do
+    let spv = u64 sp
+    let id = mk(N_HOLE, line)
+    let p = nd id
+    p.op = int hk
+    p.a  = i32 recv_id
+    if spv != u64 0 then p.span = spv end
     id
   end
 
@@ -376,7 +462,7 @@ fun emit_lang_ctx () = c.within do
     let f = L.fns:alloc ()
     let ntk = int (L.toks.len)
     if L.pos >= 0 and L.pos < ntk and L.toks[L.pos].file != null then
-      f.file = L.toks[L.pos].file; f.line = L.toks[L.pos].line
+      f.file = L.toks[L.pos].file; f.line = L.toks[L.pos].line; f.decl_span = L.toks[L.pos].span
     end
     for i in range(0, 8) do f.params[i] = NO_ID; f.sa_pn[i] = NO_ID end
     for i in range(0, 3) do f.sa_ver[i] = NO_ID end
@@ -416,6 +502,8 @@ fun emit_lang_ctx () = c.within do
     snprintf(v.name, 48, "%s", cstr nm)
     v.fn = L.cur; v.kind = int kind; v.next = L.scope; L.scope = vid
     v.sfn = NO_ID; v.type = NO_ID; v.pv = NO_ID; v.sa_head = NO_ID
+    let bline = select(L.pos >= 0 and L.pos < int (L.toks.len), L.toks[L.pos].line, 0)
+    v.decl_span = tok_span_for bline
     L.nbound = L.nbound + 1; v.seq = L.nbound
     vid
   end
@@ -506,6 +594,11 @@ fun emit_lang_ctx () = c.within do
       end
     end
     if term == NO_ID and nc == 0 then
+      let sp = tok_span_for line
+      if L.recover_mode != 0 then
+        rec_err(sp, line, DK_RESOLVE, "unknown name '%s'", nm)
+        return mk_hole(HOLE_SCOPE, NO_ID, sp, line)
+      end
       lerr(line, "unknown name '%s'", nm)
       return NO_ID
     end
@@ -592,7 +685,7 @@ fun emit_lang_ctx () = c.within do
     CompCtx = CompCtx, L = L,
     nd = nd, vr = vr, fn_of = fn_of, tok_at = tok_at,
     str_intern_n = str_intern_n, str_intern = str_intern,
-    mk = mk, is_lit = is_lit,
+    mk = mk, mk_hole = mk_hole, span_join = span_join, is_lit = is_lit,
     alloc_kids = alloc_kids, alloc_names = alloc_names, alloc_vids = alloc_vids,
     commit_kids = commit_kids, commit_names = commit_names, commit_vids = commit_vids,
     set_field_name = set_field_name,

@@ -202,6 +202,7 @@ fun emit_lang_scope_alloc () = c.within do
         sa_walk_kids nid; return
       end
       case N_GETF do sa_walk_kids nid; return end
+      case N_HOLE do if np.a != NO_ID then sa_esc(np.a); sa_walk(np.a) end; return end
       case N_GETI do sa_esc(np.b); sa_walk_kids nid; return end
       case N_SETF:
         if strcmp(np.name, "@meta") == 0 then sa_esc(np.a) end

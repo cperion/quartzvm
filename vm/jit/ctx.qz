@@ -33,7 +33,10 @@ fun emit_ctx () = c.within do
 
   enum SlotKind = [ K_DEAD = 0, K_DYN = 1, K_TYPED = 2, K_SHAPE = 3, K_CLOSURE = 4, K_CONST = 5, K_VCLO = 6, K_ALIAS = 7, K_VVIEW = 8 ]
   enum RepKind  = [ REP_BOX = 0, REP_INT = 1, REP_PTR = 2, REP_F = 3 ]
-  enum StubKind = [ SK_EDGE = 0, SK_PEEK = 1, SK_OVERFLOW = 2, SK_RETURN = 3, SK_ENTRY = 4, SK_ERR_CALL = 5, SK_ERR_ARITY = 6 ]
+  enum StubKind = [
+    SK_EDGE = 0, SK_PEEK = 1, SK_OVERFLOW = 2, SK_RETURN = 3, SK_ENTRY = 4,
+    SK_ERR_CALL = 5, SK_ERR_ARITY = 6, SK_ERR_TYPE = 7, SK_ERR_BOUNDS = 8, SK_ERR_STACK = 9, SK_ERR_HOLE = 10
+  ]
 
   define CAP              = 255
   define MAX_INLINE_WORDS = 64
@@ -59,7 +62,7 @@ fun emit_ctx () = c.within do
   struct VClo = [ proto_id = u16, nupv = u8, used = u8, upv = arr Slot 8 ]
   struct KShape = [ obj = u64, shape = u32 ]
   struct IFrame = [
-    ret_pc = u32, proto = ptr Proto, bias = u8, clo_slot = u8, vspill = u8,
+    ret_pc = u32, call_pc = u32, proto = ptr Proto, bias = u8, clo_slot = u8, vspill = u8,
     clo_vclo = i8, ret_dst = i8, ret_depth = u8, wsave = u8,
     smask = u8, cmask = u8, nsave = u8, sslot = arr u8 8, clo_const = Val,
     loc = arr Slot 64, saved = arr Slot 8
@@ -75,10 +78,10 @@ fun emit_ctx () = c.within do
   struct StubInfo = [
     kind = u8, nsites = u8, aux = u8, aux2 = u8,
     code = ptr u8, result = ptr u8, site0 = Site, more_sites = ptr Site,
-    entry_proto = ptr Proto, js = JitState
+    entry_proto = ptr Proto, aux_val = Val, js = JitState
   ]
   fun pending_fields () =
-    let fs = [ [ name = "id", val = int ], [ name = "hv", val = arr u64 9 ] ]
+    let fs = [ [ name = "id", val = int ], [ name = "pc", val = u32 ], [ name = "hv", val = arr u64 9 ] ]
     for k in SITES do fs:push [ name = k.stub, val = ptr StubInfo ] end
     for k in SITES do fs:push [ name = k.code, val = ptr (const void) ] end
     fs
@@ -89,7 +92,7 @@ fun emit_ctx () = c.within do
     pre = JitState, bail = ptr StubInfo, ovf = ptr StubInfo,
     ended = int, jumped = int, block_start = int
   ]
-  struct InlineSpan = [ lo = uintptr, hi = uintptr, n = u8, chain = arr (ptr (const Proto)) 4 ]
+  struct CodeSpan = [ lo = uintptr, hi = uintptr, n = u8, frames = arr FrameLoc 5 ]
   struct ProfRec = [
     ip = ptr (const u64), next_ip = ptr (const u64), id = int, prev_idx = i32,
     is_leader = u8, hits = u64, fall_hits = u64, fall2_hits = u64
@@ -103,10 +106,10 @@ fun emit_ctx () = c.within do
     hash = fun k do k.hash end,
     eq   = fun a b do a.hash == b.hash and a.len == b.len and memcmp(a.p, b.p, usize (a.len)) == 0 end
   ]
-  grow_vec MetaChunks  = ptr u8
-  grow_vec InlineSpans = InlineSpan
-  grow_vec ProfRecs    = ProfRec
-  grow_vec Bytes       = u8
+  grow_vec MetaChunks = ptr u8
+  grow_vec CodeSpans  = CodeSpan
+  grow_vec ProfRecs   = ProfRec
+  grow_vec Bytes      = u8
 
   raw.decl "#include \"stencils_gen.h\""
   raw.decl "_Static_assert(ST_COUNT == UOP__COUNT, \"stencil table and micro-op table disagree\");"
@@ -149,15 +152,15 @@ fun emit_ctx () = c.within do
     stub_base = ptr u8, stub_cur = ptr u8, stub_end = ptr u8,
     ecur = ptr (ptr u8), eend = ptr (ptr u8),
     dry = int, dry_writes = u32,
-    error_stack_code = ptr u8, error_type_code = ptr u8, error_bounds_code = ptr u8,
     micro_int_cur = ptr u8, micro_int_end = ptr u8,
     sites = arr Site 16, nsites = int,
     main_tls_base = uintptr,
     ubuf = arr PendingOp 8, unbuf = int,
     edge_live = u8, edge_llive = u64, edge_rlive = u8,
-    inline_spans = InlineSpans,
-    cur_inline_n = u8, cur_inline_chain = arr (ptr (const Proto)) 4,
-    err_inline_n = u8, err_inline_chain = arr (ptr (const Proto)) 4,
+    code_spans = CodeSpans,
+    cur_pc = u32,
+    cur_frames_n = u8, cur_frames_skip_top = u8, cur_frames = arr FrameLoc 5,
+    err_frames_n = u8, err_frames = arr FrameLoc 5,
     prof_recs = ProfRecs,
     prof_total = u64,
     prof_last_next = ptr (const u64),
@@ -173,7 +176,7 @@ fun emit_ctx () = c.within do
       g_jit.inited = 1
       g_jit.meta_chunks.stk    = i32 (-1)
       g_jit.vmap.entries.stk   = i32 (-1)
-      g_jit.inline_spans.stk   = i32 (-1)
+      g_jit.code_spans.stk     = i32 (-1)
       g_jit.prof_recs.stk      = i32 (-1)
       g_jit.ecur               = ref (g_jit.code_cur)
       g_jit.eend               = ref (g_jit.code_end)
@@ -225,71 +228,80 @@ fun emit_ctx () = c.within do
 
   raw.decl "static void ubuf_flush(void);"
 
-  fun copy_inline_chain_to js dst_n dst_arr =
-    var u8 n = js.idepth
-    if n > u8 MAX_INLINE_DEPTH then n = u8 MAX_INLINE_DEPTH end
+  fun copy_frames_to js dst_n dst_arr =
+    var u8 idep = js.idepth
+    if idep > u8 MAX_INLINE_DEPTH then idep = u8 MAX_INLINE_DEPTH end
+    let n = idep + u8 1
     c.set_ref(dst_n, n)
-    if n != u8 0 then
-      dst_arr[0] = js.proto
-      for i in range(u8 1, n) do dst_arr[i] = js.istack[int n - int i].proto end
+    dst_arr[0] = FrameLoc [ proto = js.proto, pc = js.pc, has_pc = u8 1 ]
+    for i in range(u8 1, n) do
+      let f = ref (js.istack[int idep - int i])
+      dst_arr[i] = FrameLoc [ proto = f.proto, pc = f.call_pc, has_pc = u8 1 ]
     end
   end
 
-  fun inline_span_sync js = c.within do
+  fun code_span_sync js = c.within do
     let jsp = js
-    var u8 n = jsp.idepth
-    if n > u8 MAX_INLINE_DEPTH then n = u8 MAX_INLINE_DEPTH end
-    var int same_ch = int (n == g_jit.cur_inline_n)
-    if same_ch != 0 and n != u8 0 then
-      if g_jit.cur_inline_chain[0] != jsp.proto then same_ch = 0 end
+    var u8 idep = jsp.idepth
+    if idep > u8 MAX_INLINE_DEPTH then idep = u8 MAX_INLINE_DEPTH end
+    let n = idep + u8 1
+    var int same_ch = int (n == g_jit.cur_frames_n and g_jit.cur_frames[0].proto == jsp.proto)
+    if same_ch != 0 then
       for i in range(u8 1, n) do
-        if g_jit.cur_inline_chain[i] != jsp.istack[int n - int i].proto then same_ch = 0; break () end
+        let f = ref (jsp.istack[int idep - int i])
+        if g_jit.cur_frames[i].proto != f.proto or g_jit.cur_frames[i].pc != f.call_pc then same_ch = 0; break () end
       end
     end
     if same_ch == 0 then
       ubuf_flush ()
-      copy_inline_chain_to jsp (g_jit.cur_inline_n) (g_jit.cur_inline_chain)
+      copy_frames_to jsp (g_jit.cur_frames_n) (g_jit.cur_frames)
     end
+    g_jit.cur_pc = jsp.pc
+    g_jit.cur_frames_skip_top = u8 0
     nil
   end
 
-  fun inline_span_record(lo, hi) = c.within do
+  fun code_span_record(lo, hi) = c.within do
     let lov = lo; let hiv = hi
     jit_ctx_ensure ()
+    let skip = select(g_jit.cur_frames_skip_top != u8 0 and g_jit.cur_frames_n > u8 1, u8 1, u8 0)
+    let nf = g_jit.cur_frames_n - skip
     var int merged = 0
-    if g_jit.inline_spans.len > i32 0 then
-      let prev = ref (g_jit.inline_spans.data[g_jit.inline_spans.len - i32 1])
-      if prev.hi == lov and prev.n == g_jit.cur_inline_n then
+    if g_jit.code_spans.len > i32 0 then
+      let prev = ref (g_jit.code_spans.data[g_jit.code_spans.len - i32 1])
+      if prev.hi == lov and prev.n == nf then
         var int ok = 1
-        for i in range(u8 0, g_jit.cur_inline_n) do
-          if prev.chain[i] != g_jit.cur_inline_chain[i] then ok = 0; break () end
+        for i in range(u8 0, nf) do
+          if prev.frames[i].proto != g_jit.cur_frames[skip + i].proto or prev.frames[i].pc != g_jit.cur_frames[skip + i].pc then
+            ok = 0; break ()
+          end
         end
         if ok != 0 then prev.hi = hiv; merged = 1 end
       end
     end
     if merged == 0 then
-      var InlineSpan sp = zero
-      sp.lo = lov; sp.hi = hiv; sp.n = g_jit.cur_inline_n
-      for i in range(u8 0, g_jit.cur_inline_n) do sp.chain[i] = g_jit.cur_inline_chain[i] end
-      g_jit.inline_spans:push sp
+      var CodeSpan sp = zero
+      sp.lo = lov; sp.hi = hiv; sp.n = nf
+      for i in range(u8 0, nf) do sp.frames[i] = g_jit.cur_frames[skip + i] end
+      g_jit.code_spans:push sp
     end
     nil
   end
 
-  fun inline_span_rewind pc = c.within do
+  fun code_span_rewind pc = c.within do
     let pcv = pc
-    for g_jit.inline_spans.len > i32 0 and g_jit.inline_spans.data[g_jit.inline_spans.len - i32 1].lo >= pcv do
-      g_jit.inline_spans.len = g_jit.inline_spans.len - i32 1
+    for g_jit.code_spans.len > i32 0 and g_jit.code_spans.data[g_jit.code_spans.len - i32 1].lo >= pcv do
+      g_jit.code_spans.len = g_jit.code_spans.len - i32 1
     end
-    if g_jit.inline_spans.len > i32 0 and g_jit.inline_spans.data[g_jit.inline_spans.len - i32 1].hi > pcv then
-      g_jit.inline_spans.data[g_jit.inline_spans.len - i32 1].hi = pcv
+    if g_jit.code_spans.len > i32 0 and g_jit.code_spans.data[g_jit.code_spans.len - i32 1].hi > pcv then
+      g_jit.code_spans.data[g_jit.code_spans.len - i32 1].hi = pcv
     end
     nil
   end
 
   use [
-    copy_inline_chain_to = copy_inline_chain_to,
+    copy_frames_to = copy_frames_to,
     jit_ctx_ensure = jit_ctx_ensure, nsnow = nsnow, tls_base = tls_base, jit_alloc = jit_alloc,
-    inline_span_sync = inline_span_sync, inline_span_record = inline_span_record, inline_span_rewind = inline_span_rewind
+    code_span_sync = code_span_sync, code_span_record = code_span_record, code_span_rewind = code_span_rewind
   ]
 end
