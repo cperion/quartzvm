@@ -1,0 +1,1094 @@
+-- vm/rt/ffi.qz — Zero-Copy SysV x86-64 C FFI, `CStructMeta` Views & `extern` Declarative Loader
+--
+-- Features:
+--   * Deadlock-free `g_ffi_mu`: validation, signature parsing, `dlopen`/`dlsym`, and `vm_error`
+--     ALL run OUTSIDE `with_lock (ref g_ffi_mu):`; the mutex guards only registry commits
+--     and unwinds cleanly via `UNW_MUTEX` on any non-local exit.
+--   * `stable_pool`s (`CFnSpecPool`, `CStructSpecPool`) + `HEAP` `grow_vec` for `CField` storage.
+--   * Lock-free `actor_by_aux` / `cstruct_by_aux` via release/acquire counts over fixed arrays.
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+c.unit ffi = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdlib
+  include std.string
+  include std.pthread
+  include std.dlfcn
+
+  define MAX_CFIELDS  = 16
+  define MAX_ACTORS   = 4096
+  define MAX_CSTRUCTS = 1024
+
+  struct CLayout = [
+    nfields = u32, total_size = u32,
+    syms = arr u32 MAX_CFIELDS, types = arr u8 MAX_CFIELDS,
+    offs = arr u32 MAX_CFIELDS, shape = u32
+  ]
+  struct CStructSpec = [
+    in_lay = CLayout, out_lay = CLayout,
+    fn = ptr (fun (ptr (const void), ptr void): void)
+  ]
+
+  grow_vec CFields     = CField
+  stable_pool CFnPool  = CFnSpec
+  stable_pool CSpecPool = CStructSpec
+
+  raw.decl "typedef uint64_t (*FfiSysVIntFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);"
+  raw.decl "typedef double   (*FfiSysVDblFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);"
+  raw.decl "typedef float    (*FfiSysVFltFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);"
+  raw.decl "typedef void     (*FfiSysVVoidFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);"
+  raw.decl "static inline uint64_t ffi_call_i(void* fn, const uint64_t* g, const double* x) { return ((FfiSysVIntFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }"
+  raw.decl "static inline double   ffi_call_d(void* fn, const uint64_t* g, const double* x) { return ((FfiSysVDblFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }"
+  raw.decl "static inline float    ffi_call_f(void* fn, const uint64_t* g, const double* x) { return ((FfiSysVFltFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }"
+  raw.decl "static inline void     ffi_call_v(void* fn, const uint64_t* g, const double* x) { ((FfiSysVVoidFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }"
+
+  let ffi_call_i = c.ext_fn("ffi_call_i", fun (ptr void, ptr (const u64), ptr (const f64)): u64)
+  let ffi_call_d = c.ext_fn("ffi_call_d", fun (ptr void, ptr (const u64), ptr (const f64)): f64)
+  let ffi_call_f = c.ext_fn("ffi_call_f", fun (ptr void, ptr (const u64), ptr (const f64)): f32)
+  let ffi_call_v = c.ext_fn("ffi_call_v", fun (ptr void, ptr (const u64), ptr (const f64)): void)
+
+  var (arr (ptr void) 64) dl_handles = zero
+  var int ndl_handles                 = 1
+  var (ptr ObjTable) g_extern_lib_meta = null
+
+  var pthread_mutex_t g_ffi_mu = PTHREAD_MUTEX_INITIALIZER
+  var (arr (ptr ObjActor) MAX_ACTORS) g_actors       = zero
+  var u32 g_nactors                                  = 1
+  var (arr CStructMeta MAX_CSTRUCTS) g_cstructs      = zero
+  var u32 g_ncstructs                                = 1
+  var CFnPool g_cfn_pool       = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
+  var CSpecPool g_cspec_pool   = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
+
+  fun slot_of t i = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
+
+  fun reg_builtins tbl prefix specs =
+    for s in specs do
+      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), if s.world == true then 0 else 1 end)))
+    end
+  end
+
+  fun alloc_table_with_len nf shape roots fill_fn = c.within do
+    let t = (ptr ObjTable) (gc_alloc(TABLE_SIZE, roots))
+    obj_init (ref (t.h)) OBJ_TABLE (u32 0)
+    t.ext = null
+    for i in range(0, int TABLE_INLINE) do t.slot[i] = V_NIL end
+    var Val tv = mk_ptr t
+    var GcRoots rt = [ regs = ref tv, mask = 1, fp = null, extent = 0, rawmask = 0, prev = null ]
+    if roots != null then
+      with_root (ref rt):
+        if nf > TABLE_INLINE then
+          let ec = nf - TABLE_INLINE
+          let a = (ptr ObjArray) (gc_alloc(u32 (sizeof ObjArray + sizeof Val * usize ec), roots))
+          obj_init (ref (a.h)) OBJ_ARRAY ec
+          for i in range(u32 0, ec) do a.v[i] = V_NIL end
+          t.ext = a
+        end
+        fill_fn t
+        t.h.aux = shape
+      end
+    else
+      if nf > TABLE_INLINE then
+        let ec = nf - TABLE_INLINE
+        let a = (ptr ObjArray) (gc_alloc(u32 (sizeof ObjArray + sizeof Val * usize ec), null))
+        obj_init (ref (a.h)) OBJ_ARRAY ec
+        for i in range(u32 0, ec) do a.v[i] = V_NIL end
+        t.ext = a
+      end
+      fill_fn t
+      t.h.aux = shape
+    end
+    tv
+  end
+
+  export fun actor_by_aux(aux: u32): ptr ObjActor =
+    let id = aux >> 8
+    let n = atomic.load_acq g_nactors
+    select(id > 0 and id < n, g_actors[id], (ptr ObjActor) null)
+  end
+
+  export fun cstruct_by_aux(aux: u32): ptr CStructMeta =
+    let id = aux >> 8
+    let n = atomic.load_acq g_ncstructs
+    select(id > 0 and id < n, ref (g_cstructs[id]), (ptr CStructMeta) null)
+  end
+
+  fun actor_new_ffi(kind, sig_id, nargs, fn, state) = c.within do
+    let kv = kind; let sg = sig_id; let na = nargs; let fp = fn; let st = state
+    var (ptr ObjActor) a = null
+    with_immortal:
+      a = (ptr ObjActor) (gc_alloc(ACTOR_SIZE, null))
+    end
+    var u32 aid = 0
+    with_lock (ref g_ffi_mu):
+      if g_nactors >= u32 MAX_ACTORS then vm_error "ffi: too many FFI actors" end
+      aid = g_nactors
+      g_actors[aid] = a
+      atomic.store_rel(g_nactors, aid + u32 1)
+    end
+    obj_init (ref (a.h)) OBJ_ACTOR (kv | (aid << 8))
+    a.sig_id = sg; a.nargs = na; a._pad = 0; a.fn = fp; a.state = st
+    a
+  end
+
+  -- ================= Legacy By-Copy C Struct Layout (`ACT_CSTRUCT` & `tilevm_send_cstruct`) =================
+  export fun ffi_parse_clayout_c(spec: cstr, out_shape: ptr u32, out_types: ptr u8, out_offs: ptr u32, out_nf: ptr u32, max_fields: int): int =
+    var u32 off = 0; var u32 max_align = 1; var u32 sh = 0; var u32 nf = 0
+    var cstr p = spec
+    for p[0] != 0 do
+      for p[0] == char " " or p[0] == char "," do p = p + 1 end
+      if p[0] == 0 then break () end
+      let ns = p
+      for p[0] != 0 and p[0] != char ":" and p[0] != char "," and p[0] != char " " do p = p + 1 end
+      let nl = usize (p - ns)
+      if nl == 0 or nl >= 48 or p[0] != char ":" then return -1 end
+      var (arr char 48) name = undef
+      memcpy(name, ns, nl); name[nl] = 0
+      p = p + 1
+      let ty = p[0]; p = p + 1
+      if ty != char "i" and ty != char "d" then return -1 end
+      if int nf >= max_fields then return -1 end
+      let al = select(ty == char "d", u32 8, u32 4)
+      if al > max_align then max_align = al end
+      off = (off + al - 1) & ~(al - 1)
+      let sym = sym_intern name
+      out_types[nf] = u8 ty; out_offs[nf] = off; nf = nf + 1
+      off = off + al
+      sh = shape_child(sh, sym, select(ty == char "d", TG_DBL, TG_INT))
+    end
+    if out_shape != null then out_shape[0] = sh end
+    if out_nf != null then out_nf[0] = nf end
+    0
+  end
+
+  fun parse_clayout(spec, out) = c.within do
+    let sp = spec; let op = out
+    memset(op, 0, sizeof CLayout)
+    var u32 off = 0; var u32 max_align = 1; var u32 sh = 0
+    var cstr p = sp
+    for p[0] != 0 do
+      for p[0] == char " " or p[0] == char "," do p = p + 1 end
+      if p[0] == 0 then break () end
+      let ns = p
+      for p[0] != 0 and p[0] != char ":" and p[0] != char "," and p[0] != char " " do p = p + 1 end
+      let nl = usize (p - ns)
+      if nl == 0 or nl >= 48 or p[0] != char ":" then vm_error("actor: bad C struct spec '%s'", sp) end
+      var (arr char 48) name = undef
+      memcpy(name, ns, nl); name[nl] = 0
+      p = p + 1
+      let ty = p[0]; p = p + 1
+      if ty != char "i" and ty != char "d" then vm_error("actor: C struct field '%s' type must be 'i' or 'd'", name) end
+      if op.nfields >= u32 MAX_CFIELDS then vm_error "actor: too many C struct fields" end
+      let al = select(ty == char "d", u32 8, u32 4)
+      if al > max_align then max_align = al end
+      off = (off + al - 1) & ~(al - 1)
+      let sym = sym_intern name
+      let idx = op.nfields; op.nfields = op.nfields + 1
+      op.syms[idx] = sym; op.types[idx] = u8 ty; op.offs[idx] = off
+      off = off + al
+      sh = shape_child(sh, sym, select(ty == char "d", TG_DBL, TG_INT))
+    end
+    op.total_size = (off + max_align - 1) & ~(max_align - 1)
+    op.shape = sh
+    nil
+  end
+
+  fun parse_clayout_from_table(t, out) = c.within do
+    let tv = t; let op = out
+    memset(op, 0, sizeof CLayout)
+    let tsh = tv.h.aux; let nf = shape_nfields tsh
+    if nf > u32 MAX_CFIELDS then vm_error "extern: too many C struct fields" end
+    var u32 off = 0; var u32 max_align = 1; var u32 sh = 0
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(tsh, int i)
+      let tid = type_prim_id (slot_of tv i)
+      let ty = char (select(tid == TY_INT, int (char "i"), select(tid == TY_DBL, int (char "d"), 0)))
+      if ty == 0 then vm_error("extern: C struct field '%s' must be @int or @dbl", sym_name sym) end
+      let al = select(ty == char "d", u32 8, u32 4)
+      if al > max_align then max_align = al end
+      off = (off + al - 1) & ~(al - 1)
+      op.syms[i] = sym; op.types[i] = u8 ty; op.offs[i] = off
+      off = off + al
+      sh = shape_child(sh, sym, select(ty == char "d", TG_DBL, TG_INT))
+    end
+    op.nfields = nf
+    op.total_size = select(nf != 0, (off + max_align - 1) & ~(max_align - 1), u32 0)
+    op.shape = sh
+    1
+  end
+
+  fun cstruct_invoke(cs, msg, roots) = c.within do
+    let csv = cs; let mv = msg; let rv = roots
+    if not (is_obj mv OBJ_TABLE) then vm_error "actor: C struct actor expects a table message" end
+    let t = as_ptr ObjTable mv
+    var (arr u8 256) in_buf = undef; var (arr u8 256) out_buf = undef
+    memset(in_buf, 0, usize (csv.in_lay.total_size))
+    memset(out_buf, 0, usize (csv.out_lay.total_size))
+    let fast = t.h.aux == csv.in_lay.shape
+    for i in range(u32 0, csv.in_lay.nfields) do
+      let fv = select(fast, slot_of t i, table_get(t, csv.in_lay.syms[i]))
+      if csv.in_lay.types[i] == u8 (char "i") then
+        var i32 iv = select(is_int fv, as_int fv, i32 (val_todbl fv))
+        memcpy(in_buf + csv.in_lay.offs[i], ref iv, 4)
+      else
+        var f64 dv = val_todbl fv
+        memcpy(in_buf + csv.in_lay.offs[i], ref dv, 8)
+      end
+    end
+    csv.fn(in_buf, out_buf)
+    var Val res = V_NIL
+    if csv.out_lay.nfields != 0 then
+      res = alloc_table_with_len (csv.out_lay.nfields) (csv.out_lay.shape) rv (fun r do
+        for i in range(u32 0, csv.out_lay.nfields) do
+          var Val fv = V_NIL
+          if csv.out_lay.types[i] == u8 (char "i") then
+            var i32 iv = 0; memcpy(ref iv, out_buf + csv.out_lay.offs[i], 4); fv = mk_int iv
+          else
+            var f64 dv = 0.0; memcpy(ref dv, out_buf + csv.out_lay.offs[i], 8); fv = val_mkdbl dv
+          end
+          if i < TABLE_INLINE then r.slot[i] = fv else r.ext.v[i - TABLE_INLINE] = fv end
+        end
+      end)
+    end
+    res
+  end
+
+  export fun vm_cstruct_call(act: ptr ObjActor, msg: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
+    cstruct_invoke((ptr CStructSpec) (act.state), msg, select(regs != null, ref r, (ptr GcRoots) null))
+  end
+
+  -- ================= Zero-Copy Raw Memory & Native C Struct Views =================
+  fun box_i64_val x = c.within do
+    let xv = x
+    select(xv >= i64 INT32_MIN and xv <= i64 INT32_MAX, mk_int (i32 xv), val_mkdbl (f64 xv))
+  end
+
+  fun box_u64_val x = c.within do
+    let xv = x
+    select(xv <= u64 INT32_MAX, mk_int (i32 xv), val_mkdbl (f64 xv))
+  end
+
+  fun unbox_i64_val(v, what) = c.within do
+    let vv = v; let wv = what
+    var i64 res = i64 0
+    if is_int vv then res = i64 (as_int vv)
+    else if is_dbl vv then res = i64 (val_todbl vv)
+    else if is_cptr vv then res = i64 (uintptr (as_cptr vv))
+    else vm_error("ffi: expected integer/number for %s", wv) end end end
+    res
+  end
+
+  fun unbox_u64_val(v, what) = c.within do
+    let vv = v; let wv = what
+    var u64 res = u64 0
+    if is_int vv then res = u64 (u32 (as_int vv))
+    else if is_dbl vv then res = u64 (val_todbl vv)
+    else if is_cptr vv then res = u64 (uintptr (as_cptr vv))
+    else vm_error("ffi: expected integer/number for %s", wv) end end end
+    res
+  end
+
+  fun raw_load_at(p, ct, roots) = c.within do
+    let pp = p; let ctv = ct; let rv = roots
+    var Val res = V_NIL
+    switch ctv:
+      case CT_BOOL do res = mk_bool (pp[0] != 0) end
+      case CT_I8   do var i8 x = 0;  memcpy(ref x, pp, 1); res = mk_int (i32 x) end
+      case CT_U8   do res = mk_int (i32 (pp[0])) end
+      case CT_I16  do var i16 x = 0; memcpy(ref x, pp, 2); res = mk_int (i32 x) end
+      case CT_U16  do var u16 x = 0; memcpy(ref x, pp, 2); res = mk_int (i32 x) end
+      case CT_I32  do var i32 x = 0; memcpy(ref x, pp, 4); res = mk_int x end
+      case CT_U32  do var u32 x = 0; memcpy(ref x, pp, 4); res = box_u64_val (u64 x) end
+      case CT_I64  do var i64 x = 0; memcpy(ref x, pp, 8); res = box_i64_val x end
+      case CT_U64  do var u64 x = 0; memcpy(ref x, pp, 8); res = box_u64_val x end
+      case CT_F32  do var f32 x = 0; memcpy(ref x, pp, 4); res = val_mkdbl (f64 x) end
+      case CT_F64  do var f64 x = 0; memcpy(ref x, pp, 8); res = val_mkdbl x end
+      case CT_CPTR do var (ptr void) x = null; memcpy(ref x, pp, sizeof (ptr void)); res = mk_cptr x end
+      case CT_CSTR:
+        var cstr s = null; memcpy(ref s, pp, sizeof cstr)
+        if s != null then res = mk_ptr (grow_from_str(s, u32 (strlen s), rv)) end
+      end
+      default do vm_error "ffi: unsupported C type in load" end
+    end
+    res
+  end
+
+  fun raw_store_at(p, ct, v) = c.within do
+    let pp = p; let ctv = ct; let vv = v
+    switch ctv:
+      case CT_BOOL do pp[0] = u8 (select(is_int vv, int (as_int vv != 0), int (not (is_falsy vv)))) end
+      case CT_I8   do let x = i8  (unbox_i64_val(vv, "i8"));  memcpy(pp, ref x, 1) end
+      case CT_U8   do pp[0] = u8   (unbox_i64_val(vv, "u8")) end
+      case CT_I16  do let x = i16 (unbox_i64_val(vv, "i16")); memcpy(pp, ref x, 2) end
+      case CT_U16  do let x = u16 (unbox_u64_val(vv, "u16")); memcpy(pp, ref x, 2) end
+      case CT_I32  do let x = i32 (unbox_i64_val(vv, "i32")); memcpy(pp, ref x, 4) end
+      case CT_U32  do let x = u32 (unbox_u64_val(vv, "u32")); memcpy(pp, ref x, 4) end
+      case CT_I64  do let x = unbox_i64_val(vv, "i64");       memcpy(pp, ref x, 8) end
+      case CT_U64  do let x = unbox_u64_val(vv, "u64");       memcpy(pp, ref x, 8) end
+      case CT_F32:
+        if not (is_dbl vv or is_int vv) then vm_error "ffi: expected number for f32" end
+        let x = f32 (val_todbl vv); memcpy(pp, ref x, 4)
+      end
+      case CT_F64:
+        if not (is_dbl vv or is_int vv) then vm_error "ffi: expected number for f64" end
+        let x = val_todbl vv; memcpy(pp, ref x, 8)
+      end
+      case(CT_CPTR, CT_CSTR):
+        var (ptr void) x = null
+        if is_cptr vv then x = as_cptr vv
+        else if vv == V_NIL then x = null
+        else if is_obj vv OBJ_GROW then x = (as_ptr ObjGrow vv).data
+        else vm_error "ffi: expected cptr, grow, str, or nil for pointer field" end end end
+        memcpy(pp, ref x, sizeof (ptr void))
+      end
+      default do vm_error "ffi: unsupported C type in store" end
+    end
+    nil
+  end
+
+  fun mk_cstruct_view(base, sz, cid, keep_buf, roots) = c.within do
+    let bp = base; let szv = sz; let cidv = cid; let kb = keep_buf; let rv = roots
+    var (ptr ObjTable) meta = null
+    if cidv != 0 then
+      let cs = cstruct_by_aux (cidv << 8)
+      if cs == null then vm_error("ffi: invalid C struct id %u", cidv) end
+      meta = cs.meta
+    end
+    let g = (ptr ObjGrow) (gc_alloc(GROW_SIZE, rv))
+    obj_init (ref (g.h)) OBJ_GROW (u32 GK_RAW | (cidv << 8))
+    g.meta = meta; g.data = bp; g.len = szv; g.cap = szv; g.buf = kb
+    mk_ptr g
+  end
+
+  export fun cstruct_get_field(g: ptr ObjGrow, cs: ptr CStructMeta, sym: u32, roots: ptr GcRoots, out: ptr Val): int =
+    for i in range(u32 0, cs.nfields) do
+      if cs.fields[i].sym == sym then
+        let fld = ref (cs.fields[i])
+        let base = (ptr u8) (g.data) + fld.offset
+        if int (fld.ctype) == CT_STRUCT then
+          let sub = cstruct_by_aux (fld.sub_cid << 8)
+          if sub == null then vm_error "ffi: invalid nested C struct" end
+          out[0] = mk_cstruct_view(base, sub.size, fld.sub_cid, g.buf, roots)
+        else
+          out[0] = raw_load_at(base, int (fld.ctype), roots)
+        end
+        return 1
+      end
+    end
+    0
+  end
+
+  export fun cstruct_set_field(g: ptr ObjGrow, cs: ptr CStructMeta, sym: u32, v: Val): int =
+    for i in range(u32 0, cs.nfields) do
+      if cs.fields[i].sym == sym then
+        let fld = ref (cs.fields[i])
+        let base = (ptr u8) (g.data) + fld.offset
+        if int (fld.ctype) == CT_STRUCT then
+          let sub = cstruct_by_aux (fld.sub_cid << 8)
+          if sub == null then vm_error "ffi: invalid nested C struct" end
+          if is_obj v OBJ_TABLE then
+            let tv = as_ptr ObjTable v; let tsh = tv.h.aux; let nf = shape_nfields tsh
+            var ObjGrow sub_g = [ h = g.h, meta = sub.meta, data = base, len = sub.size, cap = sub.size, buf = g.buf ]
+            for j in range(u32 0, nf) do
+              if cstruct_set_field(ref sub_g, sub, shape_field_sym(tsh, int j), slot_of tv j) == 0 then
+                vm_error "cstruct nested field not found"
+              end
+            end
+          else if is_obj v OBJ_GROW then
+            let sg = as_ptr ObjGrow v
+            if sg.h.aux != (u32 GK_RAW | (fld.sub_cid << 8)) then vm_error "ffi: nested struct type mismatch" end
+            if sub.size != 0 then memcpy(base, sg.data, usize (sub.size)) end
+          else vm_error "ffi: nested struct assignment expects matching C struct or table" end end
+        else
+          raw_store_at(base, int (fld.ctype), v)
+        end
+        return 1
+      end
+    end
+    0
+  end
+
+  export fun cstruct_elem_get(g: ptr ObjGrow, idx: i32, roots: ptr GcRoots): Val =
+    if idx < 0 or u32 idx >= g.len then vm_error_bounds () end
+    let cs = cstruct_by_aux (g.h.aux)
+    if cs == null then vm_error "ffi: invalid carray" end
+    mk_cstruct_view((ptr u8) (g.data) + usize (u32 idx) * usize (cs.size), cs.size, cs.cid, g.buf, roots)
+  end
+
+  export fun cstruct_elem_set(g: ptr ObjGrow, idx: i32, v: Val): void =
+    if idx < 0 or u32 idx >= g.len then vm_error_bounds () end
+    let cs = cstruct_by_aux (g.h.aux)
+    if cs == null then vm_error "ffi: invalid carray" end
+    let base = (ptr u8) (g.data) + usize (u32 idx) * usize (cs.size)
+    if is_obj v OBJ_GROW then
+      let sg = as_ptr ObjGrow v
+      if sg.h.aux != (u32 GK_RAW | (cs.cid << 8)) then vm_error "ffi: carray element type mismatch" end
+      if cs.size != 0 then memcpy(base, sg.data, usize (cs.size)) end
+      return
+    end
+    if is_obj v OBJ_TABLE then
+      let tv = as_ptr ObjTable v; let tsh = tv.h.aux; let nf = shape_nfields tsh
+      var ObjGrow sub_g = [ h = g.h, meta = cs.meta, data = base, len = cs.size, cap = cs.size, buf = g.buf ]
+      for j in range(u32 0, nf) do
+        if cstruct_set_field(ref sub_g, cs, shape_field_sym(tsh, int j), slot_of tv j) == 0 then
+          vm_error "ffi: carray field not found"
+        end
+      end
+      return
+    end
+    vm_error "ffi: carray element assignment expects matching C struct or table"
+  end
+
+  -- ================= Universal SysV C Function Dispatcher =================
+  fun as_cstr(v, what) = c.within do
+    let vv = v; let wv = what
+    if not (is_str vv) then vm_error("actor: expected string for %s", wv) end
+    cstr ((as_ptr ObjGrow vv).data)
+  end
+
+  fun ctype_of_sig_char ch = c.within do
+    let chv = ch
+    var int ct = -1
+    switch chv:
+      case(char "v") do ct = CT_VOID end
+      case(char "b") do ct = CT_BOOL end
+      case(char "c") do ct = CT_I8 end
+      case(char "B") do ct = CT_U8 end
+      case(char "h") do ct = CT_I16 end
+      case(char "H") do ct = CT_U16 end
+      case(char "i") do ct = CT_I32 end
+      case(char "u") do ct = CT_U32 end
+      case(char "q") do ct = CT_I64 end
+      case(char "Q") do ct = CT_U64 end
+      case(char "f") do ct = CT_F32 end
+      case(char "d") do ct = CT_F64 end
+      case(char "p") do ct = CT_CPTR end
+      case(char "s") do ct = CT_CSTR end
+      case(char "g") do ct = CT_GROW end
+      case(char "a") do ct = CT_ACTOR end
+      default        do ct = -1 end
+    end
+    ct
+  end
+
+  fun ctype_of_prim_cname cn = c.within do
+    let cnv = cn
+    var int ct = -1
+    if strcmp(cnv, "void") == 0 then ct = CT_VOID
+    else if strcmp(cnv, "bool") == 0 or strcmp(cnv, "_Bool") == 0 then ct = CT_BOOL
+    else if strcmp(cnv, "char") == 0 or strcmp(cnv, "signed char") == 0 or strcmp(cnv, "int8_t") == 0 then ct = CT_I8
+    else if strcmp(cnv, "unsigned char") == 0 or strcmp(cnv, "uint8_t") == 0 then ct = CT_U8
+    else if strcmp(cnv, "short") == 0 or strcmp(cnv, "int16_t") == 0 then ct = CT_I16
+    else if strcmp(cnv, "unsigned short") == 0 or strcmp(cnv, "uint16_t") == 0 then ct = CT_U16
+    else if strcmp(cnv, "int") == 0 or strcmp(cnv, "int32_t") == 0 then ct = CT_I32
+    else if strcmp(cnv, "unsigned") == 0 or strcmp(cnv, "unsigned int") == 0 or strcmp(cnv, "uint32_t") == 0 then ct = CT_U32
+    else if strcmp(cnv, "long") == 0 or strcmp(cnv, "long long") == 0 or strcmp(cnv, "int64_t") == 0 or
+       strcmp(cnv, "ptrdiff_t") == 0 or strcmp(cnv, "intptr_t") == 0 or strcmp(cnv, "ssize_t") == 0 then
+      ct = select(sizeof long == 8 or strcmp(cnv, "long") != 0, CT_I64, CT_I32)
+    else if strcmp(cnv, "unsigned long") == 0 or strcmp(cnv, "unsigned long long") == 0 or strcmp(cnv, "uint64_t") == 0 or
+       strcmp(cnv, "size_t") == 0 or strcmp(cnv, "uintptr_t") == 0 then
+      ct = select(sizeof ulong == 8 or strcmp(cnv, "unsigned long") != 0, CT_U64, CT_U32)
+    else if strcmp(cnv, "float") == 0 then ct = CT_F32
+    else if strcmp(cnv, "double") == 0 then ct = CT_F64 end end end end end end end end end end end end
+    ct
+  end
+
+  fun ctype_of_val(ty_in, is_ret) = c.within do
+    var Val ty = ty_in
+    let irv = is_ret
+    let pid = type_prim_id ty
+    var int ct = -1
+    if pid >= 0 then
+      switch pid:
+        case TY_VOID  do ct = CT_VOID end
+        case TY_BOOL  do ct = CT_BOOL end
+        case TY_INT   do ct = CT_I32 end
+        case TY_DBL   do ct = CT_F64 end
+        case TY_CPTR  do ct = CT_CPTR end
+        case TY_STR   do ct = CT_CSTR end
+        case TY_GROW  do ct = CT_GROW end
+        case TY_ACTOR do ct = CT_ACTOR end
+        default       do ct = -1 end
+      end
+    else
+      let sym_k     = sym_intern "k"
+      let sym_inner = sym_intern "inner"
+      let sym_cname = sym_intern "cname"
+      for hop in range(0, 8) do
+        if not (is_obj ty OBJ_TABLE) then break () end
+        let tt = as_ptr ObjTable ty
+        let kv = table_get(tt, sym_k)
+        if not (is_str kv) then break () end
+        let ks = cstr ((as_ptr ObjGrow kv).data)
+        if strcmp(ks, "qual") == 0 then
+          ty = table_get(tt, sym_inner)
+          continue ()
+        end
+        if strcmp(ks, "ptr") == 0 or strcmp(ks, "fn") == 0 then
+          ct = CT_CPTR
+          if irv == 0 and strcmp(ks, "ptr") == 0 then
+            let in1 = table_get(tt, sym_inner)
+            if is_obj in1 OBJ_TABLE then
+              let it1 = as_ptr ObjTable in1
+              let ik1 = table_get(it1, sym_k); let iq1 = table_get(it1, sym_intern "q")
+              if is_str ik1 and strcmp(cstr ((as_ptr ObjGrow ik1).data), "qual") == 0 and
+                 is_str iq1 and strcmp(cstr ((as_ptr ObjGrow iq1).data), "const") == 0 then
+                let in2 = table_get(it1, sym_inner)
+                if is_obj in2 OBJ_TABLE then
+                  let icn = table_get(as_ptr ObjTable in2, sym_cname)
+                  if is_str icn and strcmp(cstr ((as_ptr ObjGrow icn).data), "char") == 0 then ct = CT_CSTR end
+                end
+              end
+            end
+          end
+          break ()
+        end
+        if strcmp(ks, "prim") == 0 then
+          let cnv = table_get(tt, sym_cname)
+          if is_str cnv then ct = ctype_of_prim_cname (cstr ((as_ptr ObjGrow cnv).data)) end
+          break ()
+        end
+        break ()
+      end
+    end
+    ct
+  end
+
+  fun finalize_cfn_spec(sp, label) = c.within do
+    let spp = sp; let lbl = label
+    var u8 ng = 0; var u8 nx = 0
+    for k in range(u8 0, spp.nargs) do
+      let at = int (spp.args[k])
+      if at == CT_VOID then vm_error("ffi: void argument in '%s'", lbl) end
+      if at == CT_F32 or at == CT_F64 then nx = nx + 1
+      else if at == CT_GROW then ng = ng + 2
+      else ng = ng + 1 end end
+    end
+    if int (spp.ret) == CT_GROW or int (spp.ret) == CT_ACTOR or int (spp.ret) == CT_STRUCT then
+      vm_error("ffi: unsupported return type in '%s'", lbl)
+    end
+    if ng > 6 or nx > 8 then vm_error("ffi: '%s' exceeds System V register argument limit (6 GPR, 8 XMM)", lbl) end
+    spp.ngpr = ng; spp.nxmm = nx
+    spp.jit_ok = u8 (int (spp.nargs <= 8 and ng <= 6 and nx <= 8 and int (spp.ret) != CT_CSTR))
+    nil
+  end
+
+  fun cfn_invoke(act, args, nargs, roots) = c.within do
+    let av = act; let ap = args; let na = nargs; let rts = roots
+    let sp = (ptr CFnSpec) (av.state)
+    if na != int (sp.nargs) then vm_error("actor: C function expects %d args, got %d", int (sp.nargs), na) end
+    var (arr u64 6) gpr = zero
+    var (arr f64 8) xmm = zero
+    var int gi = 0; var int xi = 0
+    for i in range(0, na) do
+      let at = int (sp.args[i]); let arg_v = ap[i]
+      if at == CT_F64 or at == CT_F32 then
+        if not (is_dbl arg_v or is_int arg_v) then vm_error("ffi: arg %d expected number", i) end
+        let dv = val_todbl arg_v
+        if at == CT_F32 then
+          var f32 fv = f32 dv; var u32 u = 0; memcpy(ref u, ref fv, 4)
+          var u64 z = u64 u; memcpy(ref (xmm[xi]), ref z, 8)
+        else xmm[xi] = dv end
+        xi = xi + 1
+      else if at == CT_GROW then
+        if not (is_obj arg_v OBJ_GROW) then vm_error "actor: expected grow arg" end
+        let g = as_ptr ObjGrow arg_v
+        gpr[gi] = u64 (uintptr (g.data)); gpr[gi + 1] = u64 (g.len); gi = gi + 2
+      else if at == CT_ACTOR then
+        if not (is_obj arg_v OBJ_ACTOR) then vm_error "actor: expected actor arg" end
+        gpr[gi] = u64 (uintptr ((as_ptr ObjActor arg_v).state)); gi = gi + 1
+      else if at == CT_CPTR then
+        if is_cptr arg_v then gpr[gi] = u64 (uintptr (as_cptr arg_v))
+        else if arg_v == V_NIL then gpr[gi] = 0
+        else if is_obj arg_v OBJ_GROW then gpr[gi] = u64 (uintptr ((as_ptr ObjGrow arg_v).data))
+        else vm_error("ffi: arg %d expected cptr, grow, str, or nil", i) end end end
+        gi = gi + 1
+      else if at == CT_CSTR then
+        if is_str arg_v then gpr[gi] = u64 (uintptr ((as_ptr ObjGrow arg_v).data))
+        else if is_cptr arg_v then gpr[gi] = u64 (uintptr (as_cptr arg_v))
+        else if arg_v == V_NIL then gpr[gi] = 0
+        else vm_error("actor: expected string for arg%d", i) end end end
+        gi = gi + 1
+      else if at == CT_BOOL then
+        gpr[gi] = select(is_int arg_v, u64 (int (as_int arg_v != 0)), u64 (int (not (is_falsy arg_v))))
+        gi = gi + 1
+      else if at >= CT_I8 and at <= CT_I32 then
+        if not (is_int arg_v) then vm_error("ffi: arg %d expected int", i) end
+        let iv = as_int arg_v
+        gpr[gi] = select(at == CT_I8, u64 (i64 (i8 iv)), select(at == CT_U8, u64 (u8 iv),
+                  select(at == CT_I16, u64 (i64 (i16 iv)), select(at == CT_U16, u64 (u16 iv), u64 (i64 iv)))))
+        gi = gi + 1
+      else
+        if at == CT_I64 then gpr[gi] = u64 (unbox_i64_val(arg_v, "i64"))
+        else
+          let uv = unbox_u64_val(arg_v, "u64")
+          gpr[gi] = select(at == CT_U32, u64 (u32 uv), uv)
+        end
+        gi = gi + 1
+      end end end end end end end
+    end
+
+    let rt = int (sp.ret)
+    var Val res = V_NIL
+    if rt == CT_VOID then
+      ffi_call_v(av.fn, gpr, xmm)
+    else if rt == CT_F64 then
+      res = val_mkdbl (ffi_call_d(av.fn, gpr, xmm))
+    else if rt == CT_F32 then
+      res = val_mkdbl (f64 (ffi_call_f(av.fn, gpr, xmm)))
+    else
+      let rv = ffi_call_i(av.fn, gpr, xmm)
+      switch rt:
+        case CT_BOOL do res = mk_bool (u8 rv != 0) end
+        case CT_I8   do res = mk_int (i32 (i8 rv)) end
+        case CT_U8   do res = mk_int (i32 (u8 rv)) end
+        case CT_I16  do res = mk_int (i32 (i16 rv)) end
+        case CT_U16  do res = mk_int (i32 (u16 rv)) end
+        case CT_I32  do res = mk_int (i32 rv) end
+        case CT_U32  do res = box_u64_val (u64 (u32 rv)) end
+        case CT_I64  do res = box_i64_val (i64 rv) end
+        case CT_U64  do res = box_u64_val rv end
+        case CT_CPTR do res = mk_cptr ((ptr void) (uintptr rv)) end
+        case CT_CSTR:
+          let s = (cstr) (uintptr rv)
+          if s != null then res = mk_ptr (grow_from_str(s, u32 (strlen s), rts)) end
+        end
+        default do res = V_NIL end
+      end
+    end end end
+    res
+  end
+
+  export fun vm_call_actor(act: ptr ObjActor, args: ptr (const Val), nargs: int, roots: ptr GcRoots): Val =
+    let ak = act.h.aux & 255
+    if ak == u32 ACT_CFN then return cfn_invoke(act, args, nargs, roots) end
+    if ak == u32 ACT_CSTRUCT then
+      if nargs != 1 then vm_error "actor: C struct actor expects 1 table argument" end
+      return cstruct_invoke((ptr CStructSpec) (act.state), args[0], roots)
+    end
+    vm_error "actor: VM actor cannot be called directly (use @actor.send or @actor.ask)"
+    V_NIL
+  end
+
+  -- ================= `@actor.c_*` Builtins =================
+  fun ptr_from_val(v, what) = c.within do
+    let vv = v; let wv = what
+    var (ptr u8) p = null
+    if is_cptr vv then p = (ptr u8) (as_cptr vv)
+    else if vv == V_NIL then p = null
+    else if is_obj vv OBJ_GROW then p = (ptr u8) ((as_ptr ObjGrow vv).data)
+    else vm_error("ffi: expected cptr, grow, str, or nil for %s", wv) end end end
+    p
+  end
+
+  fun get_dl_handle(hid, who) = c.within do
+    let hv = hid; let wv = who
+    var int ok = 0
+    var (ptr void) h = null
+    with_lock (ref g_ffi_mu):
+      if hv >= 0 and hv < ndl_handles then
+        ok = 1
+        h = select(hv == 0, RTLD_DEFAULT, dl_handles[hv])
+      end
+    end
+    if ok == 0 then vm_error("%s: invalid lib handle %d", wv, hv) end
+    h
+  end
+
+  static fun ab_c_open(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    if a[0] == V_NIL then return mk_int 0 end
+    let path = as_cstr(a[0], "library path")
+    let h = dlopen(path, RTLD_LAZY)
+    if h == null then vm_error("actor.c_open: %s", dlerror ()) end
+    var int id = -1
+    with_lock (ref g_ffi_mu):
+      if ndl_handles < 64 then
+        id = ndl_handles; ndl_handles = ndl_handles + 1
+        dl_handles[id] = h
+      end
+    end
+    if id < 0 then vm_error "actor.c_open: too many open libraries" end
+    mk_int id
+  end
+
+  static fun ab_c_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    if not (is_int (a[0])) then vm_error "actor.c_fn: expected lib handle" end
+    let hid = int (as_int (a[0]))
+    let dlh = get_dl_handle(hid, "actor.c_fn")
+    let name = as_cstr(a[1], "symbol name"); let sig = as_cstr(a[2], "signature")
+    let sym = dlsym(dlh, name)
+    if sym == null then vm_error("actor.c_fn: symbol '%s' not found (%s)", name, dlerror ()) end
+    let arrow = strstr(sig, "->")
+    if arrow == null or arrow[2] == 0 or arrow[3] != 0 then vm_error("actor.c_fn: bad signature '%s'", sig) end
+    let na = int (cstr arrow - sig)
+    if na < 0 or na > 8 then vm_error("actor.c_fn: bad arity in '%s'", sig) end
+    var CFnSpec tmp_sp = zero
+    tmp_sp.nargs = u8 na
+    for k in range(0, na) do
+      let ct = ctype_of_sig_char (sig[k])
+      if ct < 0 or ct == CT_VOID then vm_error("actor.c_fn: bad arg type in '%s'", sig) end
+      tmp_sp.args[k] = u8 ct
+    end
+    let rct = ctype_of_sig_char (arrow[2])
+    if rct < 0 then vm_error("actor.c_fn: bad return type in '%s'", sig) end
+    tmp_sp.ret = u8 rct
+    finalize_cfn_spec(ref tmp_sp, sig)
+    var (ptr CFnSpec) sp = null
+    with_lock (ref g_ffi_mu):
+      sp = g_cfn_pool:alloc ()
+    end
+    sp[0] = tmp_sp
+    mk_ptr (actor_new_ffi(u32 ACT_CFN, sp.jit_ok, sp.nargs, sym, sp))
+  end
+
+  static fun ab_c_struct(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    if not (is_int (a[0])) then vm_error "actor.c_struct: expected lib handle" end
+    let hid = int (as_int (a[0]))
+    let dlh = get_dl_handle(hid, "actor.c_struct")
+    let name = as_cstr(a[1], "symbol name")
+    let ins = as_cstr(a[2], "in_schema"); let outs = as_cstr(a[3], "out_schema")
+    let sym = dlsym(dlh, name)
+    if sym == null then vm_error("actor.c_struct: symbol '%s' not found (%s)", name, dlerror ()) end
+    var CStructSpec tmp_cs = zero
+    parse_clayout(ins, ref (tmp_cs.in_lay))
+    parse_clayout(outs, ref (tmp_cs.out_lay))
+    tmp_cs.fn = (ptr (fun (ptr (const void), ptr void): void)) sym
+    var (ptr CStructSpec) cs = null
+    with_lock (ref g_ffi_mu):
+      cs = g_cspec_pool:alloc ()
+    end
+    cs[0] = tmp_cs
+    mk_ptr (actor_new_ffi(u32 ACT_CSTRUCT, 0, 1, sym, cs))
+  end
+
+  static fun ab_c_def_struct(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if g_prog != null then g_prog.has_meta = 1 end
+    var (ptr ObjTable) meta = null
+    if a[0] != V_NIL then
+      if not (is_obj (a[0]) OBJ_TABLE) then vm_error "c_def_struct: meta must be table or nil" end
+      meta = as_ptr ObjTable (a[0])
+    end
+    if not (is_int (a[1])) or not (is_int (a[2])) or not (is_obj (a[3]) OBJ_GROW) then
+      vm_error "c_def_struct: expected (meta, size, align, fields)"
+    end
+    let sz = u32 (as_int (a[1])); let al = u32 (as_int (a[2]))
+    let fg = as_ptr ObjGrow (a[3]); let nf = fg.len
+    let sym_name   = sym_intern "name"
+    let sym_offset = sym_intern "offset"
+    let sym_ctype  = sym_intern "ctype"
+    let sym_sub    = sym_intern "sub_cid"
+    var u32 cid = 0
+    scoped S0:
+      var parsed = grow_on S0 CFields (i32 nf)
+      for i in range(u32 0, nf) do
+        let fv = grow_geti_raw(a[3], mk_int (i32 i), roots)
+        if not (is_obj fv OBJ_TABLE) then vm_error "c_def_struct: field spec must be a table" end
+        let ft = as_ptr ObjTable fv
+        let nmv = table_get(ft, sym_name)
+        let ofv = table_get(ft, sym_offset)
+        let ctv = table_get(ft, sym_ctype)
+        let sbv = table_get(ft, sym_sub)
+        var CField f = [
+          sym     = sym_intern (as_cstr(nmv, "field name")),
+          offset  = u32 (as_int ofv),
+          ctype   = u8 (as_int ctv),
+          sub_cid = select(is_int sbv, u32 (as_int sbv), u32 0)
+        ]
+        parsed:push f
+      end
+      -- Short lock-protected commit ONLY (all validation & vm_error finished above!)
+      with_lock (ref g_ffi_mu):
+        if g_ncstructs >= u32 MAX_CSTRUCTS then vm_error "ffi: too many C struct definitions" end
+        cid = g_ncstructs
+        let flds = parsed:clone HEAP
+        g_cstructs[cid].cid     = cid
+        g_cstructs[cid].size    = sz
+        g_cstructs[cid].align   = al
+        g_cstructs[cid].nfields = nf
+        g_cstructs[cid].meta    = meta
+        g_cstructs[cid].fields  = flds.data
+        atomic.store_rel(g_ncstructs, cid + u32 1)
+      end
+    end
+    mk_int (i32 cid)
+  end
+
+  static fun ab_c_new_struct(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_int (a[0])) then vm_error "c_new_struct: expected struct cid" end
+    let cid = u32 (as_int (a[0]))
+    let cs = cstruct_by_aux (cid << 8)
+    if cs == null then vm_error("c_new_struct: invalid cid %u", cid) end
+    let cap = select(cs.size > 0, cs.size, u32 1)
+    let g = grow_new(u8 GK_RAW, cap, cs.meta, roots)
+    g.len = cs.size
+    g.h.aux = u32 GK_RAW | (cid << 8)
+    mk_ptr g
+  end
+
+  static fun ab_c_new_carray(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_int (a[0])) or not (is_int (a[1])) or as_int (a[1]) < 0 then
+      vm_error "c_new_carray: expected (cid, non-negative count)"
+    end
+    let cid = u32 (as_int (a[0])); let cnt = u32 (as_int (a[1]))
+    let cs = cstruct_by_aux (cid << 8)
+    if cs == null then vm_error("c_new_carray: invalid cid %u", cid) end
+    let bytes = cnt * cs.size
+    let g = grow_new(u8 GK_RAW, select(bytes > 0, bytes, u32 1), null, roots)
+    g.h.aux = u32 GK_CARRAY | (cid << 8)
+    g.len = cnt
+    g.cap = cs.size
+    mk_ptr g
+  end
+
+  static fun ab_c_new_raw(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_int (a[0])) or as_int (a[0]) < 0 then vm_error "c_new_raw: expected non-negative byte size" end
+    var (ptr ObjTable) meta = null
+    if a[1] != V_NIL then
+      if not (is_obj (a[1]) OBJ_TABLE) then vm_error "c_new_raw: meta must be table or nil" end
+      if g_prog != null then g_prog.has_meta = 1 end
+      meta = as_ptr ObjTable (a[1])
+    end
+    let sz = u32 (as_int (a[0]))
+    let g = grow_new(u8 GK_RAW, select(sz > 0, sz, u32 1), meta, roots)
+    g.len = sz
+    mk_ptr g
+  end
+
+  static fun ab_c_view(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_int (a[1])) or not (is_int (a[2])) or not (is_int (a[3])) then
+      vm_error "c_view: expected (src, byte_off, byte_size, cid)"
+    end
+    let off = as_int (a[1]); let sz = as_int (a[2]); let cid = u32 (as_int (a[3]))
+    if sz < 0 then vm_error "c_view: negative size" end
+    if is_obj (a[0]) OBJ_GROW then
+      let sg = as_ptr ObjGrow (a[0])
+      let gk = u8 (sg.h.aux & 255)
+      if gk == u8 GK_VAL then vm_error "c_view: cannot create raw C view over untyped val grow" end
+      let es = select(gk == u8 GK_U8 or gk == u8 GK_RAW, u32 1, select(gk == u8 GK_I32, u32 4, u32 8))
+      let total = usize (sg.len) * usize es
+      if off < 0 or usize off + usize sz > total then vm_error_bounds () end
+      return mk_cstruct_view((ptr u8) (sg.data) + off, u32 sz, cid, sg.buf, roots)
+    end
+    if is_cptr (a[0]) then
+      let p = (ptr u8) (as_cptr (a[0]))
+      if p == null then vm_error "c_view: NULL pointer" end
+      return mk_cstruct_view(p + off, u32 sz, cid, null, roots)
+    end
+    vm_error "c_view: expected cptr or grow buffer"
+    V_NIL
+  end
+
+  static fun ab_c_ptr_add(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let p = ptr_from_val(a[0], "ptr_add")
+    let off = unbox_i64_val(a[1], "byte offset")
+    mk_cptr (p + off)
+  end
+
+  static fun ab_c_read(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let p = ptr_from_val(a[0], "read")
+    if p == null then vm_error "ffi.read: NULL pointer" end
+    let off = unbox_i64_val(a[1], "byte offset")
+    if not (is_int (a[2])) then vm_error "ffi.read: expected ctype id" end
+    raw_load_at(p + off, int (as_int (a[2])), roots)
+  end
+
+  static fun ab_c_write(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let p = ptr_from_val(a[0], "write")
+    if p == null then vm_error "ffi.write: NULL pointer" end
+    let off = unbox_i64_val(a[1], "byte offset")
+    if not (is_int (a[2])) then vm_error "ffi.write: expected ctype id" end
+    raw_store_at(p + off, int (as_int (a[2])), a[3])
+    V_NIL
+  end
+
+  static fun ab_c_str(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let p = ptr_from_val(a[0], "ffi.string")
+    if p == null then return V_NIL end
+    var u32 len = 0
+    if a[1] == V_NIL then len = u32 (strlen (cstr p))
+    else
+      if not (is_int (a[1])) or as_int (a[1]) < 0 then vm_error "ffi.string: expected non-negative length or nil" end
+      len = u32 (as_int (a[1]))
+    end
+    mk_ptr (grow_from_str(cstr p, len, roots))
+  end
+
+  static fun ab_c_sizeof_ptr(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n; (void)roots;"
+    mk_int (i32 (sizeof (ptr void)))
+  end
+
+  static fun ab_c_ctype(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    mk_int (ctype_of_val(a[0], 0))
+  end
+
+  -- ================= `extern` Declarative FFI Loader =================
+  fun is_struct_type_table v = c.within do
+    let vv = v
+    var int res = 0
+    if is_obj vv OBJ_TABLE and type_prim_id vv < 0 then
+      res = int (shape_meta ((as_ptr ObjTable vv).h.aux) == null)
+    end
+    res
+  end
+
+  static fun extern_apply_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    var (arr Val 2) av = [ (as_ptr ObjTable (a[0])).slot[0], a[1] ]
+    vm_extern_fn(av, 2, roots)
+  end
+
+  export fun vm_extern_path_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    if g_prog != null then g_prog.has_meta = 1 end
+    let lib = table_new_unrooted ()
+    vm_set_field(lib, "path", a[0])
+    vm_set_field(lib, "@meta", mk_ptr g_extern_lib_meta)
+    mk_ptr lib
+  end
+
+  export fun vm_extern_init(): ptr ObjTable =
+    g_extern_lib_meta = table_new_unrooted ()
+    vm_set_field(g_extern_lib_meta, "@call", mk_ptr (vm_mk_builtin("@extern.@call", 2, BuiltinFn extern_apply_fn, 0)))
+    g_extern_lib_meta
+  end
+
+  export fun vm_extern_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    var (ptr void) dlh = RTLD_DEFAULT
+    if a[0] != V_NIL then
+      dlh = dlopen(as_cstr(a[0], "library path"), RTLD_LAZY)
+      if dlh == null then vm_error("extern: %s", dlerror ()) end
+    end
+    if not (is_obj (a[1]) OBJ_TABLE) then vm_error "extern: expected a specification table" end
+    let spec = as_ptr ObjTable (a[1])
+    let ssh = spec.h.aux; let nf = shape_nfields ssh
+    let out = (ptr ObjTable) (gc_alloc(TABLE_SIZE, roots))
+    obj_init (ref (out.h)) OBJ_TABLE (u32 0); out.ext = null
+    for i in range(0, int TABLE_INLINE) do out.slot[i] = V_NIL end
+    var Val outv = mk_ptr out
+    var GcRoots ro = [ regs = ref outv, mask = 1, fp = null, extent = 0, rawmask = 0, prev = null ]
+
+    fun fill_extern_table () = c.within do
+      let k_sym_name = sym_intern "name"; let k_sym_sig = sym_intern "sig"
+      for i in range(u32 0, nf) do
+        let fsym = shape_field_sym(ssh, int i)
+        var cstr cname = sym_name fsym
+        let entry = slot_of spec i
+        if not (is_obj entry OBJ_TABLE) then vm_error("extern: entry '%s' must be a function type (A -> B)", cname) end
+        var (ptr ObjTable) et = as_ptr ObjTable entry
+        if shape_meta (et.h.aux) != g_arrow_meta then
+          let nm = table_get(et, k_sym_name); let sg = table_get(et, k_sym_sig)
+          if nm != V_NIL and sg != V_NIL and is_obj sg OBJ_TABLE then
+            cname = as_cstr(nm, "C symbol name"); et = as_ptr ObjTable sg
+          end
+        end
+        if shape_meta (et.h.aux) != g_arrow_meta then vm_error("extern: entry '%s' must be a function type (A -> B)", cname) end
+        let tin = table_get(et, FSYM_IN); let tout = table_get(et, FSYM_OUT)
+        let sym = dlsym(dlh, cname)
+        if sym == null then vm_error("extern: symbol '%s' not found (%s)", cname, dlerror ()) end
+        var (ptr ObjActor) act = null
+        if is_struct_type_table tin != 0 then
+          var CStructSpec tmp_cs = zero
+          parse_clayout_from_table(as_ptr ObjTable tin, ref (tmp_cs.in_lay))
+          if is_struct_type_table tout != 0 then
+            parse_clayout_from_table(as_ptr ObjTable tout, ref (tmp_cs.out_lay))
+          else
+            if ctype_of_val(tout, 1) != CT_VOID then
+              vm_error("extern: struct actor '%s' must return a struct table or @void", cname)
+            end
+          end
+          tmp_cs.fn = (ptr (fun (ptr (const void), ptr void): void)) sym
+          var (ptr CStructSpec) cs = null
+          with_lock (ref g_ffi_mu):
+            cs = g_cspec_pool:alloc ()
+          end
+          cs[0] = tmp_cs
+          act = actor_new_ffi(u32 ACT_CSTRUCT, 0, 1, sym, cs)
+        else
+          var CFnSpec tmp_sp = zero
+          if is_obj tin OBJ_GROW then
+            let g = as_ptr ObjGrow tin
+            if g.len > 8 then vm_error("extern: too many arguments for '%s'", cname) end
+            tmp_sp.nargs = u8 (g.len)
+            for k in range(u32 0, g.len) do
+              let ct = ctype_of_val(grow_geti_raw(tin, mk_int (i32 k), roots), 0)
+              if ct < 0 or ct == CT_VOID then vm_error("extern: unsupported arg type in '%s'", cname) end
+              tmp_sp.args[k] = u8 ct
+            end
+          else if ctype_of_val(tin, 0) == CT_VOID then
+            tmp_sp.nargs = 0
+          else
+            let ct = ctype_of_val(tin, 0)
+            if ct < 0 then vm_error("extern: unsupported arg type in '%s'", cname) end
+            tmp_sp.nargs = 1; tmp_sp.args[0] = u8 ct
+          end end
+          let rct = ctype_of_val(tout, 1)
+          if rct < 0 then vm_error("extern: unsupported return type in '%s'", cname) end
+          tmp_sp.ret = u8 rct
+          finalize_cfn_spec(ref tmp_sp, cname)
+          var (ptr CFnSpec) sp = null
+          with_lock (ref g_ffi_mu):
+            sp = g_cfn_pool:alloc ()
+          end
+          sp[0] = tmp_sp
+          act = actor_new_ffi(u32 ACT_CFN, sp.jit_ok, sp.nargs, sym, sp)
+        end
+        table_set_slot(ref outv, fsym, mk_ptr act, null, null, 0, 0)
+      end
+    end
+
+    if roots != null then
+      with_root (ref ro):
+        fill_extern_table ()
+      end
+    else
+      fill_extern_table ()
+    end
+    outv
+  end
+
+  export fun ffi_init(dot: ptr ObjTable): void =
+    vm_set_field(dot, "extern_lib", mk_ptr (vm_extern_init ()))
+    vm_set_field(dot, "extern", mk_ptr (vm_mk_builtin("extern", 1, BuiltinFn vm_extern_path_fn, 0)))
+    let actv = table_get(dot, sym_intern "actor")
+    if is_obj actv OBJ_TABLE then
+      reg_builtins (as_ptr ObjTable actv) "@actor." [
+        [ name = "c_open",       nargs = 1, fn = ab_c_open,       world = true ],
+        [ name = "c_fn",         nargs = 3, fn = ab_c_fn,         world = true ],
+        [ name = "c_struct",     nargs = 4, fn = ab_c_struct,     world = true ],
+        [ name = "c_def_struct", nargs = 4, fn = ab_c_def_struct, world = true ],
+        [ name = "c_new_struct", nargs = 1, fn = ab_c_new_struct, world = true ],
+        [ name = "c_new_carray", nargs = 2, fn = ab_c_new_carray, world = true ],
+        [ name = "c_new_raw",    nargs = 2, fn = ab_c_new_raw,    world = true ],
+        [ name = "c_view",       nargs = 4, fn = ab_c_view,       world = true ],
+        [ name = "c_ptr_add",    nargs = 2, fn = ab_c_ptr_add,    world = true ],
+        [ name = "c_read",       nargs = 3, fn = ab_c_read,       world = true ],
+        [ name = "c_write",      nargs = 4, fn = ab_c_write,      world = true ],
+        [ name = "c_str",        nargs = 2, fn = ab_c_str,        world = true ],
+        [ name = "c_sizeof_ptr", nargs = 0, fn = ab_c_sizeof_ptr ],
+        [ name = "c_ctype",      nargs = 1, fn = ab_c_ctype,      world = true ]
+      ]
+    end
+  end
+end
+
+write_cli_unit ffi

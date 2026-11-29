@@ -1,0 +1,134 @@
+-- examples/c_scope_grow.qz — Quartz-as-Systems-Language: Plain `fun`s + `c_arena` behind a thin C ABI
+--
+-- The pattern:
+--   * 95% of the code is plain, polymorphic, higher-order Quartz `fun`s (`range_vec`, `filter`, `map`, `fold`)
+--     — zero C type signatures, zero function pointers, zero template boilerplate.
+--   * Dual-stack (`S0`/`S1`) bump arenas + `activity D:` / `scoped S0:` manage all memory with LIFO `on_exit`
+--     unwinding (normal exit, early `return`, `break`/`continue`) — zero Immix, zero GC, zero leaks.
+--   * ONLY the final ABI entry points (`export fun ...`) carry C signatures!
+--
+-- Run & verify with ASan + UBSan:
+--   ./quartz run examples/c_scope_grow.qz /tmp/c_scope_grow.c
+--   clang -O2 -Wall -Wextra -Werror -fsanitize=address,undefined /tmp/c_scope_grow.c -o /tmp/c_scope_grow && /tmp/c_scope_grow
+
+import lib.c
+import lib.c_arena
+
+c.unit scope_demo = do
+  include std.stdio
+  extern printf = variadic (fun (fmt: cstr): int)
+
+  c_arena.setup ()
+
+  struct Point = [ x = i32, y = i32 ]
+  grow_vec GrowI32 = i32
+  grow_vec Points  = Point
+
+  -- ==========================================================================
+  -- Plain Quartz `fun`s: polymorphic, higher-order, zero C ceremony!
+  -- Every helper dissolves into flat, inlined C with automatic S0/S1 cleanup.
+  -- ==========================================================================
+
+  fun range_vec(D, lo, hi) =
+    var out = grow_on D GrowI32 4
+    for i in range(lo, hi) do out:push i end
+    out
+  end
+
+  fun filter(D, src, pred) =
+    let VecTy = c.strip (src._t)
+    activity D:
+      var buf = tmp VecTy 4
+      for x in src do
+        if pred x then buf:push x end
+      end
+      var res = out VecTy (buf.len)
+      for x in buf do res:push x end
+      res
+    end
+  end
+
+  fun map(D, OutTy, src, f) =
+    var res = grow_on D OutTy (src.len)
+    for x in src do res:push (f x) end
+    res
+  end
+
+  fun fold(src, init, f) =
+    let AccTy = init._t
+    var AccTy acc = init
+    for x in src do acc = f(acc, x) end
+    acc
+  end
+
+  -- Composed pipelines: STILL plain Quartz `fun`s!
+  fun even_squares(D, n) =
+    activity D:
+      let raw   = range_vec(T, i32 1, n + 1)
+      let evens = filter(T, raw, do(x) (x & 1) == 0)
+      map(D, GrowI32, evens, do(v) v * v)
+    end
+  end
+
+  fun big_diagonal_points(D, n, min_y) =
+    activity D:
+      let ids = range_vec(T, i32 1, n + 1)
+      let all = map(T, Points, ids, do(i) Point [ x = i, y = i * i ])
+      filter(D, all, do(p) p.y >= min_y)
+    end
+  end
+
+  -- ==========================================================================
+  -- Thin C ABI edge: ONLY the exported entry points carry C types!
+  -- ==========================================================================
+
+  export fun sum_even_squares(n: i32): i64 =
+    var i64 total = 0
+    scoped S0:
+      let sq = even_squares(S0, n)
+      total = fold(sq, i64 0, do(a, v) a + i64 v)
+    end
+    total
+  end
+
+  export fun main(): int =
+    with_stacks (usize 1048576):
+      -- 1. Polymorphic pipeline (`range_vec` -> `filter` -> `map` -> `fold`)
+      scoped S0:
+        let res = even_squares(S0, 10)
+        let sum = fold(res, i64 0, do(a, v) a + i64 v)
+        printf("even_squares(1..10): len=%d sum=%ld first=%d | S0=%zu S1=%zu\n",
+               res.len, sum, res[0], arena_used S0, arena_used S1)
+      end
+      printf("after outer scope: S0=%zu S1=%zu\n", arena_used S0, arena_used S1)
+
+      -- 2. Same plain `fun`s over `struct Point` (`Points`) + mutation + `:pop`
+      scoped S0:
+        var pts = big_diagonal_points(S0, 5, i32 9)
+        pts[0].x = 100
+        let psum = fold(pts, i64 0, do(a, p) a + i64 (p.x + p.y))
+        let last = pts:pop
+        printf("points(y>=9): psum=%ld popped=(%d,%d) rem=%d | S0=%zu S1=%zu\n",
+               psum, last.x, last.y, pts.len, arena_used S0, arena_used S1)
+      end
+
+      -- 3. 200k iterations through the exported C ABI entry point (+ `break` unwind) -> 0 bytes retained
+      var i64 total = 0
+      for it in range(0, 200001) do
+        scoped S0:
+          if it == 200000 then break () end
+          total = total + sum_even_squares 20
+        end
+      end
+      printf("200k ABI calls (+ break unwind): total=%ld | S0=%zu S1=%zu\n",
+             total, arena_used S0, arena_used S1)
+      0
+    end
+  end
+end
+
+if @.args.len >= 1 then
+  @.io.write(@.args[0], scope_demo.text)
+else
+  print scope_demo.text
+end

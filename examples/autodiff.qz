@@ -35,8 +35,8 @@ fun s_sqrt x =
   if x <= 0.0 then 0.0 else sqrt_iter x (if x > 1.0 then x * 0.5 else 1.0 end) 14 end
 end
 
--- ---- Dual number metatable using `meta` + `@` hooks ----
-meta Dual = def
+-- ---- Dual number type using `type` + `@` hooks ----
+type Dual = def
   fun @add(a, b) =
     if a is Dual then
       if b is Dual then Dual [v = a.v + b.v, d = a.d + b.d]

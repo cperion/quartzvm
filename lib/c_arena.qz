@@ -1,0 +1,643 @@
+-- lib/c_arena.qz — Unified `grow_vec` (`{S0, S1, HEAP}`) + TLS Chained-Slab Dual Stacks for `lib/c.qz`
+--
+-- Idiomatic C DSL vocabulary (trailing `:` opened blocks, `@named` declarations, `on_exit` LIFO cleanup):
+--
+--   c_arena.setup ()               -- standalone mode (emits static TLS CStack & helpers in current `c.unit`)
+--   c_arena.setup_tls ()           -- VM multi-TU mode (uses `objs.h`/`vm.h` extern TLS `t_cstk` & slow paths)
+--   grow_vec GrowI32 = i32         -- declares placement-polymorphic GrowI32 (`stk` = 0:S0, 1:S1, -1:HEAP)
+--   grow_on S0 GrowI32 8           -- or `grow_on S1`, `grow_on HEAP`
+--   with_stacks (usize 1048576): … end
+--   scoped S0: … end               -- / `scoped(S0, S1): … end`
+--   activity D: … end              -- opens D, T, tmp, out, tmp_one, out_one, tmp_slice, out_slice;
+--                                  -- rewinds T automatically on normal exit, `return`, `break`, and `continue`!
+
+import lib.c
+
+let S0   = [ name = "s0",   id = 0  ]
+let S1   = [ name = "s1",   id = 1  ]
+let HEAP = [ name = "heap", id = -1 ]
+fun other_stack D = if D.id == 0 then S1 else S0 end
+fun stk_id stk = if not (c.is_c stk) and stk is table then stk.id else stk end
+
+fun as_ptr_self self =
+  if c.strip(self._t).k == "ptr" then self else c.ref self end
+end
+
+fun ptr_at(p, idx, elem_ty) = c.within do
+  lvalue(wrap_l(p, 100) .. "[" .. code idx .. "]", elem_ty)
+end
+
+fun arena_used stk = c.within do cstk_used_id (stk.id) end
+
+fun grow_on stk vec_ty cap =
+  if vec_ty.hooks == nil or vec_ty.hooks.grow_new == nil then
+    @.error "c_arena: expected a `grow_vec` type"
+  end
+  vec_ty.hooks.grow_new(stk_id stk, cap)
+end
+
+fun alloc_on stk ty = c.within do
+  if stk.id < 0 then @.error "c_arena: alloc_on requires S0 or S1" end
+  (ptr ty) (cstk_alloc(stk.id, sizeof ty))
+end
+
+fun slice_on stk ty n = c.within do
+  if stk.id < 0 then @.error "c_arena: slice_on requires S0 or S1" end
+  (ptr ty) (cstk_alloc(stk.id, usize n * sizeof ty))
+end
+
+fun make_stk_vocab stk = [
+  stk       = stk,
+  new_grow  = fun vec_ty cap do grow_on stk vec_ty cap end,
+  alloc_one = fun ty do alloc_on stk ty end,
+  alloc_arr = fun ty n do slice_on stk ty n end
+]
+
+fun make_activity_vocab(D, T) = [
+  D         = D,
+  T         = T,
+  tmp       = fun vec_ty cap do grow_on T vec_ty cap end,
+  out       = fun vec_ty cap do grow_on D vec_ty cap end,
+  tmp_one   = fun ty do alloc_on T ty end,
+  out_one   = fun ty do alloc_on D ty end,
+  tmp_slice = fun ty n do slice_on T ty n end,
+  out_slice = fun ty n do slice_on D ty n end
+]
+
+-- `with_stacks cap: … end`: compatibility wrapper ensuring TLS CStack teardown on exit.
+fun with_stacks cap body = c.within do
+  if not (c.is_nil cap) then raw.stmt ("(void)(" .. code cap .. ");") end
+  frame:
+    on_exit do cstk_thread_destroy () end
+    body []
+  end
+end
+
+-- `scoped S0: … end`, `scoped S0 S1: … end`, or `scoped(S0, S1): … end`:
+-- saves & rewinds `CStackMark`(s) LIFO on normal exit, early `return`, `break`, and `continue`.
+fun run_scoped(stks, body) = c.within do
+  frame:
+    for stk in stks do
+      let mark = cstk_mark (stk.id)
+      on_exit do cstk_rewind(stk.id, mark) end
+    end
+    body (if stks.len == 1 then make_stk_vocab stks[0] else [] end)
+    nil
+  end
+end
+
+fun scoped(args...) =
+  let last = args[args.len - 1]
+  if args.len >= 2 and not (last is table) then
+    let stks = grow ()
+    var i = 0
+    for i < args.len - 1 do stks:push args[i]; i = i + 1 end
+    run_scoped(stks, last)
+  else
+    fun body do run_scoped(args, body) end
+  end
+end
+
+-- `activity D: … end`: dual-stack activity for destination `D` and scratch `T = other_stack D`.
+-- Rewinds `T` automatically on normal exit, `return`, `break`, and `continue`.
+fun activity D body = c.within do
+  let T = other_stack D
+  frame:
+    let mark = cstk_mark (T.id)
+    on_exit do cstk_rewind(T.id, mark) end
+    body (make_activity_vocab(D, T))
+  end
+end
+
+-- `grow_vec Name = ElemTy`: `@named` placement-polymorphic vector usable on S0 (0), S1 (1), and HEAP (-1).
+let grow_vec = meta [
+  @named = fun (self, gname) do
+    fun elem_ty do
+      c.within do
+        let rec = (cname gname) ((meta.of struct)@named(struct, gname) [
+          data = ptr elem_ty, len = i32, cap = i32, stk = int
+        ])
+        let imods = [ link = "inline", attrs = "", cname = nil ]
+        let smods = [ link = "", attrs = "__attribute__((noinline)) ", cname = nil ]
+        let fns = [
+          new = nil, grow = nil, push = nil, pop = nil, trunc = nil,
+          reserve = nil, resize_zero = nil, append = nil, push_slice = nil,
+          cstr = nil, clone = nil, free = nil
+        ]
+
+        fun get_new() =
+          if c.is_nil (fns.new) then
+            fns.new = fn_decl(gname .. "_new", ["stk", "cap"], [int, i32], rec, imods, fun args do
+              (fun (stk, cap) do
+                c.within do
+                  if cap <= i32 0 then
+                    return rec [ data = null, len = i32 0, cap = i32 0, stk = stk ]
+                  end
+                  let usize nbytes = usize cap * sizeof elem_ty
+                  var (ptr elem_ty) data = null
+                  if stk < 0 then
+                    data = (ptr elem_ty) (malloc nbytes)
+                    if data == null and nbytes > usize 0 then abort () end
+                  else
+                    data = (ptr elem_ty) (cstk_alloc(stk, nbytes))
+                  end
+                  rec [ data = data, len = i32 0, cap = cap, stk = stk ]
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.new
+        end
+
+        fun get_grow() =
+          if c.is_nil (fns.grow) then
+            fns.grow = fn_decl(gname .. "_grow", ["g", "need"], [ptr rec, i32], void, smods, fun args do
+              (fun (g, need) do
+                c.within do
+                  if need < i32 0 then abort () end
+                  if need <= g.cap then return end
+                  var i32 ncap = select(g.cap > i32 0, g.cap, i32 4)
+                  for ncap < need do
+                    if ncap > i32 1073741823 then
+                      ncap = need
+                      break ()
+                    end
+                    ncap = ncap * i32 2
+                  end
+                  let usize nbytes = usize ncap * sizeof elem_ty
+                  if g.stk < 0 then
+                    let nd = (ptr elem_ty) (realloc(g.data, nbytes))
+                    if nd == null and nbytes > usize 0 then abort () end
+                    g.data = nd
+                    g.cap  = ncap
+                    return
+                  end
+                  let s = ref (t_cstk[g.stk])
+                  var usize new_aligned = (nbytes + usize 15) & (~(usize 15))
+                  if new_aligned == usize 0 then new_aligned = usize 16 end
+                  if g.data != null and g.cap > i32 0 and s.slab != null then
+                    var usize old_aligned = (usize (g.cap) * sizeof elem_ty + usize 15) & (~(usize 15))
+                    if old_aligned == usize 0 then old_aligned = usize 16 end
+                    let uintptr d_addr = uintptr (g.data)
+                    let uintptr slab_base = uintptr ((ptr u8) (s.slab) + sizeof CSlab)
+                    if d_addr >= slab_base and (d_addr + uintptr old_aligned) == uintptr (s.cur) and (uintptr (s.endp) - d_addr) >= uintptr new_aligned then
+                      s.cur = (ptr u8) (g.data) + new_aligned
+                      g.cap = ncap
+                      return
+                    end
+                  end
+                  let nd = (ptr elem_ty) (cstk_alloc(g.stk, nbytes))
+                  if g.len > i32 0 then
+                    memcpy(nd, g.data, usize (g.len) * sizeof elem_ty)
+                  end
+                  g.data = nd
+                  g.cap  = ncap
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.grow
+        end
+
+        fun get_push() =
+          if c.is_nil (fns.push) then
+            fns.push = fn_decl(gname .. "_push", ["g", "v"], [ptr rec, elem_ty], void, imods, fun args do
+              (fun (g, v) do
+                c.within do
+                  if unlikely(g.len == g.cap) then (get_grow ())(g, g.len + i32 1) end
+                  set_ref(ptr_at(g.data, g.len, elem_ty), v)
+                  g.len = g.len + i32 1
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.push
+        end
+
+        fun get_pop() =
+          if c.is_nil (fns.pop) then
+            fns.pop = fn_decl(gname .. "_pop", ["g"], [ptr rec], elem_ty, imods, fun args do
+              (fun g do
+                c.within do
+                  if g.len <= i32 0 then abort () end
+                  g.len = g.len - i32 1
+                  ptr_at(g.data, g.len, elem_ty)
+                end
+              end)(args[0])
+            end)
+          end
+          fns.pop
+        end
+
+        fun get_trunc() =
+          if c.is_nil (fns.trunc) then
+            fns.trunc = fn_decl(gname .. "_trunc", ["g", "n"], [ptr rec, i32], void, imods, fun args do
+              (fun (g, n) do
+                c.within do
+                  let i32 nn = select(n < i32 0, i32 0, n)
+                  if nn < g.len then g.len = nn end
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.trunc
+        end
+
+        fun get_reserve() =
+          if c.is_nil (fns.reserve) then
+            fns.reserve = fn_decl(gname .. "_reserve", ["g", "n"], [ptr rec, i32], void, imods, fun args do
+              (fun (g, n) do
+                c.within do
+                  if n > g.cap then (get_grow ())(g, n) end
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.reserve
+        end
+
+        fun get_resize_zero() =
+          if c.is_nil (fns.resize_zero) then
+            fns.resize_zero = fn_decl(gname .. "_resize_zero", ["g", "n"], [ptr rec, i32], void, imods, fun args do
+              (fun (g, n) do
+                c.within do
+                  if n < i32 0 then abort () end
+                  if n > g.cap then (get_grow ())(g, n) end
+                  if n > g.len then
+                    memset(g.data + g.len, 0, usize (n - g.len) * sizeof elem_ty)
+                  end
+                  g.len = n
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.resize_zero
+        end
+
+        fun get_append() =
+          if c.is_nil (fns.append) then
+            fns.append = fn_decl(gname .. "_append", ["g", "other"], [ptr rec, rec], void, imods, fun args do
+              (fun (g, other) do
+                c.within do
+                  if other.len > i32 0 then
+                    let self_eq = (g.data == other.data)
+                    (get_reserve ())(g, g.len + other.len)
+                    let src = select(self_eq, g.data, other.data)
+                    memmove(g.data + g.len, src, usize (other.len) * sizeof elem_ty)
+                    g.len = g.len + other.len
+                  end
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.append
+        end
+
+        fun get_push_slice() =
+          if c.is_nil (fns.push_slice) then
+            fns.push_slice = fn_decl(gname .. "_push_slice", ["g", "p", "n"], [ptr rec, ptr (const elem_ty), i32], void, imods, fun args do
+              (fun (g, p, n) do
+                c.within do
+                  if n > i32 0 then
+                    (get_reserve ())(g, g.len + n)
+                    memmove(g.data + g.len, p, usize n * sizeof elem_ty)
+                    g.len = g.len + n
+                  end
+                end
+              end)(args[0], args[1], args[2])
+            end)
+          end
+          fns.push_slice
+        end
+
+        fun get_cstr() =
+          if c.is_nil (fns.cstr) then
+            fns.cstr = fn_decl(gname .. "_cstr", ["g"], [ptr rec], cstr, imods, fun args do
+              (fun g do
+                c.within do
+                  (get_reserve ())(g, g.len + i32 1)
+                  set_ref(ptr_at(g.data, g.len, elem_ty), 0)
+                  (cstr) (g.data)
+                end
+              end)(args[0])
+            end)
+          end
+          fns.cstr
+        end
+
+        fun get_clone() =
+          if c.is_nil (fns.clone) then
+            fns.clone = fn_decl(gname .. "_clone", ["src", "dst_stk"], [rec, int], rec, imods, fun args do
+              (fun (src, dst_stk) do
+                c.within do
+                  var res = (get_new ())(dst_stk, src.len)
+                  if src.len > i32 0 then
+                    memcpy(res.data, src.data, usize (src.len) * sizeof elem_ty)
+                    res.len = src.len
+                  end
+                  res
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.clone
+        end
+
+        fun get_free() =
+          if c.is_nil (fns.free) then
+            fns.free = fn_decl(gname .. "_free", ["g"], [ptr rec], void, imods, fun args do
+              (fun g do
+                c.within do
+                  if g.stk < 0 and g.data != null then
+                    free (g.data)
+                    g.data = null
+                    g.len  = i32 0
+                    g.cap  = i32 0
+                  end
+                end
+              end)(args[0])
+            end)
+          end
+          fns.free
+        end
+
+        rec.hooks.grow_new = fun (stk, cap) do (get_new ())(stk, cap) end
+        rec.hooks.elem_ty  = elem_ty
+        rec.hooks.methods = [
+          push        = fun (v, x) do (get_push ())(as_ptr_self v, x) end,
+          pop         = fun v do (get_pop ()) (as_ptr_self v) end,
+          clear       = fun v do v.len = i32 0 end,
+          last        = fun v do ptr_at(v.data, v.len - i32 1, elem_ty) end,
+          trunc       = fun (v, n) do (get_trunc ())(as_ptr_self v, i32 n) end,
+          reserve     = fun (v, n) do (get_reserve ())(as_ptr_self v, i32 n) end,
+          resize_zero = fun (v, n) do (get_resize_zero ())(as_ptr_self v, i32 n) end,
+          append      = fun (v, o) do
+            let ov = if c.strip(o._t).k == "ptr" then c.deref o else o end
+            (get_append ())(as_ptr_self v, ov)
+          end,
+          push_slice  = fun (v, p, n) do (get_push_slice ())(as_ptr_self v, p, i32 n) end,
+          cstr        = fun v do (get_cstr ())(as_ptr_self v) end,
+          clone       = fun (v, dst) do
+            let sv = if c.strip(v._t).k == "ptr" then c.deref v else v end
+            (get_clone ())(sv, stk_id dst)
+          end,
+          free        = fun v do (get_free ())(as_ptr_self v) end
+        ]
+        rec.hooks.on_index = fun (v, i) do ptr_at(v.data, i, elem_ty) end
+        rec.hooks.on_for = fun (v, phase, val) do
+          if phase == 0 then
+            loop_begin fun () do
+              let idx = unique "i"
+              let acc = if strip(v._t).k == "ptr" then "->" else "." end
+              let lhs = wrap_l(v, 100)
+              raw.stmt ("for (int32_t " .. idx .. " = 0; " .. idx .. " < " .. lhs .. acc .. "len; " .. idx .. "++) {")
+              lvalue(lhs .. acc .. "data[" .. idx .. "]", elem_ty)
+            end
+          else loop_end () end
+        end
+        rec
+      end
+    end
+  end
+] []
+
+fun emit_cstk_slow_impl(is_export) = c.within do
+  let fn_mod = if is_export then export else static end
+
+  (if is_export then export else static end) tls_le var (arr CStack 2) t_cstk = zero
+
+  static fun cstk_free_chain(c0: ptr CSlab): void =
+    var (ptr CSlab) cur = c0
+    for cur != null do
+      let nxt = cur.next
+      free cur
+      cur = nxt
+    end
+  end
+
+  (attr "cold") (noinline) fn_mod fun cstk_alloc_slow(id: int, aligned: usize): ptr void =
+    let s = ref (t_cstk[id])
+    if s.slab != null and s.slab.next != null and s.slab.next.cap >= aligned then
+      let nxt = s.slab.next
+      let base = (ptr u8) nxt + sizeof CSlab
+      s.slab = nxt
+      s.cur  = base + aligned
+      s.endp = base + nxt.cap
+      return (ptr void) base
+    end
+    if s.slab != null and s.slab.next != null then
+      cstk_free_chain (s.slab.next)
+      s.slab.next = null
+    end
+    let usize cap = select(aligned > usize 262144, aligned, usize 262144)
+    if cap > (usize 0 - usize 1) - sizeof CSlab then abort () end
+    let mem = (ptr u8) (malloc (sizeof CSlab + cap))
+    if mem == null then abort () end
+    let nxt = (ptr CSlab) mem
+    nxt.prev = s.slab
+    nxt.next = null
+    nxt.cap  = cap
+    nxt._pad = usize 0
+    if s.slab != null then s.slab.next = nxt end
+    let base = mem + sizeof CSlab
+    s.slab = nxt
+    s.cur  = base + aligned
+    s.endp = base + cap
+    (ptr void) base
+  end
+
+  (attr "cold") (noinline) fn_mod fun cstk_rewind_slow(id: int, m: CStackMark): void =
+    let s = ref (t_cstk[id])
+    if m.slab == null then
+      if s.slab == null then
+        s.cur  = null
+        s.endp = null
+        return
+      end
+      var (ptr CSlab) root = s.slab
+      for root.prev != null do root = root.prev end
+      cstk_free_chain (root.next)
+      root.next = null
+      if root.cap > usize 1048576 then
+        free root
+        s.slab = null
+        s.cur  = null
+        s.endp = null
+      else
+        let base = (ptr u8) root + sizeof CSlab
+        s.slab = root
+        s.cur  = base
+        s.endp = base + root.cap
+      end
+      return
+    end
+    let keep = m.slab.next
+    if keep != null then
+      if keep.cap <= usize 1048576 then
+        cstk_free_chain (keep.next)
+        keep.next = null
+      else
+        cstk_free_chain keep
+        m.slab.next = null
+      end
+    end
+    s.slab = m.slab
+    s.cur  = m.cur
+    s.endp = m.endp
+  end
+
+  fn_mod fun cstk_thread_destroy(): void =
+    for id in range(0, 2) do
+      let s = ref (t_cstk[id])
+      if s.slab != null then
+        var (ptr CSlab) root = s.slab
+        for root.prev != null do root = root.prev end
+        cstk_free_chain root
+      end
+      s.slab = null
+      s.cur  = null
+      s.endp = null
+    end
+  end
+end
+
+fun emit_cstk_fast_paths() = c.within do
+  inline fun cstk_used_id(id: int): usize =
+    let s = ref (t_cstk[id])
+    if s.slab == null then return usize 0 end
+    var (ptr CSlab) root = s.slab
+    for root.prev != null do root = root.prev end
+    var usize total = usize 0
+    var (ptr CSlab) cur = root
+    for cur != null do
+      if cur == s.slab then
+        let base = (ptr u8) cur + sizeof CSlab
+        total = total + usize (uintptr (s.cur) - uintptr base)
+        break ()
+      end
+      total = total + cur.cap
+      cur = cur.next
+    end
+    total
+  end
+  inline fun cstk_alloc(id: int, sz: usize): ptr void =
+    var usize aligned = (sz + usize 15) & (~(usize 15))
+    if aligned == usize 0 then aligned = usize 16 end
+    let s = ref (t_cstk[id])
+    if likely((uintptr (s.endp) - uintptr (s.cur)) >= uintptr aligned) then
+      let p = s.cur
+      s.cur = p + aligned
+      return (ptr void) p
+    end
+    cstk_alloc_slow(id, aligned)
+  end
+
+  inline fun cstk_mark(id: int): CStackMark =
+    let s = ref (t_cstk[id])
+    CStackMark [ slab = s.slab, cur = s.cur, endp = s.endp ]
+  end
+
+  inline fun cstk_rewind(id: int, m: CStackMark): void =
+    let s = ref (t_cstk[id])
+    if likely(s.slab == m.slab) then
+      s.cur = m.cur
+      return
+    end
+    cstk_rewind_slow(id, m)
+  end
+end
+
+fun install_vocab() = c.within do
+  use [
+    S0          = S0,
+    S1          = S1,
+    HEAP        = HEAP,
+    other_stack = other_stack,
+    with_stacks = with_stacks,
+    scoped      = scoped,
+    activity    = activity,
+    grow_vec    = grow_vec,
+    grow_on     = grow_on,
+    alloc_on    = alloc_on,
+    slice_on    = slice_on,
+    arena_used  = arena_used
+  ]
+end
+
+fun declare_c_stdlib() = c.within do
+  include std.stdint
+  include std.stdlib
+  include std.string
+
+  extern malloc  = fun (n: usize): ptr void
+  extern realloc = fun (p: ptr void, n: usize): ptr void
+  extern free    = fun (p: ptr void): void
+  extern abort   = fun (): void
+  extern memcpy  = fun (dst: ptr void, src: ptr (const void), n: usize): ptr void
+  extern memmove = fun (dst: ptr void, src: ptr (const void), n: usize): ptr void
+  extern memset  = fun (dst: ptr void, ch: int, n: usize): ptr void
+end
+
+fun setup() = c.within do
+  declare_c_stdlib ()
+
+  struct CSlab = forward
+  complete CSlab [ prev = ptr CSlab, next = ptr CSlab, cap = usize, _pad = usize ]
+  struct CStack = [ slab = ptr CSlab, cur = ptr u8, endp = ptr u8 ]
+  struct CStackMark = [ slab = ptr CSlab, cur = ptr u8, endp = ptr u8 ]
+
+  emit_cstk_slow_impl false
+  emit_cstk_fast_paths ()
+  install_vocab ()
+end
+
+fun setup_tls() = c.within do
+  declare_c_stdlib ()
+
+  let cslab_t = ext_struct("CSlab", [])
+  for f in [
+    [ name = "prev", ty = ptr cslab_t ],
+    [ name = "next", ty = ptr cslab_t ],
+    [ name = "cap",  ty = usize ],
+    [ name = "_pad", ty = usize ]
+  ] do cslab_t.fields:push f end
+  let cstk_t  = ext_struct("CStack", [ slab = ptr cslab_t, cur = ptr u8, endp = ptr u8 ])
+  let mark_t  = ext_struct("CStackMark", [ slab = ptr cslab_t, cur = ptr u8, endp = ptr u8 ])
+
+  let _t_cstk = ext_var("t_cstk", arr cstk_t 2)
+  let _alloc_slow = ext_fn("cstk_alloc_slow", fun (int, usize): ptr void)
+  let _rewind_slow = ext_fn("cstk_rewind_slow", fun (int, mark_t): void)
+  let _destroy = ext_fn("cstk_thread_destroy", fun (): void)
+
+  use [
+    CSlab               = cslab_t,
+    CStack              = cstk_t,
+    CStackMark          = mark_t,
+    t_cstk              = _t_cstk,
+    cstk_alloc_slow     = _alloc_slow,
+    cstk_rewind_slow    = _rewind_slow,
+    cstk_thread_destroy = _destroy
+  ]
+
+  emit_cstk_fast_paths ()
+  install_vocab ()
+end
+
+let c_arena = [
+  setup          = setup,
+  setup_tls      = setup_tls,
+  emit_cstk_impl = emit_cstk_slow_impl,
+  S0             = S0,
+  S1             = S1,
+  HEAP           = HEAP,
+  other_stack    = other_stack,
+  stk_id         = stk_id,
+  with_stacks    = with_stacks,
+  scoped         = scoped,
+  activity       = activity,
+  grow_vec       = grow_vec,
+  grow_on        = grow_on,
+  alloc_on       = alloc_on,
+  slice_on       = slice_on,
+  arena_used     = arena_used
+]

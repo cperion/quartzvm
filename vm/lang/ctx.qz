@@ -1,0 +1,605 @@
+-- vm/lang/ctx.qz — Frontend AST, Symbol/Var/Fn Pools, Scope, Dual-Stack Context & Errors
+--
+-- Replaces all raw malloc/calloc/realloc/strdup/arena_alloc in `boot/lang.qz` with:
+--   * `stable_pool` on `S0` for pointer-stable `Node`, `Var`, `Fn` addressed by `i32` IDs (`NO_ID = -1`)
+--   * `grow_vec` on `S0` for `Toks`, `kids`, `names`, `vids`, `Upvs`, `overs`, `SaLinks`, `reach`
+--   * `hash_map` (`StrMap`, `IdMap`, `FileMap`) on `S0`/`S1`/`HEAP`
+--   * `stable_bytes` on `S0` (`StrPool`) for interned strings and on `HEAP` (`FileBytes`) for permanent file names
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.lang_spec
+
+fun hidden_name s = c.lit(c.cstr, "\"\\x01\" \"" .. s .. "\"")
+
+fun emit_lang_ctx () = c.within do
+  include local.vm
+  include std.stdio
+  include std.stdlib
+  include std.string
+  include std.ctype
+  include std.stdarg
+  include std.stdint
+  include std.math
+
+  enum TokKind = [
+    TK_EOF = 0, TK_NL = 1, TK_ID = 2, TK_META = 3, TK_KW = 4,
+    TK_INT = 5, TK_NUM = 6, TK_STR = 7, TK_OP = 8
+  ]
+
+  let nk_entries = grow ()
+  var nki = 0
+  for nm in LANG_SPEC.NODE_KINDS do
+    nk_entries:push [ name = nm, val = nki ]
+    nki = nki + 1
+  end
+  enum NodeKind = nk_entries
+
+  enum VarKind = [ V_LOCAL = 0, V_GLOBAL = 1, V_NONE = 2 ]
+
+  let bop_entries = grow ()
+  for b in LANG_SPEC.BINOPS do
+    bop_entries:push [ name = b.id, val = b.val ]
+  end
+  enum BinOp = bop_entries
+
+  let bop_bcs = grow ()
+  for b in LANG_SPEC.BINOPS do bop_bcs:push (lit(int, "BC_" .. @.io.to_upper (b.qasm) .. "_S")) end
+  let (arr int 17) BOP_BC = bop_bcs
+
+  define NO_ID = i32 (-1)
+
+  -- Structs
+  struct Tok = [
+    k = int, s = arr char 48, str = cstr, slen = u32,
+    i = i64, d = f64, line = int, file = cstr, negatom = int, sp = int, pre = i32
+  ]
+
+  struct SaLink = [ site = i32, next = i32 ]
+
+  struct Var = [
+    name = arr char 48, fn = i32, kind = int,
+    home = int, idx = int,
+    is_var = int, boxed = int, worded = int, selfref = int, is_open = u8,
+    sfn = i32, cval = Val,
+    top = int, is_float = u8,
+    type = i32, gname = arr char 48, next = i32,
+    seq = int, pv = i32,
+    sa_gen = int, sa_sc = int, sa_head = i32
+  ]
+
+  struct Node = [
+    k = int, line = int, op = int, n = int, tail = int, juxt = int,
+    i = i64, d = f64, str = cstr, slen = u32,
+    val = Val, vr = i32, proto = i32,
+    name = arr char 48,
+    a = i32, b = i32, c_ = i32,
+    koff = i32, noff = i32,
+    voff = i32, nvars = int,
+    ivoff = i32, nivars = int,
+    step_var = i32, st_var = i32,
+    hc = i8, nd = i8, eff = i8, mc = i8,
+    packed = u8,
+    sa_gen = int, sa_site = u8, sa_k = u8, sa_esc = u8, sa_ret = u8, sa_out = u8, sa_tc = u8, sa_sc = int
+  ]
+
+  struct Upv = [ in_local = int, is_self = int, orig = i32, src_var = i32, src_idx = int ]
+
+  grow_vec Chars   = char
+  grow_vec Ids     = i32
+  grow_vec CStrs   = cstr
+  grow_vec Toks    = Tok
+  grow_vec Upvs    = Upv
+  grow_vec SaLinks = SaLink
+  grow_vec Ints    = int
+  grow_vec UInts   = uint
+
+  struct Fn = [
+    name = arr char 40, nparams = int, params = arr i32 8, body = i32,
+    file = cstr, line = int,
+    ret_type = i32, openvar = i32,
+    parent = i32, curry = i32, self = i32,
+    upvs = Upvs,
+    fid = int, maxL = int, ntemp = int, maxtemp = int, sd = int, done = int,
+    is_main = int, is_lambda = int, vararg = int, is_defer = int,
+    overs = Ids,
+    over_last = i32, over_lbl = int,
+    tokvar = i32, defsvar = i32,
+    nhk = int,
+    hk_hv = arr int 32, hk_exit = arr int 32, hk_sd = arr int 32, hk_name = arr cstr 32,
+    state = int, coded = int, dead = int,
+    proto = ptr Proto,
+    src = i32, src_ret = i32,
+    origin = i32,
+    sa_state = int, sa_gen = int, sa_pesc = arr u8 8, sa_pn = arr i32 8, sa_builds = int,
+    sa_D = int, sa_ver = arr i32 3, sa_on = int,
+    sa_nsc = int, sa_scpar = arr u8 256, sa_need = arr u8 256,
+    sa_nopen = int, sa_open = arr int 64
+  ]
+
+  stable_pool Nodes = Node
+  stable_pool Vars  = Var
+  stable_pool Fns   = Fn
+  stable_bytes StrPool   = 65536
+  stable_bytes FileBytes = 65536
+
+  hash_map StrMap = [
+    key  = cstr,
+    val  = i32,
+    hash = fnv1a_cstr,
+    eq   = fun a b do strcmp(a, b) == 0 end
+  ]
+  hash_map FileMap = [
+    key  = cstr,
+    val  = cstr,
+    hash = fnv1a_cstr,
+    eq   = fun a b do strcmp(a, b) == 0 end
+  ]
+  hash_map IdMap = [
+    key  = i32,
+    val  = i32,
+    hash = hash_int64,
+    eq   = fun a b do a == b end
+  ]
+
+  struct CompCtx = [
+    strs = StrPool,
+    toks = Toks,
+    nodes = Nodes,
+    vars = Vars,
+    fns = Fns,
+    kids = Ids,
+    names = CStrs,
+    vids = Ids,
+    sa_links = SaLinks,
+    reach = Ids,
+    imported = StrMap,
+    fn_names = StrMap,
+    path = cstr,
+    lexing = int,
+    compiling = int,
+    runtime = int,
+    load_id = int,
+    pos = int,
+    scope = i32,
+    cur = i32,
+    lines_depth = int,
+    nlabels = int,
+    gcount = int,
+    nbound = int,
+    def_body = int,
+    in_loop_cond = int,
+    comma_depth = int,
+    deco_fn = i32,
+    endall_seen = int,
+    hk_if = int, hk_while = int, hk_for = int, hk_not = int,
+    hk_let = int, hk_assign = int, hk_discard = int,
+    hk_and = int, hk_or = int, hk_sig = int, hk_any = int,
+    sa_ctr = int, sa_changed = int, sa_cursc = int, sa_f = i32
+  ]
+
+  var CompCtx L = zero
+
+  -- Permanent HEAP filename interner (Proto.src_file outlives single compilation across @load*)
+  var FileBytes g_file_bytes = [ pages = [ data = null, len = i32 0, cap = i32 0, stk = i32 (-1) ], stk = -1 ]
+  var FileMap   g_file_map   = [ entries = [ data = null, len = i32 0, cap = i32 0, stk = i32 (-1) ], used = u32 0 ]
+  var int g_file_ready = 0
+
+  static fun intern_file(p: cstr): cstr =
+    if p == null then return "<input>" end
+    if g_file_ready == 0 then
+      g_file_bytes = sbytes_on HEAP FileBytes
+      g_file_map   = map_on HEAP FileMap 64
+      g_file_ready = 1
+    end
+    let found = g_file_map:get_ptr p
+    if found != null then return found[0] end
+    let len = strlen p
+    let copy = g_file_bytes:intern(p, len)
+    g_file_map:put(copy, copy)
+    copy
+  end
+
+  static fun lerr_file_for(line: int): cstr =
+    if L.lexing != 0 then return select(L.path != null, L.path, "<input>") end
+    let ntk = int (L.toks.len)
+    if ntk > 0 then
+      let p = L.pos
+      if p >= 0 and p < ntk and L.toks[p].line == line and L.toks[p].file != null then return L.toks[p].file end
+      if p > 0 and p - 1 < ntk and L.toks[p - 1].line == line and L.toks[p - 1].file != null then return L.toks[p - 1].file end
+      for d in range(1, 17) do
+        if p - d >= 0 and p - d < ntk and L.toks[p - d].line == line and L.toks[p - d].file != null then return L.toks[p - d].file end
+        if p + d < ntk and L.toks[p + d].line == line and L.toks[p + d].file != null then return L.toks[p + d].file end
+      end
+      if p >= 0 and p < ntk and L.toks[p].file != null then return L.toks[p].file end
+    end
+    if L.cur != NO_ID and (L.fns:at (L.cur)).file != null then return (L.fns:at (L.cur)).file end
+    select(L.path != null, L.path, "<input>")
+  end
+
+  noreturn attr("format(printf, 2, 3)") variadic static fun lerr(line: int, fmt: cstr): void =
+    var va_list ap = undef
+    raw.stmt "va_start(ap, fmt);"
+    if L.runtime != 0 then
+      var (arr char 512) msg = zero
+      raw.stmt "vsnprintf(msg, sizeof(msg), fmt, ap);"
+      raw.stmt "va_end(ap);"
+      let fnm = lerr_file_for line
+      vm_error("%s:%d: %s", fnm, line, msg)
+    end
+    fprintf(stderr, "%s:%d: ", lerr_file_for line, line)
+    vfprintf(stderr, fmt, ap)
+    fputc(10, stderr)
+    raw.stmt "va_end(ap);"
+    exit 2
+  end
+
+  -- ==========================================================================
+  -- Plain Quartz Accessors & Pool Helpers (`S0`)
+  -- ==========================================================================
+  fun nd id = c.within do L.nodes:at (i32 id) end
+  fun vr id = c.within do L.vars:at (i32 id) end
+  fun fn_of id = c.within do L.fns:at (i32 id) end
+  fun tok_at i = c.within do ref (L.toks[i32 i]) end
+
+  fun str_intern_n s n = c.within do L.strs:intern(cstr s, usize n) end
+  fun str_intern s = c.within do let cs = cstr s; L.strs:intern(cs, strlen cs) end
+
+  fun mk(k, line) = c.within do
+    let i32 id = L.nodes.len
+    let p = L.nodes:alloc ()
+    p.k = int k; p.line = int line
+    p.vr = NO_ID; p.proto = NO_ID
+    p.a = NO_ID; p.b = NO_ID; p.c_ = NO_ID
+    p.step_var = NO_ID; p.st_var = NO_ID
+    p.hc = i8 (-1); p.nd = i8 (-1); p.eff = i8 (-1); p.mc = i8 (-1)
+    id
+  end
+
+  fun is_lit id = c.within do int (nd(id).k <= N_STR) end
+
+  fun alloc_kids n = c.within do
+    let i32 cnt = i32 n
+    let i32 off = L.kids.len
+    if cnt > i32 0 then
+      L.kids:resize_zero (off + cnt)
+      for i in range(i32 0, cnt) do L.kids[off + i] = NO_ID end
+    end
+    off
+  end
+
+  fun alloc_names n = c.within do
+    let i32 cnt = i32 n
+    let i32 off = L.names.len
+    if cnt > i32 0 then
+      L.names:resize_zero (off + cnt)
+      for i in range(i32 0, cnt) do L.names[off + i] = "" end
+    end
+    off
+  end
+
+  fun alloc_vids n = c.within do
+    let i32 cnt = i32 n
+    let i32 off = L.vids.len
+    if cnt > i32 0 then
+      L.vids:resize_zero (off + cnt)
+      for i in range(i32 0, cnt) do L.vids[off + i] = NO_ID end
+    end
+    off
+  end
+
+  fun commit_kids buf = c.within do
+    let bp = (ptr Ids) buf
+    let i32 cnt = bp.len
+    let i32 off = L.kids.len
+    if cnt > i32 0 then
+      L.kids:resize_zero (off + cnt)
+      for i in range(i32 0, cnt) do L.kids[off + i] = bp.data[i] end
+    end
+    off
+  end
+
+  fun commit_names buf = c.within do
+    let bp = (ptr CStrs) buf
+    let i32 cnt = bp.len
+    let i32 off = L.names.len
+    if cnt > i32 0 then
+      L.names:resize_zero (off + cnt)
+      for i in range(i32 0, cnt) do L.names[off + i] = bp.data[i] end
+    end
+    off
+  end
+
+  fun commit_vids buf = c.within do
+    let bp = (ptr Ids) buf
+    let i32 cnt = bp.len
+    let i32 off = L.vids.len
+    if cnt > i32 0 then
+      L.vids:resize_zero (off + cnt)
+      for i in range(i32 0, cnt) do L.vids[off + i] = bp.data[i] end
+    end
+    off
+  end
+
+  fun set_field_name(p, s) = c.within do
+    snprintf(p.name, usize 48, "%s", cstr s)
+  end
+
+  fun each_child_id(nid, cb) = c.within do
+    c.stmt(cb, nd(nid).a)
+    c.stmt(cb, nd(nid).b)
+    c.stmt(cb, nd(nid).c_)
+    let kk = nd(nid).k
+    let nn = nd(nid).n
+    if nn > 0 and LANG_SPEC.in_mask kk (LANG_SPEC.MASK_V_ALL) then
+      let koff = nd(nid).koff
+      for i in range(0, nn) do c.stmt(cb, L.kids[koff + i]) end
+    end
+  end
+
+  fun rebuild_children_id(dst_id, src_id, mask, f) = c.within do
+    let na = f(nd(src_id).a)
+    let nb = f(nd(src_id).b)
+    let nc = f(nd(src_id).c_)
+    nd(dst_id).a = na
+    nd(dst_id).b = nb
+    nd(dst_id).c_ = nc
+    let sk = nd(src_id).k
+    let sn = nd(src_id).n
+    if sn > 0 and LANG_SPEC.in_mask sk mask then
+      let skoff = nd(src_id).koff
+      let dkoff = alloc_kids sn
+      nd(dst_id).koff = dkoff
+      for i in range(0, sn) do
+        let ch = f(L.kids[skoff + i])
+        L.kids[dkoff + i] = ch
+      end
+    end
+  end
+
+  static fun is_qasm_res(s: cstr): int =
+    LANG_SPEC.emit_str_in_set s (LANG_SPEC.QASM_RES)
+  end
+
+  fun name_taken s = c.within do
+    let cs = cstr s
+    var int r = 0
+    if is_qasm_res cs != 0 then r = 1
+    else if L.fn_names:has cs then r = 1 end end
+    r
+  end
+
+  static fun new_fn(hint: cstr): i32 =
+    let i32 fid_id = L.fns.len
+    let f = L.fns:alloc ()
+    let ntk = int (L.toks.len)
+    if L.pos >= 0 and L.pos < ntk and L.toks[L.pos].file != null then
+      f.file = L.toks[L.pos].file; f.line = L.toks[L.pos].line
+    end
+    for i in range(0, 8) do f.params[i] = NO_ID; f.sa_pn[i] = NO_ID end
+    for i in range(0, 3) do f.sa_ver[i] = NO_ID end
+    f.body = NO_ID; f.ret_type = NO_ID; f.openvar = NO_ID
+    f.parent = NO_ID; f.curry = NO_ID; f.self = NO_ID
+    f.over_last = NO_ID; f.tokvar = NO_ID; f.defsvar = NO_ID
+    f.src = NO_ID; f.src_ret = NO_ID; f.origin = NO_ID
+    f.upvs = grow_on S0 Upvs (i32 0)
+    f.overs = grow_on S0 Ids (i32 0)
+    var (arr char 32) base = zero
+    snprintf(base, 32, "%s", select(hint != null, hint, "fun"))
+    if L.runtime != 0 then
+      snprintf(f.name, 40, "L%d_%s", L.load_id, base)
+      var int k = 2
+      for forever do
+        if name_taken (f.name) == 0 then break () end
+        snprintf(f.name, 40, "L%d_%s_%d", L.load_id, base, k)
+        k = k + 1
+      end
+    else
+      snprintf(f.name, 40, "%s", base)
+      var int k = 2
+      for forever do
+        if name_taken (f.name) == 0 then break () end
+        snprintf(f.name, 40, "%s_%d", base, k)
+        k = k + 1
+      end
+    end
+    let kstr = str_intern (f.name)
+    L.fn_names:put(kstr, fid_id)
+    fid_id
+  end
+
+  fun bind_var(nm, kind) = c.within do
+    let i32 vid = L.vars.len
+    let v = L.vars:alloc ()
+    snprintf(v.name, 48, "%s", cstr nm)
+    v.fn = L.cur; v.kind = int kind; v.next = L.scope; L.scope = vid
+    v.sfn = NO_ID; v.type = NO_ID; v.pv = NO_ID; v.sa_head = NO_ID
+    L.nbound = L.nbound + 1; v.seq = L.nbound
+    vid
+  end
+
+  fun unlink_var vid = c.within do
+    let i32 target = i32 vid
+    var i32 cur_id = L.scope
+    var i32 prev_id = NO_ID
+    for cur_id != NO_ID and cur_id != target do
+      prev_id = cur_id
+      cur_id = vr(cur_id).next
+    end
+    if cur_id != NO_ID then
+      if prev_id == NO_ID then L.scope = vr(target).next
+      else vr(prev_id).next = vr(target).next end
+    end
+  end
+
+  fun bind_detached nm = c.within do
+    let v = bind_var(nm, V_LOCAL)
+    unlink_var v
+    v
+  end
+
+  fun bind_fn(nm, fid) = c.within do
+    let v = bind_var(nm, V_NONE)
+    vr(v).sfn = i32 fid
+    v
+  end
+
+  fun bind_binding(nm, top, tag) = c.within do
+    let cs = cstr nm
+    let tp = int top
+    let v = bind_var(cs, select(tp != 0, V_GLOBAL, V_LOCAL))
+    if tp != 0 then
+      vr(v).top = 1
+      let gprefix = select(u8 (cs[0]) < u8 32, cstr (cs + 1), cs)
+      snprintf(vr(v).gname, 48, "%s__%s%d", gprefix, cstr tag, L.gcount)
+      L.gcount = L.gcount + 1
+    end
+    v
+  end
+
+  fun known_fn_var fid = c.within do
+    let i32 tf = i32 fid
+    var i32 s = L.scope
+    var i32 res = NO_ID
+    for s != NO_ID do
+      if vr(s).kind == V_NONE and vr(s).sfn == tf then res = s; break () end
+      s = vr(s).next
+    end
+    res
+  end
+
+  static fun is_builtin_name(s: cstr): int =
+    LANG_SPEC.emit_str_in_set s (LANG_SPEC.BUILTINS)
+  end
+
+  static fun resolve(nm: cstr, line: int): i32 =
+    var (arr i32 64) cands = zero
+    var (arr u8 64) from_let = zero
+    var int nc = 0
+    var i32 term = NO_ID
+    var i32 v = L.scope
+    for v != NO_ID do
+      let vp = vr v
+      if vp.is_open != 0 then
+        if nc >= 64 then lerr(line, "too many nested opened tables") end
+        cands[nc] = v; from_let[nc] = 1; nc = nc + 1
+      else if strcmp(vp.name, nm) == 0 then
+        let n = mk(N_VAR, line); nd(n).vr = v; term = n; break ()
+      end end
+      v = vp.next
+    end
+    if term == NO_ID then
+      var i32 ob = L.cur
+      for ob != NO_ID do
+        let obp = fn_of ob
+        if obp.openvar != NO_ID then
+          if nc >= 64 then lerr(line, "too many nested opened tables") end
+          cands[nc] = obp.openvar; from_let[nc] = 0; nc = nc + 1
+        end
+        ob = obp.parent
+      end
+      if (nc == 0 or from_let[nc - 1] != 0) and is_builtin_name nm != 0 then
+        let g = mk(N_GETF, line); nd(g).a = mk(N_META_ROOT, line); snprintf(nd(g).name, 48, "%s", nm)
+        term = g
+      end
+    end
+    if term == NO_ID and nc == 0 then
+      lerr(line, "unknown name '%s'", nm)
+      return NO_ID
+    end
+    if nc == 0 then return term end
+    var i32 acc = term
+    var int idx = nc - 1
+    if acc == NO_ID then
+      let o = mk(N_VAR, line); nd(o).vr = cands[idx]
+      let g = mk(N_GETF, line); nd(g).a = o; snprintf(nd(g).name, 48, "%s", nm)
+      nd(g).op = int (from_let[idx])
+      acc = g
+      idx = idx - 1
+    end
+    for idx >= 0 do
+      let o = mk(N_VAR, line); nd(o).vr = cands[idx]
+      let g = mk(N_GETF, line); nd(g).a = o; snprintf(nd(g).name, 48, "%s", nm)
+      let tv = bind_detached (hidden_name "fb")
+      let r1 = mk(N_VAR, line); nd(r1).vr = tv
+      let r2 = mk(N_VAR, line); nd(r2).vr = tv
+      let ne = mk(N_BIN, line); nd(ne).op = B_NE; nd(ne).a = r1; nd(ne).b = mk(N_NIL, line)
+      let th = mk(N_SEQ, line); nd(th).n = 1
+      let tkoff = alloc_kids 1; nd(th).koff = tkoff; L.kids[tkoff] = r2
+      let el = mk(N_SEQ, line); nd(el).n = 1
+      let ekoff = alloc_kids 1; nd(el).koff = ekoff; L.kids[ekoff] = acc
+      let ifn = mk(N_IF, line); nd(ifn).a = ne; nd(ifn).b = th; nd(ifn).c_ = el
+      let ln = mk(N_LETIN, line); nd(ln).vr = tv; nd(ln).a = g; nd(ln).b = ifn
+      acc = ln
+      idx = idx - 1
+    end
+    acc
+  end
+
+  fun meta_hook_head(head, arg_id, hook_name, tmp_name, line) = c.within do
+    let hv = bind_detached tmp_name
+    let call = mk(N_CALL, line)
+    let gh = mk(N_GETF, line)
+    let gm = mk(N_GETF, line)
+    let r1 = mk(N_VAR, line); nd(r1).vr = hv
+    nd(gm).a = r1; snprintf(nd(gm).name, 48, "@meta")
+    nd(gh).a = gm; snprintf(nd(gh).name, 48, "%s", cstr hook_name)
+    nd(call).a = gh; nd(call).n = 2
+    let ckoff = alloc_kids 2; nd(call).koff = ckoff
+    let r2 = mk(N_VAR, line); nd(r2).vr = hv
+    L.kids[ckoff] = r2
+    L.kids[ckoff + 1] = i32 arg_id
+
+    let cgh = mk(N_GETF, line)
+    let cgm = mk(N_GETF, line)
+    let r3 = mk(N_VAR, line); nd(r3).vr = hv
+    nd(cgm).a = r3; snprintf(nd(cgm).name, 48, "@meta")
+    nd(cgh).a = cgm; snprintf(nd(cgh).name, 48, "%s", cstr hook_name)
+    let cne = mk(N_BIN, line); nd(cne).op = B_NE; nd(cne).a = cgh; nd(cne).b = mk(N_NIL, line)
+    let r4 = mk(N_VAR, line); nd(r4).vr = hv
+    let inner = mk(N_IF, line); nd(inner).a = cne; nd(inner).b = call; nd(inner).c_ = r4
+
+    let ogm = mk(N_GETF, line)
+    let r5 = mk(N_VAR, line); nd(r5).vr = hv
+    nd(ogm).a = r5; snprintf(nd(ogm).name, 48, "@meta")
+    let one = mk(N_BIN, line); nd(one).op = B_NE; nd(one).a = ogm; nd(one).b = mk(N_NIL, line)
+    let r6 = mk(N_VAR, line); nd(r6).vr = hv
+    let outer = mk(N_IF, line); nd(outer).a = one; nd(outer).b = inner; nd(outer).c_ = r6
+
+    let letn = mk(N_LETIN, line)
+    nd(letn).vr = hv; nd(letn).a = i32 head; nd(letn).b = outer
+    letn
+  end
+
+  fun push_sa_site(vid, site_id) = c.within do
+    let i32 link_id = L.sa_links.len
+    L.sa_links:push (SaLink [ site = i32 site_id, next = vr(vid).sa_head ])
+    vr(vid).sa_head = link_id
+  end
+
+  use [
+    TK_EOF = TK_EOF, TK_NL = TK_NL, TK_ID = TK_ID, TK_META = TK_META, TK_KW = TK_KW,
+    TK_INT = TK_INT, TK_NUM = TK_NUM, TK_STR = TK_STR, TK_OP = TK_OP,
+    V_LOCAL = V_LOCAL, V_GLOBAL = V_GLOBAL, V_NONE = V_NONE,
+    BOP_BC = BOP_BC,
+    NO_ID = NO_ID,
+    Tok = Tok, SaLink = SaLink, Var = Var, Node = Node, Upv = Upv, Fn = Fn,
+    Chars = Chars, Ids = Ids, CStrs = CStrs, Toks = Toks, Upvs = Upvs, SaLinks = SaLinks,
+    Ints = Ints, UInts = UInts, Nodes = Nodes, Vars = Vars, Fns = Fns,
+    StrPool = StrPool, FileBytes = FileBytes, StrMap = StrMap, FileMap = FileMap, IdMap = IdMap,
+    CompCtx = CompCtx, L = L,
+    nd = nd, vr = vr, fn_of = fn_of, tok_at = tok_at,
+    str_intern_n = str_intern_n, str_intern = str_intern,
+    mk = mk, is_lit = is_lit,
+    alloc_kids = alloc_kids, alloc_names = alloc_names, alloc_vids = alloc_vids,
+    commit_kids = commit_kids, commit_names = commit_names, commit_vids = commit_vids,
+    set_field_name = set_field_name,
+    each_child_id = each_child_id, rebuild_children_id = rebuild_children_id,
+    name_taken = name_taken,
+    bind_var = bind_var, unlink_var = unlink_var, bind_detached = bind_detached,
+    bind_fn = bind_fn, bind_binding = bind_binding, known_fn_var = known_fn_var,
+    meta_hook_head = meta_hook_head, push_sa_site = push_sa_site
+  ]
+end

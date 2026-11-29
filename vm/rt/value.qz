@@ -1,0 +1,558 @@
+-- vm/rt/value.qz — Core Values, Errors, Inline Stack Traces, Meta Hooks & Unified C-Stack/Unwind Runtime
+--
+-- Emits the global/TLS C-stack (`t_cstk`) and unwind (`t_unwind`, `t_errjmp`, `vm_longjmp`)
+-- runtime once, hosts the dynamic builtin registry (`vm_mk_builtin` / `vm_builtin_protos`),
+-- and delegates prototype-chain lookups to `vm/rt/proto_lookup.qz`.
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+import vm.rt.proto_lookup
+
+c.unit value = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdarg
+  include std.stdlib
+  include std.string
+  include std.math
+  include std.pthread
+
+  -- Emit unified C stack (`t_cstk[2]`) and `VmUnwind` runtime once across VM
+  c_arena.emit_cstk_impl true
+  c_kit.emit_unwind_impl true true
+
+  export tls var int g_err_quiet   = 0
+  export tls var int t_gc_disabled = 0
+  export var HookCallFn g_hook_call = null
+
+  grow_vec ProtoPtrs = ptr Proto
+  var pthread_mutex_t g_builtin_mu = PTHREAD_MUTEX_INITIALIZER
+  var ProtoPtrs g_builtin_protos = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
+
+  -- Curried generation-time helpers
+  fun mk_roots regs fp ext mask rawmask = c.within do
+    var GcRoots _r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
+    select(regs != null, ref _r, (ptr GcRoots) null)
+  end
+
+  fun table_slot t idx = select(idx < int TABLE_INLINE, t.slot[idx], t.ext.v[idx - int TABLE_INLINE])
+
+  fun val_meta v = c.within do
+    let vv = v
+    var (ptr ObjTable) res = null
+    if is_ptr vv then
+      let h = as_hdr vv
+      if h.type == OBJ_TABLE then res = shape_meta (h.aux)
+      else if h.type == OBJ_GROW then res = (obj_as ObjGrow h).meta end end
+    end
+    res
+  end
+
+  fun find_hook v sym = c.within do
+    let m = val_meta v
+    var (ptr ObjClosure) res = null
+    if m != null then
+      let h = table_get(m, sym)
+      if is_obj h OBJ_CLOSURE then res = as_ptr ObjClosure h end
+    end
+    res
+  end
+
+  fun call_hook(h, args, nargs, roots) = c.within do
+    let hv = h; let ap = args; let na = nargs; let rv = roots
+    if g_hook_call == null then vm_error "internal: no hook caller" end
+    var Val res = V_NIL
+    if rv != null then
+      let fp_p = rv.fp
+      let ext  = rv.extent
+      with_root rv:
+        res = Val (g_hook_call(hv, ap, na, fp_p, ext))
+      end
+    else
+      res = Val (g_hook_call(hv, ap, na, null, 0))
+    end
+    res
+  end
+
+  fun find_hook2 a b sym = c.within do
+    var (ptr ObjClosure) h = find_hook a sym
+    if h == null then h = find_hook b sym end
+    h
+  end
+
+  fun call_hook2 h a b roots = c.within do
+    var (arr Val 2) av = [ a, b ]
+    call_hook(h, av, 2, roots)
+  end
+
+  fun call_set_hook h obj sym v roots = c.within do
+    var (arr Val 3) av = [ obj, sym_str_val sym, v ]
+    let r = call_hook(h, av, 3, roots)
+    raw.stmt ("(void)" .. r._c .. ";")
+    nil
+  end
+
+  fun trace_frame p prev_p rep shown = c.within do
+    if p == prev_p then
+      if rep == 0 then fprintf(stderr, "  ... (repeated)\n"); rep = 1 end
+      continue ()
+    end
+    rep = 0; prev_p = p
+    if p.src_file != null then
+      fprintf(stderr, "  at %s (%s:%u)\n", p.name, p.src_file, p.src_line)
+    else
+      fprintf(stderr, "  at %s\n", p.name)
+    end
+    shown = shown + 1
+  end
+
+  noreturn attr("format(printf, 1, 2)") variadic export fun vm_error(fmt: cstr): void =
+    var va_list ap = undef
+    raw.stmt "va_start(ap, fmt);"
+    if g_err_quiet == 0 then
+      fflush stdout
+      fprintf(stderr, "error: ")
+      vfprintf(stderr, fmt, ap)
+      fputc(int (char "\n"), stderr)
+      if t_call_stack != null and g_vm.cf != null and g_vm.cf >= ref (t_call_stack[1]) and g_vm.cf <= g_vm.cf_limit then
+        var (ptr (const Proto)) prev_p = null
+        var int rep = 0
+        var int shown = 0
+        var (arr (ptr (const Proto)) 8) inl = undef
+        let ninl = jit_inline_frames(ref ap, inl, 8)
+        for ii in range(0, ninl) do
+          if shown >= 16 then break () end
+          let p = inl[ii]
+          if p == null then continue () end
+          trace_frame p prev_p rep shown
+        end
+        var (ptr CallFrame) cf = g_vm.cf
+        for cf >= ref (t_call_stack[1]) do
+          let cl = cf.closure
+          cf = cf - 1
+          if cl == null or cl.proto == null then continue () end
+          let p = (ptr (const Proto)) (cl.proto)
+          if p == prev_p then
+            if rep == 0 then fprintf(stderr, "  ... (repeated)\n"); rep = 1 end
+            continue ()
+          end
+          if shown >= 16 then fprintf(stderr, "  ... (truncated)\n"); break () end
+          trace_frame p prev_p rep shown
+        end
+      end
+    end
+    raw.stmt "va_end(ap);"
+    if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
+    exit 1
+  end
+
+  for err in [
+    [ name = "vm_error_stack",  msg = "stack overflow" ],
+    [ name = "vm_error_type",   msg = "type check failed" ],
+    [ name = "vm_error_bounds", msg = "grow index out of bounds" ]
+  ] do
+    let mods = [ link = "export", attrs = "__attribute__((noreturn)) ", cname = nil ]
+    c.fn_decl(err.name, grow (), grow (), void, mods, fun args do vm_error (err.msg); nil end)
+  end
+
+  export fun val_type_name(v: Val): cstr =
+    if is_int v then return "int" end
+    if is_cptr v then return "cptr" end
+    if v == V_NIL then return "nil" end
+    if v == V_TRUE or v == V_FALSE then return "bool" end
+    if is_ptr v then
+      let h = as_hdr v
+      switch h.type:
+        case OBJ_CLOSURE do return "fn" end
+        case OBJ_TABLE   do return "table" end
+        case OBJ_GROW    do return select((h.aux & u32 255) == GK_U8, cstr "str", cstr "grow") end
+        case OBJ_ACTOR   do return "actor" end
+        default          do return "obj" end
+      end
+    end
+    "dbl"
+  end
+
+  export fun val_tag(v: Val): int =
+    if is_int v then return TG_INT end
+    if is_cptr v then return TG_CPTR end
+    if v == V_NIL then return TG_NIL end
+    if v == V_TRUE or v == V_FALSE then return TG_BOOL end
+    if is_ptr v then
+      let ty = (as_hdr v).type
+      return select(ty == OBJ_CLOSURE, TG_CLOSURE,
+             select(ty == OBJ_GROW,    TG_GROW,
+             select(ty == OBJ_ACTOR,   TG_ACTOR, TG_TABLE)))
+    end
+    TG_DBL
+  end
+
+  export fun vm_format(v: Val, buf: ptr char, n: usize): void =
+    switch (val_tag v):
+      case TG_INT     do snprintf(buf, n, "%d", as_int v) end
+      case TG_CPTR:
+        if as_cptr v == null then snprintf(buf, n, "<cptr null>")
+        else snprintf(buf, n, "<cptr %p>", as_cptr v) end
+        nil
+      end
+      case TG_NIL     do snprintf(buf, n, "nil") end
+      case TG_BOOL    do snprintf(buf, n, "%s", select(v == V_TRUE, cstr "true", cstr "false")) end
+      case TG_CLOSURE do snprintf(buf, n, "<fn %s>", (as_ptr ObjClosure v).proto.name) end
+      case TG_TABLE   do snprintf(buf, n, "<table>") end
+      case TG_ACTOR   do snprintf(buf, n, "<actor>") end
+      case TG_GROW:
+        let g = as_ptr ObjGrow v
+        if (g.h.aux & u32 255) == GK_U8 then
+          snprintf(buf, n, "%.*s", int (g.len), select(g.data != null, cstr (g.data), cstr ""))
+        else if (g.h.aux & u32 255) == GK_RAW and (g.h.aux >> 8) != 0 then
+          snprintf(buf, n, "<cstruct size=%u>", g.len)
+        else if (g.h.aux & u32 255) == GK_CARRAY then
+          snprintf(buf, n, "<carray len=%u>", g.len)
+        else
+          snprintf(buf, n, "<grow len=%u>", g.len)
+        end end end
+        nil
+      end
+      default:
+        let d = val_todbl v
+        if d != d then snprintf(buf, n, "nan"); break () end
+        snprintf(buf, n, "%.14g", d)
+        if strpbrk(buf, ".eni") == null then strncat(buf, ".0", n - strlen buf - 1) end
+      end
+    end
+  end
+
+  export fun vm_print(v: Val): void =
+    if is_str v then
+      let g = as_ptr ObjGrow v
+      if g.len != 0 then fwrite(g.data, 1, usize (g.len), stdout) end
+      putchar 10
+      return
+    end
+    var (arr char 64) buf = undef
+    vm_format(v, buf, sizeof buf)
+    puts buf
+  end
+
+  fun expect_table(o, verb, sym) = c.within do
+    let ov = o; let vb = verb; let sv = sym
+    if not (is_obj ov OBJ_TABLE) then
+      vm_error("attempt to %s field '%s' of %s", vb, sym_name sv, val_type_name ov)
+    end
+    as_ptr ObjTable ov
+  end
+
+  export fun table_get(t: ptr ObjTable, sym: u32): Val =
+    if sym == SYM_META then
+      let m = shape_meta (t.h.aux)
+      return select(m != null, mk_ptr m, V_NIL)
+    end
+    let idx = shape_find(t.h.aux, sym)
+    if idx < 0 then return V_NIL end
+    table_slot t idx
+  end
+
+  export fun vm_call_closure(h: ptr ObjClosure, args: ptr (const Val), nargs: int, roots: ptr GcRoots): Val =
+    call_hook(h, args, nargs, roots)
+  end
+
+  export fun vm_vals_eq(a: Val, b: Val, roots: ptr GcRoots): int =
+    if a == b then return int (not (is_dbl a) or val_todbl a == val_todbl b) end
+    let h = find_hook2 a b SYM_AT_EQ
+    if h != null then return int (not (is_falsy (call_hook2 h a b roots))) end
+    var Val r = undef
+    if prim_fold2(PRIM_EQ, a, b, ref r) != 0 then return int (r == V_TRUE) end
+    0
+  end
+
+  export fun vm_to_str(v: Val, roots: ptr GcRoots): Val =
+    let h = find_hook v SYM_AT_STR
+    if h != null then return call_hook(h, ref v, 1, roots) end
+    v
+  end
+
+  export fun vm_print_m(v: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
+    let h = find_hook v SYM_AT_STR
+    if h != null then
+      let r = mk_roots regs fp ext mask rawmask
+      v = call_hook(h, ref v, 1, r)
+    end
+    vm_print v
+  end
+
+  fun is_public_sym sym = int ((sym_name sym)[0] != char "@")
+
+  fun proto_get(o, m, sym, roots) = c.within do
+    let ov = o; let mv = m; let sv = sym; let rv = roots
+    let pub = is_public_sym sv
+    var Val out = V_NIL
+    proto_lookup mv sv pub 16 [
+      find_own = fun t s do
+        let i = shape_find(t.h.aux, s)
+        [ found = (i >= 0), exact = lit(int, "1"), val = select(i >= 0, table_slot t i, V_NIL) ]
+      end,
+      meta_of     = fun t do shape_meta (t.h.aux) end,
+      has_at_get  = fun t do shape_find(t.h.aux, SYM_AT_GET) >= 0 end,
+      is_table    = fun v do is_obj v OBJ_TABLE end,
+      on_visit    = nil,
+      on_unknown  = nil,
+      on_miss     = nil,
+      on_found    = fun v do out = v; nil end,
+      on_get_hook = fun gval do
+        if is_obj gval OBJ_CLOSURE then
+          var (arr Val 2) av = [ ov, sym_str_val sv ]
+          out = call_hook(as_ptr ObjClosure gval, av, 2, rv)
+        end
+        nil
+      end,
+      on_too_deep = fun () do vm_error "@get prototype chain too deep" end
+    ]
+    out
+  end
+
+  export fun vm_getf_m(sym: u32, o: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    if sym == SYM_META then
+      let m = val_meta o
+      return select(m != null, mk_ptr m, V_NIL)
+    end
+    let r = mk_roots regs fp ext mask rawmask
+    if is_obj o OBJ_GROW then
+      let g = as_ptr ObjGrow o
+      if (g.h.aux & 255) == GK_RAW and (g.h.aux >> 8) != 0 then
+        let cs = cstruct_by_aux (g.h.aux)
+        var Val fv = V_NIL
+        if cs != null and cstruct_get_field(g, cs, sym, r, ref fv) != 0 then return fv end
+      end
+      if sym == FSYM_LEN then return mk_int (g.len) end
+      if sym == FSYM_CAP then return mk_int (g.cap) end
+      if g.meta != null then
+        let pv = proto_get(o, g.meta, sym, r)
+        if pv != V_NIL then return pv end
+      end
+      if g_grow_ns != null then return table_get(g_grow_ns, sym) end
+      return V_NIL
+    end
+    let t = expect_table(o, "read", sym)
+    let idx = shape_find(t.h.aux, sym)
+    if idx >= 0 then return table_slot t idx end
+    let m = shape_meta (t.h.aux)
+    if m != null then return proto_get(o, m, sym, r) end
+    V_NIL
+  end
+
+  export fun vm_getf(sym: u32, o: Val): Val = vm_getf_m(sym, o, null, null, 0, 0, 0)
+
+  export fun vm_prim2_m(p: int, a: Val, b: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    let r = mk_roots regs fp ext mask rawmask
+    let sym = sym_of_prim p
+    if p == PRIM_EQ or p == PRIM_NE then
+      if a != V_NIL and b != V_NIL and a != V_TRUE and a != V_FALSE and b != V_TRUE and b != V_FALSE then
+        let h = find_hook2 a b sym
+        if h != null then return call_hook2 h a b r end
+        if p == PRIM_NE then
+          let heq = find_hook2 a b SYM_AT_EQ
+          if heq != null then return mk_bool (is_falsy (call_hook2 heq a b r)) end
+        end
+      end
+      var Val out = undef
+      if prim_fold2(p, a, b, ref out) != 0 then return out end
+      return vm_prim2(p, a, b)
+    end
+    if p == PRIM_CONCAT then
+      let h = find_hook2 a b SYM_AT_CONCAT
+      if h != null then return call_hook2 h a b r end
+      vm_error "attempt to concatenate unsupported values"
+    end
+    var Val out = undef
+    if prim_fold2(p, a, b, ref out) != 0 then return out end
+    let h = find_hook2 a b sym
+    if h != null then return call_hook2 h a b r end
+    vm_prim2(p, a, b)
+  end
+
+  export fun vm_prim1_m(p: int, a: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    if p == PRIM_NOT then
+      let h = find_hook a SYM_AT_NOT
+      if h != null then return call_hook(h, ref a, 1, mk_roots regs fp ext mask rawmask) end
+    end
+    var Val out = undef
+    if prim_fold1(p, a, ref out) != 0 then return out end
+    if p == PRIM_NEG or p == PRIM_BNOT then
+      let h = find_hook a (select(p == PRIM_NEG, SYM_AT_NEG, SYM_AT_BNOT))
+      if h != null then return call_hook(h, ref a, 1, mk_roots regs fp ext mask rawmask) end
+    end
+    vm_prim1(p, a)
+  end
+
+  export fun vm_call_meta(nargs: u32, callee: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    let r = mk_roots regs fp ext mask rawmask
+    if is_obj callee OBJ_CLOSURE then return call_hook(as_ptr ObjClosure callee, regs, int nargs, r) end
+    if is_obj callee OBJ_ACTOR   then return vm_call_actor(as_ptr ObjActor callee, regs, int nargs, r) end
+    let h = find_hook callee SYM_AT_CALL
+    if h == null then vm_error("attempt to call %s (not a function)", val_type_name callee) end
+    if nargs >= 8 then vm_error "too many arguments for @call" end
+    var (arr Val 8) av = undef
+    av[0] = callee
+    for i in range(u32 0, nargs) do av[i + 1] = regs[i] end
+    call_hook(h, av, int nargs + 1, r)
+  end
+
+  static fun table_set_impl(op: ptr Val, sym: u32, vp: ptr Val, roots: ptr GcRoots, raw_set: int): void =
+    if is_obj (op[0]) OBJ_GROW then
+      let g = as_ptr ObjGrow (op[0])
+      if (g.h.aux & 255) == GK_RAW and (g.h.aux >> 8) != 0 then
+        if sym == SYM_META then vm_error "cannot change @meta of C struct" end
+        let cs = cstruct_by_aux (g.h.aux)
+        if cs != null and cstruct_set_field(g, cs, sym, vp[0]) != 0 then return end
+      end
+      if sym == SYM_META then
+        if vp[0] == V_NIL then g.meta = null; return end
+        if not (is_obj (vp[0]) OBJ_TABLE) then vm_error "metatable must be a table or nil" end
+        g.meta = as_ptr ObjTable (vp[0])
+        return
+      end
+      let h = find_hook (op[0]) SYM_AT_SET
+      if h != null then call_set_hook h (op[0]) sym (vp[0]) roots; return end
+      vm_error("attempt to write field '%s' of %s", sym_name sym, val_type_name (op[0]))
+    end
+    let t = expect_table(op[0], "write", sym)
+    if sym == SYM_META then
+      var u32 ns = t.h.aux
+      if vp[0] == V_NIL then
+        ns = shape_set_meta(t.h.aux, null)
+      else
+        if not (is_obj (vp[0]) OBJ_TABLE) then vm_error "metatable must be a table or nil" end
+        ns = shape_set_meta(t.h.aux, as_ptr ObjTable (vp[0]))
+      end
+      if ns != t.h.aux then g_vm.shape_epoch = g_vm.shape_epoch + u32 1 end
+      t.h.aux = ns
+      return
+    end
+    var int idx = shape_find(t.h.aux, sym)
+    if idx < 0 and raw_set == 0 then
+      let h = find_hook (op[0]) SYM_AT_SET
+      if h != null then call_set_hook h (op[0]) sym (vp[0]) roots; return end
+    end
+    var u32 ns = 0
+    if idx < 0 then
+      idx = int (shape_nfields (t.h.aux))
+      ns = shape_child_v(t.h.aux, sym, vp[0])
+    else
+      ns = shape_store_v(t.h.aux, idx, vp[0])
+    end
+    if idx >= int TABLE_INLINE then
+      let eidx = u32 idx - TABLE_INLINE
+      let ocap = select(t.ext != null, t.ext.h.aux, u32 0)
+      if eidx >= ocap then
+        var u32 ncap = select(ocap != 0, ocap * 2, u32 4)
+        for ncap <= eidx do ncap = ncap * 2 end
+        let na = (ptr ObjArray) (gc_alloc(u32 (sizeof ObjArray + sizeof Val * usize ncap), roots))
+        na.h.type = u8 OBJ_ARRAY; na.h.aux = ncap
+        for i in range(u32 0, ncap) do
+          na.v[i] = select(i < ocap, t.ext.v[i], V_NIL)
+        end
+        t.ext = na
+      end
+      t.ext.v[eidx] = vp[0]
+    else
+      t.slot[idx] = vp[0]
+    end
+    if ns != t.h.aux then g_vm.shape_epoch = g_vm.shape_epoch + 1 end
+    t.h.aux = ns
+  end
+
+  export fun table_set_slot(op: ptr Val, sym: u32, v: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32): void =
+    var Val vv = v
+    let r = mk_roots regs fp ext mask (u32 0)
+    table_set_impl(op, sym, ref vv, r, 0)
+  end
+
+  export fun table_set_raw(op: ptr Val, sym: u32, v: Val, roots: ptr GcRoots): void =
+    var Val vv = v
+    table_set_impl(op, sym, ref vv, roots, 1)
+  end
+
+  export fun vm_setf(sym: u32, regs: ptr Val, oi: u32, si: u32, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
+    let bits = (u32 1 << oi) | (u32 1 << si)
+    var GcRoots r = [ regs = regs, mask = mask | bits, fp = fp, extent = ext, rawmask = rawmask & ~bits, prev = null ]
+    table_set_impl(ref (regs[oi]), sym, ref (regs[si]), ref r, 0)
+  end
+
+  export fun vm_setu(idx: u32, clo: Val, v: Val): void =
+    if not (is_obj clo OBJ_CLOSURE) then vm_error "attempt to set upvalue of a non-closure" end
+    let cl = as_ptr ObjClosure clo
+    if idx >= cl.h.aux then vm_error("upvalue index %u out of range", idx) end
+    cl.upv[idx] = v
+  end
+
+  export fun closure_new(p: ptr Proto): ptr ObjClosure =
+    let cl = (ptr ObjClosure) (gc_alloc(u32 (sizeof ObjClosure), null))
+    obj_init (ref (cl.h)) OBJ_CLOSURE (u32 0)
+    cl.proto = p
+    cl
+  end
+
+  export fun closure_new_upv(p: ptr Proto): ptr ObjClosure =
+    let cl = (ptr ObjClosure) (gc_alloc(u32 (sizeof ObjClosure + sizeof Val * usize (p.nupv)), null))
+    obj_init (ref (cl.h)) OBJ_CLOSURE (u32 (p.nupv))
+    cl.proto = p
+    for i in range(u32 0, u32 (p.nupv)) do cl.upv[i] = V_NIL end
+    cl
+  end
+
+  export fun table_new_unrooted(): ptr ObjTable =
+    let t = (ptr ObjTable) (gc_alloc(TABLE_SIZE, null))
+    obj_init (ref (t.h)) OBJ_TABLE (u32 0)
+    t.ext = null
+    for i in range(0, int TABLE_INLINE) do t.slot[i] = V_NIL end
+    t
+  end
+
+  export fun vm_pack_varargs(q: ptr Proto, regs: ptr Val, nargs: int): int =
+    if q.vararg == 0 then
+      if int (q.nargs) != nargs then
+        vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, int (q.nargs), nargs)
+      end
+      return nargs
+    end
+    let fixed = int (q.nargs) - 1
+    if nargs < fixed then
+      vm_error("wrong number of arguments to %s (expected at least %d, got %d)", q.name, fixed, nargs)
+    end
+    let g = grow_new(u8 GK_VAL, u32 (select(nargs > fixed, nargs - fixed, 1)), null, null)
+    let gv = mk_ptr g
+    for i in range(fixed, nargs) do grow_push_raw(gv, regs[i], null) end
+    regs[fixed] = gv
+    fixed + 1
+  end
+
+  export fun vm_mk_builtin(name: cstr, nargs: int, fn: BuiltinFn, pure: int): ptr ObjClosure =
+    let p = (ptr Proto) (calloc(1, sizeof Proto))
+    oom_check p
+    snprintf(p.name, sizeof (p.name), "%s", name)
+    p.nargs = u8 nargs
+    raw.stmt "p->cfunc = fn;"
+    p.pure = u8 pure
+    with_immortal:
+      p.closure = closure_new p
+    end
+    with_lock (ref g_builtin_mu):
+      g_builtin_protos:push p
+    end
+    p.closure
+  end
+
+  export fun vm_builtin_protos(out_count: ptr int): ptr (ptr Proto) =
+    if out_count != null then out_count[0] = int (g_builtin_protos.len) end
+    g_builtin_protos.data
+  end
+
+  export fun vm_set_field(t: ptr ObjTable, name: cstr, v: Val): void =
+    var Val tv = mk_ptr t
+    table_set_slot(ref tv, sym_intern name, v, null, null, 0, 0)
+  end
+end
+
+write_cli_unit value

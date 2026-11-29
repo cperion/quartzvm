@@ -1,0 +1,66 @@
+-- vm/exec/runtime.qz — VM Globals & Native Preservation Trampolines
+--
+-- Holds TLS/global VM execution state (`g_vm`, `g_globals`, `g_prog`, `g_r7`),
+-- native `preserve_none` trampolines (`vm_dispatch`, `vm_tailcall_dyn`,
+-- `vm_resolve_tramp`, `vm_sym_jmp`), and `vm_prof_tramp`.
+
+import lib.c
+import vm.spec.abi
+
+c.unit runtime = do
+  use ABI.VM
+  include local.vm
+
+  export tls_le var VmGlobals g_vm = undef
+  export var (arr Val MAX_GLOBALS) g_globals = undef
+  export var (ptr Program) g_prog = null
+  export tls_le var Val g_r7 = undef
+
+  let SAVE_GPRS = [ "r13", "r14", "r15", "rdi", "rsi", "rdx", "rcx", "r8", "r9", "r11", "rax" ]
+  var save_s = ""
+  var load_s = ""
+  var i = 0
+  for i < 8 do
+    let off = str (96 + i * 8)
+    save_s = save_s .. "  movsd %xmm" .. str i .. ", " .. off .. "(%rsp)\n"
+    load_s = load_s .. "  movsd " .. off .. "(%rsp), %xmm" .. str i .. "\n"
+    i = i + 1
+  end
+  var g = 0
+  for g < SAVE_GPRS.len do
+    let off = str (g * 8)
+    save_s = save_s .. "  mov %" .. SAVE_GPRS[g] .. ", " .. off .. "(%rsp)\n"
+    load_s = load_s .. "  mov " .. off .. "(%rsp), %" .. SAVE_GPRS[g] .. "\n"
+    g = g + 1
+  end
+
+  asm (
+    ".text\n" ..
+    ".globl vm_dispatch\n.type vm_dispatch,@function\n" ..
+    "vm_dispatch:\n  jmp *(%r13)\n.size vm_dispatch, .-vm_dispatch\n" ..
+    ".globl vm_tailcall_dyn\n.type vm_tailcall_dyn,@function\n" ..
+    "vm_tailcall_dyn:\n  jmp *%rax\n.size vm_tailcall_dyn, .-vm_tailcall_dyn\n" ..
+    ".globl vm_sym_jmp\n.type vm_sym_jmp,@function\n" ..
+    "vm_sym_jmp:\n  jmp *%fs:g_vm@TPOFF+32\n.size vm_sym_jmp, .-vm_sym_jmp\n" ..
+    ".globl vm_resolve_tramp\n.type vm_resolve_tramp,@function\n" ..
+    "vm_resolve_tramp:\n  sub $0xa8, %rsp\n" ..
+    save_s ..
+    "  mov %fs:g_vm@TPOFF+24, %rdi\n  mov %rsp, %rsi\n  mov %r12, %rdx\n  call jit_resolve\n  mov %rax, %r10\n" ..
+    load_s ..
+    "  add $0xa8, %rsp\n  jmp *%r10\n.size vm_resolve_tramp, .-vm_resolve_tramp\n"
+  )
+  static_assert(offsetof VmGlobals.pending_stub == 24, "tramp assumes pending_stub at +24")
+  static_assert(offsetof VmGlobals.jmp == 32, "vm_sym_jmp assumes jmp at +32")
+
+  let v_dispatch = c.ext_var("vm_dispatch", ptr (fun (): Val))
+  let mods = [ link = "export", attrs = "__attribute__((preserve_none)) ", cname = nil ]
+  c.fn_decl("vm_prof_tramp", ABI.IARG_NAMES, ABI.IARG_TYPES, Val, mods, fun args do
+    c.within do
+      jit_prof_hit (args[1])
+      args[1] = args[1] + 2
+      return musttail (c.call_list(v_dispatch, args))
+    end
+  end)
+end
+
+write_cli_unit runtime

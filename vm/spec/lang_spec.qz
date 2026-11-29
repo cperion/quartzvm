@@ -1,0 +1,233 @@
+-- vm/spec/lang_spec.qz — Staged Quartz Language Frontend Tables & Combinators
+--
+-- Single source of truth for keywords, operators, reserved wordcode names, builtins, staging hooks,
+-- binary operator precedence, AST node kinds, and `NodeId`-based child walkers.
+-- Deletes all dead `.qasm` text emitter shims (`bput_lit`, `emit0`, `emitf`) and raw `malloc` child-list helpers.
+
+import lib.c
+
+let KEYWORDS = [
+  "let", "var", "in", "do", "end", "endall", "def", "fun",
+  "if", "then", "else", "for", "is", "and", "or", "not",
+  "nil", "true", "false", "print", "return", "defer"
+]
+
+let BUILTINS = [
+  "int", "dbl", "bool", "str", "table", "ptr", "val",
+  "void", "cptr", "grow", "actor", "extern", "union", "string", "meta", "type"
+]
+
+let QASM_RES = [
+  "main", "module", "global", "const", "proto", "define", "func", "entry", "local", "label", "bind",
+  "block", "loop", "when", "branch", "br", "br_if", "br_unless", "jmp", "jt", "jf",
+  "nop", "push", "pop", "dup", "drop", "swap", "mov", "ldl", "stl", "reg",
+  "add", "sub", "mul", "div", "mod", "band", "bor", "bxor", "shl", "shr",
+  "lt", "le", "gt", "ge", "eq", "ne", "neg", "not", "bnot", "concat",
+  "call", "call_s", "tailcall", "tailcall_s", "ret", "iter", "obj", "grow", "clo", "upv",
+  "type", "io", "sym", "ct", "val", "u8", "i32", "f64", "nan", "inf",
+  "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"
+]
+
+let OPS = [
+  "...", "..", ".",
+  "==", "=",
+  "!=",
+  "<=", "<<", "<",
+  ">=", ">>", ">",
+  "+", "-", "*", "/", "%", "&", "|", "^", "~",
+  "(", ")", "[", "]", ",", ":", "@"
+]
+
+let HOOKS = [
+  [ name = "@if",      var_name = "hk_if",      in_any = true ],
+  [ name = "@while",   var_name = "hk_while",   in_any = true ],
+  [ name = "@for",     var_name = "hk_for",     in_any = true ],
+  [ name = "@not",     var_name = "hk_not",     in_any = true ],
+  [ name = "@let",     var_name = "hk_let",     in_any = true ],
+  [ name = "@assign",  var_name = "hk_assign",  in_any = true ],
+  [ name = "@discard", var_name = "hk_discard", in_any = true ],
+  [ name = "@and",     var_name = "hk_and",     in_any = false ],
+  [ name = "@or",      var_name = "hk_or",      in_any = false ],
+  [ name = "@sig",     var_name = "hk_sig",     in_any = false ]
+]
+
+let BINOPS = [
+  [ id = "B_ADD",    val = 0,  qasm = "add",    prim = "PRIM_ADD" ],
+  [ id = "B_SUB",    val = 1,  qasm = "sub",    prim = "PRIM_SUB" ],
+  [ id = "B_MUL",    val = 2,  qasm = "mul",    prim = "PRIM_MUL" ],
+  [ id = "B_DIV",    val = 3,  qasm = "div",    prim = "PRIM_DIV" ],
+  [ id = "B_LT",     val = 4,  qasm = "lt",     prim = "PRIM_LT" ],
+  [ id = "B_LE",     val = 5,  qasm = "le",     prim = "PRIM_LE" ],
+  [ id = "B_GT",     val = 6,  qasm = "gt",     prim = "PRIM_GT" ],
+  [ id = "B_GE",     val = 7,  qasm = "ge",     prim = "PRIM_GE" ],
+  [ id = "B_EQ",     val = 8,  qasm = "eq",     prim = "PRIM_EQ" ],
+  [ id = "B_NE",     val = 9,  qasm = "ne",     prim = "PRIM_NE" ],
+  [ id = "B_CONCAT", val = 10, qasm = "concat", prim = "PRIM_CONCAT" ],
+  [ id = "B_MOD",    val = 11, qasm = "mod",    prim = "PRIM_MOD" ],
+  [ id = "B_BAND",   val = 12, qasm = "band",   prim = "PRIM_BAND" ],
+  [ id = "B_BOR",    val = 13, qasm = "bor",    prim = "PRIM_BOR" ],
+  [ id = "B_BXOR",   val = 14, qasm = "bxor",   prim = "PRIM_BXOR" ],
+  [ id = "B_SHL",    val = 15, qasm = "shl",    prim = "PRIM_SHL" ],
+  [ id = "B_SHR",    val = 16, qasm = "shr",    prim = "PRIM_SHR" ]
+]
+
+let BIN_LEVELS = [
+  [ name = "parse_mul",    next = "parse_unary",  ops = [ [ "*", "B_MUL" ], [ "/", "B_DIV" ], [ "%", "B_MOD" ] ] ],
+  [ name = "parse_add",    next = "parse_mul",    ops = [ [ "+", "B_ADD" ], [ "-", "B_SUB" ] ] ],
+  [ name = "parse_shift",  next = "parse_add",    ops = [ [ "<<", "B_SHL" ], [ ">>", "B_SHR" ] ] ],
+  [ name = "parse_bitand", next = "parse_shift",  ops = [ [ "&", "B_BAND" ] ] ],
+  [ name = "parse_bitxor", next = "parse_bitand", ops = [ [ "^", "B_BXOR" ] ] ],
+  [ name = "parse_bitor",  next = "parse_bitxor", ops = [ [ "|", "B_BOR" ] ] ]
+]
+
+let CMP_OPS = [
+  [ "<",  "B_LT" ], [ "<=", "B_LE" ],
+  [ ">",  "B_GT" ], [ ">=", "B_GE" ],
+  [ "==", "B_EQ" ], [ "!=", "B_NE" ]
+]
+
+let NODE_KINDS = [
+  "N_INT", "N_NUM", "N_NIL", "N_TRUE", "N_FALSE", "N_STR", "N_META_ROOT", "N_UNIT",
+  "N_VAR", "N_UPV", "N_FN", "N_BIN", "N_NEG", "N_NOT", "N_BNOT", "N_AND", "N_OR",
+  "N_CALL", "N_GETF", "N_SETF", "N_GETI", "N_SETI", "N_PUSH", "N_CHECK", "N_IS",
+  "N_ARR", "N_OBJ", "N_IF", "N_LOOP", "N_SEQ", "N_LET", "N_LETIN", "N_ASSIGN", "N_PRINT",
+  "N_TUPLE", "N_MLET", "N_MLETIN", "N_MASSIGN", "N_DISCARD", "N_CONST",
+  "N_RETURN", "N_HASSIGN", "N_TEMP"
+]
+
+fun node_id name =
+  var i = 0
+  for i < NODE_KINDS.len do
+    if NODE_KINDS[i] == name then return i end
+    i = i + 1
+  end
+  @.error ("unknown node kind: " .. name)
+end
+
+fun node_mask_expr names =
+  var s = ""
+  for nm in names do
+    let part = "(1ULL << " .. @.str (node_id nm) .. ")"
+    if s == "" then s = part else s = s .. " | " .. part end
+  end
+  c.lit(c.u64, "(" .. s .. ")")
+end
+
+let MASK_V_ALL        = node_mask_expr [ "N_SEQ", "N_CALL", "N_OBJ", "N_ARR", "N_TUPLE", "N_MASSIGN", "N_LOOP" ]
+let MASK_V_NO_MASSIGN = node_mask_expr [ "N_SEQ", "N_CALL", "N_OBJ", "N_ARR", "N_TUPLE", "N_LOOP" ]
+let MASK_V_COPY       = node_mask_expr [ "N_SEQ", "N_CALL", "N_OBJ", "N_ARR", "N_TUPLE" ]
+
+fun in_mask k mask = ((c.u64 1 << (c.u32 k)) & mask) != c.u64 0
+
+-- Staged String-Set Membership Compiler (`switch (s[0])`)
+fun bucket_by_byte items byte_idx get_str =
+  let buckets = grow ()
+  for it in items do
+    let s = get_str it
+    let ch = s[byte_idx]
+    var b = nil
+    for bk in buckets do if bk.ch == ch then b = bk end end
+    if b == nil then b = [ ch = ch, items = grow () ]; buckets:push b end
+    b.items:push it
+  end
+  buckets
+end
+
+fun str_tail s from = @.io.str_sub(s, from, s.len - from)
+
+fun eq_tail strcmp_fn cs lit off =
+  let rem = lit.len - off
+  if rem == 0 then return cs[off] == c.char 0 end
+  if rem == 1 then
+    return cs[off] == c.char lit[off] and cs[off + 1] == c.char 0
+  end
+  if rem == 2 then
+    return cs[off] == c.char lit[off] and cs[off + 1] == c.char lit[off + 1] and cs[off + 2] == c.char 0
+  end
+  strcmp_fn(cs + off, str_tail lit off) == 0
+end
+
+fun emit_str_in_set s words = c.within do
+  switch s[0]:
+    for bk in bucket_by_byte words 0 (do(w) w) do
+      case (char bk.ch) do
+        for w in bk.items do
+          if eq_tail strcmp s w 1 then return 1 end
+        end
+        return 0
+      end
+    end
+    default do return 0 end
+  end
+end
+
+fun emit_lex_op s on_match on_miss = c.within do
+  switch s[0]:
+    for bk in bucket_by_byte OPS 0 (do(w) w) do
+      case (char bk.ch) do
+        var has_1 = false
+        for op in bk.items do
+          if op.len == 3 then
+            if s[1] == char op[1] and s[2] == char op[2] then on_match op 3; break () end
+          end
+          if op.len == 2 then
+            if s[1] == char op[1] then on_match op 2; break () end
+          end
+          if op.len == 1 then has_1 = true; on_match op 1 end
+        end
+        if not has_1 then on_miss () end
+      end
+    end
+    default do on_miss () end
+  end
+end
+
+fun emit_scan_hooks ctx m = c.within do
+  switch m[1]:
+    for bk in bucket_by_byte HOOKS 1 (do(h) h.name) do
+      case (char bk.ch) do
+        for h in bk.items do
+          if eq_tail strcmp m h.name 2 then ctx[h.var_name] = 1; break () end
+        end
+      end
+    end
+    default do nil end
+  end
+end
+
+fun emit_hk_any ctx =
+  var acc = nil
+  for h in HOOKS do
+    if h.in_any then
+      acc = if c.is_nil acc then ctx[h.var_name] else acc | ctx[h.var_name] end
+    end
+  end
+  ctx.hk_any = acc
+end
+
+let UNOP_FOLDS = [
+  [ nk = "N_NEG",  prim = "PRIM_NEG" ],
+  [ nk = "N_NOT",  prim = "PRIM_NOT" ],
+  [ nk = "N_BNOT", prim = "PRIM_BNOT" ]
+]
+
+let LANG_SPEC = [
+  KEYWORDS = KEYWORDS,
+  BUILTINS = BUILTINS,
+  QASM_RES = QASM_RES,
+  OPS = OPS,
+  HOOKS = HOOKS,
+  BINOPS = BINOPS,
+  BIN_LEVELS = BIN_LEVELS,
+  CMP_OPS = CMP_OPS,
+  NODE_KINDS = NODE_KINDS,
+  UNOP_FOLDS = UNOP_FOLDS,
+  MASK_V_ALL = MASK_V_ALL,
+  MASK_V_NO_MASSIGN = MASK_V_NO_MASSIGN,
+  MASK_V_COPY = MASK_V_COPY,
+  in_mask = in_mask,
+  emit_str_in_set = emit_str_in_set,
+  emit_lex_op = emit_lex_op,
+  emit_scan_hooks = emit_scan_hooks,
+  emit_hk_any = emit_hk_any
+]

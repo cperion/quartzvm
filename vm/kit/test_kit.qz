@@ -1,0 +1,339 @@
+-- vm/kit/test_kit.qz — Comprehensive Phase 0 ASan/UBSan/Leak Verification Harness
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+
+c.unit kit_tests = do
+  c_kit.install_standalone ()
+
+  extern fprintf  = variadic (fun (fp: ptr FILE, fmt: cstr): int)
+  extern printf   = variadic (fun (fmt: cstr): int)
+  extern snprintf = variadic (fun (s: ptr char, n: usize, fmt: cstr): int)
+
+  struct Item = [ id = i32, tag = u64 ]
+
+  grow_vec Bytes = u8
+  grow_vec I32s  = i32
+  grow_vec Ptrs  = ptr Item
+
+  hash_map SymMap = [
+    key  = cstr,
+    val  = i32,
+    hash = fnv1a_cstr,
+    eq   = fun a b do strcmp(a, b) == 0 end
+  ]
+
+  hash_map U64Map = [
+    key  = u64,
+    val  = i64,
+    hash = hash_int64,
+    eq   = fun a b do a == b end
+  ]
+
+  stable_pool ItemPool = Item
+  stable_bytes StrPool = 1024 -- small page size to force multi-page rollover in tests
+
+  -- Verify >8-param `fn_ty_cc` with `preserve_none`
+  let vm_params = [ ptr u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64 ]
+  type VmFunc12 = ptr (fn_ty_cc("preserve_none", vm_params, u64, false))
+
+  static var int g_cleanups = 0
+  static var int g_depth    = 10
+  static var cstr g_ptr_slot = "initial"
+
+  static fun bump_cleanup(p: ptr void): void =
+    let pi = (ptr int) p
+    pi[0] = pi[0] + 1
+  end
+
+  -- Plain polymorphic Quartz fun working across S0, S1, and HEAP grow_vecs!
+  fun sum_i32_vec v =
+    var i64 s = 0
+    for x in v do s = s + i64 x end
+    s
+  end
+
+  static fun assert_true(cond: bool, msg: cstr): void =
+    if not cond then
+      printf("FAIL: %s\n", msg)
+      abort ()
+    end
+  end
+
+  static fun test_grow_all_placements(): void =
+    with_stacks (usize 0):
+      scoped(S0, S1):
+        -- 1. Polymorphic sum + all methods across S0, S1, HEAP
+        var v0 = grow_on S0 I32s 0
+        var v1 = grow_on S1 I32s 1
+        var vh = grow_on HEAP I32s 1
+        for i in range(i32 0, i32 200) do
+          v0:push i
+          v1:push i
+          vh:push i
+        end
+        assert_true(v0.len == i32 200 and v1.len == i32 200 and vh.len == i32 200, "grow len")
+        assert_true(sum_i32_vec v0 == sum_i32_vec v1, "poly S0 == S1")
+        assert_true(sum_i32_vec v0 == sum_i32_vec vh, "poly S0 == HEAP")
+
+        -- `:last` as value and lvalue, `:pop`, `:trunc`, `:clear`, `:resize_zero`
+        assert_true(v0:last == i32 199, "last read")
+        set_ref(v0:last, i32 999)
+        assert_true(v0:pop () == i32 999, "last write + pop")
+        v0:trunc 10
+        assert_true(v0.len == i32 10, "trunc")
+        v0:resize_zero 25
+        assert_true(v0.len == i32 25 and v0[24] == i32 0 and v0[9] == i32 9, "resize_zero")
+        v0:clear ()
+        assert_true(v0.len == i32 0, "clear")
+
+        -- Self-append + cross-placement clone + `:cstr`
+        var (arr i32 4) slice = [ i32 3, i32 4, i32 5, i32 6 ]
+        v0:push_slice(slice, 4)
+        v0:append v0
+        assert_true(v0.len == i32 8 and v0[4] == i32 3 and v0[7] == i32 6, "self append")
+
+        var v0_on_heap = v0:clone HEAP
+        assert_true(v0_on_heap.len == i32 8 and sum_i32_vec v0_on_heap == i64 36, "clone to HEAP")
+        v0_on_heap:free ()
+        vh:free ()
+
+        var bs = grow_on S0 Bytes 0
+        bs:push_slice((ptr (const u8)) "hello", 5)
+        let c_s = bs:cstr ()
+        assert_true(bs.len == i32 5 and strcmp(c_s, "hello") == 0, "cstr")
+
+        -- 2. In-place top-of-stack extension check (pointer unchanged when growing stack top!)
+        var top_vec = grow_on S1 I32s 4
+        let base_ptr = top_vec.data
+        for i in range(i32 0, i32 1024) do top_vec:push i end
+        assert_true(top_vec.data == base_ptr, "in-place S1 top-of-stack growth")
+      end
+
+      assert_true(arena_used S0 == usize 0 and arena_used S1 == usize 0, "S0/S1 rewound to 0")
+
+      -- 3. Multi-slab CSlab chain (>1 MiB temporary slab trimmed on rewind)
+      scoped S0:
+        var big = grow_on S0 I32s 1
+        for i in range(i32 0, i32 400000) do big:push i end -- ~1.6 MiB > 1 MiB slab trim limit
+        assert_true(arena_used S0 > usize 1048576, "multi-slab grew >1MiB")
+      end
+      assert_true(arena_used S0 == usize 0, "oversized CSlab trimmed cleanly")
+    end
+  end
+
+  static fun test_hash_maps(): void =
+    with_stacks (usize 0):
+      scoped(S0, S1):
+        var sbp = sbytes_on S0 StrPool
+        var sm = map_on S0 SymMap 0
+        var um = map_on HEAP U64Map 16
+
+        -- 5000 inserts forcing repeated rehashes
+        var (arr char 32) buf = zero
+        for i in range(i32 0, i32 5000) do
+          snprintf(buf, usize 32, "key_%d", i)
+          let ks = sbp:intern(buf, strlen buf)
+          sm:put(ks, i * i32 3)
+          um:put(u64 i * lit(u64, "2654435761ull"), i64 i)
+        end
+        assert_true(sm.used == u32 5000 and um.used == u32 5000, "map counts")
+
+        -- Overwrite + get_or_put + has
+        var bool added = true
+        let vp = sm:get_or_put("key_42", i32 777, ref added)
+        assert_true(not added and deref vp == i32 126, "get_or_put existing")
+        sm:put("key_42", i32 888)
+        assert_true(deref (sm:get_ptr "key_42") == i32 888, "put overwrite")
+        assert_true(not (sm:has "missing_key"), "has missing")
+
+        -- Iteration over map
+        var i64 usum = 0
+        var i32 cnt = 0
+        for e in um do
+          usum = usum + e.val
+          cnt = cnt + i32 1
+        end
+        assert_true(cnt == i32 5000 and usum == i64 12497500, "map iteration")
+
+        um:clear ()
+        assert_true(um.used == u32 0 and not (um:has (u64 0)), "map clear")
+        um:free ()
+      end
+      assert_true(arena_used S0 == usize 0, "map + sbytes on S0 rewound")
+    end
+  end
+
+  static fun test_stable_pools(): void =
+    with_stacks (usize 0):
+      scoped S0:
+        var pool = pool_on HEAP ItemPool
+        var ptrs = grow_on S0 Ptrs 512
+        for i in range(i32 0, i32 500) do
+          let p = pool:alloc ()
+          p.id  = i
+          p.tag = u64 i * u64 17
+          ptrs:push p
+        end
+        assert_true(pool.len == i32 500, "pool len")
+        for i in range(i32 0, i32 500) do
+          assert_true(ptrs[i] == ref (pool[i]), "stable_pool address pinned across 8 pages")
+          assert_true(pool[i].id == i and (pool:at i).tag == u64 i * u64 17, "pool index & at")
+        end
+        pool:free ()
+
+        -- StableBytes pointer stability across pages
+        var sb = sbytes_on S1 StrPool
+        let s0 = sb:intern("alpha", 5)
+        var (arr char 64) tmp = zero
+        for i in range(i32 0, i32 300) do
+          snprintf(tmp, usize 64, "str_item_%d_padding_for_page_rollover", i)
+          sb:intern(tmp, strlen tmp)
+        end
+        assert_true(strcmp(s0, "alpha") == 0, "StableBytes first string untouched across pages")
+      end
+    end
+  end
+
+  static fun helper_early_return(flag: int): int =
+    var UnwindFnRec rec = [ fn = bump_cleanup, arg = (ptr void) (ref g_cleanups) ]
+    with_unwind UNW_FN (ref rec) (fun () do g_cleanups = g_cleanups + 1 end):
+      if flag > 0 then return 42 end
+    end
+    0
+  end
+
+  -- Plain Quartz combinator invoking `c.leave` followed by guarded `break ()`
+  fun emit_leave_and_break flag_c = c.within do
+    for i in range(0, 3) do
+      if flag_c != 0 then
+        c.leave (i32 7)
+      end
+      if not (c.terminated ()) then
+        c.leave (i32 99)
+      end
+      break ()
+    end
+    i32 0
+  end
+
+  static fun helper_leave_terminated(flag: int): int =
+    var UnwindFnRec rec = [ fn = bump_cleanup, arg = (ptr void) (ref g_cleanups) ]
+    with_unwind UNW_FN (ref rec) (fun () do g_cleanups = g_cleanups + 1 end):
+      emit_leave_and_break flag
+    end
+  end
+
+  static fun test_unwind_control_and_longjmp(): void =
+    with_stacks (usize 0):
+      -- 1. Structured exit cleanup counts (normal, early return, break, continue)
+      g_cleanups = 0
+      with_saved_int g_depth 99:
+        var UnwindFnRec rec = [ fn = bump_cleanup, arg = (ptr void) (ref g_cleanups) ]
+        with_unwind UNW_FN (ref rec) (fun () do g_cleanups = g_cleanups + 1 end):
+          nil
+        end
+      end
+      assert_true(g_cleanups == 1 and g_depth == 10, "normal exit cleanup == 1")
+
+      g_cleanups = 0
+      assert_true(helper_early_return 1 == 42 and g_cleanups == 1, "early return cleanup == 1")
+
+      g_cleanups = 0
+      assert_true(helper_leave_terminated 1 == 7 and g_cleanups == 1, "leave + break terminated guard == 1")
+      g_cleanups = 0
+      assert_true(helper_leave_terminated 0 == 99 and g_cleanups == 1, "terminated false path == 1")
+
+      -- Loop with break + continue + leave/terminated guard
+      g_cleanups = 0
+      var int loop_iters = 0
+      for i in range(0, 5) do
+        var UnwindFnRec rec = [ fn = bump_cleanup, arg = (ptr void) (ref g_cleanups) ]
+        with_unwind UNW_FN (ref rec) (fun () do g_cleanups = g_cleanups + 1 end):
+          if i == 1 then continue () end
+          if i == 3 then break () end
+          loop_iters = loop_iters + 1
+        end
+      end
+      assert_true(g_cleanups == 4 and loop_iters == 2, "break+continue unwind count == 1 per iter")
+
+      -- 2. Deep vm_longjmp unwinding lock, saved int/ptr, heap_vec, file, unlink, and S0/S1!
+      var pthread_mutex_t mu = undef
+      pthread_mutex_init(ref mu, null)
+      let cstr tmp_path = "/tmp/qvm_phase0_unlink_test.txt"
+      var bool caught = false
+      g_cleanups = 0
+      g_depth = 10
+      g_ptr_slot = "initial"
+
+      with_catch (fun () do
+        scoped(S0, S1):
+          var s0v = grow_on S0 I32s 8
+          s0v:push (i32 123)
+          var s1v = grow_on S1 I32s 8
+          s1v:push (i32 456)
+          with_lock mu:
+            with_saved_int g_depth 777:
+              with_saved_ptr (ref g_ptr_slot) "inside_try":
+                with_heap_grow I32s 32:
+                  vec:push (i32 99)
+                  var cstr unlink_p = tmp_path
+                  with_unlink (ref unlink_p):
+                    with_file tmp_path "w":
+                      assert_true(fp != null, "fopen temp file")
+                      fprintf(fp, "temp payload\n")
+                      var UnwindFnRec rec = [ fn = bump_cleanup, arg = (ptr void) (ref g_cleanups) ]
+                      with_unwind UNW_FN (ref rec) (fun () do g_cleanups = g_cleanups + 1 end):
+                        assert_true(g_depth == 777 and strcmp(g_ptr_slot, "inside_try") == 0, "inside try state")
+                        vm_throw_err ()
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end) (fun () do
+        caught = true
+      end)
+
+      assert_true(caught, "catch handler ran")
+      assert_true(g_cleanups == 1, "longjmp cleanup == 1")
+      assert_true(g_depth == 10, "saved int restored on longjmp")
+      assert_true(strcmp(g_ptr_slot, "initial") == 0, "saved ptr restored on longjmp")
+      assert_true(arena_used S0 == usize 0 and arena_used S1 == usize 0, "S0/S1 rewound on longjmp")
+      assert_true(pthread_mutex_trylock (ref mu) == 0, "mutex unlocked on longjmp")
+      pthread_mutex_unlock (ref mu)
+      pthread_mutex_destroy (ref mu)
+
+      let check_fp = fopen(tmp_path, "r")
+      assert_true(check_fp == null, "temp file unlinked on longjmp")
+
+      -- Atomic normal exit with unlink cancelled
+      with_file tmp_path "w":
+        if fp != null then fprintf(fp, "ok\n") end
+      end
+      remove tmp_path
+      nil
+    end
+  end
+
+  export fun main(): int =
+    var VmFunc12 fptr = null
+    assert_true(sizeof fptr == sizeof (ptr void), "fn_ty_cc sizeof")
+    test_grow_all_placements ()
+    test_hash_maps ()
+    test_stable_pools ()
+    test_unwind_control_and_longjmp ()
+    printf("Phase 0 kit_tests: ALL PASSED!\n")
+    0
+  end
+end
+
+if @.args.len >= 1 then
+  @.io.write(@.args[0], kit_tests.text)
+else
+  print kit_tests.text
+end

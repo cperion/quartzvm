@@ -1,0 +1,230 @@
+-- vm/lang/lower.qz — Name Resolution, Call Checking, Closure Conversion & Reachability
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.lang_spec
+
+fun emit_lang_lower () = c.within do
+  fun declare_global v = c.within do
+    let vp = vr v
+    if vp.kind == V_GLOBAL and vp.top != 2 then
+      vp.top = 2
+      if vp.is_var == 0 then asm_global_once (vp.gname) else asm_global (vp.gname) end
+    end
+  end
+
+  static fun bind_value(v: i32, init: i32): void =
+    if v == NO_ID then return end
+    if is_float_expr init != 0 then vr(v).is_float = u8 1 end
+    let inp = nd init
+    if vr(v).is_var == 0 and vr(v).kind != V_NONE and inp.k == N_FN and fn_of(inp.proto).state == 2 and fn_of(inp.proto).upvs.len == i32 0 then
+      vr(v).kind = V_NONE; vr(v).sfn = inp.proto; return
+    end
+    declare_global v
+  end
+
+  static fun capture_idx(f: i32, v: i32, line: int): int =
+    let fp = fn_of f
+    for i in range(i32 0, fp.upvs.len) do
+      if fp.upvs[i].orig == v then return int i end
+    end
+    if fp.upvs.len == i32 255 then lerr(line, "too many captured variables in '%s'", fp.name) end
+    var Upv u = zero
+    u.orig = v
+    if fp.parent == vr(v).fn then
+      u.in_local = 1; u.src_var = v
+    else
+      u.in_local = 0; u.src_idx = capture_idx(fp.parent, v, line)
+    end
+    let idx = int (fp.upvs.len)
+    fp.upvs:push u
+    idx
+  end
+
+  static fun capture_self_idx(f: i32, target: i32, v: i32, line: int): int =
+    let fp = fn_of f
+    for i in range(i32 0, fp.upvs.len) do
+      if fp.upvs[i].orig == v then return int i end
+    end
+    if fp.upvs.len == i32 255 then lerr(line, "too many captured variables in '%s'", fp.name) end
+    var Upv u = zero
+    u.orig = v
+    if f == target then
+      u.is_self = 1
+    else
+      u.in_local = 0; u.src_idx = capture_self_idx(fp.parent, target, v, line)
+    end
+    let idx = int (fp.upvs.len)
+    fp.upvs:push u
+    idx
+  end
+
+  static fun fix_self_refs(cur_f: i32, target: i32, v: i32, nid: i32): void =
+    if nid == NO_ID then return end
+    let np = nd nid
+    if np.k == N_VAR and np.vr == v then
+      np.k = N_UPV; np.vr = NO_ID; np.i = i64 (capture_self_idx(cur_f, target, v, np.line))
+      return
+    end
+    if np.k == N_FN then fix_self_refs(np.proto, target, v, fn_of(np.proto).body); return end
+    if np.k == N_CALL then
+      if np.tail != 0 and np.proto == target then
+        if L.hk_if != 0 and cur_f == target then fix_self_refs(cur_f, target, v, np.a) end
+        for i in range(0, np.n) do fix_self_refs(cur_f, target, v, L.kids[np.koff + i]) end
+        return
+      end
+      if np.proto == target then np.proto = NO_ID end
+      fix_self_refs(cur_f, target, v, np.a)
+      for i in range(0, np.n) do fix_self_refs(cur_f, target, v, L.kids[np.koff + i]) end
+      return
+    end
+    each_child_id(nid, do(ch) fix_self_refs(cur_f, target, v, ch))
+  end
+
+  static fun known_callee(h: i32): i32 =
+    if h == NO_ID then return NO_ID end
+    let hp = nd h
+    if hp.k == N_VAR and hp.vr != NO_ID and vr(hp.vr).kind == V_NONE and vr(hp.vr).sfn != NO_ID then return vr(hp.vr).sfn end
+    if hp.k == N_FN and fn_of(hp.proto).state == 2 and fn_of(hp.proto).upvs.len == i32 0 then return hp.proto end
+    NO_ID
+  end
+
+  static fun lower_vars(F: i32, voff: i32, n: int): void =
+    for i in range(0, n) do
+      let vid = L.vids[voff + i]
+      if vid != NO_ID and vr(vid).type != NO_ID then vr(vid).type = lower(F, vr(vid).type) end
+    end
+  end
+
+  static fun resolve_call(nid: i32): void =
+    let np = nd nid
+    if nd(np.a).k == N_FN then lower_fn (nd(np.a).proto) end
+    if np.proto == NO_ID then np.proto = known_callee (np.a) end
+    if np.proto != NO_ID then check_call nid; return end
+    if np.juxt == 0 and np.n > 8 then
+      let l = mk(N_ARR, np.line); nd(l).packed = u8 1; nd(l).n = np.n; nd(l).koff = np.koff
+      let ap = mk(N_GETF, np.line); nd(ap).a = mk(N_META_ROOT, np.line); snprintf(nd(ap).name, 48, "apply")
+      let nkoff = alloc_kids 2
+      L.kids[nkoff] = np.a; L.kids[nkoff + 1] = l
+      np.koff = nkoff; np.n = 2; np.a = ap
+    end
+  end
+
+  static fun lower(F: i32, nid: i32): i32 =
+    if nid == NO_ID then return NO_ID end
+    let np = nd nid
+    switch (np.k):
+      case(N_FN) do lower_fn (np.proto); return nid end
+      case(N_SEQ):
+        var int out = 0
+        for i in range(0, np.n) do
+          let it = lower(F, L.kids[np.koff + i])
+          if i < np.n - 1 and nd(it).k == N_LET and nd(it).vr != NO_ID and vr(nd(it).vr).kind == V_NONE then continue () end
+          L.kids[np.koff + out] = it; out = out + 1
+        end
+        np.n = out
+        return nid
+      end
+      case(N_LET) do np.a = lower(F, np.a); bind_value(np.vr, np.a); return nid end
+      case(N_LETIN):
+        np.a = lower(F, np.a); bind_value(np.vr, np.a)
+        np.b = lower(F, np.b)
+        if vr(np.vr).kind == V_NONE then return np.b end
+        return nid
+      end
+      case(N_MLET, N_MLETIN):
+        np.a = lower(F, np.a); lower_vars(F, np.voff, np.nvars)
+        for i in range(0, np.nvars) do
+          let vid = L.vids[np.voff + i]
+          if vid != NO_ID then declare_global vid end
+        end
+        np.b = lower(F, np.b)
+        return nid
+      end
+      case(N_LOOP) do lower_vars(F, np.voff, np.nvars); lower_vars(F, np.ivoff, np.nivars) end
+      case(N_CALL):
+        if nd(np.a).k != N_FN then np.a = lower(F, np.a) end
+        for i in range(0, np.n) do L.kids[np.koff + i] = lower(F, L.kids[np.koff + i]) end
+        resolve_call nid
+        return nid
+      end
+      case(N_HASSIGN):
+        np.a = lower(F, np.a); np.b = lower(F, np.b)
+        if is_lit (np.a) != 0 or nd(np.a).k == N_FN then
+          lerr(np.line, "'%s' is immutable (a `let` name: declare it with `var`)", vr(np.vr).name)
+        end
+        np.c_ = lower(F, np.c_)
+        return nid
+      end
+      default do nil end
+    end
+    each_child_id(nid, do(ch) ch = lower(F, ch))
+    nid
+  end
+
+  static fun conv(F: i32, nid: i32): void =
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    let np = nd nid
+    switch (np.k):
+      case(N_VAR):
+        let v = np.vr
+        if v != NO_ID and vr(v).kind == V_LOCAL and vr(v).fn != F then
+          if vr(v).is_var != 0 or vr(v).selfref != 0 then vr(v).boxed = 1 end
+          np.k = N_UPV; np.i = i64 (capture_idx(F, v, np.line))
+        end
+        return
+      end
+      case(N_ASSIGN):
+        let v = np.vr
+        if vr(v).kind == V_LOCAL and vr(v).fn != F then
+          vr(v).boxed = 1; np.op = 1; np.i = i64 (capture_idx(F, v, np.line))
+        end
+      end
+      case(N_LOOP, N_MLET, N_MLETIN):
+        for i in range(0, np.nvars) do
+          let vid = L.vids[np.voff + i]
+          if vid != NO_ID then conv(F, vr(vid).type) end
+        end
+        for i in range(0, np.nivars) do
+          let vid = L.vids[np.ivoff + i]
+          if vid != NO_ID then conv(F, vr(vid).type) end
+        end
+      end
+      default do nil end
+    end
+    each_child_id(nid, do(ch) conv(F, ch))
+  end
+
+  static fun convert(F: i32): void =
+    let fp = fn_of F
+    conv(F, fp.body); conv(F, fp.ret_type)
+    for i in range(0, fp.nparams) do conv(F, vr(fp.params[i]).type) end
+  end
+
+  static fun self_fix(F: i32): void =
+    let fp = fn_of F
+    let v = fp.self
+    if v == NO_ID or fp.upvs.len == i32 0 or vr(v).kind != V_NONE or vr(v).sfn != F then return end
+    vr(v).kind = V_LOCAL; vr(v).sfn = NO_ID
+    mark_tail(F, fp.body)
+    fix_self_refs(F, F, v, fp.body)
+  end
+
+  static fun lower_fn(F: i32): void =
+    let fp = fn_of F
+    if fp.state != 0 then return end
+    fp.state = 1
+    for i in range(0, fp.nparams) do
+      let pv = fp.params[i]
+      if vr(pv).type != NO_ID then vr(pv).type = lower(F, vr(pv).type) end
+    end
+    fp.ret_type = lower(F, fp.ret_type)
+    fp.body = lower(F, fp.body)
+    convert F
+    self_fix F
+    fp.state = 2
+  end
+
+  use [ declare_global = declare_global ]
+end

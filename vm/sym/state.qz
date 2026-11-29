@@ -1,0 +1,402 @@
+-- vm/sym/state.qz — Symbolic State Snapshots, Record Table, Globals & GC Root Tracing
+--
+-- Fat-Quartz state management: keeps only 3 `static fun`s (`st_free`, `st_copy_heap`,
+-- and C fn-ptr `sym_gc_roots`). All record queries, snapshot helpers, `rec_gc`, and
+-- `proto_lookup`-based `meta_chain_clean` are plain curried Quartz `fun`s.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.rt.proto_lookup
+
+fun emit_sym_state () = c.within do
+  -- ---- records & path states (only 3 `static fun`s in this module) ----
+  static fun st_free(s: ptr St): void =
+    for i in range(0, int (s.recs.len)) do s.recs[i].f:free () end
+    s.recs:free ()
+    s.gw:free ()
+    s.slots:free ()
+    memset(s, 0, sizeof St)
+    s.slots.stk = -1
+    s.recs.stk  = -1
+    s.gw.stk    = -1
+  end
+
+  static fun st_copy_heap(dst: ptr St, src: ptr St): void =
+    dst.once  = src.once
+    dst.oid   = src.oid
+    dst.epoch = src.epoch
+    let nr = int (src.recs.len)
+    dst.recs = grow_on HEAP RecVec (select(nr > 0, nr, 0))
+    for i in range(0, nr) do
+      if src.recs[i].kind != 0 then
+        var Rec rc = src.recs[i]
+        rc.f = src.recs[i].f:clone HEAP
+        dst.recs:push rc
+      end
+    end
+    dst.gw  = src.gw:clone HEAP
+    dst.nsc = src.nsc
+    for i in range(0, src.nsc) do
+      dst.sc_id[i] = src.sc_id[i]
+      dst.sc_sk[i] = src.sc_sk[i]
+    end
+    for i in range(0, 8) do dst.srets[i] = src.srets[i] end
+    dst.snrets = src.snrets
+  end
+
+  fun st_init dst nslot = c.within do
+    let d = dst; let ns = nslot
+    memset(d, 0, sizeof St)
+    d.slots = grow_on HEAP ValVec ns
+    if ns > 0 then d.slots:resize_zero (i32 ns) end
+    d.recs = grow_on HEAP RecVec 0
+    d.gw   = grow_on HEAP GwVec 0
+  end
+
+  fun rec_copy dst src = c.within do
+    let d = dst; let s = src
+    d[0] = s[0]
+    d.f = s.f:clone HEAP
+  end
+
+  fun st_capture dst regs = c.within do
+    let d = dst; let rp = regs
+    for i in range(0, NREGS_SYM) do d.regs[i] = rp[i] end
+    let fr = g_sym.fr
+    d.slots = grow_on HEAP ValVec (fr.nslot)
+    if fr.nslot > 0 then d.slots:push_slice(fr.fp, i32 (fr.nslot)) end
+    st_copy_heap(d, ref (g_sym.L))
+  end
+
+  fun st_apply src regs = c.within do
+    let s = src; let rp = regs
+    for i in range(0, NREGS_SYM) do rp[i] = s.regs[i] end
+    let fr = g_sym.fr
+    if s.slots.data != null and int (s.slots.len) == fr.nslot then
+      memcpy(fr.fp, s.slots.data, sizeof Val * usize (fr.nslot))
+    end
+    st_free (ref (g_sym.L))
+    st_copy_heap(ref (g_sym.L), s)
+  end
+
+  fun st_dup dst src = c.within do
+    let d = dst; let s = src
+    for i in range(0, NREGS_SYM) do d.regs[i] = s.regs[i] end
+    d.slots = s.slots:clone HEAP
+    st_copy_heap(d, s)
+  end
+
+  fun rec_index st id = c.within do
+    let sp = st; let tid = id
+    var int res = -1
+    for i in down(int (sp.recs.len), 0) do
+      if sp.recs[i].kind != 0 and sp.recs[i].id == tid then res = i; break () end
+    end
+    res
+  end
+
+  fun real_rec_in st h = c.within do
+    let sp = st; let hh = h
+    var int res = -1
+    for i in range(0, int (sp.recs.len)) do
+      if sp.recs[i].kind != 0 and sp.recs[i].real == hh then res = i; break () end
+    end
+    res
+  end
+
+  fun rec_of id = c.within do
+    let i = rec_index (ref (g_sym.L)) (int id)
+    if i < 0 then vm_error "internal: symbolic object without a record" end
+    ref (g_sym.L.recs[i])
+  end
+
+  fun fld_find r key = c.within do
+    let rp = r; let k = key
+    var int res = -1
+    for i in range(0, int (rp.f.len)) do
+      if rp.f[i].key == k then res = i; break () end
+    end
+    res
+  end
+
+  fun fld_set r key w = c.within do
+    let rp = r; let k = key; let wv = w
+    let i = fld_find rp k
+    if i >= 0 then
+      rp.f[i].w = wv
+    else
+      rp.f:push (Fld [ key = k, w = wv ])
+    end
+  end
+
+  fun rec_gc () = c.within do
+    let n = int (g_sym.L.recs.len)
+    if n > 0 then
+      scoped S0:
+        var mark = grow_on S0 U8Vec n
+        mark:resize_zero (i32 n)
+        var stk = grow_on S0 IntVec 32
+        let push_w = fun w do
+          if is_v w then
+            let ri = rec_index (ref (g_sym.L)) (int (payload w))
+            if ri >= 0 and mark[ri] == u8 0 then
+              mark[ri] = u8 1
+              stk:push ri
+            end
+          end
+        end
+        for i in range(0, n) do
+          if g_sym.L.recs[i].real != null then
+            mark[i] = u8 1
+            stk:push i
+          end
+        end
+        if g_sym.regs != null then for k in range(0, NREGS_SYM) do push_w (g_sym.regs[k]) end end
+        for k in range(1, 8) do push_w (g_sym.L.srets[k]) end
+        for k in range(0, int (g_sym.L.gw.len)) do push_w (g_sym.L.gw[k].w) end
+        var (ptr Frame) f = g_sym.fr
+        for f != null do
+          for k in range(0, f.nslot) do push_w (f.fp[k]) end
+          for k in range(0, NREGS_SYM) do push_w (f.entry.regs[k]) end
+          for k in range(0, 8) do push_w (f.args[k]) end
+          push_w (f.clo)
+          f = f.parent
+        end
+        for stk.len > i32 0 do
+          let ri = stk:pop ()
+          let rc = ref (g_sym.L.recs[ri])
+          for j in range(0, int (rc.f.len)) do push_w (rc.f[j].w) end
+        end
+        var int kept = 0
+        for i in range(0, n) do
+          if mark[i] != u8 0 then
+            if kept != i then g_sym.L.recs[kept] = g_sym.L.recs[i] end
+            kept = kept + 1
+          else
+            g_sym.L.recs[i].f:free ()
+          end
+        end
+        g_sym.L.recs.len = i32 kept
+      end
+    end
+  end
+
+  fun new_rec kind real = c.within do
+    let rk = kind; let rl = (ptr ObjHeader) real
+    if rl == null and int (g_sym.L.recs.len) >= g_sym.gc_at then
+      rec_gc ()
+      if int (g_sym.L.recs.len) * 2 >= g_sym.gc_at then g_sym.gc_at = g_sym.gc_at * 2 end
+    end
+    var int id = 0
+    if rl != null then
+      id = real_id rl
+    else
+      id = g_sym.nrecid
+      g_sym.nrecid = g_sym.nrecid + 1
+    end
+    var Rec r = zero
+    r.id   = id
+    r.kind = rk
+    r.real = rl
+    r.res  = -1
+    r.sop  = -1
+    r.f    = grow_on HEAP FldVec 8
+    g_sym.L.recs:push r
+    id
+  end
+
+  fun real_rec_ensure h = c.within do
+    let hh = h
+    var int ri = real_rec_in (ref (g_sym.L)) hh
+    if ri < 0 then
+      let k = select(hh.type == OBJ_TABLE, RK_TABLE, select(hh.type == OBJ_GROW, RK_GROW, RK_CLO))
+      let nid = new_rec k hh
+      raw.stmt ("(void)" .. nid._c .. ";")
+      ri = int (g_sym.L.recs.len) - 1
+    end
+    ri
+  end
+
+  fun gw_find a = c.within do
+    let ka = a
+    var int res = -1
+    for i in range(0, int (g_sym.L.gw.len)) do
+      if g_sym.L.gw[i].key == ka then res = i; break () end
+    end
+    res
+  end
+
+  fun gw_set a w = c.within do
+    let ka = a; let wv = w
+    let i = gw_find ka
+    if i >= 0 then
+      g_sym.L.gw[i].w = wv
+    else
+      g_sym.L.gw:push (GwEntry [ key = ka, w = wv ])
+    end
+  end
+
+  -- ---- object identity & escapes (PE.md §7.2) ----
+  fun is_mutable_real v = c.within do
+    let vv = v
+    var int res = 0
+    if is_ptr vv then
+      let h = as_hdr vv
+      if is_str vv then res = 0
+      else if h.type == OBJ_TABLE and type_prim_id vv >= 0 then res = 0
+      else if h.type == OBJ_CLOSURE then res = int (h.aux != 0)
+      else if h.type == OBJ_ACTOR and (h.aux & u32 255) != u32 ACT_VM then res = 0
+      else res = 1 end end end end
+    end
+    res
+  end
+
+  fun real_readable v = c.within do
+    let vv = v
+    var int res = 1
+    if is_mutable_real vv != 0 then
+      if g_sym.fr.rf.kind != RF_MAIN then
+        res = 0
+      else
+        let ri = real_rec_in (ref (g_sym.L)) (as_hdr vv)
+        res = int (ri < 0 or g_sym.L.recs[ri].escaped == 0)
+      end
+    end
+    res
+  end
+
+  fun real_clean v = c.within do
+    let vv = v
+    var int res = 1
+    if is_mutable_real vv != 0 then
+      if g_sym.fr.rf.kind != RF_MAIN then
+        res = 0
+      else
+        let ri = real_rec_in (ref (g_sym.L)) (as_hdr vv)
+        res = int (ri < 0 or (g_sym.L.recs[ri].escaped == 0 and g_sym.L.recs[ri].f.len == i32 0))
+      end
+    end
+    res
+  end
+
+  fun val_meta_of v = c.within do
+    let vv = v
+    var (ptr ObjTable) res = null
+    if is_ptr vv then
+      let h = as_hdr vv
+      if h.type == OBJ_TABLE then res = shape_meta (h.aux)
+      else if h.type == OBJ_GROW then res = (obj_as ObjGrow h).meta end end
+    end
+    res
+  end
+
+  -- safe for a C runtime helper to follow v's metatable chain directly? (via shared `proto_lookup`)
+  fun meta_chain_clean v = c.within do
+    let vv = v
+    var int ok = 1
+    if is_ptr vv then
+      if real_clean vv == 0 then
+        ok = 0
+      else
+        proto_lookup (val_meta_of vv) (u32 0) 0 16 [
+          find_own = fun t sym do
+            var Val g = V_NIL
+            if sym == u32 SYM_AT_GET then g = table_get(t, u32 SYM_AT_GET) end
+            [ found = int (is_obj g OBJ_TABLE), exact = 1, val = g ]
+          end,
+          meta_of     = fun t do shape_meta (t.h.aux) end,
+          has_at_get  = fun t do shape_find(t.h.aux, SYM_AT_GET) >= 0 end,
+          on_visit    = fun t do if real_clean (mk_ptr t) == 0 then ok = 0; break () end end,
+          on_miss     = fun () do nil end,
+          on_found    = fun _ do nil end,
+          on_get_hook = fun _ do nil end,
+          on_too_deep = fun () do nil end
+        ]
+      end
+    end
+    ok
+  end
+
+  -- ---- GC root tracing for all live `SymCtx` Val & ObjHeader pointers ----
+  fun gc_visit_w w visit = c.within do
+    let wv = w
+    if is_k wv and is_ptr wv then visit wv end
+  end
+
+  fun gc_visit_st s visit = c.within do
+    let sp = s
+    for k in range(0, NREGS_SYM) do gc_visit_w (sp.regs[k]) visit end
+    for i in range(0, int (sp.slots.len)) do gc_visit_w (sp.slots[i]) visit end
+    for i in range(0, int (sp.recs.len)) do
+      let rc = ref (sp.recs[i])
+      if rc.kind != 0 then
+        if rc.real != null then visit (mk_ptr (rc.real)) end
+        for j in range(0, int (rc.f.len)) do gc_visit_w (rc.f[j].w) visit end
+      end
+    end
+    for i in range(0, int (sp.gw.len)) do gc_visit_w (sp.gw[i].w) visit end
+    for k in range(1, 8) do gc_visit_w (sp.srets[k]) visit end
+    gc_visit_w (sp.snrets) visit
+  end
+
+  static fun sym_gc_roots(visit: ptr (fun (Val): void)): void =
+    gc_visit_st (ref (g_sym.L)) visit
+    if g_sym.regs != null then for k in range(0, NREGS_SYM) do gc_visit_w (g_sym.regs[k]) visit end end
+    for e in g_sym.real_ids do visit (mk_ptr (e.key)) end
+    var (ptr Frame) f = g_sym.fr
+    for f != null do
+      for i in range(0, f.nslot) do gc_visit_w (f.fp[i]) visit end
+      for i in range(0, 8) do gc_visit_w (f.args[i]) visit end
+      gc_visit_w (f.clo) visit
+      gc_visit_st (ref (f.entry)) visit
+      for i in range(0, int (f.pend.len)) do gc_visit_st (ref (f.pend[i].st)) visit end
+      for i in range(0, int (f.ret.len)) do gc_visit_st (ref (f.ret[i].st)) visit end
+      for i in range(0, int (f.hdr.len)) do
+        let h = ref (f.hdr[i])
+        gc_visit_st (ref (h.snap)) visit
+        gc_visit_st (ref (h.g)) visit
+        for j in range(0, int (h.pend.len)) do gc_visit_st (ref (h.pend[j].st)) visit end
+      end
+      f = f.parent
+    end
+    var (ptr Catch) cx = g_sym.cx
+    for cx != null do
+      gc_visit_st (ref (cx.snap)) visit
+      cx = cx.cx0
+    end
+    var (ptr RFn) r = g_sym.rfn_head
+    for r != null do
+      gc_visit_w (r.clo) visit
+      for i in range(0, r.nE) do gc_visit_w (r.E[i]) visit end
+      for k in range(0, asm_fn_nconsts (r.fid)) do gc_visit_w (asm_fn_const_at(r.fid, k)) visit end
+      r = r.next
+    end
+  end
+
+  use [
+    st_init         = st_init,
+    rec_copy        = rec_copy,
+    st_capture      = st_capture,
+    st_apply        = st_apply,
+    st_dup          = st_dup,
+    rec_index       = rec_index,
+    real_rec_in     = real_rec_in,
+    rec_of          = rec_of,
+    fld_find        = fld_find,
+    fld_set         = fld_set,
+    rec_gc          = rec_gc,
+    new_rec         = new_rec,
+    real_rec_ensure = real_rec_ensure,
+    gw_find         = gw_find,
+    gw_set          = gw_set,
+    is_mutable_real = is_mutable_real,
+    real_readable   = real_readable,
+    real_clean      = real_clean,
+    val_meta_of     = val_meta_of,
+    meta_chain_clean = meta_chain_clean,
+    gc_visit_w      = gc_visit_w,
+    gc_visit_st     = gc_visit_st
+  ]
+end

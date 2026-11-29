@@ -322,10 +322,10 @@ s:push 33                            -- mutable: appends '!'
 
 ---
 
-## 9. First-Class Types, Progressive Typing & `union`
+## 9. First-Class Types, Progressive Typing, `type` & `union`
 
 Built-in types & metatable words live in the global namespace (shadowable by `let`/`var`):
-`int`, `dbl`, `bool`, `str`, `table`, `grow`, `actor`, `val`, `void`, `union`, `extern`, `string`, `meta`.
+`int`, `dbl`, `bool`, `str`, `table`, `grow`, `actor`, `val`, `void`, `union`, `extern`, `string`, `meta`, `type`.
 
 ```quartz
 -- Callable constructors (int/dbl compile directly to 1-instruction F2I/I2F tiles!)
@@ -337,6 +337,26 @@ let s = str 123               -- "123"
 print (n is int)              -- true
 let Vec2 = [x = dbl, y = dbl] -- structural record type
 fun dot(a: Vec2, b: Vec2): dbl do a.x * b.x + a.y * b.y end
+
+-- `type`: same `@named` word as `meta` for declaring nominal & checked types
+-- (defaults to fast nominal `meta.of v == T`; if `@check` is defined, runs it on `T [...]` construction too!)
+type Positive = def
+  fun @check(self, v) = v is int and v > 0
+end
+type Point = def
+  fun norm2 self = self.x * self.x + self.y * self.y
+end
+let p: Positive = 7
+let pt = Point [x = 3.0, y = 4.0]
+print (Positive is type)      -- true (`is type` matches primitive types, unions, `meta`, `type`, and tables with `@check`)
+
+-- Generic / parameterized type constructors via `T: type`
+fun Option(T: type): type = type [
+  @check = fun (self, v) do v == nil or v is T end
+]
+let OptInt = Option int
+let ok1: OptInt = 42
+let ok2: OptInt = nil
 
 -- Tagged unions & switching via application (zero switch bytecodes; fully JIT-inlined!)
 union Shape = [Circle = dbl, Rect = [dbl, dbl], Empty = void]
@@ -352,7 +372,7 @@ end
 
 ## 10. `meta`, `@` Hooks, `@micro`, `actor` & `extern`
 
-- **`meta` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) creates a metatable value; calling `Name target` (or `meta spec target`) attaches it to a `table` or `grow` and returns `target`. `meta.of x` returns `x`'s metatable (or `nil`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check`. Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
+- **`meta`, `type` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) and `type Name = def … end` (or `type spec`) create named/anonymous metatables; calling `Name target` attaches it to a `table` or `grow` (enforcing `Name@check(Name, target)` first if `@check` is defined) and returns `target`. `x is type` checks whether `x` is a type (primitive, `union`, `meta`, `type`, or any table with `@check`), enabling checked generic constructors like `fun Option(T: type): type = …`. `meta.of x` returns `x`'s metatable (or `nil`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check`. Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
 - **`@loadstring`, `@load`, `@loadfile`, `@env` & `lib/staged.qz`:** Lua-style runtime Quartz compilation (`@loadstring(src[, name[, env]])`, `@load(reader_or_str[, name[, env]])`, `@loadfile(path[, env])`) returning 0-arg closures compiled through Transition-1 PE and QuartzVM's unified LBBV JIT, plus `@env` (`@.env`) exposing the current lexical environment as a table (pass directly as `env` to `@loadstring`/`@load`/`@loadfile`). On top of `@loadstring`, [lib/staged.qz](file:///home/cedric/dev/tilevm/lib/staged.qz) provides first-class staged Quartz (`staged fun`, `staged.text`, `staged.file`, `staged.jit`) from a single hygienic `.qz` emitter — Quartz's macro system in the same language (see [examples/micro_dsl.qz](file:///home/cedric/dev/tilevm/examples/micro_dsl.qz)). Low-level binary `Proto` emission remains available via `@micro` (used by `lib/qasm.qz`).
 - **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and zero-copy `grow` slabs, unified with declarative C FFI (`extern "libm.so.6" libm = def fun hypot(dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_FFI_*` machine calls (see [examples/actors.qz](file:///home/cedric/dev/tilevm/examples/actors.qz)).
 

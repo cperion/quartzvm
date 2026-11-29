@@ -2,12 +2,43 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "vm.h"
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <pthread.h>
 
+typedef struct ProtoPtrs {
+  Proto **data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} ProtoPtrs;
+
+extern void *malloc(size_t);
+extern void *realloc(void *, size_t);
+extern void free(void *);
+extern void abort(void);
+extern void *memcpy(void *, const void *, size_t);
+extern void *memmove(void *, const void *, size_t);
+extern void *memset(void *, int, size_t);
+static inline size_t cstk_used_id(int id);
+static inline void *cstk_alloc(int id, size_t sz);
+static inline CStackMark cstk_mark(int id);
+static inline void cstk_rewind(int id, CStackMark m);
+static void cstk_free_chain(CSlab *c0);
+__attribute__((noinline)) __attribute__((cold)) void *cstk_alloc_slow(int id, size_t aligned);
+__attribute__((noinline)) __attribute__((cold)) void cstk_rewind_slow(int id, CStackMark m);
+void cstk_thread_destroy(void);
+void vm_unwind_to(UnwindNode *target);
+__attribute__((noreturn)) void vm_longjmp(jmp_buf *jb, UnwindNode *target, int code);
+void vm_catch_enter(CatchFrame *cf);
+void vm_catch_leave(CatchFrame *cf);
+void vm_catch_restore(CatchFrame *cf);
 __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(const char *fmt, ...);
 __attribute__((noreturn)) void vm_error_stack(void);
 __attribute__((noreturn)) void vm_error_type(void);
@@ -16,25 +47,15 @@ const char *val_type_name(Val v);
 int val_tag(Val v);
 void vm_format(Val v, char *buf, size_t n);
 void vm_print(Val v);
-static ObjTable *expect_table(Val o, const char *verb, uint32_t sym);
 Val table_get(ObjTable *t, uint32_t sym);
-static ObjTable *val_meta(Val v);
-static ObjClosure *find_hook(Val v, uint32_t sym);
-static Val call_hook(ObjClosure *h, const Val *args, int nargs, GcRoots *roots);
 Val vm_call_closure(ObjClosure *h, const Val *args, int nargs, GcRoots *roots);
 int vm_vals_eq(Val a, Val b, GcRoots *roots);
 Val vm_to_str(Val v, GcRoots *roots);
 void vm_print_m(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
-static int is_public_sym(uint32_t sym);
-static Val proto_get(Val o, ObjTable *m, uint32_t sym, GcRoots *roots);
 Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 Val vm_getf(uint32_t sym, Val o);
 Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
-static int type_matches(Val v, Val ty, GcRoots *roots);
-int type_matches_fast(Val v, Val ty);
-Val vm_is_type(Val v, Val ty, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
-Val vm_check_type(Val v, Val ty, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int raw_set);
 void table_set_slot(Val *op, uint32_t sym, Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask);
@@ -45,10 +66,276 @@ ObjClosure *closure_new(Proto *p);
 ObjClosure *closure_new_upv(Proto *p);
 ObjTable *table_new_unrooted(void);
 int vm_pack_varargs(Proto *q, Val *regs, int nargs);
+ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn, int pure);
+Proto **vm_builtin_protos(int *out_count);
+void vm_set_field(ObjTable *t, const char *name, Val v);
+static inline void ProtoPtrs_push(ProtoPtrs *g, Proto *v);
+__attribute__((noinline)) static void ProtoPtrs_grow(ProtoPtrs *g, int32_t need);
 
-__thread jmp_buf *g_errjmp = NULL;
+__thread __attribute__((tls_model("local-exec"))) CStack t_cstk[2] = {0};
+__thread __attribute__((tls_model("local-exec"))) UnwindNode *t_unwind = NULL;
+__thread jmp_buf *t_errjmp = NULL;
+__thread UnwindNode *t_err_unw = NULL;
 __thread int g_err_quiet = 0;
+__thread int t_gc_disabled = 0;
 HookCallFn g_hook_call = NULL;
+static pthread_mutex_t g_builtin_mu = PTHREAD_MUTEX_INITIALIZER;
+static ProtoPtrs g_builtin_protos = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
+static inline size_t cstk_used_id(int id) {
+  CStack *s = &t_cstk[id];
+  if (s->slab == NULL) {
+    return (size_t)0;
+  }
+  CSlab *root = s->slab;
+  while (root->prev != NULL) {
+    root = root->prev;
+  }
+  size_t total = (size_t)0;
+  CSlab *cur = root;
+  while (cur != NULL) {
+    if (cur == s->slab) {
+      uint8_t *base = (uint8_t *)cur + sizeof(CSlab);
+      total = total + (size_t)((uintptr_t)s->cur - (uintptr_t)base);
+      break;
+    }
+    total = total + cur->cap;
+    cur = cur->next;
+  }
+  return total;
+}
+
+static inline void *cstk_alloc(int id, size_t sz) {
+  size_t aligned = (sz + (size_t)15) & ~(size_t)15;
+  if (aligned == (size_t)0) {
+    aligned = (size_t)16;
+  }
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(((uintptr_t)s->endp - (uintptr_t)s->cur) >= (uintptr_t)aligned), 1)) {
+    uint8_t *p = s->cur;
+    s->cur = p + aligned;
+    return (void *)p;
+  }
+  return cstk_alloc_slow(id, aligned);
+}
+
+static inline CStackMark cstk_mark(int id) {
+  CStack *s = &t_cstk[id];
+  return (CStackMark){ .slab = s->slab, .cur = s->cur, .endp = s->endp };
+}
+
+static inline void cstk_rewind(int id, CStackMark m) {
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(s->slab == m.slab), 1)) {
+    s->cur = m.cur;
+    return;
+  }
+  cstk_rewind_slow(id, m);
+}
+
+static void cstk_free_chain(CSlab *c0) {
+  CSlab *cur = c0;
+  while (cur != NULL) {
+    CSlab *nxt = cur->next;
+    free(cur);
+    cur = nxt;
+  }
+}
+
+__attribute__((noinline)) __attribute__((cold)) void *cstk_alloc_slow(int id, size_t aligned) {
+  CStack *s = &t_cstk[id];
+  if ((s->slab != NULL) && (s->slab->next != NULL) && (s->slab->next->cap >= aligned)) {
+    CSlab *nxt = s->slab->next;
+    uint8_t *base = (uint8_t *)nxt + sizeof(CSlab);
+    s->slab = nxt;
+    s->cur = base + aligned;
+    s->endp = base + nxt->cap;
+    return (void *)base;
+  }
+  if ((s->slab != NULL) && (s->slab->next != NULL)) {
+    cstk_free_chain(s->slab->next);
+    s->slab->next = NULL;
+  }
+  const size_t cap = (aligned > (size_t)262144) ? aligned : (size_t)262144;
+  if (cap > ((size_t)0 - (size_t)1 - sizeof(CSlab))) {
+    abort();
+  }
+  uint8_t *mem = (uint8_t *)malloc(sizeof(CSlab) + cap);
+  if (mem == NULL) {
+    abort();
+  }
+  CSlab *nxt = (CSlab *)mem;
+  nxt->prev = s->slab;
+  nxt->next = NULL;
+  nxt->cap = cap;
+  nxt->_pad = (size_t)0;
+  if (s->slab != NULL) {
+    s->slab->next = nxt;
+  }
+  uint8_t *base = mem + sizeof(CSlab);
+  s->slab = nxt;
+  s->cur = base + aligned;
+  s->endp = base + cap;
+  return (void *)base;
+}
+
+__attribute__((noinline)) __attribute__((cold)) void cstk_rewind_slow(int id, CStackMark m) {
+  CStack *s = &t_cstk[id];
+  if (m.slab == NULL) {
+    if (s->slab == NULL) {
+      s->cur = NULL;
+      s->endp = NULL;
+      return;
+    }
+    CSlab *root = s->slab;
+    while (root->prev != NULL) {
+      root = root->prev;
+    }
+    cstk_free_chain(root->next);
+    root->next = NULL;
+    if (root->cap > (size_t)1048576) {
+      free(root);
+      s->slab = NULL;
+      s->cur = NULL;
+      s->endp = NULL;
+    } else {
+      uint8_t *base = (uint8_t *)root + sizeof(CSlab);
+      s->slab = root;
+      s->cur = base;
+      s->endp = base + root->cap;
+    }
+    return;
+  }
+  CSlab *keep = m.slab->next;
+  if (keep != NULL) {
+    if (keep->cap <= (size_t)1048576) {
+      cstk_free_chain(keep->next);
+      keep->next = NULL;
+    } else {
+      cstk_free_chain(keep);
+      m.slab->next = NULL;
+    }
+  }
+  s->slab = m.slab;
+  s->cur = m.cur;
+  s->endp = m.endp;
+}
+
+void cstk_thread_destroy(void) {
+  for (int i = 0; i < 2; i++) {
+    CStack *s = &t_cstk[i];
+    if (s->slab != NULL) {
+      CSlab *root = s->slab;
+      while (root->prev != NULL) {
+        root = root->prev;
+      }
+      cstk_free_chain(root);
+    }
+    s->slab = NULL;
+    s->cur = NULL;
+    s->endp = NULL;
+  }
+}
+
+void vm_unwind_to(UnwindNode *target) {
+  while ((t_unwind != NULL) && (t_unwind != target)) {
+    UnwindNode *n = t_unwind;
+    t_unwind = n->prev;
+    switch (n->kind) {
+      case UNW_MUTEX: {
+        pthread_mutex_unlock((pthread_mutex_t *)n->arg);
+        break;
+      }
+      case UNW_FILE: {
+        FILE *fp = NULL;
+        memcpy(&fp, n->arg, sizeof(FILE *));
+        if (fp != NULL) {
+          fclose(fp);
+          FILE *np = NULL;
+          memcpy(n->arg, &np, sizeof(FILE *));
+        }
+        break;
+      }
+      case UNW_IMMORTAL: {
+        gc_immortal_end();
+        break;
+      }
+      case UNW_ROOTS: {
+        GcRoots *gr = (GcRoots *)n->arg;
+        gc_roots_reset(gr->prev);
+        break;
+      }
+      case UNW_RESTORE_INT: {
+        SavedInt *r = (SavedInt *)n->arg;
+        r->slot[0] = r->old;
+        break;
+      }
+      case UNW_RESTORE_PTR: {
+        SavedPtr *r = (SavedPtr *)n->arg;
+        memcpy(r->slot, &r->old, sizeof(void *));
+        break;
+      }
+      case UNW_UNLINK: {
+        const char *p = NULL;
+        memcpy(&p, n->arg, sizeof(const char *));
+        if (p != NULL) {
+          remove(p);
+          const char *np = NULL;
+          memcpy(n->arg, &np, sizeof(const char *));
+        }
+        break;
+      }
+      case UNW_FREE: {
+        void *p = NULL;
+        memcpy(&p, n->arg, sizeof(void *));
+        if (p != NULL) {
+          free(p);
+          void *np = NULL;
+          memcpy(n->arg, &np, sizeof(void *));
+        }
+        break;
+      }
+      case UNW_FN: {
+        UnwindFnRec *r = (UnwindFnRec *)n->arg;
+        r->fn(r->arg);
+        break;
+      }
+    }
+  }
+}
+
+__attribute__((noreturn)) void vm_longjmp(jmp_buf *jb, UnwindNode *target, int code) {
+  vm_unwind_to(target);
+  longjmp(*jb, code);
+}
+
+void vm_catch_enter(CatchFrame *cf) {
+  cf->prev_jmp = t_errjmp;
+  cf->prev_err_unw = t_err_unw;
+  cf->entry_unw = t_unwind;
+  cf->cstk[0] = cstk_mark(0);
+  cf->cstk[1] = cstk_mark(1);
+  cf->prev_cf = g_vm.cf;
+  cf->prev_r7 = g_r7;
+  gc_sstack_mark(cf->sstk);
+  t_errjmp = &cf->jb;
+  t_err_unw = cf->entry_unw;
+}
+
+void vm_catch_leave(CatchFrame *cf) {
+  t_errjmp = cf->prev_jmp;
+  t_err_unw = cf->prev_err_unw;
+}
+
+void vm_catch_restore(CatchFrame *cf) {
+  cstk_rewind(0, cf->cstk[0]);
+  cstk_rewind(1, cf->cstk[1]);
+  g_vm.cf = cf->prev_cf;
+  g_r7 = cf->prev_r7;
+  gc_sstack_reset(cf->sstk);
+  t_errjmp = cf->prev_jmp;
+  t_err_unw = cf->prev_err_unw;
+}
+
 __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -125,8 +412,8 @@ __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(co
     }
   }
   va_end(ap);
-  if (g_errjmp != NULL) {
-    longjmp(*g_errjmp, 1);
+  if (t_errjmp != NULL) {
+    vm_longjmp(t_errjmp, t_err_unw, 1);
   }
   exit(1);
 }
@@ -278,14 +565,6 @@ void vm_print(Val v) {
   puts(buf);
 }
 
-static ObjTable *expect_table(Val o, const char *verb, uint32_t sym) {
-  if (!(IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_TABLE))) {
-    const char *sname = ((g_prog != NULL) && (sym < g_prog->nsyms)) ? (const char *)g_prog->syms[sym] : (const char *)"?";
-    vm_error("attempt to %s field '%s' of %s", verb, sname, val_type_name(o));
-  }
-  return (ObjTable *)AS_PTR(o);
-}
-
 Val table_get(ObjTable *t, uint32_t sym) {
   if (sym == SYM_META) {
     ObjTable *m = shape_meta(t->h.aux);
@@ -298,62 +577,100 @@ Val table_get(ObjTable *t, uint32_t sym) {
   return (idx < (int)TABLE_INLINE) ? t->slot[idx] : t->ext->v[idx - (int)TABLE_INLINE];
 }
 
-static ObjTable *val_meta(Val v) {
-  if (!IS_PTR(v)) {
-    return NULL;
-  }
-  ObjHeader *h = (ObjHeader *)AS_PTR(v);
-  if (h->type == OBJ_TABLE) {
-    return shape_meta(h->aux);
-  }
-  if (h->type == OBJ_GROW) {
-    return ((ObjGrow *)h)->meta;
-  }
-  return NULL;
-}
-
-static ObjClosure *find_hook(Val v, uint32_t sym) {
-  ObjTable *m = val_meta(v);
-  if (m == NULL) {
-    return NULL;
-  }
-  Val h = table_get(m, sym);
-  if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
-    return (ObjClosure *)AS_PTR(h);
-  }
-  return NULL;
-}
-
-static Val call_hook(ObjClosure *h, const Val *args, int nargs, GcRoots *roots) {
+Val vm_call_closure(ObjClosure *h, const Val *args, int nargs, GcRoots *roots) {
+  ObjClosure *hv = h;
+  const Val *ap = args;
+  int na = nargs;
+  GcRoots *rv = roots;
   if (g_hook_call == NULL) {
     vm_error("internal: no hook caller");
   }
-  if (roots != NULL) {
-    gc_push_roots(roots);
-  }
-  Val r = (Val)g_hook_call(h, args, nargs, (roots != NULL) ? roots->fp : (Val *)NULL, (roots != NULL) ? roots->extent : (uint32_t)0);
-  if (roots != NULL) {
+  Val res = V_NIL;
+  if (rv != NULL) {
+    Val *fp_p = rv->fp;
+    uint32_t ext = rv->extent;
+    gc_push_roots(rv);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+    t_unwind = &unw;
+    res = (Val)g_hook_call(hv, ap, na, fp_p, ext);
+    t_unwind = unw.prev;
     gc_pop_roots();
+  } else {
+    res = (Val)g_hook_call(hv, ap, na, NULL, 0);
   }
-  return r;
-}
-
-Val vm_call_closure(ObjClosure *h, const Val *args, int nargs, GcRoots *roots) {
-  return call_hook(h, args, nargs, roots);
+  return res;
 }
 
 int vm_vals_eq(Val a, Val b, GcRoots *roots) {
   if (a == b) {
     return (int)(!IS_DBL(a) || (val_todbl(a) == val_todbl(b)));
   }
-  ObjClosure *h = find_hook(a, SYM_AT_EQ);
+  Val vv = a;
+  ObjTable *res = NULL;
+  if (IS_PTR(vv)) {
+    ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+    if (h->type == OBJ_TABLE) {
+      res = shape_meta(h->aux);
+    } else {
+      if (h->type == OBJ_GROW) {
+        res = ((ObjGrow *)h)->meta;
+      }
+    }
+  }
+  ObjTable *m = res;
+  ObjClosure *res_1 = NULL;
+  if (m != NULL) {
+    Val h = table_get(m, SYM_AT_EQ);
+    if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+      res_1 = (ObjClosure *)AS_PTR(h);
+    }
+  }
+  ObjClosure *h = res_1;
   if (h == NULL) {
-    h = find_hook(b, SYM_AT_EQ);
+    Val vv_1 = b;
+    ObjTable *res_2 = NULL;
+    if (IS_PTR(vv_1)) {
+      ObjHeader *h_1 = (ObjHeader *)AS_PTR(vv_1);
+      if (h_1->type == OBJ_TABLE) {
+        res_2 = shape_meta(h_1->aux);
+      } else {
+        if (h_1->type == OBJ_GROW) {
+          res_2 = ((ObjGrow *)h_1)->meta;
+        }
+      }
+    }
+    ObjTable *m_1 = res_2;
+    ObjClosure *res_3 = NULL;
+    if (m_1 != NULL) {
+      Val h_1 = table_get(m_1, SYM_AT_EQ);
+      if (IS_PTR(h_1) && (((ObjHeader *)AS_PTR(h_1))->type == OBJ_CLOSURE)) {
+        res_3 = (ObjClosure *)AS_PTR(h_1);
+      }
+    }
+    h = res_3;
   }
   ObjClosure *h_1 = h;
   if (h_1 != NULL) {
     Val av[2] = { a, b };
-    return (int)!IS_FALSY(call_hook(h_1, av, 2, roots));
+    Val *ap = av;
+    GcRoots *rv = roots;
+    if (g_hook_call == NULL) {
+      vm_error("internal: no hook caller");
+    }
+    Val res_2 = V_NIL;
+    if (rv != NULL) {
+      Val *fp_p = rv->fp;
+      uint32_t ext = rv->extent;
+      gc_push_roots(rv);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+      t_unwind = &unw;
+      res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+    }
+    return (int)!IS_FALSY(res_2);
   }
   Val r;
   if (prim_fold2(PRIM_EQ, a, b, &r) != 0) {
@@ -363,74 +680,113 @@ int vm_vals_eq(Val a, Val b, GcRoots *roots) {
 }
 
 Val vm_to_str(Val v, GcRoots *roots) {
-  ObjClosure *h = find_hook(v, SYM_AT_STR);
+  Val vv = v;
+  ObjTable *res = NULL;
+  if (IS_PTR(vv)) {
+    ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+    if (h->type == OBJ_TABLE) {
+      res = shape_meta(h->aux);
+    } else {
+      if (h->type == OBJ_GROW) {
+        res = ((ObjGrow *)h)->meta;
+      }
+    }
+  }
+  ObjTable *m = res;
+  ObjClosure *res_1 = NULL;
+  if (m != NULL) {
+    Val h = table_get(m, SYM_AT_STR);
+    if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+      res_1 = (ObjClosure *)AS_PTR(h);
+    }
+  }
+  ObjClosure *h = res_1;
   if (h != NULL) {
-    return call_hook(h, &v, 1, roots);
+    Val *ap = &v;
+    GcRoots *rv = roots;
+    if (g_hook_call == NULL) {
+      vm_error("internal: no hook caller");
+    }
+    Val res_2 = V_NIL;
+    if (rv != NULL) {
+      Val *fp_p = rv->fp;
+      uint32_t ext = rv->extent;
+      gc_push_roots(rv);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+      t_unwind = &unw;
+      res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+    }
+    return res_2;
   }
   return v;
 }
 
 void vm_print_m(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
-  ObjClosure *h = find_hook(v, SYM_AT_STR);
+  Val vv = v;
+  ObjTable *res = NULL;
+  if (IS_PTR(vv)) {
+    ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+    if (h->type == OBJ_TABLE) {
+      res = shape_meta(h->aux);
+    } else {
+      if (h->type == OBJ_GROW) {
+        res = ((ObjGrow *)h)->meta;
+      }
+    }
+  }
+  ObjTable *m = res;
+  ObjClosure *res_1 = NULL;
+  if (m != NULL) {
+    Val h = table_get(m, SYM_AT_STR);
+    if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+      res_1 = (ObjClosure *)AS_PTR(h);
+    }
+  }
+  ObjClosure *h = res_1;
   if (h != NULL) {
     GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
     GcRoots *r = (regs != NULL) ? &_r : (GcRoots *)NULL;
-    v = call_hook(h, &v, 1, r);
+    Val *ap = &v;
+    if (g_hook_call == NULL) {
+      vm_error("internal: no hook caller");
+    }
+    Val res_2 = V_NIL;
+    if (r != NULL) {
+      Val *fp_p = r->fp;
+      uint32_t ext_1 = r->extent;
+      gc_push_roots(r);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+      t_unwind = &unw;
+      res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+    }
+    v = res_2;
   }
   vm_print(v);
 }
 
-static int is_public_sym(uint32_t sym) {
-  return (int)((g_prog != NULL) && (sym < g_prog->nsyms) && (g_prog->syms[sym][0] != '@'));
-}
-
-static Val proto_get(Val o, ObjTable *m, uint32_t sym, GcRoots *roots) {
-  int pub = is_public_sym(sym);
-  for (int i = 0; i < 16; i++) {
-    if ((m == NULL) || (m == g_meta_type)) {
-      return V_NIL;
-    }
-    if (pub != 0) {
-      int midx = shape_find(m->h.aux, sym);
-      if (midx >= 0) {
-        return (midx < (int)TABLE_INLINE) ? m->slot[midx] : m->ext->v[midx - (int)TABLE_INLINE];
-      }
-    }
-    Val g = table_get(m, SYM_AT_GET);
-    if (!IS_PTR(g)) {
-      return V_NIL;
-    }
-    ObjHeader *gh = (ObjHeader *)AS_PTR(g);
-    if (gh->type == OBJ_TABLE) {
-      ObjTable *gt = (ObjTable *)gh;
-      if ((pub != 0) || (shape_meta(gt->h.aux) != g_meta_type)) {
-        int idx = shape_find(gt->h.aux, sym);
-        if (idx >= 0) {
-          return (idx < (int)TABLE_INLINE) ? gt->slot[idx] : gt->ext->v[idx - (int)TABLE_INLINE];
-        }
-      }
-      if (gt == m) {
-        return V_NIL;
-      }
-      ObjTable *gm = shape_meta(gt->h.aux);
-      m = ((gm != NULL) && (gm != g_meta_type)) ? gm : (shape_find(gt->h.aux, SYM_AT_GET) >= 0) ? gt : (ObjTable *)NULL;
-      continue;
-    }
-    if (gh->type == OBJ_CLOSURE) {
-      Val av[2] = { o, asm_sym_str(sym) };
-      return call_hook((ObjClosure *)gh, av, 2, roots);
-    }
-    return V_NIL;
-  }
-  if (m != NULL) {
-    vm_error("@get prototype chain too deep");
-  }
-  return V_NIL;
-}
-
 Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
   if (sym == SYM_META) {
-    ObjTable *m = val_meta(o);
+    Val vv = o;
+    ObjTable *res = NULL;
+    if (IS_PTR(vv)) {
+      ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+      if (h->type == OBJ_TABLE) {
+        res = shape_meta(h->aux);
+      } else {
+        if (h->type == OBJ_GROW) {
+          res = ((ObjGrow *)h)->meta;
+        }
+      }
+    }
+    ObjTable *m = res;
     return (m != NULL) ? MKPTR(m) : V_NIL;
   }
   GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
@@ -444,15 +800,104 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
         return fv;
       }
     }
-    const char *nm = (const char *)g_prog->syms[sym];
-    if (strcmp(nm, "len") == 0) {
+    if (sym == FSYM_LEN) {
       return MKINT((int32_t)g->len);
     }
-    if (strcmp(nm, "cap") == 0) {
+    if (sym == FSYM_CAP) {
       return MKINT((int32_t)g->cap);
     }
     if (g->meta != NULL) {
-      Val pv = proto_get(o, g->meta, sym, r);
+      Val ov = o;
+      ObjTable *mv = g->meta;
+      uint32_t sv = sym;
+      int pub = (int)(sym_name(sv)[0] != '@');
+      Val out = V_NIL;
+      ObjTable *cur = mv;
+      int done = 0;
+      for (int i = 0; i < 16; i++) {
+        if ((cur == NULL) || (cur == g_meta_type)) {
+          done = 1;
+          break;
+        }
+        if (pub != 0) {
+          int i_1 = shape_find(cur->h.aux, sv);
+          if ((i_1 >= 0) != 0) {
+            done = 1;
+            if (1 != 0) {
+              out = (i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL;
+            } else {
+            }
+            break;
+          }
+        }
+        int i_1 = shape_find(cur->h.aux, (uint32_t)SYM_AT_GET);
+        if ((i_1 >= 0) == 0) {
+          done = 1;
+          break;
+        }
+        if (1 == 0) {
+          done = 1;
+          break;
+        }
+        bool is_tbl = IS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL) && (((ObjHeader *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL))->type == OBJ_TABLE);
+        if (!is_tbl) {
+          done = 1;
+          if (IS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL) && (((ObjHeader *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL))->type == OBJ_CLOSURE)) {
+            Val av[2] = { ov, sym_str_val(sv) };
+            ObjClosure *hv = (ObjClosure *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL);
+            Val *ap = av;
+            if (g_hook_call == NULL) {
+              vm_error("internal: no hook caller");
+            }
+            Val res = V_NIL;
+            if (r != NULL) {
+              Val *fp_p = r->fp;
+              uint32_t ext_1 = r->extent;
+              gc_push_roots(r);
+              UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+              t_unwind = &unw;
+              res = (Val)g_hook_call(hv, ap, 2, fp_p, ext_1);
+              t_unwind = unw.prev;
+              gc_pop_roots();
+            } else {
+              res = (Val)g_hook_call(hv, ap, 2, NULL, 0);
+            }
+            out = res;
+          }
+          break;
+        }
+        ObjTable *proto = (ObjTable *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL);
+        if ((pub != 0) || (shape_meta(proto->h.aux) != g_meta_type)) {
+          int i_2 = shape_find(proto->h.aux, sv);
+          if ((i_2 >= 0) != 0) {
+            done = 1;
+            if (1 != 0) {
+              out = (i_2 >= 0) ? ((i_2 < (int)TABLE_INLINE) ? proto->slot[i_2] : proto->ext->v[i_2 - (int)TABLE_INLINE]) : V_NIL;
+            } else {
+            }
+            break;
+          }
+        }
+        if (proto == cur) {
+          done = 1;
+          break;
+        }
+        ObjTable *pm = shape_meta(proto->h.aux);
+        if ((pm != NULL) && (pm != g_meta_type)) {
+          cur = pm;
+        } else {
+          if (shape_find(proto->h.aux, SYM_AT_GET) >= 0) {
+            cur = proto;
+          } else {
+            done = 1;
+            break;
+          }
+        }
+      }
+      if (done == 0) {
+        vm_error("@get prototype chain too deep");
+      }
+      Val pv = out;
       if (pv != V_NIL) {
         return pv;
       }
@@ -462,13 +907,110 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
     }
     return V_NIL;
   }
-  ObjTable *t = expect_table(o, "read", sym);
+  Val ov = o;
+  uint32_t sv = sym;
+  if (!(IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_TABLE))) {
+    vm_error("attempt to %s field '%s' of %s", "read", sym_name(sv), val_type_name(ov));
+  }
+  ObjTable *t = (ObjTable *)AS_PTR(ov);
   int idx = shape_find(t->h.aux, sym);
   if (idx >= 0) {
     return (idx < (int)TABLE_INLINE) ? t->slot[idx] : t->ext->v[idx - (int)TABLE_INLINE];
   }
   ObjTable *m = shape_meta(t->h.aux);
-  return (m != NULL) ? proto_get(o, m, sym, r) : V_NIL;
+  if (m != NULL) {
+    Val ov_1 = o;
+    uint32_t sv_1 = sym;
+    int pub = (int)(sym_name(sv_1)[0] != '@');
+    Val out = V_NIL;
+    ObjTable *cur = m;
+    int done = 0;
+    for (int i = 0; i < 16; i++) {
+      if ((cur == NULL) || (cur == g_meta_type)) {
+        done = 1;
+        break;
+      }
+      if (pub != 0) {
+        int i_1 = shape_find(cur->h.aux, sv_1);
+        if ((i_1 >= 0) != 0) {
+          done = 1;
+          if (1 != 0) {
+            out = (i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL;
+          } else {
+          }
+          break;
+        }
+      }
+      int i_1 = shape_find(cur->h.aux, (uint32_t)SYM_AT_GET);
+      if ((i_1 >= 0) == 0) {
+        done = 1;
+        break;
+      }
+      if (1 == 0) {
+        done = 1;
+        break;
+      }
+      bool is_tbl = IS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL) && (((ObjHeader *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL))->type == OBJ_TABLE);
+      if (!is_tbl) {
+        done = 1;
+        if (IS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL) && (((ObjHeader *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL))->type == OBJ_CLOSURE)) {
+          Val av[2] = { ov_1, sym_str_val(sv_1) };
+          ObjClosure *hv = (ObjClosure *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL);
+          Val *ap = av;
+          if (g_hook_call == NULL) {
+            vm_error("internal: no hook caller");
+          }
+          Val res = V_NIL;
+          if (r != NULL) {
+            Val *fp_p = r->fp;
+            uint32_t ext_1 = r->extent;
+            gc_push_roots(r);
+            UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+            t_unwind = &unw;
+            res = (Val)g_hook_call(hv, ap, 2, fp_p, ext_1);
+            t_unwind = unw.prev;
+            gc_pop_roots();
+          } else {
+            res = (Val)g_hook_call(hv, ap, 2, NULL, 0);
+          }
+          out = res;
+        }
+        break;
+      }
+      ObjTable *proto = (ObjTable *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL);
+      if ((pub != 0) || (shape_meta(proto->h.aux) != g_meta_type)) {
+        int i_2 = shape_find(proto->h.aux, sv_1);
+        if ((i_2 >= 0) != 0) {
+          done = 1;
+          if (1 != 0) {
+            out = (i_2 >= 0) ? ((i_2 < (int)TABLE_INLINE) ? proto->slot[i_2] : proto->ext->v[i_2 - (int)TABLE_INLINE]) : V_NIL;
+          } else {
+          }
+          break;
+        }
+      }
+      if (proto == cur) {
+        done = 1;
+        break;
+      }
+      ObjTable *pm = shape_meta(proto->h.aux);
+      if ((pm != NULL) && (pm != g_meta_type)) {
+        cur = pm;
+      } else {
+        if (shape_find(proto->h.aux, SYM_AT_GET) >= 0) {
+          cur = proto;
+        } else {
+          done = 1;
+          break;
+        }
+      }
+    }
+    if (done == 0) {
+      vm_error("@get prototype chain too deep");
+    }
+    return out;
+  }
+  return V_NIL;
 }
 
 Val vm_getf(uint32_t sym, Val o) {
@@ -481,24 +1023,138 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
   uint32_t sym = sym_of_prim(p);
   if ((p == PRIM_EQ) || (p == PRIM_NE)) {
     if ((a != V_NIL) && (b != V_NIL) && (a != V_TRUE) && (a != V_FALSE) && (b != V_TRUE) && (b != V_FALSE)) {
-      ObjClosure *h = find_hook(a, sym);
+      Val vv = a;
+      ObjTable *res = NULL;
+      if (IS_PTR(vv)) {
+        ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+        if (h->type == OBJ_TABLE) {
+          res = shape_meta(h->aux);
+        } else {
+          if (h->type == OBJ_GROW) {
+            res = ((ObjGrow *)h)->meta;
+          }
+        }
+      }
+      ObjTable *m = res;
+      ObjClosure *res_1 = NULL;
+      if (m != NULL) {
+        Val h = table_get(m, sym);
+        if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+          res_1 = (ObjClosure *)AS_PTR(h);
+        }
+      }
+      ObjClosure *h = res_1;
       if (h == NULL) {
-        h = find_hook(b, sym);
+        Val vv_1 = b;
+        ObjTable *res_2 = NULL;
+        if (IS_PTR(vv_1)) {
+          ObjHeader *h_1 = (ObjHeader *)AS_PTR(vv_1);
+          if (h_1->type == OBJ_TABLE) {
+            res_2 = shape_meta(h_1->aux);
+          } else {
+            if (h_1->type == OBJ_GROW) {
+              res_2 = ((ObjGrow *)h_1)->meta;
+            }
+          }
+        }
+        ObjTable *m_1 = res_2;
+        ObjClosure *res_3 = NULL;
+        if (m_1 != NULL) {
+          Val h_1 = table_get(m_1, sym);
+          if (IS_PTR(h_1) && (((ObjHeader *)AS_PTR(h_1))->type == OBJ_CLOSURE)) {
+            res_3 = (ObjClosure *)AS_PTR(h_1);
+          }
+        }
+        h = res_3;
       }
       ObjClosure *h_1 = h;
       if (h_1 != NULL) {
         Val av[2] = { a, b };
-        return call_hook(h_1, av, 2, r);
+        Val *ap = av;
+        if (g_hook_call == NULL) {
+          vm_error("internal: no hook caller");
+        }
+        Val res_2 = V_NIL;
+        if (r != NULL) {
+          Val *fp_p = r->fp;
+          uint32_t ext_1 = r->extent;
+          gc_push_roots(r);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+          t_unwind = &unw;
+          res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+        }
+        return res_2;
       }
       if (p == PRIM_NE) {
-        ObjClosure *h_2 = find_hook(a, SYM_AT_EQ);
+        Val vv_1 = a;
+        ObjTable *res_2 = NULL;
+        if (IS_PTR(vv_1)) {
+          ObjHeader *h_2 = (ObjHeader *)AS_PTR(vv_1);
+          if (h_2->type == OBJ_TABLE) {
+            res_2 = shape_meta(h_2->aux);
+          } else {
+            if (h_2->type == OBJ_GROW) {
+              res_2 = ((ObjGrow *)h_2)->meta;
+            }
+          }
+        }
+        ObjTable *m_1 = res_2;
+        ObjClosure *res_3 = NULL;
+        if (m_1 != NULL) {
+          Val h_2 = table_get(m_1, SYM_AT_EQ);
+          if (IS_PTR(h_2) && (((ObjHeader *)AS_PTR(h_2))->type == OBJ_CLOSURE)) {
+            res_3 = (ObjClosure *)AS_PTR(h_2);
+          }
+        }
+        ObjClosure *h_2 = res_3;
         if (h_2 == NULL) {
-          h_2 = find_hook(b, SYM_AT_EQ);
+          Val vv_2 = b;
+          ObjTable *res_4 = NULL;
+          if (IS_PTR(vv_2)) {
+            ObjHeader *h_3 = (ObjHeader *)AS_PTR(vv_2);
+            if (h_3->type == OBJ_TABLE) {
+              res_4 = shape_meta(h_3->aux);
+            } else {
+              if (h_3->type == OBJ_GROW) {
+                res_4 = ((ObjGrow *)h_3)->meta;
+              }
+            }
+          }
+          ObjTable *m_2 = res_4;
+          ObjClosure *res_5 = NULL;
+          if (m_2 != NULL) {
+            Val h_3 = table_get(m_2, SYM_AT_EQ);
+            if (IS_PTR(h_3) && (((ObjHeader *)AS_PTR(h_3))->type == OBJ_CLOSURE)) {
+              res_5 = (ObjClosure *)AS_PTR(h_3);
+            }
+          }
+          h_2 = res_5;
         }
         ObjClosure *heq = h_2;
         if (heq != NULL) {
           Val av[2] = { a, b };
-          return MKBOOL(IS_FALSY(call_hook(heq, av, 2, r)));
+          Val *ap = av;
+          if (g_hook_call == NULL) {
+            vm_error("internal: no hook caller");
+          }
+          Val res_4 = V_NIL;
+          if (r != NULL) {
+            Val *fp_p = r->fp;
+            uint32_t ext_1 = r->extent;
+            gc_push_roots(r);
+            UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+            t_unwind = &unw;
+            res_4 = (Val)g_hook_call(heq, ap, 2, fp_p, ext_1);
+            t_unwind = unw.prev;
+            gc_pop_roots();
+          } else {
+            res_4 = (Val)g_hook_call(heq, ap, 2, NULL, 0);
+          }
+          return MKBOOL(IS_FALSY(res_4));
         }
       }
     }
@@ -509,14 +1165,71 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
     return vm_prim2(p, a, b);
   }
   if (p == PRIM_CONCAT) {
-    ObjClosure *h = find_hook(a, SYM_AT_CONCAT);
+    Val vv = a;
+    ObjTable *res = NULL;
+    if (IS_PTR(vv)) {
+      ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+      if (h->type == OBJ_TABLE) {
+        res = shape_meta(h->aux);
+      } else {
+        if (h->type == OBJ_GROW) {
+          res = ((ObjGrow *)h)->meta;
+        }
+      }
+    }
+    ObjTable *m = res;
+    ObjClosure *res_1 = NULL;
+    if (m != NULL) {
+      Val h = table_get(m, SYM_AT_CONCAT);
+      if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+        res_1 = (ObjClosure *)AS_PTR(h);
+      }
+    }
+    ObjClosure *h = res_1;
     if (h == NULL) {
-      h = find_hook(b, SYM_AT_CONCAT);
+      Val vv_1 = b;
+      ObjTable *res_2 = NULL;
+      if (IS_PTR(vv_1)) {
+        ObjHeader *h_1 = (ObjHeader *)AS_PTR(vv_1);
+        if (h_1->type == OBJ_TABLE) {
+          res_2 = shape_meta(h_1->aux);
+        } else {
+          if (h_1->type == OBJ_GROW) {
+            res_2 = ((ObjGrow *)h_1)->meta;
+          }
+        }
+      }
+      ObjTable *m_1 = res_2;
+      ObjClosure *res_3 = NULL;
+      if (m_1 != NULL) {
+        Val h_1 = table_get(m_1, SYM_AT_CONCAT);
+        if (IS_PTR(h_1) && (((ObjHeader *)AS_PTR(h_1))->type == OBJ_CLOSURE)) {
+          res_3 = (ObjClosure *)AS_PTR(h_1);
+        }
+      }
+      h = res_3;
     }
     ObjClosure *h_1 = h;
     if (h_1 != NULL) {
       Val av[2] = { a, b };
-      return call_hook(h_1, av, 2, r);
+      Val *ap = av;
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      Val res_2 = V_NIL;
+      if (r != NULL) {
+        Val *fp_p = r->fp;
+        uint32_t ext_1 = r->extent;
+        gc_push_roots(r);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+        t_unwind = &unw;
+        res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+      }
+      return res_2;
     }
     vm_error("attempt to concatenate unsupported values");
   }
@@ -524,24 +1237,119 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
   if (prim_fold2(p, a, b, &out) != 0) {
     return out;
   }
-  ObjClosure *h = find_hook(a, sym);
+  Val vv = a;
+  ObjTable *res = NULL;
+  if (IS_PTR(vv)) {
+    ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+    if (h->type == OBJ_TABLE) {
+      res = shape_meta(h->aux);
+    } else {
+      if (h->type == OBJ_GROW) {
+        res = ((ObjGrow *)h)->meta;
+      }
+    }
+  }
+  ObjTable *m = res;
+  ObjClosure *res_1 = NULL;
+  if (m != NULL) {
+    Val h = table_get(m, sym);
+    if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+      res_1 = (ObjClosure *)AS_PTR(h);
+    }
+  }
+  ObjClosure *h = res_1;
   if (h == NULL) {
-    h = find_hook(b, sym);
+    Val vv_1 = b;
+    ObjTable *res_2 = NULL;
+    if (IS_PTR(vv_1)) {
+      ObjHeader *h_1 = (ObjHeader *)AS_PTR(vv_1);
+      if (h_1->type == OBJ_TABLE) {
+        res_2 = shape_meta(h_1->aux);
+      } else {
+        if (h_1->type == OBJ_GROW) {
+          res_2 = ((ObjGrow *)h_1)->meta;
+        }
+      }
+    }
+    ObjTable *m_1 = res_2;
+    ObjClosure *res_3 = NULL;
+    if (m_1 != NULL) {
+      Val h_1 = table_get(m_1, sym);
+      if (IS_PTR(h_1) && (((ObjHeader *)AS_PTR(h_1))->type == OBJ_CLOSURE)) {
+        res_3 = (ObjClosure *)AS_PTR(h_1);
+      }
+    }
+    h = res_3;
   }
   ObjClosure *h_1 = h;
   if (h_1 != NULL) {
     Val av[2] = { a, b };
-    return call_hook(h_1, av, 2, r);
+    Val *ap = av;
+    if (g_hook_call == NULL) {
+      vm_error("internal: no hook caller");
+    }
+    Val res_2 = V_NIL;
+    if (r != NULL) {
+      Val *fp_p = r->fp;
+      uint32_t ext_1 = r->extent;
+      gc_push_roots(r);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+      t_unwind = &unw;
+      res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+    }
+    return res_2;
   }
   return vm_prim2(p, a, b);
 }
 
 Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
   if (p == PRIM_NOT) {
-    ObjClosure *h = find_hook(a, SYM_AT_NOT);
+    Val vv = a;
+    ObjTable *res = NULL;
+    if (IS_PTR(vv)) {
+      ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+      if (h->type == OBJ_TABLE) {
+        res = shape_meta(h->aux);
+      } else {
+        if (h->type == OBJ_GROW) {
+          res = ((ObjGrow *)h)->meta;
+        }
+      }
+    }
+    ObjTable *m = res;
+    ObjClosure *res_1 = NULL;
+    if (m != NULL) {
+      Val h = table_get(m, SYM_AT_NOT);
+      if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+        res_1 = (ObjClosure *)AS_PTR(h);
+      }
+    }
+    ObjClosure *h = res_1;
     if (h != NULL) {
       GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
-      return call_hook(h, &a, 1, (regs != NULL) ? &_r : (GcRoots *)NULL);
+      Val *ap = &a;
+      GcRoots *rv = (regs != NULL) ? &_r : (GcRoots *)NULL;
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      Val res_2 = V_NIL;
+      if (rv != NULL) {
+        Val *fp_p = rv->fp;
+        uint32_t ext_1 = rv->extent;
+        gc_push_roots(rv);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+        t_unwind = &unw;
+        res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+      }
+      return res_2;
     }
   }
   Val out;
@@ -549,139 +1357,102 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
     return out;
   }
   if ((p == PRIM_NEG) || (p == PRIM_BNOT)) {
-    ObjClosure *h = find_hook(a, (p == PRIM_NEG) ? SYM_AT_NEG : SYM_AT_BNOT);
+    Val vv = a;
+    ObjTable *res = NULL;
+    if (IS_PTR(vv)) {
+      ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+      if (h->type == OBJ_TABLE) {
+        res = shape_meta(h->aux);
+      } else {
+        if (h->type == OBJ_GROW) {
+          res = ((ObjGrow *)h)->meta;
+        }
+      }
+    }
+    ObjTable *m = res;
+    ObjClosure *res_1 = NULL;
+    if (m != NULL) {
+      Val h = table_get(m, (p == PRIM_NEG) ? SYM_AT_NEG : SYM_AT_BNOT);
+      if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+        res_1 = (ObjClosure *)AS_PTR(h);
+      }
+    }
+    ObjClosure *h = res_1;
     if (h != NULL) {
       GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
-      return call_hook(h, &a, 1, (regs != NULL) ? &_r : (GcRoots *)NULL);
+      Val *ap = &a;
+      GcRoots *rv = (regs != NULL) ? &_r : (GcRoots *)NULL;
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      Val res_2 = V_NIL;
+      if (rv != NULL) {
+        Val *fp_p = rv->fp;
+        uint32_t ext_1 = rv->extent;
+        gc_push_roots(rv);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+        t_unwind = &unw;
+        res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+      }
+      return res_2;
     }
   }
   return vm_prim1(p, a);
-}
-
-static int type_matches(Val v, Val ty, GcRoots *roots) {
-  int pid = type_prim_id(ty);
-  if (pid >= 0) {
-    switch (pid) {
-      case TY_VAL: {
-        return 1;
-      }
-      case TY_INT: {
-        return (int)IS_INT(v);
-      }
-      case TY_DBL: {
-        return (int)IS_DBL(v);
-      }
-      case TY_NIL: {
-        return (int)(v == V_NIL);
-      }
-      case TY_BOOL: {
-        return (int)((v == V_TRUE) || (v == V_FALSE));
-      }
-      case TY_FN: {
-        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_CLOSURE));
-      }
-      case TY_TABLE: {
-        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE));
-      }
-      case TY_GROW: {
-        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW));
-      }
-      case TY_ACTOR: {
-        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_ACTOR));
-      }
-      case TY_STR: {
-        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8));
-      }
-      case TY_VOID: {
-        return (int)(v == V_NIL);
-      }
-      case TY_CPTR: {
-        return (int)IS_CPTR(v);
-      }
-      default: {
-        return 0;
-      }
-    }
-  }
-  if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE)) {
-    ObjTable *tt = (ObjTable *)AS_PTR(ty);
-    if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type)) {
-      Val cv = table_get(tt, SYM_AT_CHECK);
-      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
-        Val av[2] = { ty, v };
-        return (int)!IS_FALSY(call_hook((ObjClosure *)AS_PTR(cv), av, 2, roots));
-      }
-      return (int)(val_meta(v) == tt);
-    }
-    ObjClosure *chk = find_hook(ty, SYM_AT_CHECK);
-    if (chk == NULL) {
-      Val cv = table_get(tt, SYM_AT_CHECK);
-      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
-        chk = (ObjClosure *)AS_PTR(cv);
-      }
-    }
-    if (chk != NULL) {
-      Val av[2] = { ty, v };
-      return (int)!IS_FALSY(call_hook(chk, av, 2, roots));
-    }
-    if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE))) {
-      return 0;
-    }
-    ObjTable *vt = (ObjTable *)AS_PTR(v);
-    uint32_t tsh = tt->h.aux;
-    uint32_t nf = shape_nfields(tsh);
-    for (uint32_t i = (uint32_t)0; i < nf; i++) {
-      uint32_t sym = shape_field_sym(tsh, (int)i);
-      Val fty = ((int)i < (int)TABLE_INLINE) ? tt->slot[(int)i] : tt->ext->v[(int)i - (int)TABLE_INLINE];
-      int fidx = shape_find(vt->h.aux, sym);
-      if (fidx < 0) {
-        return 0;
-      }
-      if (type_matches((fidx < (int)TABLE_INLINE) ? vt->slot[fidx] : vt->ext->v[fidx - (int)TABLE_INLINE], fty, roots) == 0) {
-        return 0;
-      }
-    }
-    return 1;
-  }
-  vm_error("invalid type value in type check");
-  return 0;
-}
-
-int type_matches_fast(Val v, Val ty) {
-  return type_matches(v, ty, NULL);
-}
-
-Val vm_is_type(Val v, Val ty, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
-  GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
-  return MKBOOL(type_matches(v, ty, (regs != NULL) ? &_r : (GcRoots *)NULL));
-}
-
-Val vm_check_type(Val v, Val ty, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
-  GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
-  if (type_matches(v, ty, (regs != NULL) ? &_r : (GcRoots *)NULL) == 0) {
-    char buf[64];
-    vm_format(v, buf, sizeof(buf));
-    if (type_prim_id(ty) >= 0) {
-      Val nm = table_get((ObjTable *)AS_PTR(ty), asm_intern_sym("name"));
-      if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nm))->h.aux == GK_U8)) {
-        vm_error("type check failed: expected %s, got %s", (const char *)((ObjGrow *)AS_PTR(nm))->data, buf);
-      }
-    }
-    vm_error("type check failed: value %s does not match type", buf);
-  }
-  return v;
 }
 
 Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
   GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
   GcRoots *r = (regs != NULL) ? &_r : (GcRoots *)NULL;
   if (IS_PTR(callee) && (((ObjHeader *)AS_PTR(callee))->type == OBJ_CLOSURE)) {
-    return call_hook((ObjClosure *)AS_PTR(callee), regs, (int)nargs, r);
+    ObjClosure *hv = (ObjClosure *)AS_PTR(callee);
+    Val *ap = regs;
+    int na = (int)nargs;
+    if (g_hook_call == NULL) {
+      vm_error("internal: no hook caller");
+    }
+    Val res = V_NIL;
+    if (r != NULL) {
+      Val *fp_p = r->fp;
+      uint32_t ext_1 = r->extent;
+      gc_push_roots(r);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+      t_unwind = &unw;
+      res = (Val)g_hook_call(hv, ap, na, fp_p, ext_1);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      res = (Val)g_hook_call(hv, ap, na, NULL, 0);
+    }
+    return res;
   }
   if (IS_PTR(callee) && (((ObjHeader *)AS_PTR(callee))->type == OBJ_ACTOR)) {
     return vm_call_actor((ObjActor *)AS_PTR(callee), regs, (int)nargs, r);
   }
-  ObjClosure *h = find_hook(callee, SYM_AT_CALL);
+  Val vv = callee;
+  ObjTable *res = NULL;
+  if (IS_PTR(vv)) {
+    ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+    if (h->type == OBJ_TABLE) {
+      res = shape_meta(h->aux);
+    } else {
+      if (h->type == OBJ_GROW) {
+        res = ((ObjGrow *)h)->meta;
+      }
+    }
+  }
+  ObjTable *m = res;
+  ObjClosure *res_1 = NULL;
+  if (m != NULL) {
+    Val h = table_get(m, SYM_AT_CALL);
+    if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+      res_1 = (ObjClosure *)AS_PTR(h);
+    }
+  }
+  ObjClosure *h = res_1;
   if (h == NULL) {
     vm_error("attempt to call %s (not a function)", val_type_name(callee));
   }
@@ -693,7 +1464,25 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
   for (uint32_t i = (uint32_t)0; i < nargs; i++) {
     av[i + 1] = regs[i];
   }
-  return call_hook(h, av, (int)nargs + 1, r);
+  Val *ap = av;
+  int na = (int)nargs + 1;
+  if (g_hook_call == NULL) {
+    vm_error("internal: no hook caller");
+  }
+  Val res_2 = V_NIL;
+  if (r != NULL) {
+    Val *fp_p = r->fp;
+    uint32_t ext_1 = r->extent;
+    gc_push_roots(r);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+    t_unwind = &unw;
+    res_2 = (Val)g_hook_call(h, ap, na, fp_p, ext_1);
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    res_2 = (Val)g_hook_call(h, ap, na, NULL, 0);
+  }
+  return res_2;
 }
 
 static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int raw_set) {
@@ -719,32 +1508,120 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
       g->meta = (ObjTable *)AS_PTR(vp[0]);
       return;
     }
-    ObjClosure *h = find_hook(op[0], SYM_AT_SET);
+    Val vv = op[0];
+    ObjTable *res = NULL;
+    if (IS_PTR(vv)) {
+      ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+      if (h->type == OBJ_TABLE) {
+        res = shape_meta(h->aux);
+      } else {
+        if (h->type == OBJ_GROW) {
+          res = ((ObjGrow *)h)->meta;
+        }
+      }
+    }
+    ObjTable *m = res;
+    ObjClosure *res_1 = NULL;
+    if (m != NULL) {
+      Val h = table_get(m, SYM_AT_SET);
+      if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+        res_1 = (ObjClosure *)AS_PTR(h);
+      }
+    }
+    ObjClosure *h = res_1;
     if (h != NULL) {
-      Val av[3] = { op[0], asm_sym_str(sym), vp[0] };
-      call_hook(h, av, 3, roots);
+      Val av[3] = { op[0], sym_str_val(sym), vp[0] };
+      Val *ap = av;
+      GcRoots *rv = roots;
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      Val res_2 = V_NIL;
+      if (rv != NULL) {
+        Val *fp_p = rv->fp;
+        uint32_t ext = rv->extent;
+        gc_push_roots(rv);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+        t_unwind = &unw;
+        res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
+      }
+      Val r = res_2;
+      (void)r;
       return;
     }
-    vm_error("attempt to write field '%s' of %s", g_prog->syms[sym], val_type_name(op[0]));
+    vm_error("attempt to write field '%s' of %s", sym_name(sym), val_type_name(op[0]));
   }
-  ObjTable *t = expect_table(op[0], "write", sym);
+  Val ov = op[0];
+  uint32_t sv = sym;
+  if (!(IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_TABLE))) {
+    vm_error("attempt to %s field '%s' of %s", "write", sym_name(sv), val_type_name(ov));
+  }
+  ObjTable *t = (ObjTable *)AS_PTR(ov);
   if (sym == SYM_META) {
+    uint32_t ns = t->h.aux;
     if (vp[0] == V_NIL) {
-      t->h.aux = shape_set_meta(t->h.aux, NULL);
-      return;
+      ns = shape_set_meta(t->h.aux, NULL);
+    } else {
+      if (!(IS_PTR(vp[0]) && (((ObjHeader *)AS_PTR(vp[0]))->type == OBJ_TABLE))) {
+        vm_error("metatable must be a table or nil");
+      }
+      ns = shape_set_meta(t->h.aux, (ObjTable *)AS_PTR(vp[0]));
     }
-    if (!(IS_PTR(vp[0]) && (((ObjHeader *)AS_PTR(vp[0]))->type == OBJ_TABLE))) {
-      vm_error("metatable must be a table or nil");
+    if (ns != t->h.aux) {
+      g_vm.shape_epoch = g_vm.shape_epoch + (uint32_t)1;
     }
-    t->h.aux = shape_set_meta(t->h.aux, (ObjTable *)AS_PTR(vp[0]));
+    t->h.aux = ns;
     return;
   }
   int idx = shape_find(t->h.aux, sym);
   if ((idx < 0) && (raw_set == 0)) {
-    ObjClosure *h = find_hook(op[0], SYM_AT_SET);
+    Val vv = op[0];
+    ObjTable *res = NULL;
+    if (IS_PTR(vv)) {
+      ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+      if (h->type == OBJ_TABLE) {
+        res = shape_meta(h->aux);
+      } else {
+        if (h->type == OBJ_GROW) {
+          res = ((ObjGrow *)h)->meta;
+        }
+      }
+    }
+    ObjTable *m = res;
+    ObjClosure *res_1 = NULL;
+    if (m != NULL) {
+      Val h = table_get(m, SYM_AT_SET);
+      if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+        res_1 = (ObjClosure *)AS_PTR(h);
+      }
+    }
+    ObjClosure *h = res_1;
     if (h != NULL) {
-      Val av[3] = { op[0], asm_sym_str(sym), vp[0] };
-      call_hook(h, av, 3, roots);
+      Val av[3] = { op[0], sym_str_val(sym), vp[0] };
+      Val *ap = av;
+      GcRoots *rv = roots;
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      Val res_2 = V_NIL;
+      if (rv != NULL) {
+        Val *fp_p = rv->fp;
+        uint32_t ext = rv->extent;
+        gc_push_roots(rv);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+        t_unwind = &unw;
+        res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
+      }
+      Val r = res_2;
+      (void)r;
       return;
     }
   }
@@ -783,7 +1660,9 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
 
 void table_set_slot(Val *op, uint32_t sym, Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask) {
   Val vv = v;
-  table_set_impl(op, sym, &vv, NULL, 0);
+  GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r = (regs != NULL) ? &_r : (GcRoots *)NULL;
+  table_set_impl(op, sym, &vv, r, 0);
 }
 
 void table_set_raw(Val *op, uint32_t sym, Val v, GcRoots *roots) {
@@ -810,7 +1689,7 @@ void vm_setu(uint32_t idx, Val clo, Val v) {
 
 ObjClosure *closure_new(Proto *p) {
   ObjClosure *cl = (ObjClosure *)gc_alloc((uint32_t)sizeof(ObjClosure), NULL);
-  OBJ_INIT(&cl->h, (uint8_t)OBJ_CLOSURE, (uint32_t)0);
+  OBJ_INIT(&cl->h, (uint8_t)OBJ_CLOSURE, (uint32_t)(uint32_t)0);
   cl->proto = p;
   return cl;
 }
@@ -827,7 +1706,7 @@ ObjClosure *closure_new_upv(Proto *p) {
 
 ObjTable *table_new_unrooted(void) {
   ObjTable *t = (ObjTable *)gc_alloc(TABLE_SIZE, NULL);
-  OBJ_INIT(&t->h, (uint8_t)OBJ_TABLE, (uint32_t)0);
+  OBJ_INIT(&t->h, (uint8_t)OBJ_TABLE, (uint32_t)(uint32_t)0);
   t->ext = NULL;
   for (int i = 0; i < (int)TABLE_INLINE; i++) {
     t->slot[i] = V_NIL;
@@ -853,5 +1732,102 @@ int vm_pack_varargs(Proto *q, Val *regs, int nargs) {
   }
   regs[fixed] = gv;
   return fixed + 1;
+}
+
+ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn, int pure) {
+  Proto *p = (Proto *)calloc(1, sizeof(Proto));
+  if (p == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  snprintf(p->name, sizeof(p->name), "%s", name);
+  p->nargs = (uint8_t)nargs;
+  p->cfunc = fn;
+  p->pure = (uint8_t)pure;
+  gc_immortal_begin();
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+  t_unwind = &unw;
+  p->closure = closure_new(p);
+  t_unwind = unw.prev;
+  gc_immortal_end();
+  pthread_mutex_t *mp = &g_builtin_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw_1;
+  ProtoPtrs_push(&g_builtin_protos, p);
+  t_unwind = unw_1.prev;
+  pthread_mutex_unlock(mp);
+  return p->closure;
+}
+
+Proto **vm_builtin_protos(int *out_count) {
+  if (out_count != NULL) {
+    out_count[0] = (int)g_builtin_protos.len;
+  }
+  return g_builtin_protos.data;
+}
+
+void vm_set_field(ObjTable *t, const char *name, Val v) {
+  Val tv = MKPTR(t);
+  table_set_slot(&tv, sym_intern(name), v, NULL, NULL, 0, 0);
+}
+
+static inline void ProtoPtrs_push(ProtoPtrs *g, Proto *v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    ProtoPtrs_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+__attribute__((noinline)) static void ProtoPtrs_grow(ProtoPtrs *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(Proto *);
+  if (g->stk < 0) {
+    Proto **nd = (Proto **)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(Proto *) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  Proto **nd = (Proto **)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(Proto *));
+  }
+  g->data = nd;
+  g->cap = ncap;
 }
 

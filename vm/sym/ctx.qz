@@ -1,0 +1,263 @@
+-- vm/sym/ctx.qz — Symbolic PE Types, Unified `SymCtx`, Dual-Stack / Pool Containers & Curried Helpers
+--
+-- Pure Fat-Quartz context module (0 `static fun`s): all symbolic word predicates,
+-- context initialization, `RealIdMap`, `OidVec`, and scope queries are plain curried Quartz `fun`s.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+
+fun emit_sym_ctx () = c.within do
+  include local.vm
+  include std.stdlib
+  include std.string
+  include std.setjmp
+
+  let vm_error_stack   = c.ext_fn("vm_error_stack", fun (): c.void)
+  let g_gc_extra_roots = c.raw.lval(ptr (fun (ptr (fun (Val): void)): void), "g_gc_extra_roots")
+  let svm_sym_exit     = c.raw.lval(ptr (const void), "svm_sym_exit")
+
+  -- ---- symbolic words (curried plain Quartz helpers) ----
+  fun is_u w      = c.within do c.raw.expr(c.bool, "SYM_IS_U(" .. w._c .. ")") end
+  fun is_v w      = c.within do c.raw.expr(c.bool, "SYM_IS_V(" .. w._c .. ")") end
+  fun is_k w  = c.within do
+    let wv = w
+    c.raw.expr(c.bool, "(!SYM_IS_U(" .. wv._c .. ") && !SYM_IS_V(" .. wv._c .. "))")
+  end
+  fun mk_u loc    = c.within do c.raw.expr(Val, "SYM_U(" .. (c.u32 loc)._c .. ")") end
+  fun mk_v n      = c.within do c.raw.expr(Val, "SYM_V(" .. (c.u32 n)._c .. ")") end
+  fun payload w   = c.within do c.raw.expr(c.u32, "SYM_PAYLOAD(" .. w._c .. ")") end
+  fun slot_of t i = c.within do let tv = t; let iv = i; select(iv < TABLE_INLINE, tv.slot[iv], tv.ext.v[iv - TABLE_INLINE]) end
+
+  define U_HERE    = lit(u32, "0u")
+  define LOC_NRETS = lit(u32, "0x10008u")    -- SYM_RETS + 8
+  define LOC_HEAP  = lit(u32, "0x20000u")    -- unknown field or global living in the heap
+  define NREGS_SYM = 11
+
+  export var int sym_pe_budget = -1          -- max cumulative loop/tail/rec steps per RFn trace (-1 = unlimited)
+  export var int sym_pe_rec    = 8           -- max active same-Proto recursive inline depth (-1 = unlimited)
+
+  enum RecKind = [ RK_TABLE = 1, RK_GROW = 2, RK_CLO = 3 ]
+  enum RfKind  = [ RF_MAIN = 1, RF_GENERIC = 2, RF_SPEC = 3 ]
+  enum EndKind = [ END_LEFT = 1, END_LOOP = 2 ]
+
+  -- ---- evaluator state (PE.md §6, §7) backed by `grow_vec` & `stable_pool` ----
+  struct Fld = [ key = u32, w = Val ]
+  grow_vec FldVec = Fld
+
+  struct Rec = [
+    id = int, kind = int, real = ptr ObjHeader, escaped = int, res = int,
+    sop = int, scid = int, gkind = int, proto = ptr Proto,
+    f = FldVec
+  ]
+  grow_vec RecVec = Rec
+
+  struct GwEntry = [ key = u32, w = Val ]
+  grow_vec GwVec  = GwEntry
+  grow_vec ValVec = Val
+
+  struct St = [
+    regs = arr Val 11, slots = ValVec,
+    once = int, oid = int, epoch = u32,
+    recs = RecVec, gw = GwVec,
+    nsc = int, sc_id = arr int 32, sc_sk = arr u8 32,
+    srets = arr Val 8, snrets = Val
+  ]
+
+  struct Pend = [ pc = u32, lbl = int, st = St ]
+  grow_vec PendVec = Pend
+
+  struct Hdr = [
+    pc = u32, lbl = int, epoch = u32, resid = int,
+    iters = int, frozen = int, rmut = int,
+    snap = St, g = St, mark = int,
+    pend = PendVec, alive = int, left = int
+  ]
+  grow_vec HdrVec  = Hdr
+  grow_vec IntVec  = int
+  grow_vec U32Vec  = u32
+  grow_vec U8Vec   = u8
+  grow_vec CharVec = char
+  grow_vec StVec   = St
+
+  struct OidEntry = [ alive = int, left = int, once0 = int ]
+  grow_vec OidVec = OidEntry
+
+  struct RFn   = forward
+  struct Frame = forward
+  struct Catch = forward
+
+  complete RFn [
+    fid = int, max_loc = int, nlbl = int, proto = ptr Proto, orig = ptr Proto, kind = int,
+    nE = int, E = arr Val 8, clo = Val, done = int, walked = int, next = ptr RFn,
+    jb = jmp_buf, loc_used = arr u64 4,
+    entry_unw = ptr UnwindNode, cstk0 = CStackMark, cstk1 = CStackMark
+  ]
+  stable_pool RFnPool = RFn
+
+  complete Frame [
+    parent = ptr Frame, proto = ptr Proto, sc = ptr SymCode, fp = ptr Val, nslot = int,
+    rf = ptr RFn, top = int, top_tail = int, clo = Val, lmap = IntVec, saved = arr int 8,
+    pend = PendVec, ret = PendVec, hdr = HdrVec,
+    entry_epoch = u32, nargs = int, args = arr Val 8, spec = ptr RFn,
+    entry = St, mark = int, rmut = int, nrsv = int, cf = ptr CallFrame,
+    noreturn = int, alive = int, left = int, rlive = int, norestart = int,
+    jb = jmp_buf, entry_unw = ptr UnwindNode, cstk0 = CStackMark, cstk1 = CStackMark,
+    cx0 = ptr Catch, err0 = ptr jmp_buf, err_unw0 = ptr UnwindNode,
+    next_free = ptr Frame
+  ]
+  stable_pool FramePool = Frame
+
+  complete Catch [
+    cf_err = CatchFrame, snap = St, mark = int, rd = int, nrsv = int, epoch = u32, nl = ptr void,
+    fr = ptr Frame, cf = ptr CallFrame, alive = int, left = int, once = int, need_val = int,
+    cx0 = ptr Catch, quiet0 = int, need0 = int, regs = ptr Val
+  ]
+
+  hash_map RealIdMap = [
+    key  = ptr ObjHeader,
+    val  = int,
+    hash = fun k do hash_int64 (uintptr k) end,
+    eq   = fun a b do a == b end
+  ]
+
+  hash_map SeenMap = [
+    key  = uintptr,
+    val  = u8,
+    hash = fun k do hash_int64 k end,
+    eq   = fun a b do a == b end
+  ]
+
+  struct SymCtx = [
+    inited = int,
+    L = St,
+    fr = ptr Frame,
+    regs = ptr Val,
+    rfns = RFnPool,
+    rfn_head = ptr RFn,
+    frames = FramePool,
+    free_fr = ptr Frame,
+    nrfn = int,
+    nspec = int,
+    epoch = u32,
+    nrecid = int,
+    nsid = int,
+    oids = OidVec,
+    real_ids = RealIdMap,
+    seen = SeenMap,
+    exit = arr u64 1,
+    cx = ptr Catch,
+    abort_pe = int,
+    hook_need_val = int,
+    base = ptr Val,
+    rd = int,
+    nrsv = int,
+    gc_at = int,
+    rlive = int,
+    klive = int,
+    llive = u64,
+    after_live = int,
+    after_reg_live = int,
+    noreturn = int,
+    rf_steps = int,
+    real_mut = int,
+    rsv = arr int 16,
+    tmp = arr int 3,
+    stub_tmp = arr int 3,
+    call_sv = arr int 8,
+    atmp = arr int 8,
+    merge = ptr St,
+    mxs = ptr St,
+    mnxs = int,
+    par = ptr int,
+    npar = int
+  ]
+
+  var SymCtx g_sym = zero
+
+  -- ---- plain curried context helpers (zero `static fun`s) ----
+  fun sym_ctx_ensure () = c.within do
+    if g_sym.inited == 0 then
+      g_sym.inited         = 1
+      g_sym.L.slots        = grow_on HEAP ValVec 0
+      g_sym.L.recs         = grow_on HEAP RecVec 0
+      g_sym.L.gw           = grow_on HEAP GwVec 0
+      g_sym.rfns           = pool_on HEAP RFnPool
+      g_sym.frames         = pool_on HEAP FramePool
+      g_sym.free_fr        = null
+      g_sym.oids           = grow_on HEAP OidVec 64
+      g_sym.real_ids       = map_on HEAP RealIdMap 64
+      g_sym.seen           = map_on HEAP SeenMap 64
+      g_sym.rlive          = 255
+      g_sym.klive          = 255
+      g_sym.llive          = lit(u64, "~0ULL")
+      g_sym.after_live     = 255
+      g_sym.after_reg_live = 255
+      g_sym.gc_at          = 64
+      for i in range(0, 3) do g_sym.tmp[i] = -1; g_sym.stub_tmp[i] = -1 end
+      for i in range(0, 8) do g_sym.call_sv[i] = -1; g_sym.atmp[i] = -1 end
+    end
+  end
+
+  fun budget_hit () = c.within do int (sym_pe_budget >= 0 and g_sym.rf_steps >= sym_pe_budget) end
+
+  fun budget_trip () = c.within do
+    g_sym.L.once = 0
+    if g_sym.L.oid >= 0 and g_sym.L.oid < int (g_sym.oids.len) then
+      g_sym.oids[g_sym.L.oid].once0 = 0
+    end
+  end
+
+  fun real_id h = c.within do
+    let hh = h
+    sym_ctx_ensure ()
+    var bool added = false
+    let vp = g_sym.real_ids:get_or_put(hh, g_sym.nrecid, ref added)
+    if added then g_sym.nrecid = g_sym.nrecid + 1 end
+    vp[0]
+  end
+
+  fun new_oid once0 = c.within do
+    let o0 = once0
+    sym_ctx_ensure ()
+    let o = int (g_sym.oids.len)
+    g_sym.oids:push (OidEntry [ alive = 1, left = 0, once0 = o0 ])
+    o
+  end
+
+  fun once_at_join oid = c.within do
+    let e = ref (g_sym.oids[oid])
+    int (e.once0 != 0 and e.alive == 1 and e.left == 0)
+  end
+
+  fun active_scope sk = c.within do
+    let target = sk
+    var int res = 0
+    for i in down(g_sym.L.nsc, 0) do
+      if int (g_sym.L.sc_sk[i]) == target then res = g_sym.L.sc_id[i]; break () end
+    end
+    res
+  end
+
+  use [
+    vm_error_stack   = vm_error_stack,
+    g_gc_extra_roots = g_gc_extra_roots,
+    svm_sym_exit     = svm_sym_exit,
+    is_u             = is_u,
+    is_v             = is_v,
+    is_k             = is_k,
+    mk_u             = mk_u,
+    mk_v             = mk_v,
+    payload          = payload,
+    slot_of          = slot_of,
+    sym_ctx_ensure   = sym_ctx_ensure,
+    budget_hit       = budget_hit,
+    budget_trip      = budget_trip,
+    real_id          = real_id,
+    new_oid          = new_oid,
+    once_at_join     = once_at_join,
+    active_scope     = active_scope
+  ]
+end

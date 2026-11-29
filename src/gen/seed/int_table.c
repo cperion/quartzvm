@@ -78589,6 +78589,127 @@ Val VM_CC ih_GROW_PUSH_VAL__t2__r7(VM_IARGS);
 Val VM_CC ih_GROW_PUSH_VAL__t2__t0(VM_IARGS);
 Val VM_CC ih_GROW_PUSH_VAL__t2__t1(VM_IARGS);
 Val VM_CC ih_GROW_PUSH_VAL__t2__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r0__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r1__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r2__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r3__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r4__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r5__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r6__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__r7__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t0__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t1__t2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__r0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__r1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__r2(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__r3(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__r4(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__r5(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__r6(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__r7(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__t0(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__t1(VM_IARGS);
+Val VM_CC ih_GROW_APPEND_U8__t2__t2(VM_IARGS);
 Val VM_CC ih_GENERIC_GETI__r0__r0__r0(VM_IARGS);
 Val VM_CC ih_GENERIC_GETI__r0__r0__r1(VM_IARGS);
 Val VM_CC ih_GENERIC_GETI__r0__r0__r2(VM_IARGS);
@@ -190121,6 +190242,127 @@ const void* const uop_handler[] = {
 (const void*)ih_GROW_PUSH_VAL__t2__t0,
 (const void*)ih_GROW_PUSH_VAL__t2__t1,
 (const void*)ih_GROW_PUSH_VAL__t2__t2,
+(const void*)ih_GROW_APPEND_U8__r0__r0,
+(const void*)ih_GROW_APPEND_U8__r0__r1,
+(const void*)ih_GROW_APPEND_U8__r0__r2,
+(const void*)ih_GROW_APPEND_U8__r0__r3,
+(const void*)ih_GROW_APPEND_U8__r0__r4,
+(const void*)ih_GROW_APPEND_U8__r0__r5,
+(const void*)ih_GROW_APPEND_U8__r0__r6,
+(const void*)ih_GROW_APPEND_U8__r0__r7,
+(const void*)ih_GROW_APPEND_U8__r0__t0,
+(const void*)ih_GROW_APPEND_U8__r0__t1,
+(const void*)ih_GROW_APPEND_U8__r0__t2,
+(const void*)ih_GROW_APPEND_U8__r1__r0,
+(const void*)ih_GROW_APPEND_U8__r1__r1,
+(const void*)ih_GROW_APPEND_U8__r1__r2,
+(const void*)ih_GROW_APPEND_U8__r1__r3,
+(const void*)ih_GROW_APPEND_U8__r1__r4,
+(const void*)ih_GROW_APPEND_U8__r1__r5,
+(const void*)ih_GROW_APPEND_U8__r1__r6,
+(const void*)ih_GROW_APPEND_U8__r1__r7,
+(const void*)ih_GROW_APPEND_U8__r1__t0,
+(const void*)ih_GROW_APPEND_U8__r1__t1,
+(const void*)ih_GROW_APPEND_U8__r1__t2,
+(const void*)ih_GROW_APPEND_U8__r2__r0,
+(const void*)ih_GROW_APPEND_U8__r2__r1,
+(const void*)ih_GROW_APPEND_U8__r2__r2,
+(const void*)ih_GROW_APPEND_U8__r2__r3,
+(const void*)ih_GROW_APPEND_U8__r2__r4,
+(const void*)ih_GROW_APPEND_U8__r2__r5,
+(const void*)ih_GROW_APPEND_U8__r2__r6,
+(const void*)ih_GROW_APPEND_U8__r2__r7,
+(const void*)ih_GROW_APPEND_U8__r2__t0,
+(const void*)ih_GROW_APPEND_U8__r2__t1,
+(const void*)ih_GROW_APPEND_U8__r2__t2,
+(const void*)ih_GROW_APPEND_U8__r3__r0,
+(const void*)ih_GROW_APPEND_U8__r3__r1,
+(const void*)ih_GROW_APPEND_U8__r3__r2,
+(const void*)ih_GROW_APPEND_U8__r3__r3,
+(const void*)ih_GROW_APPEND_U8__r3__r4,
+(const void*)ih_GROW_APPEND_U8__r3__r5,
+(const void*)ih_GROW_APPEND_U8__r3__r6,
+(const void*)ih_GROW_APPEND_U8__r3__r7,
+(const void*)ih_GROW_APPEND_U8__r3__t0,
+(const void*)ih_GROW_APPEND_U8__r3__t1,
+(const void*)ih_GROW_APPEND_U8__r3__t2,
+(const void*)ih_GROW_APPEND_U8__r4__r0,
+(const void*)ih_GROW_APPEND_U8__r4__r1,
+(const void*)ih_GROW_APPEND_U8__r4__r2,
+(const void*)ih_GROW_APPEND_U8__r4__r3,
+(const void*)ih_GROW_APPEND_U8__r4__r4,
+(const void*)ih_GROW_APPEND_U8__r4__r5,
+(const void*)ih_GROW_APPEND_U8__r4__r6,
+(const void*)ih_GROW_APPEND_U8__r4__r7,
+(const void*)ih_GROW_APPEND_U8__r4__t0,
+(const void*)ih_GROW_APPEND_U8__r4__t1,
+(const void*)ih_GROW_APPEND_U8__r4__t2,
+(const void*)ih_GROW_APPEND_U8__r5__r0,
+(const void*)ih_GROW_APPEND_U8__r5__r1,
+(const void*)ih_GROW_APPEND_U8__r5__r2,
+(const void*)ih_GROW_APPEND_U8__r5__r3,
+(const void*)ih_GROW_APPEND_U8__r5__r4,
+(const void*)ih_GROW_APPEND_U8__r5__r5,
+(const void*)ih_GROW_APPEND_U8__r5__r6,
+(const void*)ih_GROW_APPEND_U8__r5__r7,
+(const void*)ih_GROW_APPEND_U8__r5__t0,
+(const void*)ih_GROW_APPEND_U8__r5__t1,
+(const void*)ih_GROW_APPEND_U8__r5__t2,
+(const void*)ih_GROW_APPEND_U8__r6__r0,
+(const void*)ih_GROW_APPEND_U8__r6__r1,
+(const void*)ih_GROW_APPEND_U8__r6__r2,
+(const void*)ih_GROW_APPEND_U8__r6__r3,
+(const void*)ih_GROW_APPEND_U8__r6__r4,
+(const void*)ih_GROW_APPEND_U8__r6__r5,
+(const void*)ih_GROW_APPEND_U8__r6__r6,
+(const void*)ih_GROW_APPEND_U8__r6__r7,
+(const void*)ih_GROW_APPEND_U8__r6__t0,
+(const void*)ih_GROW_APPEND_U8__r6__t1,
+(const void*)ih_GROW_APPEND_U8__r6__t2,
+(const void*)ih_GROW_APPEND_U8__r7__r0,
+(const void*)ih_GROW_APPEND_U8__r7__r1,
+(const void*)ih_GROW_APPEND_U8__r7__r2,
+(const void*)ih_GROW_APPEND_U8__r7__r3,
+(const void*)ih_GROW_APPEND_U8__r7__r4,
+(const void*)ih_GROW_APPEND_U8__r7__r5,
+(const void*)ih_GROW_APPEND_U8__r7__r6,
+(const void*)ih_GROW_APPEND_U8__r7__r7,
+(const void*)ih_GROW_APPEND_U8__r7__t0,
+(const void*)ih_GROW_APPEND_U8__r7__t1,
+(const void*)ih_GROW_APPEND_U8__r7__t2,
+(const void*)ih_GROW_APPEND_U8__t0__r0,
+(const void*)ih_GROW_APPEND_U8__t0__r1,
+(const void*)ih_GROW_APPEND_U8__t0__r2,
+(const void*)ih_GROW_APPEND_U8__t0__r3,
+(const void*)ih_GROW_APPEND_U8__t0__r4,
+(const void*)ih_GROW_APPEND_U8__t0__r5,
+(const void*)ih_GROW_APPEND_U8__t0__r6,
+(const void*)ih_GROW_APPEND_U8__t0__r7,
+(const void*)ih_GROW_APPEND_U8__t0__t0,
+(const void*)ih_GROW_APPEND_U8__t0__t1,
+(const void*)ih_GROW_APPEND_U8__t0__t2,
+(const void*)ih_GROW_APPEND_U8__t1__r0,
+(const void*)ih_GROW_APPEND_U8__t1__r1,
+(const void*)ih_GROW_APPEND_U8__t1__r2,
+(const void*)ih_GROW_APPEND_U8__t1__r3,
+(const void*)ih_GROW_APPEND_U8__t1__r4,
+(const void*)ih_GROW_APPEND_U8__t1__r5,
+(const void*)ih_GROW_APPEND_U8__t1__r6,
+(const void*)ih_GROW_APPEND_U8__t1__r7,
+(const void*)ih_GROW_APPEND_U8__t1__t0,
+(const void*)ih_GROW_APPEND_U8__t1__t1,
+(const void*)ih_GROW_APPEND_U8__t1__t2,
+(const void*)ih_GROW_APPEND_U8__t2__r0,
+(const void*)ih_GROW_APPEND_U8__t2__r1,
+(const void*)ih_GROW_APPEND_U8__t2__r2,
+(const void*)ih_GROW_APPEND_U8__t2__r3,
+(const void*)ih_GROW_APPEND_U8__t2__r4,
+(const void*)ih_GROW_APPEND_U8__t2__r5,
+(const void*)ih_GROW_APPEND_U8__t2__r6,
+(const void*)ih_GROW_APPEND_U8__t2__r7,
+(const void*)ih_GROW_APPEND_U8__t2__t0,
+(const void*)ih_GROW_APPEND_U8__t2__t1,
+(const void*)ih_GROW_APPEND_U8__t2__t2,
 (const void*)ih_GENERIC_GETI__r0__r0__r0,
 (const void*)ih_GENERIC_GETI__r0__r0__r1,
 (const void*)ih_GENERIC_GETI__r0__r0__r2,

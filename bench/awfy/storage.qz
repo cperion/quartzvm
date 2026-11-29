@@ -1,7 +1,7 @@
 -- AWFY Storage (ported from are-we-fast-yet/benchmarks/Lua/storage.lua)
 fun imod(a, m) = a - (int (a / m)) * m
 
-meta Random = def
+type Random = def
   fun new cls = cls [seed = 74755]
   fun next self =
     let s = self.seed * 1309 + 13849
@@ -11,7 +11,7 @@ meta Random = def
   end
 end
 
-meta Storage = def
+type Storage = def
   fun new cls = cls [count = 0]
   fun build_tree_depth(self, depth, random) =
     self.count = self.count + 1

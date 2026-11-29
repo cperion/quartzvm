@@ -1,0 +1,302 @@
+-- vm/lang/load.qz — Runtime `@load*` Compiler Builtins & `lang_load` Entry Point
+--
+-- Emits only the 2 C exports required by `vm.h`: `lang_nope` and `lang_load`.
+-- Fixes `bind_env` to use `sym_name(sym)` (since `g_prog.syms` is NULL in v2).
+-- Guards all compilation & source buffers with `scoped(S0, S1):`, `with_saved_int`,
+-- `with_file`, and `with_heap_grow` so compile/syntax/reader errors never leak.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+
+fun emit_lang_load () = c.within do
+  export var int lang_nope = 0
+
+  static fun reset_compiler(path: cstr): void =
+    L.path = intern_file path
+    L.lexing = 0
+    L.strs = sbytes_on S0 StrPool
+    L.toks = grow_on S0 Toks (i32 0)
+    L.nodes = pool_on S0 Nodes
+    L.vars = pool_on S0 Vars
+    L.fns = pool_on S0 Fns
+    L.kids = grow_on S0 Ids (i32 0)
+    L.names = grow_on S0 CStrs (i32 0)
+    L.vids = grow_on S0 Ids (i32 0)
+    L.sa_links = grow_on S0 SaLinks (i32 0)
+    L.reach = grow_on S0 Ids (i32 0)
+    L.imported = map_on S0 StrMap (i32 16)
+    L.fn_names = map_on S0 StrMap (i32 64)
+    L.hk_if = 0; L.hk_while = 0; L.hk_for = 0; L.hk_not = 0
+    L.hk_let = 0; L.hk_assign = 0; L.hk_discard = 0
+    L.hk_and = 0; L.hk_or = 0; L.hk_sig = 0; L.hk_any = 0
+    L.endall_seen = 0
+    L.pos = 0
+    L.scope = NO_ID; L.cur = NO_ID; L.lines_depth = 0; L.nlabels = 0
+    L.nbound = 0; L.def_body = 0; L.in_loop_cond = 0; L.comma_depth = 0; L.deco_fn = NO_ID
+    L.sa_ctr = 0; L.sa_changed = 0; L.sa_cursc = 0; L.sa_f = NO_ID
+  end
+
+  static fun new_root_fn(nm: cstr, file: cstr, is_main: int): i32 =
+    let i32 fid_id = L.fns.len
+    let f = L.fns:alloc ()
+    for i in range(0, 8) do f.params[i] = NO_ID; f.sa_pn[i] = NO_ID end
+    for i in range(0, 3) do f.sa_ver[i] = NO_ID end
+    f.body = NO_ID; f.ret_type = NO_ID; f.openvar = NO_ID
+    f.parent = NO_ID; f.curry = NO_ID; f.self = NO_ID
+    f.over_last = NO_ID; f.tokvar = NO_ID; f.defsvar = NO_ID
+    f.src = NO_ID; f.src_ret = NO_ID; f.origin = NO_ID
+    f.upvs = grow_on S0 Upvs (i32 0)
+    f.overs = grow_on S0 Ids (i32 0)
+    snprintf(f.name, 40, "%s", nm)
+    f.is_main = is_main
+    f.file = file
+    f.line = 1
+    fid_id
+  end
+
+  fun slot_of(t, i) = c.within do
+    select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
+  end
+
+  static fun bind_env(env: Val): void =
+    if env == V_NIL then return end
+    let t = as_ptr ObjTable env
+    let sh = t.h.aux
+    let nf = shape_nfields sh
+    let nsyms = sym_count ()
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(sh, int i)
+      let sname = select(sym < nsyms, sym_name sym, cstr "")
+      if sname[0] != char 0 then
+        let v = bind_var(sname, V_NONE)
+        vr(v).cval = slot_of(t, i)
+      end
+    end
+  end
+
+  static fun lang_compile_chunk(src: cstr, chunk_name: cstr, env: Val): ptr ObjClosure =
+    if g_is_actor != u8 0 then vm_error "load is not available inside actors" end
+    if L.compiling != 0 then vm_error "@loadstring cannot run during compilation" end
+    if env != V_NIL and not (is_obj env OBJ_TABLE) then
+      vm_error "@load: env must be a table"
+    end
+    var (ptr Proto) m_proto = null
+    with_saved_int (ref L.compiling) 1:
+      with_saved_int (ref L.runtime) 1:
+        with_saved_int (ref gc_enabled) 0:
+          L.load_id = L.load_id + 1
+          scoped(S0, S1):
+            reset_compiler chunk_name
+            lex(src, L.path)
+            scan_hooks ()
+            var (arr char 40) cnm = zero
+            snprintf(cnm, 40, "L%d_chunk", L.load_id)
+            let m = new_root_fn(cnm, L.path, 0)
+            L.cur = m; L.lines_depth = 0
+            bind_env env
+            prescan ()
+            fn_of(m).body = parse_lines(null, null)
+            fn_of(m).done = 1
+            if peek().k != TK_EOF then lerr(peek().line, "unexpected '%s'", peek().s) end
+            for i in range(i32 0, L.fns.len) do
+              if fn_of(i).done == 0 then lerr(0, "internal: function '%s' never defined", fn_of(i).name) end
+            end
+            for i in range(i32 0, L.fns.len) do
+              if i != m then snap_fn i end
+            end
+            lower_fn m
+            sa_pass m
+            L.reach:trunc (i32 0)
+            for i in range(i32 0, L.fns.len) do
+              if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end
+            end
+            reach_fn m
+            assemble_reach ()
+            m_proto = fn_of(m).proto
+          end
+        end
+      end
+    end
+    if lang_nope == 0 then sym_run_chunk m_proto end
+    m_proto.closure
+  end
+
+  static fun opt_chunk_name(a: ptr Val, n: int, idx: int, fallback: cstr, out: ptr char, cap: usize): cstr =
+    if n > idx and is_str (a[idx]) then
+      let g = as_ptr ObjGrow (a[idx])
+      let k = select(usize (g.len) < cap - usize 1, usize (g.len), cap - usize 1)
+      if k > usize 0 then memcpy(out, g.data, k) end
+      out[k] = char 0
+      return out
+    end
+    fallback
+  end
+
+  static fun lang_loadstring_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)roots;"
+    if n < 1 then vm_error "@loadstring expects (src[, name[, env]])" end
+    var (arr char 128) cnm = zero
+    let cname = opt_chunk_name(a, n, 1, "<loadstring>", cnm, sizeof cnm)
+    let env = select(n >= 3, a[2], V_NIL)
+    if not (is_str (a[0])) then vm_error("%s expects a string", "@loadstring") end
+    let g = as_ptr ObjGrow (a[0])
+    var (ptr ObjClosure) clo = null
+    with_heap_grow Chars (int (g.len) + 1):
+      vec:push_slice(cstr (g.data), i32 (g.len))
+      vec:push (char 0)
+      clo = lang_compile_chunk(vec.data, cname, env)
+    end
+    mk_ptr clo
+  end
+
+  static fun read_file_and_compile(path: cstr, env: Val): ptr ObjClosure =
+    var (ptr ObjClosure) clo = null
+    with_file path "rb":
+      if fp == null then
+        var (arr char 256) pcopy = zero
+        snprintf(pcopy, sizeof pcopy, "%s", path)
+        vm_error("@loadfile: cannot open '%s'", pcopy)
+      end
+      fseek(fp, 0, SEEK_END)
+      let len = ftell fp
+      fseek(fp, 0, SEEK_SET)
+      var (arr char 256) nm = zero
+      snprintf(nm, sizeof nm, "%s", path)
+      with_heap_grow Chars (int len + 1):
+        vec:resize_zero (i32 (len + 1))
+        if len > 0 and fread(vec.data, 1, usize len, fp) != usize len then
+          vm_error "@loadfile: read error"
+        end
+        vec[i32 len] = char 0
+        clo = lang_compile_chunk(vec.data, nm, env)
+      end
+    end
+    clo
+  end
+
+  static fun lang_loadfile_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)roots;"
+    if n < 1 then vm_error "@loadfile expects (path[, env])" end
+    let env = select(n >= 2, a[1], V_NIL)
+    if not (is_str (a[0])) then vm_error("%s expects a string", "@loadfile") end
+    let g = as_ptr ObjGrow (a[0])
+    var (ptr ObjClosure) clo = null
+    with_heap_grow Chars (int (g.len) + 1):
+      vec:push_slice(cstr (g.data), i32 (g.len))
+      vec:push (char 0)
+      clo = read_file_and_compile(vec.data, env)
+    end
+    mk_ptr clo
+  end
+
+  static fun lang_load_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    if n < 1 then vm_error "@load expects (reader_or_str[, name[, env]])" end
+    var (arr char 128) cnm = zero
+    let cname = opt_chunk_name(a, n, 1, "<load>", cnm, sizeof cnm)
+    let env = select(n >= 3, a[2], V_NIL)
+    if is_str (a[0]) then
+      let g = as_ptr ObjGrow (a[0])
+      var (ptr ObjClosure) clo = null
+      with_heap_grow Chars (int (g.len) + 1):
+        vec:push_slice(cstr (g.data), i32 (g.len))
+        vec:push (char 0)
+        clo = lang_compile_chunk(vec.data, cname, env)
+      end
+      return mk_ptr clo
+    end
+    if not (is_obj (a[0]) OBJ_CLOSURE) then vm_error "@load expects a reader function or string" end
+    if g_is_actor != u8 0 then vm_error "load is not available inside actors" end
+    if L.compiling != 0 then vm_error "@loadstring cannot run during compilation" end
+    let reader = as_ptr ObjClosure (a[0])
+    var (ptr ObjClosure) clo = null
+    with_heap_grow Chars 256:
+      for forever do
+        let chunk = vm_call_closure(reader, null, 0, roots)
+        if chunk == V_NIL then break () end
+        if not (is_str chunk) then vm_error "@load reader must return string or nil" end
+        let cg = as_ptr ObjGrow chunk
+        if cg.len == u32 0 then break () end
+        vec:push_slice(cstr (cg.data), i32 (cg.len))
+      end
+      vec:push (char 0)
+      clo = lang_compile_chunk(vec.data, cname, env)
+    end
+    mk_ptr clo
+  end
+
+  -- ==========================================================================
+  -- Entry Point: `lang_load`
+  -- ==========================================================================
+  export fun lang_load(path: cstr, qasm: ptr FILE): ptr Program =
+    var (ptr Program) p = null
+    var int io_fail = 0
+    with_saved_int (ref L.compiling) 1:
+      with_saved_int (ref L.runtime) 0:
+        asm_begin path
+        let meta_root = as_ptr ObjTable (g_globals[0])
+        vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn, 0)))
+        vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn, 0)))
+        vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn, 0)))
+        scoped(S0, S1):
+          reset_compiler path
+          with_file path "rb":
+            if fp == null then
+              perror path
+              io_fail = 1
+            else
+              fseek(fp, 0, SEEK_END)
+              let flen = ftell fp
+              fseek(fp, 0, SEEK_SET)
+              activity S0:
+                var sbuf = tmp Chars (i32 (flen + 1))
+                sbuf:resize_zero (i32 (flen + 1))
+                if flen > 0 and fread(sbuf.data, 1, usize flen, fp) != usize flen then
+                  perror path
+                  io_fail = 1
+                else
+                  sbuf[i32 flen] = char 0
+                  lex(sbuf.data, path)
+                end
+              end
+            end
+          end
+          if io_fail == 0 then
+            scan_hooks ()
+            let m = new_root_fn("main", intern_file path, 1)
+            L.cur = m; L.lines_depth = 0
+            prescan ()
+            fn_of(m).body = parse_lines(null, null)
+            fn_of(m).done = 1
+            if peek().k != TK_EOF then lerr(peek().line, "unexpected '%s'", peek().s) end
+            for i in range(i32 0, L.fns.len) do
+              if fn_of(i).done == 0 then lerr(0, "internal: function '%s' never defined", fn_of(i).name) end
+            end
+            for i in range(i32 0, L.fns.len) do
+              if i != m then snap_fn i end
+            end
+            lower_fn m
+            sa_pass m
+            L.reach:trunc (i32 0)
+            for i in range(i32 0, L.fns.len) do
+              if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end
+            end
+            reach_fn m
+            assemble_reach ()
+          end
+        end
+        if io_fail == 0 then
+          p = asm_finish "main"
+          if lang_nope == 0 then sym_run p; p = asm_finish "main" end
+        end
+      end
+    end
+    if io_fail != 0 then exit 2 end
+    if qasm != null then
+      fprintf(qasm, "-- generated from %s\n", path)
+      asm_dump(p, qasm)
+    end
+    p
+  end
+end

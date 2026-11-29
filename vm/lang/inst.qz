@@ -1,0 +1,164 @@
+-- vm/lang/inst.qz — AST Snapshotting & Scope-Alloc Versioning Instantiation
+--
+-- Dual-stack invariant: `ICtx`'s `vmap`/`fmap` (`IdMap`) live on `S1` (opened once by `sa_version`),
+-- while `snap_*` and `inst_*` allocate ONLY on `S0` (never opening an inner `activity S0:`).
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.lang_spec
+
+fun emit_lang_inst () = c.within do
+  struct ICtx = [
+    root = i32,
+    owner = i32,
+    vmap = IdMap,
+    fmap = IdMap,
+    fail = int
+  ]
+
+  static fun snap_var(vid: i32): void =
+    if vid == NO_ID or vr(vid).pv != NO_ID then return end
+    let i32 pid = L.vars.len
+    let p = L.vars:alloc ()
+    p[0] = vr(vid)[0]
+    p.next = NO_ID; p.pv = NO_ID; p.sa_head = NO_ID
+    vr(vid).pv = pid
+    vr(pid).type = snap_node (vr(vid).type)
+  end
+
+  static fun snap_node(nid: i32): i32 =
+    if nid == NO_ID then return NO_ID end
+    let cid = mk(nd(nid).k, nd(nid).line)
+    nd(cid)[0] = nd(nid)[0]
+    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1); nd(cid).mc = i8 (-1)
+    snap_var (nd(nid).vr)
+    if nd(nid).k == N_FN then return cid end
+    rebuild_children_id(cid, nid, LANG_SPEC.MASK_V_ALL, do(ch) snap_node ch)
+    if nd(nid).nvars > 0 then
+      let nv = nd(nid).nvars
+      let svoff = nd(nid).voff
+      let dvoff = alloc_vids nv
+      nd(cid).voff = dvoff
+      for i in range(0, nv) do
+        let vid = L.vids[svoff + i]
+        L.vids[dvoff + i] = vid
+        snap_var vid
+      end
+    end
+    if nd(nid).nivars > 0 then
+      let niv = nd(nid).nivars
+      let sivoff = nd(nid).ivoff
+      let divoff = alloc_vids niv
+      nd(cid).ivoff = divoff
+      for i in range(0, niv) do
+        let vid = L.vids[sivoff + i]
+        L.vids[divoff + i] = vid
+        snap_var vid
+      end
+    end
+    snap_var (nd(nid).step_var); snap_var (nd(nid).st_var)
+    cid
+  end
+
+  static fun snap_fn(f: i32): void =
+    let fp = fn_of f
+    if fp.src != NO_ID or fp.is_main != 0 or fp.body == NO_ID then return end
+    for i in range(0, fp.nparams) do snap_var (fp.params[i]) end
+    snap_var (fp.tokvar); snap_var (fp.defsvar); snap_var (fp.openvar); snap_var (fp.self)
+    fp.src = snap_node (fp.body); fp.src_ret = snap_node (fp.ret_type)
+  end
+
+  static fun in_region(f_in: i32, root: i32): int =
+    var i32 cur_f = f_in
+    var int hit = 0
+    for cur_f != NO_ID do
+      if cur_f == root then hit = 1; break () end
+      cur_f = fn_of(cur_f).parent
+    end
+    hit
+  end
+
+  static fun inst_owner(x: ptr ICtx, f: i32): i32 =
+    if f == x.root then return x.owner end
+    inst_fn(x, f)
+  end
+
+  static fun inst_var(x: ptr ICtx, v: i32): i32 =
+    if v == NO_ID then return NO_ID end
+    let found = x.vmap:get_ptr v
+    if found != null then return found[0] end
+    let vp = vr v
+    if vp.fn == NO_ID or in_region(vp.fn, x.root) == 0 then return v end
+    if vp.pv == NO_ID then x.fail = 1; return v end
+    let pv = vp.pv
+    let i32 wid = L.vars.len
+    let wp = L.vars:alloc ()
+    wp[0] = vr(pv)[0]
+    wp.next = NO_ID; wp.pv = NO_ID; wp.type = NO_ID; wp.sa_head = NO_ID
+    x.vmap:put(v, wid)
+    vr(wid).fn = inst_owner(x, vp.fn)
+    vr(wid).type = inst_node(x, vr(pv).type)
+    if vr(wid).sfn != NO_ID and in_region(vr(wid).sfn, x.root) != 0 then
+      vr(wid).sfn = inst_fn(x, vr(wid).sfn)
+    end
+    wid
+  end
+
+  static fun inst_fn(x: ptr ICtx, n: i32): i32 =
+    let found = x.fmap:get_ptr n
+    if found != null then return found[0] end
+    let np = fn_of n
+    let cid = new_fn (np.name)
+    x.fmap:put(n, cid)
+    let cp = fn_of cid
+    cp.file = np.file; cp.line = np.line
+    cp.nparams = np.nparams; cp.is_lambda = np.is_lambda; cp.vararg = np.vararg; cp.is_defer = np.is_defer
+    cp.done = 1
+    cp.origin = select(np.origin != NO_ID, np.origin, n)
+    cp.parent = inst_owner(x, np.parent)
+    for i in range(0, np.nparams) do cp.params[i] = inst_var(x, np.params[i]) end
+    if np.overs.len != i32 0 then
+      cp.overs = grow_on S0 Ids (np.overs.len)
+      for i in range(i32 0, np.overs.len) do cp.overs:push (inst_var(x, np.overs[i])) end
+    end
+    cp.openvar = inst_var(x, np.openvar); cp.tokvar = inst_var(x, np.tokvar); cp.defsvar = inst_var(x, np.defsvar)
+    cp.self = inst_var(x, np.self)
+    if np.curry != NO_ID then cp.curry = inst_fn(x, np.curry) end
+    cp.body = inst_node(x, np.src); cp.ret_type = inst_node(x, np.src_ret)
+    cid
+  end
+
+  static fun inst_node(x: ptr ICtx, nid: i32): i32 =
+    if nid == NO_ID then return NO_ID end
+    let cid = mk(nd(nid).k, nd(nid).line)
+    nd(cid)[0] = nd(nid)[0]
+    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1); nd(cid).mc = i8 (-1)
+    nd(cid).vr = inst_var(x, nd(nid).vr)
+    if nd(nid).k == N_FN then nd(cid).proto = inst_fn(x, nd(nid).proto); return cid end
+    let sp = nd(nid).proto
+    if sp != NO_ID and sp != x.root and in_region(sp, x.root) != 0 then
+      nd(cid).proto = inst_fn(x, sp)
+    end
+    rebuild_children_id(cid, nid, LANG_SPEC.MASK_V_ALL, do(ch) inst_node(x, ch))
+    if nd(nid).nvars > 0 then
+      let nv = nd(nid).nvars
+      let svoff = nd(nid).voff
+      let dvoff = alloc_vids nv
+      nd(cid).voff = dvoff
+      for i in range(0, nv) do L.vids[dvoff + i] = inst_var(x, L.vids[svoff + i]) end
+    end
+    if nd(nid).nivars > 0 then
+      let niv = nd(nid).nivars
+      let sivoff = nd(nid).ivoff
+      let divoff = alloc_vids niv
+      nd(cid).ivoff = divoff
+      for i in range(0, niv) do L.vids[divoff + i] = inst_var(x, L.vids[sivoff + i]) end
+    end
+    nd(cid).step_var = inst_var(x, nd(nid).step_var)
+    nd(cid).st_var = inst_var(x, nd(nid).st_var)
+    cid
+  end
+
+  use [ ICtx = ICtx, in_region = in_region ]
+end

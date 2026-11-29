@@ -1,0 +1,447 @@
+-- vm/sym/emit.qz — Symbolic Residue Emission, Local Allocator, Escape & Spill Helpers
+--
+-- Fat-Quartz emission module: keeps only 3 `static fun`s (`loc_gc_keep`, `mat_rec`,
+-- `escape_real`); all bytecode emitters, local allocator, spill/unspill, and stack helpers
+-- are plain curried Quartz `fun`s.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+
+fun emit_sym_emit () = c.within do
+  -- ---- emitting into the residue ----
+  fun rf () = g_sym.fr.rf
+
+  fun e_op op a = c.within do
+    let opp = op
+    asm_fn_op((rf ()).fid, opp, i32 a)
+    g_sym.rd = g_sym.rd - int (bc_info[opp].pop) + int (bc_info[opp].push)
+  end
+
+  fun e_opr op k a = c.within do
+    let opp = op
+    asm_fn_opr((rf ()).fid, opp, k, i32 a)
+    g_sym.rd = g_sym.rd - int (bc_info[opp].pop) + int (bc_info[opp].push)
+  end
+
+  fun e_jmp op lbl = c.within do
+    let opp = op
+    asm_fn_jmp((rf ()).fid, opp, lbl)
+    g_sym.rd = g_sym.rd - int (bc_info[opp].pop)
+  end
+
+  fun e_bind lbl = c.within do asm_fn_bind((rf ()).fid, lbl) end
+
+  fun new_lbl () = c.within do
+    let r = rf ()
+    r.nlbl = r.nlbl + 1
+    r.nlbl
+  end
+
+  fun mark_loc m l = c.within do
+    let mp = m; let ll = l
+    if ll >= 0 and ll < 255 then mp[ll >> 6] = mp[ll >> 6] | (u64 1 << u64 (ll & 63)) end
+  end
+
+  fun mark_w m w = c.within do
+    let wv = w
+    if is_u wv and payload wv != U_HERE and payload wv < SYM_RETS then
+      mark_loc m (int (payload wv) - 1)
+    end
+  end
+
+  fun mark_st_skip m s skip_s = c.within do
+    let mp = m; let sp = s; let sk = skip_s
+    for k in range(0, NREGS_SYM) do mark_w mp (sp.regs[k]) end
+    for i in range(0, int (sp.slots.len)) do
+      if i != sk then mark_w mp (sp.slots[i]) end
+    end
+    for i in range(0, int (sp.recs.len)) do
+      let rc = ref (sp.recs[i])
+      if rc.kind != 0 then
+        mark_loc mp (rc.res)
+        for j in range(0, int (rc.f.len)) do mark_w mp (rc.f[j].w) end
+      end
+    end
+    for i in range(0, int (sp.gw.len)) do mark_w mp (sp.gw[i].w) end
+    for k in range(1, 8) do mark_w mp (sp.srets[k]) end
+    mark_w mp (sp.snrets)
+  end
+
+  fun mark_st m s = mark_st_skip m s (-1)
+
+  fun loc_in_mask m l = c.within do
+    let mp = m; let ll = l
+    select(ll >= 0 and ll < 255, int ((mp[ll >> 6] & (u64 1 << u64 (ll & 63))) != u64 0), 0)
+  end
+
+  fun loc_used_in_st s l skip_s = c.within do
+    var (arr u64 4) m = zero
+    mark_st_skip m s skip_s
+    loc_in_mask m l
+  end
+
+  static fun loc_gc_keep(extra: Val): void =
+    var (arr u64 4) m = zero
+    mark_st m (ref (g_sym.L))
+    mark_w m extra
+    if g_sym.regs != null then for k in range(0, NREGS_SYM) do mark_w m (g_sym.regs[k]) end end
+    if g_sym.merge != null then mark_st m (g_sym.merge) end
+    for i in range(0, g_sym.mnxs) do mark_st m (ref (g_sym.mxs[i])) end
+    for i in range(0, g_sym.nrsv) do mark_loc m (g_sym.rsv[i]) end
+    for i in range(0, 3) do mark_loc m (g_sym.tmp[i]); mark_loc m (g_sym.stub_tmp[i]) end
+    for i in range(0, 8) do mark_loc m (g_sym.call_sv[i]); mark_loc m (g_sym.atmp[i]) end
+    for i in range(0, g_sym.npar) do mark_loc m (g_sym.par[i]) end
+    var (ptr Frame) f = g_sym.fr
+    for f != null do
+      for i in range(0, f.nslot) do mark_loc m (f.lmap[i]); mark_w m (f.fp[i]) end
+      for i in range(0, 8) do mark_loc m (f.saved[i]); mark_w m (f.args[i]) end
+      mark_st m (ref (f.entry))
+      for i in range(0, int (f.pend.len)) do mark_st m (ref (f.pend[i].st)) end
+      for i in range(0, int (f.ret.len)) do mark_st m (ref (f.ret[i].st)) end
+      for i in range(0, int (f.hdr.len)) do
+        let h = ref (f.hdr[i])
+        mark_st m (ref (h.snap))
+        mark_st m (ref (h.g))
+        for j in range(0, int (h.pend.len)) do mark_st m (ref (h.pend[j].st)) end
+      end
+      if f.top != 0 then break () end
+      f = f.parent
+    end
+    var (ptr Catch) cx = g_sym.cx
+    for cx != null do
+      mark_st m (ref (cx.snap))
+      cx = cx.cx0
+    end
+    let r = rf ()
+    for i in range(0, 4) do r.loc_used[i] = m[i] end
+  end
+
+  fun loc_gc () = loc_gc_keep V_NIL
+
+  fun use_local l = c.within do
+    let ll = l
+    if ll >= 0 and ll < 255 then
+      let r = rf ()
+      r.loc_used[ll >> 6] = r.loc_used[ll >> 6] | (u64 1 << u64 (ll & 63))
+      if ll + 1 > r.max_loc then r.max_loc = ll + 1 end
+    end
+  end
+
+  fun new_local () = c.within do
+    let r = rf ()
+    var int found = -1
+    for pass in range(0, 2) do
+      for l in range(0, 255) do
+        if (r.loc_used[l >> 6] & (u64 1 << u64 (l & 63))) == u64 0 then
+          use_local l
+          found = l
+          break ()
+        end
+      end
+      if found >= 0 then break () end
+      if pass == 0 then loc_gc () end
+    end
+    if found < 0 then
+      vm_error("the residue of %s needs more than 255 locals", r.proto.name)
+      found = 0
+    end
+    found
+  end
+
+  fun free_local l = c.within do
+    let ll = l
+    if ll >= 0 and ll < 255 then
+      let r = rf ()
+      r.loc_used[ll >> 6] = r.loc_used[ll >> 6] & ~(u64 1 << u64 (ll & 63))
+    end
+  end
+
+  fun lmap fr slot = c.within do
+    let fp = fr; let s = slot
+    if fp.lmap[s] < 0 then fp.lmap[s] = new_local () end
+    fp.lmap[s]
+  end
+
+  fun e_const v = i32 (asm_fn_const_val((rf ()).fid, v))
+
+  fun e_push_val v = c.within do
+    let wv = v
+    if wv == g_globals[0] then e_op BC_GETG 0
+    else if wv == V_NIL then e_op BC_PUSH_NIL 0
+    else if wv == V_TRUE then e_op BC_PUSH_TRUE 0
+    else if wv == V_FALSE then e_op BC_PUSH_FALSE 0
+    else if is_int wv and as_int wv >= -32768 and as_int wv <= 32767 then e_op BC_PUSH_I (as_int wv)
+    else e_op BC_PUSH_K (e_const wv) end end end end end
+  end
+
+  fun e_reg_val k v = c.within do
+    let kk = k; let wv = v
+    if is_int wv and as_int wv >= -32768 and as_int wv <= 32767 then
+      e_opr BC_MOVI_R kk (as_int wv)
+    else
+      e_opr BC_MOVK_R kk (e_const wv)
+    end
+  end
+
+  fun rs_spill () = c.within do
+    let n = g_sym.rd
+    for i in range(0, n) do
+      let l = new_local ()
+      g_sym.rsv[g_sym.nrsv] = l
+      g_sym.nrsv = g_sym.nrsv + 1
+      e_op BC_POP_L (i32 l)
+    end
+    n
+  end
+
+  fun rs_unspill n = c.within do
+    let nn = n
+    for i in down(nn, 0) do
+      e_op BC_PUSH_L (i32 (g_sym.rsv[g_sym.nrsv - nn + i]))
+      free_local (g_sym.rsv[g_sym.nrsv - nn + i])
+    end
+    g_sym.nrsv = g_sym.nrsv - nn
+  end
+
+  fun call_mat_rec id = c.within do c.raw.expr(int, "mat_rec(" .. (c.u32 id)._c .. ")") end
+  fun call_escape_real h = c.within do c.raw.stmt("escape_real(" .. ((ptr ObjHeader) h)._c .. ");") end
+
+  fun escape w = c.within do
+    let wv = w
+    if is_v wv then c.raw.stmt("(void)mat_rec(" .. (c.u32 (payload wv))._c .. ");")
+    else if is_ptr wv then call_escape_real (as_hdr wv) end end
+  end
+
+  fun e_push_word w = c.within do
+    let wv = w
+    if is_v wv then
+      e_op BC_PUSH_L (i32 (call_mat_rec (payload wv)))
+    else if is_u wv then
+      let loc = payload wv
+      if loc == U_HERE then vm_error "internal: implicit unknown pushed"
+      else if loc >= SYM_RETS and loc < SYM_RETS + u32 8 then e_op BC_GET_RET (i32 (loc - SYM_RETS))
+      else if loc == LOC_NRETS then e_op BC_PUSH_NRETS 0
+      else if loc == LOC_HEAP then vm_error "internal: heap location pushed without object"
+      else e_op BC_PUSH_L (i32 (loc - u32 1)) end end end end
+    else
+      e_push_val wv
+    end end
+  end
+
+  -- materialize a virtual object into the residue (PE.md §7.2): identity first (cycles end), then fields
+  static fun mat_rec(id: u32): int =
+    if (rec_of id).escaped != 0 then return (rec_of id).res end
+    if (rec_of id).real != null then vm_error "internal: mat_rec on real object" end
+    let sp = rs_spill ()
+    let res = new_local ()
+    (rec_of id).escaped = 1
+    (rec_of id).res = res
+    let nf = int ((rec_of id).f.len)
+    for i in range(0, nf) do escape ((rec_of id).f[i].w) end
+    let r0 = rec_of id
+    let kind = r0.kind; let sop = r0.sop; let gk = r0.gkind; let qp = r0.proto
+    if kind == RK_TABLE then
+      if sop >= 0 then e_op BC_NEWOBJ_S (i32 sop) else e_op BC_NEWOBJ 0 end
+    else if kind == RK_GROW then
+      if sop >= 0 then e_op BC_NEWGROW_S (i32 ((gk << 1) | sop)) else e_op BC_NEWGROW (i32 gk) end
+    else
+      e_op BC_NEWCLO (e_const (mk_ptr (qp.closure)))
+    end end
+    e_op BC_POP_L (i32 res)
+    for i in range(0, int ((rec_of id).f.len)) do
+      let key = (rec_of id).f[i].key
+      let w   = (rec_of id).f[i].w
+      e_op BC_PUSH_L (i32 res)
+      e_push_word w
+      if kind == RK_TABLE then e_op BC_SETF (i32 key)
+      else if kind == RK_GROW then e_op BC_PUSH 0
+      else e_op BC_SETU (i32 key) end end
+    end
+    -- closure upvalues are immutable; other objects may be mutated by unknown code from here
+    if kind != RK_CLO then (rec_of id).f:clear () end
+    rs_unspill sp
+    res
+  end
+
+  -- a real compile-time object escapes into the residue (PE.md §7.2): mark escaped, flush departed fields,
+  -- and transitively escape every reachable object (`scoped S0:` saved fields)
+  static fun escape_real(h: ptr ObjHeader): void =
+    if (rf ()).kind != RF_MAIN then return end
+    let v = mk_ptr h
+    if is_mutable_real v == 0 then return end
+    let ri = real_rec_ensure h
+    if g_sym.L.recs[ri].escaped != 0 then return end
+    let sp = rs_spill ()
+    g_sym.L.recs[ri].escaped = 1
+    let nf = int (g_sym.L.recs[ri].f.len)
+    scoped S0:
+      var FldVec saved = grow_on S0 FldVec 0
+      if nf > 0 then
+        saved = g_sym.L.recs[ri].f:clone S0
+        g_sym.L.recs[ri].f:clear ()
+      end
+      for i in range(0, nf) do
+        escape (saved[i].w)
+        if not (is_u (saved[i].w) and payload (saved[i].w) == LOC_HEAP) then
+          e_push_val v
+          e_push_word (saved[i].w)
+          e_op BC_SETF (i32 (saved[i].key))
+        end
+      end
+      if h.type == OBJ_TABLE then
+        let t = obj_as ObjTable h
+        let n = shape_nfields (t.h.aux)
+        for i in range(u32 0, n) do
+          let sym = shape_field_sym(t.h.aux, int i)
+          var int dep = 0
+          for j in range(0, nf) do if saved[j].key == sym then dep = 1; break () end end
+          if dep == 0 then escape (slot_of t i) end
+        end
+        let mt = shape_meta (t.h.aux)
+        if mt != null then escape_real ((ptr ObjHeader) mt) end
+      else if h.type == OBJ_GROW then
+        let g = obj_as ObjGrow h
+        if g.meta != null then escape_real ((ptr ObjHeader) (g.meta)) end
+        if g.h.aux == u32 GK_VAL then
+          for i in range(u32 0, g.len) do escape (((ptr Val) (g.data))[i]) end
+        end
+      else if h.type == OBJ_CLOSURE then
+        let cl = obj_as ObjClosure h
+        for i in range(u32 0, cl.h.aux) do escape (cl.upv[i]) end
+      end end end
+    end
+    rs_unspill sp
+  end
+
+  -- unknown code may read or write any mutable global and anything reachable from `@`
+  fun escape_globals () = c.within do
+    if (rf ()).kind == RF_MAIN then
+      let sp = rs_spill ()
+      escape_real (as_hdr (g_globals[0]))
+      for g in range(u32 1, g_prog.nglobals) do
+        if g_prog.gconst[g] != 0 then continue () end
+        let gi = gw_find g
+        let w = select(gi >= 0, g_sym.L.gw[gi].w, g_globals[g])
+        if is_u w and payload w == LOC_HEAP then continue () end
+        escape w
+        if gi >= 0 then e_push_word w; e_op BC_SETG (i32 g) end
+        gw_set g (mk_u LOC_HEAP)
+      end
+      rs_unspill sp
+    end
+  end
+
+  -- ---- symbolic stack helpers ----
+  fun t_of regs i = regs[REG_T0 + i]
+  fun set_t regs i w = c.within do regs[REG_T0 + i] = w end
+
+  fun rd_of regs d = c.within do
+    let rp = regs; let dd = d
+    var int n = 0
+    for j in range(0, dd) do if is_u (t_of rp j) then n = n + 1 end end
+    n
+  end
+
+  fun e_inputs regs d n esc = c.within do
+    let rp = regs; let dd = d; let nn = n
+    if esc != 0 then for j in range(dd - nn, dd) do escape (t_of rp j) end end
+    var int first = -1
+    var int mixed = 0
+    for j in range(dd - nn, dd) do
+      if not (is_u (t_of rp j)) then
+        if first < 0 then first = j end
+      else if first >= 0 then mixed = 1 end end
+    end
+    if first >= 0 then
+      if mixed != 0 then
+        for j in down(dd, first) do
+          if is_u (t_of rp j) then
+            g_sym.tmp[j] = new_local ()
+            e_op BC_POP_L (i32 (g_sym.tmp[j]))
+          end
+        end
+      end
+      for j in range(first, dd) do
+        let w = t_of rp j
+        if is_u w then
+          e_op BC_PUSH_L (i32 (g_sym.tmp[j]))
+          free_local (g_sym.tmp[j])
+          g_sym.tmp[j] = -1
+        else
+          e_push_word w
+        end
+      end
+    end
+  end
+
+  fun e_load_reg k w = c.within do
+    let kk = k; let wv = w
+    if is_v wv then
+      e_opr BC_LDL_R kk (i32 (call_mat_rec (payload wv)))
+    else if is_u wv then
+      let loc = payload wv
+      if loc == U_HERE then vm_error "internal: implicit unknown loaded"
+      else if loc < SYM_RETS then e_opr BC_LDL_R kk (i32 loc - 1)
+      else e_push_word wv; e_opr BC_POP_R kk 0 end end
+    else
+      e_reg_val kk wv
+    end end
+  end
+
+  fun e_reg_input regs k = c.within do
+    let rp = regs; let kk = k; let w = rp[kk]
+    if is_u w then
+      if payload w != U_HERE then e_load_reg kk w; rp[kk] = mk_u U_HERE end
+    else if is_v w then
+      e_opr BC_LDL_R kk (i32 (call_mat_rec (payload w)))
+    else
+      e_reg_val kk w
+    end end
+  end
+
+  fun e_store l w = c.within do
+    let ll = l; let wv = w
+    if not (is_u wv and payload wv == u32 ll + u32 1) then
+      e_push_word wv
+      e_op BC_POP_L (i32 ll)
+    end
+  end
+
+  use [
+    rf             = rf,
+    e_op           = e_op,
+    e_opr          = e_opr,
+    e_jmp          = e_jmp,
+    e_bind         = e_bind,
+    new_lbl        = new_lbl,
+    mark_loc       = mark_loc,
+    mark_w         = mark_w,
+    mark_st_skip   = mark_st_skip,
+    mark_st        = mark_st,
+    loc_in_mask    = loc_in_mask,
+    loc_used_in_st = loc_used_in_st,
+    loc_gc         = loc_gc,
+    use_local      = use_local,
+    new_local      = new_local,
+    free_local     = free_local,
+    lmap           = lmap,
+    e_const        = e_const,
+    e_push_val     = e_push_val,
+    e_reg_val      = e_reg_val,
+    rs_spill       = rs_spill,
+    rs_unspill     = rs_unspill,
+    escape         = escape,
+    e_push_word    = e_push_word,
+    escape_globals = escape_globals,
+    t_of           = t_of,
+    set_t          = set_t,
+    rd_of          = rd_of,
+    e_inputs       = e_inputs,
+    e_load_reg     = e_load_reg,
+    e_reg_input    = e_reg_input,
+    e_store        = e_store
+  ]
+end

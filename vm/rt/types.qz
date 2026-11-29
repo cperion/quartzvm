@@ -1,0 +1,732 @@
+-- vm/rt/types.qz — First-class types, `meta` / `type` namespaces, `union` & runtime type checks
+--
+-- Unifies `type_matches` across `type_matches_fast`, `vm_is_type`, and `vm_check_type`,
+-- builds variant constructors & pattern dispatchers through the shared `asm_fn_*` builder
+-- with unique monotonic symbol names, and attaches `TY_*` metadata onto namespaces.
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+c.unit types_mod = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdlib
+  include std.string
+
+  export var (ptr ObjTable) g_type_meta       = null
+  export var (ptr ObjTable) g_arrow_meta      = null
+  export var (ptr ObjTable) g_union_meta      = null
+  export var (ptr ObjTable) g_meta_type       = null
+  export var (ptr ObjTable) g_meta_named_meta = null
+  export var (ptr ObjTable) g_type_named_meta = null
+  export var (ptr ObjClosure) g_meta_clear_clo = null
+
+  var (arr (ptr ObjTable) 16) g_prim_types = zero
+  var (ptr ObjClosure) g_union_fallback_clo = null
+  var (ptr ObjClosure) g_union_check_clo    = null
+  var (ptr ObjClosure) g_variant_check_clo  = null
+  var (ptr ObjClosure) g_variant_str_clo    = null
+  var (ptr ObjClosure) g_variant_eq_clo     = null
+  var u32 g_union_seq = 0
+
+  -- Curried generation-time helpers
+  fun slot_of t i = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
+
+  fun mk_roots regs fp ext mask rawmask = c.within do
+    var GcRoots _r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
+    select(regs != null, ref _r, (ptr GcRoots) null)
+  end
+
+  fun reg_builtins tbl prefix specs =
+    for s in specs do
+      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), if s.world == true then 0 else 1 end)))
+    end
+  end
+
+  fun val_meta v = c.within do
+    let vv = v
+    var (ptr ObjTable) res = null
+    if is_ptr vv then
+      let h = as_hdr vv
+      if h.type == OBJ_TABLE then res = shape_meta (h.aux)
+      else if h.type == OBJ_GROW then res = (obj_as ObjGrow h).meta end end
+    end
+    res
+  end
+
+  export fun type_prim_id(ty: Val): int =
+    if not (is_obj ty OBJ_TABLE) then return -1 end
+    let t = as_ptr ObjTable ty
+    for i in range(0, TY_CPTR + 1) do
+      if g_prim_types[i] == t then return i end
+    end
+    -1
+  end
+
+  export fun type_table_to_shape(t: ptr ObjTable): u32 =
+    let tsh = t.h.aux
+    let nf = shape_nfields tsh
+    var u32 out = 0
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(tsh, int i)
+      let fv = slot_of t (u32 i)
+      let tid = type_prim_id fv
+      var int tg = FT_ANY
+      switch tid:
+        case TY_INT   do tg = TG_INT end
+        case TY_DBL   do tg = TG_DBL end
+        case TY_BOOL  do tg = TG_BOOL end
+        case TY_NIL   do tg = TG_NIL end
+        case TY_FN    do tg = TG_CLOSURE end
+        case TY_TABLE do tg = TG_TABLE end
+        case(TY_GROW, TY_STR) do tg = TG_GROW end
+        case TY_ACTOR do tg = TG_ACTOR end
+        case TY_CPTR  do tg = TG_CPTR end
+        default:
+          if tid < 0 and is_obj fv OBJ_TABLE then tg = TG_TABLE end
+        end
+      end
+      out = shape_child(out, sym, tg)
+    end
+    out
+  end
+
+  static fun type_matches(v: Val, ty: Val, roots: ptr GcRoots): int =
+    let pid = type_prim_id ty
+    if pid >= 0 then
+      switch pid:
+        for pt in ABI.PRIM_TYPES do
+          case(lit(int, pt.id)) do return pt.match v end
+        end
+        default do return 0 end
+      end
+    end
+    if is_obj ty OBJ_TABLE then
+      let tt = as_ptr ObjTable ty
+      if g_meta_type != null and shape_meta (tt.h.aux) == g_meta_type then
+        let cv = table_get(tt, SYM_AT_CHECK)
+        if is_obj cv OBJ_CLOSURE then
+          var (arr Val 2) av = [ ty, v ]
+          return int (not (is_falsy (vm_call_closure(as_ptr ObjClosure cv, av, 2, roots))))
+        end
+        return int (val_meta v == tt)
+      end
+      var (ptr ObjClosure) chk = null
+      let m = val_meta ty
+      if m != null then
+        let mv = table_get(m, SYM_AT_CHECK)
+        if is_obj mv OBJ_CLOSURE then chk = as_ptr ObjClosure mv end
+      end
+      if chk == null then
+        let cv = table_get(tt, SYM_AT_CHECK)
+        if is_obj cv OBJ_CLOSURE then chk = as_ptr ObjClosure cv end
+      end
+      if chk != null then
+        var (arr Val 2) av = [ ty, v ]
+        return int (not (is_falsy (vm_call_closure(chk, av, 2, roots))))
+      end
+      if not (is_obj v OBJ_TABLE) then return 0 end
+      let vt = as_ptr ObjTable v
+      let tsh = tt.h.aux
+      let nf = shape_nfields tsh
+      for i in range(u32 0, nf) do
+        let sym = shape_field_sym(tsh, int i)
+        let fty = slot_of tt i
+        let fidx = shape_find(vt.h.aux, sym)
+        if fidx < 0 then return 0 end
+        if type_matches(slot_of vt (u32 fidx), fty, roots) == 0 then return 0 end
+      end
+      return 1
+    end
+    vm_error "invalid type value in type check"
+    0
+  end
+
+  export fun type_matches_fast(v: Val, ty: Val): int = type_matches(v, ty, null)
+
+  export fun vm_is_type(v: Val, ty: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    mk_bool (type_matches(v, ty, mk_roots regs fp ext mask rawmask))
+  end
+
+  export fun vm_check_type(v: Val, ty: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    if type_matches(v, ty, mk_roots regs fp ext mask rawmask) == 0 then
+      var (arr char 64) buf = undef
+      vm_format(v, buf, sizeof buf)
+      if type_prim_id ty >= 0 then
+        let nm = table_get(as_ptr ObjTable ty, sym_intern "name")
+        if is_str nm then
+          vm_error("type check failed: expected %s, got %s", cstr ((as_ptr ObjGrow nm).data), buf)
+        end
+      end
+      vm_error("type check failed: value %s does not match type", buf)
+    end
+    v
+  end
+
+  fun mk_prim_type(id, name) = c.within do
+    let iv = id; let nv = name
+    let t = table_new_unrooted ()
+    var Val tv = mk_ptr t
+    table_set_slot(ref tv, SYM_META, mk_ptr g_type_meta, null, null, 0, 0)
+    vm_set_field(t, "id", mk_int iv)
+    vm_set_field(t, "name", mk_ptr (grow_from_str(nv, u32 (strlen nv), null)))
+    g_prim_types[iv] = t
+    t
+  end
+
+  static fun type_at_str(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if is_obj (a[0]) OBJ_TABLE then
+      let nm = table_get(as_ptr ObjTable (a[0]), sym_intern "name")
+      if nm != V_NIL then return nm end
+    end
+    mk_ptr (grow_from_str("<type>", 6, roots))
+  end
+
+  static fun type_at_call(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    let tid = type_prim_id (a[0])
+    if tid == TY_GROW then
+      if n == 1 then return mk_ptr (grow_new(u8 GK_EMPTY, 0, null, roots)) end
+      if n == 2 then
+        if not (is_int (a[1])) or as_int (a[1]) < 0 then vm_error "grow: expected non-negative int length" end
+        let len = u32 (as_int (a[1]))
+        let g = grow_new(u8 GK_VAL, len, null, roots)
+        g.len = len
+        return mk_ptr g
+      end
+      vm_error "grow: expected 0 or 1 argument"
+    end
+    if tid == TY_CPTR and n == 1 then return mk_cptr null end
+    if n != 2 then vm_error("wrong number of arguments to type constructor (expected 1, got %d)", n - 1) end
+    let x = a[1]
+    switch tid:
+      case TY_INT:
+        if is_int x then return x end
+        if is_dbl x then return mk_int (i32 (val_todbl x)) end
+        if x == V_TRUE or x == V_FALSE then return mk_int (select(x == V_TRUE, 1, 0)) end
+        vm_error "int: cannot convert value to int"
+      end
+      case TY_DBL:
+        if is_int x or is_dbl x then return val_mkdbl (val_todbl x) end
+        vm_error "dbl: cannot convert value to dbl"
+      end
+      case TY_BOOL do return mk_bool (not (is_falsy x)) end
+      case TY_STR:
+        let s = vm_to_str(x, roots)
+        if is_str s then return s end
+        var (arr char 64) buf = undef
+        vm_format(s, buf, sizeof buf)
+        return mk_ptr (grow_from_str(buf, u32 (strlen buf), roots))
+      end
+      case TY_VAL do return x end
+      case TY_CPTR:
+        if is_cptr x then return x end
+        if x == V_NIL then return mk_cptr null end
+        if is_obj x OBJ_GROW then return mk_cptr ((as_ptr ObjGrow x).data) end
+        if is_int x or is_dbl x then
+          let iv = select(is_int x, i64 (as_int x), i64 (val_todbl x))
+          return mk_cptr ((ptr void) (uintptr iv))
+        end
+        vm_error "cptr: expected nil, grow, str, int, or cptr"
+      end
+      default do vm_error "type is not callable as a constructor" end
+    end
+    V_NIL
+  end
+
+  fun payload_sym i = c.within do
+    var (arr char 8) b = undef
+    snprintf(b, sizeof b, "_%d", i)
+    sym_intern b
+  end
+
+  static fun union_check_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    if not (is_obj (a[1]) OBJ_TABLE) then return V_FALSE end
+    let vm = shape_meta ((as_ptr ObjTable (a[1])).h.aux)
+    if vm == null then return V_FALSE end
+    mk_bool (table_get(vm, FSYM_UNION) == a[0])
+  end
+
+  static fun variant_check_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    if not (is_obj (a[0]) OBJ_TABLE) or not (is_obj (a[1]) OBJ_TABLE) then return V_FALSE end
+    let im = table_get(as_ptr ObjTable (a[0]), FSYM_INST_META)
+    let vm = shape_meta ((as_ptr ObjTable (a[1])).h.aux)
+    mk_bool (vm != null and mk_ptr vm == im)
+  end
+
+  static fun union_str_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n;"
+    mk_ptr (grow_from_str("<union>", 7, roots))
+  end
+
+  static fun variant_str_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let t = as_ptr ObjTable (a[0])
+    let vm = shape_meta (t.h.aux)
+    let tagv = select(vm != null, table_get(vm, sym_intern "_tag"), V_NIL)
+    let arfv = select(vm != null, table_get(vm, sym_intern "_arity"), mk_int 0)
+    let ar = select(is_int arfv, int (as_int arfv), 0)
+    if ar == 0 and is_str tagv then return tagv end
+    let tname = select(is_str tagv, cstr ((as_ptr ObjGrow tagv).data), cstr "<variant>")
+    var Val out = mk_ptr (grow_from_str(tname, u32 (strlen tname), roots))
+    var GcRoots ro = [ regs = ref out, mask = 1, fp = null, extent = 0, rawmask = 0, prev = null ]
+    if roots != null then
+      with_root (ref ro):
+        out = grow_concat_raw(out, mk_ptr (grow_from_str("(", 1, roots)), roots)
+        for i in range(0, ar) do
+          if i > 0 then out = grow_concat_raw(out, mk_ptr (grow_from_str(", ", 2, roots)), roots) end
+          let fv = table_get(t, payload_sym i)
+          out = grow_concat_raw(out, vm_to_str(fv, roots), roots)
+        end
+        out = grow_concat_raw(out, mk_ptr (grow_from_str(")", 1, roots)), roots)
+      end
+    else
+      out = grow_concat_raw(out, mk_ptr (grow_from_str("(", 1, roots)), roots)
+      for i in range(0, ar) do
+        if i > 0 then out = grow_concat_raw(out, mk_ptr (grow_from_str(", ", 2, roots)), roots) end
+        let fv = table_get(t, payload_sym i)
+        out = grow_concat_raw(out, vm_to_str(fv, roots), roots)
+      end
+      out = grow_concat_raw(out, mk_ptr (grow_from_str(")", 1, roots)), roots)
+    end
+    out
+  end
+
+  static fun variant_eq_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_obj (a[0]) OBJ_TABLE) or not (is_obj (a[1]) OBJ_TABLE) then return V_FALSE end
+    let ta = as_ptr ObjTable (a[0]); let tb = as_ptr ObjTable (a[1])
+    let ma = shape_meta (ta.h.aux); let mb = shape_meta (tb.h.aux)
+    if ma == null or ma != mb then return V_FALSE end
+    let arfv = table_get(ma, sym_intern "_arity")
+    let ar = select(is_int arfv, int (as_int arfv), 0)
+    for i in range(0, ar) do
+      let sym = payload_sym i
+      if vm_vals_eq(table_get(ta, sym), table_get(tb, sym), roots) == 0 then return V_FALSE end
+    end
+    V_TRUE
+  end
+
+  static fun union_fallback_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let self = a[0]; let h = a[1]
+    if not (is_obj h OBJ_TABLE) then vm_error "union switch expects a handler table" end
+    let under = table_get(as_ptr ObjTable h, sym_intern "_")
+    if under != V_NIL then
+      if is_obj under OBJ_CLOSURE then
+        let clo = as_ptr ObjClosure under
+        let q = clo.proto
+        if q.nargs == 0 then return vm_call_closure(clo, null, 0, roots) end
+        if q.nargs == 1 then return vm_call_closure(clo, ref self, 1, roots) end
+        vm_error "union fallback handler '_' must take 0 or 1 argument"
+      end
+      return under
+    end
+    let vm = select(is_obj self OBJ_TABLE, shape_meta ((as_ptr ObjTable self).h.aux), (ptr ObjTable) null)
+    let tagv = select(vm != null, table_get(vm, sym_intern "_tag"), V_NIL)
+    let tn = select(is_str tagv, cstr ((as_ptr ObjGrow tagv).data), cstr "?")
+    vm_error("union switch: missing handler for '%s'", tn)
+    V_NIL
+  end
+
+  fun mk_variant_ctor_proto(vname, arity, pty, inst_meta) = c.within do
+    let vnv = vname; let arv = arity; let ptp = pty; let im = inst_meta
+    let seq = atomic.add(g_union_seq, u32 1)
+    var (arr char 40) pnm = undef
+    snprintf(pnm, sizeof pnm, "ctor_%u_%s", seq, vnv)
+    let fid = asm_fn_open(pnm, 1 + arv, 0, 0, 0)
+    for i in range(0, arv) do
+      if type_prim_id (ptp[i]) == TY_VAL then continue () end
+      let ki = asm_fn_const_val(fid, ptp[i])
+      asm_fn_opr(fid, BC_PUSH_R, 1 + i, 0)
+      asm_fn_op(fid, BC_PUSH_K, i32 ki)
+      asm_fn_op(fid, BC_CHECK, 0)
+      asm_fn_op(fid, BC_DROP, 0)
+    end
+    let km = asm_fn_const_val(fid, mk_ptr im)
+    asm_fn_op(fid, BC_NEWOBJ, 0)
+    for i in range(0, arv) do
+      asm_fn_op(fid, BC_DUP, 0)
+      asm_fn_opr(fid, BC_PUSH_R, 1 + i, 0)
+      asm_fn_op(fid, BC_SETF, i32 (payload_sym i))
+    end
+    asm_fn_op(fid, BC_DUP, 0)
+    asm_fn_op(fid, BC_PUSH_K, i32 km)
+    asm_fn_op(fid, BC_SETF, i32 SYM_META)
+    asm_fn_opr(fid, BC_POP_R, 0, 0)
+    asm_fn_op(fid, BC_RET, 0)
+    let p = asm_fn_finish(fid, 0)
+    p.shape_pure = u8 0
+    jit_attach_proto p
+    p
+  end
+
+  fun mk_variant_dispatch_proto(vname, vsym, arity) = c.within do
+    let vnv = vname; let vsv = vsym; let arv = arity
+    let seq = atomic.add(g_union_seq, u32 1)
+    var (arr char 40) pnm = undef
+    snprintf(pnm, sizeof pnm, "case_%u_%s", seq, vnv)
+    let fid = asm_fn_open(pnm, 2, 0, 0, 0)
+    let kfb = asm_fn_const_val(fid, mk_ptr g_union_fallback_clo)
+    asm_fn_opr(fid, BC_PUSH_R, 1, 0)
+    asm_fn_op(fid, BC_GETF, i32 vsv)
+    asm_fn_op(fid, BC_DUP, 0)
+    asm_fn_op(fid, BC_PUSH_NIL, 0)
+    asm_fn_op(fid, BC_EQ_S, 0)
+    asm_fn_jmp(fid, BC_JT, 0)
+    asm_fn_op(fid, BC_POP_L, 0)
+    -- Reverse order so r0 (self) is overwritten LAST
+    for i in down(arv, 0) do
+      asm_fn_opr(fid, BC_PUSH_R, 0, 0)
+      asm_fn_op(fid, BC_GETF, i32 (payload_sym i))
+      asm_fn_opr(fid, BC_POP_R, i, 0)
+    end
+    asm_fn_op(fid, BC_PUSH_L, 0)
+    asm_fn_op(fid, BC_CALL_S, i32 arv)
+    asm_fn_op(fid, BC_RET, 0)
+    asm_fn_bind(fid, 0)
+    asm_fn_op(fid, BC_DROP, 0)
+    asm_fn_op(fid, BC_PUSH_K, i32 kfb)
+    asm_fn_op(fid, BC_CALL_S, 2)
+    asm_fn_op(fid, BC_RET, 0)
+    let p = asm_fn_finish(fid, 1)
+    p.shape_pure = u8 0
+    jit_attach_proto p
+    p
+  end
+
+  fun unpack_variant_types(sv, out_pty) = c.within do
+    var Val svv = sv; let op = out_pty
+    var int res = 0
+    if not (svv == V_NIL or type_prim_id svv == TY_VOID) then
+      if is_obj svv OBJ_TABLE then
+        if shape_meta ((as_ptr ObjTable svv).h.aux) == g_arrow_meta then
+          svv = table_get(as_ptr ObjTable svv, FSYM_IN)
+        end
+      end
+      if not (svv == V_NIL or type_prim_id svv == TY_VOID) then
+        if is_obj svv OBJ_GROW then
+          let g = as_ptr ObjGrow svv
+          if g.len > 7 then vm_error "union variant cannot have more than 7 payload fields" end
+          for i in range(u32 0, g.len) do op[i] = grow_geti_raw(svv, mk_int (i32 i), null) end
+          res = int (g.len)
+        else
+          op[0] = svv
+          res = 1
+        end
+      end
+    end
+    res
+  end
+
+  export fun vm_union_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    if not (is_obj (a[0]) OBJ_TABLE) then vm_error "union: expected a table of variants" end
+    let spec = as_ptr ObjTable (a[0])
+    if g_prog != null then g_prog.has_meta = 1 end
+    let u = table_new_unrooted ()
+    var Val uv = mk_ptr u
+    table_set_slot(ref uv, SYM_META, mk_ptr g_union_meta, null, null, 0, 0)
+    let sh = spec.h.aux
+    let nf = shape_nfields sh
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(sh, int i)
+      let vname = sym_name sym
+      var (arr Val 7) pty = undef
+      let arity = unpack_variant_types(slot_of spec i, pty)
+
+      let inst_meta = table_new_unrooted ()
+      let disp_p = mk_variant_dispatch_proto(vname, sym, arity)
+      vm_set_field(inst_meta, "_union", uv)
+      vm_set_field(inst_meta, "_tag",   mk_ptr (grow_from_str(vname, u32 (strlen vname), null)))
+      vm_set_field(inst_meta, "_arity", mk_int arity)
+      vm_set_field(inst_meta, "@call",  mk_ptr (disp_p.closure))
+      vm_set_field(inst_meta, "@str",   mk_ptr g_variant_str_clo)
+      vm_set_field(inst_meta, "@eq",    mk_ptr g_variant_eq_clo)
+
+      let ctor_meta = table_new_unrooted ()
+      let ctor_p = mk_variant_ctor_proto(vname, arity, pty, inst_meta)
+      vm_set_field(ctor_meta, "@call",  mk_ptr (ctor_p.closure))
+      vm_set_field(ctor_meta, "@check", mk_ptr g_variant_check_clo)
+      vm_set_field(ctor_meta, "@str",   select(g_type_meta != null, table_get(g_type_meta, SYM_AT_STR), V_NIL))
+
+      let ctor = table_new_unrooted ()
+      var Val cv = mk_ptr ctor
+      table_set_slot(ref cv, SYM_META, mk_ptr ctor_meta, null, null, 0, 0)
+      vm_set_field(ctor, "_inst_meta", mk_ptr inst_meta)
+      vm_set_field(ctor, "name", mk_ptr (grow_from_str(vname, u32 (strlen vname), null)))
+      table_set_slot(ref uv, sym, cv, null, null, 0, 0)
+    end
+    uv
+  end
+
+  -- ==========================================================================
+  -- `meta` and `type` namespace hooks
+  -- ==========================================================================
+  fun meta_set_target(target, mt, r) = c.within do
+    let tgv = target; let mtv = mt; let rv = r
+    if g_prog != null and mtv != null then g_prog.has_meta = 1 end
+    var Val res = V_NIL
+    if is_obj tgv OBJ_TABLE then
+      var Val tv = tgv
+      table_set_raw(ref tv, SYM_META, select(mtv != null, mk_ptr mtv, V_NIL), rv)
+      res = tv
+    else if is_obj tgv OBJ_GROW then
+      let g = as_ptr ObjGrow tgv
+      if (g.h.aux & 255) == GK_CARRAY or ((g.h.aux & 255) == GK_RAW and (g.h.aux >> 8) != 0) then
+        vm_error "cannot set metatable on C struct or C array"
+      end
+      g.meta = mtv
+      res = tgv
+    else
+      vm_error("meta target must be a table or grow, got %s", val_type_name tgv)
+    end end
+    res
+  end
+
+  static fun meta_clear_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    meta_set_target(a[0], null, r)
+  end
+
+  static fun meta_of_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let m = val_meta (a[0])
+    select(m != null, mk_ptr m, V_NIL)
+  end
+
+  static fun meta_type_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let mt = as_ptr ObjTable (a[0])
+    if table_get(mt, sym_intern "@checked") == V_TRUE then
+      let cv = table_get(mt, SYM_AT_CHECK)
+      if is_obj cv OBJ_CLOSURE then
+        var (arr Val 2) av = [ a[0], a[1] ]
+        if is_falsy (vm_call_closure(as_ptr ObjClosure cv, av, 2, r)) then
+          let nm = table_get(mt, sym_intern "@name")
+          if is_str nm then
+            let g = as_ptr ObjGrow nm
+            vm_error("type '%.*s': @check failed", int (g.len), cstr (g.data))
+          else
+            vm_error "type: @check failed"
+          end
+        end
+      end
+    end
+    meta_set_target(a[1], mt, r)
+  end
+
+  static fun meta_type_at_check(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let mt = as_ptr ObjTable (a[0]); let v = a[1]
+    let cv = table_get(mt, SYM_AT_CHECK)
+    if is_obj cv OBJ_CLOSURE then
+      var (arr Val 2) av = [ a[0], v ]
+      return mk_bool (not (is_falsy (vm_call_closure(as_ptr ObjClosure cv, av, 2, r))))
+    end
+    if is_ptr v then
+      let h = as_hdr v
+      if h.type == OBJ_TABLE then return mk_bool (shape_meta (h.aux) == mt) end
+      if h.type == OBJ_GROW  then return mk_bool ((obj_as ObjGrow h).meta == mt) end
+    end
+    V_FALSE
+  end
+
+  static fun meta_type_at_str(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if is_obj (a[0]) OBJ_TABLE then
+      let nm = table_get(as_ptr ObjTable (a[0]), sym_intern "@name")
+      if is_str nm then return nm end
+    end
+    mk_ptr (grow_from_str("<meta>", 6, r))
+  end
+
+  static fun meta_named_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let box = as_ptr ObjTable (a[0]); let spec = a[1]
+    if not (is_obj spec OBJ_TABLE) then
+      vm_error("meta expects a table, got %s", val_type_name spec)
+    end
+    if g_prog != null then g_prog.has_meta = 1 end
+    let nm = table_get(box, sym_intern "name")
+    var Val sv = spec
+    if nm != V_NIL then table_set_raw(ref sv, sym_intern "@name", nm, r) end
+    table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
+    sv
+  end
+
+  static fun meta_ns_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let spec = a[1]
+    if spec == V_NIL then return mk_ptr g_meta_clear_clo end
+    if not (is_obj spec OBJ_TABLE) then
+      vm_error("meta expects a table or nil, got %s", val_type_name spec)
+    end
+    if g_prog != null then g_prog.has_meta = 1 end
+    var Val sv = spec
+    table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
+    sv
+  end
+
+  static fun meta_ns_at_named(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let b = table_new_unrooted ()
+    var Val bv = mk_ptr b
+    table_set_raw(ref bv, sym_intern "name", a[1], r)
+    table_set_raw(ref bv, SYM_META, mk_ptr g_meta_named_meta, r)
+    bv
+  end
+
+  static fun type_named_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let box = as_ptr ObjTable (a[0]); let spec = a[1]
+    if not (is_obj spec OBJ_TABLE) then
+      vm_error("type expects a table, got %s", val_type_name spec)
+    end
+    let nm = table_get(box, sym_intern "name")
+    if g_prog != null then g_prog.has_meta = 1 end
+    var Val sv = spec
+    if nm != V_NIL then table_set_raw(ref sv, sym_intern "@name", nm, r) end
+    table_set_raw(ref sv, sym_intern "@checked", V_TRUE, r)
+    table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
+    sv
+  end
+
+  static fun type_ns_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let spec = a[1]
+    if not (is_obj spec OBJ_TABLE) then
+      vm_error("type expects a table, got %s", val_type_name spec)
+    end
+    if g_prog != null then g_prog.has_meta = 1 end
+    var Val sv = spec
+    table_set_raw(ref sv, sym_intern "@checked", V_TRUE, r)
+    table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
+    sv
+  end
+
+  static fun type_ns_at_named(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let b = table_new_unrooted ()
+    var Val bv = mk_ptr b
+    table_set_raw(ref bv, sym_intern "name", a[1], r)
+    table_set_raw(ref bv, SYM_META, mk_ptr g_type_named_meta, r)
+    bv
+  end
+
+  static fun type_ns_at_check(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let v = a[1]
+    if is_obj v OBJ_TABLE then
+      let t = as_ptr ObjTable v
+      let m = shape_meta (t.h.aux)
+      if m == g_type_meta or m == g_meta_type or m == g_union_meta then return V_TRUE end
+      if is_obj (table_get(t, SYM_AT_CHECK)) OBJ_CLOSURE then return V_TRUE end
+    end
+    V_FALSE
+  end
+
+  static fun type_ns_at_str(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n;"
+    mk_ptr (grow_from_str("type", 4, r))
+  end
+
+  export fun types_init(dot: ptr ObjTable): ptr ObjTable =
+    let root = select(dot != null, dot, table_new_unrooted ())
+    let gr   = grow_init ()
+    let act  = actor_init ()
+
+    g_meta_type = table_new_unrooted ()
+    reg_builtins g_meta_type "@meta_type." [
+      [ name = "@call",  nargs = 2, fn = meta_type_at_call, world = true ],
+      [ name = "@check", nargs = 2, fn = meta_type_at_check ],
+      [ name = "@str",   nargs = 1, fn = meta_type_at_str ]
+    ]
+    g_meta_named_meta = table_new_unrooted ()
+    reg_builtins g_meta_named_meta "@meta_named." [
+      [ name = "@call", nargs = 2, fn = meta_named_at_call, world = true ]
+    ]
+    g_meta_clear_clo = vm_mk_builtin("@meta.clear", 1, BuiltinFn meta_clear_fn, 0)
+
+    let meta_ns = table_new_unrooted ()
+    let meta_ns_m = table_new_unrooted ()
+    reg_builtins meta_ns_m "@meta." [
+      [ name = "@call",  nargs = 2, fn = meta_ns_at_call, world = true ],
+      [ name = "@named", nargs = 2, fn = meta_ns_at_named ]
+    ]
+    var Val meta_ns_v = mk_ptr meta_ns
+    table_set_raw(ref meta_ns_v, SYM_META, mk_ptr meta_ns_m, null)
+    vm_set_field(meta_ns, "of",    mk_ptr (vm_mk_builtin("@meta.of", 1, BuiltinFn meta_of_fn, 1)))
+    vm_set_field(meta_ns, "clear", mk_ptr g_meta_clear_clo)
+
+    g_type_meta = table_new_unrooted ()
+    reg_builtins g_type_meta "@type." [
+      [ name = "@str",  nargs = 1,   fn = type_at_str ],
+      [ name = "@call", nargs = 255, fn = type_at_call ]
+    ]
+    g_arrow_meta = table_new_unrooted ()
+    var Val smv = mk_ptr g_string_meta
+    table_set_raw(ref smv, sym_intern "@name", mk_ptr (grow_from_str("string", 6, null)), null)
+    table_set_raw(ref smv, SYM_META, mk_ptr g_meta_type, null)
+    var Val amv = mk_ptr g_arrow_meta
+    table_set_raw(ref amv, sym_intern "@name", mk_ptr (grow_from_str("arrow", 5, null)), null)
+    table_set_raw(ref amv, SYM_META, mk_ptr g_meta_type, null)
+
+    g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, BuiltinFn union_fallback_fn, 1)
+    g_union_check_clo    = vm_mk_builtin("@union.@check",   2, BuiltinFn union_check_fn, 1)
+    g_variant_check_clo  = vm_mk_builtin("@variant.@check", 2, BuiltinFn variant_check_fn, 1)
+    g_variant_str_clo    = vm_mk_builtin("@variant.@str",   1, BuiltinFn variant_str_fn, 1)
+    g_variant_eq_clo     = vm_mk_builtin("@variant.@eq",    2, BuiltinFn variant_eq_fn, 1)
+    g_union_meta = table_new_unrooted ()
+    vm_set_field(g_union_meta, "@check", mk_ptr g_union_check_clo)
+    vm_set_field(g_union_meta, "@str",   mk_ptr (vm_mk_builtin("@union.@str", 1, BuiltinFn union_str_fn, 1)))
+
+    fun attach_type_ns ns id_val name_s = c.within do
+      var Val nsv = mk_ptr ns
+      table_set_slot(ref nsv, SYM_META, mk_ptr g_type_meta, null, null, 0, 0)
+      vm_set_field(ns, "id", mk_int id_val)
+      vm_set_field(ns, "name", mk_ptr (grow_from_str(name_s, u32 (name_s.len), null)))
+      g_prim_types[id_val] = ns
+    end
+    attach_type_ns gr  TY_GROW  "grow"
+    attach_type_ns act TY_ACTOR "actor"
+
+    vm_set_field(root, "grow",   mk_ptr gr)
+    vm_set_field(root, "actor",  mk_ptr act)
+    vm_set_field(root, "string", mk_ptr g_string_meta)
+
+    g_type_named_meta = table_new_unrooted ()
+    reg_builtins g_type_named_meta "@type_named." [
+      [ name = "@call", nargs = 2, fn = type_named_at_call, world = true ]
+    ]
+    let type_ns = table_new_unrooted ()
+    let type_ns_m = table_new_unrooted ()
+    reg_builtins type_ns_m "@type_ns." [
+      [ name = "@call",  nargs = 2, fn = type_ns_at_call, world = true ],
+      [ name = "@named", nargs = 2, fn = type_ns_at_named ],
+      [ name = "@check", nargs = 2, fn = type_ns_at_check ],
+      [ name = "@str",   nargs = 1, fn = type_ns_at_str ]
+    ]
+    var Val type_ns_v = mk_ptr type_ns
+    table_set_raw(ref type_ns_v, SYM_META, mk_ptr type_ns_m, null)
+
+    vm_set_field(root, "meta",  mk_ptr meta_ns)
+    vm_set_field(root, "type",  mk_ptr type_ns)
+    vm_set_field(root, "arrow", mk_ptr g_arrow_meta)
+    vm_set_field(root, "union", mk_ptr (vm_mk_builtin("union", 1, BuiltinFn vm_union_fn, 1)))
+
+    for pt in ABI.PRIM_TYPES do
+      if pt.name != "grow" and pt.name != "actor" then
+        vm_set_field(root, pt.name, mk_ptr (mk_prim_type(lit(int, pt.id), pt.name)))
+      end
+    end
+    vm_set_field(root, "ptr", mk_ptr (g_prim_types[TY_TABLE]))
+    root
+  end
+end
+
+write_cli_unit [ name = "types", text = types_mod.text, write = types_mod.write ]

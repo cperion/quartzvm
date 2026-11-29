@@ -1,0 +1,33 @@
+-- vm/jit/unit.qz — Top-Level Assembler Composing `vm/jit/{ctx,emit,state,inline,ffi,ops,rt}`
+--
+-- Emits `jit.c` via `CLI_SPEC.write_cli_unit` using `ABI.VM`, `JIT_SPEC.VOCAB`,
+-- and `c_kit.install ()`.
+
+import lib.c
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.jit_spec
+import vm.jit.ctx
+import vm.jit.emit
+import vm.jit.state
+import vm.jit.inline
+import vm.jit.ffi
+import vm.jit.ops
+import vm.jit.rt
+
+c.unit jit = do
+  use ABI.VM
+  use JIT_SPEC.VOCAB
+  c_kit.install ()
+
+  emit_ctx ()
+  emit_emit ()
+  emit_state ()
+  emit_edges ()
+  emit_inline ()
+  emit_ffi ()
+  emit_ops ()
+  emit_rt ()
+end
+
+write_cli_unit jit

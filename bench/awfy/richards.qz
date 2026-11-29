@@ -30,7 +30,7 @@ let DEVICE_PACKET_KIND = 0
 let WORK_PACKET_KIND   = 1
 let DATA_SIZE          = 4
 
-meta RBObject = def
+type RBObject = def
   fun append(self, packet, queue_head) =
     packet.link = nil
     if queue_head == nil then
@@ -48,12 +48,12 @@ meta RBObject = def
   end
 end
 
-meta DeviceTaskDataRecord = def
+type DeviceTaskDataRecord = def
   ..RBObject
   fun new cls = cls [pending = nil]
 end
 
-meta HandlerTaskDataRecord = def
+type HandlerTaskDataRecord = def
   ..RBObject
   fun new cls = cls [work_in = nil, device_in = nil]
   fun device_in_add(self, packet) =
@@ -64,17 +64,17 @@ meta HandlerTaskDataRecord = def
   end
 end
 
-meta IdleTaskDataRecord = def
+type IdleTaskDataRecord = def
   ..RBObject
   fun new cls = cls [control = 1, count = 10000]
 end
 
-meta WorkerTaskDataRecord = def
+type WorkerTaskDataRecord = def
   ..RBObject
   fun new cls = cls [destination = HANDLER_A, count = 0]
 end
 
-meta Packet = def
+type Packet = def
   ..RBObject
   fun new(cls, link, identity, kind) =
     cls [
@@ -87,7 +87,7 @@ meta Packet = def
   end
 end
 
-meta TaskState = def
+type TaskState = def
   ..RBObject
   fun new cls =
     cls [task_holding = false, task_waiting = false, packt_pending = false]
@@ -135,7 +135,7 @@ meta TaskState = def
   fun create_waiting_with_packet cls = cls:new():waiting_with_packet()
 end
 
-meta TaskControlBlock = def
+type TaskControlBlock = def
   ..TaskState
   fun new(cls, link, identity, priority, initial_work_queue, initial_state, private_data, fn) =
     cls [
@@ -176,7 +176,7 @@ meta TaskControlBlock = def
   end
 end
 
-meta Scheduler = def
+type Scheduler = def
   ..RBObject
   fun new cls =
     cls [

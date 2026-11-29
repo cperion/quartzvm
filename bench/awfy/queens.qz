@@ -1,5 +1,5 @@
 -- AWFY Queens (ported from are-we-fast-yet/benchmarks/Lua/queens.lua)
-meta Queens = def
+type Queens = def
   fun new cls =
     cls [free_rows = nil, free_maxs = nil, free_mins = nil, queen_rows = nil]
   end

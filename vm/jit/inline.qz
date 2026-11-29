@@ -1,0 +1,564 @@
+-- vm/jit/inline.qz — Unified Inline Frame & Call Epilogue Builders, Meta Hooks & Dynamic Calls
+--
+-- Unifies all 3 inline-frame prologues (`try_inline_meta`, `try_inline_call_meta`,
+-- `call_known`) via `emit_inline_enter` and all 3 call epilogues (`use_vclo_call`,
+-- `call_known`, `call_dyn`) via `emit_call_epilogue`, using `for_each_mem_slot`
+-- and `with_code_buf:`.
+
+import lib.c
+import vm.spec.abi
+import vm.spec.jit_spec
+import vm.jit.ctx
+import vm.jit.emit
+import vm.jit.state
+
+fun emit_inline () = c.within do
+  fun can_inline(js, q) = c.within do
+    var int res = 0
+    if jit_nofacts == 0 and q.cfunc == null and q.vararg == u8 0 and
+       js.idepth < u8 MAX_INLINE_DEPTH and q.ncode <= u32 MAX_INLINE_WORDS then
+      var int self_n = int (js.proto == q)
+      for i in range(0, int (js.idepth)) do self_n = self_n + int (js.istack[i].proto == q) end
+      if self_n < jit_self_inline then
+        res = int (u32 (js.bias) + u32 (js.proto.nlocals) + u32 (q.nlocals) <= u32 255)
+      end
+    end
+    res
+  end
+
+  fun entry_key(k, q, from) = c.within do
+    memset(k, 0, sizeof JitState)
+    k.entry = u8 1; k.clo_slot = u8 255; k.clo_vclo = i8 (-1); k.last_nrets = i8 (-1); k.proto = q; k.pc = u32 0
+    for i in range(0, int NREGS) do k.s[i] = dead () end
+    for i in range(0, int (q.nargs)) do
+      if from == null or jit_nofacts != 0 then k.s[i] = dyn (); continue () end
+      let f = fact(from, i)
+      k.s[i] = select(f.kind == u8 K_SHAPE or f.kind == u8 K_CLOSURE, deref f, typed (slot_tag f))
+      k.s[i].rep = select(f.kind == u8 K_DYN, u8 REP_BOX, f.rep)
+    end
+    normalize k
+    nil
+  end
+
+  fun ret_key(k, js, next) = c.within do
+    js_copy(k, js); k.pc = next; k.depth = u8 0
+    for i in range(8, int NREGS) do k.s[i] = dead () end
+    k.s[0] = dyn (); clear_vrets k; normalize k
+    nil
+  end
+
+  fun prep_call_regs(js, nargs, boxed) = c.within do
+    for i in range(0, nargs) do if js.s[i].kind == u8 K_VCLO then materialize_slot(js, i) end end
+    flush js
+    for i in range(0, int NREGS) do js.s[i].fresh = u8 0 end
+    for i in range(0, nargs) do
+      if boxed != 0 then box_reg(js, i)
+      else if js.s[i].kind == u8 K_CONST then materialize_const(js, i, 0)
+      else if js.s[i].kind == u8 K_VVIEW then materialize_view(js, i) end end end
+    end
+    nil
+  end
+
+  fun save_window(js, base, only, smask, sslot, r0_too) = c.within do
+    var int n = 0; smask[0] = u8 0
+    for k in range(select(r0_too != 0, 0, 1), 8) do
+      if (u32 only & (u32 1 << k)) == u32 0 or (is_live (ref (js.s[k])) == 0 and js.s[k].kind != u8 K_VVIEW) then continue () end
+      js.s[k].fresh = u8 0
+      let sl = base + u32 n
+      if js.s[k].kind == u8 K_VVIEW then tA (U1 UOP_STORE_FP k) (lit(u64, "8ull") * u64 sl)
+      else store_fp_rep js k (lit(u64, "8ull") * u64 sl) end
+      let ss = (ptr u8) sslot
+      if ss != null then ss[k] = u8 sl end
+      smask[0] = smask[0] | u8 (u32 1 << k); n = n + 1
+    end
+    n
+  end
+
+  fun emit_inline_enter cx q cfg = c.within do
+    let js = cx.js; let P = js.proto
+    let after = live_mask(js, cfg.next)
+    let wm = cfg.wsave & after
+    let const_imm = cfg.const_imm
+    let need_clo  = cfg.need_clo
+    var int nsave_inline = 0
+    for k in range(cfg.start_k, 8) do
+      if (u32 wm & (u32 1 << k)) != u32 0 and (is_live (ref (js.s[k])) != 0 or js.s[k].kind == u8 K_VVIEW or js.s[k].kind == u8 K_ALIAS) then
+        nsave_inline = nsave_inline + 1
+      end
+    end
+    if extent js + u32 nsave_inline + select(need_clo != 0, u32 1, u32 0) + u32 (q.nlocals) > u32 255 then
+      cfg.on_fail ()
+    end
+    clear_vrets js
+    for k in range(0, 8) do
+      if js.s[k].kind == u8 K_ALIAS and ((u32 (cfg.wclob) & (u32 1 << k)) != u32 0 or (u32 (cfg.wclob) & (u32 1 << int (js.s[k].src))) != u32 0) then
+        copy_reg(js, k, int (js.s[k].src))
+      end
+    end
+    cfg.prep_aliases js
+    for k in range(0, 8) do
+      if (u32 (cfg.wclob) & (u32 1 << k)) != u32 0 and (is_live (ref (js.s[k])) != 0 or js.s[k].kind == u8 K_VVIEW) and vclo_uses_reg(js, k) != 0 then
+        evict_vclos(js, k, -1)
+      end
+    end
+    let base = extent js
+    let f = ref (js.istack[js.idepth]); js.idepth = js.idepth + u8 1; memset(f, 0, sizeof IFrame)
+    f.ret_pc = cfg.next; f.proto = P; f.bias = js.bias; f.clo_slot = js.clo_slot; f.vspill = js.vspill
+    f.clo_vclo = js.clo_vclo; f.clo_const = js.clo_const
+    f.ret_dst = i8 (cfg.ret_dst); f.ret_depth = u8 (cfg.ret_depth); f.wsave = cfg.frame_wsave
+    memcpy(f.loc, js.loc, sizeof (f.loc))
+    for k in range(cfg.start_k, 8) do
+      if (u32 wm & (u32 1 << k)) != u32 0 then
+        let sk = ref (js.s[k])
+        if sk.kind == u8 K_CONST or sk.kind == u8 K_VCLO or sk.kind == u8 K_VVIEW or is_live sk != 0 then
+          f.saved[k] = deref sk; if sk.kind != u8 K_VVIEW then f.saved[k].rep = u8 REP_BOX end
+          if sk.kind == u8 K_CONST or sk.kind == u8 K_VCLO then f.cmask = f.cmask | u8 (u32 1 << k) end
+        end
+      end
+    end
+    f.nsave = u8 (save_window(js, base, wm, ref (f.smask), f.sslot, cfg.r0_too))
+    cfg.store_clo js base (f.nsave) need_clo
+    cfg.setup_args js
+    for k in range(cfg.dead_start, 8) do
+      if (u32 (cfg.wclob_dead) & (u32 1 << k)) != u32 0 and (u32 after & (u32 1 << k)) == u32 0 and aliased(js, k) == 0 and vclo_uses_reg(js, k) == 0 then
+        prep_write(js, k); js.s[k] = dead ()
+      end
+    end
+    js.clo_slot = select(need_clo != 0, u8 (base + u32 (f.nsave)), u8 255)
+    js.clo_vclo = i8 (cfg.vclo_id)
+    js.clo_const = select(const_imm != 0, mk_ptr (cfg.clo_ptr), u64 0)
+    js.bias = u8 (base + u32 (f.nsave) + select(need_clo != 0, u32 1, u32 0))
+    js.vspill = u8 0; js.proto = q; js.pc = u32 0
+    for i in range(u32 0, u32 (q.nlocals)) do tAK UOP_STORE_FP_IMM (fpoff(js, i)) V_NIL end
+    slot_init_locals(js.loc, u32 (q.nlocals)); memset(js.sloc, 0, usize NREGS)
+    cx.jumped = 1; cx.block_start = 0; g_jit.st.inlined = g_jit.st.inlined + u64 1
+    nil
+  end
+
+  fun reloaded(was, keep_shape) = c.within do
+    var Slot s =
+      select(was.kind == u8 K_SHAPE, select(keep_shape != 0 or JIT_SPEC.is_eternal_shape was, mk(K_SHAPE, int (was.tag), was.u.shape, u64 0), typed (int (was.tag))),
+      select(was.kind == u8 K_CLOSURE, mk(K_CLOSURE, TG_CLOSURE, was.u.shape, u64 0),
+      select(was.kind == u8 K_TYPED, typed (int (was.tag)), dyn ())))
+    s.rep = u8 REP_BOX; s
+  end
+
+  fun reload_window_avoid(js, base, smask, sslot, was, flags, avoid) = c.within do
+    let keep_shape = flags & 1; let r0_too = flags >> 1
+    var int n = 0
+    for k in range(select(r0_too != 0, 0, 1), 8) do
+      if (u32 smask & (u32 1 << k)) == u32 0 then continue () end
+      var u32 sl = 0
+      let ss = (ptr (const u8)) sslot
+      if ss != null then sl = u32 (ss[k]) else sl = base + u32 n; n = n + 1 end
+      prep_write_avoid(js, k, avoid | (u32 1 << k))
+      if jit_nofacts == 0 and was[k].kind == u8 K_VVIEW then
+        tA (U1 UOP_LOAD_FP k) (lit(u64, "8ull") * u64 sl)
+        js.s[k] = was[k]; js.s[k].fresh = u8 0
+      else if jit_nofacts == 0 and was[k].rep == u8 REP_PTR and (was[k].kind == u8 K_SHAPE or was[k].kind == u8 K_TYPED or was[k].kind == u8 K_CLOSURE) then
+        tA (U1 UOP_LOAD_FP_P k) (lit(u64, "8ull") * u64 sl)
+        js.s[k] = reloaded(ref (was[k]), keep_shape); js.s[k].rep = u8 REP_PTR
+      else if jit_nofacts == 0 and was[k].rep == u8 REP_F and FHOME[k] >= i8 0 and was[k].kind == u8 K_TYPED and was[k].tag == u8 TG_DBL then
+        tA (U1 UOP_LOAD_FP_F (int (FHOME[k]))) (lit(u64, "8ull") * u64 sl)
+        js.s[k] = typed TG_DBL; js.s[k].rep = u8 REP_F
+      else
+        tA (U1 UOP_LOAD_FP k) (lit(u64, "8ull") * u64 sl)
+        if jit_nofacts != 0 then js.s[k] = dyn () else js.s[k] = reloaded(ref (was[k]), keep_shape) end
+      end end end
+    end
+    nil
+  end
+
+  fun reload_window(js, base, smask, sslot, was, keep_shape, r0_too) = c.within do
+    reload_window_avoid(js, base, smask, sslot, was, (keep_shape & 1) | (r0_too << 1), u32 smask)
+  end
+
+  fun has_surviving_shapes(js, sm, was) = c.within do
+    var int hit = 0
+    if js.nksh > u8 0 then
+      hit = 1
+    else
+      for k in range(1, 8) do if (u32 sm & (u32 1 << k)) != u32 0 and JIT_SPEC.is_mut_shape (ref (was[k])) then hit = 1; break () end end
+      if hit == 0 then for_each_mem_slot js (fun (sl) do if JIT_SPEC.is_mut_shape sl then hit = 1 end end) end
+    end
+    hit
+  end
+
+  fun check_epoch_after_call(js, ep_slot, next) = c.within do
+    var JitState wk = undef
+    js_copy(ref wk, js); widen_shapes(ref wk, -1); ret_key(ref wk, ref wk, next)
+    tA UOP_CHECK_EPOCH_FP (lit(u64, "8ull") * u64 ep_slot)
+    bind_edge (ref wk) BAIL
+    nil
+  end
+
+  fun check_meta_hook(cx, m, sym, out) = c.within do
+    let ms = m.h.aux
+    guard_shape_k(cx, m, ms)
+    let idx = shape_find(ms, sym)
+    var int res = -1
+    if idx < 0 then
+      res = 0
+    else
+      var Val hv = 0
+      if shape_field_const(ms, idx, ref hv) != 0 and val_tag hv == TG_CLOSURE then
+        out[0] = as_ptr ObjClosure hv; res = 1
+      end
+    end
+    res
+  end
+
+  static fun try_inline_meta(c: ptr Ctx, hook: ptr ObjClosure, args: ptr (const int), nargs: int, ret_dst: int, ret_depth: u8, next: u32): int =
+    let js = c.js; let q = (ptr Proto) (hook.proto)
+    if next == u32 0 or int (q.nargs) != nargs or q.vararg != u8 0 or can_inline(js, q) == 0 then return 0 end
+    let wsave = u8 (u32 (q.wmask) | u32 1 | ((u32 1 << nargs) - u32 1))
+    let const_imm = int (q.nupv > u8 0 and g_prog.upv_immutable != u8 0)
+    let need_clo  = int (q.nupv > u8 0 and const_imm == 0)
+    emit_inline_enter c q [
+      next = next, start_k = 0, r0_too = 1, wsave = wsave, wclob = wsave, wclob_dead = wsave,
+      frame_wsave = wsave, dead_start = nargs, ret_dst = ret_dst, ret_depth = ret_depth,
+      const_imm = const_imm, need_clo = need_clo, vclo_id = -1, clo_ptr = hook,
+      on_fail = fun () do return 0 end,
+      prep_aliases = fun (j) do
+        for i in range(0, nargs) do
+          let a = args[i]
+          if j.s[a].kind == u8 K_ALIAS and int (j.s[a].src) < nargs then copy_reg(j, a, int (j.s[a].src)) end
+        end
+      end,
+      store_clo = fun j base nsv ncl do
+        if ncl != 0 then tAK UOP_STORE_FP_IMM (lit(u64, "8ull") * u64 (base + u32 nsv)) (mk_ptr hook) end
+      end,
+      setup_args = fun (j) do
+        for i in range(0, nargs) do
+          let a = args[i]; prep_write(j, i)
+          if j.s[a].kind == u8 K_CONST or j.s[a].kind == u8 K_VCLO then j.s[i] = j.s[a]
+          else copy_reg(j, i, phys(j, a)) end
+        end
+        j.depth = u8 0; scrub_above j
+      end
+    ]
+    1
+  end
+
+  static fun try_inline_call_meta(c: ptr Ctx, hook: ptr ObjClosure, top: int, nargs: int, next: u32): int =
+    let js = c.js; let q = (ptr Proto) (hook.proto)
+    if int (q.nargs) != nargs + 1 or q.vararg != u8 0 or can_inline(js, q) == 0 then return 0 end
+    let wsave = u8 ((u32 (q.wmask) | ((u32 1 << (nargs + 1)) - u32 1)) & u32 254)
+    let wclob = u8 (u32 wsave | u32 1)
+    let const_imm = int (q.nupv > u8 0 and g_prog.upv_immutable != u8 0)
+    let need_clo  = int (q.nupv > u8 0 and const_imm == 0)
+    emit_inline_enter c q [
+      next = next, start_k = 1, r0_too = 0, wsave = wsave, wclob = wclob, wclob_dead = wsave,
+      frame_wsave = wsave, dead_start = nargs + 1, ret_dst = -1, ret_depth = 0,
+      const_imm = const_imm, need_clo = need_clo, vclo_id = -1, clo_ptr = hook,
+      on_fail = fun () do return 0 end,
+      prep_aliases = fun (j) do
+        if j.s[top].kind == u8 K_ALIAS and int (j.s[top].src) <= nargs then copy_reg(j, top, int (j.s[top].src)) end
+      end,
+      store_clo = fun j base nsv ncl do
+        if ncl != 0 then tAK UOP_STORE_FP_IMM (lit(u64, "8ull") * u64 (base + u32 nsv)) (mk_ptr hook) end
+      end,
+      setup_args = fun (j) do
+        for k in down(nargs + 1, 1) do
+          let src = j.s[k - 1]
+          if src.kind == u8 K_ALIAS and int (src.src) < k then prep_write(j, k); copy_reg(j, k, int (src.src))
+          else assign(j, k, k - 1) end
+        end
+        prep_write(j, 0)
+        if j.s[top].kind == u8 K_CONST or j.s[top].kind == u8 K_VCLO then j.s[0] = j.s[top]
+        else copy_reg(j, 0, phys(j, top)) end
+        pop_slot j
+      end
+    ]
+    1
+  end
+
+  fun return_edge(cx, next) = c.within do
+    var JitState rk = undef; ret_key(ref rk, cx.js, next)
+    let v = vlookup (ref rk)
+    let s = emit_jmp v
+    if v == null then stub_site(new_stub(SK_RETURN, ref rk), s) end
+    cx.ended = 1
+    nil
+  end
+
+  static fun inline_ret(cx: ptr Ctx, is_pass: int, nr: int): void =
+    let js = cx.js; let f = ref (js.istack[int (js.idepth) - 1])
+    var (arr Slot 8) was = zero; memcpy(was, f.saved, sizeof was)
+    var (arr u8 8) sslot = zero; memcpy(sslot, f.sslot, sizeof sslot)
+    let rlive = f.proto.ret_live[f.ret_pc]
+    if is_pass == 0 then
+      clear_vrets js
+      if rlive != u8 0 then
+        js.last_nrets = i8 nr
+        for j in range(1, nr) do
+          if (u32 rlive & (u32 1 << j)) == u32 0 then js.ret[j] = cnst V_NIL; continue () end
+          if (fact(js, j)).kind == u8 K_VVIEW then materialize_view(js, j) end
+          let sf = fact(js, j)
+          if sf.kind == u8 K_CONST or sf.kind == u8 K_VCLO then js.ret[j] = deref sf
+          else js.ret[j] = alias (phys(js, j)) end
+        end
+        if jit_nofacts != 0 then flush_vrets js; clear_vrets js end
+      end
+      if nr == 0 then prep_write(js, 0); js.s[0] = cnst V_NIL end
+    else
+      scrub_vrets(js, rlive)
+    end
+    if f.ret_dst >= i8 0 then
+      let rd = int (f.ret_dst); let rdep = f.ret_depth; let ws = f.wsave
+      prep_write(js, rd)
+      if js.s[0].kind == u8 K_CONST or js.s[0].kind == u8 K_VCLO then js.s[rd] = js.s[0]
+      else copy_reg(js, rd, phys(js, 0)) end
+      reload_window_avoid(js, u32 0, f.smask, sslot, was, 3, u32 (f.smask) | (u32 1 << rd))
+      for k in range(0, 8) do
+        if (u32 (f.cmask) & (u32 1 << k)) != u32 0 then prep_write(js, k); js.s[k] = was[k]
+        else if (u32 ws & (u32 1 << k)) != u32 0 and (u32 (f.smask) & (u32 1 << k)) == u32 0 and aliased(js, k) == 0 and vclo_uses_reg(js, k) == 0 and vret_uses_reg(js, k) == 0 then
+          js.s[k] = dead ()
+        end end
+      end
+      js.depth = rdep; scrub_above js
+    else
+      let ws = js.proto.wmask | f.wsave
+      reload_window_avoid(js, u32 0, f.smask, sslot, was, 1, u32 (f.smask) | u32 1)
+      for k in range(1, 8) do
+        if (u32 (f.cmask) & (u32 1 << k)) != u32 0 then prep_write(js, k); js.s[k] = was[k]
+        else if (u32 ws & (u32 1 << k)) != u32 0 and (u32 (f.smask) & (u32 1 << k)) == u32 0 and aliased(js, k) == 0 and vclo_uses_reg(js, k) == 0 and vret_uses_reg(js, k) == 0 then
+          js.s[k] = dead ()
+        end end
+      end
+      js.depth = u8 0; scrub_above js
+    end
+    js.idepth = js.idepth - u8 1
+    js.proto = f.proto; js.pc = f.ret_pc; js.bias = f.bias; js.clo_slot = f.clo_slot; js.vspill = f.vspill
+    js.clo_vclo = f.clo_vclo; js.clo_const = f.clo_const
+    memcpy(js.loc, f.loc, sizeof (js.loc)); memset(js.sloc, 0, usize NREGS)
+    memset(f, 0, sizeof IFrame)
+    vclo_sweep_dead js; vclo_rewind_spill js
+    cx.jumped = 1; cx.block_start = 0
+  end
+
+  fun emit_call_after_save cx sm was ns cfg = c.within do
+    let js = cx.js
+    let save_ep = int (cfg.is_tail == 0 and jit_nofacts == 0 and cfg.shape_pure == 0 and
+                       has_surviving_shapes(js, sm, was) != 0 and extent js + u32 ns + u32 1 < u32 255)
+    let ep_slot = extent js + u32 ns
+    if save_ep != 0 then tA UOP_SAVE_EPOCH_FP (lit(u64, "8ull") * u64 ep_slot) end
+    cfg.emit_call (ep_slot + u32 save_ep)
+    js.depth = u8 0
+    for k in range(1, 8) do
+      if (u32 sm & (u32 1 << k)) == u32 0 and (is_live (ref (js.s[k])) != 0 or js.s[k].kind == u8 K_VVIEW or (u32 (cfg.after) & (u32 1 << k)) == u32 0) then
+        js.s[k] = dead ()
+      end
+    end
+    if cfg.shape_pure == 0 and save_ep == 0 then widen_saved js end
+    reload_window(js, extent js, sm, null, was, int (cfg.shape_pure != 0 or save_ep != 0), 0)
+    if cfg.post_reload != nil then cfg.post_reload js end
+    if cfg.is_tail != 0 then js.s[0] = dyn (); clear_vrets js; inline_ret(cx, 1, -1); return end
+    if save_ep != 0 then check_epoch_after_call(js, ep_slot, cfg.next) end
+    return_edge(cx, cfg.next)
+  end
+
+  fun emit_call_epilogue cx cfg = c.within do
+    let js = cx.js
+    var u8 sm = 0; var (arr Slot 8) was = zero; memcpy(was, js.s, sizeof was)
+    var int ns = 0
+    if cfg.save_win != 0 then ns = save_window(js, extent js, u8 (u32 254 & u32 (cfg.after)), ref sm, null, 0) end
+    emit_call_after_save cx sm was ns cfg
+  end
+
+  fun finish_tail_val(cx, is_pass) = c.within do
+    let js = cx.js
+    if js.idepth > u8 0 then
+      inline_ret(cx, is_pass, 1)
+    else
+      flush js
+      if is_pass != 0 then
+        if js.last_nrets >= i8 0 then flush_vrets js end
+        box_reg(js, 0); t0 UOP_RET_PASS
+      else
+        box_reg(js, 0); t0 UOP_RET
+      end
+      cx.ended = 1
+    end
+    nil
+  end
+
+  static fun emit_call_known(c: ptr Ctx, const_clo: ptr ObjClosure, q: ptr Proto, cr: int, next: u32, is_tail: int): void =
+    let js = c.js
+    let real_tail = int (is_tail != 0 and js.idepth == u8 0)
+    var u8 after = u8 0
+    if is_tail != 0 then after = live_mask_caller js else after = live_mask(js, next) end
+    let vclo_id = select(cr >= 0 and js.s[cr].kind == u8 K_VCLO, int (js.s[cr].u.shape), -1)
+    let const_imm = int (const_clo != null and q.nupv > u8 0 and g_prog.upv_immutable != u8 0)
+    let need_clo  = int (q.nupv > u8 0 and vclo_id < 0 and const_imm == 0)
+
+    if is_tail == 0 and can_inline(js, q) != 0 then
+      var int did_inline = 1
+      emit_inline_enter c q [
+        next = next, start_k = 1, r0_too = 0, wsave = u8 (u32 (q.wmask) & u32 254),
+        wclob = q.wmask, wclob_dead = q.wmask, frame_wsave = u8 0,
+        dead_start = select(q.nargs > u8 1, int (q.nargs), 1),
+        ret_dst = -1, ret_depth = 0,
+        const_imm = const_imm, need_clo = need_clo, vclo_id = vclo_id, clo_ptr = const_clo,
+        on_fail = fun () do did_inline = 0 end,
+        prep_aliases = fun _ do nil end,
+        store_clo = fun j base nsv ncl do
+          if ncl != 0 then
+            let off = lit(u64, "8ull") * u64 (base + u32 nsv)
+            if const_clo != null then tAK UOP_STORE_FP_IMM off (mk_ptr const_clo)
+            else
+              let pc_ = phys(j, cr)
+              tA (U1 (select(j.s[pc_].rep == u8 REP_PTR, UOP_STORE_FP_P, UOP_STORE_FP)) pc_) off
+            end
+          end
+        end,
+        setup_args = fun _ do if cr >= 0 then pop_slot js end end
+      ]
+      if did_inline != 0 then return end
+    end
+
+    clear_vrets js
+    if const_clo == null and q.nupv == u8 0 then const_clo = q.closure; pop_slot js; cr = -1 end
+    let direct_boxed = int (q.cfunc != null)
+    prep_call_regs(js, int (q.nargs), direct_boxed)
+
+    var int use_vclo_call = 0
+    if direct_boxed == 0 and cr >= 0 and js.s[cr].kind == u8 K_VCLO and q.nupv > u8 0 and q.nupv <= u8 MAX_VCLO_UPVS and int (q.nargs) + int (q.nupv) <= 8 then
+      let vc0 = ref (js.vclos[js.s[cr].u.shape])
+      use_vclo_call = 1
+      for i in range(0, int (vc0.nupv)) do if vc0.upv[i].kind == u8 K_VCLO then use_vclo_call = 0; break () end end
+    end
+    if use_vclo_call != 0 then
+      evict_vclos_all_regs js
+      let vc = js.vclos[js.s[cr].u.shape]
+      pop_slot js
+      var u8 sm = 0; var (arr Slot 8) was = zero; memcpy(was, js.s, sizeof was)
+      var int ns = 0
+      if real_tail == 0 then ns = save_window(js, extent js, u8 (u32 254 & u32 after), ref sm, null, 0) end
+      var JitState ek = undef; entry_key(ref ek, q, js)
+      ek.clo_vclo = i8 0; ek.nvclos = u8 1
+      ek.vclos[0].proto_id = q.id; ek.vclos[0].nupv = q.nupv; ek.vclos[0].used = u8 1
+      for i in range(0, int (vc.nupv)) do
+        let ur = int (q.nargs) + i; let u = vc.upv[i]
+        if u.kind == u8 K_CONST then
+          let v = u.u.val; let t = val_tag v
+          if t == TG_INT then
+            emit_movimm(ur, u64 (u32 (as_int v))); ek.s[ur] = typed TG_INT; ek.s[ur].rep = u8 REP_INT
+          else if t == TG_DBL and FHOME[ur] >= i8 0 then
+            emit_fimm(int (FHOME[ur]), v); ek.s[ur] = typed TG_DBL; ek.s[ur].rep = u8 REP_F
+          else
+            emit_movimm(ur, v)
+            if t == TG_CLOSURE then ek.s[ur] = mk(K_CLOSURE, TG_CLOSURE, u32 (((ptr Proto) ((as_ptr ObjClosure v).proto)).id), u64 0)
+            else ek.s[ur] = typed t end
+          end end
+        else
+          tA (U1 UOP_LOAD_FP ur) (lit(u64, "8ull") * u64 (u32 (u.src)))
+          ek.s[ur] = u; ek.s[ur].src = u8 0; ek.s[ur].rep = u8 REP_BOX
+        end
+        ek.vclos[0].upv[i] = alias ur
+      end
+      normalize (ref ek)
+      if real_tail != 0 then
+        tile(UOP_TAILCALL_STATIC, u64 0, u64 0, u64 0, u64 0, u64 (uintptr (q.closure)))
+        bind_edge (ref ek) TARGET; ubuf_flush (); c.ended = 1; return
+      end
+      emit_call_after_save c sm was ns [
+        after = after, is_tail = is_tail, shape_pure = q.shape_pure, next = next,
+        emit_call = fun ep do
+          tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr (q.closure)))
+          bind_code BAIL (g_jit.error_stack_code); bind_edge (ref ek) TARGET; ubuf_flush ()
+        end,
+        post_reload = fun j do vclo_sweep_dead j; vclo_rewind_spill j end
+      ]
+      return
+    end
+
+    if cr >= 0 and js.s[cr].kind == u8 K_VCLO then materialize_slot(js, cr); flush js end
+    if cr >= 0 then box_reg(js, cr) end
+    evict_vclos_all_regs js
+    var JitState ek = undef; if direct_boxed == 0 then entry_key(ref ek, q, js) end
+    if real_tail != 0 then
+      if cr >= 0 then t0 (U1 UOP_TAILCALL_CLO cr) else tile(UOP_TAILCALL_STATIC, u64 0, u64 0, u64 0, u64 0, u64 (uintptr const_clo)) end
+      if direct_boxed != 0 then bind_code TARGET (q.entry) else bind_edge (ref ek) TARGET end
+      ubuf_flush (); c.ended = 1; return
+    end
+    emit_call_epilogue c [
+      after = after, is_tail = is_tail, shape_pure = q.shape_pure, save_win = 1, next = next,
+      emit_call = fun ep do
+        if cr >= 0 then tA (U1 UOP_CALL_CLO cr) (lit(u64, "8ull") * u64 ep)
+        else tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr const_clo)) end
+        bind_code BAIL (g_jit.error_stack_code)
+        if direct_boxed != 0 then bind_code TARGET (q.entry) else bind_edge (ref ek) TARGET end
+        ubuf_flush ()
+      end,
+      post_reload = nil
+    ]
+  end
+
+  fun call_meta_dyn(cx, nargs, next, is_tail) = c.within do
+    raw.stmt "(void)next;"
+    let js = cx.js; let top = (TOS js 0)
+    clear_vrets js
+    if js.s[top].kind == u8 K_VCLO then materialize_slot(js, top) end
+    prep_call_regs(js, nargs, 1); box_reg(js, top); evict_vclos(js, 0, -1)
+    let cr = top; let lm = livemask js; let rm = rawmask js
+    tile((U1 UOP_CALL_META cr), u64 nargs, u64 (extent js), u64 lm, u64 rm, u64 0)
+    js.depth = u8 0; scrub_above js; widen_shapes(js, -1); js.s[0] = dyn (); clear_vrets js
+    if is_tail != 0 then finish_tail_val(cx, 1) end
+    nil
+  end
+
+  fun emit_meta_tail_stub(cr, nargs, ext, lm, rm) = c.within do
+    var (ptr u8) entry = null
+    with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
+      entry = deref (g_jit.ecur)
+      tile((U1 UOP_CALL_META cr), u64 nargs, u64 ext, u64 lm, u64 rm, u64 0)
+      t0 UOP_RET_PASS
+    end
+    entry
+  end
+
+  static fun call_dyn(c: ptr Ctx, nargs: int, next: u32, is_tail: int): void =
+    let js = c.js; let real_tail = int (is_tail != 0 and js.idepth == u8 0)
+    let top = (TOS js 0); let tg = slot_tag (fact(js, top))
+    if tg == TG_TABLE or tg == TG_GROW or tg == TG_ACTOR or g_prog.has_vararg != u8 0 or
+       (real_tail == 0 and (g_prog.has_meta != u8 0 or g_prog.has_meta_root != u8 0) and tg != TG_CLOSURE) then
+      call_meta_dyn(c, nargs, next, is_tail); return
+    end
+    clear_vrets js
+    if js.s[top].kind == u8 K_VCLO then materialize_slot(js, top) end
+    prep_call_regs(js, nargs, 1); box_reg(js, top); evict_vclos_all_regs js
+    let cr = top
+    if slot_tag (ref (js.s[cr])) != TG_CLOSURE then
+      if real_tail != 0 and (g_prog.has_meta != u8 0 or g_prog.has_meta_root != u8 0) then
+        let ms = emit_meta_tail_stub(cr, nargs, extent js, livemask js, rawmask js)
+        t0 (U1 UOP_GUARD_CLOSURE cr); bind_code BAIL ms
+      else
+        t0 (U1 UOP_GUARD_CLOSURE cr)
+        let e = new_stub(SK_ERR_CALL, js); e.aux = u8 cr; bind_stub BAIL e
+      end
+    end
+    tA (U1 UOP_GUARD_ARITY cr) nargs
+    let ea = new_stub(SK_ERR_ARITY, js); ea.aux = u8 cr; ea.aux2 = u8 nargs; bind_stub BAIL ea
+    js.depth = u8 0
+    if real_tail != 0 then t0 (U1 UOP_TAILCALL_DYN cr); ubuf_flush (); c.ended = 1; return end
+    var u8 after = u8 0
+    if is_tail != 0 then after = live_mask_caller js else after = live_mask(js, next) end
+    emit_call_epilogue c [
+      after = after, is_tail = is_tail, shape_pure = 0, save_win = 1, next = next,
+      emit_call = fun ep do
+        tA (U1 UOP_CALL_DYN cr) (lit(u64, "8ull") * u64 ep)
+        bind_code BAIL (g_jit.error_stack_code)
+      end,
+      post_reload = nil
+    ]
+  end
+
+  use [
+    can_inline = can_inline, entry_key = entry_key, ret_key = ret_key, prep_call_regs = prep_call_regs,
+    save_window = save_window, reloaded = reloaded, reload_window_avoid = reload_window_avoid, reload_window = reload_window,
+    has_surviving_shapes = has_surviving_shapes, check_epoch_after_call = check_epoch_after_call,
+    check_meta_hook = check_meta_hook, return_edge = return_edge,
+    finish_tail_val = finish_tail_val, call_meta_dyn = call_meta_dyn, emit_meta_tail_stub = emit_meta_tail_stub
+  ]
+end

@@ -1,0 +1,17 @@
+-- t102: an actor may read a top-level `let` (a write-once global): main sets it once and the main heap keeps that
+--       value alive (the GC does not move objects); the actor's own collections run while it reads (cf. t76)
+let Cfg = [ scale = 3, name = "cfg" ]
+
+fun worker self =
+    var acc = 0
+    var i = 0
+    for i < 200000 do
+        let junk = [x = i, y = i, z = i]
+        acc = acc + Cfg.scale
+        i = i + 1
+    end
+    Cfg.name .. ":" .. str acc
+end
+
+let w = actor.spawn worker
+print (actor.join w)

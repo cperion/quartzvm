@@ -1,0 +1,146 @@
+-- vm/rt/symtab.qz — Thread-safe pre-interned symbol table + bc_base wordcode table
+--
+-- Pre-interns ALL `ABI.META_SYMS` (`0..28`) and `ABI.FIELD_SYMS` (`29..52`)
+-- so `SYM_*` / `FSYM_*` match interned IDs 1:1 with zero runtime `strcmp`s.
+-- Uses `stable_bytes` + `hash_map` (on `HEAP`) + mmap'd fixed-base lookup arrays
+-- for O(1) lock-free `sym_name(id)` and fast-path cached `sym_str_val(id)`.
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+c.unit symtab = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdlib
+  include std.string
+  include std.pthread
+  include std.sys.mman
+
+  define MAX_SYMS = lit(u32, "262144u")
+
+  export var (arr u8 256) bc_base = zero
+
+  stable_bytes SymBytes = 65536
+  hash_map SymMap = [
+    key  = cstr,
+    val  = u32,
+    hash = fnv1a_cstr,
+    eq   = fun a b do strcmp(a, b) == 0 end
+  ]
+
+  var pthread_mutex_t g_sym_mu = PTHREAD_MUTEX_INITIALIZER
+  var SymBytes g_sym_bytes     = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], stk = -1 ]
+  var SymMap   g_sym_map       = [ entries = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], used = 0 ]
+  var (ptr cstr) g_sym_names   = null
+  var (ptr Val)  g_sym_strs    = null
+  var u32 g_nsyms              = 0
+  var u32 g_symtab_ready       = 0
+
+  fun sym_intern_locked s = c.within do
+    let sv = s
+    var u32 id = 0
+    let p = g_sym_map:get_ptr sv
+    if p != null then
+      id = p[0]
+    else
+      if g_nsyms >= MAX_SYMS then fprintf(stderr, "symtab overflow\n"); exit 3 end
+      let len = strlen sv
+      let copy = g_sym_bytes:intern(sv, len)
+      id = g_nsyms
+      g_sym_names[id] = copy
+      g_sym_strs[id]  = u64 0
+      g_sym_map:put(copy, id)
+      atomic.store_rel(g_nsyms, id + u32 1)
+    end
+    id
+  end
+
+  fun ensure_symtab_locked () = c.within do
+    if atomic.load_acq g_symtab_ready == 0 then
+      g_sym_names = (ptr cstr) (mmap(null, usize MAX_SYMS * sizeof cstr, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0))
+      if g_sym_names == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
+      g_sym_strs  = (ptr Val) (mmap(null, usize MAX_SYMS * sizeof Val, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0))
+      if g_sym_strs  == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
+      g_sym_bytes = sbytes_on HEAP SymBytes
+      g_sym_map   = map_on HEAP SymMap 256
+      for sy in ABI.META_SYMS do
+        let id = sym_intern_locked (sy.str)
+        if id != lit(u32, sy.id) then fprintf(stderr, "symtab mismatch for %s\n", sy.str); exit 3 end
+      end
+      for sy in ABI.FIELD_SYMS do
+        let id = sym_intern_locked (sy.str)
+        if id != lit(u32, sy.id) then fprintf(stderr, "symtab mismatch for %s\n", sy.str); exit 3 end
+      end
+      atomic.store_rel(g_symtab_ready, u32 1)
+    end
+    nil
+  end
+
+  export fun symtab_init(): void =
+    if atomic.load_acq g_symtab_ready != 0 then return end
+    with_lock (ref g_sym_mu):
+      ensure_symtab_locked ()
+    end
+  end
+
+  export fun sym_intern(s: cstr): u32 =
+    if atomic.load_acq g_symtab_ready == 0 then symtab_init () end
+    var u32 id = 0
+    with_lock (ref g_sym_mu):
+      id = sym_intern_locked s
+    end
+    id
+  end
+
+  export fun sym_name(sym: u32): cstr =
+    let n = atomic.load_acq g_nsyms
+    if sym >= n then return "?" end
+    g_sym_names[sym]
+  end
+
+  export fun sym_count(): u32 =
+    atomic.load_acq g_nsyms
+  end
+
+  export fun sym_str_val(sym: u32): Val =
+    let n = atomic.load_acq g_nsyms
+    if sym >= n then return V_NIL end
+    let cached = g_sym_strs[sym]
+    if cached != u64 0 then return cached end
+    let s = g_sym_names[sym]
+    let len = u32 (strlen s)
+    -- When probing quietly inside partial evaluation / error recovery, don't pollute immortal storage
+    if g_err_quiet != 0 then
+      return mk_ptr (grow_from_str(s, len, null))
+    end
+    var Val res = V_NIL
+    with_lock (ref g_sym_mu):
+      let c2 = g_sym_strs[sym]
+      if c2 != u64 0 then
+        res = c2
+      else
+        with_immortal:
+          let g = grow_from_str(s, len, null)
+          res = mk_ptr g
+          g_sym_strs[sym] = res
+        end
+      end
+    end
+    res
+  end
+
+  export fun bc_init(): void =
+    for i in range(0, 256) do bc_base[i] = u8 BC_NOP end
+    for i in range(0, int BC__COUNT) do
+      bc_base[i] = select(
+        i > 0 and strcmp(bc_info[i].name, bc_info[i - 1].name) == 0,
+        bc_base[i - 1],
+        u8 i
+      )
+    end
+  end
+end
+
+write_cli_unit symtab

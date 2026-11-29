@@ -1,0 +1,361 @@
+-- vm/rt/shape.qz — Hidden-class transition tree with flat contiguous fields & constant specialization
+--
+-- Storage invariants:
+--   * `shapes` and `shape_fields` are mmap-backed upfront so base pointers NEVER move
+--     (lock-free concurrent reads via atomic `release`/`acquire` on `nshapes`).
+--   * Writers hold `shape_mu` via unwind-safe `with_lock` and store transition tables
+--     in `HEAP` `@named hash_map`s (`TransMap`, `MetaMap`).
+--   * `rebuild_locked` keeps scratch field copies on `scoped S0` (`grow_on S0 ShapeFields`).
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+c.unit shape = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdlib
+  include std.string
+  include std.pthread
+  include std.sys.mman
+
+  define MAX_SHAPES       = lit(u32, "65536u")
+  define MAX_SHAPE_FIELDS = lit(u32, "4194304u")
+
+  struct ShapeField = [
+    cv  = Val,
+    sym = u32,
+    tag = u8,
+    isc = u8
+  ]
+  struct ShapeDesc = [
+    field_off = u32,
+    nfields   = u32,
+    meta      = ptr ObjTable
+  ]
+  struct MetaKey = [
+    shape = u32,
+    meta  = ptr ObjTable
+  ]
+  struct SFindEnt = [
+    key  = u64,
+    idx  = i32,
+    _pad = u32
+  ]
+
+  grow_vec ShapeFields = ShapeField
+
+  hash_map TransMap = [
+    key  = u64,
+    val  = u32,
+    hash = hash_int64,
+    eq   = fun a b do a == b end
+  ]
+  hash_map MetaMap = [
+    key  = MetaKey,
+    val  = u32,
+    hash = fun k do hash_int64 (((u64 (k.shape + u32 1)) << 32) ^ u64 (uintptr (k.meta))) end,
+    eq   = fun a b do a.shape == b.shape and a.meta == b.meta end
+  ]
+
+  var (ptr ShapeDesc)  shapes        = null
+  var (ptr ShapeField) shape_fields  = null
+  var u32 nshapes                    = 0
+  var u32 nshape_fields              = 0
+  var pthread_mutex_t shape_mu       = PTHREAD_MUTEX_INITIALIZER
+  var TransMap ttab                  = zero
+  var TransMap ctab                  = zero
+  var MetaMap  mtab                  = zero
+  tls var (arr SFindEnt 1024) sfind_cache = zero
+
+  fun tkey sh sym tag = ((u64 (sh + u32 1)) << 32) | ((u64 sym) << 4) | u64 (tag & 15)
+
+  fun alloc_fields_slice n = c.within do
+    let nv = n
+    var u32 off = u32 0
+    if nv != u32 0 then
+      if nshape_fields + nv > MAX_SHAPE_FIELDS then
+        fprintf(stderr, "too many shape fields\n"); exit 3
+      end
+      off = nshape_fields
+      nshape_fields = off + nv
+    end
+    off
+  end
+
+  fun ensure_root_locked () = c.within do
+    if nshapes == 0 then
+      shapes = (ptr ShapeDesc) (mmap(null, usize MAX_SHAPES * sizeof ShapeDesc, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0))
+      if shapes == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
+      shape_fields = (ptr ShapeField) (mmap(null, usize MAX_SHAPE_FIELDS * sizeof ShapeField, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0))
+      if shape_fields == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
+      shapes[0].field_off = 0
+      shapes[0].nfields   = 0
+      shapes[0].meta      = null
+      ttab = map_on HEAP TransMap 256
+      ctab = map_on HEAP TransMap 64
+      mtab = map_on HEAP MetaMap 64
+      atomic.store_rel(nshapes, u32 1)
+    end
+    nil
+  end
+
+  fun ensure_root () = c.within do
+    if atomic.load_acq nshapes == 0 then
+      with_lock (ref shape_mu):
+        ensure_root_locked ()
+      end
+    end
+    nil
+  end
+
+  fun new_child(sh, sym, tag, isconst, v) = c.within do
+    let shv = sh; let symv = sym; let tagv = tag; let icv = isconst; let vv = v
+    if nshapes >= MAX_SHAPES then fprintf(stderr, "too many shapes\n"); exit 3 end
+    let par = ref (shapes[shv])
+    let n = par.nfields
+    let off = alloc_fields_slice (n + u32 1)
+    if n != 0 then
+      memcpy(ref (shape_fields[off]), ref (shape_fields[par.field_off]), sizeof ShapeField * usize n)
+    end
+    let nf = ref (shape_fields[off + n])
+    nf.cv  = vv
+    nf.sym = symv
+    nf.tag = u8 tagv
+    nf.isc = u8 icv
+    let s = ref (shapes[nshapes])
+    s.field_off = off
+    s.nfields   = n + u32 1
+    s.meta      = par.meta
+    let id = nshapes
+    atomic.store_rel(nshapes, id + u32 1)
+    id
+  end
+
+  fun shape_child_locked sh sym tag = c.within do
+    let shv = sh; let symv = sym; let tagv = tag
+    ensure_root_locked ()
+    let key = tkey shv symv tagv
+    let p = ttab:get_ptr key
+    var u32 res = u32 0
+    if p != null then
+      res = p[0]
+    else
+      res = new_child(shv, symv, tagv, 0, u64 0)
+      ttab:put(key, res)
+    end
+    res
+  end
+
+  export fun shape_child(sh: u32, sym: u32, tag: int): u32 =
+    var u32 res = 0
+    with_lock (ref shape_mu):
+      res = shape_child_locked sh sym tag
+    end
+    res
+  end
+
+  fun shape_child_v_locked sh sym v = c.within do
+    let shv = sh; let symv = sym; let vv = v
+    ensure_root_locked ()
+    let tag = val_tag vv
+    var u32 res = u32 0
+    if tag != TG_CLOSURE and tag != TG_ACTOR and not (symv == SYM_AT_GET and tag == TG_TABLE) then
+      res = shape_child_locked shv symv tag
+    else
+      let key = tkey shv symv tag
+      let p = ctab:get_ptr key
+      if p != null then
+        let cid = p[0]
+        let ch = ref (shapes[cid])
+        let lf = ref (shape_fields[ch.field_off + ch.nfields - u32 1])
+        if lf.cv == vv then
+          res = cid
+        else
+          res = shape_child_locked shv symv tag
+        end
+      else
+        res = new_child(shv, symv, tag, 1, vv)
+        ctab:put(key, res)
+      end
+    end
+    res
+  end
+
+  export fun shape_child_v(sh: u32, sym: u32, v: Val): u32 =
+    var u32 res = 0
+    with_lock (ref shape_mu):
+      res = shape_child_v_locked sh sym v
+    end
+    res
+  end
+
+  export fun shape_find(sh: u32, sym: u32): int =
+    ensure_root ()
+    let k = ((u64 (sh + u32 1)) << 32) | u64 sym
+    let slot = ((sh * lit(u32, "2654435761u")) ^ (sym * lit(u32, "40503u"))) & u32 1023
+    if sfind_cache[slot].key == k then return int (sfind_cache[slot].idx) end
+    let s = ref (shapes[sh])
+    let off = s.field_off
+    var int res = -1
+    for i in range(u32 0, s.nfields) do
+      if shape_fields[off + i].sym == sym then res = int i; break () end
+    end
+    sfind_cache[slot].key = k
+    sfind_cache[slot].idx = i32 res
+    res
+  end
+
+  export fun shape_meta(sh: u32): ptr ObjTable =
+    ensure_root ()
+    shapes[sh].meta
+  end
+
+  fun shape_set_meta_locked sh meta = c.within do
+    let shv = sh; let mv = meta
+    ensure_root_locked ()
+    var u32 res = shv
+    if shapes[shv].meta != mv then
+      var MetaKey mk = [ shape = shv, meta = mv ]
+      let mp = mtab:get_ptr mk
+      if mp != null then
+        res = mp[0]
+      else
+        if nshapes >= MAX_SHAPES then fprintf(stderr, "too many shapes\n"); exit 3 end
+        let par = ref (shapes[shv])
+        let n = par.nfields
+        let off = alloc_fields_slice n
+        if n != 0 then
+          memcpy(ref (shape_fields[off]), ref (shape_fields[par.field_off]), sizeof ShapeField * usize n)
+        end
+        let s = ref (shapes[nshapes])
+        s.field_off = off
+        s.nfields   = n
+        s.meta      = mv
+        let id = nshapes
+        atomic.store_rel(nshapes, id + u32 1)
+        mtab:put(mk, id)
+        res = id
+      end
+    end
+    res
+  end
+
+  export fun shape_set_meta(sh: u32, meta: ptr ObjTable): u32 =
+    var u32 res = 0
+    with_lock (ref shape_mu):
+      res = shape_set_meta_locked sh meta
+    end
+    res
+  end
+
+  export fun shape_nfields(sh: u32): u32 =
+    ensure_root ()
+    shapes[sh].nfields
+  end
+
+  export fun shape_field_sym(sh: u32, idx: int): u32 =
+    ensure_root ()
+    shape_fields[shapes[sh].field_off + u32 idx].sym
+  end
+
+  export fun shape_count(): u32 =
+    ensure_root ()
+    atomic.load_acq nshapes
+  end
+
+  export fun shape_field_tag(sh: u32, idx: int): int =
+    ensure_root ()
+    int (shape_fields[shapes[sh].field_off + u32 idx].tag)
+  end
+
+  export fun shape_field_const(sh: u32, idx: int, out: ptr Val): int =
+    ensure_root ()
+    let s = ref (shapes[sh])
+    if s.nfields == 0 or idx < 0 or u32 idx >= s.nfields then return 0 end
+    let f = ref (shape_fields[s.field_off + u32 idx])
+    if f.isc == 0 then return 0 end
+    if out != null then out[0] = f.cv end
+    1
+  end
+
+  export fun shape_trace(visit: ptr (fun (Val): void)): void =
+    let ns = atomic.load_acq nshapes
+    for i in range(u32 0, ns) do
+      let s = ref (shapes[i])
+      if s.meta != null then visit (mk_ptr (s.meta)) end
+      let off = s.field_off
+      for j in range(u32 0, s.nfields) do
+        let f = ref (shape_fields[off + j])
+        if f.isc != 0 then visit (f.cv) end
+      end
+    end
+  end
+
+  fun rebuild_locked sh idx tag = c.within do
+    let shv = sh; let idxv = idx; let tagv = tag
+    let s = ref (shapes[shv])
+    let n = s.nfields
+    let saved_meta = s.meta
+    var u32 r = shape_set_meta_locked 0 saved_meta
+    scoped S0:
+      var saved = grow_on S0 ShapeFields (i32 n)
+      if n != 0 then
+        saved:push_slice(ref (shape_fields[s.field_off]), i32 n)
+      end
+      for i in range(u32 0, n) do
+        let f = ref (saved[i])
+        if i == u32 idxv then
+          r = shape_child_locked r (f.sym) tagv
+        else if f.isc != 0 then
+          r = shape_child_v_locked r (f.sym) (f.cv)
+        else
+          r = shape_child_locked r (f.sym) (int (f.tag))
+        end end
+      end
+    end
+    r
+  end
+
+  export fun shape_widen(sh: u32, idx: int): u32 =
+    var u32 res = sh
+    with_lock (ref shape_mu):
+      ensure_root_locked ()
+      let f = ref (shape_fields[shapes[sh].field_off + u32 idx])
+      if not (f.tag == u8 FT_ANY and f.isc == 0) then
+        res = rebuild_locked sh idx FT_ANY
+      end
+    end
+    res
+  end
+
+  export fun shape_store(sh: u32, idx: int, vtag: int): u32 =
+    let ft = shape_field_tag(sh, idx)
+    if ft == FT_ANY or ft == vtag then sh else shape_widen(sh, idx) end
+  end
+
+  export fun shape_store_v(sh: u32, idx: int, v: Val): u32 =
+    ensure_root ()
+    let s = ref (shapes[sh])
+    let f = ref (shape_fields[s.field_off + u32 idx])
+    let ft = int (f.tag)
+    let vt = val_tag v
+    if f.isc != 0 then
+      if f.cv == v then return sh end
+      var u32 res = sh
+      with_lock (ref shape_mu):
+        res = rebuild_locked sh idx (select(ft == vt, ft, FT_ANY))
+      end
+      return res
+    end
+    if ft == FT_ANY or ft == vt then return sh end
+    var u32 res = sh
+    with_lock (ref shape_mu):
+      res = rebuild_locked sh idx FT_ANY
+    end
+    res
+  end
+end
+
+write_cli_unit shape

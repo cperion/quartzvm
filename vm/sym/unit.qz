@@ -1,0 +1,251 @@
+-- vm/sym/unit.qz — Top-Level Assembler & Driver for `vm/sym/{ctx,state,emit,merge,ops}`
+--
+-- Composes the 6 Fat-Quartz symbolic PE modules into one C translation unit (`sym.c`),
+-- keeping only 2 `static fun`s (`eval_rf`, `walk`) + 3 `export fun`s (`sym_rt`, `sym_run`,
+-- `sym_run_chunk`), with `seen_add`, `run_worklist`, `finish_rfns`, and `sym_reset`
+-- written as plain curried Quartz `fun`s.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+import vm.rt.proto_lookup
+import vm.sym.ctx
+import vm.sym.state
+import vm.sym.emit
+import vm.sym.merge
+import vm.sym.ops
+
+c.unit sym = do
+  use VM
+  c_kit.install ()
+
+  emit_sym_ctx ()
+  emit_sym_state ()
+  emit_sym_emit ()
+  emit_sym_merge ()
+  emit_sym_ops ()
+
+  -- ==========================================================================
+  -- Entry from threaded handlers, residual function driver & reachability
+  -- ==========================================================================
+  export fun sym_rt(regs: ptr Val, fp: ptr Val, ip: ptr (const u64)): ptr (const u64) =
+    raw.stmt "(void)fp;"
+    let fr = g_sym.fr; g_sym.regs = regs
+    if g_gc_extra_roots != null and gc_due () != 0 then gc_collect null end
+    let w = u32 ((uintptr ip - uintptr (fr.sc.code)) / sizeof u64)
+    let r = fr.sc.rev[w]
+    if r == 0 then vm_error "internal: symbolic VM lost" end
+    let pc = (r & ~SYMC_LEADER) - u32 1
+    if (r & SYMC_LEADER) != 0 then
+      g_sym.rd = rd_of regs (int (fr.proto.depth[pc]))
+      return at_leader pc
+    end
+    op_rt pc
+  end
+
+  static fun eval_rf(r: ptr RFn): void =
+    r.done = 1
+    let q = r.orig
+    r.entry_unw = t_unwind
+    r.cstk0 = cstk_mark 0
+    r.cstk1 = cstk_mark 1
+    if setjmp (r.jb) != 0 then
+      cstk_rewind(0, r.cstk0)
+      cstk_rewind(1, r.cstk1)
+      unwind_frames null
+    end
+    g_sym.rf_steps = 0
+    asm_fn_rewind(r.fid, 0); r.nlbl = 0; r.max_loc = 0
+    for i in range(0, 4) do r.loc_used[i] = 0 end
+    st_free (ref (g_sym.L))
+    g_sym.L.once = int (r.kind == RF_MAIN)
+    g_sym.L.oid  = new_oid (g_sym.L.once)
+    g_sym.epoch  = g_sym.epoch + u32 1; g_sym.L.epoch = g_sym.epoch
+    for i in range(0, 8) do g_sym.L.srets[i] = V_NIL end
+    g_sym.L.snrets = mk_int 1
+    g_vm.cf = ref (t_call_stack[1])
+    t_call_stack[1].fp = g_sym.base
+    t_call_stack[1].closure = q.closure
+    let fr = new_frame null q (g_sym.base)
+    fr.rf = r; fr.top = 1
+    fr.clo = select(r.kind == RF_SPEC, r.clo, select(r.kind == RF_MAIN or q.nupv == u8 0, mk_ptr (q.closure), mk_u U_HERE))
+    var (arr Val 11) regs = undef
+    for i in range(0, 11) do regs[i] = V_NIL end
+    for i in range(0, int (q.nargs)) do
+      regs[i] = select(r.kind == RF_SPEC and not (is_u (r.E[i])), r.E[i], mk_u U_HERE)
+    end
+    g_sym.fr = fr; g_sym.rd = 0
+    if r.kind == RF_MAIN then
+      let rid = new_rec RK_TABLE (as_hdr (g_globals[0]))
+      fld_set (rec_of (u32 rid)) (u32 FSYM_ARGS) (mk_u LOC_HEAP)
+    end
+    let rv = run_frame fr regs
+    raw.stmt ("(void)" .. rv._c .. ";")
+    g_sym.fr = null; g_sym.regs = null
+    free_frame fr
+  end
+
+  fun seen_add p = c.within do
+    let pv = p
+    sym_ctx_ensure ()
+    var bool added = false
+    g_sym.seen:get_or_put(pv, u8 1, ref added)
+    int added
+  end
+
+  static fun walk(v: Val): void =
+    if not (is_ptr v) then return end
+    let h = as_hdr v
+    if seen_add (uintptr h) == 0 then return end
+    if h.type == OBJ_TABLE then
+      let t = obj_as ObjTable h
+      for i in range(u32 0, shape_nfields (t.h.aux)) do walk (slot_of t i) end
+      let mt = shape_meta (t.h.aux)
+      if mt != null then walk (mk_ptr mt) end
+    else if h.type == OBJ_GROW then
+      let g = obj_as ObjGrow h
+      if g.meta != null then walk (mk_ptr (g.meta)) end
+      if h.aux == u32 GK_VAL then for i in range(u32 0, g.len) do walk (((ptr Val) (g.data))[i]) end end
+    else if h.type == OBJ_CLOSURE then
+      let cl = obj_as ObjClosure h; let q = cl.proto
+      if q.cfunc == null and rfn_any q == null then
+        let fid = asm_fn_reopen q
+        if fid >= 0 then
+          let nr = new_rfn RF_GENERIC q fid q
+          raw.stmt ("(void)" .. nr._c .. ";")
+        end
+      end
+      for i in range(u32 0, cl.h.aux) do walk (cl.upv[i]) end
+    end end end
+  end
+
+  fun run_worklist walk_globals prog = c.within do
+    let wg = walk_globals; let pr = prog
+    raw.stmt ("(void)" .. pr._c .. ";")
+    var int changed = 1
+    var int gwalked = int (wg == 0)
+    for changed != 0 do
+      changed = 0
+      var (ptr RFn) r = g_sym.rfn_head
+      for r != null do
+        if r.done == 0 then eval_rf r; changed = 1 end
+        r = r.next
+      end
+      let before = g_sym.nrfn
+      r = g_sym.rfn_head
+      for r != null do
+        if r.walked == 0 and r.done != 0 then
+          r.walked = 1
+          for k in range(0, asm_fn_nconsts (r.fid)) do walk (asm_fn_const_at(r.fid, k)) end
+          if wg != 0 then
+            for g in range(u32 1, pr.nglobals) do
+              if asm_fn_uses_global(r.fid, g) != 0 then walk (g_globals[g]) end
+            end
+          end
+        end
+        r = r.next
+      end
+      if gwalked == 0 then
+        gwalked = 1
+        walk (g_globals[0])
+      end
+      if g_sym.nrfn != before then changed = 1 end
+    end
+  end
+
+  fun finish_rfns () = c.within do
+    var (ptr RFn) f = g_sym.rfn_head
+    for f != null do
+      asm_fn_finish(f.fid, select(f.max_loc > 0, f.max_loc, 1))
+      f.proto.sym = null
+      jit_attach_proto (f.proto)
+      f = f.next
+    end
+  end
+
+  fun sym_reset () = c.within do
+    if g_sym.inited != 0 then
+      g_sym.regs = null
+      for g_sym.fr != null do
+        let par = g_sym.fr.parent
+        free_frame (g_sym.fr)
+        g_sym.fr = par
+      end
+      st_free (ref (g_sym.L))
+      g_sym.rfns:free ()
+      g_sym.frames:free ()
+      g_sym.real_ids:free ()
+      g_sym.seen:free ()
+      g_sym.oids:free ()
+      memset(ref g_sym, 0, sizeof SymCtx)
+    end
+  end
+
+  export fun sym_run(prog: ptr Program): void =
+    sym_reset ()
+    sym_ctx_ensure ()
+    let hook0 = g_hook_call; let quiet0 = g_err_quiet; let r70 = g_r7
+    g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
+    g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
+    g_sym.base = t_data_stack
+    g_sym.exit[0] = u64 (uintptr svm_sym_exit)
+    g_gc_extra_roots = sym_gc_roots
+    g_hook_call = sym_hook; g_err_quiet = 0
+    var int failed = 0
+    with_catch (fun () do
+      let mr = new_rfn RF_MAIN (prog.entry) (asm_fn_reopen (prog.entry)) (prog.entry)
+      raw.stmt ("(void)" .. mr._c .. ";")
+      run_worklist 1 prog
+      var int i = 0
+      for i < prog.nprotos do
+        let q = prog.protos[i]
+        if q.cfunc == null and asm_fn_of q >= 0 and rfn_any q == null then
+          asm_drop_proto q
+        else
+          i = i + 1
+        end
+      end
+      finish_rfns ()
+    end) (fun () do
+      failed = 1
+    end)
+    g_gc_extra_roots = null
+    g_hook_call = hook0; g_err_quiet = quiet0; g_r7 = r70
+    sym_reset ()
+    if failed != 0 then fflush stdout; exit 1 end
+  end
+
+  -- level 1 on a runtime-loaded chunk (@load/@loadstring/@loadfile): evaluated as generic (not run once)
+  export fun sym_run_chunk(entry: ptr Proto): void =
+    sym_reset ()
+    sym_ctx_ensure ()
+    let hook0 = g_hook_call; let quiet0 = g_err_quiet; let r70 = g_r7
+    let cf0 = g_vm.cf
+    g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
+    g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
+    g_sym.base = t_data_stack + int DATA_STACK_SLOTS / 2
+    g_sym.exit[0] = u64 (uintptr svm_sym_exit)
+    g_hook_call = sym_hook; g_err_quiet = 0
+    var int failed = 0
+    with_catch (fun () do
+      with_immortal:
+        let fid = asm_fn_reopen entry
+        if fid >= 0 then
+          let gr = new_rfn RF_GENERIC entry fid entry
+          raw.stmt ("(void)" .. gr._c .. ";")
+          run_worklist 0 g_prog
+          finish_rfns ()
+        end
+      end
+    end) (fun () do
+      failed = 1
+    end)
+    g_hook_call = hook0; g_err_quiet = quiet0; g_r7 = r70; g_vm.cf = cf0
+    sym_reset ()
+    if failed != 0 then vm_error "compile error in @load chunk" end
+  end
+end
+
+write_cli_unit sym

@@ -1,0 +1,154 @@
+-- vm/spec/bc_spec.qz — Single Source of Truth for Bytecode Opcodes, Operand Encodings & Verifier Classes
+--
+-- Merges bytecode opcode definitions (`BC_OPS`) and instruction verifier classes (`CLASSES`) in one place,
+-- driving `sem_gen.h`, `sem_gen.c`, `bc/build`, `bc/verify`, `bc/qasm` (parser + disassembler), `svm`, and `sym`.
+
+import lib.c
+
+-- Stack VM operand kinds: the value the loader computes for an operand word (`SVK_<KIND>`; `SVK_NONE` is 0).
+let SVM_KINDS = [ "nloc", "a", "const", "target", "global", "proto", "nupv" ]
+
+-- Stack VM variant selectors: the fact, fixed when a proto is threaded, that picks a handler's variant
+-- (`SVS_<SEL>`; `SVS_NONE`, variant 0, is 0).
+let SVM_SELS = [ "a", "a1", "audit", "gconst", "vararg", "a0" ]
+
+fun cl name t =
+  t.name = name
+  t
+end
+
+-- Instruction classes, in CLS_* enum order:
+let CLASSES = [
+  cl "nop" [], cl "push_r" [], cl "pop_r" [], cl "reg_prim" [ shape = "hook" ], cl "movi" [],
+  cl "movk" [ a = "const", kclo = true ],
+  cl "ldl" [ a = "local" ], cl "stl" [ a = "local" ], cl "push_l" [ a = "local" ], cl "pop_l" [ a = "local" ],
+  cl "push_i" [],
+  cl "push_k" [ a = "const", kclo = true ],
+  cl "push_lit" [], cl "dup" [], cl "drop" [], cl "swap" [],
+  cl "binop_s" [ shape = "hook" ], cl "binop_si" [ shape = "hook" ], cl "unop_s" [ shape = "hook" ],
+  cl "jmp" [ jump = "always" ], cl "jf" [ jump = "cond" ], cl "jt" [ jump = "cond" ],
+  cl "call_static" [ a = "const", call = "static", defrets = true, shape = "callee" ], cl "call_s" [ call = "dyn", defrets = true, shape = "calls" ],
+  cl "tailcall_static" [ a = "const", call = "static", tail = true, shape = "callee" ], cl "tailcall_s" [ call = "dyn", tail = true, shape = "calls" ],
+  cl "ret" [ ret = "r0" ], cl "ret_n" [ ret = "n" ], cl "ret_pass" [ ret = "r0" ], cl "get_ret" [ rets = true ],
+  cl "push_nrets" [], cl "iter" [ defrets = true, shape = "calls" ],
+  cl "getg" [ a = "global" ], cl "setg" [ a = "global", setg = true ],
+  cl "newobj" [],
+  cl "getf" [ a = "sym", shape = "hook" ], cl "setf" [ a = "sym", shape = "mutates" ],
+  cl "newgrow" [], cl "geti" [], cl "seti" [ shape = "mutates" ], cl "push" [ shape = "mutates" ], cl "check" [], cl "is" [],
+  cl "newclo" [ a = "const", clo = true ], cl "setu" [], cl "getu" [ a = "upv" ], cl "print" [ shape = "hook" ],
+  cl "scope_enter" [ a = "scope", scope = 1 ], cl "scope_exit" [ a = "scope", scope = -1 ],
+  cl "newobj_s" [], cl "newgrow_s" []
+]
+
+-- Canonical 76-entry bytecode instruction table (zero duplication with `semantics.qz`)
+-- `eff`: effects as letters: r reads heap, w writes heap, a allocates, c calls, e may error, W acts on world.
+let BC_OPS = grow ()
+fun add_bc name t =
+  t.name = name
+  BC_OPS:push t
+end
+
+add_bc "NOP"        [ cls = "nop", eff = "" ]
+add_bc "EXT"        [ arg = "U", cls = "nop", eff = "" ]
+add_bc "PUSH_R"     [ bank = true, cls = "push_r", push = 1, rread = true, eff = "" ]
+add_bc "POP_R"      [ bank = true, cls = "pop_r",  pop = 1, rwrite = true, eff = "" ]
+add_bc "INC_R"      [ bank = true, cls = "reg_prim", prim = "ADD", imm = 1, rread = true, rwrite = true, eff = "ce" ]
+add_bc "DEC_R"      [ bank = true, cls = "reg_prim", prim = "SUB", imm = 1, rread = true, rwrite = true, eff = "ce" ]
+add_bc "ADD_RI"     [ bank = true, arg = "I", cls = "reg_prim", prim = "ADD", rread = true, rwrite = true, eff = "ce" ]
+add_bc "MOVI_R"     [ bank = true, arg = "I", cls = "movi", rwrite = true, eff = "" ]
+add_bc "MOVK_R"     [ bank = true, arg = "U", cls = "movk", rwrite = true, eff = "" ]
+add_bc "LDL_R"      [ bank = true, arg = "U", cls = "ldl",  rwrite = true, eff = "" ]
+add_bc "STL_R"      [ bank = true, arg = "U", cls = "stl",  rread = true, eff = "" ]
+add_bc "PUSH_L"     [ arg = "U", cls = "push_l", push = 1, eff = "" ]
+add_bc "POP_L"      [ arg = "U", cls = "pop_l",  pop = 1, eff = "" ]
+add_bc "PUSH_I"     [ arg = "I", cls = "push_i", push = 1, eff = "" ]
+add_bc "PUSH_K"     [ arg = "U", cls = "push_k", push = 1, eff = "" ]
+add_bc "PUSH_NIL"   [ cls = "push_lit", lit = "V_NIL",   push = 1, eff = "" ]
+add_bc "PUSH_TRUE"  [ cls = "push_lit", lit = "V_TRUE",  push = 1, eff = "" ]
+add_bc "PUSH_FALSE" [ cls = "push_lit", lit = "V_FALSE", push = 1, eff = "" ]
+add_bc "DUP"        [ cls = "dup",  pop = 1, push = 2, eff = "" ]
+add_bc "DROP"       [ cls = "drop", pop = 1, eff = "" ]
+add_bc "SWAP"       [ cls = "swap", pop = 2, push = 2, eff = "" ]
+let BIN_OPS = [ "ADD", "SUB", "MUL", "DIV", "LT", "LE", "GT", "GE", "EQ", "NE", "CONCAT", "MOD", "BAND", "BOR", "BXOR", "SHL", "SHR" ]
+for p in BIN_OPS do add_bc (p .. "_S") [ cls = "binop_s", prim = p, pop = 2, push = 1, eff = "ce" ] end
+let BINI_OPS = [ "ADD", "SUB", "MUL" ]
+for p in BINI_OPS do add_bc (p .. "_SI") [ arg = "I", cls = "binop_si", prim = p, pop = 1, push = 1, eff = "ce" ] end
+add_bc "NEG_S"           [ cls = "unop_s", prim = "NEG", pop = 1, push = 1, eff = "ce" ]
+add_bc "NOT_S"           [ cls = "unop_s", prim = "NOT", pop = 1, push = 1, eff = "" ]
+add_bc "BNOT_S"          [ cls = "unop_s", prim = "BNOT", pop = 1, push = 1, eff = "ce" ]
+add_bc "JMP"             [ arg = "J", cls = "jmp", eff = "" ]
+add_bc "JF"              [ arg = "J", cls = "jf", pop = 1, eff = "" ]
+add_bc "JT"              [ arg = "J", cls = "jt", pop = 1, eff = "" ]
+add_bc "CALL_STATIC"     [ arg = "U", cls = "call_static", eff = "c" ]
+add_bc "CALL_S"          [ arg = "U", cls = "call_s", pop = 1, eff = "ce" ]
+add_bc "TAILCALL_STATIC" [ arg = "U", cls = "tailcall_static", eff = "c" ]
+add_bc "TAILCALL_S"      [ arg = "U", cls = "tailcall_s", pop = 1, eff = "ce" ]
+add_bc "RET"             [ cls = "ret", eff = "" ]
+add_bc "RET_N"           [ arg = "U", cls = "ret_n", eff = "" ]
+add_bc "RET_PASS"        [ cls = "ret_pass", eff = "" ]
+add_bc "GET_RET"         [ arg = "U", cls = "get_ret", push = 1, eff = "" ]
+add_bc "PUSH_NRETS"      [ cls = "push_nrets", push = 1, eff = "" ]
+add_bc "ITER"            [ cls = "iter", pop = 1, push = 1, eff = "race" ]
+add_bc "GETG"            [ arg = "U", cls = "getg", push = 1, eff = "re" ]
+add_bc "SETG"            [ arg = "U", cls = "setg", pop = 1, eff = "we" ]
+add_bc "NEWOBJ"          [ cls = "newobj", push = 1, eff = "a" ]
+add_bc "GETF"            [ arg = "U", cls = "getf", pop = 1, push = 1, eff = "rce" ]
+add_bc "SETF"            [ arg = "U", cls = "setf", pop = 2, eff = "wace" ]
+add_bc "NEWGROW"         [ arg = "U", cls = "newgrow", push = 1, eff = "a" ]
+add_bc "GETI"            [ cls = "geti", pop = 2, push = 1, eff = "rce" ]
+add_bc "SETI"            [ cls = "seti", pop = 3, eff = "wace" ]
+add_bc "PUSH"            [ cls = "push", pop = 2, eff = "wace" ]
+add_bc "CHECK"           [ cls = "check", pop = 2, push = 1, eff = "rce" ]
+add_bc "IS"              [ cls = "is",    pop = 2, push = 1, eff = "rc" ]
+add_bc "NEWCLO"          [ arg = "U", cls = "newclo", push = 1, eff = "a" ]
+add_bc "SETU"            [ cls = "setu", pop = 2, eff = "w" ]
+add_bc "GETU"            [ arg = "U", cls = "getu", push = 1, eff = "r" ]
+add_bc "PRINT"           [ cls = "print", pop = 1, eff = "W" ]
+add_bc "SCOPE_ENTER"     [ arg = "U", cls = "scope_enter", eff = "a" ]
+add_bc "SCOPE_EXIT"      [ arg = "U", cls = "scope_exit", eff = "a" ]
+add_bc "NEWOBJ_S"        [ arg = "U", cls = "newobj_s", push = 1, eff = "a" ]
+add_bc "NEWGROW_S"       [ arg = "U", cls = "newgrow_s", push = 1, eff = "a" ]
+
+fun class_named name =
+  var r = nil
+  for k in CLASSES do if k.name == name then r = k end end
+  r
+end
+
+fun enum_name prefix nm = prefix .. "_" .. @.io.to_upper nm
+fun enum_names prefix names =
+  let r = [ prefix .. "_NONE" ]
+  for n in names do r:push (enum_name prefix n) end
+  r
+end
+fun enum_decl prefix names =
+  var s = "enum { "
+  var first = true
+  for n in enum_names prefix names do
+    s = s .. (if first then "" else ", " end) .. n
+    first = false
+  end
+  s .. " };"
+end
+
+fun cls_or cls ks i =
+  if i == ks.len - 1 then cls == c.name (enum_name "CLS" (ks[i].name))
+  else cls == c.name (enum_name "CLS" (ks[i].name)) or cls_or cls ks (i + 1) end
+end
+fun cls_where cls pred =
+  let ks = grow ()
+  for k in CLASSES do if pred k then ks:push k end end
+  if ks.len == 0 then false else cls_or cls ks 0 end
+end
+
+let BC_SPEC = [
+  SVM_KINDS = SVM_KINDS,
+  SVM_SELS = SVM_SELS,
+  CLASSES = CLASSES,
+  BC_OPS = BC_OPS,
+  class_named = class_named,
+  enum_name = enum_name,
+  enum_names = enum_names,
+  enum_decl = enum_decl,
+  cls_where = cls_where
+]

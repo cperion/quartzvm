@@ -1,0 +1,1947 @@
+-- vm/lang/parse.qz — Recursive-Descent Parser & Forward-Function Prescan
+--
+-- Builds AST nodes into `L.nodes` (`stable_pool` on `S0`) and commits variable-sized
+-- child/name/var lists from `S1` scratch buffers (`activity S0:`) into `S0` pools.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.lang_spec
+
+fun emit_lang_parse () = c.within do
+  fun colon_block () = c.within do
+    int (isop ":" != 0 and (L.toks[L.pos + 1].k == TK_NL or L.toks[L.pos + 1].k == TK_EOF))
+  end
+
+  fun is_eq p = c.within do
+    int (L.toks[p].k == TK_OP and strcmp(L.toks[p].s, "=") == 0)
+  end
+
+  fun fn_def_hdr p = c.within do p + 2 end
+
+  static fun type_atom_at(p: int): int =
+    let t = ref (L.toks[p])
+    if t.k == TK_ID or t.k == TK_META or t.k == TK_INT or t.k == TK_NUM or t.k == TK_STR then return 1 end
+    int (t.k == TK_OP and (strcmp(t.s, "(") == 0 or strcmp(t.s, "[") == 0))
+  end
+
+  static fun skip_type_atom(p: int): int =
+    var int q = p
+    if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, "(") == 0 or strcmp(L.toks[q].s, "[") == 0) then
+      var int d = 1
+      q = q + 1
+      for L.toks[q].k != TK_EOF and d > 0 do
+        if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, "(") == 0 or strcmp(L.toks[q].s, "[") == 0) then d = d + 1
+        else if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, ")") == 0 or strcmp(L.toks[q].s, "]") == 0) then d = d - 1 end end
+        q = q + 1
+      end
+    else
+      if L.toks[q].k == TK_ID or L.toks[q].k == TK_META or (L.toks[q].k == TK_OP and strcmp(L.toks[q].s, "@") == 0) then
+        q = q + 1
+      else
+        if L.toks[q].k == TK_INT or L.toks[q].k == TK_NUM or L.toks[q].k == TK_STR then return q + 1 end
+        return q
+      end
+    end
+    for forever do
+      if L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ".") == 0 and (L.toks[q + 1].k == TK_ID or L.toks[q + 1].k == TK_META or L.toks[q + 1].k == TK_KW) then
+        q = q + 2; continue ()
+      end
+      if L.toks[q].k == TK_META and L.toks[q].sp == 0 then q = q + 1; continue () end
+      if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, "(") == 0 or strcmp(L.toks[q].s, "[") == 0) and L.toks[q].sp == 0 then
+        q = skip_type_atom q; continue ()
+      end
+      return q
+    end
+    q
+  end
+
+  static fun skip_type_toks(p: int): int =
+    var int q = skip_type_atom p
+    if q == p then return p end
+    for type_atom_at q != 0 do
+      let r = skip_type_atom q
+      if r == q then break () end
+      q = r
+    end
+    q
+  end
+
+  static fun skip_stage(p: int): int =
+    var int q = p
+    if L.toks[q].k == TK_OP and strcmp(L.toks[q].s, "(") == 0 then
+      q = skip_type_toks q
+      if L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ":") == 0 and L.toks[q + 1].k != TK_NL and L.toks[q + 1].k != TK_EOF then
+        q = skip_type_toks (q + 1)
+      end
+      return q
+    end
+    if L.toks[q].k == TK_ID then
+      q = q + 1
+      if L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ":") == 0 and L.toks[q + 1].k != TK_NL and L.toks[q + 1].k != TK_EOF then
+        q = skip_type_toks (q + 1)
+      end
+    end
+    q
+  end
+
+  static fun named_stages_end(p: int): int =
+    var int r = p
+    for forever do
+      let q = skip_stage r
+      if q == r then return r end
+      r = q
+    end
+    r
+  end
+
+  static fun is_fn_def_any(p: int): int =
+    int (L.toks[p].k == TK_KW and strcmp(L.toks[p].s, "fun") == 0 and
+         (L.toks[p + 1].k == TK_ID or L.toks[p + 1].k == TK_META) and
+         is_eq (named_stages_end (p + 2)) != 0)
+  end
+
+  fun is_fn_def p = c.within do
+    int (is_fn_def_any p != 0 and L.toks[p + 1].k == TK_ID)
+  end
+
+  fun is_fn_def_expr p = c.within do is_fn_def p end
+
+  static fun skip_params(p: int): int =
+    var int q = skip_stage p
+    if q == p then return p end
+    for forever do
+      var int n = q
+      if L.toks[n].k == TK_KW and strcmp(L.toks[n].s, "fun") == 0 and is_fn_def_any n == 0 then n = n + 1 end
+      let q2 = skip_stage n
+      if q2 == n then break () end
+      q = q2
+    end
+    q
+  end
+
+  static fun has_later_fun(p: int): int =
+    var int q = skip_stage p
+    if q == p then return 0 end
+    for forever do
+      if L.toks[q].k == TK_KW and strcmp(L.toks[q].s, "fun") == 0 and is_fn_def_any q == 0 then return 1 end
+      let q2 = skip_stage q
+      if q2 == q then return 0 end
+      q = q2
+    end
+    0
+  end
+
+  static fun fn_has_body(p: int): int =
+    let q = skip_params p
+    if L.toks[q].k == TK_KW and strcmp(L.toks[q].s, "do") == 0 then return 1 end
+    int (L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ":") == 0 and (L.toks[q + 1].k == TK_NL or L.toks[q + 1].k == TK_EOF))
+  end
+
+  static fun lambda_ahead(p: int): int =
+    int (L.toks[p].k == TK_KW and strcmp(L.toks[p].s, "do") == 0 and
+         L.toks[p + 1].k == TK_OP and strcmp(L.toks[p + 1].s, "(") == 0 and L.toks[p + 1].sp == 0)
+  end
+
+  static fun block_opener(i: int, depth: int, lhdr: ptr int, nlh: ptr int): int =
+    let t = ref (L.toks[i])
+    if t.k == TK_KW and strcmp(t.s, "if") == 0 then return 1 end
+    if t.k == TK_KW and strcmp(t.s, "in") == 0 then
+      if i > 0 and L.toks[i - 1].k == TK_OP and strcmp(L.toks[i - 1].s, ".") == 0 then return 0 end
+      return int (not (nlh[0] > 0 and lhdr[nlh[0] - 1] == depth))
+    end
+    if t.k == TK_KW and strcmp(t.s, "for") == 0 then
+      if nlh[0] < 64 then lhdr[nlh[0]] = depth + 1; nlh[0] = nlh[0] + 1 end
+      return 1
+    end
+    if t.k == TK_KW and strcmp(t.s, "def") == 0 then return 1 end
+    if t.k == TK_KW and strcmp(t.s, "fun") == 0 then
+      if is_fn_def_any i != 0 then
+        let e = named_stages_end (fn_def_hdr i)
+        return int (L.toks[e + 1].k == TK_NL or L.toks[e + 1].k == TK_EOF)
+      end
+      return int (fn_has_body (i + 1) != 0 and has_later_fun (i + 1) == 0)
+    end
+    let is_do_or_colon = (t.k == TK_KW and strcmp(t.s, "do") == 0) or
+      (t.k == TK_OP and strcmp(t.s, ":") == 0 and (L.toks[i + 1].k == TK_NL or L.toks[i + 1].k == TK_EOF))
+    if is_do_or_colon then
+      var int j = i - 1
+      for j >= 0 and not (L.toks[j].k == TK_KW and (strcmp(L.toks[j].s, "def") == 0 or strcmp(L.toks[j].s, "fun") == 0)) and L.toks[j].k != TK_NL do
+        j = j - 1
+      end
+      let hdr = select(j >= 0 and is_fn_def_any j != 0, fn_def_hdr j, j + 1)
+      let is_fn_hdr = j >= 0 and L.toks[j].k == TK_KW and (strcmp(L.toks[j].s, "def") == 0 or strcmp(L.toks[j].s, "fun") == 0) and skip_params hdr == i
+      if nlh[0] > 0 and lhdr[nlh[0] - 1] == depth and lambda_ahead i == 0 then
+        nlh[0] = nlh[0] - 1; return 0
+      end
+      return int (not is_fn_hdr and lambda_ahead i == 0)
+    end
+    0
+  end
+
+  static fun skip_group(p: int): int =
+    var int q = p
+    var int d = 0
+    for forever do
+      if L.toks[q].k == TK_EOF then return q end
+      if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, "(") == 0 or strcmp(L.toks[q].s, "[") == 0) then d = d + 1
+      else if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, ")") == 0 or strcmp(L.toks[q].s, "]") == 0) then d = d - 1 end end
+      q = q + 1
+      if d <= 0 then break () end
+    end
+    q
+  end
+
+  static fun skip_atom(p: int): int =
+    var int q = p
+    if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, "-") == 0 or strcmp(L.toks[q].s, "~") == 0) and L.toks[q].negatom != 0 then q = q + 1 end
+    let is_lit_atom = L.toks[q].k == TK_ID or L.toks[q].k == TK_META or L.toks[q].k == TK_INT or L.toks[q].k == TK_NUM or L.toks[q].k == TK_STR or
+      (L.toks[q].k == TK_KW and (strcmp(L.toks[q].s, "nil") == 0 or strcmp(L.toks[q].s, "true") == 0 or strcmp(L.toks[q].s, "false") == 0))
+    if is_lit_atom then
+      q = q + 1
+    else
+      if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, "(") == 0 or strcmp(L.toks[q].s, "[") == 0) then
+        q = skip_group q
+      else
+        return p
+      end
+    end
+    for forever do
+      if L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ".") == 0 and (L.toks[q + 1].k == TK_ID or L.toks[q + 1].k == TK_META or L.toks[q + 1].k == TK_KW) then
+        q = q + 2; continue ()
+      end
+      if L.toks[q].k == TK_META and L.toks[q].sp == 0 then q = q + 1; continue () end
+      if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, "(") == 0 or strcmp(L.toks[q].s, "[") == 0) and L.toks[q].sp == 0 then
+        q = skip_group q; continue ()
+      end
+      return q
+    end
+    q
+  end
+
+  static fun head_def_name(p: int, meta_ok: int): int =
+    if L.toks[p].k != TK_ID and L.toks[p].k != TK_META and not (L.toks[p].k == TK_OP and strcmp(L.toks[p].s, "(") == 0) then return 0 end
+    var int q = skip_atom p
+    if q == p or not (L.toks[q].k == TK_ID or (meta_ok != 0 and L.toks[q].k == TK_META)) then return 0 end
+    let n = q
+    q = q + 1
+    if L.toks[q].k == TK_OP and strcmp(L.toks[q].s, "(") == 0 and L.toks[q].sp == 0 then q = skip_group q end
+    for forever do
+      if is_eq q != 0 then return n end
+      if L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ":") == 0 and L.toks[q + 1].k != TK_NL and L.toks[q + 1].k != TK_EOF then
+        return select(is_eq (skip_type_toks (q + 1)) != 0, n, 0)
+      end
+      let r = skip_atom q
+      if r == q then return 0 end
+      q = r
+    end
+    0
+  end
+
+  static fun decorated_fun(p: int): int =
+    var int q = p
+    for L.toks[q].k == TK_ID or L.toks[q].k == TK_META or (L.toks[q].k == TK_OP and strcmp(L.toks[q].s, "(") == 0) do
+      let r = skip_atom q
+      if r == q then return 0 end
+      q = r
+    end
+    if q == p then return 0 end
+    if is_fn_def_any q != 0 then return q end
+    let is_lv = L.toks[q].k == TK_KW and (strcmp(L.toks[q].s, "let") == 0 or strcmp(L.toks[q].s, "var") == 0)
+    let ok_next = L.toks[q + 1].k == TK_ID or (L.toks[q + 1].k == TK_OP and strcmp(L.toks[q + 1].s, "(") == 0)
+    select(is_lv and ok_next, q, 0)
+  end
+
+  fun is_head_def_any p = c.within do int (head_def_name(p, 1) > 0) end
+  fun is_head_def p = c.within do int (head_def_name(p, 0) > 0) end
+
+  static fun is_def_table_any(p: int): int =
+    let ok = L.toks[p].k == TK_KW and strcmp(L.toks[p].s, "def") == 0 and
+      (L.toks[p + 1].k == TK_ID or L.toks[p + 1].k == TK_META) and
+      L.toks[p + 2].k == TK_OP and strcmp(L.toks[p + 2].s, "=") == 0
+    if not ok then return 0 end
+    var int q = p + 3
+    for L.toks[q].k == TK_NL do q = q + 1 end
+    int (is_table_entry q != 0 or (L.toks[q].k == TK_KW and (strcmp(L.toks[q].s, "end") == 0 or strcmp(L.toks[q].s, "endall") == 0)))
+  end
+
+  fun is_def_table p = c.within do
+    int (is_def_table_any p != 0 and L.toks[p + 1].k == TK_ID)
+  end
+
+  static fun is_table_entry(p: int): int =
+    if is_fn_def_any p != 0 or is_def_table_any p != 0 or is_head_def_any p != 0 then return 1 end
+    if L.toks[p].k == TK_OP and strcmp(L.toks[p].s, "..") == 0 then return 1 end
+    if L.toks[p].k == TK_OP and strcmp(L.toks[p].s, ".") == 0 and L.toks[p + 1].k == TK_ID then return 1 end
+    if L.toks[p].k != TK_ID and L.toks[p].k != TK_META then return 0 end
+    if L.toks[p + 1].k == TK_OP and strcmp(L.toks[p + 1].s, "=") == 0 then return 1 end
+    int (L.toks[p + 1].k == TK_KW and (strcmp(L.toks[p + 1].s, "def") == 0 or strcmp(L.toks[p + 1].s, "fun") == 0))
+  end
+
+  static fun starts_atom(): int =
+    let t = peek ()
+    if t.k == TK_INT or t.k == TK_NUM or t.k == TK_STR or t.k == TK_ID or t.k == TK_META then return 1 end
+    if t.k == TK_KW then
+      if strcmp(t.s, "nil") == 0 or strcmp(t.s, "true") == 0 or strcmp(t.s, "false") == 0 then return 1 end
+      if strcmp(t.s, "def") == 0 or strcmp(t.s, "fun") == 0 then return 1 end
+      return int (L.in_loop_cond == 0 and strcmp(t.s, "do") == 0)
+    end
+    if t.k == TK_OP then
+      if strcmp(t.s, "(") == 0 or strcmp(t.s, "[") == 0 or strcmp(t.s, "@") == 0 then return 1 end
+      return int ((strcmp(t.s, "-") == 0 or strcmp(t.s, "~") == 0) and t.negatom != 0)
+    end
+    0
+  end
+
+  -- ==========================================================================
+  -- Primary, Table, Call, Method & App Parsers
+  -- ==========================================================================
+  static fun parse_primary_kw(t: ptr Tok, line: int): i32 =
+    if strcmp(t.s, "nil") == 0 then L.pos = L.pos + 1; return mk(N_NIL, line) end
+    if strcmp(t.s, "true") == 0 then L.pos = L.pos + 1; return mk(N_TRUE, line) end
+    if strcmp(t.s, "false") == 0 then L.pos = L.pos + 1; return mk(N_FALSE, line) end
+    if strcmp(t.s, "def") == 0 then
+      L.pos = L.pos + 1
+      var int q = L.pos
+      if L.toks[q].k == TK_ID and L.toks[q + 1].k == TK_OP and strcmp(L.toks[q + 1].s, "=") == 0 then q = q + 2 end
+      let e = skip_params q
+      let bad_do = L.toks[e].k == TK_KW and strcmp(L.toks[e].s, "do") == 0 and lambda_ahead e == 0
+      let bad_col = L.toks[e].k == TK_OP and strcmp(L.toks[e].s, ":") == 0 and (L.toks[e + 1].k == TK_NL or L.toks[e + 1].k == TK_EOF)
+      if e > q and (bad_do or bad_col) then
+        lerr(line, "`def` makes a table; a function is fun name x = … or fun name(a, b) = …")
+      end
+      return parse_table line
+    end
+    if strcmp(t.s, "fun") == 0 then
+      if is_fn_def_any (L.pos) != 0 then
+        lerr(line, "a definition `fun %s … = …` is a statement (or needs `in … end`)", L.toks[L.pos + 1].s)
+      end
+      L.pos = L.pos + 1
+      if fn_has_body (L.pos) != 0 then return parse_fn(NO_ID, line) end
+      return parse_fn_sig line
+    end
+    if lambda_ahead (L.pos) != 0 then L.pos = L.pos + 1; return parse_lambda(NO_ID, line) end
+    if strcmp(t.s, "do") == 0 then L.pos = L.pos + 1; return parse_block line end
+    if strcmp(t.s, "print") == 0 then
+      lerr(line, "print is a form: write `print e` at the start of an expression (parenthesize it as an argument)")
+    end
+    NO_ID
+  end
+
+  static fun build_env_obj(line: int): i32 =
+    let o = mk(N_OBJ, line)
+    activity S0:
+      var vs = tmp Ids 16
+      var ns = tmp CStrs 16
+      var i32 v = L.scope
+      for v != NO_ID do
+        let vp = vr v
+        if u8 (vp.name[0]) >= u8 32 then
+          var int dup = 0
+          for i in range(i32 0, ns.len) do
+            if strcmp(ns[i], vp.name) == 0 then dup = 1; break () end
+          end
+          if dup == 0 then
+            let vn = mk(N_VAR, line); nd(vn).vr = v
+            vs:push vn
+            ns:push (str_intern (vp.name))
+          end
+        end
+        v = vp.next
+      end
+      nd(o).n = int (vs.len)
+      nd(o).koff = commit_kids (ref vs)
+      nd(o).noff = commit_names (ref ns)
+    end
+    o
+  end
+
+  static fun parse_primary(): i32 =
+    let t = peek ()
+    let line = t.line
+    if t.k == TK_INT then let iv = t.i; L.pos = L.pos + 1; let n = mk(N_INT, line); nd(n).i = iv; return n end
+    if t.k == TK_NUM then let dv = t.d; L.pos = L.pos + 1; let n = mk(N_NUM, line); nd(n).d = dv; return n end
+    if t.k == TK_STR then let sv = t.str; let sl = t.slen; L.pos = L.pos + 1; let n = mk(N_STR, line); nd(n).str = sv; nd(n).slen = sl; return n end
+    if t.k == TK_ID then
+      var (arr char 48) idnm = zero
+      snprintf(idnm, 48, "%s", t.s)
+      if strcmp(idnm, "_") == 0 then
+        var i32 v = L.scope
+        for v != NO_ID do
+          if strcmp(vr(v).name, "_") == 0 then L.pos = L.pos + 1; return resolve(idnm, line) end
+          v = vr(v).next
+        end
+        if L.toks[L.pos + 1].k == TK_OP and (strcmp(L.toks[L.pos + 1].s, ",") == 0 or strcmp(L.toks[L.pos + 1].s, "=") == 0) then
+          L.pos = L.pos + 1; return mk(N_DISCARD, line)
+        end
+      end
+      L.pos = L.pos + 1; return resolve(idnm, line)
+    end
+    if t.k == TK_META then
+      var (arr char 48) mnm = zero
+      snprintf(mnm, 48, "%s", t.s)
+      L.pos = L.pos + 1
+      if strcmp(mnm, "@env") == 0 then return build_env_obj line end
+      let g = mk(N_GETF, line); nd(g).a = mk(N_META_ROOT, line)
+      snprintf(nd(g).name, 48, "%s", mnm + 1)
+      return g
+    end
+    if isop "@" != 0 then L.pos = L.pos + 1; return mk(N_META_ROOT, line) end
+    if t.k == TK_KW then
+      let kr = parse_primary_kw(t, line)
+      if kr != NO_ID then return kr end
+    end
+    if isop "-" != 0 and t.negatom != 0 then
+      L.pos = L.pos + 1
+      let e = parse_postfix ()
+      if nd(e).k == N_INT then nd(e).i = -(nd(e).i); return e end
+      if nd(e).k == N_NUM then nd(e).d = -(nd(e).d); return e end
+      let n = mk(N_NEG, line); nd(n).a = e; return n
+    end
+    if isop "~" != 0 and t.negatom != 0 then
+      L.pos = L.pos + 1
+      let e = parse_postfix ()
+      if nd(e).k == N_INT then nd(e).i = i64 (i32 (~u32 (i32 (nd(e).i)))); return e end
+      let n = mk(N_BNOT, line); nd(n).a = e; return n
+    end
+    if isop "(" != 0 then
+      let saved_lc = L.in_loop_cond; L.in_loop_cond = 0
+      let saved_cd = L.comma_depth; L.comma_depth = L.comma_depth + 1
+      L.pos = L.pos + 1; skip_nl ()
+      if isop ")" != 0 then L.pos = L.pos + 1; L.in_loop_cond = saved_lc; L.comma_depth = saved_cd; return mk(N_UNIT, line) end
+      let e = parse_expr (); skip_nl (); expect_op ")"
+      L.in_loop_cond = saved_lc; L.comma_depth = saved_cd
+      return e
+    end
+    if isop "[" != 0 then
+      let saved_lc = L.in_loop_cond; L.in_loop_cond = 0
+      let saved_cd = L.comma_depth; L.comma_depth = L.comma_depth + 1
+      L.pos = L.pos + 1; skip_nl ()
+      if isop "]" != 0 or is_table_entry (L.pos) != 0 then
+        let o = parse_entries(line, 1)
+        L.in_loop_cond = saved_lc; L.comma_depth = saved_cd
+        return o
+      end
+      let a = mk(N_ARR, line)
+      activity S0:
+        var vs = tmp Ids 8
+        for isop "]" == 0 do
+          vs:push (parse_expr ())
+          skip_nl ()
+          if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
+          else if isop "]" == 0 then lerr(peek().line, "expected ',' or ']' in grow literal") end end
+        end
+        expect_op "]"
+        nd(a).n = int (vs.len)
+        nd(a).koff = commit_kids (ref vs)
+      end
+      L.in_loop_cond = saved_lc; L.comma_depth = saved_cd
+      return a
+    end
+    let got = select(t.k == TK_NL, "end of line", select(t.k == TK_EOF, "end of file", t.s))
+    lerr(line, "expected a value, got '%s'", got)
+    NO_ID
+  end
+
+  static fun parse_table(line: int): i32 =
+    parse_entries(line, 0)
+  end
+
+  static fun check_dup_names(ns: ptr CStrs, cand: cstr, line: int): void =
+    for j in range(i32 0, ns.len) do
+      if strcmp(ns.data[j], cand) == 0 then
+        lerr(line, "field '%s' given twice", ns.data[j])
+      end
+    end
+  end
+
+  static fun parse_entries(line: int, brackets: int): i32 =
+    let saved_cd = L.comma_depth; L.comma_depth = L.comma_depth + 1
+    skip_nl ()
+    let o = mk(N_OBJ, line)
+    activity S0:
+      var vs = tmp Ids 8
+      var ns = tmp CStrs 8
+      for select(brackets != 0, isop "]" == 0, iskw "end" == 0 and iskw "endall" == 0) do
+        if isop ".." != 0 then
+          L.pos = L.pos + 1; skip_nl ()
+          ns:push ""
+          vs:push (parse_expr ())
+          nd(o).op = 1
+          skip_nl ()
+          if isop "," != 0 then L.pos = L.pos + 1 end
+          skip_nl ()
+          continue ()
+        end
+        if is_fn_def_any (L.pos) != 0 then
+          let fline = peek().line
+          let fname = str_intern (L.toks[L.pos + 1].s)
+          check_dup_names(ref ns, fname, L.toks[L.pos + 1].line)
+          L.pos = fn_def_hdr (L.pos)
+          L.def_body = 1
+          let fval = parse_fn(NO_ID, fline)
+          ns:push fname
+          vs:push fval
+          skip_nl ()
+          if isop "," != 0 then L.pos = L.pos + 1 end
+          skip_nl ()
+          continue ()
+        end
+        if is_def_table_any (L.pos) != 0 then
+          let dline = peek().line
+          let dname = str_intern (L.toks[L.pos + 1].s)
+          check_dup_names(ref ns, dname, L.toks[L.pos + 1].line)
+          L.pos = L.pos + 3
+          let dval = parse_table dline
+          ns:push dname
+          vs:push dval
+          skip_nl ()
+          if isop "," != 0 then L.pos = L.pos + 1 end
+          skip_nl ()
+          continue ()
+        end
+        if is_head_def_any (L.pos) != 0 then
+          var (arr char 48) hnm = zero
+          let nl = L.toks[head_def_name(L.pos, 1)].line
+          let init = parse_head_decl(hnm, 0, null)
+          check_dup_names(ref ns, hnm, nl)
+          ns:push (str_intern hnm)
+          vs:push init
+          skip_nl ()
+          if isop "," != 0 then L.pos = L.pos + 1 end
+          skip_nl ()
+          continue ()
+        end
+        if isop "." != 0 and L.toks[L.pos + 1].k == TK_ID then
+          let fline = L.toks[L.pos + 1].line
+          let fname = str_intern (L.toks[L.pos + 1].s)
+          check_dup_names(ref ns, fname, fline)
+          L.pos = L.pos + 2
+          let rval = resolve(fname, fline)
+          ns:push fname
+          vs:push rval
+          skip_nl ()
+          if isop "," != 0 then L.pos = L.pos + 1 end
+          skip_nl ()
+          continue ()
+        end
+        let has_eq = L.toks[L.pos + 1].k == TK_OP and strcmp(L.toks[L.pos + 1].s, "=") == 0
+        if (peek().k != TK_ID and peek().k != TK_META) or not has_eq then
+          lerr(peek().line, "a table entry is `name = value`, `.name`, `fun name … = …`, `def name = … end`, or `word name … = …`")
+        end
+        let ename = str_intern (peek().s)
+        check_dup_names(ref ns, ename, peek().line)
+        L.pos = L.pos + 2; skip_nl ()
+        let eval = parse_expr ()
+        ns:push ename
+        vs:push eval
+        skip_nl ()
+        if isop "," != 0 then L.pos = L.pos + 1 end
+        skip_nl ()
+      end
+      nd(o).n = int (vs.len)
+      nd(o).koff = commit_kids (ref vs)
+      nd(o).noff = commit_names (ref ns)
+    end
+    if brackets != 0 then skip_nl (); expect_op "]" else expect_end () end
+    L.comma_depth = saved_cd
+    o
+  end
+
+  static fun check_call(cid: i32): void =
+    let p = nd(cid).proto
+    if p == NO_ID or fn_of(p).nparams < 0 then return end
+    let nm = fn_of(p).name
+    let m = fn_of(p).nparams
+    let nover = int (fn_of(p).overs.len)
+    if nover != 0 then
+      if nd(cid).packed != 0 then return end
+      let total = 7 + nover
+      if nd(cid).juxt != 0 then lerr(nd(cid).line, "'%s' takes %d arguments: call it %s(a, b…)", nm, total, nm) end
+      if nd(cid).n != total then lerr(nd(cid).line, "'%s' takes %d arguments, given %d", nm, total, nd(cid).n) end
+      let l = mk(N_ARR, nd(cid).line); nd(l).packed = 1; nd(l).n = nover
+      let lkoff = alloc_kids nover; nd(l).koff = lkoff
+      let ckoff = nd(cid).koff
+      for i in range(0, nover) do L.kids[lkoff + i] = L.kids[ckoff + 7 + i] end
+      L.kids[ckoff + 7] = l; nd(cid).n = 8; nd(cid).packed = 1
+      return
+    end
+    if fn_of(p).vararg != 0 and nd(cid).packed == 0 then
+      let fixed = m - 1
+      if nd(cid).n < fixed then
+        lerr(nd(cid).line, "'%s' takes at least %d argument%s, given %d", nm, fixed, select(fixed == 1, "", "s"), nd(cid).n)
+      end
+      let l = mk(N_ARR, nd(cid).line); nd(l).packed = 1; nd(l).n = nd(cid).n - fixed
+      let lkoff = alloc_kids (nd(l).n); nd(l).koff = lkoff
+      let old_koff = nd(cid).koff
+      for i in range(0, nd(l).n) do L.kids[lkoff + i] = L.kids[old_koff + fixed + i] end
+      var i32 nkoff = old_koff
+      if m > nd(cid).n then
+        nkoff = alloc_kids m
+        for i in range(0, fixed) do L.kids[nkoff + i] = L.kids[old_koff + i] end
+        nd(cid).koff = nkoff
+      end
+      L.kids[nkoff + fixed] = l; nd(cid).n = m; nd(cid).packed = 1; nd(cid).juxt = 0
+      return
+    end
+    if nd(cid).juxt != 0 then
+      if nd(cid).n == 0 and m != 0 then
+        lerr(nd(cid).line, "'%s' takes %d argument%s, given none", nm, m, select(m == 1, "", "s"))
+      end
+      if nd(cid).n > 0 and m != 1 then
+        if m == 0 then lerr(nd(cid).line, "'%s' takes no arguments: call it %s()", nm, nm) end
+        lerr(nd(cid).line, "'%s' takes %d arguments: call it %s(a, b…), or curry it (fun %s a b do … end)", nm, m, nm, nm)
+      end
+      var int left = nd(cid).n - 1
+      var i32 cp = fn_of(p).curry
+      for cp != NO_ID and left > 0 and fn_of(cp).nparams >= 0 do
+        if fn_of(cp).nparams != 1 then
+          lerr(nd(cid).line, "a stage of '%s' takes %d arguments: pass them in parentheses", nm, fn_of(cp).nparams)
+        end
+        cp = fn_of(cp).curry; left = left - 1
+      end
+      return
+    end
+    if nd(cid).n != m then
+      lerr(nd(cid).line, "'%s' takes %d argument%s, given %d", nm, m, select(m == 1, "", "s"), nd(cid).n)
+    end
+  end
+
+  static fun parse_call_args(head: i32): i32 =
+    let line = peek().line
+    let saved_lc = L.in_loop_cond; L.in_loop_cond = 0
+    let saved_cd = L.comma_depth; L.comma_depth = L.comma_depth + 1
+    L.pos = L.pos + 1; skip_nl ()
+    var int spread = 0
+    var i32 res = NO_ID
+    activity S0:
+      var vs = tmp Ids 8
+      for isop ")" == 0 do
+        if int (vs.len) == 255 then lerr(peek().line, "more than 255 arguments") end
+        vs:push (parse_expr ())
+        skip_nl ()
+        if isop "..." != 0 then
+          L.pos = L.pos + 1; skip_nl (); spread = 1
+          if isop ")" == 0 then lerr(peek().line, "a spread argument comes last: f(a, xs...)") end
+          break ()
+        end
+        if isop "," != 0 then
+          L.pos = L.pos + 1; skip_nl ()
+          if isop ")" != 0 then lerr(peek().line, "expected an argument after ','") end
+        else
+          if isop ")" == 0 then lerr(peek().line, "call arguments are separated by commas: f(a, b)") end
+        end
+      end
+      L.pos = L.pos + 1
+      L.in_loop_cond = saved_lc; L.comma_depth = saved_cd
+      if spread != 0 then
+        let ap = mk(N_CALL, line)
+        let aph = mk(N_GETF, line); nd(aph).a = mk(N_META_ROOT, line); snprintf(nd(aph).name, 48, "apply")
+        nd(ap).a = aph
+        nd(ap).n = int (vs.len) + 1
+        let akoff = alloc_kids (nd(ap).n); nd(ap).koff = akoff
+        L.kids[akoff] = head
+        for i in range(i32 0, vs.len) do L.kids[akoff + i + 1] = vs[i] end
+        if nd(ap).n > 9 then lerr(line, "more than 8 arguments") end
+        res = ap
+      else
+        let cid = mk(N_CALL, line); nd(cid).a = head
+        nd(cid).n = int (vs.len)
+        nd(cid).koff = commit_kids (ref vs)
+        res = cid
+      end
+    end
+    res
+  end
+
+  static fun parse_postfix_ex(allow_colon: int): i32 =
+    raw.stmt "(void)allow_colon;"
+    var i32 e = parse_primary ()
+    for isop "." != 0 or (peek().k == TK_META and peek().sp == 0) or (isop "[" != 0 and peek().sp == 0) or (isop "(" != 0 and peek().sp == 0) do
+      if isop "(" != 0 then
+        e = parse_call_args e; continue ()
+      end
+      if isop "[" != 0 then
+        let line = peek().line
+        let saved_lc = L.in_loop_cond; L.in_loop_cond = 0
+        L.pos = L.pos + 1; skip_nl ()
+        let idx = parse_expr (); skip_nl (); expect_op "]"
+        L.in_loop_cond = saved_lc
+        let g = mk(N_GETI, line); nd(g).a = e; nd(g).b = idx; e = g
+        continue ()
+      end
+      if isop "." != 0 then
+        L.pos = L.pos + 1
+        if peek().k != TK_ID and peek().k != TK_META and peek().k != TK_KW then
+          lerr(peek().line, "expected a field name after '.'")
+        end
+      end
+      if nd(e).k == N_META_ROOT and strcmp(peek().s, "env") == 0 then
+        let eline = peek().line
+        L.pos = L.pos + 1; e = build_env_obj eline
+        continue ()
+      end
+      let g = mk(N_GETF, peek().line); nd(g).a = e
+      snprintf(nd(g).name, 48, "%s", peek().s)
+      L.pos = L.pos + 1; e = g
+    end
+    e
+  end
+
+  static fun parse_postfix(): i32 =
+    parse_postfix_ex 0
+  end
+
+  static fun parse_type(): i32 =
+    let head = parse_postfix_ex 1
+    if type_atom_at (L.pos) == 0 or is_lit head != 0 then return head end
+    let cid = mk(N_CALL, nd(head).line); nd(cid).a = head; nd(cid).juxt = 1
+    activity S0:
+      var vs = tmp Ids 8
+      for type_atom_at (L.pos) != 0 do
+        if int (vs.len) == 8 then lerr(peek().line, "more than 8 arguments") end
+        vs:push (parse_postfix_ex 1)
+      end
+      nd(cid).n = int (vs.len)
+      nd(cid).koff = commit_kids (ref vs)
+    end
+    cid
+  end
+
+  static fun make_method_call(recv: i32, mname: cstr, line: int, extra_koff: i32, extra0: i32, nextra: int): i32 =
+    if nextra >= 255 then lerr(line, "more than 254 method arguments (255 including receiver)") end
+    if nd(recv).k == N_VAR or nd(recv).k == N_UPV then
+      let r2 = mk(nd(recv).k, line); nd(r2).vr = nd(recv).vr; nd(r2).i = nd(recv).i
+      let g = mk(N_GETF, line); nd(g).a = recv; snprintf(nd(g).name, 48, "%s", mname)
+      let cid = mk(N_CALL, line); nd(cid).a = g
+      nd(cid).n = 1 + nextra
+      let ckoff = alloc_kids (1 + nextra); nd(cid).koff = ckoff
+      L.kids[ckoff] = r2
+      if extra_koff >= i32 0 then
+        for i in range(0, nextra) do L.kids[ckoff + 1 + i] = L.kids[extra_koff + i] end
+      else if nextra > 0 then
+        L.kids[ckoff + 1] = extra0
+      end end
+      return cid
+    end
+    let tv = bind_detached (hidden_name "recv")
+    let r1 = mk(N_VAR, line); nd(r1).vr = tv
+    let r2 = mk(N_VAR, line); nd(r2).vr = tv
+    let g = mk(N_GETF, line); nd(g).a = r1; snprintf(nd(g).name, 48, "%s", mname)
+    let cid = mk(N_CALL, line); nd(cid).a = g
+    nd(cid).n = 1 + nextra
+    let ckoff = alloc_kids (1 + nextra); nd(cid).koff = ckoff
+    L.kids[ckoff] = r2
+    if extra_koff >= i32 0 then
+      for i in range(0, nextra) do L.kids[ckoff + 1 + i] = L.kids[extra_koff + i] end
+    else if nextra > 0 then
+      L.kids[ckoff + 1] = extra0
+    end end
+    let letn = mk(N_LETIN, line); nd(letn).vr = tv; nd(letn).a = recv; nd(letn).b = cid
+    letn
+  end
+
+  static fun parse_method_chain(head_in: i32): i32 =
+    var i32 head = head_in
+    for forever do
+      if not (isop ":" != 0 and peek().sp == 0 and colon_block () == 0) then break () end
+      let mline = peek().line; L.pos = L.pos + 1
+      if peek().k != TK_ID and peek().k != TK_META and peek().k != TK_KW then
+        lerr(peek().line, "expected a method name after ':'")
+      end
+      var (arr char 48) mname = zero
+      snprintf(mname, 48, "%s", peek().s); L.pos = L.pos + 1
+      var i32 ekoff = NO_ID
+      var i32 extra0 = NO_ID
+      var int nargs = 0
+      if isop "(" != 0 and peek().sp == 0 then
+        let pc = parse_call_args NO_ID
+        ekoff = nd(pc).koff; nargs = nd(pc).n
+      else
+        if L.in_loop_cond == 0 and colon_block () != 0 then
+          let bl = peek().line; L.pos = L.pos + 1; extra0 = parse_block bl; nargs = 1
+        else
+          if starts_atom () != 0 then
+            let a = parse_postfix ()
+            if nd(a).k != N_UNIT then extra0 = a; nargs = 1 end
+          end
+        end
+      end
+      head = make_method_call(head, mname, mline, ekoff, extra0, nargs)
+    end
+    head
+  end
+
+  static fun parse_app(): i32 =
+    var i32 head = parse_postfix ()
+    if isop ":" != 0 and peek().sp == 0 and colon_block () == 0 then head = parse_method_chain head end
+    let cb = L.in_loop_cond == 0 and colon_block () != 0
+    if is_lit head != 0 or nd(head).k == N_UNIT or nd(head).k == N_OBJ or nd(head).k == N_ARR or not (starts_atom () != 0 or cb) then
+      return head
+    end
+    let cid = mk(N_CALL, nd(head).line); nd(cid).a = head; nd(cid).juxt = 1
+    activity S0:
+      var vs = tmp Ids 8
+      for forever do
+        if starts_atom () == 0 and not (L.in_loop_cond == 0 and colon_block () != 0) then break () end
+        var i32 a = NO_ID
+        if L.in_loop_cond == 0 and colon_block () != 0 then
+          let bl = peek().line; L.pos = L.pos + 1; a = parse_block bl
+        else
+          a = parse_postfix ()
+        end
+        if nd(a).k == N_UNIT then
+          if vs.len != i32 0 or starts_atom () != 0 then lerr(nd(a).line, "() means \"no arguments\" and stands alone") end
+          break ()
+        end
+        if int (vs.len) == 255 then lerr(nd(a).line, "more than 255 arguments") end
+        vs:push a
+      end
+      nd(cid).n = int (vs.len)
+      nd(cid).koff = commit_kids (ref vs)
+    end
+    cid
+  end
+
+  static fun parse_unary(): i32 =
+    if isop "-" != 0 then
+      let line = peek().line; L.pos = L.pos + 1
+      let e = parse_unary ()
+      if nd(e).k == N_INT then nd(e).i = -(nd(e).i); return e end
+      if nd(e).k == N_NUM then nd(e).d = -(nd(e).d); return e end
+      let n = mk(N_NEG, line); nd(n).a = e; return n
+    end
+    if isop "~" != 0 then
+      let line = peek().line; L.pos = L.pos + 1
+      let e = parse_unary ()
+      if nd(e).k == N_INT then nd(e).i = i64 (i32 (~u32 (i32 (nd(e).i)))); return e end
+      let n = mk(N_BNOT, line); nd(n).a = e; return n
+    end
+    parse_app ()
+  end
+
+  fun bin(op, l, r, line) = c.within do
+    let n = mk(N_BIN, line); nd(n).op = int op; nd(n).a = i32 l; nd(n).b = i32 r; n
+  end
+
+  var prev_level = parse_unary
+  for lvl in LANG_SPEC.BIN_LEVELS do
+    let lower_lvl = prev_level
+    let ops = lvl.ops
+    prev_level = fn_decl(lvl.name, grow (), grow (), i32, [ link = "static", attrs = "" ], fun (args) do
+      var i32 l = lower_lvl ()
+      for forever do
+        var int matched = -1
+        for pair in ops do
+          if matched < 0 and isop (pair[0]) != 0 then matched = lit(int, pair[1]) end
+        end
+        if matched < 0 then break () end
+        let line = peek().line
+        L.pos = L.pos + 1; skip_nl ()
+        l = bin(matched, l, lower_lvl (), line)
+      end
+      l
+    end)
+  end
+  let parse_bitor_fn = prev_level
+
+  static fun parse_concat(): i32 =
+    let l = parse_bitor_fn ()
+    if isop ".." != 0 then
+      let line = peek().line; L.pos = L.pos + 1; skip_nl ()
+      return bin(B_CONCAT, l, parse_concat (), line)
+    end
+    l
+  end
+
+  static fun match_cmp_op(): int =
+    for pair in LANG_SPEC.CMP_OPS do
+      if isop (pair[0]) != 0 then return lit(int, pair[1]) end
+    end
+    -1
+  end
+
+  static fun parse_cmp(): i32 =
+    var i32 l = parse_concat ()
+    if iskw "is" != 0 then
+      let line = peek().line; L.pos = L.pos + 1; skip_nl ()
+      let n = mk(N_IS, line); nd(n).a = l; nd(n).b = parse_concat (); return n
+    end
+    let op = match_cmp_op ()
+    if op >= 0 then
+      let line = peek().line; L.pos = L.pos + 1; skip_nl ()
+      l = bin(op, l, parse_concat (), line)
+      if match_cmp_op () >= 0 then lerr(peek().line, "comparisons do not chain: parenthesize") end
+    end
+    l
+  end
+
+  static fun parse_not(): i32 =
+    if iskw "not" != 0 then
+      let line = peek().line; L.pos = L.pos + 1; skip_nl ()
+      let n = mk(N_NOT, line); nd(n).a = parse_not (); return n
+    end
+    parse_cmp ()
+  end
+
+  static fun parse_and(): i32 =
+    var i32 l = parse_not ()
+    for iskw "and" != 0 do
+      let line = peek().line; L.pos = L.pos + 1; skip_nl ()
+      let n = mk(N_AND, line); nd(n).a = l; nd(n).b = parse_not (); l = n
+    end
+    l
+  end
+
+  static fun parse_or(): i32 =
+    var i32 l = parse_and ()
+    for iskw "or" != 0 do
+      let line = peek().line; L.pos = L.pos + 1; skip_nl ()
+      let n = mk(N_OR, line); nd(n).a = l; nd(n).b = parse_and (); l = n
+    end
+    l
+  end
+
+  -- ==========================================================================
+  -- Control Flow, Loops, Bindings, Hooks & Declarations
+  -- ==========================================================================
+  static fun parse_if(line: int): i32 =
+    let n = mk(N_IF, line)
+    nd(n).a = parse_expr (); expect_kw "then"
+    nd(n).b = parse_lines("else", "end")
+    if iskw "else" != 0 then L.pos = L.pos + 1; nd(n).c_ = parse_lines("end", null) end
+    expect_end ()
+    n
+  end
+
+  static fun parse_multi_expr(): i32 =
+    let saved_cd = L.comma_depth; L.comma_depth = L.comma_depth + 1
+    let first = parse_expr ()
+    if isop "," == 0 then L.comma_depth = saved_cd; return first end
+    let t = mk(N_TUPLE, nd(first).line)
+    activity S0:
+      var vs = tmp Ids 8
+      vs:push first
+      for isop "," != 0 do
+        if int (vs.len) == 8 then lerr(peek().line, "more than 8 comma-separated values") end
+        L.pos = L.pos + 1; skip_nl ()
+        vs:push (parse_expr ())
+      end
+      nd(t).n = int (vs.len)
+      nd(t).koff = commit_kids (ref vs)
+    end
+    L.comma_depth = saved_cd
+    t
+  end
+
+  static fun is_loop_state_bind(p: int): int =
+    if L.toks[p].k != TK_ID then return 0 end
+    var int q = p + 1
+    if L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ":") == 0 and L.toks[q + 1].k != TK_NL and L.toks[q + 1].k != TK_EOF then
+      q = skip_type_toks (q + 1)
+    end
+    int (L.toks[q].k == TK_OP and strcmp(L.toks[q].s, "=") == 0)
+  end
+
+  static fun is_loop_iter_head(p: int): int =
+    if L.toks[p].k != TK_ID then return 0 end
+    var int q = p + 1
+    if L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ":") == 0 and L.toks[q + 1].k != TK_NL and L.toks[q + 1].k != TK_EOF then
+      q = skip_type_toks (q + 1)
+    end
+    int ((L.toks[q].k == TK_KW and strcmp(L.toks[q].s, "in") == 0) or (L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ",") == 0))
+  end
+
+  static fun parse_loop(line: int): i32 =
+    let n = mk(N_LOOP, line)
+    let saved_lc = L.in_loop_cond; L.in_loop_cond = 1
+    let saved_cd = L.comma_depth; L.comma_depth = L.comma_depth + 1
+    if is_loop_state_bind (L.pos) != 0 or is_loop_iter_head (L.pos) != 0 then
+      var (arr cstr 8) snames = zero
+      var (arr i32 8) stypes = zero
+      var (arr i32 8) sinits = zero
+      var int ns = 0
+      var (arr cstr 8) inames = zero
+      var (arr i32 8) itypes = zero
+      var int ni = 0
+      var int seen_iter = 0
+      for peek().k == TK_ID do
+        if seen_iter == 0 and is_loop_state_bind (L.pos) != 0 then
+          if ns == 8 then lerr(peek().line, "more than 8 loop state variables") end
+          snames[ns] = str_intern (peek().s); L.pos = L.pos + 1
+          stypes[ns] = NO_ID
+          if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; stypes[ns] = parse_type () end
+          expect_op "="; skip_nl ()
+          sinits[ns] = parse_expr ()
+          if stypes[ns] != NO_ID then
+            let chk = mk(N_CHECK, line); nd(chk).a = sinits[ns]; nd(chk).b = stypes[ns]; sinits[ns] = chk
+          end
+          ns = ns + 1
+        else
+          seen_iter = 1
+          if ni == 7 then lerr(peek().line, "more than 7 iterator variables") end
+          inames[ni] = str_intern (peek().s); L.pos = L.pos + 1
+          itypes[ni] = NO_ID
+          if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; itypes[ni] = parse_type () end
+          ni = ni + 1
+        end
+        if isop "," != 0 then L.pos = L.pos + 1; skip_nl (); continue () end
+        break ()
+      end
+      if seen_iter != 0 then
+        expect_kw "in"; skip_nl ()
+        nd(n).op = 2; nd(n).a = parse_multi_expr ()
+      else
+        nd(n).op = 1
+      end
+      L.in_loop_cond = saved_lc; L.comma_depth = saved_cd
+      if iskw "do" != 0 or colon_block () != 0 then L.pos = L.pos + 1
+      else lerr(peek().line, "expected `do` or `:` after loop header") end
+      let saved_scope = L.scope
+      if ns != 0 then
+        nd(n).n = ns; nd(n).nvars = ns
+        let koff = alloc_kids ns; nd(n).koff = koff
+        let voff = alloc_vids ns; nd(n).voff = voff
+        for i in range(0, ns) do
+          L.kids[koff + i] = sinits[i]
+          let sv = bind_var(snames[i], V_LOCAL); vr(sv).type = stypes[i]; L.vids[voff + i] = sv
+        end
+      end
+      if ni != 0 then
+        nd(n).nivars = ni
+        let ivoff = alloc_vids ni; nd(n).ivoff = ivoff
+        for i in range(0, ni) do
+          if strcmp(inames[i], "_") == 0 then L.vids[ivoff + i] = NO_ID
+          else let iv = bind_var(inames[i], V_LOCAL); vr(iv).type = itypes[i]; L.vids[ivoff + i] = iv end
+        end
+        nd(n).step_var = bind_var(hidden_name "step", V_LOCAL)
+        nd(n).st_var = bind_var(hidden_name "st", V_LOCAL)
+      end
+      L.lines_depth = L.lines_depth + 1
+      nd(n).b = parse_lines("end", null)
+      L.lines_depth = L.lines_depth - 1
+      expect_end ()
+      L.scope = saved_scope
+      return n
+    end
+    nd(n).op = 0; nd(n).a = parse_expr ()
+    L.in_loop_cond = saved_lc; L.comma_depth = saved_cd
+    if iskw "do" != 0 or colon_block () != 0 then L.pos = L.pos + 1
+    else lerr(peek().line, "expected `do` or `:` after loop condition") end
+    L.lines_depth = L.lines_depth + 1
+    nd(n).b = parse_lines("end", null)
+    L.lines_depth = L.lines_depth - 1
+    expect_end ()
+    n
+  end
+
+  static fun parse_let_in_body(v: i32, init: i32, line: int): i32 =
+    L.pos = L.pos + 1
+    let n = mk(N_LETIN, line); nd(n).vr = v; nd(n).a = init
+    L.lines_depth = L.lines_depth + 1
+    nd(n).b = parse_lines("end", null)
+    L.lines_depth = L.lines_depth - 1
+    expect_end ()
+    unlink_var v
+    n
+  end
+
+  static fun parse_let(allow_stmt: int, is_var: int): i32 =
+    let line = peek().line; L.pos = L.pos + 1
+    if isop ".." != 0 then
+      if is_var != 0 then lerr(line, "`var ..` is not supported: use `let ..expr`") end
+      L.pos = L.pos + 1; skip_nl ()
+      var i32 init = parse_expr ()
+      let tbl_ty = mk(N_GETF, line); nd(tbl_ty).a = mk(N_META_ROOT, line); snprintf(nd(tbl_ty).name, 48, "table")
+      let chk = mk(N_CHECK, line); nd(chk).a = init; nd(chk).b = tbl_ty; init = chk
+      let has_in = iskw "in"
+      let v = bind_binding(hidden_name "open", int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and has_in == 0), "o")
+      vr(v).is_open = u8 1
+      if has_in != 0 then
+        if vr(v).kind == V_GLOBAL then lerr(line, "internal: global binding with in") end
+        return parse_let_in_body(v, init, line)
+      end
+      if allow_stmt == 0 then lerr(line, "a `let ..` inside an expression needs `in … end`") end
+      let n = mk(N_LET, line); nd(n).vr = v; nd(n).a = init; return n
+    end
+    if is_head_def (L.pos) != 0 then return parse_head_def(allow_stmt, select(is_var != 0, 2, 1)) end
+    if peek().k != TK_ID then lerr(line, "expected a name after %s", select(is_var != 0, "var", "let")) end
+    let nt = peek ()
+    var (arr char 48) nm = zero
+    snprintf(nm, 48, "%s", nt.s); L.pos = L.pos + 1
+    var i32 ty = NO_ID
+    if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; ty = parse_type () end
+    if isop "," != 0 then
+      var (arr cstr 8) names = zero
+      var (arr i32 8) types = zero
+      names[0] = str_intern nm; types[0] = ty
+      var int nv = 1
+      for isop "," != 0 do
+        if nv == 8 then lerr(peek().line, "more than 8 names in %s", select(is_var != 0, "var", "let")) end
+        L.pos = L.pos + 1; skip_nl ()
+        if peek().k != TK_ID then lerr(peek().line, "expected a name after ','") end
+        names[nv] = str_intern (peek().s); L.pos = L.pos + 1
+        types[nv] = NO_ID
+        if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; types[nv] = parse_type () end
+        nv = nv + 1
+      end
+      expect_op "="; skip_nl ()
+      let init = parse_multi_expr ()
+      let has_in = iskw "in"
+      let saved_scope = L.scope
+      let voff = alloc_vids nv
+      for i in range(0, nv) do
+        if strcmp(names[i], "_") == 0 then L.vids[voff + i] = NO_ID; continue () end
+        let v = bind_binding(names[i], int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and has_in == 0), "m")
+        vr(v).is_var = is_var; vr(v).type = types[i]; L.vids[voff + i] = v
+      end
+      if has_in != 0 then
+        L.pos = L.pos + 1
+        let n = mk(N_MLETIN, line); nd(n).voff = voff; nd(n).nvars = nv; nd(n).a = init
+        L.lines_depth = L.lines_depth + 1; nd(n).b = parse_lines("end", null); L.lines_depth = L.lines_depth - 1
+        expect_end (); L.scope = saved_scope
+        return n
+      end
+      if allow_stmt == 0 then lerr(line, "a %s inside an expression needs `in … end`", select(is_var != 0, "var", "let")) end
+      let n = mk(N_MLET, line); nd(n).voff = voff; nd(n).nvars = nv; nd(n).a = init; return n
+    end
+    if isop "=" != 0 then L.pos = L.pos + 1; skip_nl ()
+    else lerr(peek().line, "expected '=' after the name") end
+    var i32 init = NO_ID
+    var i32 v = NO_ID
+    let lam = is_var == 0 and ty == NO_ID and lambda_ahead (L.pos) != 0
+    if is_var == 0 and ty == NO_ID and (lam or (iskw "fun" != 0 and fn_has_body (L.pos + 1) != 0)) then
+      let f_pre = nt.pre
+      L.pos = L.pos + 1
+      var i32 f = f_pre
+      if f != NO_ID then v = known_fn_var f
+      else f = new_fn nm; fn_of(f).nparams = -1; v = bind_fn(nm, f) end
+      fn_of(f).self = v
+      init = select(lam, parse_lambda(f, line), parse_fn(f, line))
+    else
+      init = parse_expr ()
+      if ty != NO_ID then let chk = mk(N_CHECK, line); nd(chk).a = init; nd(chk).b = ty; init = chk end
+      v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and iskw "in" == 0), "")
+      vr(v).is_var = is_var; vr(v).type = ty
+    end
+    if iskw "in" != 0 then
+      if vr(v).kind == V_GLOBAL then lerr(line, "internal: global binding with in") end
+      return parse_let_in_body(v, init, line)
+    end
+    if allow_stmt == 0 then lerr(line, "a %s inside an expression needs `in … end`", select(is_var != 0, "var", "let")) end
+    let n = mk(N_LET, line); nd(n).vr = v; nd(n).a = init; n
+  end
+
+  static fun parse_fn_def(allow_stmt: int): i32 =
+    let line = peek().line; L.pos = L.pos + 1
+    let nt = peek ()
+    var (arr char 48) nm = zero
+    snprintf(nm, 48, "%s", nt.s)
+    var i32 f = nt.pre
+    L.pos = L.pos + 1
+    var i32 v = NO_ID
+    if f != NO_ID then v = known_fn_var f
+    else f = new_fn nm; fn_of(f).nparams = -1; v = bind_fn(nm, f) end
+    fn_of(f).self = v; L.def_body = 1
+    let init = parse_fn(f, line)
+    if iskw "in" != 0 then
+      if vr(v).kind == V_GLOBAL then lerr(line, "internal: global binding with in") end
+      return parse_let_in_body(v, init, line)
+    end
+    if allow_stmt == 0 then lerr(line, "`fun %s … = …` inside an expression needs `in … end`", nm) end
+    let n = mk(N_LET, line); nd(n).vr = v; nd(n).a = init; n
+  end
+
+  static fun named_head(head: i32, nm: cstr, line: int): i32 =
+    if is_lit head != 0 or nd(head).k == N_FN or
+       (nd(head).k == N_VAR and vr(nd(head).vr).kind == V_NONE and vr(nd(head).vr).sfn != NO_ID) then
+      return head
+    end
+    let snode = mk(N_STR, line); nd(snode).str = str_intern nm; nd(snode).slen = u32 (strlen nm)
+    meta_hook_head(head, snode, "@named", hidden_name "head", line)
+  end
+
+  fun fn_literal_ahead () = c.within do
+    int (iskw "fun" != 0 or iskw "do" != 0 or lambda_ahead (L.pos) != 0 or (L.in_loop_cond == 0 and colon_block () != 0))
+  end
+
+  static fun finish_decl(v: i32, init: i32, line: int, allow_stmt: int, nm: cstr): i32 =
+    if iskw "in" != 0 then
+      if vr(v).kind == V_GLOBAL then
+        lerr(line, "a top-level declaration of '%s' whose value is a function cannot take `in … end`", nm)
+      end
+      return parse_let_in_body(v, init, line)
+    end
+    if allow_stmt == 0 then lerr(line, "declaration of '%s' inside an expression needs `in … end`", nm) end
+    let n = mk(N_LET, line); nd(n).vr = v; nd(n).a = init; n
+  end
+
+  static fun parse_head_decl(nm_out: ptr char, bindk: int, out_v: ptr i32): i32 =
+    let line = peek().line
+    let head = parse_postfix ()
+    snprintf(nm_out, 48, "%s", peek().s); L.pos = L.pos + 1
+    var i32 cid = named_head(head, nm_out, line)
+    if isop "(" != 0 and peek().sp == 0 then
+      let saved_cd = L.comma_depth; L.comma_depth = L.comma_depth + 1
+      let k = mk(N_CALL, line); nd(k).a = cid; L.pos = L.pos + 1; skip_nl ()
+      activity S0:
+        var vs = tmp Ids 8
+        for isop ")" == 0 do
+          if int (vs.len) == 255 then lerr(peek().line, "more than 255 arguments") end
+          vs:push (parse_expr ())
+          skip_nl ()
+          if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
+          else if isop ")" == 0 then lerr(peek().line, "arguments are separated by commas: name(a, b)") end end
+        end
+        nd(k).n = int (vs.len)
+        nd(k).koff = commit_kids (ref vs)
+      end
+      L.pos = L.pos + 1; cid = k
+      L.comma_depth = saved_cd
+    end
+    let call = mk(N_CALL, line); nd(call).a = cid; nd(call).juxt = 1
+    var i32 ty = NO_ID
+    var i32 rhs = NO_ID
+    activity S0:
+      var vs = tmp Ids 8
+      for forever do
+        if isop "=" != 0 then break () end
+        if isop ":" != 0 and colon_block () == 0 then break () end
+        if int (vs.len) == 254 then lerr(peek().line, "more than 255 arguments") end
+        vs:push (parse_postfix ())
+      end
+      if isop ":" != 0 then L.pos = L.pos + 1; ty = parse_type () end
+      expect_op "="; skip_nl ()
+      if bindk != 0 and out_v != null and (fn_literal_ahead () != 0 or iskw "def" != 0) then
+        let v = bind_binding(nm_out, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0), "h")
+        vr(v).is_var = int (bindk == 2); vr(v).selfref = 1; vr(v).worded = 1; out_v[0] = v
+      end
+      if L.in_loop_cond == 0 and colon_block () != 0 then
+        let bl = peek().line; L.pos = L.pos + 1; rhs = parse_block bl
+      else
+        rhs = parse_expr ()
+      end
+      if nd(rhs).k != N_UNIT then
+        vs:push rhs
+      else
+        if vs.len != i32 0 then lerr(nd(rhs).line, "() means \"no arguments\" and stands alone") end
+      end
+      nd(call).n = int (vs.len)
+      nd(call).koff = commit_kids (ref vs)
+    end
+    if ty != NO_ID then let chk = mk(N_CHECK, line); nd(chk).a = call; nd(chk).b = ty; return chk end
+    call
+  end
+
+  static fun parse_head_def(allow_stmt: int, bindk: int): i32 =
+    let line = peek().line
+    var (arr char 48) nm = zero
+    var i32 v = NO_ID
+    let init = parse_head_decl(nm, select(bindk != 0, bindk, 1), ref v)
+    if v == NO_ID then
+      v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and iskw "in" == 0), "h")
+      vr(v).is_var = int (bindk == 2); vr(v).worded = 1
+    end
+    finish_decl(v, init, line, allow_stmt, nm)
+  end
+
+  static fun subst_var(nid: i32, old_v: i32, new_v: i32): void =
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    if nd(nid).vr == old_v then nd(nid).vr = new_v end
+    each_child_id(nid, do(ch) subst_var(ch, old_v, new_v))
+  end
+
+  static fun copy_node(nid: i32): i32 =
+    if nid == NO_ID then return NO_ID end
+    let cid = mk(nd(nid).k, nd(nid).line)
+    nd(cid)[0] = nd(nid)[0]
+    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1); nd(cid).mc = i8 (-1)
+    if nd(nid).k == N_FN then return cid end
+    rebuild_children_id(cid, nid, LANG_SPEC.MASK_V_COPY, do(ch) copy_node ch)
+    if nd(cid).k == N_LETIN and nd(cid).vr != NO_ID and vr(nd(cid).vr).fn != NO_ID and vr(nd(cid).vr).fn != L.cur then
+      let nv = bind_detached (vr(nd(cid).vr).name)
+      subst_var(nd(cid).b, nd(cid).vr, nv)
+      nd(cid).vr = nv
+    end
+    cid
+  end
+
+  static fun sig_node(f: i32, nm: cstr, line: int): i32 =
+    let o = mk(N_OBJ, line); nd(o).n = 4
+    let okoff = alloc_kids 4; nd(o).koff = okoff
+    let onoff = alloc_names 4; nd(o).noff = onoff
+    L.names[onoff] = "name"
+    let ns = mk(N_STR, line); nd(ns).str = str_intern nm; nd(ns).slen = u32 (strlen nm); L.kids[okoff] = ns
+    let ps = mk(N_ARR, line); let ts = mk(N_ARR, line)
+    let np = select(fn_of(f).nparams > 0, nlogical f, 0)
+    let pkoff = alloc_kids np; nd(ps).koff = pkoff; nd(ps).n = np
+    let tkoff = alloc_kids np; nd(ts).koff = tkoff; nd(ts).n = np
+    for i in range(0, np) do
+      let pv = logical_param(f, i)
+      let pvn = vr(pv).name
+      let s = mk(N_STR, line); nd(s).str = str_intern pvn; nd(s).slen = u32 (strlen pvn)
+      L.kids[pkoff + i] = s
+      let ty_id = vr(pv).type
+      let tval = select(ty_id != NO_ID, copy_node ty_id, mk(N_NIL, line))
+      L.kids[tkoff + i] = tval
+    end
+    L.names[onoff + 1] = "params"; L.kids[okoff + 1] = ps
+    L.names[onoff + 2] = "types";  L.kids[okoff + 2] = ts
+    L.names[onoff + 3] = "ret"
+    let rty = fn_of(f).ret_type
+    L.kids[okoff + 3] = select(rty != NO_ID, copy_node rty, mk(N_NIL, line))
+    o
+  end
+
+  static fun sig_head(head: i32, sig: i32, line: int): i32 =
+    meta_hook_head(head, sig, "@sig", hidden_name "sig", line)
+  end
+
+  static fun decorate(init_in: i32, words: ptr i32, nw: int, nm: cstr, line: int): i32 =
+    var i32 init = init_in
+    var int i = nw - 1
+    for i >= 0 do
+      let cid = mk(N_CALL, line); nd(cid).a = named_head(words[i], nm, line); nd(cid).juxt = 1
+      if L.hk_sig != 0 and L.deco_fn != NO_ID then
+        nd(cid).a = sig_head(nd(cid).a, sig_node(L.deco_fn, nm, line), line)
+      end
+      nd(cid).n = 1
+      let ckoff = alloc_kids 1; nd(cid).koff = ckoff; L.kids[ckoff] = init
+      init = cid
+      i = i - 1
+    end
+    init
+  end
+
+  static fun parse_decorated(allow_stmt: int): i32 =
+    let line = peek().line
+    let ft = decorated_fun (L.pos)
+    var (arr i32 8) words = zero
+    var int nw = 0
+    for L.pos < ft do
+      if nw == 8 then lerr(line, "more than 8 decorators") end
+      words[nw] = parse_postfix (); nw = nw + 1
+    end
+    if iskw "fun" == 0 then
+      let is_var = iskw "var"; L.pos = L.pos + 1
+      var (arr char 48) nm = zero
+      var i32 v = NO_ID
+      var i32 init = NO_ID
+      if is_head_def (L.pos) != 0 then
+        init = parse_head_decl(nm, select(is_var != 0, 2, 1), ref v)
+        init = decorate(init, words, nw, nm, line)
+        if v == NO_ID then
+          v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and iskw "in" == 0), "h")
+          vr(v).is_var = is_var; vr(v).worded = 1
+        end
+      else
+        snprintf(nm, 48, "%s", peek().s); L.pos = L.pos + 1
+        var i32 ty = NO_ID
+        if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; ty = parse_type () end
+        expect_op "="; skip_nl ()
+        if fn_literal_ahead () != 0 then
+          v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0), "h")
+          vr(v).is_var = is_var; vr(v).selfref = 1
+        end
+        init = parse_expr ()
+        if ty != NO_ID then let chk = mk(N_CHECK, line); nd(chk).a = init; nd(chk).b = ty; init = chk end
+        init = decorate(init, words, nw, nm, line)
+        if v == NO_ID then
+          v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and iskw "in" == 0), "h")
+          vr(v).is_var = is_var
+        end
+      end
+      return finish_decl(v, init, line, allow_stmt, nm)
+    end
+    L.pos = L.pos + 1
+    var (arr char 48) nm = zero
+    snprintf(nm, 48, "%s", peek().s); L.pos = L.pos + 1
+    let v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0), "h")
+    vr(v).selfref = 1
+    let f = new_fn nm; fn_of(f).nparams = -1; L.def_body = 1
+    let fnode = parse_fn(f, line)
+    L.deco_fn = f
+    let init = decorate(fnode, words, nw, nm, line)
+    L.deco_fn = NO_ID
+    finish_decl(v, init, line, allow_stmt, nm)
+  end
+
+  static fun parse_def_table(allow_stmt: int): i32 =
+    let line = peek().line; L.pos = L.pos + 1
+    var (arr char 48) nm = zero
+    snprintf(nm, 48, "%s", peek().s); L.pos = L.pos + 1
+    expect_op "="
+    let init = parse_table line
+    let v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and iskw "in" == 0), "d")
+    if iskw "in" != 0 then
+      if vr(v).kind == V_GLOBAL then lerr(line, "internal: global binding with in") end
+      return parse_let_in_body(v, init, line)
+    end
+    if allow_stmt == 0 then lerr(line, "`def %s = … end` inside an expression needs `in … end`", nm) end
+    let n = mk(N_LET, line); nd(n).vr = v; nd(n).a = init; n
+  end
+
+  -- ==========================================================================
+  -- `return`, `defer`, Scope Wrapping, Statements & Lines
+  -- ==========================================================================
+  static fun home_fn(): i32 =
+    var i32 f = L.cur
+    for f != NO_ID and (fn_of(f).openvar != NO_ID or fn_of(f).is_lambda != 0) and fn_of(f).is_defer == 0 do
+      f = fn_of(f).parent
+    end
+    f
+  end
+
+  static fun scope_var(h: i32, nm: cstr): i32 =
+    let sv = L.cur; let ss = L.scope
+    L.cur = h
+    let v = bind_var(nm, V_LOCAL)
+    L.cur = sv; L.scope = ss
+    v
+  end
+
+  static fun make_scope(h: i32): void =
+    if fn_of(h).tokvar == NO_ID then
+      fn_of(h).tokvar = scope_var(h, hidden_name "ret")
+      fn_of(h).defsvar = scope_var(h, hidden_name "defers")
+    end
+  end
+
+  static fun parse_return(): i32 =
+    let line = peek().line; L.pos = L.pos + 1
+    let h = home_fn ()
+    if h == NO_ID or fn_of(h).is_main != 0 then lerr(line, "`return` outside a function") end
+    if fn_of(h).is_defer != 0 then lerr(line, "`return` inside `defer`") end
+    let n = mk(N_RETURN, line)
+    let bare = peek().k == TK_NL or peek().k == TK_EOF or iskw "end" != 0 or iskw "else" != 0 or iskw "endall" != 0
+    if not bare then nd(n).a = parse_multi_expr () end
+    if h != L.cur then
+      make_scope h
+      nd(n).op = 1
+      let call = mk(N_CALL, line)
+      let cf = mk(N_GETF, line); nd(cf).a = mk(N_META_ROOT, line); snprintf(nd(cf).name, 48, "return_to")
+      nd(call).a = cf
+      let tk_ = mk(N_VAR, line); nd(tk_).vr = fn_of(h).tokvar
+      nd(call).n = 2
+      let ckoff = alloc_kids 2; nd(call).koff = ckoff
+      L.kids[ckoff] = tk_
+      L.kids[ckoff + 1] = select(nd(n).a != NO_ID, nd(n).a, mk(N_NIL, line))
+      nd(n).c_ = call
+    end
+    n
+  end
+
+  static fun parse_defer(): i32 =
+    let line = peek().line; L.pos = L.pos + 1
+    let h = home_fn ()
+    if h == NO_ID or fn_of(h).is_main != 0 then lerr(line, "`defer` outside a function") end
+    make_scope h
+    let d = new_fn "defer"
+    let outer = L.cur; let saved = L.scope; let sdepth = L.lines_depth
+    fn_of(d).parent = outer; fn_of(d).is_defer = 1; fn_of(d).nparams = 0; L.cur = d; L.lines_depth = 1
+    if iskw "do" != 0 or colon_block () != 0 then
+      L.pos = L.pos + 1; fn_of(d).body = parse_lines("end", null); expect_end ()
+    else
+      let sq = mk(N_SEQ, line); nd(sq).n = 1
+      let skoff = alloc_kids 1; nd(sq).koff = skoff; L.kids[skoff] = parse_stmt ()
+      fn_of(d).body = sq
+    end
+    fn_of(d).done = 1
+    L.cur = outer; L.scope = saved; L.lines_depth = sdepth
+    let fnode = mk(N_FN, line); nd(fnode).proto = d
+    let dl = mk(N_VAR, line); nd(dl).vr = fn_of(h).defsvar
+    let p = mk(N_PUSH, line); nd(p).a = dl; nd(p).b = fnode
+    p
+  end
+
+  static fun rehome_vars(nid: i32, from_f: i32, to_f: i32): void =
+    if nid == NO_ID then return end
+    if nd(nid).k == N_FN then
+      let pf = nd(nid).proto
+      if fn_of(pf).parent == from_f then fn_of(pf).parent = to_f end
+      return
+    end
+    var (arr i32 24) bs = zero
+    var int nb = 0
+    let np = nd(nid)
+    if np.k == N_LET or np.k == N_LETIN then bs[nb] = np.vr; nb = nb + 1 end
+    if np.k == N_MLET or np.k == N_MLETIN or np.k == N_LOOP then
+      for i in range(0, np.nvars) do if nb < 20 then bs[nb] = L.vids[np.voff + i]; nb = nb + 1 end end
+      for i in range(0, np.nivars) do if nb < 22 then bs[nb] = L.vids[np.ivoff + i]; nb = nb + 1 end end
+      bs[nb] = np.step_var; nb = nb + 1
+      bs[nb] = np.st_var; nb = nb + 1
+    end
+    for i in range(0, nb) do
+      if bs[i] != NO_ID and vr(bs[i]).fn == from_f then vr(bs[i]).fn = to_f end
+    end
+    each_child_id(nid, do(ch) rehome_vars(ch, from_f, to_f))
+  end
+
+  static fun wrap_scope(f: i32, line: int): void =
+    if fn_of(f).tokvar == NO_ID then return end
+    let t = new_fn "scope"
+    fn_of(t).parent = f; fn_of(t).nparams = 0; fn_of(t).done = 1; fn_of(t).body = fn_of(f).body
+    rehome_vars(fn_of(t).body, f, t)
+    let tok = mk(N_LET, line); nd(tok).vr = fn_of(f).tokvar; nd(tok).a = mk(N_OBJ, line)
+    let dl = mk(N_LET, line); nd(dl).vr = fn_of(f).defsvar; let arr = mk(N_ARR, line); nd(arr).packed = u8 1; nd(dl).a = arr
+    let call = mk(N_CALL, line)
+    let scf = mk(N_GETF, line); nd(scf).a = mk(N_META_ROOT, line); snprintf(nd(scf).name, 48, "scope")
+    nd(call).a = scf
+    let r1 = mk(N_VAR, line); nd(r1).vr = fn_of(f).tokvar
+    let r2 = mk(N_VAR, line); nd(r2).vr = fn_of(f).defsvar
+    let fnd = mk(N_FN, line); nd(fnd).proto = t
+    nd(call).n = 3
+    let ckoff = alloc_kids 3; nd(call).koff = ckoff
+    L.kids[ckoff] = r1; L.kids[ckoff + 1] = r2; L.kids[ckoff + 2] = fnd
+    let sq = mk(N_SEQ, line); nd(sq).n = 3
+    let skoff = alloc_kids 3; nd(sq).koff = skoff
+    L.kids[skoff] = tok; L.kids[skoff + 1] = dl; L.kids[skoff + 2] = call
+    fn_of(f).body = sq
+  end
+
+  static fun parse_expr(): i32 =
+    let line = peek().line
+    if iskw "return" != 0 then return parse_return () end
+    if iskw "defer" != 0 then return parse_defer () end
+    if iskw "let" != 0 then return parse_let(0, 0) end
+    if iskw "var" != 0 then return parse_let(0, 1) end
+    if is_fn_def_expr (L.pos) != 0 then return parse_fn_def 0 end
+    if is_def_table (L.pos) != 0 then return parse_def_table 0 end
+    if decorated_fun (L.pos) != 0 then return parse_decorated 0 end
+    if is_head_def (L.pos) != 0 then return parse_head_def(0, 0) end
+    if iskw "if" != 0 then L.pos = L.pos + 1; return parse_if line end
+    if iskw "for" != 0 then L.pos = L.pos + 1; return parse_loop line end
+    if iskw "print" != 0 then L.pos = L.pos + 1; let n = mk(N_PRINT, line); nd(n).a = parse_expr (); return n end
+    parse_or ()
+  end
+
+  static fun at_stop(s1: cstr, s2: cstr): int =
+    if peek().k == TK_EOF then return 1 end
+    if iskw "endall" != 0 then return int (s1 != null) end
+    int ((s1 != null and iskw s1 != 0) or (s2 != null and iskw s2 != 0))
+  end
+
+  static fun parse_assign(e: i32): i32 =
+    let line = peek().line
+    if nd(e).k == N_DISCARD then
+      L.pos = L.pos + 1; skip_nl ()
+      let ma = mk(N_MASSIGN, line)
+      let koff = alloc_kids 1; nd(ma).koff = koff; L.kids[koff] = e; nd(ma).n = 1
+      if L.comma_depth == 0 then nd(ma).a = parse_multi_expr () else nd(ma).a = parse_expr () end
+      return ma
+    end
+    if nd(e).k == N_GETF then
+      if nd(e).op != 0 then lerr(line, "cannot assign to a name opened by `let ..`: assign via the table field or declare a `var`") end
+      L.pos = L.pos + 1; skip_nl ()
+      let s = mk(N_SETF, line); nd(s).a = nd(e).a; snprintf(nd(s).name, 48, "%s", nd(e).name); nd(s).b = parse_expr ()
+      return s
+    end
+    if nd(e).k == N_GETI then
+      L.pos = L.pos + 1; skip_nl ()
+      let s = mk(N_SETI, line); nd(s).a = nd(e).a; nd(s).b = nd(e).b; nd(s).c_ = parse_expr ()
+      return s
+    end
+    if nd(e).k == N_VAR and vr(nd(e).vr).is_var != 0 and (vr(nd(e).vr).worded == 0 or L.hk_assign == 0) then
+      L.pos = L.pos + 1; skip_nl ()
+      var i32 rhs = parse_expr ()
+      let v = nd(e).vr
+      if vr(v).type != NO_ID then let chk = mk(N_CHECK, line); nd(chk).a = rhs; nd(chk).b = vr(v).type; rhs = chk end
+      let s = mk(N_ASSIGN, line); nd(s).vr = v; nd(s).a = rhs
+      return s
+    end
+    if nd(e).k == N_VAR and vr(nd(e).vr).kind != V_NONE and L.hk_assign != 0 then
+      let v = nd(e).vr
+      L.pos = L.pos + 1; skip_nl ()
+      let s = mk(N_HASSIGN, line); nd(s).vr = v; nd(s).a = e; nd(s).b = parse_expr ()
+      if vr(v).is_var != 0 then
+        let pa = mk(N_ASSIGN, line); nd(pa).vr = v; nd(pa).a = mk(N_TEMP, line); nd(s).c_ = pa
+      end
+      return s
+    end
+    lerr(line, "only fields, grow elements, and `var` names can be assigned: `let` names are immutable")
+    NO_ID
+  end
+
+  static fun parse_stmt_ex(allow_decl: int, allow_comma: int): i32 =
+    if allow_decl != 0 then
+      if iskw "return" != 0 then return parse_return () end
+      if iskw "defer" != 0 then return parse_defer () end
+      if iskw "let" != 0 then return parse_let(1, 0) end
+      if iskw "var" != 0 then return parse_let(1, 1) end
+      if is_fn_def (L.pos) != 0 then return parse_fn_def 1 end
+      if is_def_table (L.pos) != 0 then return parse_def_table 1 end
+      if decorated_fun (L.pos) != 0 then return parse_decorated 1 end
+      if is_head_def (L.pos) != 0 then return parse_head_def(1, 0) end
+    end
+    let e = parse_expr ()
+    if allow_comma != 0 and isop "," != 0 then
+      let t = mk(N_TUPLE, nd(e).line)
+      activity S0:
+        var vs = tmp Ids 8
+        vs:push e
+        for isop "," != 0 do
+          if int (vs.len) == 8 then lerr(peek().line, "more than 8 comma-separated values") end
+          L.pos = L.pos + 1; skip_nl ()
+          vs:push (parse_expr ())
+        end
+        nd(t).n = int (vs.len)
+        nd(t).koff = commit_kids (ref vs)
+      end
+      if isop "=" != 0 then
+        let line = peek().line; L.pos = L.pos + 1; skip_nl ()
+        let tkoff = nd(t).koff
+        for i in range(0, nd(t).n) do
+          let lhs = L.kids[tkoff + i]
+          let lk = nd(lhs).k
+          let lvr = nd(lhs).vr
+          let ok = lk == N_DISCARD or (lk == N_GETF and nd(lhs).op == 0) or lk == N_GETI or
+            (lk == N_VAR and lvr != NO_ID and vr(lvr).is_var != 0) or
+            (lk == N_UPV and lvr != NO_ID and vr(lvr).is_var != 0)
+          if not ok then lerr(line, "only fields, grow elements, `_`, and `var` names can be assigned") end
+        end
+        let ma = mk(N_MASSIGN, line); nd(ma).koff = tkoff; nd(ma).n = nd(t).n; nd(ma).a = parse_multi_expr ()
+        return ma
+      end
+      let tkoff = nd(t).koff
+      for i in range(0, nd(t).n) do
+        let ch = L.kids[tkoff + i]
+        if nd(ch).k == N_DISCARD then lerr(nd(ch).line, "`_` is only valid as an assignment target") end
+      end
+      return t
+    end
+    if isop "=" != 0 then return parse_assign e end
+    e
+  end
+
+  static fun parse_stmt(): i32 =
+    parse_stmt_ex(1, 1)
+  end
+  static fun parse_inline_stmt(): i32 =
+    parse_stmt_ex(0, int (L.comma_depth == 0))
+  end
+
+  static fun parse_lines(stop1: cstr, stop2: cstr): i32 =
+    let saved_cd = L.comma_depth; L.comma_depth = 0
+    let seq = mk(N_SEQ, peek().line)
+    let saved = L.scope
+    activity S0:
+      var vs = tmp Ids 8
+      for forever do
+        skip_nl ()
+        if at_stop(stop1, stop2) != 0 then break () end
+        if iskw "endall" != 0 then
+          if L.endall_seen == 0 then lerr(peek().line, "endall with no open block") end
+          L.endall_seen = 0; L.pos = L.pos + 1; continue ()
+        end
+        vs:push (parse_stmt ())
+        if peek().k != TK_NL and at_stop(stop1, stop2) == 0 and iskw "endall" == 0 then
+          lerr(peek().line, "unexpected '%s' after an expression", peek().s)
+        end
+      end
+      nd(seq).n = int (vs.len)
+      nd(seq).koff = commit_kids (ref vs)
+    end
+    if peek().k == TK_EOF and stop1 != null then lerr(peek().line, "missing '%s'", stop1) end
+    L.scope = saved; L.comma_depth = saved_cd
+    seq
+  end
+
+  -- ==========================================================================
+  -- Function Signatures, Functions, Lambdas, Blocks & Prescan
+  -- ==========================================================================
+  static fun parse_fn_sig(line: int): i32 =
+    var (arr i32 8) args = zero
+    var int nargs = 0
+    let q = skip_type_toks (L.pos)
+    if (peek().k == TK_ID or peek().k == TK_META) and L.toks[L.pos + 1].k == TK_OP and strcmp(L.toks[L.pos + 1].s, "=") == 0 then
+      lerr(peek().line, "a function's name follows `fun`: fun name x do … end, fun name(a, b) do … end")
+    end
+    if isop "(" == 0 or L.toks[q].k != TK_OP or strcmp(L.toks[q].s, ":") != 0 then
+      lerr(peek().line, "expected a body (fun x do … end, fun (a, b) do … end) or a signature (fun (T1, T2): Ret)")
+    end
+    L.pos = L.pos + 1; skip_nl ()
+    for isop ")" == 0 do
+      if nargs == 8 then lerr(peek().line, "more than 8 parameter types in function signature") end
+      if peek().k == TK_ID and L.toks[L.pos + 1].k == TK_OP and strcmp(L.toks[L.pos + 1].s, ":") == 0 then L.pos = L.pos + 2 end
+      args[nargs] = parse_type (); nargs = nargs + 1; skip_nl ()
+      if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
+      else if isop ")" == 0 then lerr(peek().line, "parameter types are separated by commas: (T1, T2)") end end
+    end
+    L.pos = L.pos + 1; expect_op ":"
+    let ret = parse_type ()
+    var i32 in_node = NO_ID
+    if nargs == 0 then
+      in_node = mk(N_GETF, line); nd(in_node).a = mk(N_META_ROOT, line); snprintf(nd(in_node).name, 48, "void")
+    else
+      if nargs == 1 then
+        in_node = args[0]
+      else
+        in_node = mk(N_ARR, line)
+        let nkoff = alloc_kids nargs; nd(in_node).koff = nkoff
+        for i in range(0, nargs) do L.kids[nkoff + i] = args[i] end
+        nd(in_node).n = nargs
+      end
+    end
+    let arrow_m = mk(N_GETF, line); nd(arrow_m).a = mk(N_META_ROOT, line); snprintf(nd(arrow_m).name, 48, "arrow")
+    let o = mk(N_OBJ, line); nd(o).n = 3
+    let okoff = alloc_kids 3; nd(o).koff = okoff
+    let onoff = alloc_names 3; nd(o).noff = onoff
+    L.names[onoff]     = "@meta"; L.kids[okoff]     = arrow_m
+    L.names[onoff + 1] = "in";    L.kids[okoff + 1] = in_node
+    L.names[onoff + 2] = "out";   L.kids[okoff + 2] = ret
+    o
+  end
+
+  fun nlogical f = c.within do select(fn_of(f).overs.len != i32 0, 7 + int (fn_of(f).overs.len), fn_of(f).nparams) end
+
+  fun logical_param(f, i) = c.within do select(fn_of(f).overs.len != i32 0 and i >= 7, fn_of(f).overs[i - 7], fn_of(f).params[i]) end
+
+  static fun add_param(f: i32, pv: i32, line: int): void =
+    let fp = fn_of f
+    if fp.nparams < 8 then fp.params[fp.nparams] = pv; fp.nparams = fp.nparams + 1; return end
+    if fp.overs.len == i32 247 then lerr(line, "more than 255 parameters") end
+    fp.overs:push pv
+  end
+
+  static fun finish_over(f: i32, line: int): void =
+    let fp = fn_of f
+    if fp.overs.len == i32 0 then return end
+    if fp.vararg != 0 then lerr(line, "a rest parameter (xs...) cannot follow more than 8 parameters") end
+    var no = grow_on S0 Ids (fp.overs.len + i32 1)
+    no:push (fp.params[7])
+    for i in range(i32 0, fp.overs.len) do no:push (fp.overs[i]) end
+    fp.overs = no
+    fp.params[7] = bind_var(hidden_name "over", V_LOCAL)
+  end
+
+  static fun over_prologue(f: i32, line: int): void =
+    let fp = fn_of f
+    let nover = int (fp.overs.len)
+    if nover == 0 then return end
+    let lv = fp.params[7]
+    let nm = select(fp.self != NO_ID, cstr (vr(fp.self).name), cstr (fp.name))
+    var (arr char 160) msg = zero
+    snprintf(msg, 160, "wrong number of arguments to %s (expected %d)", nm, 7 + nover)
+    let ln = mk(N_GETF, line); let rln = mk(N_VAR, line); nd(rln).vr = lv; nd(ln).a = rln; snprintf(nd(ln).name, 48, "len")
+    let k = mk(N_INT, line); nd(k).i = i64 nover
+    let ms = mk(N_STR, line); nd(ms).str = str_intern msg; nd(ms).slen = u32 (strlen msg)
+    let err = mk(N_CALL, line)
+    let eh = mk(N_GETF, line); nd(eh).a = mk(N_META_ROOT, line); snprintf(nd(eh).name, 48, "error")
+    nd(err).a = eh; nd(err).n = 1
+    let ekoff = alloc_kids 1; nd(err).koff = ekoff; L.kids[ekoff] = ms
+    let then_ = mk(N_SEQ, line); nd(then_).n = 1
+    let tkoff = alloc_kids 1; nd(then_).koff = tkoff; L.kids[tkoff] = err
+    let isl = mk(N_IS, line)
+    let ris = mk(N_VAR, line); nd(ris).vr = lv; nd(isl).a = ris
+    let gty = mk(N_GETF, line); nd(gty).a = mk(N_META_ROOT, line); snprintf(nd(gty).name, 48, "grow")
+    nd(isl).b = gty
+    let notl = mk(N_NOT, line); nd(notl).a = isl
+    let bad = mk(N_OR, line); nd(bad).a = notl; nd(bad).b = bin(B_NE, ln, k, line)
+    let chk = mk(N_IF, line); nd(chk).a = bad; nd(chk).b = then_
+    let old = fp.body
+    let nold = select(old == NO_ID, 0, select(nd(old).k == N_SEQ, nd(old).n, 1))
+    let sq = mk(N_SEQ, line); nd(sq).n = 1 + nover + nold
+    let skoff = alloc_kids (nd(sq).n); nd(sq).koff = skoff
+    L.kids[skoff] = chk
+    for i in range(0, nover) do
+      let v = fp.overs[i]
+      let g = mk(N_GETI, line)
+      let rv = mk(N_VAR, line); nd(rv).vr = lv; nd(g).a = rv
+      let ik = mk(N_INT, line); nd(ik).i = i64 i; nd(g).b = ik
+      var i32 init = g
+      if vr(v).type != NO_ID then let c2 = mk(N_CHECK, line); nd(c2).a = g; nd(c2).b = vr(v).type; init = c2 end
+      let l = mk(N_LET, line); nd(l).vr = v; nd(l).a = init
+      L.kids[skoff + 1 + i] = l
+      fp.over_last = l
+    end
+    if old != NO_ID then
+      if nd(old).k == N_SEQ then
+        let okoff = nd(old).koff
+        for i in range(0, nd(old).n) do L.kids[skoff + 1 + nover + i] = L.kids[okoff + i] end
+      else
+        L.kids[skoff + 1 + nover] = old
+      end
+    end
+    fp.body = sq
+  end
+
+  static fun parse_rest(f: i32): void =
+    if isop "..." == 0 then return end
+    let fp = fn_of f
+    if vr(fp.params[fp.nparams - 1]).type != NO_ID then
+      lerr(peek().line, "the rest parameter is a list: no type (xs...)")
+    end
+    L.pos = L.pos + 1; skip_nl (); fp.vararg = 1
+    if isop ")" == 0 then lerr(peek().line, "the rest parameter comes last: (a, b, rest...)") end
+  end
+
+  static fun parse_param(f: i32, line: int): void =
+    let fp = fn_of f
+    for i in range(0, fp.nparams) do
+      if strcmp(vr(fp.params[i]).name, peek().s) == 0 then lerr(line, "parameter '%s' given twice", peek().s) end
+    end
+    for i in range(i32 0, fp.overs.len) do
+      if strcmp(vr(fp.overs[i]).name, peek().s) == 0 then lerr(line, "parameter '%s' given twice", peek().s) end
+    end
+    let pv = bind_var(peek().s, V_LOCAL); L.pos = L.pos + 1
+    if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; vr(pv).type = parse_type () end
+    add_param(f, pv, line)
+  end
+
+  static fun more_stage(p: int, def_flag: int): int =
+    if def_flag == 0 and L.toks[p].k == TK_KW and strcmp(L.toks[p].s, "fun") == 0 and is_fn_def_any p == 0 then return 1 end
+    int (L.toks[p].k == TK_ID or (L.toks[p].k == TK_OP and strcmp(L.toks[p].s, "(") == 0))
+  end
+
+  static fun parse_fn(f_in: i32, line: int): i32 =
+    let def_flag = L.def_body; L.def_body = 0
+    let f = select(f_in != NO_ID, f_in, new_fn null)
+    let outer = L.cur; let saved = L.scope; let sdepth = L.lines_depth
+    fn_of(f).parent = outer; L.cur = f; fn_of(f).nparams = 0; L.lines_depth = 1
+    if isop "(" != 0 then
+      L.pos = L.pos + 1; skip_nl ()
+      for isop ")" == 0 do
+        if peek().k != TK_ID then lerr(peek().line, "a parameter list holds names with optional types: (a: int, b)") end
+        parse_param(f, line); parse_rest f; skip_nl ()
+        if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
+        else if isop ")" == 0 then lerr(peek().line, "parameters are separated by commas: (a, b)") end end
+      end
+      L.pos = L.pos + 1
+      finish_over(f, line)
+      if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; fn_of(f).ret_type = parse_type () end
+    else
+      if peek().k == TK_ID then
+        let pv = bind_var(peek().s, V_LOCAL); L.pos = L.pos + 1
+        fn_of(f).params[fn_of(f).nparams] = pv; fn_of(f).nparams = fn_of(f).nparams + 1
+        if isop ":" != 0 and colon_block () == 0 then lerr(peek().line, "a typed parameter goes in parentheses: fun (x: T) do … end") end
+        if isop "=" != 0 and def_flag == 0 then lerr(peek().line, "a function's name follows `fun`: fun name x = …, fun name(a, b) = …") end
+      else
+        if def_flag != 0 then lerr(peek().line, "a function definition takes parameters: fun name x = …, fun name(a, b) = …, fun name() = …") end
+        lerr(peek().line, "a function takes bare curried parameters (fun a b do … end) or parenthesized lists (fun (a, b) do … end, fun () do … end)")
+      end
+    end
+    if more_stage(L.pos, def_flag) != 0 then
+      if iskw "fun" != 0 then L.pos = L.pos + 1 end
+      L.def_body = def_flag
+      let inner = parse_fn(NO_ID, peek().line)
+      fn_of(f).curry = nd(inner).proto
+      let sq = mk(N_SEQ, line); nd(sq).n = 1
+      let skoff = alloc_kids 1; nd(sq).koff = skoff; L.kids[skoff] = inner
+      fn_of(f).body = sq
+    else
+      if def_flag != 0 then
+        expect_op "="
+        if peek().k == TK_NL or peek().k == TK_EOF then
+          fn_of(f).body = parse_lines("end", null); expect_end ()
+        else
+          let sq = mk(N_SEQ, line); nd(sq).n = 1
+          let skoff = alloc_kids 1; nd(sq).koff = skoff; L.kids[skoff] = parse_inline_stmt ()
+          fn_of(f).body = sq
+        end
+      else
+        if iskw "do" != 0 or colon_block () != 0 then L.pos = L.pos + 1
+        else
+          if isop "=" != 0 then lerr(peek().line, "`=` defines a named function: fun name x = …; an anonymous one is fun x do … end") end
+          lerr(peek().line, "expected `do` or `:` after the parameters")
+        end
+        fn_of(f).body = parse_lines("end", null); expect_end ()
+      end
+    end
+    over_prologue(f, line)
+    wrap_scope(f, line)
+    fn_of(f).done = 1
+    L.cur = outer; L.scope = saved; L.lines_depth = sdepth
+    let n = mk(N_FN, line); nd(n).proto = f; n
+  end
+
+  static fun parse_lambda(f_in: i32, line: int): i32 =
+    let f = select(f_in != NO_ID, f_in, new_fn "lambda")
+    fn_of(f).is_lambda = 1
+    let outer = L.cur; let saved = L.scope; let sdepth = L.lines_depth
+    fn_of(f).parent = outer; L.cur = f; fn_of(f).nparams = 0; L.lines_depth = 1
+    expect_op "("; skip_nl ()
+    for isop ")" == 0 do
+      if peek().k != TK_ID then lerr(peek().line, "a lambda's parameters are names: do(a, b) expr") end
+      parse_param(f, line); parse_rest f; skip_nl ()
+      if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
+      else if isop ")" == 0 then lerr(peek().line, "a lambda's parameters are separated by commas: do(a, b) expr") end end
+    end
+    L.pos = L.pos + 1
+    finish_over(f, line)
+    var i32 body_expr = NO_ID
+    if isop "(" != 0 and peek().sp == 0 then
+      body_expr = parse_lambda(NO_ID, peek().line); fn_of(f).curry = nd(body_expr).proto
+    else
+      if lambda_ahead (L.pos) != 0 then
+        L.pos = L.pos + 1; body_expr = parse_lambda(NO_ID, peek().line); fn_of(f).curry = nd(body_expr).proto
+      else
+        body_expr = parse_inline_stmt ()
+      end
+    end
+    let sq = mk(N_SEQ, line); nd(sq).n = 1
+    let skoff = alloc_kids 1; nd(sq).koff = skoff; L.kids[skoff] = body_expr
+    fn_of(f).body = sq; over_prologue(f, line); fn_of(f).done = 1
+    L.cur = outer; L.scope = saved; L.lines_depth = sdepth
+    let n = mk(N_FN, line); nd(n).proto = f; n
+  end
+
+  static fun parse_block(line: int): i32 =
+    let f = new_fn "block"
+    let outer = L.cur; let saved = L.scope; let sdepth = L.lines_depth
+    fn_of(f).parent = outer; L.cur = f; L.lines_depth = 1
+    fn_of(f).nparams = 1
+    let ov = bind_var(hidden_name "opened", V_LOCAL)
+    fn_of(f).params[0] = ov; fn_of(f).openvar = ov
+    fn_of(f).body = parse_lines("end", null); expect_end ()
+    fn_of(f).done = 1
+    L.cur = outer; L.scope = saved; L.lines_depth = sdepth
+    let n = mk(N_FN, line); nd(n).proto = f; n
+  end
+
+  static fun prescan(): void =
+    var int depth = 0
+    var int linestart = 1
+    var (arr int 64) lhdr = zero
+    var int nlh = 0
+    for i in range(0, int (L.toks.len)) do
+      let t = ref (L.toks[i])
+      if t.k == TK_NL then linestart = 1; continue () end
+      if depth == 0 and linestart != 0 then
+        let is_let_fn = t.k == TK_KW and strcmp(t.s, "let") == 0 and L.toks[i + 1].k == TK_ID and
+          L.toks[i + 2].k == TK_OP and strcmp(L.toks[i + 2].s, "=") == 0 and
+          ((L.toks[i + 3].k == TK_KW and strcmp(L.toks[i + 3].s, "fun") == 0 and fn_has_body (i + 4) != 0) or lambda_ahead (i + 3) != 0)
+        if is_let_fn or is_fn_def i != 0 then
+          var i32 v = L.scope
+          for v != NO_ID do
+            if vr(v).kind == V_NONE and vr(v).sfn != NO_ID and strcmp(vr(v).name, L.toks[i + 1].s) == 0 then
+              lerr(t.line, "top-level function '%s' defined twice", vr(v).name)
+            end
+            v = vr(v).next
+          end
+          let f = new_fn (L.toks[i + 1].s); fn_of(f).nparams = -1
+          fn_of(f).file = t.file; fn_of(f).line = t.line
+          void (bind_fn(L.toks[i + 1].s, f))
+          L.toks[i + 1].pre = f
+        end
+      end
+      linestart = 0
+      if i > 0 and L.toks[i - 1].k == TK_OP and
+         (strcmp(L.toks[i - 1].s, ".") == 0 or (strcmp(L.toks[i - 1].s, ":") == 0 and t.sp == 0)) then
+        continue ()
+      end
+      if block_opener(i, depth, lhdr, ref nlh) != 0 then depth = depth + 1; continue () end
+      if t.k == TK_KW and strcmp(t.s, "end") == 0 then depth = depth - 1; continue () end
+      if t.k == TK_KW and strcmp(t.s, "endall") == 0 then depth = 0; nlh = 0; continue () end
+      if t.k == TK_OP and (strcmp(t.s, "(") == 0 or strcmp(t.s, "[") == 0) then depth = depth + 1; continue () end
+      if t.k == TK_OP and (strcmp(t.s, ")") == 0 or strcmp(t.s, "]") == 0) then depth = depth - 1 end
+    end
+  end
+
+  use [
+    colon_block = colon_block, is_eq = is_eq, fn_def_hdr = fn_def_hdr,
+    is_fn_def = is_fn_def, is_fn_def_expr = is_fn_def_expr,
+    is_head_def_any = is_head_def_any, is_head_def = is_head_def, is_def_table = is_def_table,
+    bin = bin, fn_literal_ahead = fn_literal_ahead,
+    nlogical = nlogical, logical_param = logical_param
+  ]
+end

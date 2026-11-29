@@ -2,37 +2,36 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
-#include <setjmp.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "vm.h"
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include <pthread.h>
 
-typedef struct NlRec NlRec;
-struct NlRec {
-  Val token;
-  Val defers;
-  Val v;
-  Val target;
-  int trap;
-  uint8_t *sstk[2];
-  jmp_buf jb;
-  CallFrame *cf;
-  GcRoots *roots;
-  Val r7;
-  void *sym;
-  NlRec *prev;
-};
+typedef struct Chars {
+  char *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} Chars;
 
-extern Val vm_to_str(Val, GcRoots *);
-static ObjRaw *alloc_raw(uint32_t bytes, GcRoots *roots);
-static ObjArray *alloc_val_buf(uint32_t cap, GcRoots *roots);
+extern void *malloc(size_t);
+extern void *realloc(void *, size_t);
+extern void free(void *);
+extern void abort(void);
+extern void *memcpy(void *, const void *, size_t);
+extern void *memmove(void *, const void *, size_t);
+extern void *memset(void *, int, size_t);
+static inline size_t cstk_used_id(int id);
+static inline void *cstk_alloc(int id, size_t sz);
+static inline CStackMark cstk_mark(int id);
+static inline void cstk_rewind(int id, CStackMark m);
 ObjGrow *grow_new(uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots);
 ObjGrow *grow_from_str(const char *s, uint32_t len, GcRoots *roots);
-static void grow_reserve(ObjGrow *g, uint32_t need, GcRoots *roots);
-static void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots);
-static ObjGrow *as_grow(Val v, const char *what);
-static int str_key_sym(Val kv, uint32_t *out);
+void grow_reserve(ObjGrow *g, uint32_t need, GcRoots *roots);
+void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots);
 Val grow_geti_raw(Val gv, Val iv, GcRoots *roots);
 void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots);
 void grow_push_raw(Val gv, Val v, GcRoots *roots);
@@ -40,19 +39,17 @@ Val vm_grow_geti(Val g, Val idx, Val *regs, Val *fp, uint32_t ext, uint32_t mask
 void vm_grow_seti(Val *regs, uint32_t gi, uint32_t ii, uint32_t vi, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 void vm_grow_push(Val *regs, uint32_t gi, uint32_t vi, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 void vm_grow_push_slow(ObjGrow *g, Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
-static Val concat_two_raw(Val a, Val b, GcRoots *roots);
+void vm_grow_append_slow(ObjGrow *dst, ObjGrow *src);
+Val grow_concat_raw(Val a, Val b, GcRoots *roots);
 Val vm_concat_fold(Val a, Val b);
 static Val str_at_concat(Val *a, int n, GcRoots *roots);
 static Val str_at_str(Val *a, int n, GcRoots *roots);
-static int bytes_cmp(ObjGrow *a, ObjGrow *b);
-static ObjGrow *as_u8(Val v);
 static Val str_at_eq(Val *a, int n, GcRoots *roots);
 static Val str_at_ne(Val *a, int n, GcRoots *roots);
 static Val str_at_lt(Val *a, int n, GcRoots *r);
 static Val str_at_le(Val *a, int n, GcRoots *r);
 static Val str_at_gt(Val *a, int n, GcRoots *r);
 static Val str_at_ge(Val *a, int n, GcRoots *r);
-static Val mk_sized(uint8_t kind, Val nval, ObjTable *meta, GcRoots *roots);
 static Val gb_u8(Val *a, int n, GcRoots *r);
 static Val gb_i32(Val *a, int n, GcRoots *r);
 static Val gb_f64(Val *a, int n, GcRoots *r);
@@ -61,172 +58,200 @@ Val gb_push_fn(Val *a, int n, GcRoots *r);
 static Val gb_pop(Val *a, int n, GcRoots *r);
 static Val gb_collect(Val *a, int n, GcRoots *r);
 ObjTable *grow_init(void);
-int type_prim_id(Val ty);
-uint32_t type_table_to_shape(ObjTable *t);
-static ObjTable *mk_prim_type(int id, const char *name);
-static Val type_at_str(Val *a, int n, GcRoots *roots);
-static Val type_at_call(Val *a, int n, GcRoots *roots);
-static void uemit(uint16_t *code, uint32_t *n, int op, int k, int32_t a);
-static uint32_t payload_sym(int i);
-static Val union_check_fn(Val *a, int n, GcRoots *roots);
-static Val variant_check_fn(Val *a, int n, GcRoots *roots);
-static Val union_str_fn(Val *a, int n, GcRoots *roots);
-static Val variant_str_fn(Val *a, int n, GcRoots *roots);
-static Val variant_eq_fn(Val *a, int n, GcRoots *roots);
-static Val union_fallback_fn(Val *a, int n, GcRoots *roots);
-static Proto *mk_variant_ctor_proto(const char *vname, int arity, const Val *pty, ObjTable *inst_meta);
-static Proto *mk_variant_dispatch_proto(const char *vname, uint32_t vsym, int arity);
-static int unpack_variant_types(Val sv, Val *out_pty);
-Val vm_union_fn(Val *a, int n, GcRoots *roots);
 Proto *grow_iter_proto(void);
 Val vm_iter_init(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
-void *vm_nl_mark(void);
-void vm_nl_reset(void *p);
-static void nl_enter(NlRec *rec, Val token, Val defers, int trap);
-static void nl_restore(NlRec *rec);
-static int nl_pending(NlRec *rec);
-__attribute__((noreturn)) static void nl_unwind(Val token, Val v);
-static void nl_run_defers(Val defers, Val keep0, Val keep1, GcRoots *r);
-static Val vm_scope_builtin(Val *a, int n, GcRoots *r);
-static Val vm_return_to_builtin(Val *a, int n, GcRoots *r);
-static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r);
-static Val apply_arg(Val self, int nself, Val *a, int nfront, Val lst, int i);
-static Val vm_apply_builtin(Val *a, int n, GcRoots *r);
-static Val vm_error_builtin(Val *a, int n, GcRoots *r);
-static Val vm_same_fn(Val *args, int nargs, GcRoots *r);
-static Val vm_arity_fn(Val *args, int nargs, GcRoots *r);
-static Val vm_sym_name_fn(Val *args, int nargs, GcRoots *r);
-static Val vm_fields_fn(Val *args, int nargs, GcRoots *r);
-static Val vm_spread_fn(Val *args, int nargs, GcRoots *r);
-void vm_set_args(int argc, char **argv);
-static ObjGrow *as_u8_grow(Val v, const char *what);
-static Val io_buf_fn(Val *a, int n, GcRoots *r);
-static Val io_append_fn(Val *a, int n, GcRoots *r);
-static Val io_append_byte_fn(Val *a, int n, GcRoots *r);
-static Val io_append_slice_fn(Val *a, int n, GcRoots *r);
-static Val io_read_fn(Val *a, int n, GcRoots *r);
-static Val io_write_fn(Val *a, int n, GcRoots *r);
-static Val io_eprint_fn(Val *a, int n, GcRoots *r);
-static Val io_exit_fn(Val *a, int n, GcRoots *r);
-static Val io_str_find_fn(Val *a, int n, GcRoots *r);
-static Val io_str_sub_fn(Val *a, int n, GcRoots *r);
-static Val io_str_replace_fn(Val *a, int n, GcRoots *r);
-static Val io_to_int_fn(Val *a, int n, GcRoots *r);
-static Val io_to_upper_fn(Val *a, int n, GcRoots *r);
-static Val io_cstr_fn(Val *a, int n, GcRoots *r);
-static Val io_hash_fn(Val *a, int n, GcRoots *r);
-static Val io_u16_fn(Val *a, int n, GcRoots *r);
-static Val io_u32_fn(Val *a, int n, GcRoots *r);
-static Val io_i32_fn(Val *a, int n, GcRoots *r);
-static Val io_u64_fn(Val *a, int n, GcRoots *r);
-static Val io_i64_fn(Val *a, int n, GcRoots *r);
-static Val io_band_fn(Val *a, int n, GcRoots *r);
-static Val io_bor_fn(Val *a, int n, GcRoots *r);
-static Val io_bxor_fn(Val *a, int n, GcRoots *r);
-static Val io_bshl_fn(Val *a, int n, GcRoots *r);
-static Val io_bshr_fn(Val *a, int n, GcRoots *r);
-static ObjTable *io_init(void);
-static Val meta_set_target(Val target, ObjTable *mt, GcRoots *r);
-static Val meta_clear_fn(Val *a, int n, GcRoots *r);
-static Val meta_of_fn(Val *a, int n, GcRoots *r);
-static Val meta_type_at_call(Val *a, int n, GcRoots *r);
-static Val meta_type_at_check(Val *a, int n, GcRoots *r);
-static Val meta_type_at_str(Val *a, int n, GcRoots *r);
-static Val meta_named_at_call(Val *a, int n, GcRoots *r);
-static Val meta_ns_at_call(Val *a, int n, GcRoots *r);
-static Val meta_ns_at_named(Val *a, int n, GcRoots *r);
-ObjTable *meta_init(void);
+static inline Chars Chars_new(int stk, int32_t cap);
+static inline void Chars_push_slice(Chars *g, const char *p, int32_t n);
+static inline const char *Chars_cstr(Chars *g);
+static inline void Chars_reserve(Chars *g, int32_t n);
+__attribute__((noinline)) static void Chars_grow(Chars *g, int32_t need);
 
 ObjTable *g_string_meta = NULL;
 ObjTable *g_grow_ns = NULL;
-ObjTable *g_type_meta = NULL;
-ObjTable *g_arrow_meta = NULL;
-ObjTable *g_union_meta = NULL;
-ObjTable *g_meta_type = NULL;
-ObjTable *g_meta_named_meta = NULL;
-ObjClosure *g_meta_clear_clo = NULL;
-static ObjTable *g_prim_types[16] = {0};
-static ObjClosure *g_union_fallback_clo = NULL;
-static ObjClosure *g_union_check_clo = NULL;
-static ObjClosure *g_variant_check_clo = NULL;
-static ObjClosure *g_variant_str_clo = NULL;
-static ObjClosure *g_variant_eq_clo = NULL;
 static Proto *g_grow_step_p = NULL;
 static Proto *g_grow_iter_p = NULL;
-static int g_script_argc = 0;
-static char **g_script_argv = NULL;
-static __thread NlRec *nl_top = NULL;
-static uint64_t io_write_seq = 0;
-static ObjRaw *alloc_raw(uint32_t bytes, GcRoots *roots) {
-  ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + bytes, roots);
-  r->h.type = (uint8_t)OBJ_RAW;
-  r->h.aux = bytes;
-  return r;
+static pthread_mutex_t g_iter_mu = PTHREAD_MUTEX_INITIALIZER;
+static inline size_t cstk_used_id(int id) {
+  CStack *s = &t_cstk[id];
+  if (s->slab == NULL) {
+    return (size_t)0;
+  }
+  CSlab *root = s->slab;
+  while (root->prev != NULL) {
+    root = root->prev;
+  }
+  size_t total = (size_t)0;
+  CSlab *cur = root;
+  while (cur != NULL) {
+    if (cur == s->slab) {
+      uint8_t *base = (uint8_t *)cur + sizeof(CSlab);
+      total = total + (size_t)((uintptr_t)s->cur - (uintptr_t)base);
+      break;
+    }
+    total = total + cur->cap;
+    cur = cur->next;
+  }
+  return total;
 }
 
-static ObjArray *alloc_val_buf(uint32_t cap, GcRoots *roots) {
-  ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)cap), roots);
-  a->h.type = (uint8_t)OBJ_ARRAY;
-  a->h.aux = cap;
-  for (uint32_t i = (uint32_t)0; i < cap; i++) {
-    a->v[i] = V_NIL;
+static inline void *cstk_alloc(int id, size_t sz) {
+  size_t aligned = (sz + (size_t)15) & ~(size_t)15;
+  if (aligned == (size_t)0) {
+    aligned = (size_t)16;
   }
-  return a;
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(((uintptr_t)s->endp - (uintptr_t)s->cur) >= (uintptr_t)aligned), 1)) {
+    uint8_t *p = s->cur;
+    s->cur = p + aligned;
+    return (void *)p;
+  }
+  return cstk_alloc_slow(id, aligned);
+}
+
+static inline CStackMark cstk_mark(int id) {
+  CStack *s = &t_cstk[id];
+  return (CStackMark){ .slab = s->slab, .cur = s->cur, .endp = s->endp };
+}
+
+static inline void cstk_rewind(int id, CStackMark m) {
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(s->slab == m.slab), 1)) {
+    s->cur = m.cur;
+    return;
+  }
+  cstk_rewind_slow(id, m);
 }
 
 ObjGrow *grow_new(uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots) {
-  Val mv = (meta != NULL) ? MKPTR(meta) : V_NIL;
-  GcRoots rm = { .regs = &mv, .mask = (meta != NULL) ? (uint32_t)1 : (uint32_t)0, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-  if ((roots != NULL) && (meta != NULL)) {
-    gc_push_roots(&rm);
-  }
-  ObjGrow *g = (ObjGrow *)gc_alloc(GROW_SIZE, roots);
-  OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)(uint32_t)kind);
-  g->meta = meta;
-  g->data = NULL;
-  g->len = 0;
-  g->cap = 0;
-  g->buf = NULL;
-  if ((roots != NULL) && (meta != NULL)) {
-    gc_pop_roots();
+  ObjGrow *g = NULL;
+  if (meta != NULL) {
+    Val _rv = MKPTR(meta);
+    GcRoots _rg = { .regs = &_rv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+    if (roots != NULL) {
+      GcRoots *rp = &_rg;
+      gc_push_roots(rp);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+      t_unwind = &unw;
+      g = (ObjGrow *)gc_alloc(GROW_SIZE, roots);
+      OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)(uint32_t)kind);
+      g->meta = (ObjTable *)AS_PTR(_rv);
+      g->data = NULL;
+      g->len = 0;
+      g->cap = 0;
+      g->buf = NULL;
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      g = (ObjGrow *)gc_alloc(GROW_SIZE, roots);
+      OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)(uint32_t)kind);
+      g->meta = (ObjTable *)AS_PTR(_rv);
+      g->data = NULL;
+      g->len = 0;
+      g->cap = 0;
+      g->buf = NULL;
+    }
+  } else {
+    g = (ObjGrow *)gc_alloc(GROW_SIZE, roots);
+    OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)(uint32_t)kind);
+    g->meta = NULL;
+    g->data = NULL;
+    g->len = 0;
+    g->cap = 0;
+    g->buf = NULL;
   }
   if ((kind == (uint8_t)GK_U8) || (cap > 0)) {
     Val _rv = MKPTR(g);
-    GcRoots _rg = { .regs = &_rv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+    GcRoots _rg = { .regs = &_rv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
     if (roots != NULL) {
-      gc_push_roots(&_rg);
-    }
-    if (kind == (uint8_t)GK_VAL) {
-      ObjArray *a = alloc_val_buf(cap, roots);
-      g->buf = &a->h;
-      g->data = a->v;
-      g->cap = cap;
-    } else {
-      if (kind == (uint8_t)GK_RAW) {
-        ObjRaw *r = alloc_raw(cap + 16, roots);
-        void *p = (void *)(((uintptr_t)r->data + (size_t)15) & ~(size_t)15);
-        if (cap != 0) {
-          memset(p, 0, (size_t)cap);
+      GcRoots *rp = &_rg;
+      gc_push_roots(rp);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+      t_unwind = &unw;
+      ObjGrow *gp = (ObjGrow *)AS_PTR(_rv);
+      if (kind == (uint8_t)GK_VAL) {
+        uint32_t cv = cap;
+        ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)cv), roots);
+        a->h.type = (uint8_t)OBJ_ARRAY;
+        a->h.aux = cv;
+        for (uint32_t i = (uint32_t)0; i < cv; i++) {
+          a->v[i] = V_NIL;
         }
-        g->buf = &r->h;
-        g->data = p;
-        g->cap = cap;
-        g->len = cap;
+        gp->buf = &a->h;
+        gp->data = a->v;
+        gp->cap = cap;
       } else {
-        if (kind != (uint8_t)GK_EMPTY) {
-          uint32_t bytes = cap * (((kind == (uint8_t)GK_U8) || (kind == (uint8_t)GK_RAW)) ? (uint32_t)1 : (kind == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8) + ((kind == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0);
-          ObjRaw *r = alloc_raw(bytes, roots);
-          if (bytes != 0) {
-            memset(r->data, 0, (size_t)bytes);
+        if (kind == (uint8_t)GK_RAW) {
+          ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + cap + 16, roots);
+          r->h.type = (uint8_t)OBJ_RAW;
+          r->h.aux = cap + 16;
+          void *p = (void *)(((uintptr_t)r->data + (size_t)15) & ~(size_t)15);
+          if (cap != 0) {
+            memset(p, 0, (size_t)cap);
           }
-          g->buf = &r->h;
-          g->data = r->data;
-          g->cap = cap;
+          gp->buf = &r->h;
+          gp->data = p;
+          gp->cap = cap;
+          gp->len = cap;
+        } else {
+          if (kind != (uint8_t)GK_EMPTY) {
+            uint32_t bytes = cap * (((kind == (uint8_t)GK_U8) || (kind == (uint8_t)GK_RAW)) ? (uint32_t)1 : (kind == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8) + ((kind == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0);
+            ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + bytes, roots);
+            r->h.type = (uint8_t)OBJ_RAW;
+            r->h.aux = bytes;
+            if (bytes != 0) {
+              memset(r->data, 0, (size_t)bytes);
+            }
+            gp->buf = &r->h;
+            gp->data = r->data;
+            gp->cap = cap;
+          }
         }
       }
-    }
-    if (roots != NULL) {
+      g = gp;
+      t_unwind = unw.prev;
       gc_pop_roots();
+    } else {
+      ObjGrow *gp = (ObjGrow *)AS_PTR(_rv);
+      if (kind == (uint8_t)GK_VAL) {
+        uint32_t cv = cap;
+        ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)cv), roots);
+        a->h.type = (uint8_t)OBJ_ARRAY;
+        a->h.aux = cv;
+        for (uint32_t i = (uint32_t)0; i < cv; i++) {
+          a->v[i] = V_NIL;
+        }
+        gp->buf = &a->h;
+        gp->data = a->v;
+        gp->cap = cap;
+      } else {
+        if (kind == (uint8_t)GK_RAW) {
+          ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + cap + 16, roots);
+          r->h.type = (uint8_t)OBJ_RAW;
+          r->h.aux = cap + 16;
+          void *p = (void *)(((uintptr_t)r->data + (size_t)15) & ~(size_t)15);
+          if (cap != 0) {
+            memset(p, 0, (size_t)cap);
+          }
+          gp->buf = &r->h;
+          gp->data = p;
+          gp->cap = cap;
+          gp->len = cap;
+        } else {
+          if (kind != (uint8_t)GK_EMPTY) {
+            uint32_t bytes = cap * (((kind == (uint8_t)GK_U8) || (kind == (uint8_t)GK_RAW)) ? (uint32_t)1 : (kind == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8) + ((kind == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0);
+            ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + bytes, roots);
+            r->h.type = (uint8_t)OBJ_RAW;
+            r->h.aux = bytes;
+            if (bytes != 0) {
+              memset(r->data, 0, (size_t)bytes);
+            }
+            gp->buf = &r->h;
+            gp->data = r->data;
+            gp->cap = cap;
+          }
+        }
+      }
+      g = gp;
     }
   }
   return g;
@@ -242,7 +267,7 @@ ObjGrow *grow_from_str(const char *s, uint32_t len, GcRoots *roots) {
   return g;
 }
 
-static void grow_reserve(ObjGrow *g, uint32_t need, GcRoots *roots) {
+void grow_reserve(ObjGrow *g, uint32_t need, GcRoots *roots) {
   if (need <= g->cap) {
     return;
   }
@@ -255,44 +280,155 @@ static void grow_reserve(ObjGrow *g, uint32_t need, GcRoots *roots) {
     nc = nc * 2;
   }
   uint8_t imm = g->h.flags & (uint8_t)OF_IMMORTAL;
-  if (imm != 0) {
+  if (imm != (uint8_t)0) {
     gc_immortal_begin();
-  }
-  Val _rv = MKPTR(g);
-  GcRoots _rg = { .regs = &_rv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-  if (roots != NULL) {
-    gc_push_roots(&_rg);
-  }
-  if (k == (uint8_t)GK_VAL) {
-    ObjArray *a = alloc_val_buf(nc, roots);
-    if (g->len != 0) {
-      memcpy(a->v, g->data, sizeof(Val) * (size_t)g->len);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+    t_unwind = &unw;
+    Val _rv = MKPTR(g);
+    GcRoots _rg = { .regs = &_rv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+    if (roots != NULL) {
+      GcRoots *rp = &_rg;
+      gc_push_roots(rp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+      t_unwind = &unw_1;
+      if (k == (uint8_t)GK_VAL) {
+        uint32_t cv = nc;
+        ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)cv), roots);
+        a->h.type = (uint8_t)OBJ_ARRAY;
+        a->h.aux = cv;
+        for (uint32_t i = (uint32_t)0; i < cv; i++) {
+          a->v[i] = V_NIL;
+        }
+        if (g->len != 0) {
+          memcpy(a->v, g->data, sizeof(Val) * (size_t)g->len);
+        }
+        g->buf = &a->h;
+        g->data = a->v;
+        g->cap = nc;
+      } else {
+        uint32_t es = ((k == (uint8_t)GK_U8) || (k == (uint8_t)GK_RAW)) ? (uint32_t)1 : (k == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
+        ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + nc * es + ((k == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0), roots);
+        r->h.type = (uint8_t)OBJ_RAW;
+        r->h.aux = nc * es + ((k == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0);
+        if (g->len != 0) {
+          memcpy(r->data, g->data, (size_t)g->len * (size_t)es);
+        }
+        if (k == (uint8_t)GK_U8) {
+          r->data[g->len] = 0;
+        }
+        g->buf = &r->h;
+        g->data = r->data;
+        g->cap = nc;
+      }
+      t_unwind = unw_1.prev;
+      gc_pop_roots();
+    } else {
+      if (k == (uint8_t)GK_VAL) {
+        uint32_t cv = nc;
+        ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)cv), roots);
+        a->h.type = (uint8_t)OBJ_ARRAY;
+        a->h.aux = cv;
+        for (uint32_t i = (uint32_t)0; i < cv; i++) {
+          a->v[i] = V_NIL;
+        }
+        if (g->len != 0) {
+          memcpy(a->v, g->data, sizeof(Val) * (size_t)g->len);
+        }
+        g->buf = &a->h;
+        g->data = a->v;
+        g->cap = nc;
+      } else {
+        uint32_t es = ((k == (uint8_t)GK_U8) || (k == (uint8_t)GK_RAW)) ? (uint32_t)1 : (k == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
+        ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + nc * es + ((k == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0), roots);
+        r->h.type = (uint8_t)OBJ_RAW;
+        r->h.aux = nc * es + ((k == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0);
+        if (g->len != 0) {
+          memcpy(r->data, g->data, (size_t)g->len * (size_t)es);
+        }
+        if (k == (uint8_t)GK_U8) {
+          r->data[g->len] = 0;
+        }
+        g->buf = &r->h;
+        g->data = r->data;
+        g->cap = nc;
+      }
     }
-    g->buf = &a->h;
-    g->data = a->v;
-    g->cap = nc;
-  } else {
-    uint32_t es = ((k == (uint8_t)GK_U8) || (k == (uint8_t)GK_RAW)) ? (uint32_t)1 : (k == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
-    ObjRaw *r = alloc_raw(nc * es + ((k == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0), roots);
-    if (g->len != 0) {
-      memcpy(r->data, g->data, (size_t)g->len * (size_t)es);
-    }
-    if (k == (uint8_t)GK_U8) {
-      r->data[g->len] = 0;
-    }
-    g->buf = &r->h;
-    g->data = r->data;
-    g->cap = nc;
-  }
-  if (roots != NULL) {
-    gc_pop_roots();
-  }
-  if (imm != 0) {
+    t_unwind = unw.prev;
     gc_immortal_end();
+  } else {
+    Val _rv = MKPTR(g);
+    GcRoots _rg = { .regs = &_rv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+    if (roots != NULL) {
+      GcRoots *rp = &_rg;
+      gc_push_roots(rp);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+      t_unwind = &unw;
+      if (k == (uint8_t)GK_VAL) {
+        uint32_t cv = nc;
+        ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)cv), roots);
+        a->h.type = (uint8_t)OBJ_ARRAY;
+        a->h.aux = cv;
+        for (uint32_t i = (uint32_t)0; i < cv; i++) {
+          a->v[i] = V_NIL;
+        }
+        if (g->len != 0) {
+          memcpy(a->v, g->data, sizeof(Val) * (size_t)g->len);
+        }
+        g->buf = &a->h;
+        g->data = a->v;
+        g->cap = nc;
+      } else {
+        uint32_t es = ((k == (uint8_t)GK_U8) || (k == (uint8_t)GK_RAW)) ? (uint32_t)1 : (k == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
+        ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + nc * es + ((k == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0), roots);
+        r->h.type = (uint8_t)OBJ_RAW;
+        r->h.aux = nc * es + ((k == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0);
+        if (g->len != 0) {
+          memcpy(r->data, g->data, (size_t)g->len * (size_t)es);
+        }
+        if (k == (uint8_t)GK_U8) {
+          r->data[g->len] = 0;
+        }
+        g->buf = &r->h;
+        g->data = r->data;
+        g->cap = nc;
+      }
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (k == (uint8_t)GK_VAL) {
+        uint32_t cv = nc;
+        ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)cv), roots);
+        a->h.type = (uint8_t)OBJ_ARRAY;
+        a->h.aux = cv;
+        for (uint32_t i = (uint32_t)0; i < cv; i++) {
+          a->v[i] = V_NIL;
+        }
+        if (g->len != 0) {
+          memcpy(a->v, g->data, sizeof(Val) * (size_t)g->len);
+        }
+        g->buf = &a->h;
+        g->data = a->v;
+        g->cap = nc;
+      } else {
+        uint32_t es = ((k == (uint8_t)GK_U8) || (k == (uint8_t)GK_RAW)) ? (uint32_t)1 : (k == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
+        ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + nc * es + ((k == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0), roots);
+        r->h.type = (uint8_t)OBJ_RAW;
+        r->h.aux = nc * es + ((k == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0);
+        if (g->len != 0) {
+          memcpy(r->data, g->data, (size_t)g->len * (size_t)es);
+        }
+        if (k == (uint8_t)GK_U8) {
+          r->data[g->len] = 0;
+        }
+        g->buf = &r->h;
+        g->data = r->data;
+        g->cap = nc;
+      }
+    }
   }
 }
 
-static void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
+void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
   uint8_t ok = (uint8_t)g->h.aux;
   if (ok == nk) {
     return;
@@ -301,157 +437,399 @@ static void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
   uint32_t n = g->len;
   uint32_t nc = (g->cap > n) ? g->cap : (n != 0) ? n : (uint32_t)8;
   uint8_t imm = g->h.flags & (uint8_t)OF_IMMORTAL;
-  if (imm != 0) {
+  if (imm != (uint8_t)0) {
     gc_immortal_begin();
-  }
-  Val _rv = MKPTR(g);
-  GcRoots _rg = { .regs = &_rv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-  if (roots != NULL) {
-    gc_push_roots(&_rg);
-  }
-  if (nk == (uint8_t)GK_F64) {
-    ObjRaw *r = alloc_raw(nc * 8, roots);
-    double *d = (double *)r->data;
-    if (ok == (uint8_t)GK_I32) {
-      int32_t *s = (int32_t *)g->data;
-      for (uint32_t i = (uint32_t)0; i < n; i++) {
-        d[i] = (double)s[i];
-      }
-    } else {
-      if (ok == (uint8_t)GK_U8) {
-        uint8_t *s = (uint8_t *)g->data;
-        for (uint32_t i = (uint32_t)0; i < n; i++) {
-          d[i] = (double)s[i];
-        }
-      }
-    }
-    g->buf = &r->h;
-    g->data = d;
-    g->cap = nc;
-    g->h.aux = GK_F64;
-  } else {
-    if (nk == (uint8_t)GK_VAL) {
-      ObjArray *a = alloc_val_buf(nc, roots);
-      switch (ok) {
-        case GK_U8: {
-          uint8_t *s = (uint8_t *)g->data;
-          for (uint32_t i = (uint32_t)0; i < n; i++) {
-            a->v[i] = MKINT((int32_t)(int32_t)s[i]);
-          }
-          break;
-        }
-        case GK_I32: {
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+    t_unwind = &unw;
+    Val _rv = MKPTR(g);
+    GcRoots _rg = { .regs = &_rv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+    if (roots != NULL) {
+      GcRoots *rp = &_rg;
+      gc_push_roots(rp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+      t_unwind = &unw_1;
+      if (nk == (uint8_t)GK_F64) {
+        ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + nc * 8, roots);
+        r->h.type = (uint8_t)OBJ_RAW;
+        r->h.aux = nc * 8;
+        double *d = (double *)r->data;
+        if (ok == (uint8_t)GK_I32) {
           int32_t *s = (int32_t *)g->data;
           for (uint32_t i = (uint32_t)0; i < n; i++) {
-            a->v[i] = MKINT((int32_t)s[i]);
+            d[i] = (double)s[i];
           }
-          break;
+        } else {
+          if (ok == (uint8_t)GK_U8) {
+            uint8_t *s = (uint8_t *)g->data;
+            for (uint32_t i = (uint32_t)0; i < n; i++) {
+              d[i] = (double)s[i];
+            }
+          }
         }
-        case GK_F64: {
-          double *s = (double *)g->data;
-          for (uint32_t i = (uint32_t)0; i < n; i++) {
-            a->v[i] = val_mkdbl(s[i]);
+        g->buf = &r->h;
+        g->data = d;
+        g->cap = nc;
+        g->h.aux = GK_F64;
+      } else {
+        if (nk == (uint8_t)GK_VAL) {
+          ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)nc), roots);
+          a->h.type = (uint8_t)OBJ_ARRAY;
+          a->h.aux = nc;
+          for (uint32_t i = (uint32_t)0; i < nc; i++) {
+            a->v[i] = V_NIL;
           }
-          break;
+          switch (ok) {
+            case GK_U8: {
+              uint8_t *s = (uint8_t *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = MKINT((int32_t)(int32_t)s[i]);
+              }
+              break;
+            }
+            case GK_I32: {
+              int32_t *s = (int32_t *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = MKINT((int32_t)s[i]);
+              }
+              break;
+            }
+            case GK_F64: {
+              double *s = (double *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = val_mkdbl(s[i]);
+              }
+              break;
+            }
+          }
+          g->buf = &a->h;
+          g->data = a->v;
+          g->cap = nc;
+          g->h.aux = GK_VAL;
+        } else {
+          g->h.aux = (uint32_t)nk;
+          grow_reserve(g, nc, roots);
         }
       }
-      g->buf = &a->h;
-      g->data = a->v;
-      g->cap = nc;
-      g->h.aux = GK_VAL;
+      t_unwind = unw_1.prev;
+      gc_pop_roots();
     } else {
-      g->h.aux = (uint32_t)nk;
-      grow_reserve(g, nc, roots);
+      if (nk == (uint8_t)GK_F64) {
+        ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + nc * 8, roots);
+        r->h.type = (uint8_t)OBJ_RAW;
+        r->h.aux = nc * 8;
+        double *d = (double *)r->data;
+        if (ok == (uint8_t)GK_I32) {
+          int32_t *s = (int32_t *)g->data;
+          for (uint32_t i = (uint32_t)0; i < n; i++) {
+            d[i] = (double)s[i];
+          }
+        } else {
+          if (ok == (uint8_t)GK_U8) {
+            uint8_t *s = (uint8_t *)g->data;
+            for (uint32_t i = (uint32_t)0; i < n; i++) {
+              d[i] = (double)s[i];
+            }
+          }
+        }
+        g->buf = &r->h;
+        g->data = d;
+        g->cap = nc;
+        g->h.aux = GK_F64;
+      } else {
+        if (nk == (uint8_t)GK_VAL) {
+          ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)nc), roots);
+          a->h.type = (uint8_t)OBJ_ARRAY;
+          a->h.aux = nc;
+          for (uint32_t i = (uint32_t)0; i < nc; i++) {
+            a->v[i] = V_NIL;
+          }
+          switch (ok) {
+            case GK_U8: {
+              uint8_t *s = (uint8_t *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = MKINT((int32_t)(int32_t)s[i]);
+              }
+              break;
+            }
+            case GK_I32: {
+              int32_t *s = (int32_t *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = MKINT((int32_t)s[i]);
+              }
+              break;
+            }
+            case GK_F64: {
+              double *s = (double *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = val_mkdbl(s[i]);
+              }
+              break;
+            }
+          }
+          g->buf = &a->h;
+          g->data = a->v;
+          g->cap = nc;
+          g->h.aux = GK_VAL;
+        } else {
+          g->h.aux = (uint32_t)nk;
+          grow_reserve(g, nc, roots);
+        }
+      }
+    }
+    t_unwind = unw.prev;
+    gc_immortal_end();
+  } else {
+    Val _rv = MKPTR(g);
+    GcRoots _rg = { .regs = &_rv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+    if (roots != NULL) {
+      GcRoots *rp = &_rg;
+      gc_push_roots(rp);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+      t_unwind = &unw;
+      if (nk == (uint8_t)GK_F64) {
+        ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + nc * 8, roots);
+        r->h.type = (uint8_t)OBJ_RAW;
+        r->h.aux = nc * 8;
+        double *d = (double *)r->data;
+        if (ok == (uint8_t)GK_I32) {
+          int32_t *s = (int32_t *)g->data;
+          for (uint32_t i = (uint32_t)0; i < n; i++) {
+            d[i] = (double)s[i];
+          }
+        } else {
+          if (ok == (uint8_t)GK_U8) {
+            uint8_t *s = (uint8_t *)g->data;
+            for (uint32_t i = (uint32_t)0; i < n; i++) {
+              d[i] = (double)s[i];
+            }
+          }
+        }
+        g->buf = &r->h;
+        g->data = d;
+        g->cap = nc;
+        g->h.aux = GK_F64;
+      } else {
+        if (nk == (uint8_t)GK_VAL) {
+          ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)nc), roots);
+          a->h.type = (uint8_t)OBJ_ARRAY;
+          a->h.aux = nc;
+          for (uint32_t i = (uint32_t)0; i < nc; i++) {
+            a->v[i] = V_NIL;
+          }
+          switch (ok) {
+            case GK_U8: {
+              uint8_t *s = (uint8_t *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = MKINT((int32_t)(int32_t)s[i]);
+              }
+              break;
+            }
+            case GK_I32: {
+              int32_t *s = (int32_t *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = MKINT((int32_t)s[i]);
+              }
+              break;
+            }
+            case GK_F64: {
+              double *s = (double *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = val_mkdbl(s[i]);
+              }
+              break;
+            }
+          }
+          g->buf = &a->h;
+          g->data = a->v;
+          g->cap = nc;
+          g->h.aux = GK_VAL;
+        } else {
+          g->h.aux = (uint32_t)nk;
+          grow_reserve(g, nc, roots);
+        }
+      }
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (nk == (uint8_t)GK_F64) {
+        ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + nc * 8, roots);
+        r->h.type = (uint8_t)OBJ_RAW;
+        r->h.aux = nc * 8;
+        double *d = (double *)r->data;
+        if (ok == (uint8_t)GK_I32) {
+          int32_t *s = (int32_t *)g->data;
+          for (uint32_t i = (uint32_t)0; i < n; i++) {
+            d[i] = (double)s[i];
+          }
+        } else {
+          if (ok == (uint8_t)GK_U8) {
+            uint8_t *s = (uint8_t *)g->data;
+            for (uint32_t i = (uint32_t)0; i < n; i++) {
+              d[i] = (double)s[i];
+            }
+          }
+        }
+        g->buf = &r->h;
+        g->data = d;
+        g->cap = nc;
+        g->h.aux = GK_F64;
+      } else {
+        if (nk == (uint8_t)GK_VAL) {
+          ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)nc), roots);
+          a->h.type = (uint8_t)OBJ_ARRAY;
+          a->h.aux = nc;
+          for (uint32_t i = (uint32_t)0; i < nc; i++) {
+            a->v[i] = V_NIL;
+          }
+          switch (ok) {
+            case GK_U8: {
+              uint8_t *s = (uint8_t *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = MKINT((int32_t)(int32_t)s[i]);
+              }
+              break;
+            }
+            case GK_I32: {
+              int32_t *s = (int32_t *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = MKINT((int32_t)s[i]);
+              }
+              break;
+            }
+            case GK_F64: {
+              double *s = (double *)g->data;
+              for (uint32_t i = (uint32_t)0; i < n; i++) {
+                a->v[i] = val_mkdbl(s[i]);
+              }
+              break;
+            }
+          }
+          g->buf = &a->h;
+          g->data = a->v;
+          g->cap = nc;
+          g->h.aux = GK_VAL;
+        } else {
+          g->h.aux = (uint32_t)nk;
+          grow_reserve(g, nc, roots);
+        }
+      }
     }
   }
-  if (roots != NULL) {
-    gc_pop_roots();
-  }
-  if (imm != 0) {
-    gc_immortal_end();
-  }
-}
-
-static ObjGrow *as_grow(Val v, const char *what) {
-  if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW))) {
-    vm_error("attempt to %s a non-grow value", what);
-  }
-  return (ObjGrow *)AS_PTR(v);
-}
-
-static int str_key_sym(Val kv, uint32_t *out) {
-  if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
-    return 0;
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(kv);
-  char sbuf[256];
-  char *buf = (g->len < 256) ? sbuf : (char *)malloc((size_t)g->len + 1);
-  if (g->len > 0) {
-    memcpy(buf, g->data, (size_t)g->len);
-  }
-  buf[g->len] = 0;
-  out[0] = asm_intern_sym(buf);
-  if (g->len >= 256) {
-    free(buf);
-  }
-  return 1;
 }
 
 Val grow_geti_raw(Val gv, Val iv, GcRoots *roots) {
   if (IS_PTR(gv) && (((ObjHeader *)AS_PTR(gv))->type == OBJ_TABLE)) {
     ObjTable *t = (ObjTable *)AS_PTR(gv);
     uint32_t sym = 0;
-    int has_sym = str_key_sym(iv, &sym);
+    Val k = iv;
+    uint32_t *op = &sym;
+    int ok = 0;
+    if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(k))->h.aux == GK_U8)) {
+      ObjGrow *g = (ObjGrow *)AS_PTR(k);
+      CStackMark mark = cstk_mark(0);
+      Chars sbuf = Chars_new(0, (int32_t)g->len + (int32_t)1);
+      if (g->len > (uint32_t)0) {
+        Chars_push_slice(&sbuf, (char *)g->data, (int32_t)(int32_t)g->len);
+      }
+      op[0] = sym_intern(Chars_cstr(&sbuf));
+      cstk_rewind(0, mark);
+      ok = 1;
+    }
+    int has_sym = ok;
     if (has_sym != 0) {
       int idx = shape_find(t->h.aux, sym);
       if (idx >= 0) {
         return ((uint32_t)idx < TABLE_INLINE) ? t->slot[(uint32_t)idx] : t->ext->v[(uint32_t)idx - TABLE_INLINE];
       }
     }
-    int pub = (int)((has_sym != 0) && (g_prog != NULL) && (sym < g_prog->nsyms) && (g_prog->syms[sym][0] != '@'));
+    int pub = (int)((has_sym != 0) && (sym_name(sym)[0] != '@'));
     ObjTable *m = shape_meta(t->h.aux);
-    for (int i = 0; i < 16; i++) {
-      if ((m == NULL) || (m == g_meta_type)) {
-        break;
-      }
-      if (pub != 0) {
-        int midx = shape_find(m->h.aux, sym);
-        if (midx >= 0) {
-          return ((uint32_t)midx < TABLE_INLINE) ? m->slot[(uint32_t)midx] : m->ext->v[(uint32_t)midx - TABLE_INLINE];
-        }
-      }
-      Val gh_v = table_get(m, SYM_AT_GET);
-      if (!IS_PTR(gh_v)) {
-        break;
-      }
-      ObjHeader *gh = (ObjHeader *)AS_PTR(gh_v);
-      if (gh->type == OBJ_CLOSURE) {
-        Val av[2] = { gv, iv };
-        return vm_call_closure((ObjClosure *)gh, av, 2, roots);
-      }
-      if (gh->type == OBJ_TABLE) {
-        ObjTable *gt = (ObjTable *)gh;
-        if ((has_sym != 0) && ((pub != 0) || (shape_meta(gt->h.aux) != g_meta_type))) {
-          int idx = shape_find(gt->h.aux, sym);
-          if (idx >= 0) {
-            return ((uint32_t)idx < TABLE_INLINE) ? gt->slot[(uint32_t)idx] : gt->ext->v[(uint32_t)idx - TABLE_INLINE];
-          }
-        }
-        if (gt == m) {
+    Val out = V_NIL;
+    int resolved = 0;
+    if (m != NULL) {
+      ObjTable *cur = m;
+      int done = 0;
+      (void)done;
+      for (int i = 0; i < 16; i++) {
+        if ((cur == NULL) || (cur == g_meta_type)) {
           break;
         }
-        ObjTable *gm = shape_meta(gt->h.aux);
-        m = ((gm != NULL) && (gm != g_meta_type)) ? gm : (shape_find(gt->h.aux, SYM_AT_GET) >= 0) ? gt : (ObjTable *)NULL;
-        continue;
+        if (pub != 0) {
+          int i_1 = -1;
+          if ((sym == SYM_AT_GET) || (has_sym != 0)) {
+            i_1 = shape_find(cur->h.aux, sym);
+          }
+          if ((i_1 >= 0) != 0) {
+            if (1 != 0) {
+              resolved = 1;
+              out = (i_1 >= 0) ? (((uint32_t)i_1 < TABLE_INLINE) ? cur->slot[(uint32_t)i_1] : cur->ext->v[(uint32_t)i_1 - TABLE_INLINE]) : V_NIL;
+            } else {
+            }
+            break;
+          }
+        }
+        int i_1 = -1;
+        if (((uint32_t)SYM_AT_GET == SYM_AT_GET) || (has_sym != 0)) {
+          i_1 = shape_find(cur->h.aux, (uint32_t)SYM_AT_GET);
+        }
+        if ((i_1 >= 0) == 0) {
+          break;
+        }
+        if (1 == 0) {
+          break;
+        }
+        bool is_tbl = IS_PTR((i_1 >= 0) ? (((uint32_t)i_1 < TABLE_INLINE) ? cur->slot[(uint32_t)i_1] : cur->ext->v[(uint32_t)i_1 - TABLE_INLINE]) : V_NIL) && (((ObjHeader *)AS_PTR((i_1 >= 0) ? (((uint32_t)i_1 < TABLE_INLINE) ? cur->slot[(uint32_t)i_1] : cur->ext->v[(uint32_t)i_1 - TABLE_INLINE]) : V_NIL))->type == OBJ_TABLE);
+        if (!is_tbl) {
+          if (IS_PTR((i_1 >= 0) ? (((uint32_t)i_1 < TABLE_INLINE) ? cur->slot[(uint32_t)i_1] : cur->ext->v[(uint32_t)i_1 - TABLE_INLINE]) : V_NIL) && (((ObjHeader *)AS_PTR((i_1 >= 0) ? (((uint32_t)i_1 < TABLE_INLINE) ? cur->slot[(uint32_t)i_1] : cur->ext->v[(uint32_t)i_1 - TABLE_INLINE]) : V_NIL))->type == OBJ_CLOSURE)) {
+            Val av[2] = { gv, iv };
+            resolved = 1;
+            out = vm_call_closure((ObjClosure *)AS_PTR((i_1 >= 0) ? (((uint32_t)i_1 < TABLE_INLINE) ? cur->slot[(uint32_t)i_1] : cur->ext->v[(uint32_t)i_1 - TABLE_INLINE]) : V_NIL), av, 2, roots);
+          }
+          break;
+        }
+        ObjTable *proto = (ObjTable *)AS_PTR((i_1 >= 0) ? (((uint32_t)i_1 < TABLE_INLINE) ? cur->slot[(uint32_t)i_1] : cur->ext->v[(uint32_t)i_1 - TABLE_INLINE]) : V_NIL);
+        if ((pub != 0) || (shape_meta(proto->h.aux) != g_meta_type)) {
+          int i_2 = -1;
+          if ((sym == SYM_AT_GET) || (has_sym != 0)) {
+            i_2 = shape_find(proto->h.aux, sym);
+          }
+          if ((i_2 >= 0) != 0) {
+            if (1 != 0) {
+              resolved = 1;
+              out = (i_2 >= 0) ? (((uint32_t)i_2 < TABLE_INLINE) ? proto->slot[(uint32_t)i_2] : proto->ext->v[(uint32_t)i_2 - TABLE_INLINE]) : V_NIL;
+            } else {
+            }
+            break;
+          }
+        }
+        if (proto == cur) {
+          break;
+        }
+        ObjTable *pm = shape_meta(proto->h.aux);
+        if ((pm != NULL) && (pm != g_meta_type)) {
+          cur = pm;
+        } else {
+          if (shape_find(proto->h.aux, SYM_AT_GET) >= 0) {
+            cur = proto;
+          } else {
+            break;
+          }
+        }
       }
-      break;
+    }
+    if (resolved != 0) {
+      return out;
     }
     if (has_sym != 0) {
       return V_NIL;
     }
     vm_error("cannot index table without @get hook");
   }
-  ObjGrow *g = as_grow(gv, "index");
+  Val vv = gv;
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "index");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
   if ((g->h.aux & 255) == GK_CARRAY) {
     if (!IS_INT(iv)) {
       vm_error("grow index must be an int");
@@ -461,7 +839,21 @@ Val grow_geti_raw(Val gv, Val iv, GcRoots *roots) {
   if ((g->h.aux & 255) == GK_RAW) {
     if ((g->h.aux >> 8) != 0) {
       uint32_t sym = 0;
-      if (str_key_sym(iv, &sym) != 0) {
+      Val k = iv;
+      uint32_t *op = &sym;
+      int ok = 0;
+      if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(k))->h.aux == GK_U8)) {
+        ObjGrow *g_1 = (ObjGrow *)AS_PTR(k);
+        CStackMark mark = cstk_mark(0);
+        Chars sbuf = Chars_new(0, (int32_t)g_1->len + (int32_t)1);
+        if (g_1->len > (uint32_t)0) {
+          Chars_push_slice(&sbuf, (char *)g_1->data, (int32_t)(int32_t)g_1->len);
+        }
+        op[0] = sym_intern(Chars_cstr(&sbuf));
+        cstk_rewind(0, mark);
+        ok = 1;
+      }
+      if (ok != 0) {
         CStructMeta *cs = cstruct_by_aux(g->h.aux);
         Val fv = V_NIL;
         if ((cs != NULL) && (cstruct_get_field(g, cs, sym, roots, &fv) != 0)) {
@@ -520,7 +912,21 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
   if (IS_PTR(gv) && (((ObjHeader *)AS_PTR(gv))->type == OBJ_TABLE)) {
     ObjTable *t = (ObjTable *)AS_PTR(gv);
     uint32_t sym = 0;
-    int has_sym = str_key_sym(iv, &sym);
+    Val k = iv;
+    uint32_t *op = &sym;
+    int ok = 0;
+    if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(k))->h.aux == GK_U8)) {
+      ObjGrow *g = (ObjGrow *)AS_PTR(k);
+      CStackMark mark = cstk_mark(0);
+      Chars sbuf = Chars_new(0, (int32_t)g->len + (int32_t)1);
+      if (g->len > (uint32_t)0) {
+        Chars_push_slice(&sbuf, (char *)g->data, (int32_t)(int32_t)g->len);
+      }
+      op[0] = sym_intern(Chars_cstr(&sbuf));
+      cstk_rewind(0, mark);
+      ok = 1;
+    }
+    int has_sym = ok;
     if ((has_sym != 0) && (shape_find(t->h.aux, sym) >= 0)) {
       table_set_slot(&gv, sym, v, (roots != NULL) ? roots->regs : (Val *)NULL, (roots != NULL) ? roots->fp : (Val *)NULL, (roots != NULL) ? roots->extent : (uint32_t)0, (roots != NULL) ? roots->mask : (uint32_t)0);
       return;
@@ -540,7 +946,11 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
     }
     vm_error("cannot index-assign table without @set hook");
   }
-  ObjGrow *g = as_grow(gv, "index-assign");
+  Val vv = gv;
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "index-assign");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
   if ((g->h.aux & 255) == GK_CARRAY) {
     if (!IS_INT(iv)) {
       vm_error("grow index must be an int");
@@ -551,12 +961,26 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
   if ((g->h.aux & 255) == GK_RAW) {
     if ((g->h.aux >> 8) != 0) {
       uint32_t sym = 0;
-      if (str_key_sym(iv, &sym) != 0) {
+      Val k = iv;
+      uint32_t *op = &sym;
+      int ok = 0;
+      if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(k))->h.aux == GK_U8)) {
+        ObjGrow *g_1 = (ObjGrow *)AS_PTR(k);
+        CStackMark mark = cstk_mark(0);
+        Chars sbuf = Chars_new(0, (int32_t)g_1->len + (int32_t)1);
+        if (g_1->len > (uint32_t)0) {
+          Chars_push_slice(&sbuf, (char *)g_1->data, (int32_t)(int32_t)g_1->len);
+        }
+        op[0] = sym_intern(Chars_cstr(&sbuf));
+        cstk_rewind(0, mark);
+        ok = 1;
+      }
+      if (ok != 0) {
         CStructMeta *cs = cstruct_by_aux(g->h.aux);
         if ((cs != NULL) && (cstruct_set_field(g, cs, sym, v) != 0)) {
           return;
         }
-        vm_error("cstruct has no field '%s'", g_prog->syms[sym]);
+        vm_error("cstruct has no field '%s'", sym_name(sym));
       }
     }
     if (g->meta != NULL) {
@@ -628,79 +1052,148 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
 }
 
 void grow_push_raw(Val gv, Val v, GcRoots *roots) {
-  ObjGrow *g = as_grow(gv, "push to");
+  Val vv = gv;
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "push to");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
   if (((g->h.aux & 255) == GK_RAW) || ((g->h.aux & 255) == GK_CARRAY)) {
     vm_error("cannot push to fixed-size C struct or array");
   }
   Val _rv = v;
-  GcRoots _rg = { .regs = &_rv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+  GcRoots _rg = { .regs = &_rv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
   if (roots != NULL) {
-    gc_push_roots(&_rg);
-  }
-  if (g->h.aux == GK_EMPTY) {
-    uint8_t k = (uint8_t)(IS_INT(_rv) ? GK_I32 : IS_DBL(_rv) ? GK_F64 : GK_VAL);
-    grow_widen(g, k, roots);
-  }
-  switch (g->h.aux) {
-    case GK_U8: {
-      if (IS_INT(_rv)) {
-        grow_reserve(g, g->len + 1, roots);
-        uint8_t *p = (uint8_t *)g->data;
-        p[g->len] = (uint8_t)AS_INT(_rv);
-        g->len = g->len + 1;
-        p[g->len] = 0;
-      } else {
-        grow_widen(g, (uint8_t)GK_VAL, roots);
-        grow_reserve(g, g->len + 1, roots);
-        ((Val *)g->data)[g->len] = _rv;
-        g->len = g->len + 1;
-      }
-      break;
+    GcRoots *rp = &_rg;
+    gc_push_roots(rp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+    t_unwind = &unw;
+    if (g->h.aux == GK_EMPTY) {
+      uint8_t k = (uint8_t)(IS_INT(_rv) ? GK_I32 : IS_DBL(_rv) ? GK_F64 : GK_VAL);
+      grow_widen(g, k, roots);
     }
-    case GK_I32: {
-      if (IS_INT(_rv)) {
-        grow_reserve(g, g->len + 1, roots);
-        int32_t *p = (int32_t *)g->data;
-        p[g->len] = AS_INT(_rv);
-        g->len = g->len + 1;
-      } else {
-        if (IS_DBL(_rv)) {
-          grow_widen(g, (uint8_t)GK_F64, roots);
+    switch (g->h.aux) {
+      case GK_U8: {
+        if (IS_INT(_rv)) {
           grow_reserve(g, g->len + 1, roots);
-          ((double *)g->data)[g->len] = val_todbl(_rv);
+          uint8_t *p = (uint8_t *)g->data;
+          p[g->len] = (uint8_t)AS_INT(_rv);
           g->len = g->len + 1;
-          break;
+          p[g->len] = 0;
+        } else {
+          grow_widen(g, (uint8_t)GK_VAL, roots);
+          grow_reserve(g, g->len + 1, roots);
+          ((Val *)g->data)[g->len] = _rv;
+          g->len = g->len + 1;
         }
-        grow_widen(g, (uint8_t)GK_VAL, roots);
+        break;
+      }
+      case GK_I32: {
+        if (IS_INT(_rv)) {
+          grow_reserve(g, g->len + 1, roots);
+          int32_t *p = (int32_t *)g->data;
+          p[g->len] = AS_INT(_rv);
+          g->len = g->len + 1;
+        } else {
+          if (IS_DBL(_rv)) {
+            grow_widen(g, (uint8_t)GK_F64, roots);
+            grow_reserve(g, g->len + 1, roots);
+            ((double *)g->data)[g->len] = val_todbl(_rv);
+            g->len = g->len + 1;
+            break;
+          }
+          grow_widen(g, (uint8_t)GK_VAL, roots);
+          grow_reserve(g, g->len + 1, roots);
+          ((Val *)g->data)[g->len] = _rv;
+          g->len = g->len + 1;
+        }
+        break;
+      }
+      case GK_F64: {
+        if (IS_INT(_rv) || IS_DBL(_rv)) {
+          grow_reserve(g, g->len + 1, roots);
+          double *p = (double *)g->data;
+          p[g->len] = val_todbl(_rv);
+          g->len = g->len + 1;
+        } else {
+          grow_widen(g, (uint8_t)GK_VAL, roots);
+          grow_reserve(g, g->len + 1, roots);
+          ((Val *)g->data)[g->len] = _rv;
+          g->len = g->len + 1;
+        }
+        break;
+      }
+      case GK_VAL: {
         grow_reserve(g, g->len + 1, roots);
         ((Val *)g->data)[g->len] = _rv;
         g->len = g->len + 1;
+        break;
       }
-      break;
     }
-    case GK_F64: {
-      if (IS_INT(_rv) || IS_DBL(_rv)) {
-        grow_reserve(g, g->len + 1, roots);
-        double *p = (double *)g->data;
-        p[g->len] = val_todbl(_rv);
-        g->len = g->len + 1;
-      } else {
-        grow_widen(g, (uint8_t)GK_VAL, roots);
-        grow_reserve(g, g->len + 1, roots);
-        ((Val *)g->data)[g->len] = _rv;
-        g->len = g->len + 1;
-      }
-      break;
-    }
-    case GK_VAL: {
-      grow_reserve(g, g->len + 1, roots);
-      ((Val *)g->data)[g->len] = _rv;
-      g->len = g->len + 1;
-      break;
-    }
-  }
-  if (roots != NULL) {
+    t_unwind = unw.prev;
     gc_pop_roots();
+  } else {
+    if (g->h.aux == GK_EMPTY) {
+      uint8_t k = (uint8_t)(IS_INT(_rv) ? GK_I32 : IS_DBL(_rv) ? GK_F64 : GK_VAL);
+      grow_widen(g, k, roots);
+    }
+    switch (g->h.aux) {
+      case GK_U8: {
+        if (IS_INT(_rv)) {
+          grow_reserve(g, g->len + 1, roots);
+          uint8_t *p = (uint8_t *)g->data;
+          p[g->len] = (uint8_t)AS_INT(_rv);
+          g->len = g->len + 1;
+          p[g->len] = 0;
+        } else {
+          grow_widen(g, (uint8_t)GK_VAL, roots);
+          grow_reserve(g, g->len + 1, roots);
+          ((Val *)g->data)[g->len] = _rv;
+          g->len = g->len + 1;
+        }
+        break;
+      }
+      case GK_I32: {
+        if (IS_INT(_rv)) {
+          grow_reserve(g, g->len + 1, roots);
+          int32_t *p = (int32_t *)g->data;
+          p[g->len] = AS_INT(_rv);
+          g->len = g->len + 1;
+        } else {
+          if (IS_DBL(_rv)) {
+            grow_widen(g, (uint8_t)GK_F64, roots);
+            grow_reserve(g, g->len + 1, roots);
+            ((double *)g->data)[g->len] = val_todbl(_rv);
+            g->len = g->len + 1;
+            break;
+          }
+          grow_widen(g, (uint8_t)GK_VAL, roots);
+          grow_reserve(g, g->len + 1, roots);
+          ((Val *)g->data)[g->len] = _rv;
+          g->len = g->len + 1;
+        }
+        break;
+      }
+      case GK_F64: {
+        if (IS_INT(_rv) || IS_DBL(_rv)) {
+          grow_reserve(g, g->len + 1, roots);
+          double *p = (double *)g->data;
+          p[g->len] = val_todbl(_rv);
+          g->len = g->len + 1;
+        } else {
+          grow_widen(g, (uint8_t)GK_VAL, roots);
+          grow_reserve(g, g->len + 1, roots);
+          ((Val *)g->data)[g->len] = _rv;
+          g->len = g->len + 1;
+        }
+        break;
+      }
+      case GK_VAL: {
+        grow_reserve(g, g->len + 1, roots);
+        ((Val *)g->data)[g->len] = _rv;
+        g->len = g->len + 1;
+        break;
+      }
+    }
   }
 }
 
@@ -726,7 +1219,15 @@ void vm_grow_push_slow(ObjGrow *g, Val v, Val *regs, Val *fp, uint32_t ext, uint
   grow_push_raw(MKPTR(g), v, &r);
 }
 
-static Val concat_two_raw(Val a, Val b, GcRoots *roots) {
+void vm_grow_append_slow(ObjGrow *dst, ObjGrow *src) {
+  uint32_t m = src->len;
+  grow_reserve(dst, dst->len + m, NULL);
+  memcpy((uint8_t *)dst->data + dst->len, src->data, (size_t)m);
+  dst->len = dst->len + m;
+  ((uint8_t *)dst->data)[dst->len] = 0;
+}
+
+Val grow_concat_raw(Val a, Val b, GcRoots *roots) {
   char ba[64];
   char bb[64];
   const char *sa = NULL;
@@ -777,12 +1278,13 @@ Val vm_concat_fold(Val a, Val b) {
   bool sa = IS_PTR(a) && (((ObjHeader *)AS_PTR(a))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a))->h.aux == GK_U8) && (((ObjGrow *)AS_PTR(a))->meta == g_string_meta);
   bool sb = IS_PTR(b) && (((ObjHeader *)AS_PTR(b))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(b))->h.aux == GK_U8) && (((ObjGrow *)AS_PTR(b))->meta == g_string_meta);
   if ((sa || sb) && (ta != TG_TABLE) && (tb != TG_TABLE) && (ta != TG_CLOSURE) && (tb != TG_CLOSURE) && ((ta != TG_GROW) || sa) && ((tb != TG_GROW) || sb)) {
-    return concat_two_raw(a, b, NULL);
+    return grow_concat_raw(a, b, NULL);
   }
   return V_NIL;
 }
 
 static Val str_at_concat(Val *a, int n, GcRoots *roots) {
+  (void)n;
   Val va = a[0];
   Val vb = a[1];
   if (!(IS_PTR(va) && (((ObjHeader *)AS_PTR(va))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(va))->h.aux == GK_U8) && (((ObjGrow *)AS_PTR(va))->meta == g_string_meta)) && ((val_tag(va) == TG_TABLE) || (val_tag(va) == TG_GROW))) {
@@ -793,28 +1295,16 @@ static Val str_at_concat(Val *a, int n, GcRoots *roots) {
     vb = vm_to_str(vb, roots);
     a[1] = vb;
   }
-  return concat_two_raw(va, vb, roots);
+  return grow_concat_raw(va, vb, roots);
 }
 
 static Val str_at_str(Val *a, int n, GcRoots *roots) {
+  (void)n; (void)roots;
   return a[0];
 }
 
-static int bytes_cmp(ObjGrow *a, ObjGrow *b) {
-  uint32_t m = (a->len < b->len) ? a->len : b->len;
-  int cmp = (m != 0) ? memcmp(a->data, b->data, (size_t)m) : 0;
-  return (cmp != 0) ? cmp : (a->len < b->len) ? -1 : (a->len > b->len) ? 1 : 0;
-}
-
-static ObjGrow *as_u8(Val v) {
-  ObjGrow *g = as_grow(v, "compare");
-  if (g->h.aux != GK_U8) {
-    vm_error("expected byte/string grow");
-  }
-  return g;
-}
-
 static Val str_at_eq(Val *a, int n, GcRoots *roots) {
+  (void)n; (void)roots;
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[0]))->h.aux == GK_U8)) || !(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[1]))->h.aux == GK_U8))) {
     return V_FALSE;
   }
@@ -828,54 +1318,170 @@ static Val str_at_ne(Val *a, int n, GcRoots *roots) {
 }
 
 static Val str_at_lt(Val *a, int n, GcRoots *r) {
-  return MKBOOL(bytes_cmp(as_u8(a[0]), as_u8(a[1])) < 0);
+  (void)a; (void)n; (void)r;
+  Val vv = a[0];
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "compare");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  if (g->h.aux != GK_U8) {
+    vm_error("expected byte/string grow");
+  }
+  Val vv_1 = a[1];
+  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "compare");
+  }
+  ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
+  if (g_1->h.aux != GK_U8) {
+    vm_error("expected byte/string grow");
+  }
+  uint32_t m = (g->len < g_1->len) ? g->len : g_1->len;
+  int cmp = (m != 0) ? memcmp(g->data, g_1->data, (size_t)m) : 0;
+  return MKBOOL(((cmp != 0) ? cmp : (g->len < g_1->len) ? -1 : (g->len > g_1->len) ? 1 : 0) < 0);
 }
 
 static Val str_at_le(Val *a, int n, GcRoots *r) {
-  return MKBOOL(bytes_cmp(as_u8(a[0]), as_u8(a[1])) <= 0);
+  (void)a; (void)n; (void)r;
+  Val vv = a[0];
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "compare");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  if (g->h.aux != GK_U8) {
+    vm_error("expected byte/string grow");
+  }
+  Val vv_1 = a[1];
+  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "compare");
+  }
+  ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
+  if (g_1->h.aux != GK_U8) {
+    vm_error("expected byte/string grow");
+  }
+  uint32_t m = (g->len < g_1->len) ? g->len : g_1->len;
+  int cmp = (m != 0) ? memcmp(g->data, g_1->data, (size_t)m) : 0;
+  return MKBOOL(((cmp != 0) ? cmp : (g->len < g_1->len) ? -1 : (g->len > g_1->len) ? 1 : 0) <= 0);
 }
 
 static Val str_at_gt(Val *a, int n, GcRoots *r) {
-  return MKBOOL(bytes_cmp(as_u8(a[0]), as_u8(a[1])) > 0);
+  (void)a; (void)n; (void)r;
+  Val vv = a[0];
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "compare");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  if (g->h.aux != GK_U8) {
+    vm_error("expected byte/string grow");
+  }
+  Val vv_1 = a[1];
+  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "compare");
+  }
+  ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
+  if (g_1->h.aux != GK_U8) {
+    vm_error("expected byte/string grow");
+  }
+  uint32_t m = (g->len < g_1->len) ? g->len : g_1->len;
+  int cmp = (m != 0) ? memcmp(g->data, g_1->data, (size_t)m) : 0;
+  return MKBOOL(((cmp != 0) ? cmp : (g->len < g_1->len) ? -1 : (g->len > g_1->len) ? 1 : 0) > 0);
 }
 
 static Val str_at_ge(Val *a, int n, GcRoots *r) {
-  return MKBOOL(bytes_cmp(as_u8(a[0]), as_u8(a[1])) >= 0);
-}
-
-static Val mk_sized(uint8_t kind, Val nval, ObjTable *meta, GcRoots *roots) {
-  if (!IS_INT(nval) || (AS_INT(nval) < 0)) {
-    vm_error("grow: expected non-negative int length");
+  (void)a; (void)n; (void)r;
+  Val vv = a[0];
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "compare");
   }
-  uint32_t n = (uint32_t)AS_INT(nval);
-  ObjGrow *g = grow_new(kind, n, meta, roots);
-  g->len = n;
-  return MKPTR(g);
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  if (g->h.aux != GK_U8) {
+    vm_error("expected byte/string grow");
+  }
+  Val vv_1 = a[1];
+  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "compare");
+  }
+  ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
+  if (g_1->h.aux != GK_U8) {
+    vm_error("expected byte/string grow");
+  }
+  uint32_t m = (g->len < g_1->len) ? g->len : g_1->len;
+  int cmp = (m != 0) ? memcmp(g->data, g_1->data, (size_t)m) : 0;
+  return MKBOOL(((cmp != 0) ? cmp : (g->len < g_1->len) ? -1 : (g->len > g_1->len) ? 1 : 0) >= 0);
 }
 
 static Val gb_u8(Val *a, int n, GcRoots *r) {
-  return mk_sized((uint8_t)GK_U8, a[0], NULL, r);
+  (void)a; (void)n; (void)r;
+  uint8_t kv = (uint8_t)GK_U8;
+  Val nv = a[0];
+  void *mv = NULL;
+  GcRoots *rv = r;
+  if (!IS_INT(nv) || (AS_INT(nv) < 0)) {
+    vm_error("grow: expected non-negative int length");
+  }
+  uint32_t n_1 = (uint32_t)AS_INT(nv);
+  ObjGrow *g = grow_new(kv, n_1, mv, rv);
+  g->len = n_1;
+  return MKPTR(g);
 }
 
 static Val gb_i32(Val *a, int n, GcRoots *r) {
-  return mk_sized((uint8_t)GK_I32, a[0], NULL, r);
+  (void)a; (void)n; (void)r;
+  uint8_t kv = (uint8_t)GK_I32;
+  Val nv = a[0];
+  void *mv = NULL;
+  GcRoots *rv = r;
+  if (!IS_INT(nv) || (AS_INT(nv) < 0)) {
+    vm_error("grow: expected non-negative int length");
+  }
+  uint32_t n_1 = (uint32_t)AS_INT(nv);
+  ObjGrow *g = grow_new(kv, n_1, mv, rv);
+  g->len = n_1;
+  return MKPTR(g);
 }
 
 static Val gb_f64(Val *a, int n, GcRoots *r) {
-  return mk_sized((uint8_t)GK_F64, a[0], NULL, r);
+  (void)a; (void)n; (void)r;
+  uint8_t kv = (uint8_t)GK_F64;
+  Val nv = a[0];
+  void *mv = NULL;
+  GcRoots *rv = r;
+  if (!IS_INT(nv) || (AS_INT(nv) < 0)) {
+    vm_error("grow: expected non-negative int length");
+  }
+  uint32_t n_1 = (uint32_t)AS_INT(nv);
+  ObjGrow *g = grow_new(kv, n_1, mv, rv);
+  g->len = n_1;
+  return MKPTR(g);
 }
 
 static Val gb_val(Val *a, int n, GcRoots *r) {
-  return mk_sized((uint8_t)GK_VAL, a[0], NULL, r);
+  (void)a; (void)n; (void)r;
+  uint8_t kv = (uint8_t)GK_VAL;
+  Val nv = a[0];
+  void *mv = NULL;
+  GcRoots *rv = r;
+  if (!IS_INT(nv) || (AS_INT(nv) < 0)) {
+    vm_error("grow: expected non-negative int length");
+  }
+  uint32_t n_1 = (uint32_t)AS_INT(nv);
+  ObjGrow *g = grow_new(kv, n_1, mv, rv);
+  g->len = n_1;
+  return MKPTR(g);
 }
 
 Val gb_push_fn(Val *a, int n, GcRoots *r) {
+  (void)n;
   grow_push_raw(a[0], a[1], r);
   return V_NIL;
 }
 
 static Val gb_pop(Val *a, int n, GcRoots *r) {
-  ObjGrow *g = as_grow(a[0], "pop from");
+  (void)n; (void)r;
+  Val vv = a[0];
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+    vm_error("attempt to %s a non-grow value", "pop from");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
   if (g->len == 0) {
     vm_error("grow: pop from empty grow");
   }
@@ -885,7 +1491,7 @@ static Val gb_pop(Val *a, int n, GcRoots *r) {
     case GK_U8: {
       uint8_t *p = (uint8_t *)g->data;
       Val out = MKINT((int32_t)(int32_t)p[i]);
-      p[i] = 0;
+      p[i] = (uint8_t)0;
       return out;
     }
     case GK_I32: {
@@ -912,6 +1518,7 @@ static Val gb_pop(Val *a, int n, GcRoots *r) {
 }
 
 static Val gb_collect(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n;
   if ((r != NULL) && (gc_enabled != 0)) {
     gc_collect(r);
   }
@@ -941,492 +1548,52 @@ ObjTable *grow_init(void) {
   return t;
 }
 
-int type_prim_id(Val ty) {
-  if (!(IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE))) {
-    return -1;
-  }
-  ObjTable *t = (ObjTable *)AS_PTR(ty);
-  for (int i = 0; i < (TY_CPTR + 1); i++) {
-    if (g_prim_types[i] == t) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-uint32_t type_table_to_shape(ObjTable *t) {
-  uint32_t tsh = t->h.aux;
-  uint32_t nf = shape_nfields(tsh);
-  uint32_t out = 0;
-  for (uint32_t i = (uint32_t)0; i < nf; i++) {
-    uint32_t sym = shape_field_sym(tsh, (int)i);
-    Val fv = (i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE];
-    int tid = type_prim_id(fv);
-    int tg = FT_ANY;
-    switch (tid) {
-      case TY_INT: {
-        tg = TG_INT;
-        break;
-      }
-      case TY_DBL: {
-        tg = TG_DBL;
-        break;
-      }
-      case TY_BOOL: {
-        tg = TG_BOOL;
-        break;
-      }
-      case TY_NIL: {
-        tg = TG_NIL;
-        break;
-      }
-      case TY_FN: {
-        tg = TG_CLOSURE;
-        break;
-      }
-      case TY_TABLE: {
-        tg = TG_TABLE;
-        break;
-      }
-      case TY_GROW: case TY_STR: {
-        tg = TG_GROW;
-        break;
-      }
-      case TY_ACTOR: {
-        tg = TG_ACTOR;
-        break;
-      }
-      case TY_CPTR: {
-        tg = TG_CPTR;
-        break;
-      }
-      default: {
-        if ((tid < 0) && IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_TABLE)) {
-          tg = TG_TABLE;
-        }
-      }
-    }
-    out = shape_child(out, sym, tg);
-  }
-  return out;
-}
-
-static ObjTable *mk_prim_type(int id, const char *name) {
-  ObjTable *t = table_new_unrooted();
-  Val tv = MKPTR(t);
-  table_set_slot(&tv, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
-  vm_set_field(t, "id", MKINT((int32_t)id));
-  vm_set_field(t, "name", MKPTR(grow_from_str(name, (uint32_t)strlen(name), NULL)));
-  g_prim_types[id] = t;
-  return t;
-}
-
-static Val type_at_str(Val *a, int n, GcRoots *roots) {
-  if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE)) {
-    Val nm = table_get((ObjTable *)AS_PTR(a[0]), asm_intern_sym("name"));
-    if (nm != V_NIL) {
-      return nm;
-    }
-  }
-  return MKPTR(grow_from_str("<type>", 6, roots));
-}
-
-static Val type_at_call(Val *a, int n, GcRoots *roots) {
-  int tid = type_prim_id(a[0]);
-  if (tid == TY_GROW) {
-    if (n == 1) {
-      return MKPTR(grow_new((uint8_t)GK_EMPTY, 0, NULL, roots));
-    }
-    if (n == 2) {
-      return mk_sized((uint8_t)GK_VAL, a[1], NULL, roots);
-    }
-    vm_error("grow: expected 0 or 1 argument");
-  }
-  if ((tid == TY_CPTR) && (n == 1)) {
-    return MKCPTR(NULL);
-  }
-  if (n != 2) {
-    vm_error("wrong number of arguments to type constructor (expected 1, got %d)", n - 1);
-  }
-  Val x = a[1];
-  switch (tid) {
-    case TY_INT: {
-      if (IS_INT(x)) {
-        return x;
-      }
-      if (IS_DBL(x)) {
-        return MKINT((int32_t)(int32_t)val_todbl(x));
-      }
-      if ((x == V_TRUE) || (x == V_FALSE)) {
-        return MKINT((int32_t)((x == V_TRUE) ? 1 : 0));
-      }
-      vm_error("int: cannot convert value to int");
-      break;
-    }
-    case TY_DBL: {
-      if (IS_INT(x) || IS_DBL(x)) {
-        return val_mkdbl(val_todbl(x));
-      }
-      vm_error("dbl: cannot convert value to dbl");
-      break;
-    }
-    case TY_BOOL: {
-      return MKBOOL(!IS_FALSY(x));
-    }
-    case TY_STR: {
-      Val s = vm_to_str(x, roots);
-      if (IS_PTR(s) && (((ObjHeader *)AS_PTR(s))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(s))->h.aux == GK_U8)) {
-        return s;
-      }
-      char buf[64];
-      vm_format(s, buf, sizeof(buf));
-      return MKPTR(grow_from_str(buf, (uint32_t)strlen(buf), roots));
-    }
-    case TY_VAL: {
-      return x;
-    }
-    case TY_CPTR: {
-      if (IS_CPTR(x)) {
-        return x;
-      }
-      if (x == V_NIL) {
-        return MKCPTR(NULL);
-      }
-      if (IS_PTR(x) && (((ObjHeader *)AS_PTR(x))->type == OBJ_GROW)) {
-        return MKCPTR(((ObjGrow *)AS_PTR(x))->data);
-      }
-      if (IS_INT(x) || IS_DBL(x)) {
-        return MKCPTR((void *)(uintptr_t)(IS_INT(x) ? (int64_t)AS_INT(x) : (int64_t)val_todbl(x)));
-      }
-      vm_error("cptr: expected nil, grow, str, int, or cptr");
-      break;
-    }
-    default: {
-      vm_error("type is not callable as a constructor");
-    }
-  }
-  return V_NIL;
-}
-
-static void uemit(uint16_t *code, uint32_t *n, int op, int k, int32_t a) {
-  int kind = (int)bc_info[op].kind;
-  bool wide = ((kind == ARG_I) || (kind == ARG_J)) ? ((a < -128) || (a > 127)) : (a > 255);
-  if (wide) {
-    code[n[0]] = (uint16_t)((BC_EXT << 8) | (int)(((uint32_t)a >> 8) & 255));
-    n[0] = n[0] + 1;
-  }
-  code[n[0]] = (uint16_t)(((op + k) << 8) | (int)((uint32_t)a & 255));
-  n[0] = n[0] + 1;
-}
-
-static uint32_t payload_sym(int i) {
-  char b[8];
-  snprintf(b, sizeof(b), "_%d", i);
-  return asm_intern_sym(b);
-}
-
-static Val union_check_fn(Val *a, int n, GcRoots *roots) {
-  if (!(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_TABLE))) {
-    return V_FALSE;
-  }
-  ObjTable *vm = shape_meta(((ObjTable *)AS_PTR(a[1]))->h.aux);
-  if (vm == NULL) {
-    return V_FALSE;
-  }
-  return MKBOOL(table_get(vm, asm_intern_sym("_union")) == a[0]);
-}
-
-static Val variant_check_fn(Val *a, int n, GcRoots *roots) {
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE)) || !(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_TABLE))) {
-    return V_FALSE;
-  }
-  Val im = table_get((ObjTable *)AS_PTR(a[0]), asm_intern_sym("_inst_meta"));
-  ObjTable *vm = shape_meta(((ObjTable *)AS_PTR(a[1]))->h.aux);
-  return MKBOOL((vm != NULL) && (MKPTR(vm) == im));
-}
-
-static Val union_str_fn(Val *a, int n, GcRoots *roots) {
-  return MKPTR(grow_from_str("<union>", 7, roots));
-}
-
-static Val variant_str_fn(Val *a, int n, GcRoots *roots) {
-  ObjTable *t = (ObjTable *)AS_PTR(a[0]);
-  ObjTable *vm = shape_meta(t->h.aux);
-  Val tagv = (vm != NULL) ? table_get(vm, asm_intern_sym("_tag")) : V_NIL;
-  Val arfv = (vm != NULL) ? table_get(vm, asm_intern_sym("_arity")) : MKINT((int32_t)0);
-  int ar = IS_INT(arfv) ? (int)AS_INT(arfv) : 0;
-  if ((ar == 0) && IS_PTR(tagv) && (((ObjHeader *)AS_PTR(tagv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tagv))->h.aux == GK_U8)) {
-    return tagv;
-  }
-  const char *tname = (IS_PTR(tagv) && (((ObjHeader *)AS_PTR(tagv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tagv))->h.aux == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(tagv))->data : (const char *)"<variant>";
-  Val out = MKPTR(grow_from_str(tname, (uint32_t)strlen(tname), roots));
-  GcRoots ro = { .regs = &out, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-  if (roots != NULL) {
-    gc_push_roots(&ro);
-  }
-  out = concat_two_raw(out, MKPTR(grow_from_str("(", 1, roots)), roots);
-  for (int i = 0; i < ar; i++) {
-    if (i > 0) {
-      out = concat_two_raw(out, MKPTR(grow_from_str(", ", 2, roots)), roots);
-    }
-    Val fv = table_get(t, payload_sym(i));
-    out = concat_two_raw(out, vm_to_str(fv, roots), roots);
-  }
-  out = concat_two_raw(out, MKPTR(grow_from_str(")", 1, roots)), roots);
-  if (roots != NULL) {
-    gc_pop_roots();
-  }
-  return out;
-}
-
-static Val variant_eq_fn(Val *a, int n, GcRoots *roots) {
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE)) || !(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_TABLE))) {
-    return V_FALSE;
-  }
-  ObjTable *ta = (ObjTable *)AS_PTR(a[0]);
-  ObjTable *tb = (ObjTable *)AS_PTR(a[1]);
-  ObjTable *ma = shape_meta(ta->h.aux);
-  ObjTable *mb = shape_meta(tb->h.aux);
-  if ((ma == NULL) || (ma != mb)) {
-    return V_FALSE;
-  }
-  Val arfv = table_get(ma, asm_intern_sym("_arity"));
-  int ar = IS_INT(arfv) ? (int)AS_INT(arfv) : 0;
-  for (int i = 0; i < ar; i++) {
-    uint32_t sym = payload_sym(i);
-    if (vm_vals_eq(table_get(ta, sym), table_get(tb, sym), roots) == 0) {
-      return V_FALSE;
-    }
-  }
-  return V_TRUE;
-}
-
-static Val union_fallback_fn(Val *a, int n, GcRoots *roots) {
-  Val self = a[0];
-  Val h = a[1];
-  if (!(IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_TABLE))) {
-    vm_error("union switch expects a handler table");
-  }
-  Val under = table_get((ObjTable *)AS_PTR(h), asm_intern_sym("_"));
-  if (under != V_NIL) {
-    if (IS_PTR(under) && (((ObjHeader *)AS_PTR(under))->type == OBJ_CLOSURE)) {
-      ObjClosure *clo = (ObjClosure *)AS_PTR(under);
-      Proto *q = clo->proto;
-      if (q->nargs == 0) {
-        return vm_call_closure(clo, NULL, 0, roots);
-      }
-      if (q->nargs == 1) {
-        return vm_call_closure(clo, &self, 1, roots);
-      }
-      vm_error("union fallback handler '_' must take 0 or 1 argument");
-    }
-    return under;
-  }
-  ObjTable *vm = (IS_PTR(self) && (((ObjHeader *)AS_PTR(self))->type == OBJ_TABLE)) ? shape_meta(((ObjTable *)AS_PTR(self))->h.aux) : (ObjTable *)NULL;
-  Val tagv = (vm != NULL) ? table_get(vm, asm_intern_sym("_tag")) : V_NIL;
-  const char *tn = (IS_PTR(tagv) && (((ObjHeader *)AS_PTR(tagv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tagv))->h.aux == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(tagv))->data : (const char *)"?";
-  vm_error("union switch: missing handler for '%s'", tn);
-  return V_NIL;
-}
-
-static Proto *mk_variant_ctor_proto(const char *vname, int arity, const Val *pty, ObjTable *inst_meta) {
-  Proto *p = (Proto *)calloc(1, sizeof(Proto));
-  snprintf(p->name, sizeof(p->name), "ctor_%s", vname);
-  p->nargs = (uint8_t)(1 + arity);
-  p->nlocals = 0;
-  p->nconsts = (uint32_t)(arity + 1);
-  p->consts = (Val *)calloc((size_t)p->nconsts, sizeof(Val));
-  for (int i = 0; i < arity; i++) {
-    p->consts[i] = pty[i];
-  }
-  p->consts[arity] = MKPTR(inst_meta);
-  uint16_t buf[128];
-  uint32_t n = 0;
-  for (int i = 0; i < arity; i++) {
-    if (type_prim_id(pty[i]) == TY_VAL) {
-      continue;
-    }
-    uemit(buf, &n, BC_PUSH_R, 1 + i, 0);
-    uemit(buf, &n, BC_PUSH_K, 0, (int32_t)i);
-    uemit(buf, &n, BC_CHECK, 0, 0);
-    uemit(buf, &n, BC_DROP, 0, 0);
-  }
-  uemit(buf, &n, BC_NEWOBJ, 0, 0);
-  for (int i = 0; i < arity; i++) {
-    uemit(buf, &n, BC_DUP, 0, 0);
-    uemit(buf, &n, BC_PUSH_R, 1 + i, 0);
-    uemit(buf, &n, BC_SETF, 0, (int32_t)payload_sym(i));
-  }
-  uemit(buf, &n, BC_DUP, 0, 0);
-  uemit(buf, &n, BC_PUSH_K, 0, (int32_t)arity);
-  uemit(buf, &n, BC_SETF, 0, (int32_t)SYM_META);
-  uemit(buf, &n, BC_POP_R, 0, 0);
-  uemit(buf, &n, BC_RET, 0, 0);
-  p->code = (uint16_t *)malloc(sizeof(uint16_t) * (size_t)n);
-  memcpy(p->code, buf, sizeof(uint16_t) * (size_t)n);
-  p->ncode = n;
-  return asm_register_proto(p);
-}
-
-static Proto *mk_variant_dispatch_proto(const char *vname, uint32_t vsym, int arity) {
-  Proto *p = (Proto *)calloc(1, sizeof(Proto));
-  snprintf(p->name, sizeof(p->name), "case_%s", vname);
-  p->nargs = 2;
-  p->nlocals = 1;
-  p->nconsts = 1;
-  p->consts = (Val *)calloc(1, sizeof(Val));
-  p->consts[0] = MKPTR(g_union_fallback_clo);
-  uint16_t buf[128];
-  uint32_t n = 0;
-  uemit(buf, &n, BC_PUSH_R, 1, 0);
-  uemit(buf, &n, BC_GETF, 0, (int32_t)vsym);
-  uemit(buf, &n, BC_DUP, 0, 0);
-  uemit(buf, &n, BC_PUSH_NIL, 0, 0);
-  uemit(buf, &n, BC_EQ_S, 0, 0);
-  uint32_t jt_pc = n;
-  uemit(buf, &n, BC_JT, 0, 0);
-  uemit(buf, &n, BC_POP_L, 0, 0);
-  for (int i = arity; i-- > 0; ) {
-    uemit(buf, &n, BC_PUSH_R, 0, 0);
-    uemit(buf, &n, BC_GETF, 0, (int32_t)payload_sym(i));
-    uemit(buf, &n, BC_POP_R, i, 0);
-  }
-  uemit(buf, &n, BC_PUSH_L, 0, 0);
-  uemit(buf, &n, BC_CALL_S, 0, (int32_t)arity);
-  uemit(buf, &n, BC_RET, 0, 0);
-  uint32_t fb_pc = n;
-  buf[jt_pc] = (uint16_t)((BC_JT << 8) | (int)((fb_pc - (jt_pc + 1)) & 255));
-  uemit(buf, &n, BC_DROP, 0, 0);
-  uemit(buf, &n, BC_PUSH_K, 0, 0);
-  uemit(buf, &n, BC_CALL_S, 0, 2);
-  uemit(buf, &n, BC_RET, 0, 0);
-  p->code = (uint16_t *)malloc(sizeof(uint16_t) * (size_t)n);
-  memcpy(p->code, buf, sizeof(uint16_t) * (size_t)n);
-  p->ncode = n;
-  return asm_register_proto(p);
-}
-
-static int unpack_variant_types(Val sv, Val *out_pty) {
-  if ((sv == V_NIL) || (type_prim_id(sv) == TY_VOID)) {
-    return 0;
-  }
-  if (IS_PTR(sv) && (((ObjHeader *)AS_PTR(sv))->type == OBJ_TABLE) && (shape_meta(((ObjTable *)AS_PTR(sv))->h.aux) == g_arrow_meta)) {
-    sv = table_get((ObjTable *)AS_PTR(sv), asm_intern_sym("in"));
-    if ((sv == V_NIL) || (type_prim_id(sv) == TY_VOID)) {
-      return 0;
-    }
-  }
-  if (IS_PTR(sv) && (((ObjHeader *)AS_PTR(sv))->type == OBJ_GROW)) {
-    ObjGrow *g = (ObjGrow *)AS_PTR(sv);
-    if (g->len > 7) {
-      vm_error("union variant cannot have more than 7 payload fields");
-    }
-    for (uint32_t i = (uint32_t)0; i < g->len; i++) {
-      out_pty[i] = grow_geti_raw(sv, MKINT((int32_t)(int32_t)i), NULL);
-    }
-    return (int)g->len;
-  }
-  out_pty[0] = sv;
-  return 1;
-}
-
-Val vm_union_fn(Val *a, int n, GcRoots *roots) {
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE))) {
-    vm_error("union: expected a table of variants");
-  }
-  ObjTable *spec = (ObjTable *)AS_PTR(a[0]);
-  if (g_prog != NULL) {
-    g_prog->has_meta = 1;
-  }
-  ObjTable *u = table_new_unrooted();
-  Val uv = MKPTR(u);
-  table_set_slot(&uv, SYM_META, MKPTR(g_union_meta), NULL, NULL, 0, 0);
-  uint32_t sh = spec->h.aux;
-  uint32_t nf = shape_nfields(sh);
-  for (uint32_t i = (uint32_t)0; i < nf; i++) {
-    uint32_t sym = shape_field_sym(sh, (int)i);
-    const char *vname = ((g_prog != NULL) && (sym < g_prog->nsyms)) ? (const char *)g_prog->syms[sym] : (const char *)"V";
-    Val pty[7];
-    int arity = unpack_variant_types((i < TABLE_INLINE) ? spec->slot[i] : spec->ext->v[i - TABLE_INLINE], pty);
-    ObjTable *inst_meta = table_new_unrooted();
-    Proto *disp_p = mk_variant_dispatch_proto(vname, sym, arity);
-    vm_set_field(inst_meta, "_union", uv);
-    vm_set_field(inst_meta, "_tag", MKPTR(grow_from_str(vname, (uint32_t)strlen(vname), NULL)));
-    vm_set_field(inst_meta, "_arity", MKINT((int32_t)arity));
-    vm_set_field(inst_meta, "@call", MKPTR(disp_p->closure));
-    vm_set_field(inst_meta, "@str", MKPTR(g_variant_str_clo));
-    vm_set_field(inst_meta, "@eq", MKPTR(g_variant_eq_clo));
-    ObjTable *ctor_meta = table_new_unrooted();
-    Proto *ctor_p = mk_variant_ctor_proto(vname, arity, pty, inst_meta);
-    vm_set_field(ctor_meta, "@call", MKPTR(ctor_p->closure));
-    vm_set_field(ctor_meta, "@check", MKPTR(g_variant_check_clo));
-    vm_set_field(ctor_meta, "@str", (g_type_meta != NULL) ? table_get(g_type_meta, SYM_AT_STR) : V_NIL);
-    ObjTable *ctor = table_new_unrooted();
-    Val cv = MKPTR(ctor);
-    table_set_slot(&cv, SYM_META, MKPTR(ctor_meta), NULL, NULL, 0, 0);
-    vm_set_field(ctor, "_inst_meta", MKPTR(inst_meta));
-    vm_set_field(ctor, "name", MKPTR(grow_from_str(vname, (uint32_t)strlen(vname), NULL)));
-    table_set_slot(&uv, sym, cv, NULL, NULL, 0, 0);
-  }
-  return uv;
-}
-
 Proto *grow_iter_proto(void) {
   if (g_grow_iter_p != NULL) {
     return g_grow_iter_p;
   }
-  gc_immortal_begin();
-  Proto *sp = (Proto *)calloc(1, sizeof(Proto));
-  snprintf(sp->name, sizeof(sp->name), "@grow_step");
-  sp->nargs = 1;
-  sp->nlocals = 0;
-  sp->nupv = 1;
-  uint16_t sb[32];
-  uint32_t sn = 0;
-  uint32_t sym_len = asm_intern_sym("len");
-  uemit(sb, &sn, BC_PUSH_R, 0, 0);
-  uemit(sb, &sn, BC_GETU, 0, 0);
-  uemit(sb, &sn, BC_GETF, 0, (int32_t)sym_len);
-  uemit(sb, &sn, BC_LT_S, 0, 0);
-  uint32_t jf_pc = sn;
-  uemit(sb, &sn, BC_JF, 0, 0);
-  uemit(sb, &sn, BC_GETU, 0, 0);
-  uemit(sb, &sn, BC_PUSH_R, 0, 0);
-  uemit(sb, &sn, BC_GETI, 0, 0);
-  uemit(sb, &sn, BC_POP_R, 1, 0);
-  uemit(sb, &sn, BC_INC_R, 0, 0);
-  uemit(sb, &sn, BC_RET_N, 0, 2);
-  uint32_t stop_pc = sn;
-  sb[jf_pc] = (uint16_t)((BC_JF << 8) | (int)((stop_pc - (jf_pc + 1)) & 255));
-  uemit(sb, &sn, BC_RET_N, 0, 0);
-  sp->code = (uint16_t *)malloc(sizeof(uint16_t) * (size_t)sn);
-  memcpy(sp->code, sb, sizeof(uint16_t) * (size_t)sn);
-  sp->ncode = sn;
-  g_grow_step_p = asm_register_proto(sp);
-  g_grow_step_p->shape_pure = 1;
-  Proto *ip = (Proto *)calloc(1, sizeof(Proto));
-  snprintf(ip->name, sizeof(ip->name), "@grow_iter");
-  ip->nargs = 1;
-  ip->nlocals = 0;
-  ip->nupv = 0;
-  ip->nconsts = 1;
-  ip->consts = (Val *)calloc(1, sizeof(Val));
-  ip->consts[0] = MKPTR(g_grow_step_p->closure);
-  uint16_t ib[32];
-  uint32_t in_ = 0;
-  uemit(ib, &in_, BC_NEWCLO, 0, 0);
-  uemit(ib, &in_, BC_DUP, 0, 0);
-  uemit(ib, &in_, BC_PUSH_R, 0, 0);
-  uemit(ib, &in_, BC_SETU, 0, 0);
-  uemit(ib, &in_, BC_POP_R, 0, 0);
-  uemit(ib, &in_, BC_MOVI_R, 1, 0);
-  uemit(ib, &in_, BC_RET_N, 0, 2);
-  ip->code = (uint16_t *)malloc(sizeof(uint16_t) * (size_t)in_);
-  memcpy(ip->code, ib, sizeof(uint16_t) * (size_t)in_);
-  ip->ncode = in_;
-  g_grow_iter_p = asm_register_proto(ip);
-  g_grow_iter_p->shape_pure = 1;
-  gc_immortal_end();
+  pthread_mutex_t *mp = &g_iter_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  if (g_grow_iter_p == NULL) {
+    gc_immortal_begin();
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+    t_unwind = &unw_1;
+    int sf = asm_fn_open("@grow_step", 1, 1, 0, 0);
+    asm_fn_opr(sf, BC_PUSH_R, 0, 0);
+    asm_fn_op(sf, BC_GETU, 0);
+    asm_fn_op(sf, BC_GETF, (int32_t)FSYM_LEN);
+    asm_fn_op(sf, BC_LT_S, 0);
+    asm_fn_jmp(sf, BC_JF, 0);
+    asm_fn_op(sf, BC_GETU, 0);
+    asm_fn_opr(sf, BC_PUSH_R, 0, 0);
+    asm_fn_op(sf, BC_GETI, 0);
+    asm_fn_opr(sf, BC_POP_R, 1, 0);
+    asm_fn_opr(sf, BC_INC_R, 0, 0);
+    asm_fn_op(sf, BC_RET_N, 2);
+    asm_fn_bind(sf, 0);
+    asm_fn_op(sf, BC_RET_N, 0);
+    g_grow_step_p = asm_fn_finish(sf, 0);
+    g_grow_step_p->shape_pure = 1;
+    jit_attach_proto(g_grow_step_p);
+    int itf = asm_fn_open("@grow_iter", 1, 0, 0, 0);
+    uint32_t k0 = asm_fn_const_val(itf, MKPTR(g_grow_step_p->closure));
+    asm_fn_op(itf, BC_NEWCLO, (int32_t)k0);
+    asm_fn_op(itf, BC_DUP, 0);
+    asm_fn_opr(itf, BC_PUSH_R, 0, 0);
+    asm_fn_op(itf, BC_SETU, 0);
+    asm_fn_opr(itf, BC_POP_R, 0, 0);
+    asm_fn_opr(itf, BC_MOVI_R, 1, 0);
+    asm_fn_op(itf, BC_RET_N, 2);
+    g_grow_iter_p = asm_fn_finish(itf, 0);
+    g_grow_iter_p->shape_pure = 1;
+    jit_attach_proto(g_grow_iter_p);
+    t_unwind = unw_1.prev;
+    gc_immortal_end();
+  }
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
   return g_grow_iter_p;
 }
 
@@ -1461,843 +1628,91 @@ Val vm_iter_init(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_
   return V_NIL;
 }
 
-void *vm_nl_mark(void) {
-  return (void *)nl_top;
-}
-
-void vm_nl_reset(void *p) {
-  nl_top = (NlRec *)p;
-}
-
-static void nl_enter(NlRec *rec, Val token, Val defers, int trap) {
-  memset(rec, 0, sizeof(NlRec));
-  rec->token = token;
-  rec->defers = defers;
-  rec->trap = trap;
-  rec->cf = g_vm.cf;
-  rec->roots = gc_roots_mark();
-  rec->r7 = g_r7;
-  gc_sstack_mark(rec->sstk);
-  rec->sym = sym_nl_save();
-  rec->prev = nl_top;
-  nl_top = rec;
-}
-
-static void nl_restore(NlRec *rec) {
-  g_vm.cf = rec->cf;
-  gc_roots_reset(rec->roots);
-  g_r7 = rec->r7;
-  gc_sstack_reset(rec->sstk);
-  nl_top = rec->prev;
-  sym_nl_restore(rec->sym);
-}
-
-static int nl_pending(NlRec *rec) {
-  return (int)(IS_PTR(rec->defers) && (((ObjHeader *)AS_PTR(rec->defers))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(rec->defers))->len > 0));
-}
-
-__attribute__((noreturn)) static void nl_unwind(Val token, Val v) {
-  NlRec *r = nl_top;
-  while (r != NULL) {
-    if ((r->trap != 0) || (r->token == token) || (nl_pending(r) != 0)) {
-      r->v = v;
-      r->target = token;
-      longjmp(r->jb, 1);
-    }
-    r = r->prev;
+static inline Chars Chars_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (Chars){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
   }
-  vm_error("return from a function that has already returned");
+  const size_t nbytes = (size_t)cap * sizeof(char);
+  char *data = NULL;
+  if (stk < 0) {
+    data = (char *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (char *)cstk_alloc(stk, nbytes);
+  }
+  return (Chars){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
 }
 
-static void nl_run_defers(Val defers, Val keep0, Val keep1, GcRoots *r) {
-  if (!(IS_PTR(defers) && (((ObjHeader *)AS_PTR(defers))->type == OBJ_GROW))) {
+static inline void Chars_push_slice(Chars *g, const char *p, int32_t n) {
+  if (n > (int32_t)0) {
+    Chars_reserve(g, g->len + n);
+    memmove(g->data + g->len, p, (size_t)n * sizeof(char));
+    g->len = g->len + n;
+  }
+}
+
+static inline const char *Chars_cstr(Chars *g) {
+  Chars_reserve(g, g->len + (int32_t)1);
+  g->data[g->len] = 0;
+  return (const char *)g->data;
+}
+
+static inline void Chars_reserve(Chars *g, int32_t n) {
+  if (n > g->cap) {
+    Chars_grow(g, n);
+  }
+}
+
+__attribute__((noinline)) static void Chars_grow(Chars *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
     return;
   }
-  Val keep[3] = { keep0, keep1, defers };
-  GcRoots kr = { .regs = keep, .mask = 7, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-  gc_push_roots(&kr);
-  uint32_t saved_n = g_vm.nrets;
-  Val saved_rets[8];
-  memcpy(saved_rets, g_vm.rets, sizeof(saved_rets));
-  ObjGrow *g = (ObjGrow *)AS_PTR(defers);
-  while (g->len > 0) {
-    Val f = grow_geti_raw(keep[2], MKINT((int32_t)(int32_t)(g->len - 1)), NULL);
-    g->len = g->len - 1;
-    if (IS_PTR(f) && (((ObjHeader *)AS_PTR(f))->type == OBJ_CLOSURE)) {
-      vm_call_closure((ObjClosure *)AS_PTR(f), NULL, 0, r);
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(char);
+  if (g->stk < 0) {
+    char *nd = (char *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(char) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
     }
   }
-  g_vm.nrets = saved_n;
-  memcpy(g_vm.rets, saved_rets, sizeof(saved_rets));
-  gc_pop_roots();
-}
-
-static Val vm_scope_builtin(Val *a, int n, GcRoots *r) {
-  NlRec rec;
-  nl_enter(&rec, a[0], a[1], 0);
-  if (setjmp(rec.jb) == 0) {
-    Val res = vm_call_closure((ObjClosure *)AS_PTR(a[2]), NULL, 0, r);
-    nl_top = rec.prev;
-    nl_run_defers(rec.defers, res, V_NIL, r);
-    return res;
-  }
-  nl_restore(&rec);
-  nl_run_defers(rec.defers, rec.v, rec.target, r);
-  if (rec.target == rec.token) {
-    g_vm.nrets = 1;
-    return rec.v;
-  }
-  nl_unwind(rec.target, rec.v);
-  return V_NIL;
-}
-
-static Val vm_return_to_builtin(Val *a, int n, GcRoots *r) {
-  nl_unwind(a[0], a[1]);
-  return V_NIL;
-}
-
-static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r) {
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_CLOSURE))) {
-    vm_error("@.trap_return: expected closure, got %s", val_type_name(a[0]));
-  }
-  NlRec rec;
-  nl_enter(&rec, V_NIL, V_NIL, 1);
-  Val res = V_NIL;
-  int returned = 0;
-  if (setjmp(rec.jb) == 0) {
-    Val arg[1] = { a[1] };
-    res = vm_call_closure((ObjClosure *)AS_PTR(a[0]), arg, 1, r);
-    nl_top = rec.prev;
-  } else {
-    nl_restore(&rec);
-    res = rec.v;
-    returned = 1;
-  }
-  ObjTable *t = table_new_unrooted();
-  vm_set_field(t, "returned", (returned != 0) ? V_TRUE : V_FALSE);
-  vm_set_field(t, "value", res);
-  g_vm.nrets = 1;
-  return MKPTR(t);
-}
-
-static Val apply_arg(Val self, int nself, Val *a, int nfront, Val lst, int i) {
-  if (i < nself) {
-    return self;
-  }
-  if (i < (nself + nfront)) {
-    return a[1 + i - nself];
-  }
-  return grow_geti_raw(lst, MKINT((int32_t)(int32_t)(i - nself - nfront)), NULL);
-}
-
-static Val vm_apply_builtin(Val *a, int n, GcRoots *r) {
-  if (n < 2) {
-    vm_error("@.apply: needs a function and a list");
-  }
-  Val f = a[0];
-  Val lst = a[n - 1];
-  if (!(IS_PTR(lst) && (((ObjHeader *)AS_PTR(lst))->type == OBJ_GROW))) {
-    vm_error("`xs...` spreads a list, got %s", val_type_name(lst));
-  }
-  Val self = V_NIL;
-  int nself = 0;
-  if (IS_PTR(f) && (((ObjHeader *)AS_PTR(f))->type == OBJ_TABLE)) {
-    ObjTable *m = shape_meta(((ObjTable *)AS_PTR(f))->h.aux);
-    Val h = (m != NULL) ? table_get(m, SYM_AT_CALL) : V_NIL;
-    if (!(IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE))) {
-      vm_error("attempt to call a table without @call");
-    }
-    self = f;
-    nself = 1;
-    f = h;
-  }
-  if (!(IS_PTR(f) && (((ObjHeader *)AS_PTR(f))->type == OBJ_CLOSURE))) {
-    vm_error("attempt to call %s (not a function)", val_type_name(f));
-  }
-  Proto *q = ((ObjClosure *)AS_PTR(f))->proto;
-  int nfront = n - 2;
-  int nall = nself + nfront + (int)((ObjGrow *)AS_PTR(lst))->len;
-  Val args[9];
-  if (q->over != 0) {
-    int want = 7 + (int)q->over;
-    if (nall != want) {
-      vm_error("wrong number of arguments to %s (expected %d, got %d)", q->name, want, nall);
-    }
-    Val ov = MKPTR(grow_new((uint8_t)GK_VAL, (uint32_t)q->over, NULL, NULL));
-    for (int i = 0; i < nall; i++) {
-      Val v = apply_arg(self, nself, a, nfront, lst, i);
-      if (i < 7) {
-        args[i] = v;
-      } else {
-        grow_push_raw(ov, v, NULL);
-      }
-    }
-    args[7] = ov;
-    return vm_call_closure((ObjClosure *)AS_PTR(f), args, 8, r);
-  }
-  if (nall > 8) {
-    if (q->vararg != 0) {
-      vm_error("more than 8 arguments to %s, which has a rest parameter", q->name);
-    }
-    vm_error("wrong number of arguments to %s (expected %d, got %d)", q->name, (int)q->nargs, nall);
-  }
-  for (int i = 0; i < nall; i++) {
-    args[i] = apply_arg(self, nself, a, nfront, lst, i);
-  }
-  return vm_call_closure((ObjClosure *)AS_PTR(f), args, nall, r);
-}
-
-static Val vm_error_builtin(Val *a, int n, GcRoots *r) {
-  if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW)) {
-    ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
-    vm_error("%.*s", (int)g->len, (const char *)g->data);
-  }
-  vm_error("error");
-  return V_NIL;
-}
-
-static Val vm_same_fn(Val *args, int nargs, GcRoots *r) {
-  return (args[0] == args[1]) ? V_TRUE : V_FALSE;
-}
-
-static Val vm_arity_fn(Val *args, int nargs, GcRoots *r) {
-  if (!(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_CLOSURE))) {
-    vm_error("@.arity: expected a function, got %s", val_type_name(args[0]));
-  }
-  return MKINT((int32_t)(int32_t)((ObjClosure *)AS_PTR(args[0]))->proto->nargs);
-}
-
-static Val vm_sym_name_fn(Val *args, int nargs, GcRoots *r) {
-  if (!IS_INT(args[0])) {
-    vm_error("@.sym_name: expected symbol id");
-  }
-  uint32_t id = (uint32_t)AS_INT(args[0]);
-  if ((g_prog == NULL) || (id >= g_prog->nsyms)) {
-    vm_error("@.sym_name: unknown symbol id");
-  }
-  const char *s = (const char *)g_prog->syms[id];
-  return MKPTR(grow_from_str(s, (uint32_t)strlen(s), r));
-}
-
-static Val vm_fields_fn(Val *args, int nargs, GcRoots *r) {
-  if (!(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_TABLE))) {
-    vm_error("@.fields: expected a table");
-  }
-  ObjTable *t = (ObjTable *)AS_PTR(args[0]);
-  uint32_t sh = t->h.aux;
-  uint32_t nf = shape_nfields(sh);
-  ObjGrow *out = grow_new((uint8_t)GK_VAL, nf, NULL, NULL);
-  Val outv = MKPTR(out);
-  for (uint32_t i = (uint32_t)0; i < nf; i++) {
-    uint32_t sym = shape_field_sym(sh, (int)i);
-    const char *sname = ((g_prog != NULL) && (sym < g_prog->nsyms)) ? (const char *)g_prog->syms[sym] : (const char *)"";
-    ObjTable *e = table_new_unrooted();
-    vm_set_field(e, "sym", MKINT((int32_t)(int32_t)sym));
-    vm_set_field(e, "name", MKPTR(grow_from_str(sname, (uint32_t)strlen(sname), NULL)));
-    vm_set_field(e, "val", (i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE]);
-    grow_push_raw(outv, MKPTR(e), NULL);
-  }
-  return outv;
-}
-
-static Val vm_spread_fn(Val *args, int nargs, GcRoots *r) {
-  if (!(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_TABLE))) {
-    vm_error("spread: destination must be a table");
-  }
-  if (!(IS_PTR(args[1]) && (((ObjHeader *)AS_PTR(args[1]))->type == OBJ_TABLE))) {
-    vm_error("table spread `..` expects a table, got %s", val_type_name(args[1]));
-  }
-  Val dstv = args[0];
-  ObjTable *src = (ObjTable *)AS_PTR(args[1]);
-  uint32_t sh = src->h.aux;
-  uint32_t nf = shape_nfields(sh);
-  for (uint32_t i = (uint32_t)0; i < nf; i++) {
-    table_set_raw(&dstv, shape_field_sym(sh, (int)i), (i < TABLE_INLINE) ? src->slot[i] : src->ext->v[i - TABLE_INLINE], r);
-  }
-  ObjTable *smeta = shape_meta(sh);
-  if (smeta != NULL) {
-    table_set_raw(&dstv, SYM_META, MKPTR(smeta), r);
-  }
-  return V_NIL;
-}
-
-void vm_set_args(int argc, char **argv) {
-  g_script_argc = argc;
-  g_script_argv = argv;
-}
-
-static ObjGrow *as_u8_grow(Val v, const char *what) {
-  if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW))) {
-    vm_error("%s: expected string or byte buffer", what);
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(v);
-  if (g->h.aux == GK_EMPTY) {
-    grow_widen(g, (uint8_t)GK_U8, NULL);
-  }
-  if (g->h.aux != GK_U8) {
-    vm_error("%s: expected u8 buffer / string", what);
-  }
-  return g;
-}
-
-static Val io_buf_fn(Val *a, int n, GcRoots *r) {
-  return MKPTR(grow_new((uint8_t)GK_U8, 256, g_string_meta, NULL));
-}
-
-static Val io_append_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *dst = as_u8_grow(a[0], "@.io.append");
-  ObjGrow *src = as_u8_grow(a[1], "@.io.append");
-  if (src->len > 0) {
-    grow_reserve(dst, dst->len + src->len, NULL);
-    memcpy((uint8_t *)dst->data + dst->len, src->data, (size_t)src->len);
-    dst->len = dst->len + src->len;
-    ((uint8_t *)dst->data)[dst->len] = 0;
-  }
-  return a[0];
-}
-
-static Val io_append_byte_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *dst = as_u8_grow(a[0], "@.io.append_byte");
-  if (!IS_INT(a[1])) {
-    vm_error("@.io.append_byte: expected int");
-  }
-  grow_reserve(dst, dst->len + 1, NULL);
-  ((uint8_t *)dst->data)[dst->len] = (uint8_t)AS_INT(a[1]);
-  dst->len = dst->len + 1;
-  ((uint8_t *)dst->data)[dst->len] = 0;
-  return a[0];
-}
-
-static Val io_append_slice_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *dst = as_u8_grow(a[0], "@.io.append_slice");
-  ObjGrow *src = as_u8_grow(a[1], "@.io.append_slice");
-  int64_t off = IS_INT(a[2]) ? (int64_t)AS_INT(a[2]) : (int64_t)val_todbl(a[2]);
-  int64_t len = IS_INT(a[3]) ? (int64_t)AS_INT(a[3]) : (int64_t)val_todbl(a[3]);
-  if ((off < 0) || (len < 0) || ((uint64_t)(off + len) > (uint64_t)src->len)) {
-    vm_error("@.io.append_slice: out of bounds");
-  }
-  if (len > 0) {
-    grow_reserve(dst, dst->len + (uint32_t)len, NULL);
-    memcpy((uint8_t *)dst->data + dst->len, (uint8_t *)src->data + off, (size_t)len);
-    dst->len = dst->len + (uint32_t)len;
-    ((uint8_t *)dst->data)[dst->len] = 0;
-  }
-  return a[0];
-}
-
-static Val io_read_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *p = as_u8_grow(a[0], "@.io.read");
-  char *path = (char *)malloc((size_t)p->len + 1);
-  if (p->len != 0) {
-    memcpy(path, p->data, (size_t)p->len);
-  }
-  path[p->len] = 0;
-  FILE *fp = fopen(path, "rb");
-  if (fp == NULL) {
-    free(path);
-    vm_error("@.io.read: cannot open file");
-  }
-  fseek(fp, 0, SEEK_END);
-  long sz = ftell(fp);
-  fseek(fp, 0, SEEK_SET);
-  ObjGrow *g = grow_new((uint8_t)GK_U8, (sz > 0) ? (uint32_t)sz : (uint32_t)1, g_string_meta, NULL);
-  if (sz > 0) {
-    if (fread(g->data, 1, (size_t)sz, fp) != (size_t)sz) {
-      fclose(fp);
-      free(path);
-      vm_error("@.io.read: read failed");
-    }
-    g->len = (uint32_t)sz;
-    ((uint8_t *)g->data)[g->len] = 0;
-  }
-  fclose(fp);
-  free(path);
-  return MKPTR(g);
-}
-
-static Val io_write_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *p = as_u8_grow(a[0], "@.io.write");
-  ObjGrow *b = as_u8_grow(a[1], "@.io.write");
-  char *path = (char *)malloc((size_t)p->len + 1);
-  if (p->len != 0) {
-    memcpy(path, p->data, (size_t)p->len);
-  }
-  path[p->len] = 0;
-  size_t tmpcap = (size_t)p->len + 48;
-  char *tmp = (char *)malloc(tmpcap);
-  snprintf(tmp, tmpcap, "%s.%d.%lld.tmp", path, getpid(), (long long)__atomic_fetch_add(&io_write_seq, 1, __ATOMIC_SEQ_CST));
-  FILE *fp = fopen(tmp, "wbx");
-  if (fp == NULL) {
-    free(path);
-    free(tmp);
-    vm_error("@.io.write: cannot open file");
-  }
-  if ((b->len > 0) && (fwrite(b->data, 1, (size_t)b->len, fp) != (size_t)b->len)) {
-    fclose(fp);
-    remove(tmp);
-    free(path);
-    free(tmp);
-    vm_error("@.io.write: write failed");
-  }
-  fclose(fp);
-  if (rename(tmp, path) != 0) {
-    remove(tmp);
-    free(path);
-    free(tmp);
-    vm_error("@.io.write: rename failed");
-  }
-  free(path);
-  free(tmp);
-  return V_NIL;
-}
-
-static Val io_eprint_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *s = as_u8_grow(a[0], "@.io.eprint");
-  if (s->len != 0) {
-    fwrite(s->data, 1, (size_t)s->len, stderr);
-  }
-  fputc(10, stderr);
-  return V_NIL;
-}
-
-static Val io_exit_fn(Val *a, int n, GcRoots *r) {
-  exit(IS_INT(a[0]) ? (int)AS_INT(a[0]) : 1);
-  return V_NIL;
-}
-
-static Val io_str_find_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *hay = as_u8_grow(a[0], "@.io.str_find");
-  ObjGrow *ndl = as_u8_grow(a[1], "@.io.str_find");
-  int32_t st = IS_INT(a[2]) ? AS_INT(a[2]) : (int32_t)0;
-  if (st < 0) {
-    st = 0;
-  }
-  if ((uint32_t)st > hay->len) {
-    return MKINT((int32_t)-1);
-  }
-  if (ndl->len == 0) {
-    return MKINT((int32_t)st);
-  }
-  if (ndl->len > (hay->len - (uint32_t)st)) {
-    return MKINT((int32_t)-1);
-  }
-  const uint8_t *h = (const uint8_t *)hay->data;
-  const uint8_t *p = (const uint8_t *)ndl->data;
-  uint32_t lim = hay->len - ndl->len;
-  for (uint32_t i = (uint32_t)st; i < (lim + 1); i++) {
-    if ((h[i] == p[0]) && (memcmp(h + i, p, (size_t)ndl->len) == 0)) {
-      return MKINT((int32_t)(int32_t)i);
-    }
-  }
-  return MKINT((int32_t)-1);
-}
-
-static Val io_str_sub_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *s = as_u8_grow(a[0], "@.io.str_sub");
-  int64_t st = IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]);
-  int64_t ln = IS_INT(a[2]) ? (int64_t)AS_INT(a[2]) : (int64_t)val_todbl(a[2]);
-  if (st < 0) {
-    st = 0;
-  }
-  if (((uint64_t)st >= (uint64_t)s->len) || (ln <= 0)) {
-    return MKPTR(grow_from_str("", 0, NULL));
-  }
-  if ((uint64_t)(st + ln) > (uint64_t)s->len) {
-    ln = (int64_t)s->len - st;
-  }
-  return MKPTR(grow_from_str((const char *)s->data + st, (uint32_t)ln, NULL));
-}
-
-static Val io_str_replace_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *s = as_u8_grow(a[0], "@.io.str_replace");
-  ObjGrow *pat = as_u8_grow(a[1], "@.io.str_replace");
-  ObjGrow *rep = as_u8_grow(a[2], "@.io.str_replace");
-  if (pat->len == 0) {
-    return a[0];
-  }
-  ObjGrow *out = grow_new((uint8_t)GK_U8, s->len + 16, g_string_meta, NULL);
-  const uint8_t *h = (const uint8_t *)s->data;
-  const uint8_t *p = (const uint8_t *)pat->data;
-  uint32_t i = 0;
-  while (i < s->len) {
-    if (((i + pat->len) <= s->len) && (h[i] == p[0]) && (memcmp(h + i, p, (size_t)pat->len) == 0)) {
-      if (rep->len != 0) {
-        grow_reserve(out, out->len + rep->len, NULL);
-        memcpy((uint8_t *)out->data + out->len, rep->data, (size_t)rep->len);
-        out->len = out->len + rep->len;
-      }
-      i = i + pat->len;
-    } else {
-      grow_reserve(out, out->len + 1, NULL);
-      ((uint8_t *)out->data)[out->len] = h[i];
-      out->len = out->len + 1;
-      i = i + 1;
-    }
-  }
-  ((uint8_t *)out->data)[out->len] = 0;
-  return MKPTR(out);
-}
-
-static Val io_to_int_fn(Val *a, int n, GcRoots *r) {
-  if (IS_INT(a[0])) {
-    return a[0];
-  }
-  if (IS_DBL(a[0])) {
-    return MKINT((int32_t)(int32_t)val_todbl(a[0]));
-  }
-  ObjGrow *s = as_u8_grow(a[0], "@.io.to_int");
-  char buf[64];
-  uint32_t l = (s->len < 63) ? s->len : (uint32_t)63;
-  if (l != 0) {
-    memcpy(buf, s->data, (size_t)l);
-  }
-  buf[l] = 0;
-  return MKINT((int32_t)(int32_t)strtol(buf, NULL, 0));
-}
-
-static Val io_to_upper_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *s = as_u8_grow(a[0], "@.io.to_upper");
-  ObjGrow *o = grow_new((uint8_t)GK_U8, s->len + 1, g_string_meta, NULL);
-  for (uint32_t i = (uint32_t)0; i < s->len; i++) {
-    uint8_t ch = ((uint8_t *)s->data)[i];
-    ((uint8_t *)o->data)[i] = ((ch >= 97) && (ch <= 122)) ? (uint8_t)(ch - 32) : ch;
-  }
-  o->len = s->len;
-  ((uint8_t *)o->data)[o->len] = 0;
-  return MKPTR(o);
-}
-
-static Val io_cstr_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *s = as_u8_grow(a[0], "@.io.cstr");
-  uint64_t off = (uint64_t)(IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]));
-  if (off >= (uint64_t)s->len) {
-    return MKPTR(grow_from_str("", 0, NULL));
-  }
-  const uint8_t *d = (const uint8_t *)s->data + off;
-  uint32_t maxl = s->len - (uint32_t)off;
-  uint32_t l = 0;
-  while ((l < maxl) && (d[l] != 0)) {
-    l = l + 1;
-  }
-  return MKPTR(grow_from_str((const char *)d, l, NULL));
-}
-
-static Val io_hash_fn(Val *a, int n, GcRoots *r) {
-  ObjGrow *s = as_u8_grow(a[0], "@.io.hash");
-  uint32_t h = 2166136261u;
-  const uint8_t *d = (const uint8_t *)s->data;
-  for (uint32_t i = (uint32_t)0; i < s->len; i++) {
-    h = (h ^ (uint32_t)d[i]) * 16777619u;
-  }
-  return MKINT((int32_t)(int32_t)(h & 0x7FFFFFFFu));
-}
-
-static Val io_u16_fn(Val *a, int n, GcRoots *r) {
-  if (((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) < 0) || ((uint64_t)((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) + 2) > (uint64_t)as_u8_grow(a[0], "u16")->len)) {
-    vm_error("@.io: binary read out of bounds");
-  }
-  const uint8_t *p = (const uint8_t *)as_u8_grow(a[0], "u16")->data + (IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]));
-  uint64_t acc = (uint64_t)p[1];
-  uint64_t v = (acc << 8) | (uint64_t)p[0];
-  return MKINT((int32_t)(int32_t)v);
-}
-
-static Val io_u32_fn(Val *a, int n, GcRoots *r) {
-  if (((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) < 0) || ((uint64_t)((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) + 4) > (uint64_t)as_u8_grow(a[0], "u32")->len)) {
-    vm_error("@.io: binary read out of bounds");
-  }
-  const uint8_t *p = (const uint8_t *)as_u8_grow(a[0], "u32")->data + (IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]));
-  uint64_t acc = (uint64_t)p[3];
-  uint64_t v = (((((acc << 8) | (uint64_t)p[2]) << 8) | (uint64_t)p[1]) << 8) | (uint64_t)p[0];
-  uint32_t x = (uint32_t)v;
-  return (x <= (uint32_t)INT32_MAX) ? MKINT((int32_t)(int32_t)x) : val_mkdbl((double)x);
-}
-
-static Val io_i32_fn(Val *a, int n, GcRoots *r) {
-  if (((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) < 0) || ((uint64_t)((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) + 4) > (uint64_t)as_u8_grow(a[0], "i32")->len)) {
-    vm_error("@.io: binary read out of bounds");
-  }
-  const uint8_t *p = (const uint8_t *)as_u8_grow(a[0], "i32")->data + (IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]));
-  uint64_t acc = (uint64_t)p[3];
-  uint64_t v = (((((acc << 8) | (uint64_t)p[2]) << 8) | (uint64_t)p[1]) << 8) | (uint64_t)p[0];
-  return MKINT((int32_t)(int32_t)(uint32_t)v);
-}
-
-static Val io_u64_fn(Val *a, int n, GcRoots *r) {
-  if (((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) < 0) || ((uint64_t)((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) + 8) > (uint64_t)as_u8_grow(a[0], "u64")->len)) {
-    vm_error("@.io: binary read out of bounds");
-  }
-  const uint8_t *p = (const uint8_t *)as_u8_grow(a[0], "u64")->data + (IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]));
-  uint64_t acc = (uint64_t)p[7];
-  uint64_t v = (((((((((((((acc << 8) | (uint64_t)p[6]) << 8) | (uint64_t)p[5]) << 8) | (uint64_t)p[4]) << 8) | (uint64_t)p[3]) << 8) | (uint64_t)p[2]) << 8) | (uint64_t)p[1]) << 8) | (uint64_t)p[0];
-  return (v <= (uint64_t)INT32_MAX) ? MKINT((int32_t)(int32_t)v) : val_mkdbl((double)v);
-}
-
-static Val io_i64_fn(Val *a, int n, GcRoots *r) {
-  if (((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) < 0) || ((uint64_t)((IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1])) + 8) > (uint64_t)as_u8_grow(a[0], "i64")->len)) {
-    vm_error("@.io: binary read out of bounds");
-  }
-  const uint8_t *p = (const uint8_t *)as_u8_grow(a[0], "i64")->data + (IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]));
-  uint64_t acc = (uint64_t)p[7];
-  uint64_t v = (((((((((((((acc << 8) | (uint64_t)p[6]) << 8) | (uint64_t)p[5]) << 8) | (uint64_t)p[4]) << 8) | (uint64_t)p[3]) << 8) | (uint64_t)p[2]) << 8) | (uint64_t)p[1]) << 8) | (uint64_t)p[0];
-  int64_t x = (int64_t)v;
-  return ((x >= (int64_t)INT32_MIN) && (x <= (int64_t)INT32_MAX)) ? MKINT((int32_t)(int32_t)x) : val_mkdbl((double)x);
-}
-
-static Val io_band_fn(Val *a, int n, GcRoots *r) {
-  return MKINT((int32_t)(int32_t)((uint32_t)AS_INT(a[0]) & (uint32_t)AS_INT(a[1])));
-}
-
-static Val io_bor_fn(Val *a, int n, GcRoots *r) {
-  return MKINT((int32_t)(int32_t)((uint32_t)AS_INT(a[0]) | (uint32_t)AS_INT(a[1])));
-}
-
-static Val io_bxor_fn(Val *a, int n, GcRoots *r) {
-  return MKINT((int32_t)(int32_t)((uint32_t)AS_INT(a[0]) ^ (uint32_t)AS_INT(a[1])));
-}
-
-static Val io_bshl_fn(Val *a, int n, GcRoots *r) {
-  return MKINT((int32_t)(int32_t)((uint32_t)AS_INT(a[0]) << ((uint32_t)AS_INT(a[1]) & 31)));
-}
-
-static Val io_bshr_fn(Val *a, int n, GcRoots *r) {
-  return MKINT((int32_t)(int32_t)((uint32_t)AS_INT(a[0]) >> ((uint32_t)AS_INT(a[1]) & 31)));
-}
-
-static ObjTable *io_init(void) {
-  ObjTable *io = table_new_unrooted();
-  vm_set_field(io, "buf", MKPTR(vm_mk_builtin("@.io.buf", 0, (BuiltinFn)io_buf_fn, 1)));
-  vm_set_field(io, "append", MKPTR(vm_mk_builtin("@.io.append", 2, (BuiltinFn)io_append_fn, 1)));
-  vm_set_field(io, "append_byte", MKPTR(vm_mk_builtin("@.io.append_byte", 2, (BuiltinFn)io_append_byte_fn, 1)));
-  vm_set_field(io, "append_slice", MKPTR(vm_mk_builtin("@.io.append_slice", 4, (BuiltinFn)io_append_slice_fn, 1)));
-  vm_set_field(io, "read", MKPTR(vm_mk_builtin("@.io.read", 1, (BuiltinFn)io_read_fn, 0)));
-  vm_set_field(io, "write", MKPTR(vm_mk_builtin("@.io.write", 2, (BuiltinFn)io_write_fn, 0)));
-  vm_set_field(io, "eprint", MKPTR(vm_mk_builtin("@.io.eprint", 1, (BuiltinFn)io_eprint_fn, 0)));
-  vm_set_field(io, "exit", MKPTR(vm_mk_builtin("@.io.exit", 1, (BuiltinFn)io_exit_fn, 0)));
-  vm_set_field(io, "str_find", MKPTR(vm_mk_builtin("@.io.str_find", 3, (BuiltinFn)io_str_find_fn, 1)));
-  vm_set_field(io, "str_sub", MKPTR(vm_mk_builtin("@.io.str_sub", 3, (BuiltinFn)io_str_sub_fn, 1)));
-  vm_set_field(io, "str_replace", MKPTR(vm_mk_builtin("@.io.str_replace", 3, (BuiltinFn)io_str_replace_fn, 1)));
-  vm_set_field(io, "to_int", MKPTR(vm_mk_builtin("@.io.to_int", 1, (BuiltinFn)io_to_int_fn, 1)));
-  vm_set_field(io, "to_upper", MKPTR(vm_mk_builtin("@.io.to_upper", 1, (BuiltinFn)io_to_upper_fn, 1)));
-  vm_set_field(io, "cstr", MKPTR(vm_mk_builtin("@.io.cstr", 2, (BuiltinFn)io_cstr_fn, 1)));
-  vm_set_field(io, "hash", MKPTR(vm_mk_builtin("@.io.hash", 1, (BuiltinFn)io_hash_fn, 1)));
-  vm_set_field(io, "u16", MKPTR(vm_mk_builtin("@.io.u16", 2, (BuiltinFn)io_u16_fn, 1)));
-  vm_set_field(io, "u32", MKPTR(vm_mk_builtin("@.io.u32", 2, (BuiltinFn)io_u32_fn, 1)));
-  vm_set_field(io, "i32", MKPTR(vm_mk_builtin("@.io.i32", 2, (BuiltinFn)io_i32_fn, 1)));
-  vm_set_field(io, "u64", MKPTR(vm_mk_builtin("@.io.u64", 2, (BuiltinFn)io_u64_fn, 1)));
-  vm_set_field(io, "i64", MKPTR(vm_mk_builtin("@.io.i64", 2, (BuiltinFn)io_i64_fn, 1)));
-  vm_set_field(io, "band", MKPTR(vm_mk_builtin("@.io.band", 2, (BuiltinFn)io_band_fn, 1)));
-  vm_set_field(io, "bor", MKPTR(vm_mk_builtin("@.io.bor", 2, (BuiltinFn)io_bor_fn, 1)));
-  vm_set_field(io, "bxor", MKPTR(vm_mk_builtin("@.io.bxor", 2, (BuiltinFn)io_bxor_fn, 1)));
-  vm_set_field(io, "bshl", MKPTR(vm_mk_builtin("@.io.bshl", 2, (BuiltinFn)io_bshl_fn, 1)));
-  vm_set_field(io, "bshr", MKPTR(vm_mk_builtin("@.io.bshr", 2, (BuiltinFn)io_bshr_fn, 1)));
-  return io;
-}
-
-static Val meta_set_target(Val target, ObjTable *mt, GcRoots *r) {
-  if ((g_prog != NULL) && (mt != NULL)) {
-    g_prog->has_meta = 1;
-  }
-  if (IS_PTR(target) && (((ObjHeader *)AS_PTR(target))->type == OBJ_TABLE)) {
-    Val tv = target;
-    table_set_raw(&tv, SYM_META, (mt != NULL) ? MKPTR(mt) : V_NIL, r);
-    return tv;
-  }
-  if (IS_PTR(target) && (((ObjHeader *)AS_PTR(target))->type == OBJ_GROW)) {
-    ObjGrow *g = (ObjGrow *)AS_PTR(target);
-    if (((g->h.aux & 255) == GK_CARRAY) || (((g->h.aux & 255) == GK_RAW) && ((g->h.aux >> 8) != 0))) {
-      vm_error("cannot set metatable on C struct or C array");
-    }
-    g->meta = mt;
-    return target;
-  }
-  vm_error("meta target must be a table or grow, got %s", val_type_name(target));
-  return V_NIL;
-}
-
-static Val meta_clear_fn(Val *a, int n, GcRoots *r) {
-  return meta_set_target(a[0], NULL, r);
-}
-
-static Val meta_of_fn(Val *a, int n, GcRoots *r) {
-  Val x = a[0];
-  if (IS_PTR(x)) {
-    ObjHeader *h = (ObjHeader *)AS_PTR(x);
-    if (h->type == OBJ_TABLE) {
-      ObjTable *m = shape_meta(h->aux);
-      return (m != NULL) ? MKPTR(m) : V_NIL;
-    }
-    if (h->type == OBJ_GROW) {
-      ObjTable *m = ((ObjGrow *)h)->meta;
-      return (m != NULL) ? MKPTR(m) : V_NIL;
-    }
-  }
-  return V_NIL;
-}
-
-static Val meta_type_at_call(Val *a, int n, GcRoots *r) {
-  return meta_set_target(a[1], (ObjTable *)AS_PTR(a[0]), r);
-}
-
-static Val meta_type_at_check(Val *a, int n, GcRoots *r) {
-  ObjTable *mt = (ObjTable *)AS_PTR(a[0]);
-  Val v = a[1];
-  Val cv = table_get(mt, SYM_AT_CHECK);
-  if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
-    Val av[2] = { a[0], v };
-    return MKBOOL(!IS_FALSY(vm_call_closure((ObjClosure *)AS_PTR(cv), av, 2, r)));
-  }
-  if (IS_PTR(v)) {
-    ObjHeader *h = (ObjHeader *)AS_PTR(v);
-    if (h->type == OBJ_TABLE) {
-      return MKBOOL(shape_meta(h->aux) == mt);
-    }
-    if (h->type == OBJ_GROW) {
-      return MKBOOL(((ObjGrow *)h)->meta == mt);
-    }
-  }
-  return V_FALSE;
-}
-
-static Val meta_type_at_str(Val *a, int n, GcRoots *r) {
-  if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE)) {
-    Val nm = table_get((ObjTable *)AS_PTR(a[0]), asm_intern_sym("@name"));
-    if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nm))->h.aux == GK_U8)) {
-      return nm;
-    }
-  }
-  return MKPTR(grow_from_str("<meta>", 6, r));
-}
-
-static Val meta_named_at_call(Val *a, int n, GcRoots *r) {
-  ObjTable *box = (ObjTable *)AS_PTR(a[0]);
-  Val spec = a[1];
-  if (!(IS_PTR(spec) && (((ObjHeader *)AS_PTR(spec))->type == OBJ_TABLE))) {
-    vm_error("meta expects a table, got %s", val_type_name(spec));
-  }
-  if (g_prog != NULL) {
-    g_prog->has_meta = 1;
-  }
-  Val nm = table_get(box, asm_intern_sym("name"));
-  Val sv = spec;
-  if (nm != V_NIL) {
-    table_set_raw(&sv, asm_intern_sym("@name"), nm, r);
-  }
-  table_set_raw(&sv, SYM_META, MKPTR(g_meta_type), r);
-  return sv;
-}
-
-static Val meta_ns_at_call(Val *a, int n, GcRoots *r) {
-  Val spec = a[1];
-  if (spec == V_NIL) {
-    return MKPTR(g_meta_clear_clo);
-  }
-  if (!(IS_PTR(spec) && (((ObjHeader *)AS_PTR(spec))->type == OBJ_TABLE))) {
-    vm_error("meta expects a table or nil, got %s", val_type_name(spec));
-  }
-  if (g_prog != NULL) {
-    g_prog->has_meta = 1;
-  }
-  Val sv = spec;
-  table_set_raw(&sv, SYM_META, MKPTR(g_meta_type), r);
-  return sv;
-}
-
-static Val meta_ns_at_named(Val *a, int n, GcRoots *r) {
-  Val out = V_NIL;
-  ObjTable *b = table_new_unrooted();
-  Val bv = MKPTR(b);
-  table_set_raw(&bv, asm_intern_sym("name"), a[1], r);
-  table_set_raw(&bv, SYM_META, MKPTR(g_meta_named_meta), r);
-  out = bv;
-  return out;
-}
-
-ObjTable *meta_init(void) {
-  ObjTable *root = table_new_unrooted();
-  ObjTable *micro = micro_init();
-  ObjTable *gr = grow_init();
-  ObjTable *act = actor_init();
-  g_meta_type = table_new_unrooted();
-  vm_set_field(g_meta_type, "@call", MKPTR(vm_mk_builtin("@meta_type.@call", 2, (BuiltinFn)meta_type_at_call, 0)));
-  vm_set_field(g_meta_type, "@check", MKPTR(vm_mk_builtin("@meta_type.@check", 2, (BuiltinFn)meta_type_at_check, 1)));
-  vm_set_field(g_meta_type, "@str", MKPTR(vm_mk_builtin("@meta_type.@str", 1, (BuiltinFn)meta_type_at_str, 1)));
-  g_meta_named_meta = table_new_unrooted();
-  vm_set_field(g_meta_named_meta, "@call", MKPTR(vm_mk_builtin("@meta_named.@call", 2, (BuiltinFn)meta_named_at_call, 0)));
-  g_meta_clear_clo = vm_mk_builtin("@meta.clear", 1, (BuiltinFn)meta_clear_fn, 0);
-  ObjTable *meta_ns = table_new_unrooted();
-  ObjTable *meta_ns_m = table_new_unrooted();
-  vm_set_field(meta_ns_m, "@call", MKPTR(vm_mk_builtin("@meta.@call", 2, (BuiltinFn)meta_ns_at_call, 0)));
-  vm_set_field(meta_ns_m, "@named", MKPTR(vm_mk_builtin("@meta.@named", 2, (BuiltinFn)meta_ns_at_named, 1)));
-  Val meta_ns_v = MKPTR(meta_ns);
-  table_set_raw(&meta_ns_v, SYM_META, MKPTR(meta_ns_m), NULL);
-  vm_set_field(meta_ns, "of", MKPTR(vm_mk_builtin("@meta.of", 1, (BuiltinFn)meta_of_fn, 1)));
-  vm_set_field(meta_ns, "clear", MKPTR(g_meta_clear_clo));
-  g_type_meta = table_new_unrooted();
-  vm_set_field(g_type_meta, "@str", MKPTR(vm_mk_builtin("@type.@str", 1, (BuiltinFn)type_at_str, 1)));
-  vm_set_field(g_type_meta, "@call", MKPTR(vm_mk_builtin("@type.@call", 255, (BuiltinFn)type_at_call, 1)));
-  g_arrow_meta = table_new_unrooted();
-  Val smv = MKPTR(g_string_meta);
-  table_set_raw(&smv, asm_intern_sym("@name"), MKPTR(grow_from_str("string", 6, NULL)), NULL);
-  table_set_raw(&smv, SYM_META, MKPTR(g_meta_type), NULL);
-  Val amv = MKPTR(g_arrow_meta);
-  table_set_raw(&amv, asm_intern_sym("@name"), MKPTR(grow_from_str("arrow", 5, NULL)), NULL);
-  table_set_raw(&amv, SYM_META, MKPTR(g_meta_type), NULL);
-  g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, (BuiltinFn)union_fallback_fn, 1);
-  g_union_check_clo = vm_mk_builtin("@union.@check", 2, (BuiltinFn)union_check_fn, 1);
-  g_variant_check_clo = vm_mk_builtin("@variant.@check", 2, (BuiltinFn)variant_check_fn, 1);
-  g_variant_str_clo = vm_mk_builtin("@variant.@str", 1, (BuiltinFn)variant_str_fn, 1);
-  g_variant_eq_clo = vm_mk_builtin("@variant.@eq", 2, (BuiltinFn)variant_eq_fn, 1);
-  g_union_meta = table_new_unrooted();
-  vm_set_field(g_union_meta, "@check", MKPTR(g_union_check_clo));
-  vm_set_field(g_union_meta, "@str", MKPTR(vm_mk_builtin("@union.@str", 1, (BuiltinFn)union_str_fn, 1)));
-  Val nsv = MKPTR(gr);
-  table_set_slot(&nsv, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
-  vm_set_field(gr, "id", MKINT((int32_t)TY_GROW));
-  vm_set_field(gr, "name", MKPTR(grow_from_str("grow", (uint32_t)4, NULL)));
-  g_prim_types[TY_GROW] = gr;
-  Val nsv_1 = MKPTR(act);
-  table_set_slot(&nsv_1, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
-  vm_set_field(act, "id", MKINT((int32_t)TY_ACTOR));
-  vm_set_field(act, "name", MKPTR(grow_from_str("actor", (uint32_t)5, NULL)));
-  g_prim_types[TY_ACTOR] = act;
-  vm_set_field(root, "micro", MKPTR(micro));
-  vm_set_field(root, "grow", MKPTR(gr));
-  vm_set_field(root, "actor", MKPTR(act));
-  vm_set_field(root, "string", MKPTR(g_string_meta));
-  vm_set_field(root, "meta", MKPTR(meta_ns));
-  vm_set_field(root, "type", MKPTR(g_type_meta));
-  vm_set_field(root, "arrow", MKPTR(g_arrow_meta));
-  vm_set_field(root, "extern_lib", MKPTR(vm_extern_init()));
-  vm_set_field(root, "extern", MKPTR(vm_mk_builtin("extern", 1, (BuiltinFn)vm_extern_path_fn, 0)));
-  vm_set_field(root, "union", MKPTR(vm_mk_builtin("union", 1, (BuiltinFn)vm_union_fn, 1)));
-  vm_set_field(root, "same", MKPTR(vm_mk_builtin("@.same", 2, (BuiltinFn)vm_same_fn, 1)));
-  vm_set_field(root, "arity", MKPTR(vm_mk_builtin("@.arity", 1, (BuiltinFn)vm_arity_fn, 1)));
-  vm_set_field(root, "sym_name", MKPTR(vm_mk_builtin("@.sym_name", 1, (BuiltinFn)vm_sym_name_fn, 1)));
-  vm_set_field(root, "fields", MKPTR(vm_mk_builtin("@.fields", 1, (BuiltinFn)vm_fields_fn, 1)));
-  vm_set_field(root, "spread", MKPTR(vm_mk_builtin("@.spread", 2, (BuiltinFn)vm_spread_fn, 0)));
-  vm_set_field(root, "error", MKPTR(vm_mk_builtin("@.error", 1, (BuiltinFn)vm_error_builtin, 1)));
-  vm_set_field(root, "scope", MKPTR(vm_mk_builtin("@.scope", 3, (BuiltinFn)vm_scope_builtin, 1)));
-  vm_set_field(root, "return_to", MKPTR(vm_mk_builtin("@.return_to", 2, (BuiltinFn)vm_return_to_builtin, 1)));
-  vm_set_field(root, "trap_return", MKPTR(vm_mk_builtin("@.trap_return", 2, (BuiltinFn)vm_trap_return_builtin, 1)));
-  vm_set_field(root, "apply", MKPTR(vm_mk_builtin("@.apply", 255, (BuiltinFn)vm_apply_builtin, 1)));
-  vm_set_field(root, "io", MKPTR(io_init()));
-  ObjGrow *argv_g = grow_new((uint8_t)GK_VAL, (g_script_argc > 0) ? (uint32_t)g_script_argc : (uint32_t)1, NULL, NULL);
-  for (int i = 0; i < g_script_argc; i++) {
-    grow_push_raw(MKPTR(argv_g), MKPTR(grow_from_str(g_script_argv[i], (uint32_t)strlen(g_script_argv[i]), NULL)), NULL);
-  }
-  vm_set_field(root, "args", MKPTR(argv_g));
-  vm_set_field(root, "val", MKPTR(mk_prim_type(TY_VAL, "val")));
-  vm_set_field(root, "int", MKPTR(mk_prim_type(TY_INT, "int")));
-  vm_set_field(root, "dbl", MKPTR(mk_prim_type(TY_DBL, "dbl")));
-  vm_set_field(root, "nil", MKPTR(mk_prim_type(TY_NIL, "nil")));
-  vm_set_field(root, "bool", MKPTR(mk_prim_type(TY_BOOL, "bool")));
-  vm_set_field(root, "fn", MKPTR(mk_prim_type(TY_FN, "fn")));
-  vm_set_field(root, "table", MKPTR(mk_prim_type(TY_TABLE, "table")));
-  vm_set_field(root, "str", MKPTR(mk_prim_type(TY_STR, "str")));
-  vm_set_field(root, "void", MKPTR(mk_prim_type(TY_VOID, "void")));
-  vm_set_field(root, "cptr", MKPTR(mk_prim_type(TY_CPTR, "cptr")));
-  vm_set_field(root, "ptr", MKPTR(g_prim_types[TY_TABLE]));
-  return root;
+  char *nd = (char *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(char));
+  }
+  g->data = nd;
+  g->cap = ncap;
 }
 

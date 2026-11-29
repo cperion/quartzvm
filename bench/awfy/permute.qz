@@ -1,5 +1,5 @@
 -- AWFY Permute (ported from are-we-fast-yet/benchmarks/Lua/permute.lua)
-meta Permute = def
+type Permute = def
   fun new cls = cls [count = 0, v = grow.i32 7]
   fun swap(self, i, j) =
     let tmp = self.v[i]

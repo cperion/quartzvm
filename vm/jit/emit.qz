@@ -1,0 +1,643 @@
+-- vm/jit/emit.qz — Stencil Patching, Version Table (`VMap`), Peephole Fuser (`ubuf`),
+-- `with_code_buf:`, Liveness/Edge Scrubbing & Dry-Run Branch Splitting.
+
+import lib.c
+import vm.spec.abi
+import vm.spec.jit_spec
+import vm.jit.ctx
+
+fun t0 id          = c.within do tile(id, u64 0, u64 0, u64 0, u64 0, u64 0) end
+fun tA id a        = c.within do tile(id, u64 a, u64 0, u64 0, u64 0, u64 0) end
+fun tAB id a b     = c.within do tile(id, u64 a, u64 b, u64 0, u64 0, u64 0) end
+fun tK id k        = c.within do tile(id, u64 0, u64 0, u64 0, u64 k, u64 0) end
+fun tAK id a k     = c.within do tile(id, u64 a, u64 0, u64 0, u64 k, u64 0) end
+fun tGC id js k k2 = c.within do tile(id, u64 (extent js), u64 (livemask js), u64 (rawmask js), u64 k, u64 k2) end
+
+fun bind_edge key k = c.within do
+  let tv = vlookup key
+  if tv != null then bind_code k tv else bind_stub k (new_stub(SK_EDGE, key)) end
+  nil
+end
+
+fun with_code_buf cur_p end_p body = c.within do
+  frame:
+    let oc = g_jit.ecur
+    let oe = g_jit.eend
+    ubuf_flush ()
+    g_jit.ecur = cur_p
+    g_jit.eend = end_p
+    on_exit do
+      ubuf_flush ()
+      g_jit.ecur = oc
+      g_jit.eend = oe
+    end
+    body []
+    nil
+  end
+end
+
+let NOP_FORMS = [
+  [144], [102, 144], [15, 31, 0], [15, 31, 64, 0], [15, 31, 68, 0, 0],
+  [102, 15, 31, 68, 0, 0], [15, 31, 128, 0, 0, 0, 0],
+  [15, 31, 132, 0, 0, 0, 0, 0], [102, 15, 31, 132, 0, 0, 0, 0, 0]
+]
+
+fun emit_emit () = c.within do
+  use [
+    t0 = t0, tA = tA, tAB = tAB, tK = tK, tAK = tAK, tGC = tGC,
+    bind_edge = bind_edge, with_code_buf = with_code_buf
+  ]
+
+  -- ── Version Table Serialization & `VMap` Lookup/Insert ──────────────────────
+
+  inline static fun ser_slot(b: ptr u8, n: usize, s: ptr (const Slot), with_src: int): usize =
+    b[n] = s.kind; n = n + usize 1
+    switch (s.kind):
+      case(K_DYN)     do if with_src != 0 then b[n] = s.src; n = n + usize 1 end end
+      case(K_TYPED)   do b[n] = s.tag; n = n + usize 1; b[n] = s.rep; n = n + usize 1; if with_src != 0 then b[n] = s.src; n = n + usize 1 end end
+      case(K_SHAPE, K_CLOSURE) do
+        b[n] = s.tag; n = n + usize 1; b[n] = s.rep; n = n + usize 1
+        memcpy(b + n, ref (s.u.shape), usize 4); n = n + usize 4
+        if with_src != 0 then b[n] = s.src; n = n + usize 1 end
+      end
+      case(K_CONST)   do memcpy(b + n, ref (s.u.val), usize 8); n = n + usize 8 end
+      case(K_VCLO)    do b[n] = u8 (s.u.shape); n = n + usize 1 end
+      case(K_VVIEW)   do memcpy(b + n, ref (s.u.shape), usize 4); n = n + usize 4; b[n] = s.src; n = n + usize 1 end
+      case(K_ALIAS)   do b[n] = s.src; n = n + usize 1 end
+      default         do nil end
+    end
+    n
+  end
+
+  fun ser(k, b) = c.within do
+    var usize n = 0
+    fun put_b x =
+      b[n] = u8 x; n = n + usize 1
+    end
+    fun put_m x =
+      memcpy(b + n, ref x, sizeof x); n = n + sizeof x
+    end
+    for i in range(0, int NREGS) do n = ser_slot(b, n, ref (k.s[i]), 0) end
+    put_b (k.depth)
+    let knl = select(k.proto != null and int (k.proto.nlocals) < NLOC, k.proto.nlocals, u8 NLOC)
+    for i in range(u8 0, knl) do n = ser_slot(b, n, ref (k.loc[i]), 0) end
+    put_b (k.idepth); put_b (k.bias); put_b (k.vspill); put_b (k.entry)
+    put_b (k.clo_slot); put_b (k.clo_vclo); put_m (k.clo_const); put_m (k.proto); put_m (k.pc)
+    put_b (k.last_nrets)
+    if k.last_nrets >= i8 2 then
+      for j in range(1, int (k.last_nrets)) do n = ser_slot(b, n, ref (k.ret[j]), 0) end
+    end
+    put_b (k.nksh)
+    for i in range(u8 0, k.nksh) do put_m (k.ksh[i].obj); put_m (k.ksh[i].shape) end
+    put_b (k.nvclos)
+    if k.nvclos != u8 0 then
+      for v in range(0, MAX_VCLOS) do
+        if k.vclos[v].used != u8 0 then
+          let vc = (ptr (const VClo)) (ref (k.vclos[v]))
+          put_m (vc.proto_id); put_b (vc.nupv)
+          for j in range(u8 0, vc.nupv) do n = ser_slot(b, n, ref (vc.upv[j]), 1) end
+        end
+      end
+    end
+    for i in range(u8 0, k.idepth) do
+      let f = (ptr (const IFrame)) (ref (k.istack[i]))
+      put_m (f.ret_pc); put_m (f.proto); put_b (f.bias); put_b (f.clo_slot); put_b (f.vspill)
+      put_b (f.clo_vclo); put_m (f.clo_const)
+      put_b (f.ret_dst); put_b (f.ret_depth); put_b (f.wsave); put_b (f.smask); put_b (f.cmask)
+      let fnl = select(f.proto != null and int (f.proto.nlocals) < NLOC, f.proto.nlocals, u8 NLOC)
+      for l in range(u8 0, fnl) do n = ser_slot(b, n, ref (f.loc[l]), 0) end
+      for r in range(0, 8) do
+        if (u32 (f.smask) & (u32 1 << r)) != u32 0 then put_b (f.sslot[r]) end
+        if (u32 (f.smask | f.cmask) & (u32 1 << r)) != u32 0 then n = ser_slot(b, n, ref (f.saved[r]), 0) end
+      end
+    end
+    n
+  end
+
+  fun fnv(b, n) = c.within do
+    var u64 h = lit(u64, "1469598103934665603ull")
+    for i in range(usize 0, n) do h = (h ^ u64 (b[i])) * lit(u64, "1099511628211ull") end
+    h
+  end
+
+  fun vcount(js, pc) = c.within do
+    if js.idepth == u8 0 then
+      ref (js.proto.nver[pc])
+    else
+      var u64 h = (u64 (uintptr (js.istack[0].proto)) ^ (u64 (js.istack[0].ret_pc) << 48)) * lit(u64, "0x9E3779B97F4A7C15ull")
+      h = (h ^ u64 (uintptr (js.proto)) ^ (u64 pc << 40)) * lit(u64, "0xC2B2AE3D27D4EB4Full")
+      ref (g_jit.iver[h >> (64 - IVER_BITS)])
+    end
+  end
+
+  static fun vlookup(k: ptr (const JitState)): ptr u8 =
+    jit_ctx_ensure ()
+    let n = ser(k, g_jit.vcache_buf)
+    let h = fnv(g_jit.vcache_buf, n)
+    let vk = VKey [ p = g_jit.vcache_buf, len = u16 n, hash = u32 (h ^ (h >> 32)) ]
+    let vp = g_jit.vmap:get_ptr vk
+    if vp != null then g_jit.vcache_ptr = null; return vp[0] end
+    g_jit.vcache_ptr = k; g_jit.vcache_hash = h; g_jit.vcache_len = n
+    null
+  end
+
+  fun put_nop(p, k) = c.within do
+    switch k:
+      for f in NOP_FORMS do
+        case (f.len) do
+          var j = 0
+          for b in f do p[j] = u8 b; j = j + 1 end
+        end
+      end
+    end
+    nil
+  end
+
+  fun align_code(pp, lim) = c.within do
+    if jit_tier == 0 and g_jit.dry == 0 then
+      var (ptr u8) p = pp[0]
+      var int pad = int ((u64 64 - (u64 (uintptr p) & u64 63)) & u64 63)
+      if p + pad + 64 > lim then fatal "code arena full" end
+      for pad > 0 do
+        let k = select(pad > 9, 9, pad)
+        put_nop(p, k); p = p + k; pad = pad - k
+      end
+      pp[0] = p
+    end
+    nil
+  end
+
+  fun vinsert(k, code) = c.within do
+    jit_ctx_ensure ()
+    var usize n = 0; var u64 h = 0
+    if k == g_jit.vcache_ptr then
+      n = g_jit.vcache_len; h = g_jit.vcache_hash; g_jit.vcache_ptr = null
+    else
+      n = ser(k, g_jit.vcache_buf); h = fnv(g_jit.vcache_buf, n)
+    end
+    let kp = (ptr u8) (jit_alloc n)
+    memcpy(kp, g_jit.vcache_buf, n)
+    let vk = VKey [ p = kp, len = u16 n, hash = u32 (h ^ (h >> 32)) ]
+    g_jit.vmap:put(vk, code)
+    g_jit.st.versions = g_jit.st.versions + u64 1
+    if jit_profile != 0 then g_jit.prof_next_leader = 1 end
+    nil
+  end
+
+  -- ── Relocations & Two-Backend Emission (Tier 0 Native / Tier 1 Threaded) ────
+
+  fun write_reloc(P, kind, S, add) = c.within do
+    switch (kind):
+      case(RK_ABS64, RK_WORD) do
+        let v = S + u64 add; memcpy(P, ref v, usize 8)
+      end
+      case(RK_PC32) do
+        let v = i64 (S + u64 add) - i64 (uintptr P)
+        if v != i64 (i32 v) then fatal "rel32 out of range" end
+        let x = i32 v; memcpy(P, ref x, usize 4)
+      end
+      case(RK_ABS32) do
+        let v = i64 (S + u64 add)
+        if v < i64 INT32_MIN or v > i64 UINT32_MAX then fatal "abs32 out of range" end
+        let x = u32 v; memcpy(P, ref x, usize 4)
+      end
+      case(RK_TPOFF32) do
+        let v = i64 (S - u64 (g_jit.main_tls_base)) + add
+        if v != i64 (i32 v) then fatal "tpoff32 out of range" end
+        let x = i32 v; memcpy(P, ref x, usize 4)
+      end
+      default do
+        let v = i64 (S + u64 add)
+        if v != i64 (i32 v) then fatal "abs32s out of range" end
+        let x = i32 v; memcpy(P, ref x, usize 4)
+      end
+    end
+    nil
+  end
+
+  fun patch_site(s, target) = c.within do
+    write_reloc(s.p, int (s.kind), u64 (uintptr target), i64 (s.add))
+  end
+
+  fun add_site(P, kind, sym, add, insn, is_jmp) = c.within do
+    if g_jit.nsites == MAX_STUB_SITES then fatal "too many sites" end
+    g_jit.sites[g_jit.nsites] = Site [
+      p = P, kind = u8 kind, sym = u8 sym, is_jmp = u8 is_jmp,
+      add = add, insn = insn, insn_end = null
+    ]
+    g_jit.nsites = g_jit.nsites + 1
+    nil
+  end
+
+  fun emit_jit(curp, endp, id, hv, record) = c.within do
+    let d = ref (st_desc[id])
+    let dst = curp[0]
+    if dst + d.len + 64 > endp then fatal "code arena full" end
+    memcpy(dst, st_code + d.off, usize (d.len))
+    let tend = dst + d.len
+    for i in range(u32 0, d.nholes) do
+      let h = ref (st_holes[d.hole0 + i])
+      let P = dst + h.off
+      var u64 S = 0
+      if int (h.sym) >= RT_SYM_BASE then
+        S = u64 (uintptr (rt_addr[int (h.sym) - RT_SYM_BASE]))
+      else if int (h.sym) == H_NEXT then
+        S = u64 (uintptr tend)
+      else
+        if record != 0 and (is_site (int (h.sym)) or int (h.sym) == H_K64) then
+          add_site(P, int (h.kind), int (h.sym), h.add, dst, int (id == UOP_JMP))
+        end
+        S = select(is_site (int (h.sym)), u64 (uintptr tend), hv[h.sym])
+      end end
+      write_reloc(P, int (h.kind), S, i64 (h.add))
+    end
+    curp[0] = tend
+    dst
+  end
+
+  fun prof_add(ip, id) = c.within do
+    jit_ctx_ensure ()
+    let idx = u32 (g_jit.prof_recs.len)
+    let prev = select(idx > u32 0 and g_jit.prof_recs.data[idx - u32 1].next_ip == ip and g_jit.prof_next_leader == 0,
+                      i32 (idx - u32 1), i32 (-1))
+    g_jit.prof_recs:push (ProfRec [
+      ip = ip, next_ip = null, id = id, prev_idx = prev,
+      is_leader = u8 (g_jit.prof_next_leader), hits = u64 0, fall_hits = u64 0, fall2_hits = u64 0
+    ])
+    g_jit.prof_next_leader = 0
+    idx
+  end
+
+  export fun jit_prof_hit(ip: ptr (const u64)): void =
+    let idx = u32 (ip[1])
+    let r = ref (g_jit.prof_recs.data[idx])
+    g_jit.prof_total = g_jit.prof_total + u64 1
+    r.hits = r.hits + u64 1
+    let fell = int (ip == g_jit.prof_last_next and r.is_leader == u8 0 and r.prev_idx == g_jit.prof_last_idx)
+    if fell != 0 then
+      r.fall_hits = r.fall_hits + u64 1
+      if g_jit.prof_last_fell != 0 then r.fall2_hits = r.fall2_hits + u64 1 end
+    end
+    g_jit.prof_last_next = r.next_ip
+    g_jit.prof_last_idx  = i32 idx
+    g_jit.prof_last_fell = fell
+  end
+
+  fun emit_int(curp, endp, id, hv, record) = c.within do
+    let dst = curp[0]
+    if dst + 11 * 8 + 64 > endp then fatal "code arena full" end
+    var (ptr u64) w = (ptr u64) dst
+    var u32 pid = UINT32_MAX
+    if jit_profile != 0 and record != 0 then
+      pid = prof_add((ptr (const u64)) dst, id)
+      w[0] = u64 (uintptr (ref vm_prof_tramp)); w = w + 1
+      w[0] = u64 pid; w = w + 1
+    end
+    w[0] = u64 (uintptr (uop_handler[id])); w = w + 1
+    let m = uop_opmask[id]
+    for k in range(0, 8) do
+      if (u32 m & (u32 1 << k)) == u32 0 then continue () end
+      let sym = sym_of_opbit[k]
+      w[0] = select(is_site sym, u64 0, hv[sym])
+      if record != 0 and (is_site sym or sym == H_K64) then
+        add_site((ptr u8) w, RK_WORD, sym, i32 0, dst, int (id == UOP_JMP))
+      end
+      w = w + 1
+    end
+    if pid != UINT32_MAX then g_jit.prof_recs.data[pid].next_ip = (ptr (const u64)) w end
+    curp[0] = (ptr u8) w
+    dst
+  end
+
+  fun emit_at(curp, endp, id, hv, record) = c.within do
+    if record != 0 then g_jit.nsites = 0 end
+    var (ptr u8) p = null
+    if jit_tier != 0 then p = emit_int(curp, endp, id, hv, record)
+    else p = emit_jit(curp, endp, id, hv, record) end
+    for i in range(0, g_jit.nsites) do
+      if g_jit.sites[i].insn_end == null and g_jit.sites[i].insn == p then g_jit.sites[i].insn_end = curp[0] end
+    end
+    if g_jit.cur_inline_n != u8 0 and curp == ref (g_jit.code_cur) then
+      inline_span_record(uintptr p, uintptr (curp[0]))
+    end
+    p
+  end
+
+  -- ── Stubs & Superinstruction Fusion (`ubuf`) ────────────────────────────────
+
+  inline static fun stub_get_site(si: ptr StubInfo, i: int): ptr Site =
+    select(i == 0, ref (si.site0), ref (si.more_sites[i - 1]))
+  end
+
+  static fun new_stub(kind: int, js: ptr (const JitState)): ptr StubInfo =
+    var usize sz = offsetof (StubInfo.js)
+    if js != null then
+      if js.idepth != u8 0 then sz = sz + offsetof (JitState.istack) + usize (js.idepth) * sizeof IFrame
+      else if js.nvclos != u8 0 then sz = sz + offsetof (JitState.istack)
+      else sz = sz + offsetof (JitState.vclos) end end
+    end
+    let si = (ptr StubInfo) (jit_alloc sz)
+    si.kind = u8 kind; si.nsites = u8 0; si.aux = u8 0; si.aux2 = u8 0
+    si.result = null; si.more_sites = null; si.entry_proto = null
+    if js != null then js_copy_compact(ref (si.js), js) end
+    var (arr u64 9) hv = zero
+    hv[H_K64] = u64 (uintptr si)
+    si.code = emit_at(ref (g_jit.stub_cur), g_jit.stub_end, UOP_LAZY_STUB, hv, 0)
+    g_jit.st.stubs = g_jit.st.stubs + u64 1
+    si
+  end
+
+  static fun stub_site(si: ptr StubInfo, s: Site): void =
+    if g_jit.dry == 0 then
+      if si.nsites == u8 MAX_STUB_SITES then fatal "stub site overflow" end
+      if si.nsites == u8 0 then
+        si.site0 = s
+      else
+        if si.more_sites == null then
+          si.more_sites = (ptr Site) (jit_alloc (usize (MAX_STUB_SITES - 1) * sizeof Site))
+        end
+        si.more_sites[int (si.nsites) - 1] = s
+      end
+      si.nsites = si.nsites + u8 1
+      patch_site(ref s, si.code)
+    end
+  end
+
+  -- Required by `vm/spec/jit_spec.qz` (`is_jmp_res`, `same_bail`)
+  inline static fun is_jmp_res(p: ptr (const PendingOp)): int =
+    int (p.id == UOP_JMP and p.t_code != null and p.t_stub == null)
+  end
+
+  inline static fun same_bail(a: ptr (const PendingOp), b: ptr (const PendingOp)): int =
+    int (a.b_stub == b.b_stub and a.b_code == b.b_code)
+  end
+
+  static fun uop_try_fuse(w: ptr (const PendingOp), n: int, o: ptr PendingOp): int =
+    memset(o, 0, sizeof PendingOp)
+    JIT_SPEC.emit_fusion w n o (JIT_SPEC.FUSION)
+  end
+
+  fun emit_pending op = c.within do
+    if jit_trace != 0 then
+      var (arr char 96) nm = zero
+      uop_format(op.id, nm, sizeof nm)
+      let m = uop_opmask[op.id]
+      var (arr char 160) ops = ""
+      if (int m & OPB_A) != 0 then snprintf(ops + strlen ops, sizeof ops - strlen ops, " A=%lld", llong (i64 (op.hv[H_A]))) end
+      if (int m & OPB_B) != 0 then snprintf(ops + strlen ops, sizeof ops - strlen ops, " B=%lld", llong (i64 (op.hv[H_B]))) end
+      if (int m & OPB_K) != 0 then
+        var (arr char 48) vb = zero; vm_format(op.hv[H_K64], vb, sizeof vb)
+        snprintf(ops + strlen ops, sizeof ops - strlen ops, " K=%s", vb)
+      end
+      fprintf(stderr, "  %s %-26s%s\n", select(g_jit.ecur == ref (g_jit.stub_cur), "[adapter]", ""), nm, ops)
+    end
+    let p = emit_at(g_jit.ecur, deref (g_jit.eend), op.id, op.hv, 1)
+    for i in range(0, g_jit.nsites) do
+      let s = g_jit.sites[i]
+      switch (int (s.sym)):
+        for k in SITES do
+          case (c.name (k.sym)) do
+            if op[k.code] != null then patch_site(ref s, op[k.code])
+            else if op[k.stub] != null then stub_site(op[k.stub], s) end end
+          end
+        end
+      end
+    end
+    p
+  end
+
+  fun ubuf_step () = c.within do
+    var PendingOp f = zero
+    var int k = 0
+    if jit_nosuper == 0 then k = uop_try_fuse(g_jit.ubuf, g_jit.unbuf, ref f) end
+    if k > 0 then
+      void (emit_pending (ref f))
+      g_jit.st.fused = g_jit.st.fused + u64 (k - 1)
+    else
+      k = 1
+      void (emit_pending (ref (g_jit.ubuf[0])))
+    end
+    g_jit.unbuf = g_jit.unbuf - k
+    if g_jit.unbuf > 0 then
+      memmove(g_jit.ubuf, g_jit.ubuf + k, usize (g_jit.unbuf) * sizeof PendingOp)
+    end
+    nil
+  end
+
+  static fun ubuf_flush(): void =
+    for g_jit.unbuf > 0 do ubuf_step () end
+  end
+
+  static fun tile(id: int, A: u64, B: u64, C: u64, K: u64, K2: u64): ptr u8 =
+    if g_jit.dry != 0 then g_jit.nsites = 0; return deref (g_jit.ecur) end
+    var PendingOp op = zero
+    op.id = id
+    op.hv[H_A] = A; op.hv[H_B] = B; op.hv[H_C] = C; op.hv[H_K64] = K; op.hv[H_K64B] = K2
+    if jit_nosuper != 0 then return emit_pending (ref op) end
+    if g_jit.unbuf == UBUF_CAP then ubuf_step () end
+    g_jit.ubuf[g_jit.unbuf] = op; g_jit.unbuf = g_jit.unbuf + 1
+    deref (g_jit.ecur)
+  end
+
+  fun bind_stub k si = c.within do
+    if g_jit.dry == 0 then
+      if g_jit.unbuf > 0 then
+        g_jit.ubuf[g_jit.unbuf - 1][k.stub] = si
+      else
+        var (arr Site 16) s = zero; var int n = 0
+        for i in range(0, g_jit.nsites) do
+          if int (g_jit.sites[i].sym) == c.name (k.sym) then s[n] = g_jit.sites[i]; n = n + 1 end
+        end
+        for i in range(0, n) do stub_site(si, s[i]) end
+      end
+    end
+    nil
+  end
+
+  fun bind_code k t = c.within do
+    if g_jit.dry == 0 then
+      if g_jit.unbuf > 0 then
+        g_jit.ubuf[g_jit.unbuf - 1][k.code] = t
+      else
+        for i in range(0, g_jit.nsites) do
+          if int (g_jit.sites[i].sym) == c.name (k.sym) then patch_site(ref (g_jit.sites[i]), t) end
+        end
+      end
+    end
+    nil
+  end
+
+  use [ bind_stub = bind_stub, bind_code = bind_code ]
+
+  static fun emit_jmp(target: ptr (const void)): Site =
+    var Site res = zero
+    if g_jit.dry == 0 then
+      if target != null and jit_nosuper == 0 then
+        t0 UOP_JMP; bind_code TARGET target; ubuf_flush ()
+      else
+        ubuf_flush ()
+        var PendingOp op = zero; op.id = UOP_JMP; op.t_code = target
+        void (emit_pending (ref op))
+        res = g_jit.sites[0]
+      end
+    end
+    res
+  end
+
+  -- ── Liveness, Edge Scrubbing & Dry-Run Branch Splitting ──────────────────────
+
+  fun live_mask(js, pc) = c.within do
+    var u8 m = js.proto.live[pc]
+    var u8 pass = u8 (~u32 (js.proto.wmask) & u32 254)
+    for i in down(int (js.idepth), 0) do
+      let f = (ptr (const IFrame)) (ref (js.istack[i]))
+      m = m | (f.proto.live[f.ret_pc] & pass)
+      pass = pass & u8 (~u32 (f.proto.wmask))
+    end
+    m
+  end
+
+  fun live_mask_caller js = c.within do
+    let wm = u8 ((u32 (js.proto.wmask) | select(js.idepth > u8 0, u32 (js.istack[int (js.idepth) - 1].wsave), u32 0)) & u32 254)
+    var u8 m = 0; var u8 pass = u8 (~u32 wm & u32 254)
+    for i in down(int (js.idepth), 0) do
+      let f = (ptr (const IFrame)) (ref (js.istack[i]))
+      m = m | (f.proto.live[f.ret_pc] & pass)
+      pass = pass & u8 (~u32 (f.proto.wmask | f.wsave))
+    end
+    m
+  end
+
+  use [
+    bind_stub = bind_stub, bind_code = bind_code,
+    vcount = vcount, align_code = align_code, vinsert = vinsert,
+    patch_site = patch_site, emit_jit = emit_jit, emit_int = emit_int,
+    emit_at = emit_at, live_mask = live_mask, live_mask_caller = live_mask_caller
+  ]
+end
+
+fun emit_edges () = c.within do
+  fun scrub(js, live) = c.within do
+    for k in range(0, 8) do
+      if (u32 live & (u32 1 << k)) != u32 0 then continue () end
+      let s = ref (js.s[k])
+      if s.kind == u8 K_ALIAS or s.kind == u8 K_CONST or s.kind == u8 K_VCLO then
+        s[0] = dead ()
+      else if is_live s != 0 or s.kind == u8 K_VVIEW then
+        if aliased(js, k) == 0 and vclo_uses_reg(js, k) == 0 and vret_uses_reg(js, k) == 0 then
+          s[0] = dead ()
+        end
+      end end
+    end
+    vclo_sweep_dead js
+    for k in range(0, 8) do
+      if (u32 live & (u32 1 << k)) != u32 0 then continue () end
+      let s = ref (js.s[k])
+      if is_live s != 0 or s.kind == u8 K_VVIEW then
+        if aliased(js, k) == 0 and vclo_uses_reg(js, k) == 0 and vret_uses_reg(js, k) == 0 then
+          s[0] = dead ()
+        end
+      end
+    end
+    vclo_rewind_spill js
+    nil
+  end
+
+  fun flush_for_edges(js, back) = c.within do
+    flush js
+    if back != 0 then materialize_consts js end
+    nil
+  end
+
+  fun scrub_locs(js, ll) = c.within do
+    if js.proto != null and js.proto.loc_live != null then
+      let lim = select(int (js.proto.nlocals) < NLOC, int (js.proto.nlocals), NLOC)
+      for l in range(0, lim) do
+        if (ll & (u64 1 << u64 l)) == u64 0 then js.loc[l] = dead () end
+      end
+    end
+    nil
+  end
+
+  static fun jump_to(cx: ptr Ctx, target: u32, back: int): void =
+    let js = cx.js
+    scrub_vrets(js, js.proto.ret_live[target])
+    let lv = live_mask(js, target)
+    scrub(js, lv); flush js; scrub(js, lv)
+    scrub_locs(js, js.proto.loc_live[target])
+    if back != 0 then materialize_consts js end
+    js.pc = target; normalize js
+    cx.jumped = 1; cx.block_start = 1
+    var (ptr u8) v = vlookup js
+    if v != null then
+      emit_jmp v; cx.ended = 1
+    else
+      let nv = vcount(js, target)
+      if js.entry == u8 0 and nv[0] >= u8 CAP then
+        widen_generic js; normalize js; g_jit.st.generic = g_jit.st.generic + u64 1
+        v = vlookup js
+        if v != null then
+          emit_jmp v; cx.ended = 1
+        else
+          ubuf_flush (); align_code(g_jit.ecur, deref (g_jit.eend)); vinsert(js, deref (g_jit.ecur))
+        end
+      else
+        ubuf_flush (); align_code(g_jit.ecur, deref (g_jit.eend)); vinsert(js, deref (g_jit.ecur))
+        if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+      end
+    end
+  end
+
+  fun pop_and_flush(js, npop, back) = c.within do
+    for i in range(0, npop) do pop_slot js end
+    scrub_vrets(js, g_jit.edge_rlive)
+    scrub(js, g_jit.edge_live); flush_for_edges(js, back); scrub(js, g_jit.edge_live)
+    scrub_locs(js, g_jit.edge_llive)
+    nil
+  end
+
+  static fun branch(cx: ptr Ctx, st_id: int, A: u64, cr: ptr (const int), ncr_npop: int, taken: u32, fall: u32): void =
+    let ncr = ncr_npop >> 4; let npop = ncr_npop & 15
+    let js = cx.js; let pc = js.pc
+    let back = int (taken <= pc or fall <= pc)
+    g_jit.edge_live  = live_mask(js, taken) | live_mask(js, fall)
+    g_jit.edge_rlive = js.proto.ret_live[taken] | js.proto.ret_live[fall]
+    g_jit.edge_llive = js.proto.loc_live[taken] | js.proto.loc_live[fall]
+    var u32 crmask = 0
+    for k in range(0, ncr) do crmask = crmask | (u32 1 << cr[k]) end
+    var JitState kt = undef; js_copy(ref kt, js)
+    g_jit.dry = 1; g_jit.dry_writes = u32 0; pop_and_flush(ref kt, npop, back); g_jit.dry = 0
+    kt.pc = taken; normalize (ref kt)
+    if (g_jit.dry_writes & crmask) == u32 0 then
+      pop_and_flush(js, npop, back)
+      let tv = vlookup (ref kt)
+      let tsi = select(tv != null, (ptr StubInfo) null, new_stub(SK_EDGE, ref kt))
+      tA st_id A
+      if tv != null then bind_code TARGET tv else bind_stub TARGET tsi end
+    else
+      g_jit.st.splits = g_jit.st.splits + u64 1
+      var JitState pre = undef; js_copy(ref pre, js)
+      ubuf_flush ()
+      let tv = vlookup (ref kt)
+      let tsi = select(tv != null, (ptr StubInfo) null, new_stub(SK_EDGE, ref kt))
+      var (ptr u8) adapter = null
+      with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
+        adapter = g_jit.stub_cur
+        var JitState ka = undef; js_copy(ref ka, ref pre); pop_and_flush(ref ka, npop, back)
+        let aj = emit_jmp tv
+        if tsi != null then stub_site(tsi, aj) end
+      end
+      tA st_id A; bind_code TARGET adapter; ubuf_flush ()
+      pop_and_flush(js, npop, back)
+    end
+    var JitState kf = undef; js_copy(ref kf, js); kf.pc = fall; normalize (ref kf)
+    let v = vlookup (ref kf)
+    let s = emit_jmp v
+    if v == null then stub_site(new_stub(SK_EDGE, ref kf), s) end
+    cx.ended = 1; g_jit.edge_live = u8 255; g_jit.edge_rlive = u8 255
+  end
+
+  use [
+    scrub = scrub, scrub_locs = scrub_locs
+  ]
+end

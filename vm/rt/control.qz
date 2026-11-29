@@ -1,0 +1,317 @@
+-- vm/rt/control.qz — Non-local `return`, `defer`, `@.scope`, `@.trap_return`, `@.apply`, `@.error`, `@.*`
+--
+-- Unifies `NlRec` with `c_kit`'s `VmUnwind` (`t_unwind`, `vm_longjmp`, `t_errjmp`)
+-- and dual `t_cstk[0..1]` + `g_sstk[0..1]` stack rewind so any C activity (`with_lock`,
+-- `with_file`, `with_root`, `scoped`, `activity`) active between `return_to` and
+-- `scope` / `trap_return` unwinds cleanly without leaks or stale locks.
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+c.unit control = do
+  use ABI.VM
+  c_kit.install ()
+  include std.setjmp
+  include local.vm
+  include std.stdlib
+  include std.string
+
+  struct NlRec = forward
+  complete NlRec [
+    token        = Val,
+    defers       = Val,
+    v            = Val,
+    target       = Val,
+    trap         = int,
+    sstk         = arr (ptr u8) 2,
+    cstk         = arr CStackMark 2,
+    entry_unw    = ptr UnwindNode,
+    prev_jmp     = ptr jmp_buf,
+    prev_err_unw = ptr UnwindNode,
+    jb           = jmp_buf,
+    cf           = ptr CallFrame,
+    roots        = ptr GcRoots,
+    r7           = Val,
+    sym          = ptr void,
+    prev         = ptr NlRec
+  ]
+  tls var (ptr NlRec) nl_top = null
+
+  fun slot_of t i = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
+
+  fun reg_builtins tbl prefix specs =
+    for s in specs do
+      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), if s.world == true then 0 else 1 end)))
+    end
+  end
+
+  export fun vm_nl_mark(): ptr void = (ptr void) nl_top
+
+  export fun vm_nl_reset(p: ptr void): void =
+    nl_top = (ptr NlRec) p
+  end
+
+  fun nl_enter(rec, token, defers, trap) = c.within do
+    let rv = rec; let tv = token; let dv = defers; let trv = trap
+    memset(rv, 0, sizeof NlRec)
+    rv.token        = tv
+    rv.defers       = dv
+    rv.trap         = trv
+    rv.cf           = g_vm.cf
+    rv.roots        = gc_roots_mark ()
+    rv.r7           = g_r7
+    rv.entry_unw    = t_unwind
+    rv.prev_jmp     = t_errjmp
+    rv.prev_err_unw = t_err_unw
+    rv.cstk[0]      = cstk_mark 0
+    rv.cstk[1]      = cstk_mark 1
+    gc_sstack_mark (rv.sstk)
+    rv.sym          = sym_nl_save ()
+    rv.prev         = nl_top
+    nl_top          = rv
+    nil
+  end
+
+  fun nl_restore rec = c.within do
+    let rv = rec
+    cstk_rewind(0, rv.cstk[0])
+    cstk_rewind(1, rv.cstk[1])
+    g_vm.cf   = rv.cf
+    gc_roots_reset (rv.roots)
+    set_ref(g_r7, rv.r7)
+    set_ref(t_errjmp, rv.prev_jmp)
+    set_ref(t_err_unw, rv.prev_err_unw)
+    gc_sstack_reset (rv.sstk)
+    nl_top    = rv.prev
+    sym_nl_restore (rv.sym)
+    nil
+  end
+
+  fun nl_pending rec = c.within do
+    let rv = rec
+    var int p = 0
+    if is_obj (rv.defers) OBJ_GROW then
+      if (as_ptr ObjGrow (rv.defers)).len > 0 then p = 1 end
+    end
+    p
+  end
+
+  noreturn static fun nl_unwind(token: Val, v: Val): void =
+    var (ptr NlRec) r = nl_top
+    for r != null do
+      var int stop = int (r.trap != 0 or r.token == token)
+      if stop == 0 then stop = nl_pending r end
+      if stop != 0 then
+        r.v = v; r.target = token
+        vm_longjmp(ref (r.jb), r.entry_unw, 1)
+      end
+      r = r.prev
+    end
+    vm_error "return from a function that has already returned"
+  end
+
+  fun nl_run_defers(defers, keep0, keep1, r) = c.within do
+    let dv = defers; let k0 = keep0; let k1 = keep1; let rv = r
+    if is_obj dv OBJ_GROW then
+      var (arr Val 3) keep = [ k0, k1, dv ]
+      var GcRoots kr = [ regs = keep, mask = 7, fp = null, extent = 0, rawmask = 0, prev = null ]
+      with_root (ref kr):
+        let saved_n = g_vm.nrets
+        var (arr Val 8) saved_rets = undef
+        memcpy(saved_rets, g_vm.rets, sizeof saved_rets)
+        let g = as_ptr ObjGrow dv
+        for g.len > 0 do
+          let f = grow_geti_raw(keep[2], mk_int (i32 (g.len - 1)), null)
+          g.len = g.len - 1
+          if is_obj f OBJ_CLOSURE then vm_call_closure(as_ptr ObjClosure f, null, 0, rv) end
+        end
+        g_vm.nrets = saved_n
+        memcpy(g_vm.rets, saved_rets, sizeof saved_rets)
+        nil
+      end
+    end
+    nil
+  end
+
+  static fun vm_scope_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    var NlRec rec = undef
+    nl_enter(ref rec, a[0], a[1], 0)
+    if setjmp (rec.jb) == 0 then
+      let res = vm_call_closure(as_ptr ObjClosure (a[2]), null, 0, r)
+      nl_top = rec.prev
+      nl_run_defers(rec.defers, res, V_NIL, r)
+      return res
+    end
+    nl_restore (ref rec)
+    nl_run_defers(rec.defers, rec.v, rec.target, r)
+    if rec.target == rec.token then g_vm.nrets = 1; return rec.v end
+    nl_unwind(rec.target, rec.v)
+    V_NIL
+  end
+
+  static fun vm_return_to_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    nl_unwind(a[0], a[1])
+    V_NIL
+  end
+
+  static fun vm_trap_return_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_obj (a[0]) OBJ_CLOSURE) then
+      vm_error("@.trap_return: expected closure, got %s", val_type_name (a[0]))
+    end
+    var NlRec rec = undef
+    nl_enter(ref rec, V_NIL, V_NIL, 1)
+    var Val res = V_NIL
+    var int returned = 0
+    if setjmp (rec.jb) == 0 then
+      var (arr Val 1) arg = [ a[1] ]
+      res = vm_call_closure(as_ptr ObjClosure (a[0]), arg, 1, r)
+      nl_top = rec.prev
+    else
+      nl_restore (ref rec)
+      res = rec.v; returned = 1
+    end
+    let t = table_new_unrooted ()
+    vm_set_field(t, "returned", select(returned != 0, V_TRUE, V_FALSE))
+    vm_set_field(t, "value", res)
+    g_vm.nrets = 1
+    mk_ptr t
+  end
+
+  fun apply_arg(self, nself, a, nfront, lst, i) = c.within do
+    let sf = self; let nsf = nself; let ap = a; let nf = nfront; let lv = lst; let iv = i
+    var Val res = V_NIL
+    if iv < nsf then
+      res = sf
+    else if iv < nsf + nf then
+      res = ap[1 + iv - nsf]
+    else
+      res = grow_geti_raw(lv, mk_int (i32 (iv - nsf - nf)), null)
+    end end
+    res
+  end
+
+  static fun vm_apply_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n < 2 then vm_error "@.apply: needs a function and a list" end
+    var Val f = a[0]
+    let lst = a[n - 1]
+    if not (is_obj lst OBJ_GROW) then vm_error("`xs...` spreads a list, got %s", val_type_name lst) end
+    var Val self = V_NIL
+    var int nself = 0
+    if is_obj f OBJ_TABLE then
+      let m = shape_meta ((as_ptr ObjTable f).h.aux)
+      let h = select(m != null, table_get(m, SYM_AT_CALL), V_NIL)
+      if not (is_obj h OBJ_CLOSURE) then vm_error "attempt to call a table without @call" end
+      self = f; nself = 1; f = h
+    end
+    if not (is_obj f OBJ_CLOSURE) then vm_error("attempt to call %s (not a function)", val_type_name f) end
+    let q = (as_ptr ObjClosure f).proto
+    let nfront = n - 2
+    let nall = nself + nfront + int ((as_ptr ObjGrow lst).len)
+    var (arr Val 9) args = undef
+    if q.over != 0 then
+      let want = 7 + int (q.over)
+      if nall != want then vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, want, nall) end
+      let ov = mk_ptr (grow_new(u8 GK_VAL, u32 (q.over), null, null))
+      for i in range(0, nall) do
+        let v = apply_arg(self, nself, a, nfront, lst, i)
+        if i < 7 then args[i] = v else grow_push_raw(ov, v, null) end
+      end
+      args[7] = ov
+      return vm_call_closure(as_ptr ObjClosure f, args, 8, r)
+    end
+    if nall > 8 then
+      if q.vararg != 0 then vm_error("more than 8 arguments to %s, which has a rest parameter", q.name) end
+      vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, int (q.nargs), nall)
+    end
+    for i in range(0, nall) do args[i] = apply_arg(self, nself, a, nfront, lst, i) end
+    vm_call_closure(as_ptr ObjClosure f, args, nall, r)
+  end
+
+  static fun vm_error_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    if is_obj (a[0]) OBJ_GROW then
+      let g = as_ptr ObjGrow (a[0])
+      vm_error("%.*s", int (g.len), cstr (g.data))
+    end
+    vm_error "error"
+    V_NIL
+  end
+
+  static fun vm_same_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)nargs; (void)r;"
+    select(args[0] == args[1], V_TRUE, V_FALSE)
+  end
+
+  static fun vm_arity_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)nargs; (void)r;"
+    if not (is_obj (args[0]) OBJ_CLOSURE) then vm_error("@.arity: expected a function, got %s", val_type_name (args[0])) end
+    mk_int (i32 ((as_ptr ObjClosure (args[0])).proto.nargs))
+  end
+
+  static fun vm_sym_name_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)nargs;"
+    if not (is_int (args[0])) then vm_error "@.sym_name: expected symbol id" end
+    let id = u32 (as_int (args[0]))
+    let s = sym_name id
+    mk_ptr (grow_from_str(s, u32 (strlen s), r))
+  end
+
+  static fun vm_fields_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)nargs; (void)r;"
+    if not (is_obj (args[0]) OBJ_TABLE) then vm_error "@.fields: expected a table" end
+    let t = as_ptr ObjTable (args[0])
+    let sh = t.h.aux
+    let nf = shape_nfields sh
+    let out = grow_new(u8 GK_VAL, nf, null, null)
+    let outv = mk_ptr out
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(sh, int i)
+      let sname = sym_name sym
+      let e = table_new_unrooted ()
+      vm_set_field(e, "sym",  mk_int (i32 sym))
+      vm_set_field(e, "name", mk_ptr (grow_from_str(sname, u32 (strlen sname), null)))
+      vm_set_field(e, "val",  slot_of t i)
+      grow_push_raw(outv, mk_ptr e, null)
+    end
+    outv
+  end
+
+  static fun vm_spread_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)nargs;"
+    if not (is_obj (args[0]) OBJ_TABLE) then vm_error "spread: destination must be a table" end
+    if not (is_obj (args[1]) OBJ_TABLE) then
+      vm_error("table spread `..` expects a table, got %s", val_type_name (args[1]))
+    end
+    var Val dstv = args[0]
+    let src = as_ptr ObjTable (args[1])
+    let sh = src.h.aux
+    let nf = shape_nfields sh
+    for i in range(u32 0, nf) do
+      table_set_raw(ref dstv, shape_field_sym(sh, int i), slot_of src i, r)
+    end
+    let smeta = shape_meta sh
+    if smeta != null then table_set_raw(ref dstv, SYM_META, mk_ptr smeta, r) end
+    V_NIL
+  end
+
+  export fun control_init(dot: ptr ObjTable): void =
+    reg_builtins dot "@." [
+      [ name = "same",        nargs = 2,   fn = vm_same_fn ],
+      [ name = "arity",       nargs = 1,   fn = vm_arity_fn ],
+      [ name = "sym_name",    nargs = 1,   fn = vm_sym_name_fn ],
+      [ name = "fields",      nargs = 1,   fn = vm_fields_fn ],
+      [ name = "spread",      nargs = 2,   fn = vm_spread_fn, world = true ],
+      [ name = "error",       nargs = 1,   fn = vm_error_builtin ],
+      [ name = "scope",       nargs = 3,   fn = vm_scope_builtin ],
+      [ name = "return_to",   nargs = 2,   fn = vm_return_to_builtin ],
+      [ name = "trap_return", nargs = 2,   fn = vm_trap_return_builtin ],
+      [ name = "apply",       nargs = 255, fn = vm_apply_builtin ]
+    ]
+  end
+end
+
+write_cli_unit control

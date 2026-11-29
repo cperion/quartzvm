@@ -1,0 +1,537 @@
+-- vm/rt/actor.qz — VM Actor Concurrency, Mailboxes, Cycle-Safe `WireVal` & `tilevm_send_*` API
+--
+-- Features:
+--   * `ActorBoxPool` (`@named stable_pool` on `HEAP`): permanently stable `ActorBox*` addresses
+--     with `grow_vec MailItems` mailboxes (zero per-actor raw mallocs).
+--   * Zero-alloc `ab_ask` via TLS reusable `t_reply_box`.
+--   * Pre-validated, cycle-safe `WireVal` serializer (`scoped S0:` active-ancestor stack)
+--     detecting cyclic graphs cleanly before allocating wire buffers (0 leaks on error).
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+c.unit actor = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include local.tilevm_actor
+  include std.stdlib
+  include std.string
+  include std.pthread
+
+  export var int g_multithreaded = 0
+
+  enum WireKind = [ W_SCALAR = 0, W_GROW_RAW = 1, W_GROW_VALS = 2, W_TABLE = 3, W_ACTOR = 4 ]
+  struct WireVal = [ kind = u8, aux = u8, len = u32, shape = u32, scalar = Val, buf = ptr void ]
+
+  struct ActorBox = forward
+  struct MailItem = [ msg = WireVal, reply = ptr ActorBox ]
+  grow_vec MailItems = MailItem
+  grow_vec HdrPtrs   = ptr ObjHeader
+
+  complete ActorBox [
+    mu        = pthread_mutex_t,
+    cv        = pthread_cond_t,
+    q         = MailItems,
+    head      = u32,
+    tail      = u32,
+    count     = u32,
+    thr       = pthread_t,
+    has_thread = int,
+    joined    = int,
+    done      = int,
+    result    = WireVal,
+    entry_clo = ptr ObjClosure
+  ]
+
+  stable_pool ActorBoxPool = ActorBox
+
+  var pthread_mutex_t g_box_mu = PTHREAD_MUTEX_INITIALIZER
+  var ActorBoxPool g_boxes     = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
+
+  tls var (ptr ActorBox) t_self_box   = null
+  tls var (ptr ActorBox) t_last_reply = null
+  tls var (ptr ActorBox) t_reply_box  = null
+  var (ptr ActorBox) main_box         = null
+  var pthread_mutex_t g_main_box_mu   = PTHREAD_MUTEX_INITIALIZER
+
+  fun slot_of t i = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
+
+  fun reg_builtins tbl prefix specs =
+    for s in specs do
+      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), if s.world == true then 0 else 1 end)))
+    end
+  end
+
+  fun alloc_table_with_len nf shape roots fill_fn = c.within do
+    let t = (ptr ObjTable) (gc_alloc(TABLE_SIZE, roots))
+    obj_init (ref (t.h)) OBJ_TABLE (u32 0)
+    t.ext = null
+    for i in range(0, int TABLE_INLINE) do t.slot[i] = V_NIL end
+    var Val tv = mk_ptr t
+    var GcRoots rt = [ regs = ref tv, mask = 1, fp = null, extent = 0, rawmask = 0, prev = null ]
+    if roots != null then
+      with_root (ref rt):
+        if nf > TABLE_INLINE then
+          let ec = nf - TABLE_INLINE
+          let a = (ptr ObjArray) (gc_alloc(u32 (sizeof ObjArray + sizeof Val * usize ec), roots))
+          obj_init (ref (a.h)) OBJ_ARRAY ec
+          for i in range(u32 0, ec) do a.v[i] = V_NIL end
+          t.ext = a
+        end
+        fill_fn t
+        t.h.aux = shape
+      end
+    else
+      if nf > TABLE_INLINE then
+        let ec = nf - TABLE_INLINE
+        let a = (ptr ObjArray) (gc_alloc(u32 (sizeof ObjArray + sizeof Val * usize ec), null))
+        obj_init (ref (a.h)) OBJ_ARRAY ec
+        for i in range(u32 0, ec) do a.v[i] = V_NIL end
+        t.ext = a
+      end
+      fill_fn t
+      t.h.aux = shape
+    end
+    tv
+  end
+
+  fun act_vm_new(box, roots) = c.within do
+    let bx = box; let rt = roots
+    let a = (ptr ObjActor) (gc_alloc(ACTOR_SIZE, rt))
+    obj_init (ref (a.h)) OBJ_ACTOR (u32 ACT_VM)
+    a.sig_id = 0; a.nargs = 0; a._pad = 0; a.fn = null; a.state = bx
+    a
+  end
+
+  fun box_new () = c.within do
+    var (ptr ActorBox) b = null
+    with_lock (ref g_box_mu):
+      b = g_boxes:alloc ()
+    end
+    pthread_mutex_init(ref (b.mu), null)
+    pthread_cond_init(ref (b.cv), null)
+    b.q = grow_on HEAP MailItems 64
+    b.q:resize_zero 64
+    b
+  end
+
+  static fun wire_free(w: ptr WireVal): void =
+    if w.kind == u8 W_GROW_RAW then
+      free (w.buf); w.buf = null
+    else if w.kind == u8 W_GROW_VALS or w.kind == u8 W_TABLE then
+      let wa = (ptr WireVal) (w.buf)
+      for i in range(u32 0, w.len) do wire_free (ref (wa[i])) end
+      free wa; w.buf = null
+    end end
+  end
+
+  static fun check_sendable(v: Val, active: ptr HdrPtrs): void =
+    if not (is_ptr v) then return end
+    let h = as_hdr v
+    if h.type == OBJ_ACTOR then return end
+    if h.type == OBJ_GROW then
+      let g = obj_as ObjGrow h
+      let gk = u8 (g.h.aux & 255)
+      if gk != u8 GK_VAL then return end
+      for i in range(i32 0, active.len) do
+        if active.data[i] == h then vm_error "actor: cannot send cyclic value" end
+      end
+      active:push h
+      let src = (ptr Val) (g.data)
+      for i in range(u32 0, g.len) do check_sendable(src[i], active) end
+      active:pop ()
+      return
+    end
+    if h.type == OBJ_TABLE then
+      let t = obj_as ObjTable h
+      let nf = shape_nfields (t.h.aux)
+      for i in range(i32 0, active.len) do
+        if active.data[i] == h then vm_error "actor: cannot send cyclic value" end
+      end
+      active:push h
+      for i in range(u32 0, nf) do check_sendable(slot_of t i, active) end
+      active:pop ()
+      return
+    end
+    vm_error "actor: cannot send value of this type across actors"
+  end
+
+  static fun wire_pack_rec(v: Val): WireVal =
+    var WireVal w = zero
+    if not (is_ptr v) then w.kind = u8 W_SCALAR; w.scalar = v; return w end
+    let h = as_hdr v
+    if h.type == OBJ_ACTOR then
+      let a = obj_as ObjActor h
+      w.kind = u8 W_ACTOR; w.scalar = Val (uintptr (a.state))
+      w.aux = u8 (h.aux & 255); w.buf = a.fn
+      w.shape = h.aux
+      return w
+    end
+    if h.type == OBJ_GROW then
+      let g = obj_as ObjGrow h
+      let gk = u8 (g.h.aux & 255)
+      w.len = g.len
+      if gk == u8 GK_VAL then
+        w.kind = u8 W_GROW_VALS; w.aux = gk
+        if g.len != 0 then
+          let wa = (ptr WireVal) (malloc (sizeof WireVal * usize (g.len)))
+          oom_check wa
+          let src = (ptr Val) (g.data)
+          for i in range(u32 0, g.len) do wa[i] = wire_pack_rec (src[i]) end
+          w.buf = wa
+        end
+      else
+        w.kind = u8 W_GROW_RAW
+        w.aux = gk | u8 (select(g.meta == g_string_meta, 128, 0))
+        w.shape = g.h.aux >> 8
+        let es = select(gk == u8 GK_CARRAY, g.cap, select(gk == u8 GK_U8 or gk == u8 GK_RAW, u32 1, select(gk == u8 GK_I32, u32 4, u32 8)))
+        let nb = g.len * es
+        if nb != 0 then
+          w.buf = malloc (usize nb)
+          oom_check (w.buf)
+          memcpy(w.buf, g.data, usize nb)
+        end
+      end
+      return w
+    end
+    let t = obj_as ObjTable h
+    let sh = t.h.aux; let nf = shape_nfields sh
+    w.kind = u8 W_TABLE; w.shape = sh; w.len = nf
+    if nf != 0 then
+      let wa = (ptr WireVal) (malloc (sizeof WireVal * usize nf))
+      oom_check wa
+      for i in range(u32 0, nf) do wa[i] = wire_pack_rec (slot_of t i) end
+      w.buf = wa
+    end
+    w
+  end
+
+  fun wire_pack v = c.within do
+    let vv = v
+    scoped S0:
+      var active = grow_on S0 HdrPtrs 16
+      check_sendable(vv, ref active)
+    end
+    wire_pack_rec vv
+  end
+
+  static fun wire_unpack(w: ptr (const WireVal), roots: ptr GcRoots): Val =
+    switch (w.kind):
+      case W_SCALAR do return w.scalar end
+      case W_ACTOR:
+        if (w.shape >> 8) != 0 then
+          let ia = actor_by_aux (w.shape)
+          if ia != null then return mk_ptr ia end
+        end
+        let a = (ptr ObjActor) (gc_alloc(ACTOR_SIZE, roots))
+        obj_init (ref (a.h)) OBJ_ACTOR (u32 (w.aux))
+        a.sig_id = 0; a.nargs = 0; a._pad = 0
+        a.fn = w.buf; a.state = (ptr void) (uintptr (w.scalar))
+        return mk_ptr a
+      end
+      case W_GROW_RAW:
+        let gk = w.aux & 127
+        if gk == u8 GK_CARRAY and w.shape != 0 then
+          let cs = cstruct_by_aux (w.shape << 8)
+          let nb = select(cs != null and w.len != 0, w.len * cs.size, u32 1)
+          let g = grow_new(u8 GK_RAW, nb, null, roots)
+          if cs != null then
+            g.h.aux = u32 GK_CARRAY | (w.shape << 8); g.len = w.len; g.cap = cs.size
+            if w.len != 0 and w.buf != null then memcpy(g.data, w.buf, usize (w.len) * usize (cs.size)) end
+          end
+          return mk_ptr g
+        end
+        var (ptr ObjTable) meta = select((w.aux & 128) != 0, g_string_meta, (ptr ObjTable) null)
+        if gk == u8 GK_RAW and w.shape != 0 then
+          let cs = cstruct_by_aux (w.shape << 8)
+          if cs != null then meta = cs.meta end
+        end
+        let g = grow_new(gk, w.len, meta, roots)
+        if gk == u8 GK_RAW and w.shape != 0 then g.h.aux = u32 GK_RAW | (w.shape << 8) end
+        if w.len != 0 and w.buf != null then
+          let es = select(gk == u8 GK_U8 or gk == u8 GK_RAW, u32 1, select(gk == u8 GK_I32, u32 4, u32 8))
+          memcpy(g.data, w.buf, usize (w.len) * usize es)
+        end
+        g.len = w.len
+        if gk == u8 GK_U8 and g.data != null then ((ptr u8) (g.data))[g.len] = 0 end
+        return mk_ptr g
+      end
+      case W_GROW_VALS:
+        let g = grow_new(u8 GK_VAL, w.len, null, roots)
+        var Val gv = mk_ptr g
+        var GcRoots rg = [ regs = ref gv, mask = 1, fp = null, extent = 0, rawmask = 0, prev = null ]
+        let wa = (ptr WireVal) (w.buf)
+        if roots != null then
+          with_root (ref rg):
+            for i in range(u32 0, w.len) do
+              ((ptr Val) (g.data))[i] = wire_unpack(ref (wa[i]), roots)
+              g.len = i + 1
+            end
+          end
+        else
+          for i in range(u32 0, w.len) do
+            ((ptr Val) (g.data))[i] = wire_unpack(ref (wa[i]), null)
+            g.len = i + 1
+          end
+        end
+        return gv
+      end
+      case W_TABLE:
+        let wa = (ptr WireVal) (w.buf)
+        return alloc_table_with_len (w.len) (w.shape) roots (fun t do
+          for i in range(u32 0, w.len) do
+            let fv = wire_unpack(ref (wa[i]), roots)
+            if i < TABLE_INLINE then t.slot[i] = fv else t.ext.v[i - TABLE_INLINE] = fv end
+          end
+        end)
+      end
+      default do return V_NIL end
+    end
+    V_NIL
+  end
+
+  fun box_push(b, msg, reply) = c.within do
+    let bv = b; let mv = msg; let rp = reply
+    with_lock (ref (bv.mu)):
+      let cap = u32 (bv.q.len)
+      if bv.count == cap then
+        let nc = cap * 2
+        var nq = grow_on HEAP MailItems (i32 nc)
+        nq:resize_zero (i32 nc)
+        for i in range(u32 0, bv.count) do
+          nq[i] = bv.q[(bv.head + i) % cap]
+        end
+        bv.q:free ()
+        bv.q = nq; bv.head = 0; bv.tail = bv.count
+      end
+      let cur_cap = u32 (bv.q.len)
+      bv.q[bv.tail].msg = mv
+      bv.q[bv.tail].reply = rp
+      bv.tail = (bv.tail + 1) % cur_cap
+      bv.count = bv.count + 1
+      pthread_cond_signal (ref (bv.cv))
+      nil
+    end
+    nil
+  end
+
+  fun box_pop(b, out, block) = c.within do
+    let bv = b; let op = out; let bl = block
+    var int got = 0
+    with_lock (ref (bv.mu)):
+      for bv.count == 0 do
+        if bl == 0 then break () end
+        pthread_cond_wait(ref (bv.cv), ref (bv.mu))
+      end
+      if bv.count > 0 then
+        let cap = u32 (bv.q.len)
+        op[0] = bv.q[bv.head]
+        bv.head = (bv.head + 1) % cap
+        bv.count = bv.count - 1
+        got = 1
+      end
+    end
+    got
+  end
+
+  -- ================= Public C -> VM API (`src/tilevm_actor.h`) =================
+  export fun tilevm_send_int(actor_box: ptr void, v: i32): void =
+    var WireVal w = zero; w.kind = u8 W_SCALAR; w.scalar = mk_int v
+    box_push((ptr ActorBox) actor_box, w, null)
+  end
+
+  export fun tilevm_send_dbl(actor_box: ptr void, v: f64): void =
+    var WireVal w = zero; w.kind = u8 W_SCALAR; w.scalar = val_mkdbl v
+    box_push((ptr ActorBox) actor_box, w, null)
+  end
+
+  export fun tilevm_send_bytes(actor_box: ptr void, data: ptr (const void), len: u32): void =
+    var WireVal w = zero; w.kind = u8 W_GROW_RAW; w.aux = u8 (GK_U8 | 128); w.len = len
+    if len != 0 then
+      w.buf = malloc (usize len)
+      oom_check (w.buf)
+      memcpy(w.buf, data, usize len)
+    end
+    box_push((ptr ActorBox) actor_box, w, null)
+  end
+
+  export fun tilevm_send_f64_buf(actor_box: ptr void, data: ptr (const f64), count: u32): void =
+    var WireVal w = zero; w.kind = u8 W_GROW_RAW; w.aux = u8 GK_F64; w.len = count
+    if count != 0 then
+      let nb = usize count * sizeof f64
+      w.buf = malloc nb
+      oom_check (w.buf)
+      memcpy(w.buf, data, nb)
+    end
+    box_push((ptr ActorBox) actor_box, w, null)
+  end
+
+  export fun tilevm_send_cstruct(actor_box: ptr void, spec: cstr, c_struct_ptr: ptr (const void)): void =
+    var u32 sh = 0; var u32 nf = 0
+    var (arr u8 16) types = undef
+    var (arr u32 16) offs = undef
+    if ffi_parse_clayout_c(spec, ref sh, types, offs, ref nf, 16) != 0 then
+      vm_error("actor: bad C struct spec '%s'", spec)
+    end
+    var WireVal w = zero; w.kind = u8 W_TABLE; w.shape = sh; w.len = nf
+    if nf != 0 then
+      let wa = (ptr WireVal) (calloc(usize nf, sizeof WireVal))
+      oom_check wa
+      let base = (ptr (const u8)) c_struct_ptr
+      for i in range(u32 0, nf) do
+        wa[i].kind = u8 W_SCALAR
+        if types[i] == u8 (char "i") then
+          var i32 iv = 0; memcpy(ref iv, base + offs[i], 4); wa[i].scalar = mk_int iv
+        else
+          var f64 dv = 0.0; memcpy(ref dv, base + offs[i], 8); wa[i].scalar = val_mkdbl dv
+        end
+      end
+      w.buf = wa
+    end
+    box_push((ptr ActorBox) actor_box, w, null)
+  end
+
+  -- ================= VM Actor Thread & `@actor` builtins =================
+  static fun actor_thread_main(arg: ptr void): ptr void =
+    let box = (ptr ActorBox) arg
+    gc_thread_init ()
+    t_self_box = box; t_last_reply = null
+    let self_obj = act_vm_new(box, null)
+    var (arr Val 1) argv = [ mk_ptr self_obj ]
+    let p = box.entry_clo.proto
+    let res = jit_run_closure(box.entry_clo, argv, int (p.nargs))
+    let wres = wire_pack res
+    with_lock (ref (box.mu)):
+      box.result = wres; box.done = 1
+    end
+    gc_thread_destroy ()
+    null
+  end
+
+  fun ensure_self_box () = c.within do
+    if t_self_box == null then
+      with_lock (ref g_main_box_mu):
+        if main_box == null then main_box = box_new () end
+      end
+      t_self_box = main_box
+    end
+    t_self_box
+  end
+
+  fun ensure_reply_box () = c.within do
+    if t_reply_box == null then t_reply_box = box_new () end
+    t_reply_box
+  end
+
+  static fun ab_self(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n;"
+    mk_ptr (act_vm_new(ensure_self_box (), roots))
+  end
+
+  static fun ab_spawn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_obj (a[0]) OBJ_CLOSURE) then vm_error "actor.spawn: expected a function" end
+    let clo = as_ptr ObjClosure (a[0]); let p = clo.proto
+    if p.nargs > 1 then vm_error "actor.spawn: entry function takes 0 or 1 (self) argument" end
+    if p.nupv > 0 then vm_error "actor.spawn: entry function cannot capture local upvalues (pass state via messages)" end
+    g_multithreaded = 1
+    let box = box_new ()
+    box.entry_clo = clo; box.has_thread = 1
+    let act = act_vm_new(box, roots)
+    if pthread_create(ref (box.thr), null, actor_thread_main, box) != 0 then
+      vm_error "actor.spawn: pthread_create failed"
+    end
+    mk_ptr act
+  end
+
+  static fun ab_send(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_obj (a[0]) OBJ_ACTOR) then vm_error "actor.send: expected an actor" end
+    let act = as_ptr ObjActor (a[0])
+    if (act.h.aux & 255) == u32 ACT_VM then
+      box_push((ptr ActorBox) (act.state), wire_pack (a[1]), null)
+      return V_NIL
+    end
+    vm_call_actor(act, ref (a[1]), 1, roots)
+    V_NIL
+  end
+
+  static fun ab_recv(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n;"
+    var MailItem it = undef
+    let _ok = box_pop(ensure_self_box (), ref it, 1)
+    raw.stmt ("(void)" .. _ok._c .. ";")
+    t_last_reply = it.reply
+    let v = wire_unpack(ref (it.msg), roots)
+    wire_free (ref (it.msg))
+    v
+  end
+
+  static fun ab_try_recv(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n;"
+    var MailItem it = undef
+    if box_pop(ensure_self_box (), ref it, 0) == 0 then return V_NIL end
+    t_last_reply = it.reply
+    let v = wire_unpack(ref (it.msg), roots)
+    wire_free (ref (it.msg))
+    v
+  end
+
+  static fun ab_reply(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    if t_last_reply == null then vm_error "actor.reply: no pending ask to reply to" end
+    let rb = t_last_reply; t_last_reply = null
+    box_push(rb, wire_pack (a[0]), null)
+    V_NIL
+  end
+
+  static fun ab_ask(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_obj (a[0]) OBJ_ACTOR) then vm_error "actor.ask: expected an actor" end
+    let act = as_ptr ObjActor (a[0])
+    if (act.h.aux & 255) == u32 ACT_VM then
+      let rb = ensure_reply_box ()
+      box_push((ptr ActorBox) (act.state), wire_pack (a[1]), rb)
+      var MailItem it = undef
+      let _ok = box_pop(rb, ref it, 1)
+      raw.stmt ("(void)" .. _ok._c .. ";")
+      let v = wire_unpack(ref (it.msg), roots)
+      wire_free (ref (it.msg))
+      return v
+    end
+    vm_call_actor(act, ref (a[1]), 1, roots)
+  end
+
+  static fun ab_join(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if not (is_obj (a[0]) OBJ_ACTOR) then vm_error "actor.join: expected a VM actor" end
+    let act = as_ptr ObjActor (a[0])
+    if (act.h.aux & 255) != u32 ACT_VM then vm_error "actor.join: not a VM actor" end
+    let box = (ptr ActorBox) (act.state)
+    if box.has_thread == 0 or box.joined != 0 then return V_NIL end
+    pthread_join(box.thr, null)
+    box.joined = 1
+    let v = wire_unpack(ref (box.result), roots)
+    wire_free (ref (box.result))
+    v
+  end
+
+  export fun actor_init(): ptr ObjTable =
+    let t = table_new_unrooted ()
+    reg_builtins t "@actor." [
+      [ name = "self",     nargs = 0, fn = ab_self,     world = true ],
+      [ name = "spawn",    nargs = 1, fn = ab_spawn,    world = true ],
+      [ name = "send",     nargs = 2, fn = ab_send,     world = true ],
+      [ name = "recv",     nargs = 0, fn = ab_recv,     world = true ],
+      [ name = "try_recv", nargs = 0, fn = ab_try_recv, world = true ],
+      [ name = "reply",    nargs = 1, fn = ab_reply,    world = true ],
+      [ name = "ask",      nargs = 2, fn = ab_ask,      world = true ],
+      [ name = "join",     nargs = 1, fn = ab_join,     world = true ]
+    ]
+    t
+  end
+end
+
+write_cli_unit actor

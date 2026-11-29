@@ -1,0 +1,694 @@
+-- vm/sym/merge.qz — State Merging, Stubbing, Fits Checks & Loop Header Widening
+--
+-- Fat-Quartz merge/header module: keeps only 4 `static fun`s (`merge`, `stub`,
+-- `back_edge`, and mutually-recursive `next_path`). All field/global/fit queries,
+-- path joins, header entry helpers, `at_leader`, and `sym_fork` are plain curried Quartz `fun`s.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+
+fun emit_sym_merge () = c.within do
+  fun call_frame_done () = c.raw.expr(ptr (const u64), "frame_done()")
+
+  -- ==========================================================================
+  -- Joins & loop headers (PE.md §6, §7)
+  -- ==========================================================================
+  fun field_in s id real key = c.within do
+    let sp = s; let tid = id; let rl = (ptr ObjHeader) real; let kk = key
+    var Val res = V_NIL
+    var int found = 0
+    let ri = rec_index sp tid
+    if ri >= 0 then
+      let r = ref (sp.recs[ri])
+      if r.escaped != 0 then
+        res = mk_u LOC_HEAP; found = 1
+      else
+        for j in range(0, int (r.f.len)) do
+          if r.f[j].key == kk then res = r.f[j].w; found = 1; break () end
+        end
+      end
+    end
+    if found == 0 and rl != null then res = table_get((ptr ObjTable) rl, kk) end
+    res
+  end
+
+  fun glob_word s a = c.within do
+    let sp = s; let ka = a
+    var Val res = V_NIL
+    var int found = 0
+    if g_prog.gconst[ka] != 0 then
+      res = g_globals[ka]; found = 1
+    else
+      for i in range(0, int (sp.gw.len)) do
+        if sp.gw[i].key == ka then res = sp.gw[i].w; found = 1; break () end
+      end
+    end
+    if found == 0 then res = select((rf ()).kind == RF_MAIN, g_globals[ka], mk_u LOC_HEAP) end
+    res
+  end
+
+  fun mword ws n explicit = c.within do
+    let wp = ws; let nn = n; let ex = explicit
+    var int same = 1
+    for i in range(1, nn) do if wp[i] != wp[0] then same = 0 end end
+    var Val res = V_NIL
+    if same != 0 then
+      if is_u (wp[0]) and payload (wp[0]) != U_HERE and payload (wp[0]) < SYM_RETS then
+        use_local (int (payload (wp[0])) - 1)
+      end
+      res = wp[0]
+    else if ex == 0 then
+      res = mk_u U_HERE
+    else
+      res = mk_u (u32 (new_local ()) + u32 1)
+    end end
+    res
+  end
+
+  fun rlive k = c.within do int ((g_sym.rlive >> k) & 1) end
+  fun klive k = c.within do int ((g_sym.klive >> k) & 1) end
+  fun llive s = c.within do let ss = s; select(ss < 64, int ((g_sym.llive >> u64 ss) & u64 1), 1) end
+
+  fun add_key keys key = c.within do
+    let kp = keys; let kv = key
+    var int has = 0
+    for i in range(0, int (kp.len)) do if kp.data[i] == kv then has = 1; break () end end
+    if has == 0 then kp:push kv end
+  end
+
+  static fun merge(m: ptr St, xs: ptr St, n: int, d: int, full: int): void =
+    memset(m, 0, sizeof St)
+    m.slots = grow_on HEAP ValVec 0
+    m.recs  = grow_on HEAP RecVec 0
+    m.gw    = grow_on HEAP GwVec 0
+    g_sym.merge = m; g_sym.mxs = xs; g_sym.mnxs = n
+    scoped S0:
+      var ws = grow_on S0 ValVec n
+      ws:resize_zero (i32 n)
+      let nr = select(full != 0, 8, 1)
+      for k in range(0, NREGS_SYM) do m.regs[k] = V_NIL end
+      for k in range(0, nr) do
+        for i in range(0, n) do ws[i] = xs[i].regs[k] end
+        if klive k != 0 then m.regs[k] = mword (ws.data) n 0 else m.regs[k] = V_NIL end
+      end
+      if full != 0 then
+        for j in range(0, d) do
+          for i in range(0, n) do ws[i] = xs[i].regs[REG_T0 + j] end
+          m.regs[REG_T0 + j] = mword (ws.data) n 0
+        end
+        let nslot = int (xs[0].slots.len)
+        m.slots:resize_zero (i32 nslot)
+        for s in range(0, nslot) do
+          for i in range(0, n) do ws[i] = xs[i].slots[s] end
+          if llive s != 0 then m.slots[s] = mword (ws.data) n 1 else m.slots[s] = V_NIL end
+        end
+        m.nsc = xs[0].nsc
+        for i in range(0, m.nsc) do
+          m.sc_id[i] = xs[0].sc_id[i]
+          m.sc_sk[i] = xs[0].sc_sk[i]
+        end
+      end
+      m.oid = xs[0].oid; m.once = 0; m.epoch = 0
+      for i in range(0, n) do
+        if xs[i].epoch > m.epoch then m.epoch = xs[i].epoch end
+        if xs[i].oid != m.oid then vm_error "internal: different once-ancestors meet" end
+      end
+      var keys = grow_on S0 U32Vec 32
+      var ix   = grow_on S0 IntVec n
+      ix:resize_zero (i32 n)
+      -- uniform record merge (PE.md §7.2): virtual records present on every path, and all real records
+      for src in range(0, n) do
+        for e in range(0, int (xs[src].recs.len)) do
+          let srec = ref (xs[src].recs[e])
+          let id = srec.id
+          if srec.kind == 0 or rec_index m id >= 0 then continue () end
+          let real = srec.real
+          var int all = 1
+          for i in range(0, n) do
+            ix[i] = rec_index (ref (xs[i])) id
+            if ix[i] < 0 then all = 0 end
+          end
+          if real == null and all == 0 then continue () end
+          var Rec nr_ent = srec[0]
+          nr_ent.escaped = 0; nr_ent.res = -1
+          nr_ent.f = grow_on HEAP FldVec 8
+          m.recs:push nr_ent
+          let r = ref (m.recs:last)
+          for i in range(0, n) do
+            if ix[i] >= 0 and xs[i].recs[ix[i]].escaped != 0 and r.escaped == 0 then
+              r.escaped = 1; r.res = xs[i].recs[ix[i]].res
+              if r.res >= 0 then use_local (r.res) end
+            end
+          end
+          if r.escaped != 0 then continue () end
+          keys:clear ()
+          for i in range(0, n) do
+            if ix[i] >= 0 then
+              let xf = ref (xs[i].recs[ix[i]].f)
+              for j in range(0, int (xf.len)) do add_key (ref keys) (xf.data[j].key) end
+            end
+          end
+          for kk in range(0, int (keys.len)) do
+            let key = keys[kk]
+            for i in range(0, n) do ws[i] = field_in (ref (xs[i])) id real key end
+            var int any_heap = 0
+            for i in range(0, n) do if is_u (ws[i]) and payload (ws[i]) == LOC_HEAP then any_heap = 1 end end
+            if any_heap != 0 then
+              fld_set r key (mk_u LOC_HEAP)
+            else
+              fld_set r key (mword (ws.data) n 1)
+            end
+          end
+        end
+      end
+      -- globals
+      var gk = grow_on S0 U32Vec 32
+      for i in range(0, n) do
+        for j in range(0, int (xs[i].gw.len)) do add_key (ref gk) (xs[i].gw[j].key) end
+      end
+      if gk.len > i32 0 then
+        m.gw:reserve (gk.len)
+        for kk in range(0, int (gk.len)) do
+          let gkey = gk[kk]
+          for i in range(0, n) do ws[i] = glob_word (ref (xs[i])) gkey end
+          var int same = 1
+          for i in range(1, n) do if ws[i] != ws[0] then same = 0 end end
+          m.gw:push (GwEntry [ key = gkey, w = select(same != 0, ws[0], mk_u LOC_HEAP) ])
+        end
+      end
+      for k in range(1, 8) do
+        for i in range(0, n) do ws[i] = xs[i].srets[k] end
+        if rlive k != 0 then m.srets[k] = mword (ws.data) n 1 else m.srets[k] = V_NIL end
+      end
+      for i in range(0, n) do ws[i] = xs[i].snrets end
+      if rlive 0 != 0 then m.snrets = mword (ws.data) n 1 else m.snrets = mk_int 0 end
+    end
+    g_sym.merge = null; g_sym.mxs = null; g_sym.mnxs = 0
+  end
+
+  -- emit the stub that transitions the live path into state m
+  static fun stub(m: ptr St, d: int, full: int): void =
+    let regs = g_sym.regs
+    let fr = g_sym.fr
+    var int popped = 0
+    if full != 0 and g_sym.rd > 0 then
+      popped = 1
+      for j in down(d, 0) do
+        if is_u (t_of regs j) then
+          g_sym.stub_tmp[j] = new_local ()
+          e_op BC_POP_L (i32 (g_sym.stub_tmp[j]))
+        end
+      end
+    end
+    scoped S0:
+      var dsts = grow_on S0 IntVec 32
+      var srcs = grow_on S0 ValVec 32
+      for mi in range(0, int (m.recs.len)) do
+        let mr = ref (m.recs[mi])
+        if mr.kind == 0 then continue () end
+        if mr.escaped != 0 then
+          if mr.real != null then escape_real (mr.real)
+          else
+            let res = mat_rec (u32 (mr.id))
+            if res != mr.res then e_op BC_PUSH_L (i32 res); e_op BC_POP_L (i32 (mr.res)) end
+          end
+          continue ()
+        end
+        for j in range(0, int (mr.f.len)) do
+          let w = mr.f[j].w
+          let key = mr.f[j].key
+          if is_u w and payload w == LOC_HEAP and mr.real != null then
+            let li = rec_index (ref (g_sym.L)) (mr.id)
+            var int fi = -1
+            if li >= 0 then fi = fld_find (ref (g_sym.L.recs[li])) key end
+            if fi >= 0 then
+              let cur = g_sym.L.recs[li].f[fi].w
+              if not (is_u cur and payload cur == LOC_HEAP) then
+                e_push_val (mk_ptr (mr.real)); e_push_word cur; e_op BC_SETF (i32 key)
+              end
+            end
+          else if is_u w and payload w != U_HERE and payload w < SYM_RETS then
+            let dl = int (payload w) - 1
+            let sv = field_in (ref (g_sym.L)) (mr.id) (mr.real) key
+            if not (is_u sv and payload sv == u32 dl + u32 1) then
+              dsts:push dl; srcs:push sv
+            end
+          end end
+        end
+      end
+      for j in range(0, int (m.gw.len)) do
+        let mw = m.gw[j].w
+        let gk = m.gw[j].key
+        if is_u mw and payload mw == LOC_HEAP then
+          let gi = gw_find gk
+          if gi >= 0 then
+            let w = g_sym.L.gw[gi].w
+            if not (is_u w and payload w == LOC_HEAP) then e_push_word w; e_op BC_SETG (i32 gk) end
+          end
+        else if is_u mw and payload mw != U_HERE and payload mw < SYM_RETS then
+          let dl = int (payload mw) - 1
+          let sv = glob_word (ref (g_sym.L)) gk
+          if not (is_u sv and payload sv == u32 dl + u32 1) then
+            dsts:push dl; srcs:push sv
+          end
+        end end
+      end
+      for k in range(1, 8) do
+        if rlive k != 0 and is_u (m.srets[k]) and payload (m.srets[k]) != U_HERE and payload (m.srets[k]) < SYM_RETS then
+          let dl = int (payload (m.srets[k])) - 1
+          let sv = g_sym.L.srets[k]
+          if not (is_u sv and payload sv == u32 dl + u32 1) then
+            dsts:push dl; srcs:push sv
+          end
+        end
+      end
+      if rlive 0 != 0 and is_u (m.snrets) and payload (m.snrets) != U_HERE and payload (m.snrets) < SYM_RETS then
+        let dl = int (payload (m.snrets)) - 1
+        let sv = g_sym.L.snrets
+        if not (is_u sv and payload sv == u32 dl + u32 1) then
+          dsts:push dl; srcs:push sv
+        end
+      end
+      let nr = select(full != 0, 8, 1)
+      for k in range(0, nr) do
+        let mw = m.regs[k]
+        if is_u mw and payload mw == U_HERE then
+          if not (is_u (regs[k])) or payload (regs[k]) != U_HERE then e_load_reg k (regs[k]) end
+        end
+      end
+      if full != 0 then
+        for s in range(0, int (m.slots.len)) do
+          let mw = m.slots[s]
+          if is_u mw and payload mw != U_HERE and payload mw < SYM_RETS then
+            let dl = int (payload mw) - 1
+            if not (is_u (fr.fp[s]) and payload (fr.fp[s]) == u32 dl + u32 1) then
+              dsts:push dl; srcs:push (fr.fp[s])
+            end
+          else if is_u mw and not (is_u (fr.fp[s])) then
+            dsts:push (lmap fr s); srcs:push (fr.fp[s])
+          end end
+        end
+      end
+      let nst = int (dsts.len)
+      if nst > 0 then
+        var int hazard = 0
+        for i in range(0, nst) do
+          for j in range(i + 1, nst) do
+            if is_u (srcs[j]) and payload (srcs[j]) == u32 (dsts[i]) + u32 1 then hazard = 1; break () end
+          end
+          if hazard != 0 then break () end
+        end
+        if hazard == 0 then
+          for i in range(0, nst) do e_store (dsts[i]) (srcs[i]) end
+        else
+          var tmps = grow_on S0 IntVec nst
+          tmps:resize_zero (i32 nst)
+          g_sym.par = tmps.data; g_sym.npar = 0
+          for i in range(0, nst) do
+            tmps[i] = new_local (); g_sym.npar = i + 1
+            e_store (tmps[i]) (srcs[i])
+          end
+          for i in range(0, nst) do
+            e_op BC_PUSH_L (i32 (tmps[i])); e_op BC_POP_L (i32 (dsts[i]))
+            free_local (tmps[i])
+          end
+          g_sym.par = null; g_sym.npar = 0
+        end
+      end
+      if full != 0 then
+        for j in range(0, d) do
+          if not (is_u (m.regs[REG_T0 + j])) then continue () end
+          let w = t_of regs j
+          if is_u w then
+            if popped != 0 then
+              e_op BC_PUSH_L (i32 (g_sym.stub_tmp[j]))
+              free_local (g_sym.stub_tmp[j])
+              g_sym.stub_tmp[j] = -1
+            end
+          else
+            e_push_word w
+          end
+        end
+      end
+    end
+  end
+
+  fun fits g d = c.within do
+    let gp = g; let dd = d
+    let regs = g_sym.regs; let fr = g_sym.fr
+    var int ok = 1
+    for k in range(0, 8) do
+      if klive k == 0 then continue () end
+      if not (is_u (gp.regs[k])) and gp.regs[k] != regs[k] then ok = 0; break () end
+      if is_u (gp.regs[k]) and payload (gp.regs[k]) != U_HERE and gp.regs[k] != regs[k] then ok = 0; break () end
+    end
+    if ok != 0 then
+      for j in range(0, dd) do
+        if not (is_u (gp.regs[REG_T0 + j])) and gp.regs[REG_T0 + j] != t_of regs j then ok = 0; break () end
+      end
+    end
+    if ok != 0 then
+      for s in range(0, int (gp.slots.len)) do
+        if llive s == 0 then continue () end
+        if not (is_u (gp.slots[s])) and gp.slots[s] != fr.fp[s] then ok = 0; break () end
+        if is_u (gp.slots[s]) and payload (gp.slots[s]) != U_HERE and payload (gp.slots[s]) < SYM_RETS and gp.slots[s] != fr.fp[s] then
+          if loc_used_in_st gp (int (payload (gp.slots[s])) - 1) s != 0 then ok = 0; break () end
+        end
+      end
+    end
+    if ok != 0 then
+      for gi in range(0, int (gp.recs.len)) do
+        let gr = ref (gp.recs[gi])
+        if gr.kind == 0 then continue () end
+        let li = rec_index (ref (g_sym.L)) (gr.id)
+        if gr.real == null and li < 0 then continue () end
+        if gr.escaped == 0 and li >= 0 and g_sym.L.recs[li].escaped != 0 then ok = 0; break () end
+        if gr.escaped != 0 then continue () end
+        for j in range(0, int (gr.f.len)) do
+          let gw = gr.f[j].w
+          if not (is_u gw) then
+            if field_in (ref (g_sym.L)) (gr.id) (gr.real) (gr.f[j].key) != gw then ok = 0; break () end
+          end
+        end
+        if ok == 0 then break () end
+      end
+    end
+    if ok != 0 then
+      for li in range(0, int (g_sym.L.recs.len)) do
+        let lr = ref (g_sym.L.recs[li])
+        if lr.kind == 0 or lr.real == null then continue () end
+        if rec_index gp (lr.id) >= 0 then continue () end
+        if lr.escaped != 0 or lr.f.len != i32 0 then ok = 0; break () end
+      end
+    end
+    if ok != 0 then
+      for j in range(0, int (gp.gw.len)) do
+        let gw = gp.gw[j].w
+        if not (is_u gw) then
+          if glob_word (ref (g_sym.L)) (gp.gw[j].key) != gw then ok = 0; break () end
+        end
+      end
+    end
+    if ok != 0 then
+      for j in range(0, int (g_sym.L.gw.len)) do
+        let lkey = g_sym.L.gw[j].key
+        var int has = 0
+        for k in range(0, int (gp.gw.len)) do if gp.gw[k].key == lkey then has = 1; break () end end
+        if has == 0 and g_sym.L.gw[j].w != g_globals[lkey] then ok = 0; break () end
+      end
+    end
+    if ok != 0 then
+      for k in range(1, 8) do
+        if rlive k != 0 and not (is_u (gp.srets[k])) and gp.srets[k] != g_sym.L.srets[k] then ok = 0; break () end
+      end
+    end
+    if ok != 0 and rlive 0 != 0 and not (is_u (gp.snrets)) and gp.snrets != g_sym.L.snrets then ok = 0 end
+    ok
+  end
+
+  -- ==========================================================================
+  -- Paths, leaders & loop headers (PE.md §6)
+  -- ==========================================================================
+  fun ip_at fr pc = c.within do (ptr (const u64)) (fr.sc.code + fr.sc.at[pc]) end
+
+  fun ip_instr fr pc = c.within do
+    let fp = fr; let w = fp.sc.at[pc]
+    select((fp.sc.rev[w] & SYMC_LEADER) != u32 0, (ptr (const u64)) (fp.sc.code + w + u32 1), (ptr (const u64)) (fp.sc.code + w))
+  end
+
+  fun ip_exit () = c.within do (ptr (const u64)) (ref (g_sym.exit[0])) end
+
+  fun push_pend fr pc lbl back = c.within do
+    let fp = fr
+    var Pend p = zero
+    p.pc = pc | select(back != 0, SYMC_LEADER, u32 0)
+    p.lbl = lbl
+    st_capture (ref (p.st)) (g_sym.regs)
+    fp.pend:push p
+  end
+
+  fun join_at pc taken k with_live = c.within do
+    let pcv = pc; let tk = taken; let kv = k; let wl = with_live
+    let fr = g_sym.fr; let regs = g_sym.regs
+    let d = int (fr.proto.depth[pcv])
+    g_sym.rlive = int (fr.proto.ret_live[pcv])
+    g_sym.klive = int (fr.proto.live[pcv])
+    g_sym.llive = fr.proto.loc_live[pcv]
+    let n = kv + wl
+    if n == 1 and wl == 0 then
+      e_bind (tk[0].lbl)
+      st_apply (ref (tk[0].st)) regs; st_free (ref (tk[0].st))
+      g_sym.rd = rd_of regs d
+      g_sym.L.once = once_at_join (g_sym.L.oid)
+    else
+      scoped S0:
+        var xs = grow_on S0 StVec n
+        xs:resize_zero (i32 n)
+        if wl != 0 then st_capture (ref (xs[0])) regs end
+        for i in range(0, kv) do xs[wl + i] = tk[i].st end
+        var St m = zero
+        merge(ref m, xs.data, n, d, 1)
+        g_sym.oids[m.oid].alive = g_sym.oids[m.oid].alive - (n - 1)
+        let lm = new_lbl ()
+        for i in range(0, n) do
+          if i >= wl then e_bind (tk[i - wl].lbl); st_apply (ref (xs[i])) regs end
+          g_sym.rd = rd_of regs d
+          stub(ref m, d, 1)
+          e_jmp BC_JMP lm
+        end
+        e_bind lm
+        st_apply (ref m) regs
+        g_sym.rd = rd_of regs d
+        g_sym.L.once = once_at_join (g_sym.L.oid)
+        for i in range(0, n) do st_free (ref (xs[i])) end
+        st_free (ref m)
+      end
+      loc_gc ()
+    end
+  end
+
+  fun hdr_free h = c.within do
+    let hp = h
+    st_free (ref (hp.snap))
+    st_free (ref (hp.g))
+    for i in range(0, int (hp.pend.len)) do st_free (ref (hp.pend[i].st)) end
+    hp.pend:free ()
+  end
+
+  fun header_enter_n pc iters frozen = c.within do
+    let pcv = pc; let it = iters; let frz = frozen
+    let fr = g_sym.fr
+    var int at = int (fr.hdr.len)
+    for i in range(0, int (fr.hdr.len)) do if fr.hdr[i].pc == pcv then at = i end end
+    for i in range(at, int (fr.hdr.len)) do hdr_free (ref (fr.hdr[i])) end
+    fr.hdr:trunc (i32 at)
+    var Hdr nh = zero
+    nh.pc = pcv; nh.epoch = g_sym.L.epoch; nh.resid = 0
+    nh.iters = it; nh.frozen = frz; nh.rmut = g_sym.real_mut
+    nh.mark = asm_fn_mark ((fr.rf).fid)
+    nh.lbl = new_lbl (); e_bind (nh.lbl)
+    st_capture (ref (nh.snap)) (g_sym.regs)
+    st_dup (ref (nh.g)) (ref (nh.snap))
+    nh.pend = grow_on HEAP PendVec (int (fr.pend.len))
+    for i in range(0, int (fr.pend.len)) do
+      var Pend np = zero
+      np.pc = fr.pend[i].pc; np.lbl = fr.pend[i].lbl
+      st_dup (ref (np.st)) (ref (fr.pend[i].st))
+      nh.pend:push np
+    end
+    nh.alive = g_sym.oids[g_sym.L.oid].alive
+    nh.left  = g_sym.oids[g_sym.L.oid].left
+    fr.hdr:push nh
+  end
+
+  fun header_enter pc = header_enter_n pc 0 0
+
+  fun call_next_path () = c.within do c.raw.expr(ptr (const u64), "next_path()") end
+
+  fun path_end kind = c.within do
+    let kk = kind
+    g_sym.oids[g_sym.L.oid].alive = g_sym.oids[g_sym.L.oid].alive - 1
+    if kk == END_LEFT then
+      g_sym.oids[g_sym.L.oid].left = g_sym.oids[g_sym.L.oid].left + 1
+    end
+    call_next_path ()
+  end
+
+  static fun back_edge(target: u32): ptr (const u64) =
+    let fr = g_sym.fr; let regs = g_sym.regs
+    g_sym.rf_steps = g_sym.rf_steps + 1
+    let d = int (fr.proto.depth[target])
+    g_sym.rlive = int (fr.proto.ret_live[target])
+    g_sym.klive = int (fr.proto.live[target])
+    g_sym.llive = fr.proto.loc_live[target]
+    var int hi = -1
+    for i in range(0, int (fr.hdr.len)) do if fr.hdr[i].pc == target then hi = i end end
+    if hi < 0 then
+      if budget_hit () != 0 then budget_trip (); header_enter_n target 0 1 else header_enter target end
+      return ip_instr fr target
+    end
+    if g_sym.L.epoch == fr.hdr[hi].epoch and fr.hdr[hi].resid == 0 and fr.hdr[hi].frozen == 0 then
+      let ni = fr.hdr[hi].iters + 1
+      if budget_hit () != 0 then budget_trip (); header_enter_n target ni 1 else header_enter_n target ni 0 end
+      return ip_instr fr target
+    end
+    let h = ref (fr.hdr[hi])
+    if fits (ref (h.g)) d != 0 then
+      stub(ref (h.g), d, 1)
+      e_jmp BC_JMP (h.lbl)
+      return path_end END_LOOP
+    end
+    if g_sym.real_mut != h.rmut then
+      let ni = h.iters + 1
+      budget_trip ()
+      header_enter_n target ni 1
+      return ip_instr fr target
+    end
+    -- generalize header state & rewind (PE.md §4.3, §6)
+    var St a = zero
+    st_capture (ref a) regs
+    var (arr St 2) two = zero
+    two[0] = h.g; two[1] = a
+    for i in range(hi + 1, int (fr.hdr.len)) do hdr_free (ref (fr.hdr[i])) end
+    fr.hdr:trunc (i32 (hi + 1))
+    for i in range(0, int (fr.pend.len)) do st_free (ref (fr.pend[i].st)) end
+    fr.pend:clear ()
+    for i in range(0, int (h.pend.len)) do
+      var Pend np = zero
+      np.pc = h.pend[i].pc; np.lbl = h.pend[i].lbl
+      st_dup (ref (np.st)) (ref (h.pend[i].st))
+      fr.pend:push np
+    end
+    asm_fn_rewind((fr.rf).fid, h.mark)
+    st_apply (ref (h.snap)) regs
+    g_sym.oids[g_sym.L.oid].alive = h.alive
+    g_sym.oids[g_sym.L.oid].left  = h.left
+    g_sym.rd = rd_of regs d
+    loc_gc ()
+    var St g = zero
+    merge(ref g, two, 2, d, 1)
+    g.once = 0
+    st_free (ref a)
+    stub(ref g, d, 1)
+    h.lbl = new_lbl (); e_bind (h.lbl)
+    st_free (ref (h.g)); h.g = g; h.resid = 1
+    st_apply (ref (h.g)) regs
+    g_sym.L.once = 0; g_sym.rd = rd_of regs d
+    loc_gc ()
+    ip_instr fr target
+  end
+
+  static fun next_path(): ptr (const u64) =
+    let fr = g_sym.fr
+    if fr.pend.len == i32 0 then return call_frame_done () end
+    var u32 lo = lit(u32, "~0u")
+    for i in range(0, int (fr.pend.len)) do
+      let ppc = fr.pend[i].pc & ~SYMC_LEADER
+      if ppc < lo then lo = ppc end
+    end
+    for i in range(0, int (fr.pend.len)) do
+      if fr.pend[i].pc == (lo | SYMC_LEADER) then
+        var Pend p = fr.pend[i]
+        fr.pend[i] = fr.pend[int (fr.pend.len) - 1]
+        fr.pend.len = fr.pend.len - i32 1
+        e_bind (p.lbl)
+        st_apply (ref (p.st)) (g_sym.regs); st_free (ref (p.st))
+        g_sym.rd = rd_of (g_sym.regs) (int (fr.proto.depth[lo]))
+        return back_edge lo
+      end
+    end
+    scoped S0:
+      var taken = grow_on S0 PendVec (int (fr.pend.len))
+      var int keep = 0
+      for i in range(0, int (fr.pend.len)) do
+        if fr.pend[i].pc == lo then
+          taken:push (fr.pend[i])
+        else
+          fr.pend[keep] = fr.pend[i]; keep = keep + 1
+        end
+      end
+      fr.pend.len = i32 keep
+      join_at lo (taken.data) (int (taken.len)) 0
+    end
+    if fr.sc.hdr[lo] != 0 then
+      if budget_hit () != 0 then budget_trip (); header_enter_n lo 0 1 else header_enter lo end
+    end
+    ip_instr fr lo
+  end
+
+  fun at_leader pc = c.within do
+    let pcv = pc
+    let fr = g_sym.fr
+    var int lower = 0; var int here = 0
+    for i in range(0, int (fr.pend.len)) do
+      let ppc = fr.pend[i].pc & ~SYMC_LEADER
+      if ppc < pcv then lower = 1 end
+      if fr.pend[i].pc == pcv then here = here + 1 end
+    end
+    var (ptr (const u64)) res = null
+    if lower != 0 then
+      let l = new_lbl ()
+      e_jmp BC_JMP l
+      push_pend fr pcv l 0
+      res = next_path ()
+    else
+      if here > 0 then
+        scoped S0:
+          var taken = grow_on S0 PendVec here
+          var int keep = 0
+          for i in range(0, int (fr.pend.len)) do
+            if fr.pend[i].pc == pcv then
+              taken:push (fr.pend[i])
+            else
+              fr.pend[keep] = fr.pend[i]; keep = keep + 1
+            end
+          end
+          fr.pend.len = i32 keep
+          join_at pcv (taken.data) (int (taken.len)) 1
+        end
+      end
+      if fr.sc.hdr[pcv] != 0 then
+        if budget_hit () != 0 then budget_trip (); header_enter_n pcv 0 1 else header_enter pcv end
+      end
+      res = ip_instr fr pcv
+    end
+    res
+  end
+
+  fun sym_fork target pc jt d = c.within do
+    let tgt = target; let pcv = pc
+    let fr = g_sym.fr
+    let l = new_lbl ()
+    e_jmp (select(jt != 0, BC_JT, BC_JF)) l
+    set_t (g_sym.regs) (d - 1) V_NIL
+    g_sym.epoch = g_sym.epoch + u32 1
+    g_sym.L.epoch = g_sym.epoch; g_sym.L.once = 0
+    g_sym.oids[g_sym.L.oid].alive = g_sym.oids[g_sym.L.oid].alive + 1
+    push_pend fr tgt l (int (tgt <= pcv))
+  end
+
+  use [
+    field_in       = field_in,
+    glob_word      = glob_word,
+    mword          = mword,
+    rlive          = rlive,
+    klive          = klive,
+    llive          = llive,
+    add_key        = add_key,
+    fits           = fits,
+    ip_at          = ip_at,
+    ip_instr       = ip_instr,
+    ip_exit        = ip_exit,
+    push_pend      = push_pend,
+    join_at        = join_at,
+    hdr_free       = hdr_free,
+    header_enter_n = header_enter_n,
+    header_enter   = header_enter,
+    path_end       = path_end,
+    at_leader      = at_leader,
+    sym_fork       = sym_fork
+  ]
+end

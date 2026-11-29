@@ -1,0 +1,94 @@
+-- vm/rt/proto_lookup.qz — Canonical curried prototype-chain lookup combinator
+--
+-- Shared by `value.qz`, `grow.qz`, and later `sym` / `jit` so metatable inheritance,
+-- `@get` table/closure delegation, `g_meta_type` privacy walls, and cycle / depth checks
+-- live in ONE single-source definition.
+
+import lib.c
+
+-- Hooks record expected fields:
+--   find_own  : fun t sym -> [ found = expr, exact = expr, val = expr ]
+--   meta_of   : fun t -> expr (ptr ObjTable)
+--   has_at_get: fun t -> expr (bool/int)
+--   on_miss   : fun () -> unit
+--   on_found  : fun val -> unit
+--   on_get_hook: fun fn_val -> unit
+--   on_too_deep: fun () -> unit
+--   on_visit  : nil | (fun t -> unit)        (optional)
+--   on_unknown: nil | (fun () -> unit)       (optional; defaults to on_miss)
+--   is_table  : nil | (fun val -> bool/expr) (optional; defaults to val_tag val == TG_TABLE)
+fun proto_lookup start_meta sym is_pub max_hops hooks = c.within do
+  let need_done = hooks.on_too_deep != nil
+  var (ptr ObjTable) cur = start_meta
+  var int done = 0
+  if not need_done then raw.stmt "(void)done;" end
+  for hop in range(0, max_hops) do
+    if cur == null or cur == g_meta_type then
+      if need_done then done = 1 end
+      if hooks.on_miss != nil then hooks.on_miss () end
+      if not (terminated ()) then break () end
+    end
+    if hooks.on_visit != nil then hooks.on_visit cur end
+    if is_pub != 0 then
+      let r = hooks.find_own cur sym
+      if r.found != 0 then
+        if need_done then done = 1 end
+        if r.exact != 0 then
+          hooks.on_found (r.val)
+        else
+          if hooks.on_unknown != nil then hooks.on_unknown () else if hooks.on_miss != nil then hooks.on_miss () end end
+        end
+        if not (terminated ()) then break () end
+      end
+    end
+    let g = hooks.find_own cur (u32 SYM_AT_GET)
+    if g.found == 0 then
+      if need_done then done = 1 end
+      if hooks.on_miss != nil then hooks.on_miss () end
+      if not (terminated ()) then break () end
+    end
+    if g.exact == 0 then
+      if need_done then done = 1 end
+      if hooks.on_unknown != nil then hooks.on_unknown () else if hooks.on_miss != nil then hooks.on_miss () end end
+      if not (terminated ()) then break () end
+    end
+    let is_tbl = if hooks.is_table != nil then hooks.is_table (g.val) else val_tag (g.val) == TG_TABLE end
+    if not is_tbl then
+      if need_done then done = 1 end
+      hooks.on_get_hook (g.val)
+      if not (terminated ()) then break () end
+    end
+    let proto = as_ptr ObjTable (g.val)
+    if hooks.on_visit != nil then hooks.on_visit proto end
+    if is_pub != 0 or hooks.meta_of proto != g_meta_type then
+      let p = hooks.find_own proto sym
+      if p.found != 0 then
+        if need_done then done = 1 end
+        if p.exact != 0 then
+          hooks.on_found (p.val)
+        else
+          if hooks.on_unknown != nil then hooks.on_unknown () else if hooks.on_miss != nil then hooks.on_miss () end end
+        end
+        if not (terminated ()) then break () end
+      end
+    end
+    if proto == cur then
+      if need_done then done = 1 end
+      if hooks.on_miss != nil then hooks.on_miss () end
+      if not (terminated ()) then break () end
+    end
+    let pm = hooks.meta_of proto
+    if pm != null and pm != g_meta_type then
+      cur = pm
+    else if hooks.has_at_get proto then
+      cur = proto
+    else
+      if need_done then done = 1 end
+      if hooks.on_miss != nil then hooks.on_miss () end
+      if not (terminated ()) then break () end
+    end end
+  end
+  if need_done then
+    if done == 0 then hooks.on_too_deep () end
+  end
+end

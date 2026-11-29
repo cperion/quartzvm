@@ -1,6 +1,6 @@
 error: `a` is changed by the body of a staged loop (line 7): the loop runs in the generated code, so declare it `var T a` (C state) or compute it outside the loop
   at @.error
   at f (tests/t97_lang_staged_for_err.qz:4)
-  at stage_fn (lib/c.qz:706)
-  at run_unit (lib/c.qz:743)
+  at stage_fn (lib/c.qz:823)
+  at run_unit (lib/c.qz:866)
   at main (tests/t97_lang_staged_for_err.qz:1)

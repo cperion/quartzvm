@@ -23,7 +23,7 @@ let CH_FF = str_chr 12
 
 -- ---- som.Vector ----
 let VEC_INIT = 10
-meta Vector = def
+type Vector = def
   fun new(cls, size) =
     let cap = if size == nil then 0 else size end
     let st = if cap > 0 then grow.val (cap + 1) else nil end
@@ -61,7 +61,7 @@ meta Vector = def
 end
 
 -- ---- HashIndexTable ----
-meta HashIndexTable = def
+type HashIndexTable = def
   fun new cls =
     cls [hash_table = grow.i32 33, length = 32]
   end
@@ -84,7 +84,7 @@ meta HashIndexTable = def
 end
 
 -- ---- Json AST ----
-meta JsonValue = def
+type JsonValue = def
   fun is_object self = false
   fun is_array self = false
   fun is_number self = false
@@ -97,7 +97,7 @@ meta JsonValue = def
   fun as_array self = nil
 end
 
-meta JsonArray = def
+type JsonArray = def
   ..JsonValue
   fun new cls = cls [values = Vector:new nil]
   fun add(self, value) =
@@ -109,7 +109,7 @@ meta JsonArray = def
   fun as_array self = self
 end
 
-meta JsonLiteral = def
+type JsonLiteral = def
   ..JsonValue
   fun new(cls, value) =
     cls [
@@ -130,21 +130,21 @@ let JSON_NULL  = JsonLiteral:new "null"
 let JSON_TRUE  = JsonLiteral:new "true"
 let JSON_FALSE = JsonLiteral:new "false"
 
-meta JsonNumber = def
+type JsonNumber = def
   ..JsonValue
   fun new(cls, s) = cls [string = s]
   fun as_string self = self.string
   fun is_number self = true
 end
 
-meta JsonString = def
+type JsonString = def
   ..JsonValue
   fun new(cls, s) = cls [string = s]
   fun is_string self = true
   fun as_string self = self.string
 end
 
-meta JsonObject = def
+type JsonObject = def
   ..JsonValue
   fun new cls =
     cls [names = Vector:new nil, values = Vector:new nil, table = HashIndexTable:new()]
@@ -172,7 +172,7 @@ meta JsonObject = def
 end
 
 -- ---- Parser ----
-meta Parser = def
+type Parser = def
   fun new(cls, s) =
     cls [
       input = s,

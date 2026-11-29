@@ -1,0 +1,1650 @@
+-- vm/bc/qasm.qz — QASM Lexer, Parser, Declarative Op Lowering & Disassembler
+--
+-- Arena-backed parser & dumper (`scoped(S0, S1)`):
+--   * `S1` holds tokens, token strings, and top-level `data`/`set.*`/`global` records.
+--   * `S0` holds the flat `QNodes` AST pool (via intrusive child/sibling links)
+--     or, in `asm_dump`, the O(1) `PtrMap` (`hash_map`) + `DumpObjs` list.
+--   * Calls `bc_build` exclusively through the `vm.h` bridge functions.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+
+-- Bucketed compile-time `switch (op[0])` instruction dispatcher (`boot/asm.qz` §emit_str_dispatch)
+fun emit_str_dispatch s rules on_miss = c.within do
+  let buckets = grow ()
+  for r in rules do
+    let ch = r.name[0]
+    var b = nil
+    for bk in buckets do if bk.ch == ch then b = bk end end
+    if b == nil then b = [ ch = ch, items = grow () ]; buckets:push b end
+    b.items:push r
+  end
+  switch (s[0]):
+    for bk in buckets do
+      case(bk.ch):
+        for r in bk.items do
+          let rest = @.io.str_sub(r.name, 1, r.name.len - 1)
+          let cond =
+            if rest.len == 0 then s[1] == char 0
+            else if rest.len == 1 then s[1] == rest[0] and s[2] == char 0
+            else strcmp(s + 1, rest) == 0 end end
+          if cond then r.run (); return end
+        end
+      end
+    end
+  end
+  on_miss ()
+end
+
+c.unit bc_qasm = do
+  use ABI.VM
+  use BC_SPEC
+  c_kit.install ()
+  include local.vm
+  include std.stdlib
+  include std.string
+  include std.ctype
+
+  enum DataKind = [ DK_TABLE = 0, DK_GROW = 1, DK_CLO = 2, DK_PATH = 3 ]
+  enum SetKind  = [ SK_FIELD = 0, SK_META = 1, SK_GROW = 2, SK_UPV = 3 ]
+  enum QTokKind = [ QT_EOF = 0, QT_NL = 1, QT_ID = 2, QT_META = 3, QT_NUM = 4, QT_STR = 5, QT_PUNCT = 6 ]
+  enum QNodeKind = [ QN_ATOM = 0, QN_UNIT = 1, QN_SYM = 2, QN_LIST = 3, QN_TABLE = 4, QN_BLOCK = 5, QN_CALL = 6, QN_BIND = 7 ]
+
+  struct QLit = [ kind = int, v = Val, name = ptr char ]
+  struct DataDecl = [ g = u32, kind = int, arg = int, base = QLit, sym = u32, line = int ]
+  struct DataSet  = [ kind = int, obj = QLit, sym = u32, idx = u32, val = QLit, vals_off = i32, nvals = i32, line = int ]
+  struct GBind    = [ g = u32, l = QLit, line = int ]
+  struct QTok     = [ k = int, line = int, s = ptr char ]
+  struct QNode    = [
+    k = int, line = int, s = ptr char, key = ptr char,
+    first_kid = i32, last_kid = i32, next_sib = i32, nkids = i32
+  ]
+  struct LocEnt   = [ name = arr char 40, slot = int ]
+  struct DumpObj  = [ h = ptr ObjHeader, mi = int, id = int ]
+
+  grow_vec QToks     = QTok
+  grow_vec QNodes    = QNode
+  grow_vec Chars     = char
+  grow_vec QLits     = QLit
+  grow_vec DataDecls = DataDecl
+  grow_vec DataSets  = DataSet
+  grow_vec GBinds    = GBind
+  grow_vec DumpObjs  = DumpObj
+  grow_vec U8Vec     = u8
+
+  hash_map PtrMap = [
+    key  = ptr ObjHeader,
+    val  = i32,
+    hash = fun k do hash_int64 (i64 (uintptr k)) end,
+    eq   = fun a b do a == b end
+  ]
+
+  struct QParseCtx = [
+    t = QToks, p = i32,
+    nodes = QNodes,
+    ddecls = DataDecls, dsets = DataSets, set_lits = QLits, gbs = GBinds,
+    entry_name = arr char 40,
+    auto_lbl = int,
+    cur_fid = int,
+    cur_nlocals = int,
+    nlocnames = int,
+    locnames = arr LocEnt 256
+  ]
+
+  fun s1_strdup s = c.within do
+    let sv = s
+    let len = strlen sv
+    let dst = slice_on S1 char (i32 (len + usize 1))
+    memcpy(dst, sv, len + usize 1)
+    dst
+  end
+
+  fun s1_slice_dup(st, cur) = c.within do
+    let stp = st; let cp = cur
+    let len = usize (cp - stp)
+    let dst = slice_on S1 char (i32 (len + usize 1))
+    memcpy(dst, stp, len)
+    dst[len] = char 0
+    dst
+  end
+
+  fun s0_strdup s = c.within do
+    let sv = s
+    var (ptr char) dst = null
+    if sv != null then
+      let len = strlen sv
+      dst = slice_on S0 char (i32 (len + usize 1))
+      memcpy(dst, sv, len + usize 1)
+    end
+    dst
+  end
+
+  fun parse_int s = c.within do
+    let sv = s
+    var (ptr char) e = null
+    let v = strtol(sv, ref e, 0)
+    if e[0] != char 0 or sv[0] == char 0 then asm_die("expected integer, got '%s'", sv) end
+    v
+  end
+
+  fun reg_of s = c.within do
+    let sv = s
+    var int r = 0
+    if sv[0] == char "r" and sv[1] >= char "0" and sv[1] <= char "7" and sv[2] == char 0 then
+      r = int (sv[1] - char "0")
+    else
+      asm_die("expected register r0..r7, got '%s'", sv)
+    end
+    r
+  end
+
+  -- ── Lexer (S1) ──────────────────────────────────────────────────────────────
+
+  fun q_lex(src, ts) = c.within do
+    var int line = 1
+    var cstr s = src
+    let tsp = ts
+    fun push_tok k ln str_p =
+      var QTok tk = [ k = k, line = ln, s = str_p ]
+      tsp:push tk
+    end
+    for forever do
+      for s[0] == char " " or s[0] == char "\t" or s[0] == char "\r" do s = s + 1 end
+      if s[0] == char "-" and s[1] == char "-" then
+        for s[0] != char 0 and s[0] != char "\n" do s = s + 1 end
+        continue ()
+      end
+      asm_set_loc(null, line)
+      if s[0] == char 0 then push_tok QT_EOF line null; break () end
+      if s[0] == char "\n" or s[0] == char ";" then
+        if s[0] == char "\n" then line = line + 1 end
+        s = s + 1
+        if tsp.len > i32 0 and tsp.data[tsp.len - i32 1].k != QT_NL then push_tok QT_NL line null end
+        continue ()
+      end
+      let ch = s[0]
+      if ch == char "(" or ch == char ")" or ch == char "[" or ch == char "]" or
+         ch == char "=" or ch == char "," or ch == char "." or ch == char ":" then
+        let p = slice_on S1 char 2
+        p[0] = ch; p[1] = char 0; s = s + 1
+        push_tok QT_PUNCT line p
+        continue ()
+      end
+      if ch == char "\"" then
+        let st = s; s = s + 1
+        for s[0] != char 0 and s[0] != char "\"" do
+          if s[0] == char "\n" then asm_die "unterminated string literal" end
+          if s[0] == char "\\" and s[1] != char 0 then s = s + 1 end
+          s = s + 1
+        end
+        if s[0] != char "\"" then asm_die "unterminated string literal" end
+        s = s + 1
+        push_tok QT_STR line (s1_slice_dup(st, s))
+        continue ()
+      end
+      if ch == char "@" and (isalpha (int (u8 (s[1]))) != 0 or s[1] == char "_") then
+        let st = s; s = s + 1
+        for isalnum (int (u8 (s[0]))) != 0 or s[0] == char "_" do s = s + 1 end
+        push_tok QT_META line (s1_slice_dup(st, s))
+        continue ()
+      end
+      if isalpha (int (u8 ch)) != 0 or ch == char "_" then
+        let st = s; s = s + 1
+        for isalnum (int (u8 (s[0]))) != 0 or s[0] == char "_" do s = s + 1 end
+        push_tok QT_ID line (s1_slice_dup(st, s))
+        continue ()
+      end
+      if isdigit (int (u8 ch)) != 0 or (ch == char "-" and (isdigit (int (u8 (s[1]))) != 0 or
+         (strncmp(s + 1, "inf", usize 3) == 0 and isalnum (int (u8 (s[4]))) == 0 and s[4] != char "_"))) then
+        let st = s
+        if s[0] == char "-" then s = s + 1 end
+        if s[0] == char "i" then s = s + 3
+        else if s[0] == char "0" and (s[1] == char "x" or s[1] == char "X") then
+          s = s + 2
+          for isxdigit (int (u8 (s[0]))) != 0 do s = s + 1 end
+        else
+          for isdigit (int (u8 (s[0]))) != 0 do s = s + 1 end
+          if s[0] == char "." and isdigit (int (u8 (s[1]))) != 0 then
+            s = s + 1
+            for isdigit (int (u8 (s[0]))) != 0 do s = s + 1 end
+          end
+          if s[0] == char "e" or s[0] == char "E" then
+            s = s + 1
+            if s[0] == char "+" or s[0] == char "-" then s = s + 1 end
+            for isdigit (int (u8 (s[0]))) != 0 do s = s + 1 end
+          end
+        end end
+        push_tok QT_NUM line (s1_slice_dup(st, s))
+        continue ()
+      end
+      asm_die("unexpected character '%c'", int ch)
+    end
+    nil
+  end
+
+  -- ── AST Pool & Recursive Descent Parser (S0) ────────────────────────────────
+
+  fun qn_new(ctx, k, line, s) = c.within do
+    let cp = ctx; let kv = k; let lv = line; let sv = s
+    let id = cp.nodes.len
+    var QNode nd = [
+      k = kv, line = lv, s = s0_strdup sv, key = null,
+      first_kid = i32 (-1), last_kid = i32 (-1), next_sib = i32 (-1), nkids = i32 0
+    ]
+    cp.nodes:push nd
+    id
+  end
+
+  fun qn_add(ctx, p, ch) = c.within do
+    let cp = ctx; let pv = p; let chv = ch
+    let pn = ref (cp.nodes.data[pv])
+    if pn.last_kid < i32 0 then
+      pn.first_kid = chv; pn.last_kid = chv
+    else
+      cp.nodes.data[pn.last_kid].next_sib = chv
+      pn.last_kid = chv
+    end
+    pn.nkids = pn.nkids + i32 1
+    nil
+  end
+
+  fun qn_add_kv(ctx, p, key, val) = c.within do
+    let cp = ctx; let pv = p; let kv = key; let vv = val
+    cp.nodes.data[vv].key = s0_strdup kv
+    qn_add(cp, pv, vv)
+    nil
+  end
+
+  fun qn_kid(ctx, p, idx) = c.within do
+    let cp = ctx; let pv = p; let iv = idx
+    var i32 cur = cp.nodes.data[pv].first_kid
+    var i32 i = 0
+    for cur >= i32 0 and i < iv do
+      cur = cp.nodes.data[cur].next_sib
+      i = i + i32 1
+    end
+    cur
+  end
+
+  fun qp_pk c         = ref (c.t.data[c.p])
+  fun qp_skip_nl c    = for c.t.data[c.p].k == QT_NL do c.p = c.p + i32 1 end
+  fun qp_is_p c ch    = c.t.data[c.p].k == QT_PUNCT and c.t.data[c.p].s[0] == ch
+  fun qp_is_id c w    = c.t.data[c.p].k == QT_ID and strcmp(c.t.data[c.p].s, w) == 0
+  fun qp_colon_blk c  = qp_is_p c (char ":") and (c.t.data[c.p + i32 1].k == QT_NL or c.t.data[c.p + i32 1].k == QT_EOF)
+
+  fun qp_starts_atom ctx = c.within do
+    let cp = ctx
+    let t = qp_pk cp
+    var int res = 0
+    if t.k == QT_NUM or t.k == QT_STR then res = 1
+    else if t.k == QT_ID and strcmp(t.s, "end") != 0 then res = 1
+    else res = int (qp_is_p cp (char "(") or qp_is_p cp (char "[") or qp_colon_blk cp) end end
+    res
+  end
+
+  static fun qp_block(c: ptr QParseCtx, line: int): i32 =
+    let b = qn_new(c, QN_BLOCK, line, null)
+    for forever do
+      qp_skip_nl c
+      if (qp_pk c).k == QT_EOF then asm_set_loc(null, line); asm_die "unterminated block (expected 'end')" end
+      if qp_is_id c "end" then c.p = c.p + i32 1; return b end
+      qn_add(c, b, qp_stmt c)
+    end
+    b
+  end
+
+  static fun qp_atom(c: ptr QParseCtx): i32 =
+    let t = qp_pk c
+    asm_set_loc(null, t.line)
+    if qp_is_p c (char "(") then
+      let line = t.line; c.p = c.p + i32 1; qp_skip_nl c
+      if qp_is_p c (char ")") then c.p = c.p + i32 1; return qn_new(c, QN_UNIT, line, null) end
+      let e = qp_call c; qp_skip_nl c
+      if not (qp_is_p c (char ")")) then asm_set_loc(null, (qp_pk c).line); asm_die "expected ')'" end
+      c.p = c.p + i32 1
+      return e
+    end
+    if qp_is_p c (char "[") then
+      let line = t.line; c.p = c.p + i32 1; qp_skip_nl c
+      if qp_is_p c (char "]") then c.p = c.p + i32 1; return qn_new(c, QN_LIST, line, null) end
+      if c.t.data[c.p].k == QT_ID and c.t.data[c.p + i32 1].k == QT_PUNCT and c.t.data[c.p + i32 1].s[0] == char "=" then
+        let tb = qn_new(c, QN_TABLE, line, null)
+        for not (qp_is_p c (char "]")) do
+          if (qp_pk c).k != QT_ID then asm_set_loc(null, (qp_pk c).line); asm_die "expected field name in table" end
+          let key = cstr (c.t.data[c.p].s); c.p = c.p + i32 1
+          if not (qp_is_p c (char "=")) then asm_set_loc(null, (qp_pk c).line); asm_die "expected '=' in table" end
+          c.p = c.p + i32 1; qp_skip_nl c
+          qn_add_kv(c, tb, key, qp_call c); qp_skip_nl c
+          if qp_is_p c (char ",") then c.p = c.p + i32 1; qp_skip_nl c
+          else if not (qp_is_p c (char "]")) then asm_set_loc(null, (qp_pk c).line); asm_die "expected ',' or ']' in table" end end
+        end
+        c.p = c.p + i32 1; return tb
+      end
+      let ls = qn_new(c, QN_LIST, line, null)
+      for not (qp_is_p c (char "]")) do
+        qn_add(c, ls, qp_call c); qp_skip_nl c
+        if qp_is_p c (char ",") then c.p = c.p + i32 1; qp_skip_nl c
+        else if not (qp_is_p c (char "]")) then asm_set_loc(null, (qp_pk c).line); asm_die "expected ',' or ']' in list" end end
+      end
+      c.p = c.p + i32 1; return ls
+    end
+    if qp_is_id c "do"   then let line = t.line; c.p = c.p + i32 1; return qp_block(c, line) end
+    if qp_colon_blk c    then let line = t.line; c.p = c.p + i32 1; return qp_block(c, line) end
+    if t.k == QT_NUM or t.k == QT_STR then c.p = c.p + i32 1; return qn_new(c, QN_ATOM, t.line, t.s) end
+    if t.k == QT_ID then
+      let line = t.line
+      if strcmp(t.s, "sym") == 0 and c.t.data[c.p + i32 1].k == QT_PUNCT and c.t.data[c.p + i32 1].s[0] == char "." then
+        c.p = c.p + i32 2
+        let f = qp_pk c
+        if f.k != QT_ID and f.k != QT_META then asm_set_loc(null, f.line); asm_die "expected field name after 'sym.'" end
+        c.p = c.p + i32 1
+        return qn_new(c, QN_SYM, line, f.s)
+      end
+      var (arr char 128) buf = undef
+      snprintf(buf, sizeof buf, "%s", t.s); c.p = c.p + i32 1
+      for qp_is_p c (char ".") and c.t.data[c.p + i32 1].k == QT_ID do
+        c.p = c.p + i32 1
+        let bl = strlen buf
+        snprintf(buf + bl, sizeof buf - bl, ".%s", c.t.data[c.p].s); c.p = c.p + i32 1
+      end
+      return qn_new(c, QN_ATOM, line, buf)
+    end
+    asm_die("unexpected token '%s'", select(t.s != null, cstr (t.s), cstr "EOF"))
+    i32 (-1)
+  end
+
+  static fun qp_call(c: ptr QParseCtx): i32 =
+    let head = qp_atom c
+    if qp_starts_atom c == 0 then return head end
+    let nd = qn_new(c, QN_CALL, c.nodes.data[head].line, null)
+    qn_add(c, nd, head)
+    for forever do
+      if qp_starts_atom c == 0 then break () end
+      qn_add(c, nd, qp_atom c)
+    end
+    nd
+  end
+
+  fun qp_is_head_bind ctx = c.within do
+    let cp = ctx
+    var i32 i = cp.p
+    var int res = 0
+    if cp.t.data[i].k == QT_ID and strcmp(cp.t.data[i].s, "let") != 0 and
+       strcmp(cp.t.data[i].s, "do") != 0 and strcmp(cp.t.data[i].s, "end") != 0 then
+      i = i + i32 1
+      for cp.t.data[i].k == QT_PUNCT and cp.t.data[i].s[0] == char "." and cp.t.data[i + i32 1].k == QT_ID do
+        i = i + i32 2
+      end
+      if cp.t.data[i].k == QT_ID and strcmp(cp.t.data[i].s, "do") != 0 and strcmp(cp.t.data[i].s, "end") != 0 then
+        res = int (cp.t.data[i + i32 1].k == QT_PUNCT and cp.t.data[i + i32 1].s[0] == char "=")
+      end
+    end
+    res
+  end
+
+  static fun qp_stmt(c: ptr QParseCtx): i32 =
+    qp_skip_nl c
+    let line = (qp_pk c).line
+    asm_set_loc(null, line)
+    if qp_is_id c "let" then
+      c.p = c.p + i32 1
+      if (qp_pk c).k != QT_ID then asm_die "expected name after 'let'" end
+      let name = cstr (c.t.data[c.p].s); c.p = c.p + i32 1
+      if not (qp_is_p c (char "=")) then asm_die("expected '=' after 'let %s'", name) end
+      c.p = c.p + i32 1; qp_skip_nl c
+      let b = qn_new(c, QN_BIND, line, name)
+      qn_add(c, b, qp_call c)
+      return b
+    end
+    if qp_is_head_bind c != 0 then
+      let head = qp_atom c
+      let name = cstr (c.t.data[c.p].s); c.p = c.p + i32 2
+      qp_skip_nl c
+      let nd = qn_new(c, QN_CALL, line, null)
+      qn_add(c, nd, head)
+      for forever do
+        if qp_starts_atom c == 0 then break () end
+        qn_add(c, nd, qp_atom c)
+      end
+      let b = qn_new(c, QN_BIND, line, name)
+      qn_add(c, b, nd)
+      return b
+    end
+    qp_call c
+  end
+
+  -- ── Lowering Helpers ────────────────────────────────────────────────────────
+
+  fun q_need_atom(ctx, id, what) = c.within do
+    let cp = ctx; let iv = id; let wv = what
+    if iv < i32 0 or cp.nodes.data[iv].k != QN_ATOM then asm_die("expected %s", wv) end
+    cp.nodes.data[iv].s
+  end
+
+  fun q_need_sym(ctx, id, what) = c.within do
+    let cp = ctx; let iv = id; let wv = what
+    if iv < i32 0 or cp.nodes.data[iv].k != QN_SYM then asm_die("expected sym.<field> for %s", wv) end
+    cp.nodes.data[iv].s
+  end
+
+  fun q_need_unit(ctx, id, op) = c.within do
+    let cp = ctx; let iv = id; let opv = op
+    if iv < i32 0 or cp.nodes.data[iv].k != QN_UNIT then asm_die("'%s' expects ()", opv) end
+    nil
+  end
+
+  fun is_reg_name s = s[0] == char "r" and s[1] >= char "0" and s[1] <= char "7" and s[2] == char 0
+
+  fun is_small_int(s, out) = c.within do
+    let sv = s; let op = out
+    var int ok = 0
+    if sv != null and sv[0] != char 0 then
+      var cstr p = sv
+      if p[0] == char "-" then p = p + 1 end
+      if isdigit (int (u8 (p[0]))) != 0 then
+        var int all_d = 1
+        for p[0] != char 0 do
+          if isdigit (int (u8 (p[0]))) == 0 then all_d = 0; break () end
+          p = p + 1
+        end
+        if all_d != 0 then
+          var (ptr char) ep = null
+          let v = strtoll(sv, ref ep, 10)
+          if ep[0] == char 0 and v >= llong (-128) and v <= llong 127 then
+            op[0] = i32 v
+            ok = 1
+          end
+        end
+      end
+    end
+    ok
+  end
+
+  fun parse_lit_str s = c.within do
+    let sv = s
+    var QLit l = [ kind = 0, v = V_NIL, name = null ]
+    if strcmp(sv, "nil") == 0 then l.v = V_NIL
+    else if strcmp(sv, "true") == 0 then l.v = V_TRUE
+    else if strcmp(sv, "false") == 0 then l.v = V_FALSE
+    else if sv[0] == char "\"" then
+      let sl = strlen sv
+      if sl < usize 2 or sv[sl - usize 1] != char "\"" then asm_die "unterminated string literal" end
+      var buf = grow_on S0 Chars (i32 sl)
+      var u32 n = 0
+      var usize i = 1
+      for i + usize 1 < sl do
+        if sv[i] == char "\\" and i + usize 2 < sl then
+          i = i + usize 1
+          switch (sv[i]):
+            case(char "n")  do buf:push (char "\n"); n = n + u32 1 end
+            case(char "t")  do buf:push (char "\t"); n = n + u32 1 end
+            case(char "r")  do buf:push (char "\r"); n = n + u32 1 end
+            case(char "0")  do buf:push (char 0);    n = n + u32 1 end
+            case(char "\\") do buf:push (char "\\"); n = n + u32 1 end
+            case(char "\"") do buf:push (char "\""); n = n + u32 1 end
+            default         do buf:push (sv[i]);     n = n + u32 1 end
+          end
+        else
+          buf:push (sv[i]); n = n + u32 1
+        end
+        i = i + usize 1
+      end
+      l.v = mk_ptr (grow_from_str(buf.data, n, null))
+    else if isalpha (int (u8 (sv[0]))) != 0 or sv[0] == char "_" then
+      if strcmp(sv, "nan") == 0 or strcmp(sv, "inf") == 0 then
+        l.v = val_mkdbl (strtod(sv, null))
+      else
+        l.kind = 3
+        l.name = s1_strdup sv
+      end
+    else
+      var (ptr char) ep = null
+      var int isint = 1
+      var cstr p = sv
+      for p[0] != char 0 do
+        let ch = p[0]
+        if ch == char "." or ch == char "e" or ch == char "E" or ch == char "n" or ch == char "i" then isint = 0 end
+        p = p + 1
+      end
+      if isint != 0 then
+        let x = strtoll(sv, ref ep, 0)
+        if ep[0] != char 0 then asm_die("bad literal '%s'", sv) end
+        l.v = select(x >= llong INT32_MIN and x <= llong INT32_MAX, mk_int (i32 x), val_mkdbl (f64 x))
+      else
+        let d = strtod(sv, ref ep)
+        if ep[0] != char 0 then asm_die("bad literal '%s'", sv) end
+        l.v = val_mkdbl d
+      end
+    end end end end end
+    l
+  end
+
+  fun q_parse_lit(ctx, id) = c.within do
+    let cp = ctx; let iv = id
+    let nd = ref (cp.nodes.data[iv])
+    asm_set_loc(null, nd.line)
+    var QLit res = zero
+    if nd.k == QN_SYM then
+      res = QLit [ kind = 0, v = mk_int (i32 (sym_intern (nd.s))), name = null ]
+    else
+      res = parse_lit_str (q_need_atom(cp, iv, "literal"))
+    end
+    res
+  end
+
+  fun add_qlit(fid, l) = c.within do
+    let fv = fid; let lv = l
+    select(lv.kind == 0, i32 (asm_fn_const_val(fv, lv.v)), i32 (asm_fn_const_name(fv, lv.name)))
+  end
+
+  fun resolve_qlit l = c.within do
+    let lp = l
+    select(lp.kind == 0, lp.v, asm_resolve_name (lp.name))
+  end
+
+  fun find_named_local(ctx, name) = c.within do
+    let cp = ctx; let nm = name
+    var int slot = -1
+    for i in range(0, cp.nlocnames) do
+      if cp.locnames[i].name[0] == nm[0] and strcmp(cp.locnames[i].name, nm) == 0 then
+        slot = cp.locnames[i].slot; break ()
+      end
+    end
+    slot
+  end
+
+  fun local_of(ctx, id) = c.within do
+    let cp = ctx; let iv = id
+    let s = q_need_atom(cp, iv, "local")
+    let idx = find_named_local(cp, s)
+    var int res = 0
+    if idx >= 0 then
+      res = idx
+    else
+      let v = parse_int s
+      if v < 0 or v >= 256 then asm_die("local index %ld out of range", v) end
+      res = int v
+    end
+    res
+  end
+
+  fun grow_kind_of s = c.within do
+    let sv = s
+    var int k = 0
+    if strcmp(sv, "val") == 0 then k = 0
+    else if strcmp(sv, "u8") == 0 then k = 1
+    else if strcmp(sv, "i32") == 0 then k = 2
+    else if strcmp(sv, "f64") == 0 then k = 3
+    else if strcmp(sv, "boxed") == 0 then k = 4
+    else k = int (parse_int sv) end end end end end
+    k
+  end
+
+  static fun emit_block(c: ptr QParseCtx, id: i32): void =
+    if id < i32 0 or c.nodes.data[id].k != QN_BLOCK then asm_die "expected block" end
+    var i32 ch = c.nodes.data[id].first_kid
+    for ch >= i32 0 do
+      emit_stmt(c, ch)
+      ch = c.nodes.data[ch].next_sib
+    end
+  end
+
+  static fun emit_val(c: ptr QParseCtx, id: i32): void =
+    let fid = c.cur_fid
+    let nd = ref (c.nodes.data[id])
+    let line = nd.line
+    asm_set_loc(null, line)
+    if nd.k == QN_SYM then
+      asm_fn_op_raw(fid, BC_PUSH_K, add_qlit(fid, q_parse_lit(c, id)), line)
+      return
+    end
+    if nd.k == QN_CALL then
+      let k0 = qn_kid(c, id, i32 0)
+      if nd.nkids == i32 2 and k0 >= i32 0 and c.nodes.data[k0].k == QN_ATOM and strcmp(c.nodes.data[k0].s, "ct") == 0 then
+        asm_fn_op_raw(fid, BC_PUSH_K, add_qlit(fid, q_parse_lit(c, id)), line)
+        return
+      end
+      emit_stmt(c, id)
+      return
+    end
+    let s = q_need_atom(c, id, "value")
+    var i32 si = 0
+    if is_reg_name s then asm_fn_op_raw(fid, BC_PUSH_R + int (s[1] - char "0"), i32 0, line)
+    else if strcmp(s, "nil")   == 0 then asm_fn_op_raw(fid, BC_PUSH_NIL,   i32 0, line)
+    else if strcmp(s, "true")  == 0 then asm_fn_op_raw(fid, BC_PUSH_TRUE,  i32 0, line)
+    else if strcmp(s, "false") == 0 then asm_fn_op_raw(fid, BC_PUSH_FALSE, i32 0, line)
+    else
+      let idx = find_named_local(c, s)
+      if idx >= 0 then asm_fn_op_raw(fid, BC_PUSH_L, i32 idx, line)
+      else if is_small_int(s, ref si) != 0 then asm_fn_op_raw(fid, BC_PUSH_I, si, line)
+      else asm_fn_op_raw(fid, BC_PUSH_K, add_qlit(fid, parse_lit_str s), line) end end
+    end end end end
+  end
+
+  fun emit_reg_set(ctx, r, vid) = c.within do
+    let cp = ctx; let rv = r; let vv = vid
+    let fid = cp.cur_fid
+    let nd = ref (cp.nodes.data[vv])
+    let line = nd.line
+    asm_set_loc(null, line)
+    var i32 k0 = i32 (-1)
+    if nd.nkids >= i32 1 then k0 = qn_kid(cp, vv, i32 0) end
+    if nd.k == QN_SYM or (nd.k == QN_CALL and nd.nkids == i32 2 and k0 >= i32 0 and cp.nodes.data[k0].k == QN_ATOM and strcmp(cp.nodes.data[k0].s, "ct") == 0) then
+      asm_fn_op_raw(fid, BC_MOVK_R + rv, add_qlit(fid, q_parse_lit(cp, vv)), line)
+    else if nd.k == QN_ATOM then
+      let s = cstr (nd.s)
+      var i32 si = 0
+      if is_small_int(s, ref si) != 0 then asm_fn_op_raw(fid, BC_MOVI_R + rv, si, line)
+      else if is_reg_name s then
+        let sr = int (s[1] - char "0")
+        if sr != rv then
+          asm_fn_op_raw(fid, BC_PUSH_R + sr, i32 0, line)
+          asm_fn_op_raw(fid, BC_POP_R  + rv, i32 0, line)
+        end
+      else
+        let idx = find_named_local(cp, s)
+        if idx >= 0 then asm_fn_op_raw(fid, BC_LDL_R + rv, i32 idx, line)
+        else asm_fn_op_raw(fid, BC_MOVK_R + rv, add_qlit(fid, parse_lit_str s), line) end
+      end end
+    else
+      emit_val(cp, vv)
+      asm_fn_op_raw(fid, BC_POP_R + rv, i32 0, line)
+    end end
+    nil
+  end
+
+  fun emit_binop_f(ctx, id, bc) = c.within do
+    let cp = ctx; let iv = id; let bcv = bc
+    let nd = ref (cp.nodes.data[iv])
+    let op_s = cp.nodes.data[qn_kid(cp, iv, i32 0)].s
+    if nd.nkids != i32 3 then asm_die("'%s' expects 2 operands", op_s) end
+    emit_val(cp, qn_kid(cp, iv, i32 1))
+    emit_val(cp, qn_kid(cp, iv, i32 2))
+    asm_fn_op_raw(cp.cur_fid, bcv, i32 0, nd.line)
+    nil
+  end
+
+  fun emit_binop_s(ctx, id, bc) = c.within do
+    let cp = ctx; let iv = id; let bcv = bc
+    let nd = ref (cp.nodes.data[iv])
+    let op_s = cp.nodes.data[qn_kid(cp, iv, i32 0)].s
+    if nd.nkids != i32 2 then asm_die("'%s' expects ()", op_s) end
+    q_need_unit(cp, qn_kid(cp, iv, i32 1), op_s)
+    asm_fn_op_raw(cp.cur_fid, bcv, i32 0, nd.line)
+    nil
+  end
+
+  fun emit_binopi_f(ctx, id, bc) = c.within do
+    let cp = ctx; let iv = id; let bcv = bc
+    let nd = ref (cp.nodes.data[iv])
+    let op_s = cp.nodes.data[qn_kid(cp, iv, i32 0)].s
+    if nd.nkids != i32 3 then asm_die("'%s' expects val and immediate", op_s) end
+    emit_val(cp, qn_kid(cp, iv, i32 1))
+    asm_fn_op_raw(cp.cur_fid, bcv, i32 (parse_int (q_need_atom(cp, qn_kid(cp, iv, i32 2), "immediate"))), nd.line)
+    nil
+  end
+
+  fun emit_binopi_s(ctx, id, bc) = c.within do
+    let cp = ctx; let iv = id; let bcv = bc
+    let nd = ref (cp.nodes.data[iv])
+    let op_s = cp.nodes.data[qn_kid(cp, iv, i32 0)].s
+    if nd.nkids != i32 2 then asm_die("'%s' expects immediate", op_s) end
+    asm_fn_op_raw(cp.cur_fid, bcv, i32 (parse_int (q_need_atom(cp, qn_kid(cp, iv, i32 1), "immediate"))), nd.line)
+    nil
+  end
+
+  static fun emit_stmt(c: ptr QParseCtx, id: i32): void =
+    let nd = ref (c.nodes.data[id])
+    let line = nd.line
+    let fid = c.cur_fid
+    asm_set_loc(null, line)
+    if nd.k == QN_BIND then
+      let rhs_id = qn_kid(c, id, i32 0)
+      let rhs = ref (c.nodes.data[rhs_id])
+      var i32 rk0 = i32 (-1)
+      if rhs.nkids >= i32 1 then rk0 = qn_kid(c, rhs_id, i32 0) end
+      if rhs.k != QN_CALL or rk0 < i32 0 or c.nodes.data[rk0].k != QN_ATOM then
+        asm_die("invalid local declaration for '%s'", nd.s)
+      end
+      let hk = cstr (c.nodes.data[rk0].s)
+      if strcmp(hk, "local") == 0 then
+        if rhs.nkids != i32 2 then asm_die("local %s = ()", nd.s) end
+        q_need_unit(c, qn_kid(c, rhs_id, i32 1), "local")
+        if c.cur_nlocals >= 255 then asm_die "locals > 255" end
+        if c.nlocnames < 256 then
+          let ent = ref (c.locnames[c.nlocnames])
+          snprintf(ent.name, sizeof (ent.name), "%s", nd.s)
+          ent.slot = c.cur_nlocals
+          c.nlocnames = c.nlocnames + 1
+        end
+        c.cur_nlocals = c.cur_nlocals + 1
+        asm_fn_set_nlocals(fid, c.cur_nlocals)
+        return
+      end
+      if strcmp(hk, "label") == 0 then
+        if rhs.nkids != i32 2 then asm_die("label %s = ()", nd.s) end
+        q_need_unit(c, qn_kid(c, rhs_id, i32 1), "label")
+        return
+      end
+      asm_die("unknown binding form '%s' inside function", hk)
+    end
+    if nd.k != QN_CALL or nd.nkids == i32 0 then asm_die "expected instruction" end
+    let op = q_need_atom(c, qn_kid(c, id, i32 0), "opcode")
+    let k = nd.nkids
+    var i32 a1 = i32 (-1)
+    var i32 a2 = i32 (-1)
+    var i32 a3 = i32 (-1)
+    if k >= i32 2 then a1 = qn_kid(c, id, i32 1) end
+    if k >= i32 3 then a2 = qn_kid(c, id, i32 2) end
+    if k >= i32 4 then a3 = qn_kid(c, id, i32 3) end
+
+    let R = grow ()
+    fun add_rule nm fn = R:push [ name = nm, run = fn ]
+    fun add_unit nm bc =
+      add_rule nm (fun () do
+        if k != i32 2 then asm_die (nm .. " ()") end
+        q_need_unit(c, a1, op); asm_fn_op_raw(fid, bc, i32 0, line)
+      end)
+    end
+    fun add_reg nm bc =
+      add_rule nm (fun () do
+        if k != i32 2 then asm_die (nm .. " reg") end
+        asm_fn_op_raw(fid, bc + reg_of (q_need_atom(c, a1, "reg")), i32 0, line)
+      end)
+    end
+    fun add_reg_local nm bc =
+      add_rule nm (fun () do
+        if k != i32 3 then asm_die (nm .. " reg local") end
+        let r = reg_of (q_need_atom(c, a1, "reg"))
+        asm_fn_op_raw(fid, bc + r, i32 (local_of(c, a2)), line)
+      end)
+    end
+    fun add_unop nm bc =
+      add_rule nm (fun () do
+        if k != i32 2 then asm_die (nm .. " val") end
+        emit_val(c, a1); asm_fn_op_raw(fid, bc, i32 0, line)
+      end)
+      add_unit (nm .. ".s") bc
+    end
+    fun add_binop nm bc =
+      add_rule nm (fun () do emit_binop_f(c, id, bc) end)
+      add_rule (nm .. ".s") (fun () do emit_binop_s(c, id, bc) end)
+    end
+    fun add_binopi nm bc =
+      add_rule (nm .. ".i")  (fun () do emit_binopi_f(c, id, bc) end)
+      add_rule (nm .. ".si") (fun () do emit_binopi_s(c, id, bc) end)
+    end
+    fun add_u_arg nm bc what =
+      add_rule nm (fun () do
+        if k != i32 2 then asm_die (nm .. " " .. what) end
+        asm_fn_op_raw(fid, bc, i32 (parse_int (q_need_atom(c, a1, what))), line)
+      end)
+    end
+    fun add_jmp nm bc =
+      add_rule nm (fun () do
+        if k != i32 2 then asm_die (nm .. " label") end
+        asm_fn_jmp_name(fid, bc, q_need_atom(c, a1, "label"))
+      end)
+    end
+
+    for u in [ ["nop", BC_NOP], ["push.nil", BC_PUSH_NIL], ["push.true", BC_PUSH_TRUE], ["push.false", BC_PUSH_FALSE],
+               ["dup", BC_DUP], ["drop", BC_DROP], ["swap", BC_SWAP], ["ret.s", BC_RET], ["ret.pass", BC_RET_PASS],
+               ["ret.count", BC_PUSH_NRETS], ["obj.new", BC_NEWOBJ] ] do add_unit u[0] u[1] end
+    add_rule "push.i" (fun () do
+      if k != i32 2 then asm_die "push.i int" end
+      asm_fn_op_raw(fid, BC_PUSH_I, i32 (parse_int (q_need_atom(c, a1, "int"))), line)
+    end)
+    add_rule "push.k" (fun () do
+      if k != i32 2 then asm_die "push.k lit" end
+      asm_fn_op_raw(fid, BC_PUSH_K, add_qlit(fid, q_parse_lit(c, a1)), line)
+    end)
+    for rn in ["push.r", "reg.get"] do add_reg rn BC_PUSH_R end
+    add_reg "pop.r" BC_POP_R; add_reg "reg.inc" BC_INC_R; add_reg "reg.dec" BC_DEC_R
+    for ln in ["push.l", "local.get"] do
+      add_rule ln (fun () do
+        if k != i32 2 then asm_die (ln .. " local") end
+        asm_fn_op_raw(fid, BC_PUSH_L, i32 (local_of(c, a1)), line)
+      end)
+    end
+    add_rule "pop.l" (fun () do
+      if k != i32 2 then asm_die "pop.l local" end
+      asm_fn_op_raw(fid, BC_POP_L, i32 (local_of(c, a1)), line)
+    end)
+    add_rule "mov.i" (fun () do
+      if k != i32 3 then asm_die "mov.i reg int" end
+      let r = reg_of (q_need_atom(c, a1, "reg"))
+      asm_fn_op_raw(fid, BC_MOVI_R + r, i32 (parse_int (q_need_atom(c, a2, "int"))), line)
+    end)
+    add_rule "mov.k" (fun () do
+      if k != i32 3 then asm_die "mov.k reg lit" end
+      let r = reg_of (q_need_atom(c, a1, "reg"))
+      asm_fn_op_raw(fid, BC_MOVK_R + r, add_qlit(fid, q_parse_lit(c, a2)), line)
+    end)
+    add_rule "reg.set" (fun () do
+      if k != i32 3 then asm_die "reg.set reg val" end
+      emit_reg_set(c, reg_of (q_need_atom(c, a1, "reg")), a2)
+    end)
+    add_reg_local "reg.load" BC_LDL_R; add_reg_local "ldl" BC_LDL_R; add_reg_local "stl" BC_STL_R
+    add_rule "local.set" (fun () do
+      if k != i32 3 then asm_die "local.set local val" end
+      let l = local_of(c, a1)
+      if c.nodes.data[a2].k == QN_ATOM and is_reg_name (c.nodes.data[a2].s) then
+        asm_fn_op_raw(fid, BC_STL_R + int (c.nodes.data[a2].s[1] - char "0"), i32 l, line)
+      else
+        emit_val(c, a2)
+        asm_fn_op_raw(fid, BC_POP_L, i32 l, line)
+      end
+    end)
+    add_rule "reg.add" (fun () do
+      if k != i32 3 then asm_die "reg.add reg int" end
+      let r = reg_of (q_need_atom(c, a1, "reg"))
+      asm_fn_op_raw(fid, BC_ADD_RI + r, i32 (parse_int (q_need_atom(c, a2, "int"))), line)
+    end)
+
+    for bo in [
+      ["add", BC_ADD_S], ["sub", BC_SUB_S], ["mul", BC_MUL_S], ["div", BC_DIV_S],
+      ["lt", BC_LT_S], ["le", BC_LE_S], ["gt", BC_GT_S], ["ge", BC_GE_S], ["eq", BC_EQ_S], ["ne", BC_NE_S],
+      ["concat", BC_CONCAT_S], ["mod", BC_MOD_S], ["band", BC_BAND_S], ["bor", BC_BOR_S],
+      ["bxor", BC_BXOR_S], ["shl", BC_SHL_S], ["shr", BC_SHR_S],
+      ["grow.get", BC_GETI], ["grow.push", BC_PUSH], ["type.check", BC_CHECK], ["type.is", BC_IS]
+    ] do add_binop bo[0] bo[1] end
+    for bi in [ ["add", BC_ADD_SI], ["sub", BC_SUB_SI], ["mul", BC_MUL_SI] ] do add_binopi bi[0] bi[1] end
+    for uo in [ ["neg", BC_NEG_S], ["not", BC_NOT_S], ["bnot", BC_BNOT_S], ["iter", BC_ITER], ["io.print", BC_PRINT] ] do add_unop uo[0] uo[1] end
+
+    add_rule "bind" (fun () do if k != i32 2 then asm_die "bind label" end; asm_fn_bind_name(fid, q_need_atom(c, a1, "label")) end)
+    add_jmp "jmp" BC_JMP; add_jmp "br" BC_JMP; add_jmp "jf" BC_JF; add_jmp "jt" BC_JT
+    add_rule "br_unless" (fun () do if k != i32 3 then asm_die "br_unless label cond" end; emit_val(c, a2); asm_fn_jmp_name(fid, BC_JF, q_need_atom(c, a1, "label")) end)
+    add_rule "br_if"     (fun () do if k != i32 3 then asm_die "br_if label cond" end;     emit_val(c, a2); asm_fn_jmp_name(fid, BC_JT, q_need_atom(c, a1, "label")) end)
+    add_rule "block" (fun () do if k != i32 3 then asm_die "block label: ... end" end; let l = q_need_atom(c, a1, "label"); emit_block(c, a2); asm_fn_bind_name(fid, l) end)
+    add_rule "loop"  (fun () do if k != i32 3 then asm_die "loop label: ... end" end;  let l = q_need_atom(c, a1, "label"); asm_fn_bind_name(fid, l); emit_block(c, a2) end)
+    add_rule "when"  (fun () do
+      if k != i32 3 then asm_die "when cond: ... end" end
+      var (arr char 32) lend = undef
+      snprintf(lend, sizeof lend, ".if_d%d", c.auto_lbl); c.auto_lbl = c.auto_lbl + 1
+      emit_val(c, a1); asm_fn_jmp_name(fid, BC_JF, lend); emit_block(c, a2); asm_fn_bind_name(fid, lend)
+    end)
+    add_rule "branch" (fun () do
+      if k != i32 4 then asm_die "branch cond (do ... end) (do ... end)" end
+      let lid = c.auto_lbl; c.auto_lbl = c.auto_lbl + 1
+      var (arr char 32) lelse = undef; var (arr char 32) lend = undef
+      snprintf(lelse, sizeof lelse, ".if_e%d", lid); snprintf(lend, sizeof lend, ".if_d%d", lid)
+      emit_val(c, a1); asm_fn_jmp_name(fid, BC_JF, lelse)
+      emit_block(c, a2); asm_fn_jmp_name(fid, BC_JMP, lend)
+      asm_fn_bind_name(fid, lelse); emit_block(c, a3); asm_fn_bind_name(fid, lend)
+    end)
+
+    for cs in [ ["call", BC_CALL_STATIC, BC_CALL_S], ["tailcall", BC_TAILCALL_STATIC, BC_TAILCALL_S] ] do
+      add_rule cs[0] (fun () do
+        if k != i32 2 then asm_die (cs[0] .. " target") end
+        asm_fn_op_raw(fid, cs[1], add_qlit(fid, q_parse_lit(c, a1)), line)
+      end)
+      add_rule (cs[0] .. "_s") (fun () do
+        if k != i32 3 then asm_die (cs[0] .. "_s nargs callee") end
+        let na = i32 (parse_int (q_need_atom(c, a1, "nargs")))
+        emit_val(c, a2); asm_fn_op_raw(fid, cs[2], na, line)
+      end)
+      add_rule (cs[0] .. "_s.s") (fun () do
+        if k != i32 2 then asm_die (cs[0] .. "_s.s nargs") end
+        asm_fn_op_raw(fid, cs[2], i32 (parse_int (q_need_atom(c, a1, "nargs"))), line)
+      end)
+    end
+    add_rule "ret" (fun () do
+      if k != i32 2 then asm_die "ret val" end
+      emit_reg_set(c, 0, a1); asm_fn_op_raw(fid, BC_RET, i32 0, line)
+    end)
+    add_u_arg "ret.n" BC_RET_N "count"; add_u_arg "ret.get" BC_GET_RET "index"
+
+    add_rule "global.get" (fun () do
+      if k != i32 2 then asm_die "global.get name" end
+      let gn = q_need_atom(c, a1, "global"); let g = asm_find_global gn
+      if g < 0 then asm_die("unknown global '%s'", gn) end
+      asm_fn_op_raw(fid, BC_GETG, i32 g, line)
+    end)
+    add_rule "global.set" (fun () do
+      if k != i32 3 then asm_die "global.set name val" end
+      let gn = q_need_atom(c, a1, "global"); let g = asm_find_global gn
+      if g < 0 then asm_die("unknown global '%s'", gn) end
+      emit_val(c, a2); asm_fn_op_raw(fid, BC_SETG, i32 g, line)
+    end)
+    add_rule "global.set.s" (fun () do
+      if k != i32 2 then asm_die "global.set.s name" end
+      let gn = q_need_atom(c, a1, "global"); let g = asm_find_global gn
+      if g < 0 then asm_die("unknown global '%s'", gn) end
+      asm_fn_op_raw(fid, BC_SETG, i32 g, line)
+    end)
+    add_rule "obj.get" (fun () do
+      if k != i32 3 then asm_die "obj.get obj sym.f" end
+      emit_val(c, a1); asm_fn_op_raw(fid, BC_GETF, i32 (sym_intern (q_need_sym(c, a2, "obj.get"))), line)
+    end)
+    add_rule "obj.get.s" (fun () do
+      if k != i32 2 then asm_die "obj.get.s sym.f" end
+      asm_fn_op_raw(fid, BC_GETF, i32 (sym_intern (q_need_sym(c, a1, "obj.get.s"))), line)
+    end)
+    add_rule "obj.set" (fun () do
+      if k != i32 4 then asm_die "obj.set obj sym.f val" end
+      emit_val(c, a1); emit_val(c, a3)
+      asm_fn_op_raw(fid, BC_SETF, i32 (sym_intern (q_need_sym(c, a2, "obj.set"))), line)
+    end)
+    add_rule "obj.set.s" (fun () do
+      if k != i32 2 then asm_die "obj.set.s sym.f" end
+      asm_fn_op_raw(fid, BC_SETF, i32 (sym_intern (q_need_sym(c, a1, "obj.set.s"))), line)
+    end)
+    add_rule "grow.new" (fun () do
+      if k != i32 2 then asm_die "grow.new kind" end
+      var int gk = 0
+      if c.nodes.data[a1].k != QN_UNIT then gk = grow_kind_of (q_need_atom(c, a1, "kind")) end
+      asm_fn_op_raw(fid, BC_NEWGROW, i32 gk, line)
+    end)
+    add_rule "grow.set" (fun () do
+      if k != i32 4 then asm_die "grow.set g i v" end
+      emit_val(c, a1); emit_val(c, a2); emit_val(c, a3)
+      asm_fn_op_raw(fid, BC_SETI, i32 0, line)
+    end)
+    add_rule "grow.set.s" (fun () do emit_binop_s(c, id, BC_SETI) end)
+    add_rule "clo.alloc" (fun () do
+      if k != i32 2 then asm_die "clo.alloc fn" end
+      asm_fn_op_raw(fid, BC_NEWCLO, add_qlit(fid, q_parse_lit(c, a1)), line)
+    end)
+    add_rule "clo.new" (fun () do
+      if k != i32 3 or c.nodes.data[a2].k != QN_LIST then asm_die "clo.new fn [upv0, ...]" end
+      asm_fn_op_raw(fid, BC_NEWCLO, add_qlit(fid, q_parse_lit(c, a1)), line)
+      var i32 ui = 0
+      var i32 uch = c.nodes.data[a2].first_kid
+      for uch >= i32 0 do
+        asm_fn_op_raw(fid, BC_DUP, i32 0, line)
+        emit_val(c, uch)
+        asm_fn_op_raw(fid, BC_SETU, ui, line)
+        ui = ui + i32 1
+        uch = c.nodes.data[uch].next_sib
+      end
+    end)
+    for sk in [ 0, 1 ] do
+      add_rule ("scope.enter.s" .. str sk) (fun () do
+        if k != i32 2 then asm_die "scope.enter.k local" end
+        asm_fn_op_raw(fid, BC_SCOPE_ENTER, i32 (parse_int (q_need_atom(c, a1, "local")) * 2 + sk), line)
+      end)
+      add_rule ("scope.exit.s" .. str sk) (fun () do
+        if k != i32 2 then asm_die "scope.exit.k local" end
+        asm_fn_op_raw(fid, BC_SCOPE_EXIT, i32 (parse_int (q_need_atom(c, a1, "local")) * 2 + sk), line)
+      end)
+      add_rule ("obj.new.s" .. str sk) (fun () do
+        if k != i32 2 then asm_die "obj.new.k ()" end
+        q_need_unit(c, a1, op); asm_fn_op_raw(fid, BC_NEWOBJ_S, i32 sk, line)
+      end)
+      add_rule ("grow.new.s" .. str sk) (fun () do
+        if k != i32 2 then asm_die "grow.new.sk kind" end
+        var int gk = 0
+        if c.nodes.data[a1].k != QN_UNIT then gk = grow_kind_of (q_need_atom(c, a1, "kind")) end
+        asm_fn_op_raw(fid, BC_NEWGROW_S, i32 (gk * 2 + sk), line)
+      end)
+    end
+    add_u_arg "upv.get" BC_GETU "index"; add_u_arg "upv.set.s" BC_SETU "index"
+    add_rule "upv.set" (fun () do
+      if k != i32 4 then asm_die "upv.set clo idx val" end
+      let idx = i32 (parse_int (q_need_atom(c, a2, "index")))
+      emit_val(c, a1); emit_val(c, a3); asm_fn_op_raw(fid, BC_SETU, idx, line)
+    end)
+
+    emit_str_dispatch op R (fun () do asm_die("unknown instruction '%s'", op) end)
+  end
+
+  -- ── Top-Level Declarations ──────────────────────────────────────────────────
+
+  fun apply_fn_spec(ctx, spec_id, nargs, nlocals, nupv, vararg, over) = c.within do
+    let cp = ctx; let sid = spec_id; let nap = nargs; let nlp = nlocals; let nup = nupv; let vap = vararg; let ovp = over
+    if sid >= i32 0 then
+      let sp = ref (cp.nodes.data[sid])
+      if sp.k == QN_ATOM then
+        nap[0] = int (parse_int (sp.s))
+      else if sp.k == QN_TABLE then
+        var i32 ch = sp.first_kid
+        for ch >= i32 0 do
+          let v = int (parse_int (q_need_atom(cp, ch, "count")))
+          let key = cstr (cp.nodes.data[ch].key)
+          if strcmp(key, "params") == 0 then nap[0] = v
+          else if strcmp(key, "locals") == 0 then if v > nlp[0] then nlp[0] = v end
+          else if strcmp(key, "upvs")   == 0 then nup[0] = v
+          else if strcmp(key, "vararg") == 0 then vap[0] = v
+          else if strcmp(key, "over")   == 0 then ovp[0] = v
+          else asm_die("unknown function spec key '%s'", key) end end end end end
+          ch = cp.nodes.data[ch].next_sib
+        end
+      else
+        asm_die "expected param count or [params = N, locals = M, upvs = K]"
+      end end
+    end
+    nil
+  end
+
+  fun commit_dataset(ctx, ds, obj_id, val_id, list_id) = c.within do
+    let cp = ctx; let dsp = ds; let oid = obj_id; let vid = val_id; let lid = list_id
+    dsp.obj = q_parse_lit(cp, oid)
+    if vid >= i32 0 then dsp.val = q_parse_lit(cp, vid) end
+    if lid >= i32 0 then
+      dsp.vals_off = cp.set_lits.len
+      dsp.nvals = cp.nodes.data[lid].nkids
+      var i32 ch = cp.nodes.data[lid].first_kid
+      for ch >= i32 0 do
+        cp.set_lits:push (q_parse_lit(cp, ch))
+        ch = cp.nodes.data[ch].next_sib
+      end
+    end
+    cp.dsets:push (dsp[0])
+    nil
+  end
+
+  fun parse_call_decl(ctx, st_id, kw, first) = c.within do
+    let cp = ctx; let sid = st_id; let kwv = kw; let fp = first
+    let st = ref (cp.nodes.data[sid])
+    let line = st.line
+    if strcmp(kwv, "entry") == 0 then
+      if st.nkids != i32 2 then asm_die "entry <name>" end
+      snprintf(cp.entry_name, sizeof (cp.entry_name), "%s", q_need_atom(cp, qn_kid(cp, sid, i32 1), "entry name"))
+    else if strcmp(kwv, "define") == 0 then
+      if st.nkids != i32 3 and st.nkids != i32 4 then asm_die "define <name> [[locals = M]]: ... end" end
+      let fn = q_need_atom(cp, qn_kid(cp, sid, i32 1), "function name")
+      if asm_find_fn fn < 0 then asm_die("define '%s': no matching proto", fn) end
+      var i32 spec_id = i32 (-1)
+      if st.nkids == i32 4 then spec_id = qn_kid(cp, sid, i32 2) end
+      let body_id = qn_kid(cp, sid, st.nkids - i32 1)
+      var int na = -1; var int nl = 0; var int nu = -1; var int va = -1; var int ov = -1
+      apply_fn_spec(cp, spec_id, ref na, ref nl, ref nu, ref va, ref ov)
+      let fid = asm_fn_decl_qasm(fn, na, nu, va, ov, 1, line)
+      if fid < fp[0] then fp[0] = fid end
+      asm_fn_set_nlocals(fid, nl)
+      cp.cur_fid = fid; cp.cur_nlocals = nl; cp.nlocnames = 0
+      emit_block(cp, body_id)
+    else
+      var DataSet ds = zero
+      ds.line = line
+      if strcmp(kwv, "set.field") == 0 then
+        if st.nkids != i32 4 then asm_die "set.field obj sym.f val" end
+        ds.kind = SK_FIELD
+        ds.sym = sym_intern (q_need_sym(cp, qn_kid(cp, sid, i32 2), "set.field"))
+        commit_dataset(cp, ref ds, qn_kid(cp, sid, i32 1), qn_kid(cp, sid, i32 3), i32 (-1))
+      else if strcmp(kwv, "set.meta") == 0 then
+        if st.nkids != i32 3 then asm_die "set.meta obj meta" end
+        ds.kind = SK_META
+        commit_dataset(cp, ref ds, qn_kid(cp, sid, i32 1), qn_kid(cp, sid, i32 2), i32 (-1))
+        if g_prog != null then g_prog.has_meta = u8 1 end
+      else if strcmp(kwv, "set.grow") == 0 then
+        if st.nkids != i32 3 then asm_die "set.grow obj [v0, ...]" end
+        if cp.nodes.data[qn_kid(cp, sid, i32 2)].k != QN_LIST then asm_die "set.grow obj [v0, ...]" end
+        ds.kind = SK_GROW
+        commit_dataset(cp, ref ds, qn_kid(cp, sid, i32 1), i32 (-1), qn_kid(cp, sid, i32 2))
+      else if strcmp(kwv, "set.upv") == 0 then
+        if st.nkids != i32 4 then asm_die "set.upv clo idx val" end
+        ds.kind = SK_UPV
+        ds.idx = u32 (parse_int (q_need_atom(cp, qn_kid(cp, sid, i32 2), "upv index")))
+        commit_dataset(cp, ref ds, qn_kid(cp, sid, i32 1), qn_kid(cp, sid, i32 3), i32 (-1))
+      else
+        asm_die("unknown top-level form '%s'", kwv)
+      end end end end
+    end end
+    nil
+  end
+
+  fun parse_bind_decl(ctx, st_id, first) = c.within do
+    let cp = ctx; let sid = st_id; let fp = first
+    let st = ref (cp.nodes.data[sid])
+    let line = st.line
+    let name = cstr (st.s)
+    let rhs_id = qn_kid(cp, sid, i32 0)
+    let rhs = ref (cp.nodes.data[rhs_id])
+    var i32 rk0 = i32 (-1)
+    if rhs.nkids >= i32 1 then rk0 = qn_kid(cp, rhs_id, i32 0) end
+    if rhs.k != QN_CALL or rk0 < i32 0 or cp.nodes.data[rk0].k != QN_ATOM then
+      asm_die("invalid top-level declaration for '%s'", name)
+    end
+    let kw = cstr (cp.nodes.data[rk0].s)
+    if strcmp(kw, "data") == 0 then
+      if rhs.nkids < i32 2 then asm_die("data %s = ...", name) end
+      let g = asm_add_global(name, 1)
+      var DataDecl dd = zero
+      dd.g = g; dd.line = line
+      let fk = q_need_atom(cp, qn_kid(cp, rhs_id, i32 1), "data kind")
+      if strcmp(fk, "table") == 0 then dd.kind = DK_TABLE
+      else if strcmp(fk, "grow") == 0 then
+        if rhs.nkids != i32 3 then asm_die "data <name> = grow <kind>" end
+        dd.kind = DK_GROW; dd.arg = grow_kind_of (q_need_atom(cp, qn_kid(cp, rhs_id, i32 2), "grow kind"))
+      else if strcmp(fk, "clo") == 0 then
+        if rhs.nkids != i32 3 then asm_die "data <name> = clo <fn>" end
+        dd.kind = DK_CLO; dd.base = q_parse_lit(cp, qn_kid(cp, rhs_id, i32 2))
+      else if strcmp(fk, "path") == 0 then
+        if rhs.nkids != i32 4 then asm_die "data <name> = path <base> sym.<f>" end
+        dd.kind = DK_PATH; dd.base = q_parse_lit(cp, qn_kid(cp, rhs_id, i32 2))
+        dd.sym = sym_intern (q_need_sym(cp, qn_kid(cp, rhs_id, i32 3), "path"))
+      else asm_die("unknown data form '%s'", fk) end end end end
+      cp.ddecls:push dd
+    else if strcmp(kw, "global") == 0 or strcmp(kw, "const") == 0 then
+      let isconst = int (kw[0] == char "c")
+      if rhs.nkids != i32 2 then asm_die("%s %s = <init>", kw, name) end
+      let g = asm_add_global(name, isconst)
+      let init_id = qn_kid(cp, rhs_id, i32 1)
+      if cp.nodes.data[init_id].k == QN_UNIT then
+        if isconst != 0 then asm_die("const %s requires an initializer", name) end
+      else
+        cp.gbs:push (GBind [ g = g, l = q_parse_lit(cp, init_id), line = line ])
+      end
+    else if strcmp(kw, "proto") == 0 then
+      if rhs.nkids != i32 2 then asm_die("proto %s = <params | [params = N, upvs = K]>", name) end
+      var int na = 0; var int nl = 0; var int nu = 0; var int va = 0; var int ov = 0
+      apply_fn_spec(cp, qn_kid(cp, rhs_id, i32 1), ref na, ref nl, ref nu, ref va, ref ov)
+      asm_fn_decl_qasm(name, na, nu, va, ov, 0, line)
+    else if strcmp(kw, "func") == 0 then
+      if rhs.nkids != i32 2 and rhs.nkids != i32 3 then asm_die("func %s = [<spec>]: ... end", name) end
+      var i32 spec_id = i32 (-1)
+      if rhs.nkids == i32 3 then spec_id = qn_kid(cp, rhs_id, i32 1) end
+      let body_id = qn_kid(cp, rhs_id, rhs.nkids - i32 1)
+      var int na = 0; var int nl = 0; var int nu = 0; var int va = 0; var int ov = 0
+      apply_fn_spec(cp, spec_id, ref na, ref nl, ref nu, ref va, ref ov)
+      let fid = asm_fn_decl_qasm(name, na, nu, va, ov, 1, line)
+      if fid < fp[0] then fp[0] = fid end
+      asm_fn_set_nlocals(fid, nl)
+      cp.cur_fid = fid; cp.cur_nlocals = nl; cp.nlocnames = 0
+      emit_block(cp, body_id)
+    else
+      asm_die("unknown top-level declaration '%s'", kw)
+    end end end end
+    nil
+  end
+
+  static fun parse_decl(c: ptr QParseCtx, st_id: i32, first: ptr int): void =
+    let st = ref (c.nodes.data[st_id])
+    asm_set_loc(null, st.line)
+    if st.k == QN_CALL and st.nkids >= i32 1 then
+      let k0 = qn_kid(c, st_id, i32 0)
+      if c.nodes.data[k0].k == QN_ATOM then
+        let kw = cstr (c.nodes.data[k0].s)
+        if strcmp(kw, "module") == 0 then
+          let blk_id = qn_kid(c, st_id, i32 1)
+          if st.nkids != i32 2 or c.nodes.data[blk_id].k != QN_BLOCK then asm_die "module: ... end" end
+          var i32 ch = c.nodes.data[blk_id].first_kid
+          for ch >= i32 0 do
+            parse_decl(c, ch, first)
+            ch = c.nodes.data[ch].next_sib
+          end
+          return
+        end
+        parse_call_decl(c, st_id, kw, first)
+        return
+      end
+    end
+    if st.k == QN_BIND then parse_bind_decl(c, st_id, first); return end
+    asm_die "expected top-level declaration"
+  end
+
+  fun parse_str(ctx, src) = c.within do
+    let cp = ctx; let sr = src
+    cp.t:clear ()
+    cp.p = i32 0
+    q_lex(sr, ref (cp.t))
+    var int first = asm_nfns ()
+    for forever do
+      qp_skip_nl cp
+      if (qp_pk cp).k == QT_EOF then break () end
+      scoped S0:
+        cp.nodes = grow_on S0 QNodes 64
+        let st = qp_stmt cp
+        parse_decl(cp, st, ref first)
+      end
+    end
+    first
+  end
+
+  -- ── Public Loaders ──────────────────────────────────────────────────────────
+
+  export fun asm_text(text: cstr): ptr Proto =
+    let line0 = asm_get_line ()
+    var (ptr Proto) last = null
+    scoped S0 S1:
+      var QParseCtx ctx = zero
+      ctx.t        = grow_on S1 QToks 128
+      ctx.ddecls   = grow_on S1 DataDecls 0
+      ctx.dsets    = grow_on S1 DataSets 0
+      ctx.set_lits = grow_on S1 QLits 0
+      ctx.gbs      = grow_on S1 GBinds 0
+      snprintf(ctx.entry_name, sizeof (ctx.entry_name), "main")
+      let first = parse_str(ref ctx, text)
+      asm_set_loc(null, line0)
+      let nfns = asm_nfns ()
+      for i in range(first, nfns) do if asm_fn_is_unlinked_body i != 0 then asm_fn_make_proto i end end
+      for i in range(first, nfns) do if asm_fn_is_unlinked_body i != 0 then asm_fn_link i; last = asm_fn_proto i end end
+    end
+    last
+  end
+
+  fun init_loaded_data ctx = c.within do
+    let cp = ctx
+    with_immortal:
+      for i in range(i32 0, cp.ddecls.len) do
+        let dd = ref (cp.ddecls.data[i])
+        asm_set_loc(null, dd.line)
+        if dd.kind == DK_TABLE then g_globals[dd.g] = mk_ptr (table_new_unrooted ())
+        else if dd.kind == DK_GROW then g_globals[dd.g] = mk_ptr (grow_new(u8 (dd.arg), u32 0, null, null))
+        else if dd.kind == DK_CLO then
+          let fi = asm_find_fn (dd.base.name)
+          if fi < 0 then asm_die("unknown function '%s' in data clo", dd.base.name) end
+          g_globals[dd.g] = mk_ptr (closure_new_upv (asm_fn_proto fi))
+        else
+          g_globals[dd.g] = vm_getf(dd.sym, resolve_qlit (ref (dd.base)))
+        end end end
+      end
+      for i in range(i32 0, cp.dsets.len) do
+        let ds = ref (cp.dsets.data[i])
+        asm_set_loc(null, ds.line)
+        var Val ov = resolve_qlit (ref (ds.obj))
+        if ds.kind == SK_FIELD then table_set_slot(ref ov, ds.sym, resolve_qlit (ref (ds.val)), null, null, u32 0, u32 0)
+        else if ds.kind == SK_META then table_set_slot(ref ov, SYM_META, resolve_qlit (ref (ds.val)), null, null, u32 0, u32 0)
+        else if ds.kind == SK_GROW then
+          for k in range(i32 0, ds.nvals) do
+            grow_push_raw(ov, resolve_qlit (ref (cp.set_lits.data[ds.vals_off + k])), null)
+          end
+        else
+          vm_setu(ds.idx, ov, resolve_qlit (ref (ds.val)))
+        end end end
+      end
+    end
+    nil
+  end
+
+  export fun asm_load(path: cstr): ptr Program =
+    asm_begin path
+    var (ptr Program) res = null
+    scoped S0 S1:
+      var src = grow_on S1 Chars 0
+      with_file path "rb":
+        if fp == null then perror path; exit 2 end
+        fseek(fp, 0, SEEK_END)
+        let len = ftell fp
+        fseek(fp, 0, SEEK_SET)
+        src:resize_zero (i32 (len + 1))
+        if len > 0 and fread(src.data, usize 1, usize len, fp) != usize len then perror path; exit 2 end
+        src.data[len] = char 0
+      end
+      var QParseCtx ctx = zero
+      ctx.t        = grow_on S1 QToks 256
+      ctx.ddecls   = grow_on S1 DataDecls 16
+      ctx.dsets    = grow_on S1 DataSets 16
+      ctx.set_lits = grow_on S1 QLits 16
+      ctx.gbs      = grow_on S1 GBinds 16
+      snprintf(ctx.entry_name, sizeof (ctx.entry_name), "main")
+      let first = parse_str(ref ctx, src.data)
+      let nfns = asm_nfns ()
+      for i in range(first, nfns) do asm_fn_make_proto i end
+      init_loaded_data (ref ctx)
+      for j in range(i32 0, ctx.gbs.len) do
+        let gb = ref (ctx.gbs.data[j])
+        asm_set_loc(null, gb.line)
+        if gb.l.kind == 2 or (gb.l.kind == 3 and asm_find_fn (gb.l.name) < 0) then
+          let g = asm_find_global (gb.l.name)
+          if g < 0 or g_prog.gconst[g] == u8 0 then asm_die "a global cannot be initialized from another global" end
+        end
+        g_globals[gb.g] = resolve_qlit (ref (gb.l))
+      end
+      asm_set_loc(null, 0)
+      for i in range(first, nfns) do asm_fn_link i end
+      res = asm_finish (ctx.entry_name)
+    end
+    res
+  end
+
+  -- ── Disassembler (`asm_dump`) ───────────────────────────────────────────────
+
+  fun slot_of t i = select(i < TABLE_INLINE, t.slot[i], t.ext.v[i - TABLE_INLINE])
+
+  fun dump_str_lit(out, s, len) = c.within do
+    let op = out; let sp = s; let lv = len
+    fputc(int (char "\""), op)
+    for i in range(u32 0, lv) do
+      let ch = sp[i]
+      switch (ch):
+        case(char "\n") do fputs("\\n", op) end
+        case(char "\t") do fputs("\\t", op) end
+        case(char "\r") do fputs("\\r", op) end
+        case(char "\\") do fputs("\\\\", op) end
+        case(char "\"") do fputs("\\\"", op) end
+        case(char 0)    do fputs("\\0", op) end
+        default         do fputc(int (u8 ch), op) end
+      end
+    end
+    fputc(int (char "\""), op)
+    nil
+  end
+
+  struct DumpCtx = [
+    objs = DumpObjs,
+    map  = PtrMap,
+    metas = ptr (const MetaObj),
+    nmetas = int
+  ]
+
+  fun d_find(d, h) = c.within do
+    let dp = d; let hp = h
+    let p = dp.map:get_ptr hp
+    select(p != null, int (p[0]), -1)
+  end
+
+  fun d_name(d, out, idx) = c.within do
+    let dp = d; let op = out; let iv = idx
+    if dp.objs.data[iv].h == as_hdr (g_globals[0]) then fputs("__meta", op)
+    else fprintf(op, "_k%d", dp.objs.data[iv].id) end
+    nil
+  end
+
+  static fun d_collect(d: ptr DumpCtx, v: Val): void =
+    if not (is_ptr v) or is_str v then return end
+    let h = as_hdr v
+    if h.type == u8 OBJ_CLOSURE then
+      let cl = obj_as ObjClosure h
+      if cl.h.aux == u32 0 and cl.proto.cfunc == null then return end
+    end
+    if d_find(d, h) >= 0 then return end
+    let mi = asm_meta_obj_find h
+    if mi >= 0 and d.metas[mi].parent >= 0 then
+      d_collect(d, mk_ptr (d.metas[d.metas[mi].parent].h))
+    end
+    if d_find(d, h) >= 0 then return end
+    let idx = int (d.objs.len)
+    var DumpObj ob = [ h = h, mi = mi, id = idx ]
+    d.objs:push ob
+    d.map:put(h, i32 idx)
+    if mi >= 0 then
+      if h != as_hdr (g_globals[0]) and h.type == u8 OBJ_TABLE and h.aux != d.metas[mi].shape0 then
+        let t = obj_as ObjTable h; let sh = t.h.aux
+        for i in range(u32 0, shape_nfields sh) do
+          let sym = shape_field_sym(sh, int i)
+          let fv = slot_of t i
+          if shape_find(d.metas[mi].shape0, sym) >= 0 and is_ptr fv and asm_meta_obj_find (as_hdr fv) >= 0 then continue () end
+          d_collect(d, fv)
+        end
+        let mt = shape_meta sh
+        if mt != null then d_collect(d, mk_ptr mt) end
+      end
+      return
+    end
+    if h.type == u8 OBJ_TABLE then
+      let t = obj_as ObjTable h; let sh = t.h.aux
+      for i in range(u32 0, shape_nfields sh) do d_collect(d, slot_of t i) end
+      let mt = shape_meta sh
+      if mt != null then d_collect(d, mk_ptr mt) end
+    else if h.type == u8 OBJ_GROW then
+      let g = obj_as ObjGrow h
+      if g.meta != null then d_collect(d, mk_ptr (g.meta)) end
+      if g.h.aux == u32 GK_VAL then for i in range(u32 0, g.len) do d_collect(d, ((ptr Val) (g.data))[i]) end end
+    else if h.type == u8 OBJ_CLOSURE then
+      let cl = obj_as ObjClosure h
+      for i in range(u32 0, cl.h.aux) do d_collect(d, cl.upv[i]) end
+    end end end
+  end
+
+  fun dump_const(d, out, v) = c.within do
+    let dp = d; let op = out; let vv = v
+    if vv == V_NIL   then fputs("nil",   op)
+    else if vv == V_TRUE  then fputs("true",  op)
+    else if vv == V_FALSE then fputs("false", op)
+    else if is_int vv then fprintf(op, "%d", int (as_int vv))
+    else if is_dbl vv then
+      var (arr char 64) buf = zero
+      snprintf(buf, sizeof buf, "%.17g", val_todbl vv)
+      if strpbrk(buf, ".eni") == null then strncat(buf, ".0", sizeof buf - strlen buf - usize 1) end
+      fputs(buf, op)
+    else if is_str vv then
+      let g = as_ptr ObjGrow vv
+      dump_str_lit(op, cstr (g.data), g.len)
+    else
+      var int printed = 0
+      if is_obj vv OBJ_CLOSURE then
+        let cl = as_ptr ObjClosure vv
+        if cl.h.aux == u32 0 and cl.proto.cfunc == null then fputs(cl.proto.name, op); printed = 1 end
+      end
+      if printed == 0 and is_ptr vv then
+        let idx = d_find(dp, as_hdr vv)
+        if idx >= 0 then d_name(dp, op, idx); printed = 1 end
+      end
+      if printed == 0 then fputs("nil", op) end
+    end end end end end end
+    nil
+  end
+
+  fun dump_data_objects(d, prog, out, gused) = c.within do
+    let dp = d; let pg = prog; let op = out; let gu = gused
+    let (arr cstr 5) gk_names = [ "val", "u8", "i32", "f64", "boxed" ]
+    for i in range(i32 0, dp.objs.len) do
+      let h = dp.objs.data[i].h
+      if h == as_hdr (g_globals[0]) then continue () end
+      fputs("  data ", op); d_name(dp, op, int i); fputs(" = ", op)
+      if dp.objs.data[i].mi >= 0 then
+        let pi = d_find(dp, dp.metas[dp.metas[dp.objs.data[i].mi].parent].h)
+        fputs("path ", op); d_name(dp, op, pi)
+        fprintf(op, " sym.%s\n", sym_name (dp.metas[dp.objs.data[i].mi].sym))
+      else if h.type == u8 OBJ_TABLE then fputs("table ()\n", op)
+      else if h.type == u8 OBJ_GROW then fprintf(op, "grow %s\n", gk_names[select(h.aux < u32 5, h.aux, u32 0)])
+      else if h.type == u8 OBJ_CLOSURE then fprintf(op, "clo %s\n", (obj_as ObjClosure h).proto.name)
+      else fputs("table ()\n", op) end end end end
+    end
+    for i in range(i32 0, dp.objs.len) do
+      let h = dp.objs.data[i].h
+      if h == as_hdr (g_globals[0]) then continue () end
+      let mi = dp.objs.data[i].mi
+      if mi >= 0 and not (h.type == u8 OBJ_TABLE and h.aux != dp.metas[mi].shape0) then continue () end
+      if h.type == u8 OBJ_TABLE then
+        let t = obj_as ObjTable h; let sh = t.h.aux
+        let mt = shape_meta sh
+        if mt != null then fputs("  set.meta ", op); d_name(dp, op, int i); fputc(32, op); dump_const(dp, op, mk_ptr mt); fputc(10, op) end
+        for fi in range(u32 0, shape_nfields sh) do
+          let sym = shape_field_sym(sh, int fi)
+          let fv = slot_of t fi
+          if mi >= 0 and shape_find(dp.metas[mi].shape0, sym) >= 0 and is_ptr fv and asm_meta_obj_find (as_hdr fv) >= 0 then continue () end
+          fputs("  set.field ", op); d_name(dp, op, int i)
+          fprintf(op, " sym.%s ", sym_name sym); dump_const(dp, op, fv); fputc(10, op)
+        end
+      else if h.type == u8 OBJ_GROW then
+        let g = obj_as ObjGrow h
+        if g.meta != null then fputs("  set.meta ", op); d_name(dp, op, int i); fputc(32, op); dump_const(dp, op, mk_ptr (g.meta)); fputc(10, op) end
+        if g.len > u32 0 then
+          fputs("  set.grow ", op); d_name(dp, op, int i); fputs(" [", op)
+          for gi in range(u32 0, g.len) do
+            if gi > u32 0 then fputs(", ", op) end
+            if g.h.aux == u32 GK_U8 then fprintf(op, "%u", u32 (((ptr u8) (g.data))[gi]))
+            else if g.h.aux == u32 GK_I32 then fprintf(op, "%d", int (((ptr i32) (g.data))[gi]))
+            else if g.h.aux == u32 GK_F64 then dump_const(dp, op, val_mkdbl (((ptr f64) (g.data))[gi]))
+            else dump_const(dp, op, ((ptr Val) (g.data))[gi]) end end end
+          end
+          fputs("]\n", op)
+        end
+      else if h.type == u8 OBJ_CLOSURE then
+        let cl = obj_as ObjClosure h
+        for ui in range(u32 0, cl.h.aux) do
+          fputs("  set.upv ", op); d_name(dp, op, int i)
+          fprintf(op, " %u ", ui); dump_const(dp, op, cl.upv[ui]); fputc(10, op)
+        end
+      end end end
+    end
+    for i in range(u32 1, pg.nglobals) do
+      if gu[i] == u8 0 then continue () end
+      fprintf(op, "  global %s = ", pg.gnames[i])
+      dump_const(dp, op, g_globals[i])
+      fputc(10, op)
+    end
+    nil
+  end
+
+  fun dump_proto_body(d, out, prog, q) = c.within do
+    let (arr cstr 5) gk_names = [ "val", "u8", "i32", "f64", "boxed" ]
+    if q.nlocals != u8 0 then fprintf(out, "  define %s [locals = %u]:\n", q.name, u32 (q.nlocals))
+    else fprintf(out, "  define %s:\n", q.name) end
+    for pc in range(u32 0, q.ncode) do
+      if q.leader[pc] != u8 0 then fprintf(out, "    label L%u = ()\n", pc) end
+    end
+    var u32 pc = 0
+    for pc < q.ncode do
+      if q.leader[pc] != u8 0 then fprintf(out, "    bind L%u\n", pc) end
+      let ins = bc_decode(q.code, pc)
+      let next = pc + u32 (ins.len)
+      if q.depth[pc] == u8 255 then pc = next; continue () end
+      switch (ins.op):
+        case(BC_NOP)        do fputs("    nop ()\n", out) end
+        case(BC_PUSH_R)     do fprintf(out, "    push.r r%d\n", ins.k) end
+        case(BC_POP_R)      do fprintf(out, "    pop.r r%d\n", ins.k) end
+        case(BC_INC_R)      do fprintf(out, "    reg.inc r%d\n", ins.k) end
+        case(BC_DEC_R)      do fprintf(out, "    reg.dec r%d\n", ins.k) end
+        case(BC_ADD_RI)     do fprintf(out, "    reg.add r%d %d\n", ins.k, int (ins.a)) end
+        case(BC_MOVI_R)     do fprintf(out, "    mov.i r%d %d\n", ins.k, int (ins.a)) end
+        case(BC_MOVK_R)     do fprintf(out, "    mov.k r%d ", ins.k); dump_const(d, out, q.consts[ins.a]); fputc(10, out) end
+        case(BC_LDL_R)      do fprintf(out, "    reg.load r%d %d\n", ins.k, int (ins.a)) end
+        case(BC_STL_R)      do fprintf(out, "    stl r%d %d\n", ins.k, int (ins.a)) end
+        case(BC_PUSH_L)     do fprintf(out, "    push.l %d\n", int (ins.a)) end
+        case(BC_POP_L)      do fprintf(out, "    pop.l %d\n", int (ins.a)) end
+        case(BC_PUSH_I)     do fprintf(out, "    push.i %d\n", int (ins.a)) end
+        case(BC_PUSH_K)     do fputs("    push.k ", out); dump_const(d, out, q.consts[ins.a]); fputc(10, out) end
+        case(BC_PUSH_NIL)   do fputs("    push.nil ()\n", out) end
+        case(BC_PUSH_TRUE)  do fputs("    push.true ()\n", out) end
+        case(BC_PUSH_FALSE) do fputs("    push.false ()\n", out) end
+        case(BC_DUP)        do fputs("    dup ()\n", out) end
+        case(BC_DROP)       do fputs("    drop ()\n", out) end
+        case(BC_SWAP)       do fputs("    swap ()\n", out) end
+        case(BC_ADD_S)      do fputs("    add.s ()\n", out) end
+        case(BC_SUB_S)      do fputs("    sub.s ()\n", out) end
+        case(BC_MUL_S)      do fputs("    mul.s ()\n", out) end
+        case(BC_DIV_S)      do fputs("    div.s ()\n", out) end
+        case(BC_MOD_S)      do fputs("    mod.s ()\n", out) end
+        case(BC_BAND_S)     do fputs("    band.s ()\n", out) end
+        case(BC_BOR_S)      do fputs("    bor.s ()\n", out) end
+        case(BC_BXOR_S)     do fputs("    bxor.s ()\n", out) end
+        case(BC_SHL_S)      do fputs("    shl.s ()\n", out) end
+        case(BC_SHR_S)      do fputs("    shr.s ()\n", out) end
+        case(BC_LT_S)       do fputs("    lt.s ()\n", out) end
+        case(BC_LE_S)       do fputs("    le.s ()\n", out) end
+        case(BC_GT_S)       do fputs("    gt.s ()\n", out) end
+        case(BC_GE_S)       do fputs("    ge.s ()\n", out) end
+        case(BC_EQ_S)       do fputs("    eq.s ()\n", out) end
+        case(BC_NE_S)       do fputs("    ne.s ()\n", out) end
+        case(BC_CONCAT_S)   do fputs("    concat.s ()\n", out) end
+        case(BC_ADD_SI)     do fprintf(out, "    add.si %d\n", int (ins.a)) end
+        case(BC_SUB_SI)     do fprintf(out, "    sub.si %d\n", int (ins.a)) end
+        case(BC_MUL_SI)     do fprintf(out, "    mul.si %d\n", int (ins.a)) end
+        case(BC_NEG_S)      do fputs("    neg.s ()\n", out) end
+        case(BC_NOT_S)      do fputs("    not.s ()\n", out) end
+        case(BC_BNOT_S)     do fputs("    bnot.s ()\n", out) end
+        case(BC_JMP)        do fprintf(out, "    jmp L%u\n", u32 (i64 next + i64 (ins.a))) end
+        case(BC_JF)         do fprintf(out, "    jf L%u\n", u32 (i64 next + i64 (ins.a))) end
+        case(BC_JT)         do fprintf(out, "    jt L%u\n", u32 (i64 next + i64 (ins.a))) end
+        case(BC_CALL_STATIC):
+          let cv = q.consts[ins.a]; let cp = (as_ptr ObjClosure cv).proto
+          if cp.cfunc != null then
+            fputs("    push.k ", out); dump_const(d, out, cv); fputc(10, out)
+            fprintf(out, "    call_s.s %u\n", u32 (cp.nargs))
+          else fprintf(out, "    call %s\n", cp.name) end
+          nil
+        end
+        case(BC_CALL_S)     do fprintf(out, "    call_s.s %d\n", int (ins.a)) end
+        case(BC_TAILCALL_STATIC):
+          let cv = q.consts[ins.a]; let cp = (as_ptr ObjClosure cv).proto
+          if cp.cfunc != null then
+            fputs("    push.k ", out); dump_const(d, out, cv); fputc(10, out)
+            fprintf(out, "    tailcall_s.s %u\n", u32 (cp.nargs))
+          else fprintf(out, "    tailcall %s\n", cp.name) end
+          nil
+        end
+        case(BC_TAILCALL_S) do fprintf(out, "    tailcall_s.s %d\n", int (ins.a)) end
+        case(BC_RET)        do fputs("    ret.s ()\n", out) end
+        case(BC_RET_N)      do fprintf(out, "    ret.n %d\n", int (ins.a)) end
+        case(BC_RET_PASS)   do fputs("    ret.pass ()\n", out) end
+        case(BC_GET_RET)    do fprintf(out, "    ret.get %d\n", int (ins.a)) end
+        case(BC_PUSH_NRETS) do fputs("    ret.count ()\n", out) end
+        case(BC_ITER)       do fputs("    iter.s ()\n", out) end
+        case(BC_GETG)       do fprintf(out, "    global.get %s\n", prog.gnames[ins.a]) end
+        case(BC_SETG)       do fprintf(out, "    global.set.s %s\n", prog.gnames[ins.a]) end
+        case(BC_NEWOBJ)     do fputs("    obj.new ()\n", out) end
+        case(BC_NEWOBJ_S)   do fprintf(out, "    obj.new.s%d ()\n", int (ins.a)) end
+        case(BC_NEWGROW_S)  do fprintf(out, "    grow.new.s%d %s\n", int (ins.a & i32 1), gk_names[select((ins.a >> 1) < i32 5, ins.a >> 1, 0)]) end
+        case(BC_SCOPE_ENTER) do fprintf(out, "    scope.enter.s%d %d\n", int (ins.a & i32 1), int (ins.a >> 1)) end
+        case(BC_SCOPE_EXIT)  do fprintf(out, "    scope.exit.s%d %d\n", int (ins.a & i32 1), int (ins.a >> 1)) end
+        case(BC_GETF)       do fprintf(out, "    obj.get.s sym.%s\n", sym_name (u32 (ins.a))) end
+        case(BC_SETF)       do fprintf(out, "    obj.set.s sym.%s\n", sym_name (u32 (ins.a))) end
+        case(BC_NEWGROW)    do fprintf(out, "    grow.new %s\n", gk_names[select(ins.a >= i32 0 and ins.a < i32 5, ins.a, 0)]) end
+        case(BC_GETI)       do fputs("    grow.get.s ()\n", out) end
+        case(BC_SETI)       do fputs("    grow.set.s ()\n", out) end
+        case(BC_PUSH)       do fputs("    grow.push.s ()\n", out) end
+        case(BC_CHECK)      do fputs("    type.check.s ()\n", out) end
+        case(BC_IS)         do fputs("    type.is.s ()\n", out) end
+        case(BC_NEWCLO)     do fprintf(out, "    clo.alloc %s\n", (as_ptr ObjClosure (q.consts[ins.a])).proto.name) end
+        case(BC_SETU)       do fprintf(out, "    upv.set.s %d\n", int (ins.a)) end
+        case(BC_GETU)       do fprintf(out, "    upv.get %d\n", int (ins.a)) end
+        case(BC_PRINT)      do fputs("    io.print.s ()\n", out) end
+        default             do fprintf(out, "    -- unknown op %d\n", ins.op) end
+      end
+      pc = next
+    end
+    fputs("  end\n", out)
+    nil
+  end
+
+  export fun asm_dump(prog: ptr Program, out: ptr FILE): void =
+    scoped S0:
+      var int nmetas = 0
+      let metas = asm_meta_objs (ref nmetas)
+      var DumpCtx d = [
+        objs   = grow_on S0 DumpObjs 64,
+        map    = map_on S0 PtrMap 128,
+        metas  = metas,
+        nmetas = nmetas
+      ]
+      let gsz = i32 (select(prog.nglobals > u32 0, prog.nglobals, u32 1))
+      var gused = grow_on S0 U8Vec gsz
+      gused:resize_zero gsz
+      for i in range(0, prog.nprotos) do
+        let q = prog.protos[i]
+        if q.cfunc != null or q.code == null or q.name[0] == char "@" then continue () end
+        var u32 pc = 0
+        for pc < q.ncode do
+          let ins = bc_decode(q.code, pc)
+          if (ins.op == BC_GETG or ins.op == BC_SETG) and u32 (ins.a) < prog.nglobals then gused.data[ins.a] = u8 1 end
+          pc = pc + u32 (ins.len)
+        end
+      end
+      for i in range(0, d.nmetas) do
+        let h = d.metas[i].h
+        if h.type == u8 OBJ_TABLE and h.aux != d.metas[i].shape0 and h != as_hdr (g_globals[0]) then
+          d_collect(ref d, mk_ptr h)
+        end
+      end
+      for i in range(u32 1, prog.nglobals) do if gused.data[i] != u8 0 then d_collect(ref d, g_globals[i]) end end
+      for i in range(0, prog.nprotos) do
+        let q = prog.protos[i]
+        if q.cfunc != null or q.code == null or q.name[0] == char "@" then continue () end
+        for k in range(u32 0, q.nconsts) do d_collect(ref d, q.consts[k]) end
+      end
+      fputs("module:\n", out)
+      for i in range(0, prog.nprotos) do
+        let q = prog.protos[i]
+        if q.cfunc != null or q.code == null or q.name[0] == char "@" then continue () end
+        var (arr char 96) spec = zero
+        if q.nupv != u8 0 or q.vararg != u8 0 or q.over != u8 0 then
+          var int k = snprintf(spec, sizeof spec, "[params = %u", u32 (q.nargs))
+          if q.nupv   != u8 0 then k = k + snprintf(spec + k, sizeof spec - usize k, ", upvs = %u", u32 (q.nupv)) end
+          if q.vararg != u8 0 then k = k + snprintf(spec + k, sizeof spec - usize k, ", vararg = 1") end
+          if q.over   != u8 0 then k = k + snprintf(spec + k, sizeof spec - usize k, ", over = %u", u32 (q.over)) end
+          snprintf(spec + k, sizeof spec - usize k, "]")
+        else
+          snprintf(spec, sizeof spec, "%u", u32 (q.nargs))
+        end
+        fprintf(out, "  proto %s = %s\n", q.name, spec)
+      end
+      dump_data_objects(ref d, prog, out, gused.data)
+      for i in range(0, prog.nprotos) do
+        let q = prog.protos[i]
+        if q.cfunc != null or q.code == null or q.name[0] == char "@" then continue () end
+        dump_proto_body(ref d, out, prog, q)
+      end
+      if prog.entry != null then fprintf(out, "  entry %s\n", prog.entry.name) end
+      fputs("end\n", out)
+    end
+  end
+end
+
+write_cli_unit bc_qasm

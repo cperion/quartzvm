@@ -1,0 +1,1996 @@
+-- vm/sym/ops.qz — Symbolic Frames, Specialization, Calls, Unwind-Safe Catch, Field/Prim/RT Ops
+--
+-- Fat-Quartz operations module: keeps only 8 `static fun`s (`call_emit`, `enter`,
+-- `catch_fail`, `sym_hook`, `frame_done`, `do_call`, `op_getf`, `op_setf`) + 2 `export fun`s
+-- (`sym_nl_save`, `sym_nl_restore`). All frame/RFn/catch/return/prim/grow/check/iter/op_rt
+-- helpers are plain curried Quartz `fun`s; `Frame` allocation uses `FramePool` + freelist.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+import vm.rt.proto_lookup
+
+fun emit_sym_frames () = c.within do
+  fun run_tier1 fp_val ip_val regs =
+    let al = grow ()
+    al:push fp_val; al:push ip_val
+    for k in [0, 1, 2, 3, 4, 5, 6] do al:push (regs[k]) end
+    for k in [8, 9, 10] do al:push (regs[k]) end
+    for k in [0, 1, 2, 3, 4, 5, 6, 7] do al:push (f64 0) end
+    Val (c.call_list(c.raw.expr(IFunc, "((IFunc)vm_dispatch)"), al))
+  end
+
+  fun new_frame parent q fp = c.within do
+    let pr = (ptr Frame) parent; let qp = q; let fpp = fp
+    var (ptr Frame) fr = g_sym.free_fr
+    if fr != null then
+      g_sym.free_fr = fr.next_free
+      memset(fr, 0, sizeof Frame)
+    else
+      sym_ctx_ensure ()
+      fr = g_sym.frames:alloc ()
+    end
+    fr.parent = pr; fr.proto = qp; fr.sc = svm_thread_sym qp; fr.fp = fpp
+    fr.nslot = int (qp.nlocals) + 7
+    if fpp + fr.nslot >= g_vm.stack_limit then vm_error_stack () end
+    fr.lmap = grow_on HEAP IntVec (fr.nslot)
+    fr.lmap:resize_zero (i32 (fr.nslot))
+    for i in range(0, fr.nslot) do fr.lmap[i] = -1 end
+    fr.pend = grow_on HEAP PendVec 0
+    fr.ret  = grow_on HEAP PendVec 0
+    fr.hdr  = grow_on HEAP HdrVec 0
+    fr.entry.slots = grow_on HEAP ValVec 0
+    fr.entry.recs  = grow_on HEAP RecVec 0
+    fr.entry.gw    = grow_on HEAP GwVec 0
+    for i in range(0, 8) do fr.saved[i] = -1 end
+    if pr != null then fr.rf = pr.rf end
+    fr
+  end
+
+  fun free_frame fr = c.within do
+    let fp = fr
+    for i in range(0, int (fp.pend.len)) do st_free (ref (fp.pend[i].st)) end
+    for i in range(0, int (fp.ret.len)) do st_free (ref (fp.ret[i].st)) end
+    for i in range(0, int (fp.hdr.len)) do hdr_free (ref (fp.hdr[i])) end
+    st_free (ref (fp.entry))
+    fp.pend:free ()
+    fp.ret:free ()
+    fp.hdr:free ()
+    fp.lmap:free ()
+    fp.next_free = g_sym.free_fr
+    g_sym.free_fr = fp
+  end
+
+  fun run_frame fr cregs = c.within do
+    let fp = fr; let cr = cregs
+    set_ref(g_r7, cr[7])
+    run_tier1 (fp.fp) ((ptr (const u64)) (fp.sc.code)) cr
+  end
+
+  fun active q cw = c.within do
+    let qp = q; let cwv = cw
+    var (ptr Frame) res = null
+    var (ptr Frame) f = g_sym.fr
+    for f != null do
+      if f.proto == qp and f.clo == cwv then res = f; break () end
+      if f.top != 0 then break () end
+      f = f.parent
+    end
+    res
+  end
+
+  fun proto_depth q = c.within do
+    let qp = q
+    var int cnt = 0
+    var (ptr Frame) f = g_sym.fr
+    for f != null do
+      if f.proto == qp then cnt = cnt + 1 end
+      if f.top != 0 then break () end
+      f = f.parent
+    end
+    cnt
+  end
+
+  fun clean_outer_active q cw = c.within do
+    let qp = q; let cwv = cw
+    var (ptr Frame) best = null
+    var (ptr Frame) f = g_sym.fr
+    for f != null do
+      if f.proto == qp and f.clo == cwv and f.norestart == 0 and g_sym.real_mut == f.rmut and asm_fn_mark ((f.rf).fid) == f.mark then
+        best = f
+      end
+      if f.top != 0 then break () end
+      f = f.parent
+    end
+    best
+  end
+
+  fun new_rfn kind q fid proto = c.within do
+    sym_ctx_ensure ()
+    let r = g_sym.rfns:alloc ()
+    r.kind = int kind; r.orig = q; r.fid = fid; r.proto = proto
+    r.next = g_sym.rfn_head; g_sym.rfn_head = r; g_sym.nrfn = g_sym.nrfn + 1
+    r
+  end
+
+  fun rfn_any q = c.within do
+    let qp = q
+    var (ptr RFn) res = null
+    var (ptr RFn) r = g_sym.rfn_head
+    for r != null do
+      if r.orig == qp or r.proto == qp then res = r; break () end
+      r = r.next
+    end
+    res
+  end
+
+  fun rfn_of q kind = c.within do
+    let qp = q; let rk = int kind
+    var (ptr RFn) res = null
+    var (ptr RFn) r = g_sym.rfn_head
+    for r != null do
+      if r.orig == qp and r.kind == rk then res = r; break () end
+      r = r.next
+    end
+    res
+  end
+
+  fun find_spec q cw e n = c.within do
+    let qp = q; let cwv = cw; let ep = e; let nn = n
+    var (ptr RFn) res = null
+    var (ptr RFn) r = g_sym.rfn_head
+    for r != null do
+      if r.kind == RF_SPEC and r.orig == qp and r.clo == cwv and r.nE == nn then
+        var int eq = 1
+        for i in range(0, nn) do if r.E[i] != ep[i] then eq = 0; break () end end
+        if eq != 0 then res = r; break () end
+      end
+      r = r.next
+    end
+    res
+  end
+
+  fun proto_has_loop q = c.within do
+    let qp = q
+    let sc = svm_thread_sym qp
+    var int has = 0
+    for pc in range(u32 0, qp.ncode) do
+      if sc.hdr[pc] != u8 0 then has = 1; break () end
+    end
+    has
+  end
+
+  fun should_spec q cw args n = c.within do
+    let qp = q; let cwv = cw; let ap = args; let nn = n
+    var int res = 0
+    if g_sym.L.once == 0 and qp.nupv == u8 0 and qp.vararg == u8 0 and is_obj cwv OBJ_CLOSURE then
+      var int has_u = 0
+      var int bad_v = 0
+      for i in range(0, nn) do
+        if is_v (ap[i]) then bad_v = 1; break () end
+        if is_u (ap[i]) then has_u = 1 end
+      end
+      if bad_v == 0 and has_u != 0 then res = proto_has_loop qp end
+    end
+    res
+  end
+
+  fun new_spec q cw e n = c.within do
+    let qp = q; let cwv = cw; let ep = e; let nn = n
+    var (arr char 64) nm = zero
+    g_sym.nspec = g_sym.nspec + 1
+    snprintf(nm, 64, "%s__s%d", qp.name, g_sym.nspec)
+    let fid = asm_fn_open(nm, int (qp.nargs), 0, 0, 0)
+    let r = new_rfn RF_SPEC qp fid (asm_fn_proto fid)
+    r.clo = cwv; r.nE = nn
+    for i in range(0, 8) do r.E[i] = select(i < nn, ep[i], V_NIL) end
+    r
+  end
+
+  fun merge_words a b out n = c.within do
+    let ap = a; let bp = b; let op = out; let nn = n
+    for i in range(0, nn) do
+      op[i] = select(not (is_u (ap[i])) and ap[i] == bp[i] and not (is_v (ap[i])), ap[i], mk_u U_HERE)
+    end
+  end
+
+  fun args_fit e args n = c.within do
+    let ep = e; let ap = args; let nn = n
+    var int ok = 1
+    for i in range(0, nn) do
+      if not (is_u (ep[i])) and ep[i] != ap[i] then ok = 0; break () end
+    end
+    ok
+  end
+
+  use [
+    run_tier1          = run_tier1,
+    new_frame          = new_frame,
+    free_frame         = free_frame,
+    run_frame          = run_frame,
+    active             = active,
+    proto_depth        = proto_depth,
+    clean_outer_active = clean_outer_active,
+    new_rfn            = new_rfn,
+    rfn_any            = rfn_any,
+    rfn_of             = rfn_of,
+    find_spec          = find_spec,
+    proto_has_loop     = proto_has_loop,
+    should_spec        = should_spec,
+    new_spec           = new_spec,
+    merge_words        = merge_words,
+    args_fit           = args_fit
+  ]
+end
+
+fun emit_sym_call () = c.within do
+  static fun call_emit(cw: Val, k: i32, args: ptr Val, n: int, tail: int, hook: int): Val =
+    let regs = g_sym.regs
+    for i in range(0, 8) do g_sym.call_sv[i] = -1 end
+    var int sp = 0
+    if hook != 0 then
+      for i in range(0, 8) do
+        if is_u (regs[i]) and payload (regs[i]) == U_HERE then
+          g_sym.call_sv[i] = new_local ()
+          e_opr BC_STL_R i (i32 (g_sym.call_sv[i]))
+        end
+      end
+      sp = rs_spill ()
+    end
+    for i in range(0, n) do escape (args[i]) end
+    if k < 0 then escape cw end
+    escape_globals ()
+    if is_u cw then
+      var int i = 0
+      for i < int (g_sym.L.recs.len) do
+        if g_sym.L.recs[i].real != null and g_sym.L.recs[i].escaped == 0 then
+          escape_real (g_sym.L.recs[i].real)
+        end
+        i = i + 1
+      end
+    end
+    for i in range(0, n) do
+      if hook == 0 then e_reg_input regs i else e_load_reg i (args[i]) end
+    end
+    if k >= 0 then
+      e_op (select(tail != 0, BC_TAILCALL_STATIC, BC_CALL_STATIC)) (e_const cw)
+    else
+      if not (is_u cw) then e_push_word cw end
+      e_op (select(tail != 0, BC_TAILCALL_S, BC_CALL_S)) (i32 n)
+    end
+    for j in range(1, 8) do g_sym.L.srets[j] = mk_u (SYM_RETS + u32 j) end
+    g_sym.L.snrets = mk_u LOC_NRETS
+    var Val r = mk_u U_HERE
+    if hook != 0 then
+      let l = new_local ()
+      e_opr BC_STL_R 0 (i32 l); r = mk_u (u32 l + u32 1)
+      for i in range(0, 8) do
+        if g_sym.call_sv[i] >= 0 then
+          e_opr BC_LDL_R i (i32 (g_sym.call_sv[i]))
+          free_local (g_sym.call_sv[i]); g_sym.call_sv[i] = -1
+        end
+      end
+      rs_unspill sp
+    end
+    r
+  end
+
+  fun nothing_known q cw args n = c.within do
+    let qp = q; let cwv = cw; let ap = args; let nn = n
+    var int ok = 0
+    if not (g_sym.L.once != 0 or ((rf ()).kind == RF_MAIN and nn == 0) or qp.nupv != u8 0 or qp.vararg != u8 0 or not (is_obj cwv OBJ_CLOSURE)) then
+      ok = 1
+      for i in range(0, nn) do if not (is_u (ap[i])) then ok = 0; break () end end
+    end
+    ok
+  end
+
+  fun pack_vararg q args n = c.within do
+    let qp = q; let ap = args; let nn = n
+    var int res = -1
+    if qp.vararg == u8 0 then
+      res = select(int (qp.nargs) == nn, nn, -1)
+    else
+      let fixed = int (qp.nargs) - 1
+      if nn >= fixed then
+        var int all_k = int (g_sym.L.once != 0 and (rf ()).kind == RF_MAIN)
+        for i in range(fixed, nn) do if not (is_k (ap[i])) then all_k = 0 end end
+        if all_k != 0 then
+          let g = grow_new(u8 GK_VAL, u32 (select(nn > fixed, nn - fixed, 1)), null, null)
+          let gv = mk_ptr g
+          for i in range(fixed, nn) do grow_push_raw(gv, ap[i], null) end
+          ap[fixed] = gv
+        else
+          let id = new_rec RK_GROW null
+          (rec_of (u32 id)).gkind = GK_VAL
+          for i in range(fixed, nn) do
+            var Val w = ap[i]
+            if is_u w and payload w == U_HERE then
+              let l = new_local (); e_opr BC_STL_R i (i32 l); w = mk_u (u32 l + u32 1)
+            end
+            fld_set (rec_of (u32 id)) (u32 (i - fixed)) w
+          end
+          ap[fixed] = mk_v (u32 id)
+        end
+        res = fixed + 1
+      end
+    end
+    res
+  end
+
+  fun emit_widened_call base_args q cw args n tail hook = c.within do
+    let ba = (ptr Val) base_args; let qp = q; let cwv = cw; let ap = args; let nn = n; let tl = tail; let hk = hook
+    let is_tt = int (tl != 0 and hk == 0 and (g_sym.fr.top != 0 or g_sym.fr.top_tail != 0))
+    var Val res = 0
+    var int done = 0
+    if qp.nupv == u8 0 and is_obj cwv OBJ_CLOSURE then
+      if qp.vararg == u8 0 then
+        var (arr Val 8) e = undef
+        if ba != null then merge_words ba ap e nn
+        else for i in range(0, nn) do e[i] = mk_u U_HERE end end
+        var (ptr RFn) sp = find_spec qp cwv e nn
+        if sp == null then sp = new_spec qp cwv e nn end
+        res = call_emit(mk_ptr (sp.proto.closure), 1, ap, nn, is_tt, hk)
+        done = 1
+      else
+        var (ptr RFn) g = rfn_of qp RF_GENERIC
+        if g == null then
+          let fid = asm_fn_reopen qp
+          if fid >= 0 then g = new_rfn RF_GENERIC qp fid qp end
+        end
+        if g != null then
+          res = call_emit(mk_ptr (g.proto.closure), 1, ap, nn, is_tt, hk)
+          done = 1
+        end
+      end
+    end
+    if done == 0 then
+      let static_k = select(is_obj cwv OBJ_CLOSURE and (as_ptr ObjClosure cwv).h.aux == 0, i32 1, i32 (-1))
+      res = call_emit(cwv, static_k, ap, nn, is_tt, hk)
+    end
+    res
+  end
+
+  fun reenter a q cw args n tail hook = c.within do
+    let aa = a; let qp = q; let cwv = cw; let ap = args; let nn = n; let tl = tail; let hk = hook
+    let is_tt = int (tl != 0 and hk == 0 and (g_sym.fr.top != 0 or g_sym.fr.top_tail != 0))
+    var Val res = V_NIL
+    if aa.norestart != 0 then
+      if is_obj cwv OBJ_CLOSURE and qp.vararg == u8 0 then
+        var (arr Val 8) e = undef
+        for i in range(0, nn) do e[i] = mk_u U_HERE end
+        var (ptr RFn) sp = find_spec qp cwv e nn
+        if sp == null then sp = new_spec qp cwv e nn end
+        res = call_emit(mk_ptr (sp.proto.closure), 1, ap, nn, is_tt, hk)
+      else
+        let k = select(is_obj cwv OBJ_CLOSURE and (as_ptr ObjClosure cwv).h.aux == 0, i32 1, i32 (-1))
+        res = call_emit(cwv, k, ap, nn, is_tt, hk)
+      end
+    else if aa.top != 0 then
+      let ra = aa.rf
+      if ra.kind == RF_SPEC then
+        if args_fit (ra.E) ap nn != 0 then
+          res = call_emit(mk_ptr (ra.proto.closure), 1, ap, nn, is_tt, hk)
+        else
+          merge_words (ra.E) ap (ra.E) nn
+          vm_longjmp(ref (ra.jb), ra.entry_unw, 1)
+        end
+      else if qp.nupv == u8 0 then
+        var (ptr RFn) g = rfn_of qp RF_GENERIC
+        if g == null then g = new_rfn RF_GENERIC qp (asm_fn_reopen qp) qp end
+        res = call_emit(mk_ptr (g.proto.closure), 1, ap, nn, is_tt, hk)
+      else
+        res = call_emit(cwv, -1, ap, nn, is_tt, hk)
+      end end
+    else if not (is_obj cwv OBJ_CLOSURE) then
+      res = call_emit(cwv, -1, ap, nn, is_tt, hk)
+    else
+      var (arr Val 8) e = undef
+      merge_words (aa.args) ap e nn
+      var (ptr RFn) sp = find_spec qp cwv e nn
+      if sp == null then sp = new_spec qp cwv e nn end
+      aa.spec = sp
+      vm_longjmp(ref (aa.jb), aa.entry_unw, 1)
+    end end end
+    res
+  end
+
+  static fun enter(q: ptr Proto, cw: Val, args: ptr Val, n: int, tail: int, hook: int): Val =
+    let caller = g_sym.fr; let regs = g_sym.regs
+    g_sym.noreturn = 0
+    let a = active q cw
+    if a != null and g_sym.L.epoch != a.entry_epoch then return reenter a q cw args n tail hook end
+    let pd = proto_depth q
+    if pd > 0 then g_sym.rf_steps = g_sym.rf_steps + 1 end
+    if pd > 0 and ((sym_pe_rec >= 0 and pd >= sym_pe_rec) or budget_hit () != 0 or (is_v cw and g_sym.L.once == 0 and caller.top != 0 and caller.proto == q and g_sym.L.epoch != caller.entry_epoch)) then
+      let ca = clean_outer_active q cw
+      if ca != null and (ca.top != 0 or (q.nupv == u8 0 and q.vararg == u8 0 and is_obj cw OBJ_CLOSURE)) then
+        return reenter ca q cw args n tail hook
+      end
+      budget_trip ()
+      var (ptr Val) ba = null
+      if a != null then ba = a.args end
+      return emit_widened_call ba q cw args n tail hook
+    end
+    if sym_pe_budget == 0 and g_sym.L.once != 0 then
+      if proto_has_loop q != 0 then budget_trip () end
+    end
+    if nothing_known q cw args n != 0 then
+      var (ptr RFn) g = rfn_any q
+      if g == null then
+        let fid = asm_fn_reopen q
+        if fid >= 0 then g = new_rfn RF_GENERIC q fid q end
+      end
+      if g != null and g.kind == RF_GENERIC then
+        let tt = int (tail != 0 and (caller.top != 0 or caller.top_tail != 0))
+        return call_emit(mk_ptr (g.proto.closure), 1, args, n, tt, hook)
+      end
+    end
+    if should_spec q cw args n != 0 then
+      var (arr Val 8) e = undef
+      for i in range(0, n) do e[i] = select(is_u (args[i]), mk_u U_HERE, args[i]) end
+      var (ptr RFn) sp = find_spec q cw e n
+      if sp == null then sp = new_spec q cw e n end
+      let tt = int (tail != 0 and (caller.top != 0 or caller.top_tail != 0))
+      return call_emit(mk_ptr (sp.proto.closure), 1, args, n, tt, hook)
+    end
+    let is_tt = int (tail != 0 and hook == 0 and (caller.top != 0 or caller.top_tail != 0))
+    let rd0 = g_sym.rd
+    let mark = asm_fn_mark ((caller.rf).fid)
+    let fr = new_frame caller q (caller.fp + caller.nslot)
+    fr.clo = cw; fr.entry_epoch = g_sym.L.epoch; fr.nargs = n; fr.mark = mark; fr.rmut = g_sym.real_mut; fr.nrsv = g_sym.nrsv
+    fr.top_tail = is_tt
+    fr.rlive = select(hook != 0, 255, g_sym.after_live)
+    let reg_live = select(hook != 0, 255, g_sym.after_reg_live)
+    for i in range(0, 8) do fr.args[i] = select(i < n, args[i], V_NIL) end
+    st_capture (ref (fr.entry)) regs
+    fr.alive = g_sym.oids[g_sym.L.oid].alive
+    fr.left  = g_sym.oids[g_sym.L.oid].left
+    fr.cf    = g_vm.cf
+    if is_tt == 0 then
+      for i in range(select(hook != 0, 0, 1), 8) do
+        if is_u (regs[i]) and payload (regs[i]) == U_HERE and (reg_live & (1 << i)) != 0 then
+          var int l = -1
+          if hook == 0 then l = lmap caller (int (caller.proto.nlocals) + i - 1) else l = new_local () end
+          e_opr BC_STL_R i (i32 l); fr.saved[i] = l
+        end
+      end
+    end
+    var int sp = 0
+    var (arr Val 11) cregs = undef
+    for i in range(0, 11) do cregs[i] = V_NIL end
+    if hook != 0 then
+      sp = rs_spill ()
+      for i in range(0, n) do
+        let w = args[i]
+        if is_u w then e_opr BC_LDL_R i (i32 (payload w) - 1); cregs[i] = mk_u U_HERE else cregs[i] = w end
+      end
+    else
+      for i in range(0, n) do cregs[i] = args[i] end
+    end
+    let cf = g_vm.cf + 1
+    if cf >= g_vm.cf_limit then vm_error_stack () end
+    cf.fp = caller.fp
+    cf.closure = select(is_obj cw OBJ_CLOSURE, as_ptr ObjClosure cw, q.closure)
+    g_vm.cf = cf
+    g_sym.fr = fr; g_sym.rd = 0
+    fr.entry_unw = t_unwind
+    fr.cstk0     = cstk_mark 0
+    fr.cstk1     = cstk_mark 1
+    fr.cx0       = g_sym.cx
+    fr.err0      = t_errjmp
+    fr.err_unw0  = t_err_unw
+    if setjmp (fr.jb) != 0 then
+      cstk_rewind(0, fr.cstk0)
+      cstk_rewind(1, fr.cstk1)
+      g_sym.cx = fr.cx0; t_errjmp = fr.err0; t_err_unw = fr.err_unw0
+      g_sym.fr = caller; g_sym.regs = regs
+      st_apply (ref (fr.entry)) regs
+      asm_fn_rewind((caller.rf).fid, mark)
+      g_sym.oids[g_sym.L.oid].alive = fr.alive
+      g_sym.oids[g_sym.L.oid].left  = fr.left
+      g_vm.cf = fr.cf; g_sym.rd = rd0; g_sym.nrsv = fr.nrsv
+      let spec = fr.spec
+      var (arr Val 8) fa = undef
+      for i in range(0, 8) do fa[i] = fr.args[i] end
+      free_frame fr
+      loc_gc ()
+      return call_emit(mk_ptr (spec.proto.closure), 1, fa, n, is_tt, hook)
+    end
+    var Val r = run_frame fr cregs
+    g_sym.noreturn = fr.noreturn
+    g_sym.fr = caller; g_sym.regs = regs; g_vm.cf = fr.cf
+    if g_sym.noreturn == 0 then
+      if hook != 0 and is_u r and payload r == U_HERE then
+        let l = new_local (); e_opr BC_STL_R 0 (i32 l); r = mk_u (u32 l + u32 1)
+      end
+      for i in range(0, 8) do
+        if fr.saved[i] >= 0 then
+          e_opr BC_LDL_R i (i32 (fr.saved[i]))
+        else if hook == 0 and i >= 1 and is_u (regs[i]) and (reg_live & (1 << i)) == 0 then
+          regs[i] = V_NIL
+        end end
+      end
+      if hook != 0 then rs_unspill sp else g_sym.rd = 0 end
+    end
+    free_frame fr
+    loc_gc_keep r
+    r
+  end
+
+  -- ---- Catch around real VM runtime helpers (PE.md §3: unwind-safe via `CatchFrame`) ----
+  fun unwind_frames target = c.within do
+    let tgt = (ptr Frame) target
+    var int any = 0
+    for g_sym.fr != tgt and g_sym.fr != null do
+      let par = g_sym.fr.parent
+      free_frame (g_sym.fr)
+      g_sym.fr = par
+      any = 1
+    end
+    if any != 0 then loc_gc () end
+  end
+
+  export fun sym_nl_save(): ptr void = (ptr void) (g_sym.cx)
+
+  export fun sym_nl_restore(p: ptr void): void =
+    if p == null then return end
+    let cx = (ptr Catch) p
+    g_sym.cx = cx
+    t_errjmp  = ref (cx.cf_err.jb)
+    t_err_unw = cx.cf_err.entry_unw
+    g_err_quiet = select(cx.once != 0, 0, 1)
+    g_sym.hook_need_val = cx.need_val
+    g_sym.regs = cx.regs; g_vm.cf = cx.cf
+    unwind_frames (cx.fr)
+  end
+
+  fun catch_save cx need_val = c.within do
+    let cp = cx; let nv = need_val
+    st_capture (ref (cp.snap)) (g_sym.regs)
+    cp.mark = asm_fn_mark ((g_sym.fr.rf).fid)
+    cp.rd = g_sym.rd; cp.nrsv = g_sym.nrsv; cp.epoch = g_sym.L.epoch; cp.nl = vm_nl_mark ()
+    cp.fr = g_sym.fr; cp.cf = g_vm.cf
+    cp.alive = g_sym.oids[g_sym.L.oid].alive
+    cp.left  = g_sym.oids[g_sym.L.oid].left
+    cp.once  = g_sym.L.once; cp.need_val = nv; cp.regs = g_sym.regs
+    cp.cx0   = g_sym.cx; cp.quiet0 = g_err_quiet; cp.need0 = g_sym.hook_need_val
+    vm_catch_enter (ref (cp.cf_err))
+    g_sym.cx = cp; set_ref(g_err_quiet, select(g_sym.L.once != 0, 0, 1))
+    g_sym.hook_need_val = nv; g_sym.abort_pe = 0
+  end
+
+  fun catch_done cx = c.within do
+    let cp = cx
+    vm_catch_leave (ref (cp.cf_err))
+    g_sym.cx = cp.cx0; set_ref(g_err_quiet, cp.quiet0); g_sym.hook_need_val = cp.need0
+    g_sym.regs = cp.regs; g_vm.cf = cp.cf
+    unwind_frames (cp.fr)
+    st_free (ref (cp.snap))
+  end
+
+  static fun catch_fail(cx: ptr Catch): void =
+    vm_catch_restore (ref (cx.cf_err))
+    g_sym.cx = cx.cx0; g_err_quiet = cx.quiet0; g_sym.hook_need_val = cx.need0
+    vm_nl_reset (cx.nl)
+    if g_sym.abort_pe == 0 and cx.once != 0 then fflush stdout; exit 1 end
+    unwind_frames (cx.fr)
+    g_sym.fr = cx.fr; g_sym.regs = cx.regs; g_vm.cf = cx.cf
+    st_apply (ref (cx.snap)) (g_sym.regs)
+    asm_fn_rewind((g_sym.fr.rf).fid, cx.mark)
+    g_sym.rd = cx.rd; g_sym.nrsv = cx.nrsv
+    g_sym.oids[g_sym.L.oid].alive = cx.alive
+    g_sym.oids[g_sym.L.oid].left  = cx.left
+    st_free (ref (cx.snap))
+    loc_gc ()
+  end
+
+  fun try_builtin q args n out = c.within do
+    let qp = q; let ap = args; let nn = n; let op = out
+    var int ok = 0
+    if not (qp.pure == u8 0 or g_sym.L.once == 0 or (rf ()).kind != RF_MAIN) then
+      if qp.nargs == u8 255 or int (qp.nargs) == nn then
+        var int clean = 1
+        for i in range(0, nn) do
+          if not (is_k (ap[i])) then clean = 0; break () end
+          if real_clean (ap[i]) == 0 then clean = 0; break () end
+        end
+        if clean != 0 then
+          var (arr Val 8) av = zero
+          for i in range(0, nn) do av[i] = ap[i] end
+          var Catch cx = zero
+          catch_save (ref cx) 1
+          if setjmp (cx.cf_err.jb) == 0 then
+            g_vm.nrets = 1
+            let rv = qp.cfunc(av, nn, null)
+            if g_sym.L.epoch != cx.epoch then
+              g_sym.abort_pe = 1
+              vm_longjmp(ref (cx.cf_err.jb), cx.cf_err.entry_unw, 1)
+            end
+            op[0] = rv
+            catch_done (ref cx)
+            g_sym.L.snrets = mk_int (i32 (g_vm.nrets))
+            for j in range(1, 8) do
+              g_sym.L.srets[j] = select(u32 j < g_vm.nrets, g_vm.rets[j], V_NIL)
+            end
+            ok = 1
+          else
+            catch_fail (ref cx)
+          end
+        end
+      end
+    end
+    ok
+  end
+
+  fun builtin_call q cw args n tail hook = c.within do
+    let qp = q; let cwv = cw; let ap = args; let nn = n; let tl = tail; let hk = hook
+    var Val r = 0
+    if try_builtin qp ap nn (ref r) == 0 then
+      let k = select(is_obj cwv OBJ_CLOSURE and (as_ptr ObjClosure cwv).h.aux == 0 and int (qp.nargs) == nn, i32 1, i32 (-1))
+      r = call_emit(cwv, k, ap, nn, tl, hk)
+    end
+    r
+  end
+
+  -- g_hook_call while the symbolic VM runs: enters the hook symbolically!
+  static fun sym_hook(clo: ptr ObjClosure, args: ptr (const Val), nargs: int, fp: ptr Val, ext: u32): Val =
+    raw.stmt "(void)fp; (void)ext;"
+    if g_sym.cx == null then vm_error "internal: hook called outside an op" end
+    let q = clo.proto
+    var (arr Val 8) av = zero
+    for i in range(0, nargs) do if i < 8 then av[i] = args[i] end end
+    var Val r = 0
+    if q.cfunc != null then
+      r = builtin_call q (mk_ptr clo) av nargs 0 1
+    else
+      let pn = pack_vararg q av nargs
+      if pn < 0 then
+        g_sym.abort_pe = 1
+        vm_longjmp(ref (g_sym.cx.cf_err.jb), g_sym.cx.cf_err.entry_unw, 1)
+      end
+      r = enter(q, mk_ptr clo, av, pn, 0, 1)
+    end
+    if g_sym.noreturn != 0 or (g_sym.hook_need_val != 0 and not (is_k r)) then
+      g_sym.abort_pe = 1
+      vm_longjmp(ref (g_sym.cx.cf_err.jb), g_sym.cx.cf_err.entry_unw, 1)
+    end
+    r
+  end
+
+  use [
+    nothing_known     = nothing_known,
+    pack_vararg       = pack_vararg,
+    emit_widened_call = emit_widened_call,
+    reenter           = reenter,
+    unwind_frames     = unwind_frames,
+    catch_save        = catch_save,
+    catch_done        = catch_done,
+    try_builtin       = try_builtin,
+    builtin_call      = builtin_call
+  ]
+end
+
+fun emit_sym_ret () = c.within do
+  fun put_out regs pos w = c.within do
+    let rp = regs; let ps = pos; let wv = w
+    if is_u wv and payload wv != U_HERE then
+      e_push_word wv; set_t rp ps (mk_u U_HERE)
+    else
+      set_t rp ps wv
+    end
+  end
+
+  fun emit_same regs d op a npop npush = c.within do
+    let rp = regs; let dd = d; let opp = op; let av = a; let npp = npop; let nps = npush
+    let cls = int (bc_info[opp].cls)
+    e_inputs rp dd npp (int (cls != CLS_GETF and cls != CLS_GETI))
+    e_op opp (i32 av)
+    for j in range(dd - npp, dd - npp + nps) do set_t rp j (mk_u U_HERE) end
+  end
+
+  fun virtualize_clo cw = c.within do
+    let cwv = cw
+    let cl = as_ptr ObjClosure cwv
+    let id = new_rec RK_CLO null
+    (rec_of (u32 id)).proto = cl.proto
+    for i in range(u32 0, cl.h.aux) do fld_set (rec_of (u32 id)) i (cl.upv[i]) end
+    let v = mk_v (u32 id)
+    for i in range(0, NREGS_SYM) do if g_sym.regs[i] == cwv then g_sym.regs[i] = v end end
+    for s in range(0, g_sym.fr.nslot) do if g_sym.fr.fp[s] == cwv then g_sym.fr.fp[s] = v end end
+    v
+  end
+
+  fun do_return regs kind n = c.within do
+    let rp = regs; let nn = n
+    let fr = g_sym.fr
+    var (ptr (const u64)) res = null
+    if kind.name == "ret_n" then (if nn == 0 then rp[0] = V_NIL end) end
+    if fr.top == 0 and fr.top_tail == 0 then
+      if kind.name == "ret" then g_sym.L.snrets = mk_int 1 end
+      if kind.name == "ret_n" then
+        g_sym.L.snrets = mk_int (i32 nn)
+        for i in range(1, 8) do
+          if i >= nn then
+            g_sym.L.srets[i] = V_NIL
+          else if is_u (rp[i]) then
+            if payload (rp[i]) != U_HERE then
+              g_sym.L.srets[i] = rp[i]
+            else
+              let l = new_local (); e_opr BC_STL_R i (i32 l); g_sym.L.srets[i] = mk_u (u32 l + u32 1)
+            end
+          else
+            g_sym.L.srets[i] = rp[i]
+          end end
+        end
+      end
+      if fr.pend.len == i32 0 and fr.ret.len == i32 0 then
+        g_sym.rd = 0
+        res = ip_exit ()
+      else
+        var Pend p = zero
+        p.lbl = new_lbl ()
+        e_jmp BC_JMP (p.lbl)
+        st_capture (ref (p.st)) rp
+        fr.ret:push p
+        res = next_path ()
+      end
+    else
+      if kind.name == "ret" then
+        e_reg_input rp 0; e_op BC_RET 0
+      else if kind.name == "ret_n" then
+        for i in range(0, nn) do e_reg_input rp i end
+        e_op BC_RET_N (i32 nn)
+      else
+        if is_u (g_sym.L.snrets) and payload (g_sym.L.snrets) == LOC_NRETS then
+          e_reg_input rp 0; e_op BC_RET_PASS 0
+        else
+          let cnt = int (as_int (g_sym.L.snrets))
+          e_reg_input rp 0
+          for i in range(1, cnt) do e_load_reg i (g_sym.L.srets[i]) end
+          e_op BC_RET_N (i32 cnt)
+        end
+      end end
+      res = path_end END_LEFT
+    end
+    res
+  end
+
+  static fun frame_done(): ptr (const u64) =
+    let fr = g_sym.fr
+    if fr.top != 0 then return ip_exit () end
+    if fr.ret.len == i32 0 then fr.noreturn = 1; return ip_exit () end
+    let regs = g_sym.regs; let n = int (fr.ret.len)
+    scoped S0:
+      var xs = grow_on S0 StVec n
+      xs:resize_zero (i32 n)
+      for i in range(0, n) do xs[i] = fr.ret[i].st end
+      var St m = zero
+      g_sym.rlive = fr.rlive
+      g_sym.klive = 1
+      g_sym.llive = 0
+      merge(ref m, xs.data, n, 0, 0)
+      g_sym.oids[m.oid].alive = g_sym.oids[m.oid].alive - (n - 1)
+      let lm = new_lbl ()
+      for i in range(0, n) do
+        e_bind (fr.ret[i].lbl)
+        st_apply (ref (xs[i])) regs; g_sym.rd = 0
+        stub(ref m, 0, 0)
+        e_jmp BC_JMP lm
+      end
+      e_bind lm
+      let r0 = m.regs[0]
+      st_apply (ref m) regs
+      regs[0] = r0
+      g_sym.L.once = once_at_join (g_sym.L.oid)
+      for i in range(0, n) do st_free (ref (xs[i])) end
+      fr.ret:clear ()
+      st_free (ref m)
+    end
+    g_sym.rd = 0
+    ip_exit ()
+  end
+
+  fun tail_replace regs q cw n = c.within do
+    let rp = regs; let qp = q; let cwv = cw
+    let fr = g_sym.fr
+    let self_rec = int (qp == fr.proto and cwv == fr.clo)
+    for i in range(0, int (fr.hdr.len)) do hdr_free (ref (fr.hdr[i])) end
+    fr.hdr:clear (); fr.proto = qp; fr.sc = svm_thread_sym qp
+    fr.nslot = int (qp.nlocals) + 7
+    if fr.fp + fr.nslot >= g_vm.stack_limit then vm_error_stack () end
+    fr.lmap:resize_zero (i32 (fr.nslot))
+    for i in range(0, fr.nslot) do fr.lmap[i] = -1 end
+    if self_rec == 0 then fr.norestart = 1; fr.clo = cwv end
+    g_vm.cf.closure = select(is_obj cwv OBJ_CLOSURE, as_ptr ObjClosure cwv, qp.closure)
+    for i in range(0, fr.nslot) do fr.fp[i] = V_NIL end
+    for j in range(0, 3) do set_t rp j V_NIL end
+    loc_gc ()
+    g_sym.rd = 0
+    (ptr (const u64)) (fr.sc.code)
+  end
+
+  fun try_spread dst src = c.within do
+    let dw = dst; let sw = src
+    var int ok = 0
+    var (ptr Rec) dst_rec = null
+    if is_v dw then
+      let dr = rec_of (payload dw)
+      if dr.escaped == 0 and dr.kind == RK_TABLE then dst_rec = dr end
+    end
+    if dst_rec != null then
+      if is_v sw then
+        let src_rec = rec_of (payload sw)
+        if src_rec.escaped == 0 and src_rec.kind == RK_TABLE then
+          for i in range(0, int (src_rec.f.len)) do
+            fld_set dst_rec (src_rec.f[i].key) (src_rec.f[i].w)
+          end
+          ok = 1
+        end
+      else if is_obj sw OBJ_TABLE then
+        if real_readable sw != 0 then
+          let st = as_ptr ObjTable sw
+          let sh = st.h.aux
+          for i in range(u32 0, shape_nfields sh) do
+            fld_set dst_rec (shape_field_sym(sh, int i)) (slot_of st i)
+          end
+          let sm = shape_meta sh
+          if sm != null then fld_set dst_rec SYM_META (mk_ptr sm) end
+          let ri = real_rec_in (ref (g_sym.L)) (as_hdr sw)
+          if ri >= 0 then
+            for i in range(0, int (g_sym.L.recs[ri].f.len)) do
+              fld_set dst_rec (g_sym.L.recs[ri].f[i].key) (g_sym.L.recs[ri].f[i].w)
+            end
+          end
+          ok = 1
+        end
+      end end
+    else if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN and is_obj dw OBJ_TABLE and is_obj sw OBJ_TABLE then
+      if real_clean dw != 0 and real_clean sw != 0 and real_readable sw != 0 then
+        var Val dstv = dw
+        let st = as_ptr ObjTable sw
+        let sh = st.h.aux
+        for i in range(u32 0, shape_nfields sh) do
+          table_set_raw(ref dstv, shape_field_sym(sh, int i), slot_of st i, null)
+        end
+        let sm = shape_meta sh
+        if sm != null then table_set_raw(ref dstv, SYM_META, mk_ptr sm, null) end
+        g_sym.real_mut = g_sym.real_mut + 1
+        ok = 1
+      end
+    end end
+    ok
+  end
+
+  fun try_meta_of_pe x out = c.within do
+    let xv = x; let op = out
+    var int ok = 0
+    if is_v xv then
+      let rx = rec_of (payload xv)
+      if rx.escaped == 0 then
+        if rx.kind == RK_TABLE then
+          let mi = fld_find rx SYM_META
+          op[0] = select(mi >= 0, rx.f[mi].w, V_NIL)
+        else
+          op[0] = V_NIL
+        end
+        ok = 1
+      end
+    else if is_k xv then
+      if not (is_ptr xv) then
+        op[0] = V_NIL; ok = 1
+      else if is_obj xv OBJ_TABLE then
+        if real_readable xv != 0 then
+          let ri = real_rec_in (ref (g_sym.L)) (as_hdr xv)
+          var int decided = 0
+          if ri >= 0 then
+            if g_sym.L.recs[ri].escaped != 0 then
+              decided = 1
+            else
+              let fi = fld_find (ref (g_sym.L.recs[ri])) SYM_META
+              if fi >= 0 then
+                let w = g_sym.L.recs[ri].f[fi].w
+                if not (is_u w and payload w == LOC_HEAP) then op[0] = w; ok = 1 end
+                decided = 1
+              end
+            end
+          end
+          if decided == 0 then
+            let m = shape_meta ((as_ptr ObjTable xv).h.aux)
+            op[0] = select(m != null, mk_ptr m, V_NIL)
+            ok = 1
+          end
+        end
+      else if real_clean xv != 0 then
+        let m = val_meta_of xv
+        op[0] = select(m != null, mk_ptr m, V_NIL)
+        ok = 1
+      end end end
+    end end
+    ok
+  end
+
+  fun has_check_pe target = c.within do
+    let tg = target
+    var int res = 0
+    if is_v tg then
+      let r = rec_of (payload tg)
+      if r.escaped == 0 and r.kind == RK_TABLE then
+        let fi = fld_find r SYM_AT_CHECK
+        if fi >= 0 then
+          let w = r.f[fi].w
+          if is_obj w OBJ_CLOSURE then res = 1
+          else if is_v w then res = int ((rec_of (payload w)).kind == RK_CLO) end end
+        end
+      end
+    else if is_obj tg OBJ_TABLE then
+      let ri = real_rec_in (ref (g_sym.L)) (as_hdr tg)
+      if ri >= 0 and g_sym.L.recs[ri].escaped == 0 then
+        let fi = fld_find (ref (g_sym.L.recs[ri])) SYM_AT_CHECK
+        if fi >= 0 then
+          let w = g_sym.L.recs[ri].f[fi].w
+          if is_obj w OBJ_CLOSURE then res = 1
+          else if is_v w then res = int ((rec_of (payload w)).kind == RK_CLO) end end
+        end
+      else if real_readable tg != 0 then
+        res = int (is_obj (table_get(as_ptr ObjTable tg, SYM_AT_CHECK)) OBJ_CLOSURE)
+      end end
+    end end
+    res
+  end
+
+  fun try_set_meta_pe target mt nm checked out = c.within do
+    let tg = target; let mv = mt; let nmv = nm; let ch = checked; let op = out
+    var int ok = 0
+    var (ptr Rec) vt = null
+    if is_v tg then
+      let r = rec_of (payload tg)
+      if r.escaped == 0 and r.kind == RK_TABLE then vt = r end
+    end
+    if vt != null then
+      if nmv != V_NIL then fld_set vt (sym_intern "@name") nmv end
+      if ch != 0 then fld_set vt (sym_intern "@checked") V_TRUE end
+      fld_set vt SYM_META mv
+      if g_prog != null and mv != V_NIL then g_prog.has_meta = 1 end
+      op[0] = tg; ok = 1
+    else if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN and is_k tg then
+      if real_readable tg != 0 then
+        if is_obj tg OBJ_TABLE then
+          let ri = real_rec_in (ref (g_sym.L)) (as_hdr tg)
+          var int can_set = 1
+          if ri >= 0 then
+            can_set = 0
+            if g_sym.L.recs[ri].escaped == 0 then
+              if fld_find (ref (g_sym.L.recs[ri])) SYM_META < 0 then can_set = 1 end
+            end
+          end
+          if can_set != 0 then
+            var Val tv = tg
+            if nmv != V_NIL then table_set_raw(ref tv, sym_intern "@name", nmv, null) end
+            if ch != 0 then table_set_raw(ref tv, sym_intern "@checked", V_TRUE, null) end
+            table_set_raw(ref tv, SYM_META, mv, null)
+            if g_prog != null and mv != V_NIL then g_prog.has_meta = 1 end
+            g_sym.real_mut = g_sym.real_mut + 1
+            op[0] = tv; ok = 1
+          end
+        else if is_obj tg OBJ_GROW and nmv == V_NIL then
+          let g = as_ptr ObjGrow tg
+          if (g.h.aux & u32 255) != u32 GK_CARRAY and not ((g.h.aux & u32 255) == u32 GK_RAW and (g.h.aux >> u32 8) != u32 0) then
+            g.meta = select(mv == V_NIL, (ptr ObjTable) null, as_ptr ObjTable mv)
+            if g_prog != null and mv != V_NIL then g_prog.has_meta = 1 end
+            g_sym.real_mut = g_sym.real_mut + 1
+            op[0] = tg; ok = 1
+          end
+        end end
+      end
+    end end
+    ok
+  end
+
+  static fun do_call(regs: ptr Val, cw: Val, n: int, tail: int, static_k: i32, nxt: ptr (const u64)): ptr (const u64) =
+    var (arr Val 8) args = undef
+    for i in range(0, 8) do args[i] = select(i < n, regs[i], V_NIL) end
+    let is_tt = int (tail != 0 and (g_sym.fr.top != 0 or g_sym.fr.top_tail != 0))
+    var (ptr Proto) tq = null
+    if is_obj cw OBJ_CLOSURE then
+      tq = (as_ptr ObjClosure cw).proto
+    else if is_v cw then
+      let rclo = rec_of (payload cw)
+      if rclo.kind == RK_CLO then tq = rclo.proto end
+    end end
+    if tail != 0 and g_sym.fr.pend.len == i32 0 and g_sym.fr.top == 0 and tq != null and (is_obj cw OBJ_CLOSURE or is_v (g_sym.fr.clo) or g_sym.fr.top_tail != 0) then
+      if tq.cfunc == null and int (tq.nargs) == n and tq.vararg == u8 0 then
+        if nothing_known tq cw args n == 0 then
+          let ta = active tq cw
+          if ta == null or g_sym.L.epoch == ta.entry_epoch then
+            if budget_hit () != 0 then
+              budget_trip ()
+              let fr = g_sym.fr
+              if fr.proto == tq and fr.clo == cw and fr.norestart == 0 and tq.nupv == u8 0 and tq.vararg == u8 0 and is_obj cw OBJ_CLOSURE and asm_fn_mark ((fr.rf).fid) == fr.mark and g_sym.real_mut == fr.rmut then
+                let ign = reenter fr tq cw args n 0 0
+                raw.stmt ("(void)" .. ign._c .. ";")
+                return path_end END_LEFT
+              end
+              let r = emit_widened_call null tq cw args n tail 0
+              if is_tt != 0 then return path_end END_LEFT end
+              if g_sym.noreturn != 0 then g_sym.noreturn = 0; return next_path () end
+              regs[0] = r
+              for j in range(0, 3) do set_t regs j V_NIL end
+              g_sym.rd = 0
+              if tail != 0 then return do_return regs (class_named "ret_pass") 0 end
+              return nxt
+            else
+              g_sym.rf_steps = g_sym.rf_steps + 1
+              return tail_replace regs tq cw n
+            end
+          end
+        end
+      end
+    end
+    var Val r = 0; var int done = 0
+    if is_obj cw OBJ_CLOSURE then
+      let q = (as_ptr ObjClosure cw).proto
+      if q.cfunc != null then
+        if strcmp(q.name, "@.spread") == 0 and n == 2 then
+          if try_spread (args[0]) (args[1]) != 0 then r = V_NIL; done = 1 end
+        else if strcmp(q.name, "@meta.of") == 0 and n == 1 then
+          if try_meta_of_pe (args[0]) (ref r) != 0 then done = 1 end
+        else if strcmp(q.name, "@meta.clear") == 0 and n == 1 then
+          if try_set_meta_pe (args[0]) V_NIL V_NIL 0 (ref r) != 0 then done = 1 end
+        end end end
+        if done == 0 then
+          r = builtin_call q cw args n is_tt 0; done = 1
+          if is_tt != 0 and is_u r and payload r == U_HERE then return path_end END_LEFT end
+        end
+      else
+        var int pn = n
+        if static_k < 0 then pn = pack_vararg q args n end
+        if pn >= 0 then r = enter(q, cw, args, pn, tail, 0); done = 1
+        else if g_sym.L.once != 0 then vm_pack_varargs(q, args, n) end end
+      end
+    else if is_v cw then
+      let rc = rec_of (payload cw)
+      if rc.kind == RK_CLO then
+        let pn = pack_vararg (rc.proto) args n
+        if pn >= 0 then r = enter(rc.proto, cw, args, pn, tail, 0); done = 1 end
+      end
+    else if is_ptr cw and n < 8 then
+      if meta_chain_clean cw != 0 then
+        let m = val_meta_of cw
+        if g_meta_type != null and m == g_meta_type and n == 1 then
+          if has_check_pe cw == 0 then
+            if try_set_meta_pe (args[0]) cw V_NIL 0 (ref r) != 0 then done = 1 end
+          end
+        else if g_meta_named_meta != null and m == g_meta_named_meta and n == 1 then
+          if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, sym_intern "name")) 0 (ref r) != 0 then done = 1 end
+        else if g_type_named_meta != null and m == g_type_named_meta and n == 1 then
+          if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, sym_intern "name")) 1 (ref r) != 0 then done = 1 end
+        else if m != null then
+          let hv = table_get(m, SYM_AT_CALL)
+          if is_obj hv OBJ_CLOSURE then
+            let h = as_ptr ObjClosure hv
+            if h.proto.cfunc != null then
+              if strcmp(h.proto.name, "@meta.@call") == 0 and n == 1 then
+                if args[0] == V_NIL then r = mk_ptr g_meta_clear_clo; done = 1
+                else if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) V_NIL 0 (ref r) != 0 then done = 1 end end
+              else if strcmp(h.proto.name, "@type_ns.@call") == 0 and n == 1 then
+                if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) V_NIL 1 (ref r) != 0 then done = 1 end
+              end end
+              if done == 0 then
+                var (arr Val 8) av = zero
+                av[0] = cw
+                for i in range(0, n) do av[i + 1] = args[i] end
+                if try_builtin (h.proto) av (n + 1) (ref r) != 0 then done = 1 end
+              end
+            else if (h.proto.vararg == u8 0 and int (h.proto.nargs) == n + 1) or (h.proto.vararg != u8 0 and n + 1 >= int (h.proto.nargs) - 1) then
+              var (arr Val 8) av = undef
+              for i in range(0, 8) do g_sym.atmp[i] = -1 end
+              av[0] = cw
+              for i in range(0, 7) do av[i + 1] = args[i] end
+              for i in range(0, n) do
+                if is_u (args[i]) then
+                  let l = new_local (); e_opr BC_STL_R i (i32 l); av[i + 1] = mk_u (u32 l + u32 1); g_sym.atmp[i] = l
+                end
+              end
+              let pn = pack_vararg (h.proto) av (n + 1)
+              r = enter(h.proto, hv, av, pn, 0, 1); done = 1
+              for i in range(0, 8) do g_sym.atmp[i] = -1 end
+              if g_sym.noreturn == 0 and is_u r and payload r != U_HERE then
+                let rl = int (payload r) - 1
+                e_opr BC_LDL_R 0 (i32 rl); r = mk_u U_HERE
+              end
+            end end
+          end
+        end end end end
+      end
+    end end end
+    if done == 0 then
+      r = call_emit(cw, static_k, args, n, is_tt, 0)
+      if is_tt != 0 then return path_end END_LEFT end
+    end
+    if g_sym.noreturn != 0 then g_sym.noreturn = 0; return next_path () end
+    regs[0] = r
+    for j in range(0, 3) do set_t regs j V_NIL end
+    g_sym.rd = 0
+    if tail != 0 then return do_return regs (class_named "ret_pass") 0 end
+    nxt
+  end
+
+  use [
+    put_out        = put_out,
+    emit_same      = emit_same,
+    virtualize_clo = virtualize_clo,
+    do_return      = do_return,
+    tail_replace   = tail_replace
+  ]
+end
+
+fun emit_sym_field_ops () = c.within do
+  fun try_prim2 p a b out = c.within do
+    let pv = p; let av = a; let bv = b; let op = out
+    var int ok = 0
+    var int done = 0
+    if (pv == PRIM_EQ or pv == PRIM_NE) and not (is_u av) and not (is_u bv) and (is_v av or is_v bv) then
+      let vw = select(is_v av, av, bv); let ow = select(is_v av, bv, av)
+      let r = rec_of (payload vw)
+      let fi = fld_find r SYM_META
+      let has_meta = int (r.kind == RK_TABLE and fi >= 0 and r.f[fi].w != V_NIL)
+      if has_meta == 0 and (not (is_ptr ow) or is_v ow) and not (is_obj ow OBJ_TABLE) then
+        let same = int (av == bv)
+        op[0] = mk_bool (select(pv == PRIM_EQ, same, int (same == 0)))
+        ok = 1; done = 1
+      end
+    end
+    if done == 0 and is_k av and is_k bv then
+      if meta_chain_clean av != 0 and meta_chain_clean bv != 0 then
+        var Catch cx = zero
+        catch_save (ref cx) (int (pv == PRIM_NE))
+        if setjmp (cx.cf_err.jb) == 0 then
+          op[0] = Val (c.call_list(vm_prim2_m, [ pv, av, bv, null, null, 0, 0, 0 ]))
+          catch_done (ref cx)
+          ok = 1
+        else
+          catch_fail (ref cx)
+        end
+      end
+    end
+    ok
+  end
+
+  fun try_prim1 p a out = c.within do
+    let pv = p; let av = a; let op = out
+    var int ok = 0
+    if is_k av then
+      if meta_chain_clean av != 0 then
+        var Catch cx = zero
+        catch_save (ref cx) 0
+        if setjmp (cx.cf_err.jb) == 0 then
+          op[0] = vm_prim1_m(pv, av, null, null, 0, 0, 0)
+          catch_done (ref cx)
+          ok = 1
+        else
+          catch_fail (ref cx)
+        end
+      end
+    end
+    ok
+  end
+
+  static fun op_getf(regs: ptr Val, d: int, sym: u32, nxt: ptr (const u64)): ptr (const u64) =
+    let o = t_of regs (d - 1)
+    if is_v o then
+      let r = rec_of (payload o)
+      if r.escaped == 0 then
+        if r.kind == RK_TABLE then
+          let fi = fld_find r sym
+          if fi >= 0 then put_out regs (d - 1) (r.f[fi].w); return nxt end
+          if sym == u32 SYM_META then set_t regs (d - 1) V_NIL; return nxt end
+          let mi = fld_find r SYM_META
+          if mi < 0 or r.f[mi].w == V_NIL then set_t regs (d - 1) V_NIL; return nxt end
+          if is_obj (r.f[mi].w) OBJ_TABLE then
+            if meta_chain_clean (r.f[mi].w) != 0 then
+              let pub = int ((sym_name sym)[0] != char "@")
+              var (arr Val 2) hook_av = zero
+              var (ptr (const u64)) lk_res = nxt
+              var int lk_done = 0
+              proto_lookup (as_ptr ObjTable (r.f[mi].w)) sym pub 16 [
+                find_own = fun t s do
+                  let idx = shape_find(t.h.aux, s)
+                  var Val fv = V_NIL
+                  if idx >= 0 then fv = slot_of t (u32 idx) end
+                  [ found = int (idx >= 0), exact = 1, val = fv ]
+                end,
+                meta_of     = fun t do shape_meta (t.h.aux) end,
+                has_at_get  = fun t do shape_find(t.h.aux, SYM_AT_GET) >= 0 end,
+                on_miss     = fun () do set_t regs (d - 1) V_NIL; lk_res = nxt; lk_done = 1 end,
+                on_found    = fun val do put_out regs (d - 1) val; lk_res = nxt; lk_done = 1 end,
+                on_get_hook = fun g do
+                  if is_obj g OBJ_CLOSURE then
+                    hook_av[0] = o; hook_av[1] = sym_str_val sym
+                    let cl = as_ptr ObjClosure g
+                    if cl.proto.cfunc == null and cl.proto.vararg == u8 0 and int (cl.proto.nargs) == 2 then
+                      let rv = enter(cl.proto, g, hook_av, 2, 0, 1)
+                      if g_sym.noreturn != 0 then
+                        g_sym.noreturn = 0; lk_res = next_path (); lk_done = 1
+                      else
+                        g_sym.rd = rd_of regs (d - 1); put_out regs (d - 1) rv; lk_res = nxt; lk_done = 1
+                      end
+                    end
+                  end
+                end,
+                on_too_deep = fun () do nil end
+              ]
+              if lk_done != 0 then return lk_res end
+            end
+          end
+        else if r.kind == RK_GROW then
+          if sym == u32 FSYM_LEN then set_t regs (d - 1) (mk_int (i32 (r.f.len))); return nxt end
+          if sym != u32 FSYM_CAP and g_grow_ns != null then
+            if real_clean (mk_ptr g_grow_ns) != 0 then set_t regs (d - 1) (table_get(g_grow_ns, sym)); return nxt end
+          end
+        else if g_sym.L.once != 0 then
+          vm_getf(sym, mk_ptr (r.proto.closure))
+        end end end
+      end
+      emit_same regs d BC_GETF (i32 sym) 1 1; return nxt
+    end
+    if is_k o then
+      if is_obj o OBJ_TABLE then
+        let ri = real_rec_in (ref (g_sym.L)) (as_hdr o)
+        if ri >= 0 then
+          if g_sym.L.recs[ri].escaped != 0 then emit_same regs d BC_GETF (i32 sym) 1 1; return nxt end
+          let fi = fld_find (ref (g_sym.L.recs[ri])) sym
+          if fi >= 0 then
+            let w = g_sym.L.recs[ri].f[fi].w
+            if is_u w and payload w == LOC_HEAP then emit_same regs d BC_GETF (i32 sym) 1 1; return nxt end
+            put_out regs (d - 1) w; return nxt
+          end
+        end
+        if real_readable o != 0 then
+          let t = as_ptr ObjTable o
+          if sym == u32 SYM_META then
+            let mt = shape_meta (t.h.aux)
+            set_t regs (d - 1) (select(mt != null, mk_ptr mt, V_NIL)); return nxt
+          end
+          let idx = shape_find(t.h.aux, sym)
+          if idx >= 0 then set_t regs (d - 1) (slot_of t (u32 idx)); return nxt end
+        end
+      end
+      var int grow_ok = 1
+      if is_obj o OBJ_GROW and g_grow_ns != null then
+        grow_ok = real_clean (mk_ptr g_grow_ns)
+      end
+      if grow_ok != 0 then
+        if real_readable o != 0 then
+          if meta_chain_clean o != 0 then
+            var int hit = 0
+            var Val got = V_NIL
+            var Catch cx = zero
+            catch_save (ref cx) 0
+            if setjmp (cx.cf_err.jb) == 0 then
+              got = vm_getf_m(sym, o, null, null, 0, 0, 0)
+              catch_done (ref cx)
+              hit = 1
+            else
+              catch_fail (ref cx)
+            end
+            if hit != 0 then
+              g_sym.rd = rd_of regs (d - 1); put_out regs (d - 1) got; return nxt
+            end
+          end
+        end
+      end
+    end
+    emit_same regs d BC_GETF (i32 sym) 1 1
+    nxt
+  end
+
+  fun word_arg regs pos = c.within do
+    let rp = regs; let ps = pos
+    let w = t_of rp ps
+    var Val res = w
+    if is_u w then
+      let l = new_local (); e_op BC_POP_L (i32 l)
+      res = mk_u (u32 l + u32 1)
+      set_t rp ps res
+    end
+    res
+  end
+
+  static fun op_setf(regs: ptr Val, d: int, sym: u32, nxt: ptr (const u64)): ptr (const u64) =
+    let o = t_of regs (d - 2); let v = t_of regs (d - 1)
+    if is_v o then
+      let r0 = rec_of (payload o)
+      if r0.escaped == 0 and r0.kind == RK_TABLE then
+        let id = payload o
+        if sym == u32 SYM_META and (v == V_NIL or is_obj v OBJ_TABLE) then
+          fld_set (rec_of id) sym v; set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; return nxt
+        end
+        if sym != u32 SYM_META then
+          let r = rec_of id; let mi = fld_find r SYM_META
+          if fld_find r sym < 0 and mi >= 0 then
+            let mw = r.f[mi].w
+            if is_obj mw OBJ_TABLE then
+              if real_clean mw != 0 then
+                let hv = table_get(as_ptr ObjTable mw, SYM_AT_SET)
+                if is_obj hv OBJ_CLOSURE then
+                  let cl = as_ptr ObjClosure hv
+                  if cl.proto.cfunc == null and cl.proto.vararg == u8 0 and int (cl.proto.nargs) == 3 then
+                    let wa = word_arg regs (d - 1)
+                    var (arr Val 3) av = [ o, sym_str_val sym, wa ]
+                    enter(cl.proto, hv, av, 3, 0, 1)
+                    if g_sym.noreturn != 0 then g_sym.noreturn = 0; return next_path () end
+                    set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; g_sym.rd = rd_of regs (d - 2); return nxt
+                  end
+                end
+              end
+            end
+          end
+          if is_u v then
+            let l = new_local ()
+            e_op BC_POP_L (i32 l); fld_set (rec_of id) sym (mk_u (u32 l + u32 1))
+          else
+            fld_set (rec_of id) sym v
+          end
+          set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; return nxt
+        end
+      end
+    end
+    if is_obj o OBJ_TABLE then
+      if real_readable o != 0 then
+        let t = as_ptr ObjTable o
+        let ri = real_rec_in (ref (g_sym.L)) (as_hdr o)
+        var int absent = 0
+        if shape_find(t.h.aux, sym) < 0 then
+          if ri < 0 then absent = 1
+          else if fld_find (ref (g_sym.L.recs[ri])) sym < 0 then absent = 1 end end
+        end
+        if absent != 0 and sym != u32 SYM_META then
+          if meta_chain_clean o != 0 then
+            let m = shape_meta (t.h.aux)
+            if m != null then
+              let hv = table_get(m, SYM_AT_SET)
+              if is_obj hv OBJ_CLOSURE then
+                let cl = as_ptr ObjClosure hv
+                if cl.proto.cfunc == null and cl.proto.vararg == u8 0 and int (cl.proto.nargs) == 3 then
+                  let wa = word_arg regs (d - 1)
+                  var (arr Val 3) av = [ o, sym_str_val sym, wa ]
+                  enter(cl.proto, hv, av, 3, 0, 1)
+                  if g_sym.noreturn != 0 then g_sym.noreturn = 0; return next_path () end
+                  set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; g_sym.rd = rd_of regs (d - 2); return nxt
+                end
+              end
+            end
+          end
+        end
+        var int no_rec_fld = 0
+        if ri < 0 then no_rec_fld = 1
+        else if fld_find (ref (g_sym.L.recs[ri])) sym < 0 then no_rec_fld = 1 end end
+        var int meta_ok = 0
+        if absent == 0 then meta_ok = 1
+        else if meta_chain_clean o != 0 then meta_ok = 1 end end
+        if g_sym.L.once != 0 and is_k v and no_rec_fld != 0 and meta_ok != 0 then
+          var int ok = 0
+          var Catch cx = zero
+          catch_save (ref cx) 0
+          if setjmp (cx.cf_err.jb) == 0 then
+            var Val ov = o
+            table_set_slot(ref ov, sym, v, null, null, 0, 0)
+            g_sym.real_mut = g_sym.real_mut + 1
+            catch_done (ref cx)
+            ok = 1
+          else
+            catch_fail (ref cx)
+          end
+          if ok != 0 then
+            set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; return nxt
+          end
+        end
+        var int not_esc = 0
+        if ri < 0 then not_esc = 1
+        else if g_sym.L.recs[ri].escaped == 0 then not_esc = 1 end end
+        var int meta_ok2 = 0
+        if absent == 0 then meta_ok2 = 1
+        else if meta_chain_clean o != 0 then meta_ok2 = 1 end end
+        if sym != u32 SYM_META and not_esc != 0 and meta_ok2 != 0 then
+          let id = real_rec_ensure (as_hdr o)
+          if is_u v then
+            let l = new_local ()
+            e_op BC_POP_L (i32 l); fld_set (ref (g_sym.L.recs[id])) sym (mk_u (u32 l + u32 1))
+          else
+            fld_set (ref (g_sym.L.recs[id])) sym v
+          end
+          set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; return nxt
+        end
+      end
+    end
+    -- real grow @meta/@set or non-table error on once path
+    if is_k o and is_k v and g_sym.L.once != 0 and not (is_obj o OBJ_TABLE) then
+      if real_readable o != 0 then
+        var int ok = 0
+        var Catch cx = zero
+        catch_save (ref cx) 0
+        if setjmp (cx.cf_err.jb) == 0 then
+          var Val ov = o
+          table_set_slot(ref ov, sym, v, null, null, 0, 0)
+          g_sym.real_mut = g_sym.real_mut + 1
+          catch_done (ref cx)
+          ok = 1
+        else
+          catch_fail (ref cx)
+        end
+        if ok != 0 then
+          set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; return nxt
+        end
+      end
+    end
+    emit_same regs d BC_SETF (i32 sym) 2 0
+    nxt
+  end
+
+  fun op_grow regs d k nxt = c.within do
+    let rp = regs; let dd = d; let nx = nxt
+    let npop = if k.name == "seti" then 3 else 2 end
+    let g = t_of rp (dd - npop); let i = t_of rp (dd - npop + 1)
+    var (ptr (const u64)) res = nx
+    var int done = 0
+    var int is_tbl_g = int (is_obj g OBJ_TABLE)
+    if is_tbl_g == 0 and is_v g then
+      if (rec_of (payload g)).kind == RK_TABLE then is_tbl_g = 1 end
+    end
+    if (k.name == "geti" or k.name == "seti") and is_str i and is_tbl_g != 0 then
+      let sg = as_ptr ObjGrow i
+      var u32 sym = 0
+      scoped S0:
+        var sbuf = grow_on S0 CharVec (int (sg.len) + 1)
+        if sg.len > u32 0 then sbuf:push_slice((ptr (const char)) (sg.data), i32 (sg.len)) end
+        sym = sym_intern (sbuf:cstr ())
+      end
+      if sym != u32 SYM_META then
+        if k.name == "geti" then
+          set_t rp (dd - 1) V_NIL
+          res = op_getf(rp, dd - 1, sym, nx); done = 1
+        else
+          set_t rp (dd - 2) (t_of rp (dd - 1)); set_t rp (dd - 1) V_NIL
+          res = op_setf(rp, dd - 1, sym, nx); done = 1
+        end
+      end
+    end
+    if done == 0 and is_v g then
+      let r = rec_of (payload g)
+      if r.escaped == 0 and r.kind == RK_GROW then
+        if k.name == "push" then
+          if is_u i then
+            let l = new_local (); e_op BC_POP_L (i32 l); fld_set r (u32 (r.f.len)) (mk_u (u32 l + u32 1))
+          else
+            fld_set r (u32 (r.f.len)) i
+          end
+          set_t rp (dd - 1) V_NIL; set_t rp (dd - 2) V_NIL; done = 1
+        else if is_int i then
+          let idx = as_int i
+          if idx >= 0 and idx < int (r.f.len) then
+            if k.name == "geti" then
+              set_t rp (dd - 1) V_NIL; put_out rp (dd - 2) (r.f[idx].w); done = 1
+            else
+              let v = t_of rp (dd - 1)
+              if is_u v then
+                let l = new_local (); e_op BC_POP_L (i32 l); r.f[idx].w = mk_u (u32 l + u32 1)
+              else
+                r.f[idx].w = v
+              end
+              set_t rp (dd - 1) V_NIL; set_t rp (dd - 2) V_NIL; set_t rp (dd - 3) V_NIL; done = 1
+            end
+          end
+        end end
+      end
+    end
+    if done == 0 then
+      var int all_known = 1
+      for j in range(dd - npop, dd) do if not (is_k (t_of rp j)) then all_known = 0 end end
+      if all_known != 0 and (k.name == "geti" or g_sym.L.once != 0) then
+        if real_readable g != 0 then
+          var int ok = 0
+          var Val r = V_NIL
+          var Catch cx = zero
+          catch_save (ref cx) 0
+          if setjmp (cx.cf_err.jb) == 0 then
+            if k.name == "geti" then
+              r = grow_geti_raw(g, i, null)
+            else if k.name == "seti" then
+              grow_seti_raw(g, i, t_of rp (dd - 1), null); g_sym.real_mut = g_sym.real_mut + 1
+            else
+              grow_push_raw(g, i, null); g_sym.real_mut = g_sym.real_mut + 1
+            end end
+            catch_done (ref cx)
+            ok = 1
+          else
+            catch_fail (ref cx)
+          end
+          if ok != 0 then
+            for j in range(dd - npop, dd) do set_t rp j V_NIL end
+            if k.name == "geti" then put_out rp (dd - 2) r else raw.stmt ("(void)" .. r._c .. ";") end
+            done = 1
+          end
+        end
+      end
+    end
+    if done == 0 then
+      let gop = if k.name == "geti" then BC_GETI else if k.name == "seti" then BC_SETI else BC_PUSH end end
+      let gpush = if k.name == "geti" then 1 else 0 end
+      emit_same rp dd gop 0 npop gpush
+    end
+    res
+  end
+
+  fun op_check regs d kc nxt = c.within do
+    let rp = regs; let dd = d; let nx = nxt
+    let v = t_of rp (dd - 2); let ty = t_of rp (dd - 1)
+    var int done = 0
+    if is_k ty and not (is_u v) then
+      let pid = type_prim_id ty
+      if is_v v and pid >= 0 then
+        let k = (rec_of (payload v)).kind
+        let m = int (pid == TY_VAL or (pid == TY_TABLE and k == RK_TABLE) or (pid == TY_GROW and k == RK_GROW) or (pid == TY_FN and k == RK_CLO))
+        if kc.name == "is" then set_t rp (dd - 1) V_NIL; set_t rp (dd - 2) (mk_bool m); done = 1
+        else if m != 0 then set_t rp (dd - 1) V_NIL; done = 1 end end
+      end
+      if done == 0 and is_v v and is_obj ty OBJ_TABLE then
+        let rv = rec_of (payload v)
+        if rv.escaped == 0 then
+          let tt = as_ptr ObjTable ty
+          if g_meta_type != null and shape_meta (tt.h.aux) == g_meta_type and shape_find(tt.h.aux, SYM_AT_CHECK) < 0 then
+            if real_clean ty != 0 then
+              var int mi = -1
+              if rv.kind == RK_TABLE then mi = fld_find rv SYM_META end
+              var int m = 0
+              if mi >= 0 then if rv.f[mi].w == ty then m = 1 end end
+              if kc.name == "is" then set_t rp (dd - 1) V_NIL; set_t rp (dd - 2) (mk_bool m); done = 1
+              else if m != 0 then set_t rp (dd - 1) V_NIL; done = 1 end end
+            end
+          end
+        end
+      end
+      var int can_eval = int (pid >= 0)
+      if can_eval == 0 then
+        if real_clean v != 0 then
+          if meta_chain_clean ty != 0 then can_eval = 1 end
+        end
+      end
+      if done == 0 and is_k v and can_eval != 0 then
+        var int ok = 0
+        var Val r = V_NIL
+        var Catch cx = zero
+        catch_save (ref cx) 1
+        if setjmp (cx.cf_err.jb) == 0 then
+          r = if kc.name == "is" then vm_is_type(v, ty, null, null, 0, 0, 0) else vm_check_type(v, ty, null, null, 0, 0, 0) end
+          catch_done (ref cx)
+          ok = 1
+        else
+          catch_fail (ref cx)
+        end
+        if ok != 0 then
+          set_t rp (dd - 1) V_NIL; set_t rp (dd - 2) r; done = 1
+        end
+      end
+    end
+    if done == 0 then
+      emit_same rp dd (if kc.name == "is" then BC_IS else BC_CHECK end) 0 2 1
+    end
+    nx
+  end
+
+  fun op_iter regs d nxt = c.within do
+    let rp = regs; let dd = d; let nx = nxt
+    let o = t_of rp (dd - 1)
+    var (ptr (const u64)) res = nx
+    var int done = 0
+    var int is_clo = int (is_obj o OBJ_CLOSURE)
+    if is_clo == 0 and is_v o then
+      if (rec_of (payload o)).kind == RK_CLO then is_clo = 1 end
+    end
+    if is_clo != 0 then
+      g_sym.L.srets[1] = V_NIL; g_sym.L.snrets = mk_int 2; done = 1
+    else
+      var (ptr ObjClosure) h = null
+      if is_v o then
+        let r = rec_of (payload o)
+        if r.escaped == 0 then
+          if r.kind == RK_TABLE then
+            let mi = fld_find r SYM_META
+            if mi >= 0 then
+              let mw = r.f[mi].w
+              if is_obj mw OBJ_TABLE then
+                if real_clean mw != 0 then
+                  let iv = table_get(as_ptr ObjTable mw, SYM_AT_ITER)
+                  if is_obj iv OBJ_CLOSURE then h = as_ptr ObjClosure iv end
+                end
+              end
+            end
+          else if r.kind == RK_GROW then
+            h = (grow_iter_proto ()).closure
+          end end
+        end
+      else if is_k o then
+        if real_readable o != 0 then
+          if meta_chain_clean o != 0 then
+            let m = val_meta_of o
+            if m != null then
+              let iv = table_get(m, SYM_AT_ITER)
+              if is_obj iv OBJ_CLOSURE then h = as_ptr ObjClosure iv end
+            end
+            if h == null and is_obj o OBJ_GROW then h = (grow_iter_proto ()).closure end
+          end
+        end
+      end end
+      if h != null and h.proto.vararg == u8 0 and int (h.proto.nargs) == 1 then
+        var (arr Val 1) av = [ o ]
+        var Val rv = V_NIL
+        if h.proto.cfunc != null then
+          rv = builtin_call (h.proto) (mk_ptr h) av 1 0 1
+        else
+          rv = enter(h.proto, mk_ptr h, av, 1, 0, 1)
+        end
+        if g_sym.noreturn != 0 then
+          g_sym.noreturn = 0; res = next_path (); done = 1
+        else
+          if not (is_u (g_sym.L.snrets)) then
+            if as_int (g_sym.L.snrets) < 2 then
+              g_sym.L.srets[1] = V_NIL; g_sym.L.snrets = mk_int 2
+            end
+          end
+          g_sym.rd = rd_of rp (dd - 1); put_out rp (dd - 1) rv; done = 1
+        end
+      end
+      if done == 0 and is_k o and g_sym.L.once != 0 and h == null then
+        if real_readable o != 0 then
+          var int ok = 0
+          var Val rv = V_NIL
+          var Catch cx = zero
+          catch_save (ref cx) 0
+          if setjmp (cx.cf_err.jb) == 0 then
+            rv = vm_iter_init(o, null, null, 0, 0, 0)
+            catch_done (ref cx)
+            ok = 1
+          else
+            catch_fail (ref cx)
+          end
+          if ok != 0 then
+            g_sym.rd = rd_of rp (dd - 1); put_out rp (dd - 1) rv; done = 1
+          end
+        end
+      end
+      if done == 0 then
+        emit_same rp dd BC_ITER 0 1 1
+        for j in range(1, 8) do g_sym.L.srets[j] = mk_u (SYM_RETS + u32 j) end
+        g_sym.L.snrets = mk_u LOC_NRETS
+      end
+    end
+    res
+  end
+
+  use [
+    try_prim2 = try_prim2,
+    try_prim1 = try_prim1,
+    op_grow   = op_grow,
+    op_check  = op_check,
+    op_iter   = op_iter
+  ]
+end
+
+fun emit_sym_rt () = c.within do
+  fun op_rt_scope fr regs cls a nxt = c.within do
+    let fp = fr; let rp = regs; let cl = cls; let av = a
+    let slot = int (av >> 1); let sk = int (av & 1)
+    if cl == CLS_SCOPE_ENTER then
+      let sl = lmap fp slot
+      e_op BC_SCOPE_ENTER (i32 ((sl << 1) | sk))
+      fp.fp[slot] = mk_u (u32 sl + u32 1)
+      if g_sym.L.nsc < 32 then
+        g_sym.nsid = g_sym.nsid + 1
+        g_sym.L.sc_id[g_sym.L.nsc] = g_sym.nsid
+        g_sym.L.sc_sk[g_sym.L.nsc] = u8 sk
+        g_sym.L.nsc = g_sym.L.nsc + 1
+      end
+    else
+      e_op BC_SCOPE_EXIT (i32 ((lmap fp slot << 1) | sk))
+      if g_sym.L.nsc > 0 then
+        g_sym.L.nsc = g_sym.L.nsc - 1
+        let closed = g_sym.L.sc_id[g_sym.L.nsc]
+        var int kept = 0
+        for i in range(0, int (g_sym.L.recs.len)) do
+          if g_sym.L.recs[i].real == null and g_sym.L.recs[i].scid == closed then
+            let dead_v = mk_v (u32 (g_sym.L.recs[i].id))
+            for k in range(0, NREGS_SYM) do if rp[k] == dead_v then rp[k] = V_NIL end end
+            for s in range(0, fp.nslot) do if fp.fp[s] == dead_v then fp.fp[s] = V_NIL end end
+            g_sym.L.recs[i].f:free ()
+          else
+            if kept != i then g_sym.L.recs[kept] = g_sym.L.recs[i] end
+            kept = kept + 1
+          end
+        end
+        g_sym.L.recs.len = i32 kept
+      end
+    end
+    nxt
+  end
+
+  fun op_rt pcv = c.within do
+    let pc = pcv
+    let fr = g_sym.fr; let q = fr.proto; let regs = g_sym.regs
+    let ins = bc_decode(q.code, pc)
+    let op = ins.op; let cls = int (bc_info[op].cls); let d = int (q.depth[pc]); let a = ins.a
+    let nxt = ip_at fr (pc + u32 (ins.len))
+    g_sym.after_live = select(cls_where cls (do(k) k.tail == true), 255, int (q.ret_live[pc + u32 (ins.len)]))
+    g_sym.after_reg_live = select(cls_where cls (do(k) k.tail == true), 255, int (q.live[pc + u32 (ins.len)]))
+    var (ptr (const u64)) res = nxt
+    var int handled = 1
+    switch cls:
+      case(CLS_PUSH_R):
+        let w = t_of regs d
+        if payload w != U_HERE then
+          let pc2 = pc + u32 (ins.len)
+          var int fused = 0
+          if pc2 < q.ncode and (fr.sc.rev[fr.sc.at[pc2]] & SYMC_LEADER) == u32 0 then
+            let ins2 = bc_decode(q.code, pc2); let cls2 = int (bc_info[ins2.op].cls)
+            if cls2 == CLS_POP_L then
+              fr.fp[int (ins2.a)] = w; set_t regs d V_NIL; res = ip_at fr (pc2 + u32 (ins2.len)); fused = 1
+            else if cls2 == CLS_POP_R then
+              regs[ins2.k] = w; set_t regs d V_NIL; res = ip_at fr (pc2 + u32 (ins2.len)); fused = 1
+            end end
+          end
+          if fused == 0 then e_op BC_PUSH_L (i32 (payload w) - 1); set_t regs d (mk_u U_HERE) end
+        else
+          e_opr BC_PUSH_R (ins.k) 0
+        end
+      end
+      case(CLS_POP_R) do e_opr BC_POP_R (ins.k) 0 end
+      case(CLS_LDL):
+        if payload (regs[ins.k]) == U_HERE then e_opr BC_LDL_R (ins.k) (i32 (lmap fr (int a))) end
+      end
+      case(CLS_STL):
+        if payload (fr.fp[int a]) == U_HERE then
+          let l = new_local ()
+          e_opr BC_STL_R (ins.k) (i32 l)
+          fr.fp[int a] = mk_u (u32 l + u32 1)
+        end
+      end
+      case(CLS_PUSH_L):
+        let w = t_of regs d
+        if payload w != U_HERE then
+          let pc2 = pc + u32 (ins.len)
+          var int fused = 0
+          if pc2 < q.ncode and (fr.sc.rev[fr.sc.at[pc2]] & SYMC_LEADER) == u32 0 then
+            let ins2 = bc_decode(q.code, pc2); let cls2 = int (bc_info[ins2.op].cls)
+            if cls2 == CLS_POP_L then
+              fr.fp[int (ins2.a)] = w; set_t regs d V_NIL; res = ip_at fr (pc2 + u32 (ins2.len)); fused = 1
+            else if cls2 == CLS_POP_R then
+              regs[ins2.k] = w; set_t regs d V_NIL; res = ip_at fr (pc2 + u32 (ins2.len)); fused = 1
+            end end
+          end
+          if fused == 0 then e_op BC_PUSH_L (i32 (payload w) - 1); set_t regs d (mk_u U_HERE) end
+        else
+          e_op BC_PUSH_L (i32 (lmap fr (int a)))
+        end
+      end
+      case(CLS_POP_L):
+        let l = new_local ()
+        e_op BC_POP_L (i32 l)
+        fr.fp[int a] = mk_u (u32 l + u32 1)
+      end
+      case(CLS_DUP)  do e_op BC_DUP 0 end
+      case(CLS_DROP) do e_op BC_DROP 0 end
+      case(CLS_SWAP) do e_op BC_SWAP 0 end
+      default        do handled = 0 end
+    end
+    if handled == 0 then
+      if g_sym.rd != rd_of regs d then
+        vm_error("internal: residue stack %d != %d at %s pc %u", g_sym.rd, rd_of regs d, q.name, pc)
+      end
+      handled = 1
+      switch cls:
+        case(CLS_JMP) do res = back_edge (u32 (i64 pc + i64 (ins.len) + i64 a)) end
+        for jt in [ false, true ] do
+          case (if jt then CLS_JT else CLS_JF end) do
+            let target = u32 (i64 pc + i64 (ins.len) + i64 a)
+            let cnd = t_of regs (d - 1)
+            if is_u cnd then
+              sym_fork target pc (if jt then 1 else 0 end) d
+            else
+              set_t regs (d - 1) V_NIL
+              let taken = if jt then int (not (is_falsy cnd)) else int (is_falsy cnd) end
+              if taken != 0 then
+                res = select(target <= pc, back_edge target, ip_at fr target)
+              end
+            end
+          end
+        end
+        case(CLS_REG_PRIM):
+          let imm = select(bc_info[op].has_imm != 0, i32 (bc_info[op].imm), a)
+          var Val w = 0
+          if try_prim2 (int (bc_info[op].prim)) (regs[ins.k]) (mk_int imm) (ref w) != 0 then
+            if is_u w and payload w != U_HERE then
+              e_opr BC_LDL_R (ins.k) (i32 (payload w) - 1); regs[ins.k] = mk_u U_HERE
+            else
+              regs[ins.k] = w
+            end
+          else
+            e_reg_input regs (ins.k); e_opr op (ins.k) a; regs[ins.k] = mk_u U_HERE
+          end
+        end
+        case(CLS_BINOP_S):
+          var Val w = 0
+          if try_prim2 (int (bc_info[op].prim)) (t_of regs (d - 2)) (t_of regs (d - 1)) (ref w) != 0 then
+            set_t regs (d - 1) V_NIL; put_out regs (d - 2) w
+          else
+            emit_same regs d op 0 2 1
+          end
+        end
+        case(CLS_BINOP_SI):
+          var Val w = 0
+          if try_prim2 (int (bc_info[op].prim)) (t_of regs (d - 1)) (mk_int a) (ref w) != 0 then
+            put_out regs (d - 1) w
+          else
+            emit_same regs d op a 1 1
+          end
+        end
+        case(CLS_UNOP_S):
+          var Val w = 0
+          if try_prim1 (int (bc_info[op].prim)) (t_of regs (d - 1)) (ref w) != 0 then
+            put_out regs (d - 1) w
+          else
+            emit_same regs d op 0 1 1
+          end
+        end
+        case(CLS_GET_RET):
+          if not (is_u (g_sym.L.snrets)) and a >= as_int (g_sym.L.snrets) then
+            set_t regs d V_NIL
+          else
+            let w = select(a == 0, regs[0], g_sym.L.srets[a])
+            if is_u w and (payload w == U_HERE or (a == 0 and payload w >= SYM_RETS and payload w < SYM_RETS + u32 8)) then
+              e_op BC_GET_RET a; set_t regs d (mk_u U_HERE)
+            else
+              put_out regs d w
+            end
+          end
+        end
+        case(CLS_PUSH_NRETS) do put_out regs d (g_sym.L.snrets) end
+        for kc in CLASSES do
+          if kc.call == "static" then
+            case (name (enum_name "CLS" (kc.name))) do
+              let cw = q.consts[a]
+              let n = int ((as_ptr ObjClosure cw).proto.nargs)
+              let k = select((as_ptr ObjClosure cw).h.aux == 0, i32 1, i32 (-1))
+              res = do_call(regs, cw, n, if kc.tail == true then 1 else 0 end, k, nxt)
+            end
+          end
+          if kc.call == "dyn" then
+            case (name (enum_name "CLS" (kc.name))) do
+              res = do_call(regs, t_of regs 0, int a, if kc.tail == true then 1 else 0 end, -1, nxt)
+            end
+          end
+        end
+        case(CLS_RET)      do res = do_return regs (class_named "ret") 1 end
+        case(CLS_RET_N)    do res = do_return regs (class_named "ret_n") (int a) end
+        case(CLS_RET_PASS) do res = do_return regs (class_named "ret_pass") 0 end
+        case(CLS_GETG):
+          let w = glob_word (ref (g_sym.L)) (u32 a)
+          if is_u w and payload w == LOC_HEAP then emit_same regs d op a 0 1 else put_out regs d w end
+        end
+        case(CLS_SETG):
+          let v = t_of regs (d - 1)
+          if (rf ()).kind != RF_MAIN then
+            emit_same regs d op a 1 0
+          else
+            if g_sym.L.once != 0 and is_k v and gw_find (u32 a) < 0 then
+              g_globals[a] = v; g_sym.real_mut = g_sym.real_mut + 1
+            else if is_u v then
+              let l = new_local (); e_op BC_POP_L (i32 l); gw_set (u32 a) (mk_u (u32 l + u32 1))
+            else
+              gw_set (u32 a) v
+            end end
+            set_t regs (d - 1) V_NIL
+          end
+        end
+        for is_sc in [ false, true ] do
+          case (if is_sc then CLS_NEWOBJ_S else CLS_NEWOBJ end) do
+            if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
+              set_t regs d (mk_ptr (table_new_unrooted ()))
+            else
+              let id = new_rec RK_TABLE null
+              if is_sc then (rec_of (u32 id)).sop = int a; (rec_of (u32 id)).scid = active_scope (int a) end
+              set_t regs d (mk_v (u32 id))
+            end
+          end
+        end
+        for is_sc in [ false, true ] do
+          case (if is_sc then CLS_NEWGROW_S else CLS_NEWGROW end) do
+            let kind = if is_sc then a >> 1 else a end
+            if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
+              set_t regs d (mk_ptr (grow_new(u8 kind, 0, null, null)))
+            else
+              let id = new_rec RK_GROW null
+              (rec_of (u32 id)).gkind = int kind
+              if is_sc then
+                (rec_of (u32 id)).sop  = int (a & 1)
+                (rec_of (u32 id)).scid = active_scope (int (a & 1))
+              end
+              set_t regs d (mk_v (u32 id))
+            end
+          end
+        end
+        case(CLS_NEWCLO):
+          let p = (as_ptr ObjClosure (q.consts[a])).proto
+          if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
+            set_t regs d (mk_ptr (closure_new_upv p))
+          else
+            let id = new_rec RK_CLO null
+            (rec_of (u32 id)).proto = p
+            for i in range(u32 0, u32 (p.nupv)) do fld_set (rec_of (u32 id)) i V_NIL end
+            set_t regs d (mk_v (u32 id))
+          end
+        end
+        case(CLS_SETU):
+          var Val cw = t_of regs (d - 2); let v = t_of regs (d - 1)
+          var int sdone = 0
+          if is_obj cw OBJ_CLOSURE then
+            if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN and is_k v then
+              vm_setu(u32 a, cw, v); g_sym.real_mut = g_sym.real_mut + 1
+              set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; sdone = 1
+            else
+              cw = virtualize_clo cw
+            end
+          end
+          if sdone == 0 then
+            var int cw_un_esc = 0
+            if is_v cw then cw_un_esc = int ((rec_of (payload cw)).escaped == 0) end
+            if cw_un_esc != 0 then
+              if is_u v then
+                let l = new_local (); e_op BC_POP_L (i32 l); fld_set (rec_of (payload cw)) (u32 a) (mk_u (u32 l + u32 1))
+              else
+                fld_set (rec_of (payload cw)) (u32 a) v
+              end
+              set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL
+            else
+              emit_same regs d op a 2 0
+            end
+          end
+        end
+        case(CLS_GETU):
+          let cw = fr.clo
+          if is_obj cw OBJ_CLOSURE then set_t regs d ((as_ptr ObjClosure cw).upv[a])
+          else if is_v cw then
+            let r = rec_of (payload cw); let fi = fld_find r (u32 a)
+            put_out regs d (select(fi >= 0, r.f[fi].w, V_NIL))
+          else emit_same regs d op a 0 1 end end
+        end
+        case(CLS_GETF)  do res = op_getf(regs, d, u32 a, nxt) end
+        case(CLS_SETF)  do res = op_setf(regs, d, u32 a, nxt) end
+        for k in [ "geti", "seti", "push" ] do
+          case (name (enum_name "CLS" k)) do res = op_grow regs d (class_named k) nxt end
+        end
+        for k in [ "check", "is" ] do
+          case (name (enum_name "CLS" k)) do res = op_check regs d (class_named k) nxt end
+        end
+        case(CLS_ITER)  do res = op_iter regs d nxt end
+        case(CLS_PRINT) do emit_same regs d op 0 1 0 end
+        case(CLS_SCOPE_ENTER) do res = op_rt_scope fr regs cls a nxt end
+        case(CLS_SCOPE_EXIT)  do res = op_rt_scope fr regs cls a nxt end
+        default do handled = 0 end
+      end
+      if handled == 0 then vm_error("internal: symbolic VM has no case for %s", bc_info[op].name) end
+    end
+    res
+  end
+
+  use [ op_rt = op_rt ]
+end
+
+fun emit_sym_ops () =
+  emit_sym_frames ()
+  emit_sym_call ()
+  emit_sym_ret ()
+  emit_sym_field_ops ()
+  emit_sym_rt ()
+end

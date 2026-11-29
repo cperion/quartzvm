@@ -1,0 +1,489 @@
+-- vm/jit/rt.qz — Stub Resolution, Tier-0/Tier-1 Entry, Inline Frames & O(n) Profiler
+--
+-- Implements `jit_resolve` (unwind-safe `with_lock (ref g_jit_mu)`), `jit_init`,
+-- `jit_attach_proto`, `jit_load`, `jit_run` / `jit_run_closure` (saving/restoring
+-- `t_errjmp` + `t_err_unw`), `jit_inline_frames`, `jit_dump` (`with_file`),
+-- `jit_print_stats`, and `jit_print_profile` (`scoped S0` `ProfMap`/`ProfAggs`, NFREGS=8).
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.jit_spec
+import vm.jit.ctx
+import vm.jit.emit
+import vm.jit.state
+import vm.jit.inline
+import vm.jit.ops
+
+fun emit_rt () = c.within do
+  struct ProfKey = [ s = arr char 160 ]
+  grow_vec ProfAggs = ProfAgg
+  hash_map ProfMap = [
+    key  = ProfKey,
+    val  = u32,
+    hash = fun k do fnv1a_cstr (k.s) end,
+    eq   = fun a b do strcmp(a.s, b.s) == 0 end
+  ]
+
+  -- ==========================================================================
+  -- Stub Resolution, Raw Micro-op Emission, Setup & Attach
+  -- ==========================================================================
+  fun inplace_ok si = c.within do
+    let sip = si
+    var int ok = 0
+    if g_multithreaded == 0 and jit_profile == 0 then
+      let s = ref (sip.site0)
+      ok = int (sip.nsites == u8 1 and s.is_jmp != u8 0 and s.insn_end == g_jit.code_cur)
+    end
+    ok
+  end
+
+  fun resolve_shared(key, inplace) = c.within do
+    let kp = key; let ip = inplace
+    ubuf_flush ()
+    if ip == 0 then align_code(ref (g_jit.code_cur), g_jit.code_end) end
+    let start = g_jit.code_cur
+    var JitState js = undef; js_copy(ref js, kp)
+    let nv = vcount(ref js, js.pc)
+    if js.entry == u8 0 and nv[0] >= u8 CAP then
+      widen_generic (ref js); normalize (ref js); g_jit.st.generic = g_jit.st.generic + u64 1
+      let v = vlookup (ref js)
+      if v != null then
+        emit_jmp v
+      else
+        ubuf_flush (); vinsert(ref js, g_jit.code_cur); compile(ref js, null, 0)
+      end
+    else
+      vinsert(kp, g_jit.code_cur)
+      if js.entry == u8 0 and nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+      compile(ref js, null, 0)
+    end
+    start
+  end
+
+  export fun jit_resolve(stub: ptr void, regs: ptr Val, fp: ptr Val): ptr void =
+    raw.stmt "(void)fp;"
+    let si = (ptr StubInfo) stub
+    var (ptr void) res = atomic.load_acq (si.result)
+    if res != null then return res end
+    with_lock (ref g_jit_mu):
+      res = atomic.load_acq (si.result)
+      if res == null then
+        g_jit.st.resolves = g_jit.st.resolves + u64 1
+        let t0_ = nsnow ()
+        if si.kind == u8 SK_ERR_CALL then
+          copy_inline_chain_to (ref (si.js)) (g_jit.err_inline_n) (g_jit.err_inline_chain)
+          vm_error("attempt to call %s (not a function)", val_type_name (regs[si.aux]))
+        else if si.kind == u8 SK_ERR_ARITY then
+          copy_inline_chain_to (ref (si.js)) (g_jit.err_inline_n) (g_jit.err_inline_chain)
+          let q = (ptr Proto) ((as_ptr ObjClosure (regs[si.aux])).proto)
+          vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, int (q.nargs), int (si.aux2))
+        else
+          var (ptr u8) target = null; var int inplace = 0
+          if si.kind == u8 SK_EDGE or si.kind == u8 SK_RETURN or si.kind == u8 SK_ENTRY then
+            target = vlookup (ref (si.js))
+            if target == null then
+              if inplace_ok si != 0 then
+                g_jit.code_cur = si.site0.insn; inline_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
+                g_jit.st.inplace = g_jit.st.inplace + u64 1
+              end
+              target = resolve_shared(ref (si.js), inplace)
+            end
+          else
+            if inplace_ok si != 0 then
+              g_jit.code_cur = si.site0.insn; inline_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
+              g_jit.st.inplace = g_jit.st.inplace + u64 1
+            end
+            let nv = vcount(ref (si.js), si.js.pc)
+            if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+            var JitState js = undef; js_copy(ref js, ref (si.js)); target = g_jit.code_cur
+            if si.kind == u8 SK_PEEK then g_jit.st.peeks = g_jit.st.peeks + u64 1; compile(ref js, regs, int (si.aux))
+            else g_jit.st.overflows = g_jit.st.overflows + u64 1; compile(ref js, null, 1) end
+          end
+          raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
+          if inplace == 0 or target != si.site0.insn then
+            for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), target) end
+          end
+          if si.kind == u8 SK_ENTRY then atomic.store_rel(si.entry_proto.entry, (ptr void) target) end
+          atomic.store_rel(si.result, target)
+          g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+          res = (ptr void) target
+        end end
+      end
+    end
+    res
+  end
+
+  fun ensure_micro_int () = c.within do
+    if g_jit.micro_int_cur == null then
+      let sz = usize 4 << 20
+      g_jit.micro_int_cur = (ptr u8) (malloc sz)
+      if g_jit.micro_int_cur == null then fatal "out of memory" end
+      g_jit.micro_int_end = g_jit.micro_int_cur + sz
+    end
+    nil
+  end
+
+  export fun jit_emit_raw(force_interp: int, id: int, hv: ptr (const u64), target_site: ptr Site, bail_site: ptr Site): ptr u8 =
+    let use_int = int (force_interp != 0 or jit_tier != 0 or jit_ready == 0)
+    var (arr u64 9) hv9 = zero; memcpy(hv9, hv, usize 8 * sizeof u64)
+    g_jit.nsites = 0
+    var (ptr u8) p = null
+    if use_int != 0 then
+      ensure_micro_int ()
+      p = emit_int(ref (g_jit.micro_int_cur), g_jit.micro_int_end, id, hv9, 1)
+    else
+      ubuf_flush ()
+      p = emit_jit(ref (g_jit.code_cur), g_jit.code_end, id, hv9, 1)
+    end
+    if target_site != null then
+      memset(target_site, 0, sizeof Site)
+      for i in range(0, g_jit.nsites) do
+        if int (g_jit.sites[i].sym) == H_TARGET then target_site[0] = g_jit.sites[i]; break () end
+      end
+    end
+    if bail_site != null then
+      memset(bail_site, 0, sizeof Site)
+      for i in range(0, g_jit.nsites) do
+        if int (g_jit.sites[i].sym) == H_BAIL then bail_site[0] = g_jit.sites[i]; break () end
+      end
+    end
+    p
+  end
+
+  export fun jit_init(): void =
+    if jit_ready != 0 then return end
+    jit_ctx_ensure ()
+    g_jit.main_tls_base = tls_base ()
+    rt_init_addrs ()
+    let csz = usize 256 << 20; let ssz = usize 64 << 20
+    var (ptr u8) m = (ptr u8) MAP_FAILED
+    var uintptr hint = lit(uintptr, "0x40000000")
+    for hint < lit(uintptr, "0x70000000") and m == (ptr u8) MAP_FAILED do
+      m = (ptr u8) (mmap((ptr void) hint, csz + ssz, PROT_READ | PROT_WRITE | PROT_EXEC,
+                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0))
+      hint = hint + lit(uintptr, "0x4000000")
+    end
+    if m == (ptr u8) MAP_FAILED then fatal "cannot map code arena near runtime text" end
+    let dist = i64 (uintptr m) - i64 (uintptr (raw.expr(ptr void, "(void*)&jit_init")))
+    if dist > lit(i64, "0x70000000ll") or dist < lit(i64, "-0x70000000ll") then
+      fatal "code arena too far from runtime text"
+    end
+    g_jit.code_base = m; g_jit.code_cur = m; g_jit.code_end = m + csz
+    g_jit.stub_base = m + csz; g_jit.stub_cur = m + csz; g_jit.stub_end = m + csz + ssz
+    g_jit.vmap = map_on HEAP VMap 4096
+    var (arr u64 9) zhv = zero
+    g_jit.error_stack_code  = emit_at(ref (g_jit.code_cur), g_jit.code_end, UOP_ERROR_STACK,  zhv, 0)
+    g_jit.error_type_code   = emit_at(ref (g_jit.code_cur), g_jit.code_end, UOP_ERROR_TYPE,   zhv, 0)
+    g_jit.error_bounds_code = emit_at(ref (g_jit.code_cur), g_jit.code_end, UOP_ERROR_BOUNDS, zhv, 0)
+    jit_ready = 1
+  end
+
+  export fun jit_load(p: ptr Program): void =
+    micro_load_builtins ()
+    grow_iter_proto ()
+    for i in range(0, p.nprotos) do
+      let q = p.protos[i]
+      var JitState k = undef; entry_key(ref k, q, null)
+      let si = new_stub(SK_ENTRY, ref k); si.entry_proto = q; q.entry = si.code
+    end
+  end
+
+  export fun jit_attach_proto(q: ptr Proto): void =
+    if svm_on != 0 then q.entry = svm_thread q; return end
+    if jit_ready == 0 then return end
+    with_lock (ref g_jit_mu):
+      var JitState k = undef; entry_key(ref k, q, null)
+      let si = new_stub(SK_ENTRY, ref k); si.entry_proto = q; q.entry = si.code
+    end
+  end
+
+  -- ==========================================================================
+  -- Tier-0 / Tier-1 Dispatch & Program Entry
+  -- ==========================================================================
+  fun emit_vm_enter_tier1 fp_val entry_ip a =
+    let al = grow ()
+    al:push fp_val; al:push ((ptr (const u64)) entry_ip)
+    for k in [0, 1, 2, 3, 4, 5, 6] do al:push (if a != nil then a[k] else V_NIL end) end
+    for k in [0, 1, 2] do al:push V_NIL end
+    for k in [0, 1, 2, 3, 4, 5, 6, 7] do al:push (f64 0) end
+    Val (c.call_list(raw.expr(IFunc, "((IFunc)vm_dispatch)"), al))
+  end
+
+  fun emit_vm_enter_tier0 entry_ptr fp_val a =
+    let al = grow ()
+    al:push fp_val
+    for k in [0, 1, 2, 3, 4, 5, 6, 7] do al:push (if a != nil then a[k] else V_NIL end) end
+    for k in [0, 1, 2] do al:push V_NIL end
+    for k in [0, 1, 2, 3, 4, 5, 6, 7] do al:push (f64 0) end
+    Val (c.call_list(raw.expr(VmFunc, "((VmFunc)(" .. entry_ptr._c .. "))"), al))
+  end
+
+  static fun jit_hook_call(clo: ptr ObjClosure, args: ptr (const Val), nargs: int, fp: ptr Val, ext: u32): Val =
+    let q = (ptr Proto) (clo.proto)
+    if q.cfunc != null and q.nargs == u8 255 then
+      var (arr Val 8) a = zero
+      for i in range(0, 8) do a[i] = select(i < nargs, args[i], V_NIL) end
+      var GcRoots r = [ regs = a, mask = (u32 1 << nargs) - u32 1, fp = fp, extent = ext, rawmask = u32 0, prev = null ]
+      g_vm.nrets = 1
+      return Val (q.cfunc(a, nargs, ref r))
+    end
+    var (arr Val 8) pk = zero
+    for i in range(0, 8) do pk[i] = select(i < nargs, args[i], V_NIL) end
+    nargs = vm_pack_varargs(q, pk, nargs)
+    let cf = g_vm.cf + 1
+    if cf >= g_vm.cf_limit then vm_error_stack () end
+    cf.fp = fp; cf.closure = clo; g_vm.cf = cf
+    let cfp = fp + ext
+    var (arr Val 8) a = zero
+    for i in range(0, 8) do a[i] = select(i < nargs, pk[i], V_NIL) end
+    if jit_tier != 0 then
+      let saved_r7 = g_r7; g_r7 = a[7]
+      let rv = emit_vm_enter_tier1 cfp (q.entry) a
+      g_r7 = saved_r7; return rv
+    end
+    emit_vm_enter_tier0 (q.entry) cfp a
+  end
+
+  export fun jit_run_closure(clo: ptr ObjClosure, args: ptr (const Val), nargs: int): Val =
+    gc_clear_roots ()
+    var jmp_buf jb = undef
+    let prev_jmp = t_errjmp; let prev_unw = t_err_unw
+    t_errjmp = ref jb; t_err_unw = t_unwind
+    if setjmp jb != 0 then
+      t_errjmp = prev_jmp; t_err_unw = prev_unw
+      gc_clear_roots (); fflush stdout; exit 1
+    end
+    let q = (ptr Proto) (clo.proto)
+    let dstack = t_data_stack; let cstack = t_call_stack
+    g_vm.cf_limit = ref (cstack[int CALL_STACK_DEPTH - 1])
+    g_vm.stack_limit = dstack + int DATA_STACK_SLOTS - 1024
+    g_vm.cf = ref (cstack[1]); g_vm.nrets = 1
+    cstack[1].fp = dstack; cstack[1].closure = clo
+    var (arr Val 8) a = zero
+    for i in range(0, 8) do a[i] = select(i < nargs, args[i], V_NIL) end
+    let ent = atomic.load_acq (q.entry)
+    var Val rv = u64 0
+    if jit_tier != 0 then
+      g_r7 = a[7]
+      rv = emit_vm_enter_tier1 dstack ent a
+    else
+      rv = emit_vm_enter_tier0 ent dstack a
+    end
+    t_errjmp = prev_jmp; t_err_unw = prev_unw
+    rv
+  end
+
+  export fun jit_run(p: ptr Program): Val =
+    g_hook_call = jit_hook_call
+    gc_clear_roots ()
+    var jmp_buf jb = undef
+    let prev_jmp = t_errjmp; let prev_unw = t_err_unw
+    t_errjmp = ref jb; t_err_unw = t_unwind
+    if setjmp jb != 0 then
+      t_errjmp = prev_jmp; t_err_unw = prev_unw
+      gc_clear_roots (); fflush stdout; exit 1
+    end
+    g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
+    g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
+    g_vm.cf = ref (t_call_stack[1]); g_vm.nrets = 1
+    t_call_stack[1].fp = t_data_stack; t_call_stack[1].closure = p.entry.closure
+    var Val r = u64 0
+    if jit_tier != 0 then
+      g_r7 = V_NIL
+      r = emit_vm_enter_tier1 t_data_stack (p.entry.entry) nil
+    else
+      r = emit_vm_enter_tier0 (p.entry.entry) t_data_stack nil
+    end
+    t_errjmp = prev_jmp; t_err_unw = prev_unw
+    fflush stdout; r
+  end
+
+  -- ==========================================================================
+  -- Inline Frames, Code Dump, Statistics & O(n) Micro-Op Profile Printer
+  -- ==========================================================================
+  export fun jit_inline_frames(sp: ptr (const void), out: ptr (ptr (const Proto)), cap: int): int =
+    if cap <= 0 then return 0 end
+    if g_jit.err_inline_n != u8 0 then
+      var int n = int (g_jit.err_inline_n)
+      if n > cap then n = cap end
+      for i in range(0, n) do out[i] = g_jit.err_inline_chain[i] end
+      g_jit.err_inline_n = u8 0; return n
+    end
+    let nspans = u32 (g_jit.inline_spans.len)
+    if nspans == u32 0 or g_jit.code_base == null or sp == null then return 0 end
+    let lo0 = uintptr (g_jit.code_base); let hi0 = uintptr (g_jit.code_cur)
+    let words = (ptr (const uintptr)) sp
+    for i in range(0, 128) do
+      let w = words[i]
+      if w <= lo0 or w > hi0 then continue () end
+      var u32 lo = u32 0; var u32 hi = nspans
+      for lo < hi do
+        let mid = lo + ((hi - lo) >> 1)
+        if g_jit.inline_spans.data[mid].lo < w then lo = mid + u32 1 else hi = mid end
+      end
+      if lo > u32 0 then
+        let spn = ref (g_jit.inline_spans.data[lo - u32 1])
+        if w <= spn.hi then
+          var int n = int (spn.n)
+          if n > cap then n = cap end
+          for j in range(0, n) do out[j] = spn.chain[j] end
+          return n
+        end
+      end
+      return 0
+    end
+    0
+  end
+
+  export fun jit_dump(path: cstr): void =
+    with_file path "wb":
+      if fp != null then
+        let n = usize (g_jit.code_cur - g_jit.code_base)
+        fwrite(g_jit.code_base, usize 1, n, fp)
+        fprintf(stderr, "dumped %zu bytes at %p to %s\n", n, (ptr void) (g_jit.code_base), path)
+      end
+    end
+  end
+
+  export fun jit_print_stats(f: ptr FILE): void =
+    let mode = select(jit_tier != 0, "interp", "jit")
+    let cbytes = usize (g_jit.code_cur - g_jit.code_base)
+    c.call_list(fprintf, [ f, "%s: %llu versions, %llu stubs (%llu resolved, %llu in-place), %llu peek + %llu overflow continuations, %llu generic fallbacks (%llu capped instructions), %llu inlined calls, %llu edge splits, %llu vclos (%llu materialized), %llu ops fused, %zu %s bytes\n",
+            mode, ullong (g_jit.st.versions), ullong (g_jit.st.stubs), ullong (g_jit.st.resolves), ullong (g_jit.st.inplace),
+            ullong (g_jit.st.peeks), ullong (g_jit.st.overflows), ullong (g_jit.st.generic), ullong (g_jit.st.capped),
+            ullong (g_jit.st.inlined), ullong (g_jit.st.splits), ullong (g_jit.st.vclo_new), ullong (g_jit.st.vclo_mat),
+            ullong (g_jit.st.fused), cbytes, select(jit_tier != 0, "micro-op", "code") ])
+    fprintf(f, "%s: compiled %llu bytecode words in %.3f ms (%.0f ns/word, %.1f bytes/word)\n",
+            mode, ullong (g_jit.st.words), f64 (g_jit.st.ns) / 1000000.0,
+            select(g_jit.st.words != u64 0, f64 (g_jit.st.ns) / f64 (g_jit.st.words), 0.0),
+            select(g_jit.st.words != u64 0, f64 cbytes / f64 (g_jit.st.words), 0.0))
+    fprintf(f, "gc: %llu collections, %llu slow-path bytes, %llu blocks (max %llu), %u shapes\n",
+            ullong (gc_stats.collections), ullong (gc_stats.bytes_alloc),
+            ullong (gc_stats.blocks), ullong (gc_stats.max_blocks), shape_count ())
+  end
+
+  static fun prof_cmp(a: ptr (const void), b: ptr (const void)): int =
+    let ha = ((ptr (const ProfAgg)) a).hits; let hb = ((ptr (const ProfAgg)) b).hits
+    select(hb > ha, 1, select(hb < ha, -1, 0))
+  end
+
+  fun reg_id_of(tok, is_f) = c.within do
+    let tk = tok; let fp = is_f
+    var int r = -1
+    if tk[0] == char "r" and tk[1] >= char "0" and tk[1] <= char "7" and tk[2] == u8 0 then fp[0] = 0; r = int (tk[1] - char "0")
+    else if tk[0] == char "t" and tk[1] >= char "0" and tk[1] <= char "2" and tk[2] == u8 0 then fp[0] = 0; r = 8 + int (tk[1] - char "0")
+    else if tk[0] == char "f" and tk[1] >= char "0" and tk[1] <= char "7" and tk[2] == u8 0 then fp[0] = 1; r = int (tk[1] - char "0") end end end
+    r
+  end
+
+  fun prof_canon(ids, n, out, cap, out_ng, out_nf) = c.within do
+    let ip = ids; let nv = n; let op = out; let cp = cap; let ngp = out_ng; let nfp = out_nf
+    var (arr int 11) gmap = zero; var (arr int 8) fmap = zero
+    var int ng = 0; var int nf = 0
+    for i in range(0, 11) do gmap[i] = -1 end
+    for i in range(0, 8)  do fmap[i] = -1 end
+    var usize pos = usize 0; op[0] = u8 0
+    for k in range(0, nv) do
+      var (arr char 96) buf = zero; uop_format(ip[k], buf, sizeof buf)
+      if k != 0 and pos + usize 3 < cp then pos = pos + usize (snprintf(op + pos, cp - pos, " ; ")) end
+      var (ptr char) p = buf
+      let sp = strchr(p, int (char " "))
+      if sp == null then pos = pos + usize (snprintf(op + pos, cp - pos, "%s", p)); continue () end
+      sp[0] = u8 0; pos = pos + usize (snprintf(op + pos, cp - pos, "%s ", p)); p = sp + 1
+      var int first = 1
+      for p[0] != u8 0 do
+        for p[0] == char " " or p[0] == char "," do p = p + 1 end
+        if p[0] == u8 0 then break () end
+        var (arr char 16) tok = zero; var int ti = 0
+        for p[0] != u8 0 and p[0] != char "," and p[0] != char " " and ti < 15 do tok[ti] = p[0]; ti = ti + 1; p = p + 1 end
+        tok[ti] = u8 0
+        var int isf = 0; let rid = reg_id_of(tok, ref isf)
+        if first == 0 and pos + usize 2 < cp then pos = pos + usize (snprintf(op + pos, cp - pos, ",")) end
+        first = 0
+        if rid >= 0 then
+          if isf == 0 then
+            if gmap[rid] < 0 then gmap[rid] = ng; ng = ng + 1 end
+            pos = pos + usize (snprintf(op + pos, cp - pos, "R%d", gmap[rid]))
+          else
+            if fmap[rid] < 0 then fmap[rid] = nf; nf = nf + 1 end
+            pos = pos + usize (snprintf(op + pos, cp - pos, "F%d", fmap[rid]))
+          end
+        else pos = pos + usize (snprintf(op + pos, cp - pos, "%s", tok)) end
+      end
+    end
+    ngp[0] = ng; nfp[0] = nf
+    nil
+  end
+
+  fun prof_add_agg(aggs, pmap, key, hits, ng, nf) = c.within do
+    let ap = aggs; let mp = pmap; let kv = key; let hv = hits; let ngv = ng; let nfv = nf
+    var ProfKey pk = zero
+    snprintf(pk.s, sizeof (pk.s), "%s", kv)
+    let vp = mp:get_ptr pk
+    if vp != null then
+      ap.data[vp[0]].hits = ap.data[vp[0]].hits + hv
+    else
+      let idx = u32 (ap.len)
+      var ProfAgg entry = zero
+      snprintf(entry.key, sizeof (entry.key), "%s", kv)
+      entry.hits = hv; entry.ng = ngv; entry.nf = nfv
+      ap:push entry
+      mp:put(pk, idx)
+    end
+    nil
+  end
+
+  fun prof_variants ng nf = c.within do
+    var u64 v = u64 1
+    for i in range(0, ng) do v = v * u64 11 end
+    for i in range(0, nf) do v = v * u64 8 end
+    v
+  end
+
+  fun prof_dump_table(f, title, a, n, limit) = c.within do
+    let fp = f; let tv = title; let ap = a; let nv = n; let lm = limit
+    qsort(ap, usize nv, sizeof ProfAgg, prof_cmp)
+    fprintf(fp, "\n=== %s (total dynamic dispatches: %llu) ===\n", tv, ullong (g_jit.prof_total))
+    for i in range(u32 0, nv) do
+      if int i >= lm then break () end
+      let pct = select(g_jit.prof_total != u64 0, 100.0 * f64 (ap[i].hits) / f64 (g_jit.prof_total), 0.0)
+      c.call_list(fprintf, [ fp, "  %6.2f%%  %12llu  [%dG %dF = %6lluv]  %s\n",
+              pct, ullong (ap[i].hits), ap[i].ng, ap[i].nf, ullong (prof_variants (ap[i].ng) (ap[i].nf)), ap[i].key ])
+    end
+    nil
+  end
+
+  export fun jit_print_profile(f: ptr FILE): void =
+    jit_ctx_ensure ()
+    scoped S0:
+      var s1 = grow_on S0 ProfAggs 256; var m1 = map_on S0 ProfMap 256
+      var s2 = grow_on S0 ProfAggs 256; var m2 = map_on S0 ProfMap 256
+      var s3 = grow_on S0 ProfAggs 256; var m3 = map_on S0 ProfMap 256
+      for i in range(i32 0, g_jit.prof_recs.len) do
+        let r = ref (g_jit.prof_recs.data[i])
+        var (arr char 160) key = zero; var int ng = 0; var int nf = 0
+        if r.hits != u64 0 then
+          var (arr int 1) ids = [ r.id ]
+          prof_canon(ids, 1, key, sizeof key, ref ng, ref nf)
+          prof_add_agg(ref s1, ref m1, key, r.hits, ng, nf)
+        end
+        if r.fall_hits != u64 0 and r.prev_idx >= i32 0 then
+          var (arr int 2) ids = [ g_jit.prof_recs.data[r.prev_idx].id, r.id ]
+          prof_canon(ids, 2, key, sizeof key, ref ng, ref nf)
+          prof_add_agg(ref s2, ref m2, key, r.fall_hits, ng, nf)
+        end
+        if r.fall2_hits != u64 0 and r.prev_idx >= i32 0 and g_jit.prof_recs.data[r.prev_idx].prev_idx >= i32 0 then
+          let p1 = r.prev_idx; let p2 = g_jit.prof_recs.data[p1].prev_idx
+          var (arr int 3) ids = [ g_jit.prof_recs.data[p2].id, g_jit.prof_recs.data[p1].id, r.id ]
+          prof_canon(ids, 3, key, sizeof key, ref ng, ref nf)
+          prof_add_agg(ref s3, ref m3, key, r.fall2_hits, ng, nf)
+        end
+      end
+      prof_dump_table(f, "Top Single Micro-Ops", s1.data, u32 (s1.len), 15)
+      prof_dump_table(f, "Top Fusible Bigrams",  s2.data, u32 (s2.len), 20)
+      prof_dump_table(f, "Top Fusible Trigrams", s3.data, u32 (s3.len), 15)
+    end
+  end
+end

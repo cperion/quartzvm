@@ -1,0 +1,793 @@
+-- vm/kit/c_kit.qz — Unified Non-GC Staged-C Systems Kit on `lib/c.qz` + `lib/c_arena.qz`
+--
+-- Everything builds on ONE core container: `grow_vec` (`{S0, S1, HEAP}`) + `scoped`/`activity`.
+--   * `@named hash_map`: tombstone-free open-addressing map whose `entries` IS a `grow_vec` (`S0`/`S1`/`HEAP`)
+--   * `@named stable_pool`: paged 64-item pool composed of two `grow_vec`s (zero per-object malloc!)
+--   * `StableBytes`: 64 KiB page-backed permanent string interner built on `grow_vec`s
+--   * `VmUnwind` + `CatchFrame` + `vm_longjmp`: LIFO resource unwinding across ALL exit paths
+--   * Unwind-safe activities: `with_lock`, `with_file`, `with_heap_grow`, `with_saved_int`,
+--     `with_saved_ptr`, `with_unlink`, `with_catch` (+ `with_root`, `with_roots`, `with_immortal` in VM mode)
+
+import lib.c
+import lib.c_arena
+
+fun as_ptr_arg v =
+  if c.strip(v._t).k == "ptr" then v else c.ref v end
+end
+
+-- ============================================================================
+-- @named hash_map Name = [ key = K, val = V, hash = fn, eq = fn ]
+-- Backing storage is a `grow_vec`, so `map_on S0`, `map_on S1`, `map_on HEAP` are one type.
+-- ============================================================================
+let hash_map = meta [
+  @named = fun (self, mname) do
+    fun spec do
+      c.within do
+        let k_ty    = spec.key
+        let v_ty    = spec.val
+        let hash_fn = spec.hash
+        let eq_fn   = spec.eq
+        let ename   = mname .. "Entry"
+        let vecname = mname .. "Entries"
+
+        let entry_ty = (cname ename) ((meta.of struct)@named(struct, ename) [
+          hash  = u32,
+          state = u8,
+          key   = k_ty,
+          val   = v_ty
+        ])
+        let vec_ty = (meta.of grow_vec)@named(grow_vec, vecname) entry_ty
+        let rec = (cname mname) ((meta.of struct)@named(struct, mname) [
+          entries = vec_ty,
+          used    = u32
+        ])
+
+        let imods = [ link = "inline", attrs = "", cname = nil ]
+        let smods = [ link = "", attrs = "__attribute__((noinline)) ", cname = nil ]
+        let fns = [
+          new = nil, rehash = nil, get_ptr = nil, get_or_put = nil,
+          put = nil, clear = nil, free = nil
+        ]
+
+        fun get_new() =
+          if c.is_nil (fns.new) then
+            fns.new = fn_decl(mname .. "_new", ["stk", "cap"], [int, i32], rec, imods, fun args do
+              (fun (stk, cap) do
+                c.within do
+                  if cap <= i32 0 then
+                    return rec [ entries = grow_on stk vec_ty (i32 0), used = u32 0 ]
+                  end
+                  var i32 ncap = i32 8
+                  for ncap < cap do ncap = ncap * i32 2 end
+                  var es = grow_on stk vec_ty ncap
+                  es:resize_zero ncap
+                  rec [ entries = es, used = u32 0 ]
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.new
+        end
+
+        fun get_rehash() =
+          if c.is_nil (fns.rehash) then
+            fns.rehash = fn_decl(mname .. "_rehash", ["m", "new_cap"], [ptr rec, i32], void, smods, fun args do
+              (fun (m, new_cap) do
+                c.within do
+                  let int stk = m.entries.stk
+                  var next = grow_on stk vec_ty new_cap
+                  next:resize_zero new_cap
+                  let u32 mask = u32 (new_cap - i32 1)
+                  let i32 old_cap = m.entries.len
+                  for i in range(i32 0, old_cap) do
+                    let src = m.entries[i]
+                    if src.state != u8 0 then
+                      var u32 idx = src.hash & mask
+                      for next[idx].state != u8 0 do
+                        idx = (idx + u32 1) & mask
+                      end
+                      next[idx] = src
+                    end
+                  end
+                  m.entries:free ()
+                  m.entries = next
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.rehash
+        end
+
+        fun get_get_ptr() =
+          if c.is_nil (fns.get_ptr) then
+            fns.get_ptr = fn_decl(mname .. "_get_ptr", ["m", "k"], [ptr rec, k_ty], ptr v_ty, imods, fun args do
+              (fun (m, k) do
+                c.within do
+                  if m.used == u32 0 or m.entries.len == i32 0 then return (ptr v_ty) null end
+                  let u32 h = u32 (hash_fn k)
+                  let u32 mask = u32 (m.entries.len - i32 1)
+                  var u32 idx = h & mask
+                  for forever do
+                    let e = ref (m.entries[idx])
+                    if e.state == u8 0 then return (ptr v_ty) null end
+                    if e.hash == h and eq_fn (e.key) k then return ref (e.val) end
+                    idx = (idx + u32 1) & mask
+                  end
+                  (ptr v_ty) null
+                end
+              end)(args[0], args[1])
+            end)
+          end
+          fns.get_ptr
+        end
+
+        fun get_get_or_put() =
+          if c.is_nil (fns.get_or_put) then
+            fns.get_or_put = fn_decl(mname .. "_get_or_put", ["m", "k", "init_v", "out_added"], [ptr rec, k_ty, v_ty, ptr bool], ptr v_ty, imods, fun args do
+              (fun (m, k, init_v, out_added) do
+                c.within do
+                  if m.entries.len == i32 0 then
+                    (get_rehash ())(m, i32 8)
+                  else
+                    if (u64 (m.used) + u64 1) * u64 10 > u64 (m.entries.len) * u64 7 then
+                      (get_rehash ())(m, m.entries.len * i32 2)
+                    end
+                  end
+                  let u32 h = u32 (hash_fn k)
+                  let u32 mask = u32 (m.entries.len - i32 1)
+                  var u32 idx = h & mask
+                  for forever do
+                    let e = ref (m.entries[idx])
+                    if e.state == u8 0 then
+                      e.hash  = h
+                      e.state = u8 1
+                      e.key   = k
+                      e.val   = init_v
+                      m.used  = m.used + u32 1
+                      if out_added != null then out_added[0] = true end
+                      return ref (e.val)
+                    end
+                    if e.hash == h and eq_fn (e.key) k then
+                      if out_added != null then out_added[0] = false end
+                      return ref (e.val)
+                    end
+                    idx = (idx + u32 1) & mask
+                  end
+                  (ptr v_ty) null
+                end
+              end)(args[0], args[1], args[2], args[3])
+            end)
+          end
+          fns.get_or_put
+        end
+
+        fun get_put() =
+          if c.is_nil (fns.put) then
+            fns.put = fn_decl(mname .. "_put", ["m", "k", "v"], [ptr rec, k_ty, v_ty], ptr v_ty, imods, fun args do
+              (fun (m, k, v) do
+                c.within do
+                  var bool added = false
+                  let vp = (get_get_or_put ())(m, k, v, ref added)
+                  if not added then vp[0] = v end
+                  vp
+                end
+              end)(args[0], args[1], args[2])
+            end)
+          end
+          fns.put
+        end
+
+        fun get_clear() =
+          if c.is_nil (fns.clear) then
+            fns.clear = fn_decl(mname .. "_clear", ["m"], [ptr rec], void, imods, fun args do
+              (fun m do
+                c.within do
+                  if m.entries.len > i32 0 then
+                    memset(m.entries.data, 0, usize (m.entries.len) * sizeof entry_ty)
+                  end
+                  m.used = u32 0
+                end
+              end)(args[0])
+            end)
+          end
+          fns.clear
+        end
+
+        fun get_free() =
+          if c.is_nil (fns.free) then
+            fns.free = fn_decl(mname .. "_free", ["m"], [ptr rec], void, imods, fun args do
+              (fun m do
+                c.within do
+                  m.entries:free ()
+                  m.used = u32 0
+                end
+              end)(args[0])
+            end)
+          end
+          fns.free
+        end
+
+        rec.hooks.map_new  = fun (stk, cap) do (get_new ())(stk, cap) end
+        rec.hooks.entry_ty = entry_ty
+        rec.hooks.methods = [
+          get_ptr    = fun (m, k) do (get_get_ptr ())(as_ptr_arg m, k) end,
+          has        = fun (m, k) do (get_get_ptr ())(as_ptr_arg m, k) != null end,
+          put        = fun (m, k, v) do (get_put ())(as_ptr_arg m, k, v) end,
+          get_or_put = fun (m, k, iv, oa) do (get_get_or_put ())(as_ptr_arg m, k, iv, oa) end,
+          clear      = fun m do (get_clear ())(as_ptr_arg m) end,
+          free       = fun m do (get_free ())(as_ptr_arg m) end
+        ]
+        rec.hooks.on_for = fun (m, phase, val) do
+          if phase == 0 then
+            loop_begin fun () do
+              let idx = unique "i"
+              let acc = if strip(m._t).k == "ptr" then "->" else "." end
+              let lhs = wrap_l(m, 100)
+              raw.stmt ("for (int32_t " .. idx .. " = 0; " .. idx .. " < " .. lhs .. acc .. "entries.len; " .. idx .. "++) {")
+              raw.stmt ("  if (" .. lhs .. acc .. "entries.data[" .. idx .. "].state == 0) continue;")
+              lvalue(lhs .. acc .. "entries.data[" .. idx .. "]", entry_ty)
+            end
+          else loop_end () end
+        end
+        rec
+      end
+    end
+  end
+] []
+
+fun map_on stk map_ty cap =
+  if map_ty.hooks == nil or map_ty.hooks.map_new == nil then
+    @.error "c_kit: expected a `hash_map` type"
+  end
+  c.within do map_ty.hooks.map_new(c_arena.stk_id stk, i32 cap) end
+end
+
+-- ============================================================================
+-- @named stable_pool Name = ElemTy
+-- Paged 64-item pool composed of two `grow_vec`s (zero per-object malloc!).
+-- ============================================================================
+let stable_pool = meta [
+  @named = fun (self, pname) do
+    fun elem_ty do
+      c.within do
+        let pg_name  = pname .. "Page"
+        let pgs_name = pname .. "Pages"
+        let page_ty  = (meta.of grow_vec)@named(grow_vec, pg_name) elem_ty
+        let pages_ty = (meta.of grow_vec)@named(grow_vec, pgs_name) page_ty
+        let rec = (cname pname) ((meta.of struct)@named(struct, pname) [
+          pages = pages_ty,
+          len   = i32,
+          stk   = int
+        ])
+
+        let imods = [ link = "inline", attrs = "", cname = nil ]
+        let smods = [ link = "", attrs = "__attribute__((noinline)) ", cname = nil ]
+        let fns = [ new = nil, alloc = nil, free = nil ]
+
+        fun get_new() =
+          if c.is_nil (fns.new) then
+            fns.new = fn_decl(pname .. "_new", ["stk"], [int], rec, imods, fun args do
+              (fun stk do
+                c.within do
+                  rec [ pages = grow_on stk pages_ty (i32 0), len = i32 0, stk = stk ]
+                end
+              end)(args[0])
+            end)
+          end
+          fns.new
+        end
+
+        fun get_alloc() =
+          if c.is_nil (fns.alloc) then
+            fns.alloc = fn_decl(pname .. "_alloc", ["p"], [ptr rec], ptr elem_ty, smods, fun args do
+              (fun p do
+                c.within do
+                  if p.pages.len == i32 0 or (p.pages:last).len == i32 64 then
+                    p.pages:push (grow_on (p.stk) page_ty (i32 64))
+                  end
+                  let pg = ref (p.pages:last)
+                  let slot = ref (pg.data[pg.len])
+                  memset(slot, 0, sizeof elem_ty)
+                  pg.len = pg.len + i32 1
+                  p.len  = p.len + i32 1
+                  slot
+                end
+              end)(args[0])
+            end)
+          end
+          fns.alloc
+        end
+
+        fun get_free() =
+          if c.is_nil (fns.free) then
+            fns.free = fn_decl(pname .. "_free", ["p"], [ptr rec], void, imods, fun args do
+              (fun p do
+                c.within do
+                  for i in range(i32 0, p.pages.len) do
+                    p.pages[i]:free ()
+                  end
+                  p.pages:free ()
+                  p.len = i32 0
+                end
+              end)(args[0])
+            end)
+          end
+          fns.free
+        end
+
+        rec.hooks.pool_new = fun stk do (get_new ())(stk) end
+        rec.hooks.elem_ty  = elem_ty
+        rec.hooks.methods = [
+          alloc = fun p do (get_alloc ())(as_ptr_arg p) end,
+          at    = fun (p, id) do
+            c.within do
+              let acc = if strip(p._t).k == "ptr" then "->" else "." end
+              let lhs = wrap_l(p, 100)
+              let idx_s = wrap_l(u32 id, 100)
+              raw.expr(ptr elem_ty, "(&(" .. lhs .. acc .. "pages.data[" .. idx_s .. " >> 6].data[" .. idx_s .. " & 63]))")
+            end
+          end,
+          free  = fun p do (get_free ())(as_ptr_arg p) end
+        ]
+        rec.hooks.on_index = fun (p, id) do
+          c.within do
+            let acc = if strip(p._t).k == "ptr" then "->" else "." end
+            let lhs = wrap_l(p, 100)
+            let idx_s = wrap_l(u32 id, 100)
+            lvalue(lhs .. acc .. "pages.data[" .. idx_s .. " >> 6].data[" .. idx_s .. " & 63]", elem_ty)
+          end
+        end
+        rec
+      end
+    end
+  end
+] []
+
+fun pool_on stk pool_ty =
+  if pool_ty.hooks == nil or pool_ty.hooks.pool_new == nil then
+    @.error "c_kit: expected a `stable_pool` type"
+  end
+  pool_ty.hooks.pool_new(c_arena.stk_id stk)
+end
+
+-- ============================================================================
+-- StableBytes — 64 KiB Paged Byte Interner Built Directly on `grow_vec`s
+-- ============================================================================
+let stable_bytes = meta [
+  @named = fun (self, sbname) do
+    fun page_cap_v do
+      c.within do
+        let pg_name  = sbname .. "Page"
+        let pgs_name = sbname .. "Pages"
+        let page_ty  = (meta.of grow_vec)@named(grow_vec, pg_name) char
+        let pages_ty = (meta.of grow_vec)@named(grow_vec, pgs_name) page_ty
+        let rec = (cname sbname) ((meta.of struct)@named(struct, sbname) [
+          pages = pages_ty,
+          stk   = int
+        ])
+        let min_pg = if page_cap_v != nil then page_cap_v else 65536 end
+        let imods = [ link = "inline", attrs = "", cname = nil ]
+        let smods = [ link = "", attrs = "__attribute__((noinline)) ", cname = nil ]
+        let fns = [ new = nil, intern = nil, free = nil ]
+
+        fun get_new() =
+          if c.is_nil (fns.new) then
+            fns.new = fn_decl(sbname .. "_new", ["stk"], [int], rec, imods, fun args do
+              (fun stk do
+                c.within do
+                  rec [ pages = grow_on stk pages_ty (i32 0), stk = stk ]
+                end
+              end)(args[0])
+            end)
+          end
+          fns.new
+        end
+
+        fun get_intern() =
+          if c.is_nil (fns.intern) then
+            fns.intern = fn_decl(sbname .. "_intern", ["sb", "s", "n"], [ptr rec, cstr, usize], cstr, smods, fun args do
+              (fun (sb, s, n) do
+                c.within do
+                  let i32 need = i32 (n + usize 1)
+                  if sb.pages.len == i32 0 or ((sb.pages:last).cap - (sb.pages:last).len) < need then
+                    let i32 pcap = select(need > i32 min_pg, need, i32 min_pg)
+                    sb.pages:push (grow_on (sb.stk) page_ty pcap)
+                  end
+                  let pg = ref (sb.pages:last)
+                  let dst = ref (pg.data[pg.len])
+                  if n > usize 0 and s != null then memcpy(dst, s, n) end
+                  dst[n] = 0
+                  pg.len = pg.len + need
+                  (cstr) dst
+                end
+              end)(args[0], args[1], args[2])
+            end)
+          end
+          fns.intern
+        end
+
+        fun get_free() =
+          if c.is_nil (fns.free) then
+            fns.free = fn_decl(sbname .. "_free", ["sb"], [ptr rec], void, imods, fun args do
+              (fun sb do
+                c.within do
+                  for i in range(i32 0, sb.pages.len) do
+                    sb.pages[i]:free ()
+                  end
+                  sb.pages:free ()
+                end
+              end)(args[0])
+            end)
+          end
+          fns.free
+        end
+
+        rec.hooks.sb_new = fun stk do (get_new ())(stk) end
+        rec.hooks.methods = [
+          intern = fun (sb, s, n) do c.within do (get_intern ())(as_ptr_arg sb, s, usize n) end end,
+          free   = fun sb do (get_free ())(as_ptr_arg sb) end
+        ]
+        rec
+      end
+    end
+  end
+] []
+
+fun sbytes_on stk sb_ty =
+  if sb_ty.hooks == nil or sb_ty.hooks.sb_new == nil then
+    @.error "c_kit: expected a `stable_bytes` type"
+  end
+  sb_ty.hooks.sb_new(c_arena.stk_id stk)
+end
+
+-- ============================================================================
+-- Standard Hash Helpers (Plain Quartz `fun`s)
+-- ============================================================================
+fun fnv1a_cstr s = c.within do
+  var u32 h = u32 2166136261
+  var cstr p = s
+  for deref p != 0 do
+    h = (h ^ u32 (u8 (deref p))) * u32 16777619
+    p = p + 1
+  end
+  h
+end
+
+fun hash_int64 k = c.within do
+  var u64 x = u64 k
+  x = (x ^ (x >> u64 30)) * lit(u64, "0xbf58476d1ce4e5b9ull")
+  x = (x ^ (x >> u64 27)) * lit(u64, "0x94d049bb133111ebull")
+  u32 (x ^ (x >> u64 31))
+end
+
+-- ============================================================================
+-- Unified `VmUnwind` + `CatchFrame` + `vm_longjmp`
+-- ============================================================================
+fun emit_unwind_impl is_export is_vm = c.within do
+  let fn_mod = if is_export then export else static end
+
+  (if is_export then export else static end) tls_le var (ptr UnwindNode) t_unwind = null
+  (if is_export then export else static end) tls var (ptr jmp_buf) t_errjmp = null
+  (if is_export then export else static end) tls var (ptr UnwindNode) t_err_unw = null
+
+  fn_mod fun vm_unwind_to(target: ptr UnwindNode): void =
+    for t_unwind != null and t_unwind != target do
+      let n = t_unwind
+      t_unwind = n.prev
+      switch n.kind do
+        case UNW_MUTEX do
+          pthread_mutex_unlock ((ptr pthread_mutex_t) (n.arg))
+        end
+        case UNW_FILE do
+          var (ptr FILE) fp = null
+          memcpy(ref fp, n.arg, sizeof (ptr FILE))
+          if fp != null then
+            fclose fp
+            var (ptr FILE) np = null
+            memcpy(n.arg, ref np, sizeof (ptr FILE))
+          end
+        end
+        case UNW_IMMORTAL do
+          if is_vm then gc_immortal_end () end
+        end
+        case UNW_ROOTS do
+          if is_vm then
+            let gr = (ptr GcRoots) (n.arg)
+            gc_roots_reset (gr.prev)
+          end
+        end
+        case UNW_RESTORE_INT do
+          let r = (ptr SavedInt) (n.arg)
+          (r.slot)[0] = r.old
+        end
+        case UNW_RESTORE_PTR do
+          let r = (ptr SavedPtr) (n.arg)
+          memcpy(r.slot, ref (r.old), sizeof (ptr void))
+        end
+        case UNW_UNLINK do
+          var cstr p = null
+          memcpy(ref p, n.arg, sizeof cstr)
+          if p != null then
+            remove p
+            var cstr np = null
+            memcpy(n.arg, ref np, sizeof cstr)
+          end
+        end
+        case UNW_FREE do
+          var (ptr void) p = null
+          memcpy(ref p, n.arg, sizeof (ptr void))
+          if p != null then
+            free p
+            var (ptr void) np = null
+            memcpy(n.arg, ref np, sizeof (ptr void))
+          end
+        end
+        case UNW_FN do
+          let r = (ptr UnwindFnRec) (n.arg)
+          (r.fn)(r.arg)
+        end
+      end
+    end
+  end
+
+  noreturn fn_mod fun vm_longjmp(jb: ptr jmp_buf, target: ptr UnwindNode, code: int): void =
+    vm_unwind_to target
+    longjmp(deref jb, code)
+  end
+
+  fn_mod fun vm_catch_enter(cf: ptr CatchFrame): void =
+    cf.prev_jmp     = t_errjmp
+    cf.prev_err_unw = t_err_unw
+    cf.entry_unw    = t_unwind
+    cf.cstk[0]      = cstk_mark 0
+    cf.cstk[1]      = cstk_mark 1
+    if is_vm then
+      cf.prev_cf   = g_vm.cf
+      cf.prev_r7   = g_r7
+      gc_sstack_mark (cf.sstk)
+    end
+    t_errjmp  = ref (cf.jb)
+    t_err_unw = cf.entry_unw
+  end
+
+  fn_mod fun vm_catch_leave(cf: ptr CatchFrame): void =
+    t_errjmp  = cf.prev_jmp
+    t_err_unw = cf.prev_err_unw
+  end
+
+  fn_mod fun vm_catch_restore(cf: ptr CatchFrame): void =
+    cstk_rewind(0, cf.cstk[0])
+    cstk_rewind(1, cf.cstk[1])
+    if is_vm then
+      g_vm.cf = cf.prev_cf
+      g_r7    = cf.prev_r7
+      gc_sstack_reset (cf.sstk)
+    end
+    t_errjmp  = cf.prev_jmp
+    t_err_unw = cf.prev_err_unw
+  end
+end
+
+-- ============================================================================
+-- Unwind-Safe Trailing-`:` Activities (`frame:` + `on_exit:` + `VmUnwind`, curried)
+-- ============================================================================
+fun with_unwind kind arg_expr cleanup_fn body = c.within do
+  frame:
+    var UnwindNode unw = [ prev = t_unwind, kind = u8 kind, arg = (ptr void) arg_expr ]
+    set_ref(t_unwind, ref unw)
+    on_exit do
+      set_ref(t_unwind, unw.prev)
+      cleanup_fn ()
+    end
+    body []
+  end
+end
+
+fun with_lock mu body = c.within do
+  let mp = as_ptr_arg mu
+  frame:
+    pthread_mutex_lock mp
+    with_unwind UNW_MUTEX mp (fun () do pthread_mutex_unlock mp end) body
+  end
+end
+
+fun with_file path mode body = c.within do
+  frame:
+    var (ptr FILE) fp = fopen(path, mode)
+    with_unwind UNW_FILE (ref fp) (fun () do
+      if fp != null then fclose fp; fp = null end
+    end) (fun _ do body [ fp = fp ] end)
+  end
+end
+
+fun with_heap_grow vec_ty cap body = c.within do
+  frame:
+    var g = grow_on HEAP vec_ty (i32 cap)
+    let free_cb = fun () do g:free () end
+    with_unwind UNW_FREE (ref (g.data)) free_cb (fun _ do body [ vec = ref g ] end)
+  end
+end
+
+fun with_saved_int slot new_val body = c.within do
+  let sp = as_ptr_arg slot
+  frame:
+    var SavedInt saved = [ slot = sp, old = sp[0] ]
+    sp[0] = int new_val
+    with_unwind UNW_RESTORE_INT (ref saved) (fun () do
+      (saved.slot)[0] = saved.old
+    end) body
+  end
+end
+
+fun with_saved_ptr slot_ptr new_val body = c.within do
+  let sp = slot_ptr
+  frame:
+    var (ptr void) old_v = null
+    memcpy(ref old_v, sp, sizeof (ptr void))
+    var SavedPtr saved = [ slot = (ptr void) sp, old = old_v ]
+    sp[0] = new_val
+    with_unwind UNW_RESTORE_PTR (ref saved) (fun () do
+      memcpy(saved.slot, ref (saved.old), sizeof (ptr void))
+    end) body
+  end
+end
+
+fun with_unlink path_ref body = c.within do
+  let pr = path_ref
+  frame:
+    with_unwind UNW_UNLINK pr (fun () do
+      if pr[0] != null then remove (pr[0]); pr[0] = null end
+    end) body
+  end
+end
+
+fun with_catch try_blk err_blk = c.within do
+  frame:
+    var CatchFrame cf = undef
+    vm_catch_enter (ref cf)
+    on_exit do vm_catch_leave (ref cf) end
+    if setjmp (cf.jb) != 0 then
+      vm_catch_restore (ref cf)
+      err_blk ()
+    else
+      try_blk ()
+    end
+  end
+end
+
+-- VM-only activities (used when `objs.h` / `vm.h` are included)
+fun with_root r body = c.within do
+  let rp = as_ptr_arg r
+  frame:
+    gc_push_roots rp
+    with_unwind UNW_ROOTS rp (fun () do gc_pop_roots () end) body
+  end
+end
+
+fun with_immortal body = c.within do
+  frame:
+    gc_immortal_begin ()
+    with_unwind UNW_IMMORTAL null (fun () do gc_immortal_end () end) body
+  end
+end
+
+fun install_vocab_words() = c.within do
+  use [
+    hash_map       = hash_map,
+    map_on         = map_on,
+    stable_pool    = stable_pool,
+    pool_on        = pool_on,
+    stable_bytes   = stable_bytes,
+    sbytes_on      = sbytes_on,
+    fnv1a_cstr     = fnv1a_cstr,
+    hash_int64     = hash_int64,
+    with_unwind    = with_unwind,
+    with_lock      = with_lock,
+    with_file      = with_file,
+    with_heap_grow = with_heap_grow,
+    with_saved_int = with_saved_int,
+    with_saved_ptr = with_saved_ptr,
+    with_unlink    = with_unlink,
+    with_catch     = with_catch,
+    with_root      = with_root,
+    with_immortal  = with_immortal
+  ]
+end
+
+fun install_standalone() = c.within do
+  c_arena.setup ()
+
+  include std.stdio
+  include std.setjmp
+  include std.pthread
+
+  type FILE = opaque
+  type jmp_buf = opaque
+  type pthread_mutex_t = opaque
+
+  extern fopen   = fun (path: cstr, mode: cstr): ptr FILE
+  extern fclose  = fun (fp: ptr FILE): int
+  extern remove  = fun (path: cstr): int
+  extern strcmp  = fun (a: cstr, b: cstr): int
+  extern strlen  = fun (s: cstr): usize
+  extern setjmp  = fun (env: jmp_buf): int
+  extern longjmp = fun (env: jmp_buf, val: int): void
+  let _pm_init    = ext_fn("pthread_mutex_init",    fun (ptr pthread_mutex_t, ptr void): int)
+  let _pm_destroy = ext_fn("pthread_mutex_destroy", fun (ptr pthread_mutex_t): int)
+  let _pm_lock    = ext_fn("pthread_mutex_lock",    fun (ptr pthread_mutex_t): int)
+  let _pm_trylock = ext_fn("pthread_mutex_trylock", fun (ptr pthread_mutex_t): int)
+  let _pm_unlock  = ext_fn("pthread_mutex_unlock",  fun (ptr pthread_mutex_t): int)
+  use [
+    pthread_mutex_init    = _pm_init,
+    pthread_mutex_destroy = _pm_destroy,
+    pthread_mutex_lock    = _pm_lock,
+    pthread_mutex_trylock = _pm_trylock,
+    pthread_mutex_unlock  = _pm_unlock
+  ]
+
+  enum UnwindKind = [
+    UNW_MUTEX       = 1,
+    UNW_FILE        = 2,
+    UNW_IMMORTAL    = 3,
+    UNW_ROOTS       = 4,
+    UNW_RESTORE_INT = 5,
+    UNW_RESTORE_PTR = 6,
+    UNW_UNLINK      = 7,
+    UNW_FREE        = 8,
+    UNW_FN          = 9
+  ]
+
+  struct UnwindNode = forward
+  complete UnwindNode [ prev = ptr UnwindNode, kind = u8, arg = ptr void ]
+
+  struct SavedInt    = [ slot = ptr int, old = int ]
+  struct SavedPtr    = [ slot = ptr void, old = ptr void ]
+  struct UnwindFnRec = [ fn = ptr (fun (ptr void): void), arg = ptr void ]
+
+  struct CatchFrame = [
+    jb           = jmp_buf,
+    prev_jmp     = ptr jmp_buf,
+    prev_err_unw = ptr UnwindNode,
+    entry_unw    = ptr UnwindNode,
+    cstk         = arr CStackMark 2
+  ]
+
+  emit_unwind_impl false false
+
+  static fun vm_throw_err(): void =
+    if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
+    abort ()
+  end
+
+  install_vocab_words ()
+end
+
+fun install() = c.within do
+  c_arena.setup_tls ()
+  install_vocab_words ()
+end
+
+let c_kit = [
+  hash_map           = hash_map,
+  map_on             = map_on,
+  stable_pool        = stable_pool,
+  pool_on            = pool_on,
+  stable_bytes       = stable_bytes,
+  sbytes_on          = sbytes_on,
+  fnv1a_cstr         = fnv1a_cstr,
+  hash_int64         = hash_int64,
+  with_unwind        = with_unwind,
+  with_lock          = with_lock,
+  with_file          = with_file,
+  with_heap_grow     = with_heap_grow,
+  with_saved_int     = with_saved_int,
+  with_saved_ptr     = with_saved_ptr,
+  with_unlink        = with_unlink,
+  with_catch         = with_catch,
+  with_root          = with_root,
+  with_immortal      = with_immortal,
+  emit_unwind_impl   = emit_unwind_impl,
+  install_vocab      = install_vocab_words,
+  install_standalone = install_standalone,
+  install            = install
+]

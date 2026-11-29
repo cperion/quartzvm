@@ -1,0 +1,64 @@
+-- t100: `type` word (same as `meta`, but enforces `@check` is set)
+
+-- 1. Named `type` with `@check`
+type Positive = def
+  fun @check(self, v) = v is int and v > 0
+end
+
+let p: Positive = 7
+print (p is Positive)
+print (-3 is Positive)
+print ("hi" is Positive)
+print (str Positive)
+
+-- 2. Anonymous `type` expression + typed function signature
+let Even = type [
+  @check = fun (self, v) do v is int and v % 2 == 0 end
+]
+fun dbl_pos(x: Positive): Even = x * 2
+print (dbl_pos 5)
+print (4 is Even)
+print (5 is Even)
+
+-- 3. `type` works like `meta` for attaching methods too
+type NonEmpty = def
+  fun @check(self, v) = v is table and v.n != nil and v.n > 0
+  fun label self = "n=" .. str (self.n)
+end
+let ne = NonEmpty [ n = 3 ]
+print (ne is NonEmpty)
+print (ne:label)
+print (meta.of ne == NonEmpty)
+
+-- 4. Nominal `type` (no `@check` needed -> fast `meta.of v == Point`) & `x is type`
+type Point = def
+  fun norm2 self = self.x * self.x + self.y * self.y
+end
+let pt = Point [ x = 3, y = 4 ]
+print (pt is Point)
+print (pt:norm2)
+print (str type)
+print (Positive is type)
+print (Even is type)
+print (int is type)
+print (Point is type)
+print (42 is type)
+print ([ a = 1 ] is type)
+
+-- 5. Generic / parameterized type constructor (`T: type -> type`)
+fun Option(T: type): type = type [
+  @check = fun (self, v) do v == nil or v is T end
+]
+let OptInt = Option int
+let o1: OptInt = 42
+let o2: OptInt = nil
+print (o1 is OptInt)
+print (o2 is OptInt)
+print ("nope" is OptInt)
+
+-- 6. Local shadowing still works
+let type_check = fun () do
+  let type = 99
+  type + 1
+end
+print (type_check ())

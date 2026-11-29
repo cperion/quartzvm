@@ -1,0 +1,575 @@
+-- vm/rt/gc.qz — Per-actor non-moving Immix mark-region GC + Dual S0/S1 scope stacks
+--
+-- Object sizes and mark/scope-stack tracing are generated from `ABI.OBJECTS`
+-- in `vm/spec/abi.qz` via one unified `trace_obj` helper.
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+c.unit gc = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.pthread
+  include std.stdlib
+  include std.string
+
+  define BLOCK_SIZE = lit(u32, "32768u")
+  define LINE_SIZE  = lit(u32, "128u")
+  define NLINES     = lit(u32, "256u")
+  define FIRST_LINE = lit(u32, "3u")
+  define MEDIUM_MAX = lit(u32, "8192u")
+
+  struct GcHeap = forward
+  struct Block = [
+    marks      = arr u8 NLINES,
+    free_lines = u32,
+    state      = u8,
+    owner      = ptr GcHeap
+  ]
+  static_assert(sizeof Block <= FIRST_LINE * LINE_SIZE, "block header too big")
+  enum BlockState = [ BS_FREE = 0, BS_RECYCLABLE = 1, BS_FULL = 2, BS_INUSE = 3 ]
+  struct Large = [ o = ptr ObjHeader, size = usize ]
+
+  -- Scope stacks S0/S1: bump pointers over persistent 32 KiB slab chains (b.owner == null)
+  struct SSlab = forward
+  complete SSlab [ b = Block, next = ptr SSlab, used_end = ptr u8 ]
+  static_assert(sizeof SSlab <= FIRST_LINE * LINE_SIZE, "scope slab header too big")
+
+  grow_vec BlockPtrs = ptr Block
+  grow_vec Larges    = Large
+  grow_vec ObjPtrs   = ptr ObjHeader
+
+  complete GcHeap [
+    blocks      = BlockPtrs,
+    freel       = BlockPtrs,
+    recyl       = BlockPtrs,
+    cur_block   = ptr Block,
+    cur_line    = u32,
+    over        = AllocState,
+    heap_limit  = u32,
+    epoch       = u8,
+    larges      = Larges,
+    large_bytes = usize,
+    mstack      = ObjPtrs,
+    roots_top   = ptr GcRoots,
+    is_main     = int,
+    data_slots  = u32
+  ]
+
+  export var (arr Val DATA_STACK_SLOTS) data_stack = undef
+  export var (arr CallFrame CALL_STACK_DEPTH) call_stack = undef
+  export tls_le var AllocState g_alloc = undef
+  export tls_le var (arr AllocState 2) g_sstk = undef
+  tls var (arr (ptr SSlab) 2) t_sbase = undef
+  export tls_le var u8 g_is_actor = 0
+  export tls var (ptr Val) t_data_stack = undef
+  export tls var (ptr CallFrame) t_call_stack = undef
+  tls var (ptr GcHeap) g_heap = null
+  var GcHeap main_heap = undef
+  var int g_loading = 0
+  tls var int t_immortal = 0
+  var ObjPtrs g_immortals = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
+  var pthread_mutex_t g_immortal_lock = PTHREAD_MUTEX_INITIALIZER
+
+  export var int gc_enabled = 1
+  export var int gc_stress = 0
+  export var int gc_audit = 0
+  export var GcStats gc_stats = zero
+  export var (ptr (fun (ptr (fun (Val): void)): void)) g_gc_extra_roots = null
+
+  -- Curried generation-time helpers
+  fun block_of p = (ptr Block) ((uintptr p) & ~(uintptr (BLOCK_SIZE - 1)))
+  fun sslab_of p = (ptr SSlab) (block_of (p - 1))
+  fun due h = usize (h.blocks.len) + h.large_bytes / usize BLOCK_SIZE >= usize (h.heap_limit)
+
+  fun bump_alloc a sz =
+    if a.cur != null and a.cur + sz <= a.limit then
+      let p = a.cur
+      a.cur = a.cur + sz
+      p
+    else null end
+  end
+
+  fun finish_small p roots = c.within do
+    if gc_stress != 0 and roots != null then set_ref(g_alloc.limit, g_alloc.cur) end
+    let h = (ptr ObjHeader) p
+    h.mark = 0; h.flags = 0
+    p
+  end
+
+  fun trace_obj o visit_obj visit_val = c.within do
+    switch o.type:
+      for obj in ABI.OBJECTS do
+        if obj.trace != nil then
+          case(lit(int, obj.name)) do obj.trace o visit_obj visit_val end
+        end
+      end
+    end
+  end
+
+  fun scan_roots r dstack =
+    if r.regs != null then
+      for i in range(0, int NREGS) do
+        if (r.mask & (u32 1 << i)) != 0 then visit_val (r.regs[i]) end
+      end
+      for i in range(0, int NREGS) do
+        if (r.rawmask & (u32 1 << i)) != 0 then visit_obj ((ptr ObjHeader) (uintptr (r.regs[i]))) end
+      end
+    end
+    if r.fp != null then
+      let top = r.fp + r.extent
+      var (ptr Val) s = dstack
+      for s < top do visit_val (s[0]); s = s + 1 end
+    end
+    nil
+  end
+
+  fun heap_init(h, is_main, data_slots) = c.within do
+    let hv = h; let mv = is_main; let ds = data_slots
+    memset(hv, 0, sizeof GcHeap)
+    hv.blocks = grow_on HEAP BlockPtrs 0
+    hv.freel  = grow_on HEAP BlockPtrs 0
+    hv.recyl  = grow_on HEAP BlockPtrs 0
+    hv.larges = grow_on HEAP Larges 0
+    hv.mstack = grow_on HEAP ObjPtrs 0
+    hv.heap_limit = 64
+    hv.epoch = 1
+    hv.is_main = mv
+    hv.data_slots = ds
+    nil
+  end
+
+  export fun gc_due(): int =
+    let h = g_heap
+    int (due h and (h.freel.len == 0 or h.large_bytes / usize BLOCK_SIZE >= usize (h.heap_limit)))
+  end
+
+  export fun gc_set_loading(v: int): void =
+    g_loading = v
+  end
+
+  export fun gc_immortal_begin(): void =
+    t_immortal = t_immortal + 1
+  end
+
+  export fun gc_immortal_end(): void =
+    t_immortal = t_immortal - 1
+  end
+
+  fun alloc_immortal size = c.within do
+    let sv = size
+    let o = (ptr ObjHeader) (aligned_alloc(16, usize ((sv + 15) & ~(u32 15))))
+    oom_check o
+    o.mark = 0
+    o.flags = u8 OF_IMMORTAL
+    with_lock (ref g_immortal_lock):
+      g_immortals:push o
+    end
+    o
+  end
+
+  fun new_sslab () = c.within do
+    let sl = (ptr SSlab) (aligned_alloc(usize BLOCK_SIZE, usize BLOCK_SIZE))
+    oom_check sl
+    memset(sl, 0, sizeof SSlab)
+    sl
+  end
+
+  fun sstack_init () = c.within do
+    for k in range(0, 2) do
+      let sl = new_sslab ()
+      t_sbase[k] = sl
+      g_sstk[k].cur   = (ptr u8) sl + FIRST_LINE * LINE_SIZE
+      g_sstk[k].limit = (ptr u8) sl + BLOCK_SIZE
+    end
+    nil
+  end
+
+  export fun gc_init(): void =
+    t_data_stack = data_stack
+    t_call_stack = call_stack
+    heap_init(ref main_heap, 1, DATA_STACK_SLOTS)
+    g_heap = ref main_heap
+    g_alloc.cur = null; g_alloc.limit = null
+    sstack_init ()
+  end
+
+  export fun gc_thread_init(): void =
+    let dslots = u32 65536
+    let cslots = u32 4096
+    t_data_stack = (ptr Val) (calloc(usize dslots, sizeof Val))
+    t_call_stack = (ptr CallFrame) (calloc(usize cslots, sizeof CallFrame))
+    if t_data_stack == null or t_call_stack == null then fprintf(stderr, "out of memory\n"); exit 3 end
+    let h = (ptr GcHeap) (malloc (sizeof GcHeap))
+    oom_check h
+    heap_init(h, 0, dslots)
+    g_heap = h
+    g_is_actor = 1
+    g_alloc.cur = null; g_alloc.limit = null
+    sstack_init ()
+  end
+
+  noreturn export fun vm_error_actor_global(): void =
+    vm_error "actor: cannot access a mutable global (pass state via messages, or use a const global)"
+  end
+
+  export fun gc_thread_destroy(): void =
+    let h = g_heap
+    if h != null and h.is_main == 0 then
+      for b in h.blocks do free b end
+      for lg in h.larges do free (lg.o) end
+      h.blocks:free (); h.freel:free (); h.recyl:free ()
+      h.larges:free (); h.mstack:free (); free h
+      free t_data_stack; free t_call_stack
+      for k in range(0, 2) do
+        var (ptr SSlab) sl = t_sbase[k]
+        for sl != null do let nx = sl.next; free sl; sl = nx end
+        t_sbase[k] = null; g_sstk[k].cur = null; g_sstk[k].limit = null
+      end
+      cstk_thread_destroy ()
+      g_heap = null; t_data_stack = null; t_call_stack = null
+      g_alloc.cur = null; g_alloc.limit = null
+    end
+  end
+
+  static fun new_block(h: ptr GcHeap): ptr Block =
+    let b = (ptr Block) (aligned_alloc(usize BLOCK_SIZE, usize BLOCK_SIZE))
+    oom_check b
+    memset(b, 0, sizeof Block)
+    b.state = u8 BS_FREE; b.owner = h
+    h.blocks:push b
+    h.freel:reserve (h.blocks.len)
+    h.recyl:reserve (h.blocks.len)
+    if h.is_main != 0 then
+      gc_stats.blocks = u64 (h.blocks.len)
+      if u64 (h.blocks.len) > gc_stats.max_blocks then gc_stats.max_blocks = u64 (h.blocks.len) end
+    end
+    b
+  end
+
+  fun obj_size h = c.within do
+    let hv = h
+    var u32 sz = u32 0
+    switch hv.type:
+      for obj in ABI.OBJECTS do
+        case(lit(int, obj.name)) do sz = obj.size hv end
+      end
+      default do sz = u32 0 end
+    end
+    sz
+  end
+
+  fun next_hole(b, line, a) = c.within do
+    let bv = b; let lp = line; let ap = a
+    var u32 l = lp[0]
+    for l < NLINES and bv.marks[l] != 0 do l = l + 1 end
+    var int ok = 0
+    if l >= NLINES then
+      lp[0] = NLINES
+    else
+      var u32 e = l
+      for e < NLINES and bv.marks[e] == 0 do e = e + 1 end
+      ap.cur   = (ptr u8) bv + l * LINE_SIZE
+      ap.limit = (ptr u8) bv + e * LINE_SIZE
+      lp[0] = e
+      ok = 1
+    end
+    ok
+  end
+
+  fun take_free h = c.within do
+    let hv = h
+    var (ptr Block) b = null
+    if hv.freel.len != 0 then
+      b = hv.freel:pop ()
+      memset(b.marks, 0, usize NLINES)
+      b.state = u8 BS_INUSE
+    end
+    b
+  end
+
+  static fun alloc_large(h: ptr GcHeap, size: u32): ptr void =
+    let o = (ptr ObjHeader) (aligned_alloc(16, usize ((size + 15) & ~(u32 15))))
+    oom_check o
+    var Large lg = [ o = o, size = usize size ]
+    h.larges:push lg
+    h.large_bytes = h.large_bytes + usize size
+    if h.is_main != 0 then gc_stats.large = gc_stats.large + 1 end
+    o
+  end
+
+  export fun gc_alloc(size: u32, roots: ptr GcRoots): ptr void =
+    let h = g_heap
+    size = (size + 7) & ~(u32 7)
+    if t_immortal != 0 then return alloc_immortal size end
+    if h.is_main != 0 then gc_stats.bytes_alloc = gc_stats.bytes_alloc + u64 size end
+    let can_gc = gc_enabled != 0 and t_gc_disabled == 0
+    var int collected = 0
+    if roots != null and can_gc and gc_stress != 0 then
+      gc_collect roots
+      collected = 1
+    end
+    if size > MEDIUM_MAX then
+      if collected == 0 and roots != null and can_gc and due h then gc_collect roots end
+      let o = (ptr ObjHeader) (alloc_large(h, size))
+      o.mark = 0; o.flags = u8 OF_LARGE
+      return o
+    end
+    for forever do
+      var (ptr void) p = null
+      if size > LINE_SIZE then
+        p = bump_alloc (ref (h.over)) size
+        if p != null then
+          ((ptr ObjHeader) p).mark = 0; ((ptr ObjHeader) p).flags = 0
+          return p
+        end
+      else
+        p = bump_alloc (ref g_alloc) size
+        if p != null then return finish_small p roots end
+        for h.cur_block != null do
+          if next_hole(h.cur_block, ref (h.cur_line), ref g_alloc) == 0 then break () end
+          p = bump_alloc (ref g_alloc) size
+          if p != null then return finish_small p roots end
+        end
+      end
+      if size <= LINE_SIZE and h.recyl.len != 0 then
+        h.cur_block = h.recyl:pop ()
+        h.cur_block.state = u8 BS_INUSE
+        h.cur_line = FIRST_LINE
+        continue ()
+      end
+      if collected == 0 and roots != null and can_gc and due h and h.freel.len == 0 then
+        gc_collect roots; collected = 1; continue ()
+      end
+      var (ptr Block) b = take_free h
+      if b == null then b = new_block h; b.state = u8 BS_INUSE end
+      if size > LINE_SIZE then
+        h.over.cur   = (ptr u8) b + FIRST_LINE * LINE_SIZE
+        h.over.limit = (ptr u8) b + BLOCK_SIZE
+      else
+        h.cur_block = b; h.cur_line = FIRST_LINE
+      end
+    end
+    null
+  end
+
+  export fun gc_push_roots(r: ptr GcRoots): void =
+    if g_heap == null then return end
+    r.prev = g_heap.roots_top
+    g_heap.roots_top = r
+  end
+
+  export fun gc_pop_roots(): void =
+    if g_heap != null and g_heap.roots_top != null then
+      g_heap.roots_top = g_heap.roots_top.prev
+    end
+  end
+
+  export fun gc_clear_roots(): void =
+    if g_heap != null then g_heap.roots_top = null end
+  end
+
+  export fun gc_roots_mark(): ptr GcRoots =
+    if g_heap == null then return null end
+    g_heap.roots_top
+  end
+
+  export fun gc_roots_reset(p: ptr GcRoots): void =
+    if g_heap != null then g_heap.roots_top = p end
+  end
+
+  attr("preserve_all") export fun vm_salloc(k: u32, size: u32): ptr void =
+    let st = ref (g_sstk[k])
+    let sl = sslab_of (st.cur)
+    sl.used_end = st.cur
+    if sl.next == null then sl.next = new_sslab () end
+    let nx = sl.next
+    let p = (ptr u8) nx + FIRST_LINE * LINE_SIZE
+    st.cur = p + size; st.limit = (ptr u8) nx + BLOCK_SIZE
+    p
+  end
+
+  export fun vm_sexit_audit(k: u32, saved: ptr u8): void =
+    let st = ref (g_sstk[k])
+    var (ptr u8) p = saved
+    var (ptr SSlab) sl = sslab_of saved
+    let top = sslab_of (st.cur)
+    for sl != top do
+      memset(p, 221, usize (sl.used_end - p))
+      sl = sl.next
+      p = (ptr u8) sl + FIRST_LINE * LINE_SIZE
+    end
+    if st.cur > p then memset(p, 221, usize (st.cur - p)) end
+    st.cur = saved; st.limit = (ptr u8) (sslab_of saved) + BLOCK_SIZE
+  end
+
+  export fun gc_sstack_mark(out: ptr (ptr u8)): void =
+    out[0] = g_sstk[0].cur; out[1] = g_sstk[1].cur
+  end
+
+  export fun gc_sstack_reset(saved: ptr (ptr u8)): void =
+    for k in range(0, 2) do
+      if gc_audit != 0 and g_sstk[k].cur != saved[k] then
+        vm_sexit_audit(u32 k, saved[k])
+      else
+        g_sstk[k].cur   = saved[k]
+        g_sstk[k].limit = (ptr u8) (sslab_of (saved[k])) + BLOCK_SIZE
+      end
+    end
+  end
+
+  fun sstack_trace () = c.within do
+    for k in range(0, 2) do
+      let top = sslab_of (g_sstk[k].cur)
+      var (ptr SSlab) sl = t_sbase[k]
+      for sl != null do
+        let e = select(sl == top, g_sstk[k].cur, sl.used_end)
+        var (ptr u8) p = (ptr u8) sl + FIRST_LINE * LINE_SIZE
+        for p < e do
+          let o = (ptr ObjHeader) p
+          trace_obj o visit_obj visit_val
+          let sz = obj_size o
+          p = p + ((sz + 7) & ~(u32 7))
+        end
+        if sl == top then break () end
+        sl = sl.next
+      end
+    end
+    nil
+  end
+
+  export fun vm_alloc_slow(size: u32, regs: ptr Val, fp: ptr Val, extent: u32, mask: u32, rawmask: u32): ptr void =
+    var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = extent, rawmask = rawmask, prev = null ]
+    gc_alloc(size, ref r)
+  end
+
+  fun mark_lines(o, size) = c.within do
+    let ov = o; let sv = size
+    let b = block_of ov
+    let off = uintptr ov - uintptr b
+    let l0 = u32 (off / usize LINE_SIZE)
+    let l1 = u32 ((off + usize sv - 1) / usize LINE_SIZE)
+    for l in range(l0, l1 + 1) do b.marks[l] = 1 end
+    nil
+  end
+
+  fun owns_large(h, o) = c.within do
+    let hv = h; let ov = o
+    var int found = 0
+    for lg in hv.larges do
+      if lg.o == ov then found = 1; break () end
+    end
+    found
+  end
+
+  static fun visit_obj(o: ptr ObjHeader): void =
+    let h = g_heap
+    if (o.flags & u8 OF_IMMORTAL) != 0 then return end
+    if (o.flags & u8 OF_LARGE) != 0 then
+      if owns_large(h, o) == 0 then return end
+    else
+      if (block_of o).owner != h then return end
+    end
+    if o.mark == h.epoch then return end
+    o.mark = h.epoch
+    if (o.flags & u8 OF_LARGE) == 0 then
+      let sz = obj_size o
+      mark_lines(o, sz)
+    end
+    h.mstack:push o
+  end
+
+  static fun visit_val(v: Val): void =
+    if is_ptr v then visit_obj (as_hdr v) end
+  end
+
+  export fun gc_collect(roots: ptr GcRoots): void =
+    let h = g_heap
+    if h.is_main != 0 then gc_stats.collections = gc_stats.collections + 1 end
+    h.epoch = u8 (select(h.epoch == 255, 1, int (h.epoch) + 1))
+    for b in h.blocks do memset(b.marks, 0, usize NLINES) end
+    let dstack = t_data_stack
+    let cstack = t_call_stack
+
+    if roots != null then scan_roots roots dstack end
+    var (ptr GcRoots) r = h.roots_top
+    for r != null do scan_roots r dstack; r = r.prev end
+
+    if g_vm.cf != null then
+      var (ptr CallFrame) cf = ref (cstack[1])
+      for cf <= g_vm.cf do
+        if cf.closure != null then visit_obj (ref (cf.closure.h)) end
+        cf = cf + 1
+      end
+    end
+    for i in range(u32 1, g_vm.nrets) do
+      if i < 8 then visit_val (g_vm.rets[i]) end
+    end
+    if h.is_main != 0 then
+      if g_prog != null then
+        for i in range(u32 0, g_prog.nglobals) do visit_val (g_globals[i]) end
+        for k in range(0, g_prog.nprotos) do
+          let q = g_prog.protos[k]
+          if q.closure != null then visit_obj (ref (q.closure.h)) end
+          for i in range(u32 0, q.nconsts) do visit_val (q.consts[i]) end
+        end
+      end
+      shape_trace visit_val
+    end
+    with_lock (ref g_immortal_lock):
+      for im in g_immortals do h.mstack:push im end
+    end
+    sstack_trace ()
+    if g_gc_extra_roots != null then g_gc_extra_roots visit_val end
+
+    -- Drain mark stack via ABI.OBJECTS
+    for h.mstack.len != 0 do
+      let o = h.mstack:pop ()
+      trace_obj o visit_obj visit_val
+    end
+
+    -- Immix line-granularity sweep
+    h.freel:clear (); h.recyl:clear ()
+    var u32 used = 0
+    for b in h.blocks do
+      var u32 marked = 0
+      for l in range(FIRST_LINE, NLINES) do
+        if b.marks[l] != 0 then marked = marked + 1 end
+      end
+      b.free_lines = NLINES - FIRST_LINE - marked
+      if marked == 0 then
+        b.state = u8 BS_FREE
+        h.freel:push b
+      else
+        used = used + 1
+        if b.free_lines != 0 then
+          b.state = u8 BS_RECYCLABLE
+          h.recyl:push b
+        else
+          b.state = u8 BS_FULL
+        end
+      end
+    end
+    var i32 keep = 0
+    var usize live_large = 0
+    for i in range(i32 0, h.larges.len) do
+      if h.larges[i].o.mark == h.epoch then
+        live_large = live_large + h.larges[i].size
+        h.larges[keep] = h.larges[i]; keep = keep + 1
+      else
+        free (h.larges[i].o)
+      end
+    end
+    h.larges:trunc keep
+    h.large_bytes = live_large
+    let live = used + u32 (live_large / usize BLOCK_SIZE)
+    h.heap_limit = select(live * 2 > 64, live * 2, u32 64)
+    h.cur_block = null; h.cur_line = NLINES
+    g_alloc.cur = null; g_alloc.limit = null
+    h.over.cur = null; h.over.limit = null
+  end
+end
+
+write_cli_unit gc

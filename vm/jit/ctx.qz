@@ -1,0 +1,295 @@
+-- vm/jit/ctx.qz — JIT Types, Stencil/RT Bindings, Unified `JitCtx` & Arena Metadata
+--
+-- Holds all stencil/hole descriptors, abstract `Slot`/`JitState` types, `VMap`
+-- (`hash_map`), `MetaChunks`/`InlineSpans`/`ProfRecs` (`grow_vec`), embedded
+-- `stencils.bin`, `FHOME[11]`, and inline-span helpers.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.jit_spec
+
+let TARGET = [ name = "target", sym = "H_TARGET", stub = "t_stub",  code = "t_code"  ]
+let BAIL   = [ name = "bail",   sym = "H_BAIL",   stub = "b_stub",  code = "b_code"  ]
+let BAIL2  = [ name = "bail2",  sym = "H_BAIL2",  stub = "b2_stub", code = "b2_code" ]
+let SITES  = [ TARGET, BAIL, BAIL2 ]
+
+fun emit_ctx () = c.within do
+  include local.vm
+  include std.stdlib
+  include std.string
+  include std.sys.mman
+  include std.time
+  include std.pthread
+
+  struct StencilDesc = [ off = u32, len = u32, strip = u8, hole0 = u32, nholes = u32 ]
+  enum RelocKind = [ RK_ABS64 = 0, RK_PC32 = 1, RK_ABS32 = 2, RK_ABS32S = 3, RK_WORD = 4, RK_TPOFF32 = 5 ]
+  struct StencilHole = [ off = u32, kind = u8, sym = u8, add = i32 ]
+  enum HoleSym = [ H_NEXT = 0, H_TARGET = 1, H_BAIL = 2, H_A = 3, H_B = 4, H_C = 5, H_K64 = 6, H_K64B = 7, H_BAIL2 = 8 ]
+
+  fun any_site acc sym i = if i == SITES.len then acc else any_site (acc or sym == c.name (SITES[i].sym)) sym (i + 1) end
+  fun is_site sym = any_site (sym == c.name (SITES[0].sym)) sym 1
+
+  enum SlotKind = [ K_DEAD = 0, K_DYN = 1, K_TYPED = 2, K_SHAPE = 3, K_CLOSURE = 4, K_CONST = 5, K_VCLO = 6, K_ALIAS = 7, K_VVIEW = 8 ]
+  enum RepKind  = [ REP_BOX = 0, REP_INT = 1, REP_PTR = 2, REP_F = 3 ]
+  enum StubKind = [ SK_EDGE = 0, SK_PEEK = 1, SK_OVERFLOW = 2, SK_RETURN = 3, SK_ENTRY = 4, SK_ERR_CALL = 5, SK_ERR_ARITY = 6 ]
+
+  define CAP              = 255
+  define MAX_INLINE_WORDS = 64
+  define NLOC             = 64
+  define MAX_STUB_SITES   = 16
+  define MAX_VCLOS        = 8
+  define MAX_VCLO_UPVS    = 8
+  define MAX_KSHAPES      = 8
+  define UBUF_CAP         = 8
+  define MAX_INLINE_DEPTH = 4
+  define MAX_SELF_INLINE  = 4
+  define IVER_BITS        = 16
+
+  struct JitStats = [
+    versions = u64, stubs = u64, peeks = u64, overflows = u64, inlined = u64,
+    resolves = u64, generic = u64, inplace = u64, capped = u64, words = u64,
+    ns = u64, splits = u64, vclo_new = u64, vclo_mat = u64, fused = u64
+  ]
+  union SlotVal = [ val = Val, shape = u32 ]
+  struct Slot = [ kind = u8, tag = u8, src = u8, rep = u8, fresh = u8, u = SlotVal ]
+  static_assert(sizeof Slot == 16, "Slot should be 16 bytes")
+
+  struct VClo = [ proto_id = u16, nupv = u8, used = u8, upv = arr Slot 8 ]
+  struct KShape = [ obj = u64, shape = u32 ]
+  struct IFrame = [
+    ret_pc = u32, proto = ptr Proto, bias = u8, clo_slot = u8, vspill = u8,
+    clo_vclo = i8, ret_dst = i8, ret_depth = u8, wsave = u8,
+    smask = u8, cmask = u8, nsave = u8, sslot = arr u8 8, clo_const = Val,
+    loc = arr Slot 64, saved = arr Slot 8
+  ]
+  struct JitState = [
+    s = arr Slot 11, loc = arr Slot 64, ret = arr Slot 8,
+    depth = u8, sloc = arr u8 11, idepth = u8, bias = u8, vspill = u8,
+    entry = u8, clo_slot = u8, nksh = u8, nvclos = u8,
+    clo_vclo = i8, last_nrets = i8,
+    ksh = arr KShape 8, clo_const = Val, proto = ptr Proto, pc = u32,
+    vclos = arr VClo 8, istack = arr IFrame 4
+  ]
+  struct StubInfo = [
+    kind = u8, nsites = u8, aux = u8, aux2 = u8,
+    code = ptr u8, result = ptr u8, site0 = Site, more_sites = ptr Site,
+    entry_proto = ptr Proto, js = JitState
+  ]
+  fun pending_fields () =
+    let fs = [ [ name = "id", val = int ], [ name = "hv", val = arr u64 9 ] ]
+    for k in SITES do fs:push [ name = k.stub, val = ptr StubInfo ] end
+    for k in SITES do fs:push [ name = k.code, val = ptr (const void) ] end
+    fs
+  end
+  struct PendingOp = pending_fields ()
+  struct Ctx = [
+    js = ptr JitState, peek = ptr (const Val), force_dbl = int,
+    pre = JitState, bail = ptr StubInfo, ovf = ptr StubInfo,
+    ended = int, jumped = int, block_start = int
+  ]
+  struct InlineSpan = [ lo = uintptr, hi = uintptr, n = u8, chain = arr (ptr (const Proto)) 4 ]
+  struct ProfRec = [
+    ip = ptr (const u64), next_ip = ptr (const u64), id = int, prev_idx = i32,
+    is_leader = u8, hits = u64, fall_hits = u64, fall2_hits = u64
+  ]
+  struct ProfAgg = [ key = arr char 160, hits = u64, ng = int, nf = int ]
+
+  struct VKey = [ p = ptr (const u8), len = u16, hash = u32 ]
+  hash_map VMap = [
+    key  = VKey,
+    val  = ptr u8,
+    hash = fun k do k.hash end,
+    eq   = fun a b do a.hash == b.hash and a.len == b.len and memcmp(a.p, b.p, usize (a.len)) == 0 end
+  ]
+  grow_vec MetaChunks  = ptr u8
+  grow_vec InlineSpans = InlineSpan
+  grow_vec ProfRecs    = ProfRec
+  grow_vec Bytes       = u8
+
+  raw.decl "#include \"stencils_gen.h\""
+  raw.decl "_Static_assert(ST_COUNT == UOP__COUNT, \"stencil table and micro-op table disagree\");"
+  raw.decl "__asm__(\".section .rodata\\n.balign 16\\n.globl st_code\\nst_code:\\n.incbin \\\"stencils.bin\\\"\\n.previous\\n\");"
+  raw.decl "extern const uint8_t st_code[];"
+  raw.decl "#define RT_COUNT_X(n) + 1"
+  raw.decl "static void* rt_addr[0 RT_SYM_LIST(RT_COUNT_X)];"
+  raw.decl "void rt_init_addrs(void) {\n  int i = 0;\n#define ADDR_OF(n) rt_addr[i++] = (void*)&n;\n  RT_SYM_LIST(ADDR_OF)\n#undef ADDR_OF\n}"
+  raw.decl "extern Val VM_CC vm_prof_tramp(VM_IARGS);"
+
+  let st_desc  = raw.lval(ptr (const StencilDesc), "st_desc")
+  let st_holes = raw.lval(ptr (const StencilHole), "st_holes")
+  let rt_addr  = raw.lval(ptr (ptr void), "rt_addr")
+
+  export var int jit_nofacts     = 0
+  export var int jit_nosuper     = 0
+  export var int jit_profile     = 0
+  export var int jit_tier        = 0
+  export var int jit_trace       = 0
+  export var int jit_ready       = 0
+  export var int jit_self_inline = MAX_SELF_INLINE
+
+  -- `FHOME` MUST remain a file-scope C variable (`vm/spec/jit_spec.qz` references `FHOME` by name)
+  var (arr (const i8) 11) FHOME = [ 0, 1, 2, 3, 4, -1, -1, -1, 5, 6, 7 ]
+  var (arr (const int) 10) guard_of_tag = [ 0, UOP_GUARD_INT, UOP_GUARD_DBL, UOP_GUARD_NIL, UOP_GUARD_BOOL, UOP_GUARD_CLOSURE, UOP_GUARD_TABLE, UOP_GUARD_GROW, UOP_GUARD_ACTOR, UOP_GUARD_CPTR ]
+  var (arr (const int) 8) sym_of_opbit = [ H_A, H_B, H_C, H_K64, H_K64B, H_TARGET, H_BAIL, H_BAIL2 ]
+
+  struct JitCtx = [
+    inited = int,
+    st = JitStats,
+    meta_cur = ptr u8, meta_end = ptr u8,
+    meta_chunks = MetaChunks,
+    vmap = VMap,
+    vcache_ptr = ptr (const JitState),
+    vcache_hash = u64, vcache_len = usize,
+    vcache_buf = arr u8 8192,
+    iver = arr u8 65536,
+    prof_next_leader = int,
+    code_base = ptr u8, code_cur = ptr u8, code_end = ptr u8,
+    stub_base = ptr u8, stub_cur = ptr u8, stub_end = ptr u8,
+    ecur = ptr (ptr u8), eend = ptr (ptr u8),
+    dry = int, dry_writes = u32,
+    error_stack_code = ptr u8, error_type_code = ptr u8, error_bounds_code = ptr u8,
+    micro_int_cur = ptr u8, micro_int_end = ptr u8,
+    sites = arr Site 16, nsites = int,
+    main_tls_base = uintptr,
+    ubuf = arr PendingOp 8, unbuf = int,
+    edge_live = u8, edge_llive = u64, edge_rlive = u8,
+    inline_spans = InlineSpans,
+    cur_inline_n = u8, cur_inline_chain = arr (ptr (const Proto)) 4,
+    err_inline_n = u8, err_inline_chain = arr (ptr (const Proto)) 4,
+    prof_recs = ProfRecs,
+    prof_total = u64,
+    prof_last_next = ptr (const u64),
+    prof_last_idx = i32,
+    prof_last_fell = int
+  ]
+
+  var pthread_mutex_t g_jit_mu = PTHREAD_MUTEX_INITIALIZER
+  var JitCtx g_jit = zero
+
+  fun jit_ctx_ensure () = c.within do
+    if g_jit.inited == 0 then
+      g_jit.inited = 1
+      g_jit.meta_chunks.stk    = i32 (-1)
+      g_jit.vmap.entries.stk   = i32 (-1)
+      g_jit.inline_spans.stk   = i32 (-1)
+      g_jit.prof_recs.stk      = i32 (-1)
+      g_jit.ecur               = ref (g_jit.code_cur)
+      g_jit.eend               = ref (g_jit.code_end)
+      g_jit.edge_live          = u8 255
+      g_jit.edge_llive         = lit(u64, "~0ULL")
+      g_jit.edge_rlive         = u8 255
+      g_jit.prof_last_idx      = i32 (-1)
+    end
+    nil
+  end
+
+  use [
+    TARGET = TARGET, BAIL = BAIL, BAIL2 = BAIL2, SITES = SITES,
+    any_site = any_site, is_site = is_site,
+    st_desc = st_desc, st_holes = st_holes, rt_addr = rt_addr
+  ]
+
+  noreturn static fun fatal(m: cstr): void =
+    fprintf(stderr, "jit: %s\n", m); exit 3
+  end
+
+  fun nsnow () = c.within do
+    var timespec t = undef
+    clock_gettime(CLOCK_MONOTONIC, ref t)
+    u64 (t.tv_sec) * lit(u64, "1000000000ull") + u64 (t.tv_nsec)
+  end
+
+  fun tls_base () = c.within do
+    var uintptr b = 0
+    raw.stmt "__asm__(\"mov %%fs:0, %0\" : \"=r\"(b));"
+    b
+  end
+
+  fun jit_alloc n = c.within do
+    jit_ctx_ensure ()
+    let nv = (n + usize 7) & (~usize 7)
+    if g_jit.meta_cur == null or (uintptr (g_jit.meta_end) - uintptr (g_jit.meta_cur)) < uintptr nv then
+      let chunk = select(nv > (usize 1 << 20), nv, usize 1 << 20)
+      let p = (ptr u8) (malloc chunk)
+      if p == null then fatal "out of memory" end
+      g_jit.meta_chunks:push p
+      g_jit.meta_cur = p
+      g_jit.meta_end = p + chunk
+    end
+    let p = (ptr void) (g_jit.meta_cur)
+    g_jit.meta_cur = g_jit.meta_cur + nv
+    p
+  end
+
+  raw.decl "static void ubuf_flush(void);"
+
+  fun copy_inline_chain_to js dst_n dst_arr =
+    var u8 n = js.idepth
+    if n > u8 MAX_INLINE_DEPTH then n = u8 MAX_INLINE_DEPTH end
+    c.set_ref(dst_n, n)
+    if n != u8 0 then
+      dst_arr[0] = js.proto
+      for i in range(u8 1, n) do dst_arr[i] = js.istack[int n - int i].proto end
+    end
+  end
+
+  fun inline_span_sync js = c.within do
+    let jsp = js
+    var u8 n = jsp.idepth
+    if n > u8 MAX_INLINE_DEPTH then n = u8 MAX_INLINE_DEPTH end
+    var int same_ch = int (n == g_jit.cur_inline_n)
+    if same_ch != 0 and n != u8 0 then
+      if g_jit.cur_inline_chain[0] != jsp.proto then same_ch = 0 end
+      for i in range(u8 1, n) do
+        if g_jit.cur_inline_chain[i] != jsp.istack[int n - int i].proto then same_ch = 0; break () end
+      end
+    end
+    if same_ch == 0 then
+      ubuf_flush ()
+      copy_inline_chain_to jsp (g_jit.cur_inline_n) (g_jit.cur_inline_chain)
+    end
+    nil
+  end
+
+  fun inline_span_record(lo, hi) = c.within do
+    let lov = lo; let hiv = hi
+    jit_ctx_ensure ()
+    var int merged = 0
+    if g_jit.inline_spans.len > i32 0 then
+      let prev = ref (g_jit.inline_spans.data[g_jit.inline_spans.len - i32 1])
+      if prev.hi == lov and prev.n == g_jit.cur_inline_n then
+        var int ok = 1
+        for i in range(u8 0, g_jit.cur_inline_n) do
+          if prev.chain[i] != g_jit.cur_inline_chain[i] then ok = 0; break () end
+        end
+        if ok != 0 then prev.hi = hiv; merged = 1 end
+      end
+    end
+    if merged == 0 then
+      var InlineSpan sp = zero
+      sp.lo = lov; sp.hi = hiv; sp.n = g_jit.cur_inline_n
+      for i in range(u8 0, g_jit.cur_inline_n) do sp.chain[i] = g_jit.cur_inline_chain[i] end
+      g_jit.inline_spans:push sp
+    end
+    nil
+  end
+
+  fun inline_span_rewind pc = c.within do
+    let pcv = pc
+    for g_jit.inline_spans.len > i32 0 and g_jit.inline_spans.data[g_jit.inline_spans.len - i32 1].lo >= pcv do
+      g_jit.inline_spans.len = g_jit.inline_spans.len - i32 1
+    end
+    if g_jit.inline_spans.len > i32 0 and g_jit.inline_spans.data[g_jit.inline_spans.len - i32 1].hi > pcv then
+      g_jit.inline_spans.data[g_jit.inline_spans.len - i32 1].hi = pcv
+    end
+    nil
+  end
+
+  use [
+    copy_inline_chain_to = copy_inline_chain_to,
+    jit_ctx_ensure = jit_ctx_ensure, nsnow = nsnow, tls_base = tls_base, jit_alloc = jit_alloc,
+    inline_span_sync = inline_span_sync, inline_span_record = inline_span_record, inline_span_rewind = inline_span_rewind
+  ]
+end

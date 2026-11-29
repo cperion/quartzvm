@@ -23,7 +23,7 @@ end
 
 -- ---- som.Vector (1-indexed storage matching AWFY Lua) ----
 let VEC_INIT = 10
-meta Vector = def
+type Vector = def
   fun new(cls, size) =
     let cap = if size == nil then 0 else size end
     let st = if cap > 0 then grow.val (cap + 1) else nil end
@@ -173,7 +173,7 @@ meta Vector = def
 end
 
 -- ---- som.IdentityDictionary ----
-meta IdEntry = def
+type IdEntry = def
   fun new(cls, hash, key, value, next) =
     cls [hash = hash, key = key, value = value, next = next]
   end
@@ -182,7 +182,7 @@ meta IdEntry = def
   end
 end
 
-meta IdentityDictionary = def
+type IdentityDictionary = def
   fun new(cls, size) =
     let cap = if size == nil then 16 else size end
     cls [buckets = grow.val (cap + 1), cap = cap, size = 0]
@@ -303,7 +303,7 @@ meta IdentityDictionary = def
 end
 
 -- ---- DeltaBlue classes ----
-meta Sym = def
+type Sym = def
   fun new(cls, h) = cls [hash = h]
   fun custom_hash self = self.hash
 end
@@ -327,7 +327,7 @@ STRENGTH_TABLE:at_put(DEFAULT,                 0)
 STRENGTH_TABLE:at_put(WEAK_DEFAULT,          500)
 STRENGTH_TABLE:at_put(ABSOLUTE_WEAKEST,    10000)
 
-meta Strength = def
+type Strength = def
   fun new(cls, sym) =
     cls [symbolic_value = sym, arithmetic_value = STRENGTH_TABLE:at sym]
   end
@@ -348,7 +348,7 @@ let STR_ABSOLUTE_STRONGEST = strength_of ABSOLUTE_STRONGEST
 let STR_ABSOLUTE_WEAKEST   = strength_of ABSOLUTE_WEAKEST
 let STR_REQUIRED           = strength_of REQUIRED
 
-meta AbstractConstraint = def
+type AbstractConstraint = def
   fun build(self, strength_sym) =
     self.strength = strength_of strength_sym
   end
@@ -400,7 +400,7 @@ let DIR_NONE = 0
 let DIR_FWD  = 1
 let DIR_BWD  = 2
 
-meta BinaryConstraint = def
+type BinaryConstraint = def
   ..AbstractConstraint
   fun build_bin(self, v1, v2, strength) =
     self.strength = strength_of strength
@@ -480,7 +480,7 @@ meta BinaryConstraint = def
   end
 end
 
-meta UnaryConstraint = def
+type UnaryConstraint = def
   ..AbstractConstraint
   fun build_un(self, v, strength, planner) =
     self.strength = strength_of strength
@@ -516,7 +516,7 @@ meta UnaryConstraint = def
   end
 end
 
-meta EditConstraint = def
+type EditConstraint = def
   ..UnaryConstraint
   fun new(cls, v, strength, planner) =
     let obj = cls [strength = nil, output_ = nil, satisfied = false]
@@ -527,7 +527,7 @@ meta EditConstraint = def
   fun execute self = nil
 end
 
-meta StayConstraint = def
+type StayConstraint = def
   ..UnaryConstraint
   fun new(cls, v, strength, planner) =
     let obj = cls [strength = nil, output_ = nil, satisfied = false]
@@ -537,7 +537,7 @@ meta StayConstraint = def
   fun execute self = nil
 end
 
-meta EqualityConstraint = def
+type EqualityConstraint = def
   ..BinaryConstraint
   fun new(cls, var1, var2, strength, planner) =
     let obj = cls [strength = nil, v1 = nil, v2 = nil, direction = DIR_NONE]
@@ -554,7 +554,7 @@ meta EqualityConstraint = def
   end
 end
 
-meta ScaleConstraint = def
+type ScaleConstraint = def
   ..BinaryConstraint
   fun new(cls, src, scale, offset, dest, strength, planner) =
     let obj = cls [strength = nil, v1 = nil, v2 = nil, direction = DIR_NONE, scale = scale, offset = offset]
@@ -605,7 +605,7 @@ meta ScaleConstraint = def
   end
 end
 
-meta Variable = def
+type Variable = def
   fun new(cls, initial_value) =
     let v = if initial_value == nil then 0 else initial_value end
     cls [
@@ -624,7 +624,7 @@ meta Variable = def
   end
 end
 
-meta Plan = def
+type Plan = def
   ..Vector
   fun new cls =
     let st = grow.val 16
@@ -635,7 +635,7 @@ meta Plan = def
   end
 end
 
-meta Planner = def
+type Planner = def
   fun new cls = cls [current_mark = 1]
   fun new_mark self =
     let m = self.current_mark

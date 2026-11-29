@@ -1,12 +1,12 @@
 -- AWFY List (ported from are-we-fast-yet/benchmarks/Lua/list.lua)
-meta Element = def
+type Element = def
   fun new(cls, v) = cls [val = v, next = nil]
   fun length self =
     if self.next == nil then 1 else 1 + self.next:length() end
   end
 end
 
-meta ListBench = def
+type ListBench = def
   fun make_list(self, length) =
     if length == 0 then
       nil

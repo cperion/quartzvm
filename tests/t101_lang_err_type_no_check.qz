@@ -1,0 +1,6 @@
+-- t101: constructing `T [...]` enforces `T.@check` when defined
+type NonEmpty = def
+  fun @check(self, v) = v is table and v.n != nil and v.n > 0
+end
+let bad = NonEmpty [ n = 0 ]
+print bad

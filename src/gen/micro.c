@@ -2,6 +2,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "vm.h"
 #include <stdlib.h>
 #include <string.h>
@@ -17,22 +20,66 @@ typedef enum {
   H_K64B = 7,
 } HoleIdx;
 
+typedef struct PbItems {
+  PbItem *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} PbItems;
+
+typedef struct Ints {
+  int *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} Ints;
+
+typedef struct ProtoPoolPage {
+  Proto *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} ProtoPoolPage;
+
+typedef struct ProtoPoolPages {
+  ProtoPoolPage *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} ProtoPoolPages;
+
+typedef struct ProtoPool {
+  ProtoPoolPages pages;
+  int32_t len;
+  int stk;
+} ProtoPool;
+
 typedef struct MBuilder {
   Proto *p;
   uint32_t root_idx;
-  PbItem *items;
-  int nitems;
-  int capitems;
-  int *lbl_item;
-  int nlbl;
-  int caplbl;
+  PbItems items;
+  Ints lbl_item;
   int finished;
 } MBuilder;
 
-static int req_int(Val v, const char *what);
-static void req_str_buf(Val v, char *dst, size_t cap, const char *what);
-static MBuilder *get_b(Val v);
-static void add_item(MBuilder *b, int op, int32_t a, int kind, int lbl);
+typedef struct MBuilders {
+  MBuilder *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} MBuilders;
+
+extern void *malloc(size_t);
+extern void *realloc(void *, size_t);
+extern void free(void *);
+extern void abort(void);
+extern void *memcpy(void *, const void *, size_t);
+extern void *memmove(void *, const void *, size_t);
+extern void *memset(void *, int, size_t);
+static inline size_t cstk_used_id(int id);
+static inline void *cstk_alloc(int id, size_t sz);
+static inline CStackMark cstk_mark(int id);
+static inline void cstk_rewind(int id, CStackMark m);
 static Val mb_begin(Val *a, int n, GcRoots *roots);
 static Val mb_proto(Val *a, int n, GcRoots *roots);
 static Val mb_nlocals(Val *a, int n, GcRoots *roots);
@@ -44,131 +91,167 @@ static Val mb_op(Val *a, int n, GcRoots *roots);
 static Val mb_opr(Val *a, int n, GcRoots *roots);
 static Val mb_jmp(Val *a, int n, GcRoots *roots);
 static Val mb_finish(Val *a, int n, GcRoots *roots);
-ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn, int pure);
-void vm_set_field(ObjTable *t, const char *name, Val v);
 ObjTable *micro_init(void);
 void micro_load_builtins(void);
+__attribute__((noinline)) static Proto *ProtoPool_alloc(ProtoPool *p);
+static inline void MBuilders_push(MBuilders *g, MBuilder v);
+static inline void Ints_push(Ints *g, int v);
+static inline void PbItems_push(PbItems *g, PbItem v);
+static inline void PbItems_free(PbItems *g);
+static inline void Ints_free(Ints *g);
+static inline ProtoPoolPage ProtoPoolPage_new(int stk, int32_t cap);
+static inline void ProtoPoolPages_push(ProtoPoolPages *g, ProtoPoolPage v);
+__attribute__((noinline)) static void MBuilders_grow(MBuilders *g, int32_t need);
+__attribute__((noinline)) static void Ints_grow(Ints *g, int32_t need);
+__attribute__((noinline)) static void PbItems_grow(PbItems *g, int32_t need);
+__attribute__((noinline)) static void ProtoPoolPages_grow(ProtoPoolPages *g, int32_t need);
 
-static MBuilder *builders = NULL;
-static int nbuilders = 0;
-static int capbuilders = 0;
+static MBuilders g_builders = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
+static ProtoPool g_mprotos = { .pages = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .len = 0, .stk = -1 };
 static ObjGrow *g_micro_roots = NULL;
-static Proto *builtin_protos[128] = {0};
-static int nbuiltins = 0;
-static int req_int(Val v, const char *what) {
-  if (!IS_INT(v)) {
-    vm_error("micro: expected int for %s", what);
+static inline size_t cstk_used_id(int id) {
+  CStack *s = &t_cstk[id];
+  if (s->slab == NULL) {
+    return (size_t)0;
   }
-  return (int)AS_INT(v);
+  CSlab *root = s->slab;
+  while (root->prev != NULL) {
+    root = root->prev;
+  }
+  size_t total = (size_t)0;
+  CSlab *cur = root;
+  while (cur != NULL) {
+    if (cur == s->slab) {
+      uint8_t *base = (uint8_t *)cur + sizeof(CSlab);
+      total = total + (size_t)((uintptr_t)s->cur - (uintptr_t)base);
+      break;
+    }
+    total = total + cur->cap;
+    cur = cur->next;
+  }
+  return total;
 }
 
-static void req_str_buf(Val v, char *dst, size_t cap, const char *what) {
-  if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8))) {
-    vm_error("micro: expected string for %s", what);
+static inline void *cstk_alloc(int id, size_t sz) {
+  size_t aligned = (sz + (size_t)15) & ~(size_t)15;
+  if (aligned == (size_t)0) {
+    aligned = (size_t)16;
   }
-  ObjGrow *g = (ObjGrow *)AS_PTR(v);
-  size_t n = (size_t)g->len;
-  if (n >= cap) {
-    n = cap - 1;
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(((uintptr_t)s->endp - (uintptr_t)s->cur) >= (uintptr_t)aligned), 1)) {
+    uint8_t *p = s->cur;
+    s->cur = p + aligned;
+    return (void *)p;
   }
-  if (n > 0) {
-    memcpy(dst, g->data, n);
-  }
-  dst[n] = 0;
+  return cstk_alloc_slow(id, aligned);
 }
 
-static MBuilder *get_b(Val v) {
-  int id = req_int(v, "builder");
-  if ((id < 0) || (id >= nbuilders) || (builders[id].finished != 0)) {
-    vm_error("micro: invalid or finished builder %d", id);
-  }
-  return &builders[id];
+static inline CStackMark cstk_mark(int id) {
+  CStack *s = &t_cstk[id];
+  return (CStackMark){ .slab = s->slab, .cur = s->cur, .endp = s->endp };
 }
 
-static void add_item(MBuilder *b, int op, int32_t a, int kind, int lbl) {
-  if (b->nitems == b->capitems) {
-    b->capitems = (b->capitems != 0) ? b->capitems * 2 : 64;
-    b->items = (PbItem *)realloc(b->items, sizeof(PbItem) * (size_t)b->capitems);
-    if (b->items == NULL) {
-      fprintf(stderr, "out of memory\n");
-      exit(3);
-    }
+static inline void cstk_rewind(int id, CStackMark m) {
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(s->slab == m.slab), 1)) {
+    s->cur = m.cur;
+    return;
   }
-  PbItem *it = &b->items[b->nitems];
-  b->nitems = b->nitems + 1;
-  it->op = op;
-  it->a = a;
-  it->kind = kind;
-  it->lbl = lbl;
-  it->is_long = 0;
-  it->pos = 0;
-  if ((kind == ARG_I) && ((a < -128) || (a > 127))) {
-    if ((a < -32768) || (a > 32767)) {
-      vm_error("micro: immediate %d out of range (use const)", (int)a);
-    }
-    it->is_long = 1;
-  }
-  if ((kind == ARG_U) && ((a < 0) || (a > 255))) {
-    if ((a < 0) || (a > 65535)) {
-      vm_error("micro: operand %d out of range", (int)a);
-    }
-    it->is_long = 1;
-  }
+  cstk_rewind_slow(id, m);
 }
 
 static Val mb_begin(Val *a, int n, GcRoots *roots) {
+  (void)n;
   char nm[40] = {0};
-  req_str_buf(a[0], nm, sizeof(nm), "name");
-  int nargs = req_int(a[1], "nargs");
+  Val vv = a[0];
+  char *dp = nm;
+  size_t cv = sizeof(nm);
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8))) {
+    vm_error("micro: expected string for %s", "name");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  size_t n_1 = (size_t)g->len;
+  if (n_1 >= cv) {
+    n_1 = cv - (size_t)1;
+  }
+  if (n_1 > (size_t)0) {
+    memcpy(dp, g->data, n_1);
+  }
+  dp[n_1] = (char)0;
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "nargs");
+  }
+  int nargs = (int)AS_INT(vv_1);
   if ((nargs < 0) || (nargs > 8)) {
     vm_error("micro: nargs %d out of range (0..8)", nargs);
   }
-  Proto *p = (Proto *)calloc(1, sizeof(Proto));
-  if (p == NULL) {
-    fprintf(stderr, "out of memory\n");
-    exit(3);
-  }
+  Proto *p = ProtoPool_alloc(&g_mprotos);
+  memset(p, 0, sizeof(Proto));
   memcpy(p->name, nm, sizeof(p->name));
   p->nargs = (uint8_t)nargs;
   p->closure = closure_new(p);
   Val rv[2] = { MKPTR(p->closure), V_NIL };
-  GcRoots rcg = { .regs = rv, .mask = 3, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+  GcRoots rcg = { .regs = rv, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  uint32_t ridx = 0;
   if (roots != NULL) {
-    gc_push_roots(&rcg);
-  }
-  ObjGrow *cg = grow_new((uint8_t)GK_VAL, 16, NULL, roots);
-  rv[1] = MKPTR(cg);
-  uint32_t ridx = g_micro_roots->len;
-  grow_push_raw(MKPTR(g_micro_roots), rv[1], roots);
-  grow_push_raw(MKPTR(g_micro_roots), rv[0], roots);
-  if (roots != NULL) {
+    GcRoots *rp = &rcg;
+    gc_push_roots(rp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+    t_unwind = &unw;
+    ObjGrow *cg = grow_new((uint8_t)GK_VAL, (uint32_t)16, NULL, roots);
+    rv[1] = MKPTR(cg);
+    ridx = g_micro_roots->len;
+    grow_push_raw(MKPTR(g_micro_roots), rv[1], roots);
+    grow_push_raw(MKPTR(g_micro_roots), rv[0], roots);
+    t_unwind = unw.prev;
     gc_pop_roots();
+  } else {
+    ObjGrow *cg = grow_new((uint8_t)GK_VAL, (uint32_t)16, NULL, NULL);
+    ridx = g_micro_roots->len;
+    grow_push_raw(MKPTR(g_micro_roots), MKPTR(cg), NULL);
+    grow_push_raw(MKPTR(g_micro_roots), rv[0], NULL);
   }
-  if (nbuilders == capbuilders) {
-    capbuilders = (capbuilders != 0) ? capbuilders * 2 : 16;
-    builders = (MBuilder *)realloc(builders, sizeof(MBuilder) * (size_t)capbuilders);
-    if (builders == NULL) {
-      fprintf(stderr, "out of memory\n");
-      exit(3);
-    }
-  }
-  int id = nbuilders;
-  nbuilders = nbuilders + 1;
-  MBuilder *b = &builders[id];
-  memset(b, 0, sizeof(MBuilder));
-  b->p = p;
-  b->root_idx = ridx;
-  return MKINT((int32_t)id);
+  MBuilder b = {0};
+  b.p = p;
+  b.root_idx = ridx;
+  b.items.stk = (int32_t)-1;
+  b.lbl_item.stk = (int32_t)-1;
+  int id = (int)g_builders.len;
+  MBuilders_push(&g_builders, b);
+  return MKINT((int32_t)(int32_t)id);
 }
 
 static Val mb_proto(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
   return MKPTR(b->p->closure);
 }
 
 static Val mb_nlocals(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int nl = req_int(a[1], "nlocals");
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "nlocals");
+  }
+  int nl = (int)AS_INT(vv_1);
   if ((nl < 0) || (nl > 255)) {
     vm_error("micro: nlocals %d out of range (0..255)", nl);
   }
@@ -177,7 +260,16 @@ static Val mb_nlocals(Val *a, int n, GcRoots *roots) {
 }
 
 static Val mb_const(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
+  (void)n;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
   Val cgv = ((Val *)g_micro_roots->data)[b->root_idx];
   ObjGrow *cg = (ObjGrow *)AS_PTR(cgv);
   Val *vals = (Val *)cg->data;
@@ -186,7 +278,7 @@ static Val mb_const(Val *a, int n, GcRoots *roots) {
       return MKINT((int32_t)(int32_t)i);
     }
   }
-  if (cg->len >= 65535) {
+  if (cg->len >= (uint32_t)65535) {
     vm_error("micro: constant pool overflow");
   }
   uint32_t idx = cg->len;
@@ -195,6 +287,7 @@ static Val mb_const(Val *a, int n, GcRoots *roots) {
 }
 
 static Val mb_sym(Val *a, int n, GcRoots *roots) {
+  (void)n; (void)roots;
   if (IS_INT(a[0])) {
     return a[0];
   }
@@ -202,115 +295,237 @@ static Val mb_sym(Val *a, int n, GcRoots *roots) {
     vm_error("micro: sym expects string or int");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
-  char buf[256];
-  char *p = (g->len < 256) ? buf : (char *)malloc((size_t)g->len + 1);
-  if (g->len > 0) {
+  uint32_t id = 0;
+  CStackMark mark = cstk_mark(0);
+  char *p = (char *)cstk_alloc(0, (size_t)(int32_t)(g->len + (uint32_t)1) * sizeof(char));
+  if (g->len > (uint32_t)0) {
     memcpy(p, g->data, (size_t)g->len);
   }
-  p[g->len] = 0;
-  uint32_t id = asm_intern_sym(p);
-  if (g->len >= 256) {
-    free(p);
-  }
+  p[g->len] = (char)0;
+  id = sym_intern(p);
+  cstk_rewind(0, mark);
   return MKINT((int32_t)(int32_t)id);
 }
 
 static Val mb_label(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  if (b->nlbl == b->caplbl) {
-    b->caplbl = (b->caplbl != 0) ? b->caplbl * 2 : 32;
-    b->lbl_item = (int *)realloc(b->lbl_item, sizeof(int) * (size_t)b->caplbl);
-    if (b->lbl_item == NULL) {
-      fprintf(stderr, "out of memory\n");
-      exit(3);
-    }
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
   }
-  int id = b->nlbl;
-  b->nlbl = b->nlbl + 1;
-  b->lbl_item[id] = -1;
-  return MKINT((int32_t)id);
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  int id_1 = (int)b->lbl_item.len;
+  Ints_push(&b->lbl_item, -1);
+  return MKINT((int32_t)(int32_t)id_1);
 }
 
 static Val mb_bind(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int l = req_int(a[1], "label");
-  if ((l < 0) || (l >= b->nlbl) || (b->lbl_item[l] >= 0)) {
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "label");
+  }
+  int l = (int)AS_INT(vv_1);
+  if ((l < 0) || (l >= (int)b->lbl_item.len) || (b->lbl_item.data[l] >= 0)) {
     vm_error("micro: invalid or duplicate label %d", l);
   }
-  b->lbl_item[l] = b->nitems;
+  b->lbl_item.data[l] = (int)b->items.len;
   return V_NIL;
 }
 
 static Val mb_op(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int opc = req_int(a[1], "opcode");
-  int arg = req_int(a[2], "arg");
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "opcode");
+  }
+  int opc = (int)AS_INT(vv_1);
+  Val vv_2 = a[2];
+  if (!IS_INT(vv_2)) {
+    vm_error("micro: expected int for %s", "arg");
+  }
+  int arg = (int)AS_INT(vv_2);
   if ((opc < 0) || (opc >= BC__COUNT) || ((int)bc_base[opc] != opc)) {
     vm_error("micro: bad opcode %d", opc);
   }
   const BcInfo *bi = &bc_info[opc];
-  if (bi->banked != 0) {
+  if (bi->banked != (uint8_t)0) {
     vm_error("micro: opcode %s is banked (use opr)", bi->name);
   }
   if ((int)bi->kind == ARG_J) {
     vm_error("micro: opcode %s is a jump (use jmp)", bi->name);
   }
-  add_item(b, opc, (int32_t)arg, (int)bi->kind, -1);
+  int32_t av = (int32_t)arg;
+  int kv = (int)bi->kind;
+  PbItem it = { .op = opc, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+  if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+    if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+      vm_error("micro: immediate %d out of range (use const)", (int)av);
+    }
+    it.is_long = 1;
+  }
+  if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+    if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+      vm_error("micro: operand %d out of range", (int)av);
+    }
+    it.is_long = 1;
+  }
+  PbItems_push(&b->items, it);
   return V_NIL;
 }
 
 static Val mb_opr(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int opc = req_int(a[1], "opcode");
-  int reg = req_int(a[2], "reg");
-  int arg = req_int(a[3], "arg");
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "opcode");
+  }
+  int opc = (int)AS_INT(vv_1);
+  Val vv_2 = a[2];
+  if (!IS_INT(vv_2)) {
+    vm_error("micro: expected int for %s", "reg");
+  }
+  int reg = (int)AS_INT(vv_2);
+  Val vv_3 = a[3];
+  if (!IS_INT(vv_3)) {
+    vm_error("micro: expected int for %s", "arg");
+  }
+  int arg = (int)AS_INT(vv_3);
   if ((opc < 0) || (opc >= BC__COUNT) || ((int)bc_base[opc] != opc)) {
     vm_error("micro: bad opcode %d", opc);
   }
   const BcInfo *bi = &bc_info[opc];
-  if (bi->banked == 0) {
+  if (bi->banked == (uint8_t)0) {
     vm_error("micro: opcode %s is not banked (use op)", bi->name);
   }
   if ((reg < 0) || (reg >= 8)) {
     vm_error("micro: register r%d out of range (0..7)", reg);
   }
-  add_item(b, opc + reg, (int32_t)arg, (int)bi->kind, -1);
+  int opv = opc + reg;
+  int32_t av = (int32_t)arg;
+  int kv = (int)bi->kind;
+  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+  if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+    if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+      vm_error("micro: immediate %d out of range (use const)", (int)av);
+    }
+    it.is_long = 1;
+  }
+  if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+    if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+      vm_error("micro: operand %d out of range", (int)av);
+    }
+    it.is_long = 1;
+  }
+  PbItems_push(&b->items, it);
   return V_NIL;
 }
 
 static Val mb_jmp(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  int opc = req_int(a[1], "opcode");
-  int l = req_int(a[2], "label");
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "opcode");
+  }
+  int opc = (int)AS_INT(vv_1);
+  Val vv_2 = a[2];
+  if (!IS_INT(vv_2)) {
+    vm_error("micro: expected int for %s", "label");
+  }
+  int l = (int)AS_INT(vv_2);
   if ((opc != BC_JMP) && (opc != BC_JF) && (opc != BC_JT)) {
     vm_error("micro: bad jump opcode %d", opc);
   }
-  if ((l < 0) || (l >= b->nlbl)) {
+  if ((l < 0) || (l >= (int)b->lbl_item.len)) {
     vm_error("micro: bad label %d", l);
   }
-  add_item(b, opc, 0, ARG_J, l);
+  int32_t av = (int32_t)0;
+  int kv = ARG_J;
+  PbItem it = { .op = opc, .a = av, .kind = kv, .lbl = l, .is_long = 0, .pos = (uint32_t)0 };
+  if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+    if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+      vm_error("micro: immediate %d out of range (use const)", (int)av);
+    }
+    it.is_long = 1;
+  }
+  if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+    if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+      vm_error("micro: operand %d out of range", (int)av);
+    }
+    it.is_long = 1;
+  }
+  PbItems_push(&b->items, it);
   return V_NIL;
 }
 
 static Val mb_finish(Val *a, int n, GcRoots *roots) {
-  MBuilder *b = get_b(a[0]);
-  if (b->nitems == 0) {
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  if (b->items.len == (int32_t)0) {
     vm_error("micro: empty function");
   }
-  for (int i = 0; i < b->nlbl; i++) {
-    if (b->lbl_item[i] < 0) {
-      vm_error("micro: unbound label %d", i);
+  for (int32_t i = (int32_t)0; i < b->lbl_item.len; i++) {
+    if (b->lbl_item.data[i] < 0) {
+      vm_error("micro: unbound label %d", (int)i);
     }
   }
   uint16_t *code = NULL;
   uint32_t ncode = 0;
-  pb_layout(b->items, b->nitems, b->lbl_item, b->nlbl, &code, &ncode);
+  pb_layout(b->items.data, (int)b->items.len, b->lbl_item.data, (int)b->lbl_item.len, &code, &ncode);
   Proto *p = b->p;
   p->code = code;
   p->ncode = ncode;
   Val cgv = ((Val *)g_micro_roots->data)[b->root_idx];
   ObjGrow *cg = (ObjGrow *)AS_PTR(cgv);
-  if (cg->len > 0) {
+  if (cg->len > (uint32_t)0) {
     p->consts = (Val *)calloc((size_t)cg->len, sizeof(Val));
     if (p->consts == NULL) {
       fprintf(stderr, "out of memory\n");
@@ -321,39 +536,16 @@ static Val mb_finish(Val *a, int n, GcRoots *roots) {
   }
   asm_register_proto(p);
   ((Val *)g_micro_roots->data)[b->root_idx] = V_NIL;
-  ((Val *)g_micro_roots->data)[b->root_idx + 1] = V_NIL;
-  free(b->items);
-  b->items = NULL;
-  free(b->lbl_item);
-  b->lbl_item = NULL;
+  ((Val *)g_micro_roots->data)[b->root_idx + (uint32_t)1] = V_NIL;
+  PbItems_free(&b->items);
+  Ints_free(&b->lbl_item);
   b->finished = 1;
   return MKPTR(p->closure);
 }
 
-ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn, int pure) {
-  if (nbuiltins >= 128) {
-    vm_error("too many builtins");
-  }
-  Proto *p = (Proto *)calloc(1, sizeof(Proto));
-  snprintf(p->name, sizeof(p->name), "%s", name);
-  p->nargs = (uint8_t)nargs;
-  p->cfunc = fn;
-  p->pure = (uint8_t)pure;
-  p->closure = closure_new(p);
-  builtin_protos[nbuiltins] = p;
-  nbuiltins = nbuiltins + 1;
-  return p->closure;
-}
-
-void vm_set_field(ObjTable *t, const char *name, Val v) {
-  Val tv = MKPTR(t);
-  table_set_slot(&tv, asm_intern_sym(name), v, NULL, NULL, 0, 0);
-}
-
 ObjTable *micro_init(void) {
   ObjTable *t = table_new_unrooted();
-  nbuiltins = 0;
-  g_micro_roots = grow_new((uint8_t)GK_VAL, 32, NULL, NULL);
+  g_micro_roots = grow_new((uint8_t)GK_VAL, (uint32_t)32, NULL, NULL);
   vm_set_field(t, "_roots", MKPTR(g_micro_roots));
   vm_set_field(t, "NOP", MKINT((int32_t)BC_NOP));
   vm_set_field(t, "PUSH_R", MKINT((int32_t)BC_PUSH_R));
@@ -450,12 +642,297 @@ ObjTable *micro_init(void) {
 }
 
 void micro_load_builtins(void) {
-  for (int i = 0; i < nbuiltins; i++) {
-    Proto *p = builtin_protos[i];
+  int nb = 0;
+  Proto **ps = vm_builtin_protos(&nb);
+  for (int i = 0; i < nb; i++) {
+    Proto *p = ps[i];
     uint64_t hv[8] = {0};
     hv[H_A] = (uint64_t)p->nargs;
     hv[H_K64] = (uint64_t)(uintptr_t)p->cfunc;
     p->entry = jit_emit_raw(0, UOP_CALL_C, hv, NULL, NULL);
   }
+}
+
+__attribute__((noinline)) static Proto *ProtoPool_alloc(ProtoPool *p) {
+  if ((p->pages.len == (int32_t)0) || (p->pages.data[p->pages.len - (int32_t)1].len == (int32_t)64)) {
+    ProtoPoolPages_push(&p->pages, ProtoPoolPage_new(p->stk, (int32_t)64));
+  }
+  ProtoPoolPage *pg = &p->pages.data[p->pages.len - (int32_t)1];
+  Proto *slot = &pg->data[pg->len];
+  memset(slot, 0, sizeof(Proto));
+  pg->len = pg->len + (int32_t)1;
+  p->len = p->len + (int32_t)1;
+  return slot;
+}
+
+static inline void MBuilders_push(MBuilders *g, MBuilder v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    MBuilders_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+static inline void Ints_push(Ints *g, int v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    Ints_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+static inline void PbItems_push(PbItems *g, PbItem v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    PbItems_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+static inline void PbItems_free(PbItems *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
+}
+
+static inline void Ints_free(Ints *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
+}
+
+static inline ProtoPoolPage ProtoPoolPage_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (ProtoPoolPage){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(Proto);
+  Proto *data = NULL;
+  if (stk < 0) {
+    data = (Proto *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (Proto *)cstk_alloc(stk, nbytes);
+  }
+  return (ProtoPoolPage){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void ProtoPoolPages_push(ProtoPoolPages *g, ProtoPoolPage v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    ProtoPoolPages_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+__attribute__((noinline)) static void MBuilders_grow(MBuilders *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(MBuilder);
+  if (g->stk < 0) {
+    MBuilder *nd = (MBuilder *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(MBuilder) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  MBuilder *nd = (MBuilder *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(MBuilder));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void Ints_grow(Ints *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(int);
+  if (g->stk < 0) {
+    int *nd = (int *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(int) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  int *nd = (int *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(int));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void PbItems_grow(PbItems *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(PbItem);
+  if (g->stk < 0) {
+    PbItem *nd = (PbItem *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(PbItem) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  PbItem *nd = (PbItem *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(PbItem));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void ProtoPoolPages_grow(ProtoPoolPages *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(ProtoPoolPage);
+  if (g->stk < 0) {
+    ProtoPoolPage *nd = (ProtoPoolPage *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(ProtoPoolPage) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  ProtoPoolPage *nd = (ProtoPoolPage *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(ProtoPoolPage));
+  }
+  g->data = nd;
+  g->cap = ncap;
 }
 

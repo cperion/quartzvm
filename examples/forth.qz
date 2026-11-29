@@ -1,0 +1,454 @@
+-- examples/forth.qz — Pure Quartz word-level Forth tailcall interpreter + staged runtime PE
+--
+-- Every Forth word is a continuation combinator `word(nxt)` returning a 6-arg
+-- tailcall handler `(tos, ds, dp, rtos, rs, rp)` pinned in QuartzVM registers r0..r5:
+--   tos  (r0): Top of Data Stack (in register)
+--   ds   (r1): Data Stack backing buffer
+--   dp   (r2): Data Stack depth in ds (in register)
+--   rtos (r3): Top of Return Stack (in register)
+--   rs   (r4): Return Stack backing buffer
+--   rp   (r5): Return Stack depth in rs (in register)
+--
+-- `forth_fn(name, src)` compiles ANY Forth source string at runtime via `@.loadstring`:
+--   - under `--no-pe`, it runs the register-pinned tailcall interpreter directly
+--   - under `--pe`, `@.loadstring` runs Transition-1 PE (`sym_run_chunk`), Futamura-projecting
+--     `run_forth(entry, x)` into a standalone specialized native function with both Forth
+--     stacks completely virtualized away!
+--
+-- Compare:
+--   ./quartz run --no-pe --stats --time examples/forth.qz
+--   ./quartz run --pe    --stats --time examples/forth.qz
+
+-- ============================================================================
+-- 1. Tailcall Word Engine (all hot Forth VM state in r0..r5)
+-- ============================================================================
+
+fun w_halt(tos, ds, dp, rtos, rs, rp) = tos
+fun w_return(tos, ds, dp, rtos, rs, rp) = tos, dp, rtos, rp
+
+-- Literals & Data Stack
+fun w_lit(k, nxt) = fun (tos, ds, dp, rtos, rs, rp) do
+  ds[dp] = tos
+  nxt(k, ds, dp + 1, rtos, rs, rp)
+end
+
+fun w_dup nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  ds[dp] = tos
+  nxt(tos, ds, dp + 1, rtos, rs, rp)
+end
+
+fun w_drop nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(ds[p], ds, p, rtos, rs, rp)
+end
+
+fun w_swap nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  let b = ds[p]
+  ds[p] = tos
+  nxt(b, ds, dp, rtos, rs, rp)
+end
+
+fun w_over nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let b = ds[dp - 1]
+  ds[dp] = tos
+  nxt(b, ds, dp + 1, rtos, rs, rp)
+end
+
+fun w_rot nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let a = ds[dp - 2]
+  let b = ds[dp - 1]
+  ds[dp - 2] = b
+  ds[dp - 1] = tos
+  nxt(a, ds, dp, rtos, rs, rp)
+end
+
+fun w_nip nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  nxt(tos, ds, dp - 1, rtos, rs, rp)
+end
+
+fun w_tuck nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  let b = ds[p]
+  ds[p] = tos
+  ds[dp] = b
+  nxt(tos, ds, dp + 1, rtos, rs, rp)
+end
+
+-- Return Stack (rtos cached in r3!)
+fun w_tor nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  rs[rp] = rtos
+  nxt(ds[p], ds, p, tos, rs, rp + 1)
+end
+
+fun w_rfrom nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let q = rp - 1
+  ds[dp] = tos
+  nxt(rtos, ds, dp + 1, rs[q], rs, q)
+end
+
+fun w_rfetch nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  ds[dp] = tos
+  nxt(rtos, ds, dp + 1, rtos, rs, rp)
+end
+
+-- Arithmetic & Comparisons
+fun w_add nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(ds[p] + tos, ds, p, rtos, rs, rp)
+end
+
+fun w_sub nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(ds[p] - tos, ds, p, rtos, rs, rp)
+end
+
+fun w_mul nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(ds[p] * tos, ds, p, rtos, rs, rp)
+end
+
+fun w_div nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(int (ds[p] / tos), ds, p, rtos, rs, rp)
+end
+
+fun w_mod nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(ds[p] % tos, ds, p, rtos, rs, rp)
+end
+
+fun w_neg nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  nxt(-tos, ds, dp, rtos, rs, rp)
+end
+
+fun w_inc nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  nxt(tos + 1, ds, dp, rtos, rs, rp)
+end
+
+fun w_dec nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  nxt(tos - 1, ds, dp, rtos, rs, rp)
+end
+
+fun w_2mul nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  nxt(tos * 2, ds, dp, rtos, rs, rp)
+end
+
+fun w_zeq nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  nxt(if tos == 0 then -1 else 0 end, ds, dp, rtos, rs, rp)
+end
+
+fun w_eq nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(if ds[p] == tos then -1 else 0 end, ds, p, rtos, rs, rp)
+end
+
+fun w_ne nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(if ds[p] != tos then -1 else 0 end, ds, p, rtos, rs, rp)
+end
+
+fun w_lt nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(if ds[p] < tos then -1 else 0 end, ds, p, rtos, rs, rp)
+end
+
+fun w_gt nxt = fun (tos, ds, dp, rtos, rs, rp) do
+  let p = dp - 1
+  nxt(if ds[p] > tos then -1 else 0 end, ds, p, rtos, rs, rp)
+end
+
+-- Structured Control Flow (non-cyclic, zero per-iteration allocation)
+fun w_if(then_fn, else_fn) = fun nxt do
+  let t_w = then_fn nxt
+  let e_w = else_fn nxt
+  fun (tos, ds, dp, rtos, rs, rp) do
+    let p = dp - 1
+    let ntos = ds[p]
+    if tos != 0 then
+      t_w(ntos, ds, p, rtos, rs, rp)
+    else
+      e_w(ntos, ds, p, rtos, rs, rp)
+    end
+  end
+end
+
+fun w_begin_while(cond_fn, body_fn) = fun after_w do
+  let cond_w = cond_fn w_return
+  let body_w = body_fn w_return
+  fun loop(tos, ds, dp, rtos, rs, rp) =
+    let flag, dp1, rtos1, rp1 = cond_w(tos, ds, dp, rtos, rs, rp)
+    let p = dp1 - 1
+    let ntos = ds[p]
+    if flag != 0 then
+      let t2, dp2, rt2, rp2 = body_w(ntos, ds, p, rtos1, rs, rp1)
+      loop(t2, ds, dp2, rt2, rs, rp2)
+    else
+      after_w(ntos, ds, p, rtos1, rs, rp1)
+    end
+  end
+  loop
+end
+
+fun w_begin_until(body_fn) = fun after_w do
+  let body_w = body_fn w_return
+  fun loop(tos, ds, dp, rtos, rs, rp) =
+    let flag, dp1, rtos1, rp1 = body_w(tos, ds, dp, rtos, rs, rp)
+    let p = dp1 - 1
+    let ntos = ds[p]
+    if flag == 0 then
+      loop(ntos, ds, p, rtos1, rs, rp1)
+    else
+      after_w(ntos, ds, p, rtos1, rs, rp1)
+    end
+  end
+  loop
+end
+
+fun w_nop nxt = nxt
+
+fun chain_words items = fun nxt do
+  var cur = nxt
+  var i = items.len - 1
+  for i >= 0:
+    let w = items[i]
+    cur = w cur
+    i = i - 1
+  end
+  cur
+end
+
+-- ============================================================================
+-- 2. Forth Frontend (tokenizer, parser, dictionary -> threaded word graph)
+-- ============================================================================
+
+fun str_sub(s, start, stop) =
+  let n = stop - start
+  let out = string (grow.u8 n)
+  var i = 0
+  for i < n:
+    out[i] = s[start + i]
+    i = i + 1
+  end
+  out
+end
+
+fun is_space c = c == 32 or c == 9 or c == 10 or c == 13
+
+fun tokenize src =
+  let toks = grow.val 0
+  let n = src.len
+  var i = 0
+  for i < n:
+    for i < n and is_space (src[i]):
+      i = i + 1
+    end
+    if i < n then
+      let start = i
+      for i < n and not (is_space (src[i])):
+        i = i + 1
+      end
+      let tok = str_sub(src, start, i)
+      if tok == "(" then
+        for i < n and src[i] != 41:
+          i = i + 1
+        end
+        if i < n then i = i + 1 end
+      else
+        toks:push tok
+      end
+    end
+  end
+  toks
+end
+
+fun try_parse_int s =
+  let n = s.len
+  if n == 0 then return nil end
+  var i = 0
+  var neg = false
+  if s[0] == 45 then
+    if n == 1 then return nil end
+    neg = true
+    i = 1
+  end
+  var v = 0
+  for i < n:
+    let c = s[i]
+    if c < 48 or c > 57 then return nil end
+    v = v * 10 + (c - 48)
+    i = i + 1
+  end
+  if neg then -v else v end
+end
+
+fun make_dict () =
+  let d = []
+  d["dup"]    = w_dup
+  d["drop"]   = w_drop
+  d["swap"]   = w_swap
+  d["over"]   = w_over
+  d["rot"]    = w_rot
+  d["nip"]    = w_nip
+  d["tuck"]   = w_tuck
+  d[">r"]     = w_tor
+  d["r>"]     = w_rfrom
+  d["r@"]     = w_rfetch
+  d["+"]      = w_add
+  d["-"]      = w_sub
+  d["*"]      = w_mul
+  d["/"]      = w_div
+  d["mod"]    = w_mod
+  d["negate"] = w_neg
+  d["1+"]     = w_inc
+  d["1-"]     = w_dec
+  d["2*"]     = w_2mul
+  d["0="]     = w_zeq
+  d["="]      = w_eq
+  d["<>"]     = w_ne
+  d["<"]      = w_lt
+  d[">"]      = w_gt
+  d
+end
+
+fun parse_seq(toks, pos, dict) =
+  let items = grow.val 0
+  var i = pos
+  let n = toks.len
+  for i < n:
+    let tok = toks[i]
+    if tok == ";" or tok == "else" or tok == "then" or tok == "while" or tok == "repeat" or tok == "until" then
+      return chain_words items, i, tok
+    end
+    i = i + 1
+    if tok == ":" then
+      let name = toks[i]
+      let body, ni, stop = parse_seq(toks, i + 1, dict)
+      if stop != ";" then @.error ("forth: expected ';' for word " .. name) end
+      dict[name] = body
+      i = ni + 1
+    else if tok == "if" then
+      let t_body, ni, stop = parse_seq(toks, i, dict)
+      if stop == "else" then
+        let e_body, ni2, stop2 = parse_seq(toks, ni + 1, dict)
+        if stop2 != "then" then @.error "forth: expected 'then'" end
+        items:push (w_if(t_body, e_body))
+        i = ni2 + 1
+      else if stop == "then" then
+        items:push (w_if(t_body, w_nop))
+        i = ni + 1
+      else
+        @.error "forth: expected 'else' or 'then'"
+      end end
+    else if tok == "begin" then
+      let p1, ni, stop = parse_seq(toks, i, dict)
+      if stop == "while" then
+        let p2, ni2, stop2 = parse_seq(toks, ni + 1, dict)
+        if stop2 != "repeat" then @.error "forth: expected 'repeat'" end
+        items:push (w_begin_while(p1, p2))
+        i = ni2 + 1
+      else if stop == "until" then
+        items:push (w_begin_until p1)
+        i = ni + 1
+      else
+        @.error "forth: expected 'while' or 'until'"
+      end end
+    else
+      let w = dict[tok]
+      if w != nil then
+        items:push w
+      else
+        let k = try_parse_int tok
+        if k != nil then
+          items:push (fun nxt do w_lit(k, nxt) end)
+        else
+          @.error ("forth: unknown word '" .. tok .. "'")
+        end
+      end
+    end end end
+  end
+  chain_words items, i, nil
+end
+
+fun compile_forth src =
+  let toks = tokenize src
+  let dict = make_dict ()
+  let prog, _, _ = parse_seq(toks, 0, dict)
+  prog w_halt
+end
+
+fun run_forth(entry, x) =
+  let ds = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let rs = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  -- Start dp=1, rp=1 so slot 0 serves as the classic Forth TOS-cache sentinel on empty-stack drop
+  entry(x, ds, 1, 0, rs, 1)
+end
+
+-- ============================================================================
+-- 3. Forth Programs & Benchmark Harness
+-- ============================================================================
+
+let PROG_SUM_SQ =
+  "( n -- 1^2 + 2^2 + ... + n^2 ) " ..
+  ": sq dup * ; " ..
+  ": sum_sq " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup sq r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "sum_sq"
+
+let PROG_GCD_SUM =
+  "( n -- sum of gcd of i and 1234567 for i=1..n ) " ..
+  ": gcd " ..
+  "  begin dup while " ..
+  "    tuck mod " ..
+  "  repeat " ..
+  "  drop ; " ..
+  ": gcd_sum " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup 1234567 gcd r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "gcd_sum"
+
+let PROG_COLLATZ =
+  "( n -- sum of collatz step counts for 1..n ) " ..
+  ": collatz_steps " ..
+  "  0 >r " ..
+  "  begin dup 1 > while " ..
+  "    dup 2 mod 0= if " ..
+  "      2 / " ..
+  "    else " ..
+  "      3 * 1+ " ..
+  "    then " ..
+  "    r> 1+ >r " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  ": collatz_sum " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup collatz_steps r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "collatz_sum"
+
+fun forth_fn(name, src) =
+  let entry = compile_forth src
+  let code = "fun " .. name .. "(x) = _run(_entry, x)\n" .. name .. "\n"
+  (@.loadstring(code, "forth:" .. name, [_run = run_forth, _entry = entry])) ()
+end
+
+let sum_sq      = forth_fn("sum_sq",      PROG_SUM_SQ)
+let gcd_sum     = forth_fn("gcd_sum",     PROG_GCD_SUM)
+let collatz_sum = forth_fn("collatz_sum", PROG_COLLATZ)
+
+print (sum_sq      1000)
+print (gcd_sum     200000)
+print (collatz_sum 100000)

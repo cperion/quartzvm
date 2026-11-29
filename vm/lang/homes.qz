@@ -1,0 +1,508 @@
+-- vm/lang/homes.qz — Effect, Call-Depth, Tail-Call, Escape & Register-Home Analysis
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.lang_spec
+
+fun emit_lang_homes () = c.within do
+  fun small nid = c.within do
+    int (nid != NO_ID and nd(nid).k == N_INT and nd(nid).i >= i64 (-128) and nd(nid).i <= i64 127)
+  end
+
+  static fun has_call(nid: i32): int =
+    if nid == NO_ID then return 0 end
+    let np = nd nid
+    if np.hc >= i8 0 then return int (np.hc) end
+    var int r = 0
+    switch (np.k):
+      case(N_FN) do r = 0 end
+      case(N_AND) do r = select(L.hk_and != 0, 1, has_call (np.a) | has_call (np.b)) end
+      case(N_OR) do  r = select(L.hk_or != 0, 1, has_call (np.a) | has_call (np.b)) end
+      case(N_CALL):
+        r = int (np.tail == 0) | has_call (np.a)
+        for i in range(0, np.n) do r = r | has_call (L.kids[np.koff + i]) end
+      end
+      case(N_OBJ):
+        if np.op != 0 then r = 1 end
+        for i in range(0, np.n) do r = r | has_call (L.kids[np.koff + i]) end
+      end
+      case(N_SEQ, N_ARR, N_TUPLE):
+        for i in range(0, np.n) do r = r | has_call (L.kids[np.koff + i]) end
+      end
+      case(N_MASSIGN):
+        r = has_call (np.a)
+        for i in range(0, np.n) do r = r | has_call (L.kids[np.koff + i]) end
+      end
+      case(N_LOOP):
+        r = int (np.op == 2) | has_call (np.a) | has_call (np.b)
+        for i in range(0, np.n) do r = r | has_call (L.kids[np.koff + i]) end
+      end
+      default do r = has_call (np.a) | has_call (np.b) | has_call (np.c_) end
+    end
+    np.hc = i8 r
+    r
+  end
+
+  static fun has_eff(nid: i32): int =
+    if nid == NO_ID then return 0 end
+    let np = nd nid
+    if np.eff >= i8 0 then return int (np.eff) end
+    var int r = 0
+    switch (np.k):
+      case(N_FN) do r = 0 end
+      case(N_CALL, N_SETF, N_SETI, N_PUSH, N_CHECK, N_ASSIGN, N_MASSIGN, N_LOOP) do fallthrough () end
+      case(N_PRINT, N_RETURN, N_HASSIGN):
+        r = 1
+      end
+      case(N_LET, N_LETIN):
+        r = int (vr(np.vr).kind == V_GLOBAL) | has_eff (np.a) | has_eff (np.b)
+      end
+      case(N_MLET, N_MLETIN):
+        r = has_eff (np.a) | has_eff (np.b)
+        for i in range(0, np.nvars) do
+          let vid = L.vids[np.voff + i]
+          if vid != NO_ID and vr(vid).kind == V_GLOBAL then r = 1 end
+        end
+      end
+      case(N_OBJ):
+        if np.op != 0 then r = 1 end
+        for i in range(0, np.n) do r = r | has_eff (L.kids[np.koff + i]) end
+      end
+      case(N_SEQ, N_ARR, N_TUPLE):
+        for i in range(0, np.n) do r = r | has_eff (L.kids[np.koff + i]) end
+      end
+      default do r = has_eff (np.a) | has_eff (np.b) | has_eff (np.c_) end
+    end
+    np.eff = i8 r
+    r
+  end
+
+  static fun mark_tail(f: i32, nid: i32): void =
+    if nid == NO_ID then return end
+    let np = nd nid
+    switch (np.k):
+      case(N_SEQ) do if np.n != 0 then mark_tail(f, L.kids[np.koff + np.n - 1]) end end
+      case(N_IF) do mark_tail(f, np.b); mark_tail(f, np.c_) end
+      case(N_LETIN, N_MLETIN) do mark_tail(f, np.b) end
+      case(N_CALL) do if np.proto == f and np.n == fn_of(f).nparams then np.tail = 1 end end
+      default do nil end
+    end
+  end
+
+  static fun mark_returns(f: i32, nid: i32): void =
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    let np = nd nid
+    if np.k == N_RETURN and np.a != NO_ID and np.op == 0 then mark_tail(f, np.a) end
+    each_child_id(nid, do(ch) mark_returns(f, ch))
+  end
+
+  static fun need_pair(l: i32, r: i32): int =
+    let nl = need l; let nr = need r
+    let simple = select(nl > 1 + nr, nl, 1 + nr)
+    if simple <= 3 and has_call r == 0 then return simple end
+    if has_eff l == 0 and has_eff r == 0 and has_call l == 0 and has_call r == 0 then
+      let rev = select(nr > 1 + nl, nr, 1 + nl)
+      if rev <= 3 then return rev end
+    end
+    let m = select(nl > nr, nl, nr)
+    select(m > 2, m, 2)
+  end
+
+  static fun need_pair_or(nid: i32): int =
+    var int a = need (nd(nid).a); let b = need (nd(nid).b)
+    if a < 2 then a = 2 end
+    select(a > b, a, b)
+  end
+
+  static fun need(nid: i32): int =
+    let np = nd nid
+    if np.nd >= i8 0 then return int (np.nd) end
+    var int r = 1
+    switch (np.k):
+      case(N_NEG, N_BNOT, N_GETF, N_PRINT) do r = need (np.a) end
+      case(N_NOT) do r = need (np.a); if L.hk_not != 0 and r < 2 then r = 2 end end
+      case(N_RETURN, N_HASSIGN, N_SETI, N_CALL, N_LOOP, N_TUPLE, N_MLET, N_MLETIN) do fallthrough () end
+      case(N_MASSIGN) do r = 3 end
+      case(N_BIN):
+        r = select(np.op <= B_MUL and np.op != B_DIV and small (np.b) != 0, need (np.a), need_pair(np.a, np.b))
+      end
+      case(N_GETI, N_SETF, N_PUSH, N_CHECK, N_IS) do r = need_pair(np.a, np.b) end
+      case(N_AND) do r = select(L.hk_and != 0, 3, need_pair_or nid) end
+      case(N_OR) do  r = select(L.hk_or != 0, 3, need_pair_or nid) end
+      case(N_OBJ, N_ARR) do r = select(np.n != 0, 3, 1) end
+      case(N_FN) do r = select(fn_of(np.proto).upvs.len != i32 0, 3, 1) end
+      case(N_IF):
+        let k = L.hk_if
+        r = need (np.a); if k != 0 and r < 2 then r = 2 end
+        let b = need (np.b) + k; if b > r then r = b end
+        if np.c_ != NO_ID then let cv = need (np.c_) + k; if cv > r then r = cv end end
+      end
+      case(N_SEQ):
+        for i in range(0, np.n) do let x = need (L.kids[np.koff + i]); if x > r then r = x end end
+      end
+      case(N_LET):
+        r = select(vr(np.vr).boxed != 0, 3, need (np.a))
+        if L.hk_let != 0 and r < 2 then r = 2 end
+      end
+      case(N_LETIN):
+        r = select(vr(np.vr).boxed != 0, 3, need (np.a))
+        if L.hk_let != 0 and r < 2 then r = 2 end
+        let b = need (np.b); if b > r then r = b end
+      end
+      case(N_ASSIGN) do r = select(np.op != 0 or vr(np.vr).boxed != 0, 3, need (np.a)) end
+      default do r = 1 end
+    end
+    np.nd = i8 r
+    r
+  end
+
+  static fun maxcall(nid: i32): int =
+    if nid == NO_ID then return 0 end
+    let np = nd nid
+    if np.mc >= i8 0 then return int (np.mc) end
+    var int r = 0
+    switch (np.k):
+      case(N_FN) do r = 0 end
+      case(N_AND, N_OR):
+        r = 2
+        let a = maxcall (np.a); let b = maxcall (np.b)
+        if a > r then r = a end
+        if b > r then r = b end
+      end
+      case(N_CALL):
+        if np.tail == 0 then
+          var int m = np.n
+          if np.proto != NO_ID then
+            let a = fn_of(np.proto).nparams; let b = np.n - a; m = select(a > b, a, b)
+          end
+          r = select(m > 1, m, 1)
+        end
+        let xa = maxcall (np.a); if xa > r then r = xa end
+        for i in range(0, np.n) do let x = maxcall (L.kids[np.koff + i]); if x > r then r = x end end
+      end
+      case(N_OBJ):
+        if np.op != 0 then r = 2 end
+        for i in range(0, np.n) do let x = maxcall (L.kids[np.koff + i]); if x > r then r = x end end
+      end
+      case(N_SEQ, N_ARR, N_TUPLE):
+        for i in range(0, np.n) do let x = maxcall (L.kids[np.koff + i]); if x > r then r = x end end
+      end
+      case(N_MASSIGN):
+        r = maxcall (np.a)
+        for i in range(0, np.n) do let x = maxcall (L.kids[np.koff + i]); if x > r then r = x end end
+      end
+      case(N_LOOP):
+        r = select(np.op == 2, 1, 0)
+        let a = maxcall (np.a); let b = maxcall (np.b)
+        if a > r then r = a end
+        if b > r then r = b end
+        for i in range(0, np.n) do let x = maxcall (L.kids[np.koff + i]); if x > r then r = x end end
+      end
+      default:
+        let a = maxcall (np.a); let b = maxcall (np.b); let cv = maxcall (np.c_)
+        r = select(a > b, a, b)
+        if cv > r then r = cv end
+      end
+    end
+    np.mc = i8 r
+    r
+  end
+
+  static fun uses_var(nid: i32, v: i32): int =
+    if nid == NO_ID or v == NO_ID then return 0 end
+    let np = nd nid
+    switch (np.k):
+      case(N_VAR) do return int (np.vr == v) end
+      case(N_ASSIGN) do return int (np.vr == v or uses_var(np.a, v) != 0) end
+      case(N_FN):
+        if np.proto != NO_ID then
+          let pf = fn_of (np.proto)
+          for i in range(i32 0, pf.upvs.len) do
+            if pf.upvs[i].in_local != 0 and pf.upvs[i].src_var == v then return 1 end
+          end
+        end
+        return 0
+      end
+      case(N_LET) do return int (uses_var(np.a, v) != 0 or (np.vr != NO_ID and uses_var(vr(np.vr).type, v) != 0)) end
+      case(N_LETIN) do return int (uses_var(np.a, v) != 0 or uses_var(np.b, v) != 0 or (np.vr != NO_ID and uses_var(vr(np.vr).type, v) != 0)) end
+      case(N_MLET):
+        if uses_var(np.a, v) != 0 then return 1 end
+        for i in range(0, np.nvars) do
+          let vid = L.vids[np.voff + i]
+          if vid != NO_ID and uses_var(vr(vid).type, v) != 0 then return 1 end
+        end
+        return 0
+      end
+      case(N_MLETIN):
+        if uses_var(np.a, v) != 0 or uses_var(np.b, v) != 0 then return 1 end
+        for i in range(0, np.nvars) do
+          let vid = L.vids[np.voff + i]
+          if vid != NO_ID and uses_var(vr(vid).type, v) != 0 then return 1 end
+        end
+        return 0
+      end
+      case(N_LOOP):
+        if uses_var(np.a, v) != 0 or uses_var(np.b, v) != 0 then return 1 end
+        for i in range(0, np.n) do if uses_var(L.kids[np.koff + i], v) != 0 then return 1 end end
+        for i in range(0, np.nvars) do
+          let vid = L.vids[np.voff + i]
+          if vid != NO_ID and uses_var(vr(vid).type, v) != 0 then return 1 end
+        end
+        for i in range(0, np.nivars) do
+          let vid = L.vids[np.ivoff + i]
+          if vid != NO_ID and uses_var(vr(vid).type, v) != 0 then return 1 end
+        end
+        return 0
+      end
+      case(N_SEQ, N_CALL, N_OBJ, N_ARR, N_TUPLE, N_MASSIGN):
+        if uses_var(np.a, v) != 0 then return 1 end
+        for i in range(0, np.n) do if uses_var(L.kids[np.koff + i], v) != 0 then return 1 end end
+        return 0
+      end
+      default do return int (uses_var(np.a, v) != 0 or uses_var(np.b, v) != 0 or uses_var(np.c_, v) != 0) end
+    end
+    0
+  end
+
+  static fun is_float_expr(nid: i32): int =
+    if nid == NO_ID then return 0 end
+    let np = nd nid
+    if np.k == N_NUM then return 1 end
+    if np.k == N_VAR and np.vr != NO_ID and vr(np.vr).is_float != 0 then return 1 end
+    if np.k == N_NEG then return is_float_expr (np.a) end
+    if np.k == N_BIN then
+      if np.op == B_DIV then return 1 end
+      if np.op == B_ADD or np.op == B_SUB or np.op == B_MUL then
+        return int (is_float_expr (np.a) != 0 or is_float_expr (np.b) != 0)
+      end
+    end
+    if np.k == N_CALL and np.a != NO_ID and nd(np.a).k == N_VAR and nd(np.a).vr != NO_ID and strcmp(vr(nd(np.a).vr).name, "dbl") == 0 then
+      return 1
+    end
+    0
+  end
+
+  static fun place(f: i32, v: i32, lo: int, want_f: int, used: ptr uint, nl: ptr int): void =
+    let vp = vr v
+    if vp.kind != V_LOCAL then return end
+    if want_f != 0 or vp.is_float != 0 then
+      for k in range(lo, 8) do
+        if (used[0] & (uint 1 << k)) == 0 then
+          vp.home = 0; vp.idx = k; used[0] = used[0] | (uint 1 << k); return
+        end
+      end
+    else
+      let s = select(lo > 5, lo, 5)
+      for k in range(s, 8) do
+        if (used[0] & (uint 1 << k)) == 0 then
+          vp.home = 0; vp.idx = k; used[0] = used[0] | (uint 1 << k); return
+        end
+      end
+      for k in range(lo, 5) do
+        if (used[0] & (uint 1 << k)) == 0 then
+          vp.home = 0; vp.idx = k; used[0] = used[0] | (uint 1 << k); return
+        end
+      end
+    end
+    let fp = fn_of f
+    vp.home = 1; vp.idx = nl[0]; nl[0] = nl[0] + 1
+    if nl[0] > fp.maxL then fp.maxL = nl[0] end
+  end
+
+  static fun homes_seq(f: i32, nid: i32, out_regs: ptr uint, out_nl: ptr int): void =
+    let np = nd nid
+    let m = np.n
+    if m == 0 then return end
+    activity S0:
+      var sr = tmp UInts (i32 m)
+      var sl = tmp Ints (i32 m)
+      sr:resize_zero (i32 m)
+      sl:resize_zero (i32 m)
+      var int i = m - 1
+      for i >= 0 do
+        let it = L.kids[np.koff + i]
+        let itp = nd it
+        if itp.k == N_LET then
+          var int last = i
+          for j in range(i + 1, m) do if uses_var(L.kids[np.koff + j], itp.vr) != 0 then last = j end end
+          var uint av = 0; var int lo = 0; var int nl = 0
+          for j in range(i + 1, last + 1) do
+            av = av | sr[j]
+            if sl[j] > nl then nl = sl[j] end
+            let mc = maxcall (L.kids[np.koff + j]); if mc > lo then lo = mc end
+          end
+          var uint rt = 0; var uint ri = 0; var int lt = 0; var int li = 0
+          if itp.vr != NO_ID and vr(itp.vr).type != NO_ID then
+            homes(f, vr(itp.vr).type, ref rt, ref lt); av = av | rt; if lt > nl then nl = lt end
+          end
+          homes(f, itp.a, ref ri, ref li)
+          if itp.vr != NO_ID and vr(itp.vr).selfref != 0 then
+            av = av | ri; if li > nl then nl = li end
+            let ma = maxcall (itp.a); if ma > lo then lo = ma end
+          end
+          place(f, itp.vr, lo, is_float_expr (itp.a), ref av, ref nl)
+          let mine = select(itp.vr != NO_ID and vr(itp.vr).kind == V_LOCAL and vr(itp.vr).home == 0, uint 1 << vr(itp.vr).idx, uint 0)
+          sr[i] = mine | ri | rt
+          sl[i] = select(nl > li, nl, li)
+        else
+          if itp.k == N_MLET then
+            var int last = i
+            for k in range(0, itp.nvars) do
+              let vid = L.vids[itp.voff + k]
+              if vid != NO_ID then
+                for j in range(i + 1, m) do
+                  if uses_var(L.kids[np.koff + j], vid) != 0 and j > last then last = j end
+                end
+              end
+            end
+            var uint av = 0; var uint mine = 0; var uint rt_all = 0; var int lo = 0; var int nl = 0
+            for j in range(i + 1, last + 1) do
+              av = av | sr[j]
+              if sl[j] > nl then nl = sl[j] end
+              let mc = maxcall (L.kids[np.koff + j]); if mc > lo then lo = mc end
+            end
+            for k in range(0, itp.nvars) do
+              let vid = L.vids[itp.voff + k]
+              if vid != NO_ID and vr(vid).type != NO_ID then
+                var uint rt = 0; var int lt = 0
+                homes(f, vr(vid).type, ref rt, ref lt)
+                rt_all = rt_all | rt; av = av | rt; if lt > nl then nl = lt end
+              end
+            end
+            for k in range(0, itp.nvars) do
+              let vid = L.vids[itp.voff + k]
+              if vid != NO_ID then
+                var int wf = 0
+                if itp.a != NO_ID and nd(itp.a).k == N_TUPLE and k < nd(itp.a).n then
+                  wf = is_float_expr (L.kids[nd(itp.a).koff + k])
+                end
+                place(f, vid, lo, wf, ref av, ref nl)
+                if vr(vid).kind == V_LOCAL and vr(vid).home == 0 then mine = mine | (uint 1 << vr(vid).idx) end
+              end
+            end
+            var uint ri = 0; var int li = 0
+            homes(f, itp.a, ref ri, ref li)
+            sr[i] = mine | ri | rt_all
+            sl[i] = select(nl > li, nl, li)
+          else
+            homes(f, it, ref (sr[i]), ref (sl[i]))
+          end
+        end
+        out_regs[0] = out_regs[0] | sr[i]
+        if sl[i] > out_nl[0] then out_nl[0] = sl[i] end
+        i = i - 1
+      end
+    end
+  end
+
+  static fun homes(f: i32, nid: i32, out_regs: ptr uint, out_nl: ptr int): void =
+    out_regs[0] = 0; out_nl[0] = 0
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    let np = nd nid
+    switch (np.k):
+      case(N_SEQ) do homes_seq(f, nid, out_regs, out_nl); return end
+      case(N_LETIN):
+        var uint rb = 0; var uint ra = 0; var uint rt = 0
+        var int lb = 0; var int la = 0; var int lt = 0
+        homes(f, np.b, ref rb, ref lb)
+        var int lo = maxcall (np.b)
+        if np.vr != NO_ID and vr(np.vr).type != NO_ID then
+          homes(f, vr(np.vr).type, ref rt, ref lt); rb = rb | rt; if lt > lb then lb = lt end
+        end
+        homes(f, np.a, ref ra, ref la)
+        if np.vr != NO_ID and vr(np.vr).selfref != 0 then
+          rb = rb | ra; if la > lb then lb = la end
+          let ma = maxcall (np.a); if ma > lo then lo = ma end
+        end
+        place(f, np.vr, lo, is_float_expr (np.a), ref rb, ref lb)
+        out_regs[0] = rb | ra; out_nl[0] = select(lb > la, lb, la)
+        return
+      end
+      case(N_MLETIN):
+        var uint rb = 0; var uint ra = 0; var int lb = 0; var int la = 0
+        homes(f, np.b, ref rb, ref lb)
+        let lo = maxcall (np.b)
+        for k in range(0, np.nvars) do
+          let vid = L.vids[np.voff + k]
+          if vid != NO_ID and vr(vid).type != NO_ID then
+            var uint rt = 0; var int lt = 0
+            homes(f, vr(vid).type, ref rt, ref lt); rb = rb | rt; if lt > lb then lb = lt end
+          end
+        end
+        for k in range(0, np.nvars) do
+          let vid = L.vids[np.voff + k]
+          if vid != NO_ID then
+            var int wf = 0
+            if np.a != NO_ID and nd(np.a).k == N_TUPLE and k < nd(np.a).n then
+              wf = is_float_expr (L.kids[nd(np.a).koff + k])
+            end
+            place(f, vid, lo, wf, ref rb, ref lb)
+          end
+        end
+        homes(f, np.a, ref ra, ref la)
+        out_regs[0] = rb | ra; out_nl[0] = select(lb > la, lb, la)
+        return
+      end
+      case(N_LOOP):
+        var uint rb = 0; var uint ra = 0; var int lb = 0; var int la = 0
+        homes(f, np.b, ref rb, ref lb)
+        if np.op == 0 then homes(f, np.a, ref ra, ref la); rb = rb | ra; if la > lb then lb = la end end
+        var int lo = maxcall (np.b)
+        if np.op == 0 then let ma = maxcall (np.a); if ma > lo then lo = ma end end
+        if np.op == 2 and lo < 1 then lo = 1 end
+        for i in range(0, np.nvars) do
+          let vid = L.vids[np.voff + i]
+          if vid != NO_ID and vr(vid).type != NO_ID then
+            var uint rt = 0; var int lt = 0
+            homes(f, vr(vid).type, ref rt, ref lt); rb = rb | rt; if lt > lb then lb = lt end
+          end
+        end
+        for i in range(0, np.nivars) do
+          let vid = L.vids[np.ivoff + i]
+          if vid != NO_ID and vr(vid).type != NO_ID then
+            var uint rt = 0; var int lt = 0
+            homes(f, vr(vid).type, ref rt, ref lt); rb = rb | rt; if lt > lb then lb = lt end
+          end
+        end
+        for i in range(0, np.nvars) do
+          let vid = L.vids[np.voff + i]
+          if vid != NO_ID then
+            let wf = int (i < np.n and is_float_expr (L.kids[np.koff + i]) != 0)
+            place(f, vid, lo, wf, ref rb, ref lb)
+          end
+        end
+        for i in range(0, np.nivars) do
+          let vid = L.vids[np.ivoff + i]
+          if vid != NO_ID then place(f, vid, lo, 0, ref rb, ref lb) end
+        end
+        if np.st_var != NO_ID then place(f, np.st_var, lo, 0, ref rb, ref lb) end
+        if np.step_var != NO_ID then place(f, np.step_var, lo, 0, ref rb, ref lb) end
+        var uint rinit = 0; var int linit = 0
+        if np.op == 2 and np.a != NO_ID then homes(f, np.a, ref ra, ref la); rinit = rinit | ra; if la > linit then linit = la end end
+        for i in range(0, np.n) do
+          var uint ri = 0; var int li = 0
+          homes(f, L.kids[np.koff + i], ref ri, ref li); rinit = rinit | ri; if li > linit then linit = li end
+        end
+        out_regs[0] = rb | rinit; out_nl[0] = select(lb > linit, lb, linit)
+        return
+      end
+      case(N_CALL, N_OBJ, N_ARR, N_TUPLE, N_MASSIGN):
+        var uint r = 0; var int l = 0
+        homes(f, np.a, ref r, ref l); out_regs[0] = out_regs[0] | r; if l > out_nl[0] then out_nl[0] = l end
+        for i in range(0, np.n) do
+          homes(f, L.kids[np.koff + i], ref r, ref l); out_regs[0] = out_regs[0] | r; if l > out_nl[0] then out_nl[0] = l end
+        end
+        return
+      end
+      default:
+        var uint r = 0; var int l = 0
+        homes(f, np.a, ref r, ref l); out_regs[0] = out_regs[0] | r; if l > out_nl[0] then out_nl[0] = l end
+        homes(f, np.b, ref r, ref l); out_regs[0] = out_regs[0] | r; if l > out_nl[0] then out_nl[0] = l end
+        homes(f, np.c_, ref r, ref l); out_regs[0] = out_regs[0] | r; if l > out_nl[0] then out_nl[0] = l end
+      end
+    end
+  end
+
+  use [ small = small ]
+end

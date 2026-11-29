@@ -1,0 +1,610 @@
+-- vm/spec/gen_headers.qz — Single-Source C Header Generator (`objs.h`, `vm.h`)
+--
+-- Usage: ./quartz run vm/spec/gen_headers.qz <out_dir>
+-- Generates <out_dir>/objs.h and <out_dir>/vm.h directly from `vm/spec/abi.qz` (`lib/c.qz`).
+
+import lib.c
+import vm.spec.abi
+
+fun emit_enum_vals entries =
+  var s = "enum {\n"
+  var i = 0
+  for e in entries do
+    s = s .. "  " .. e.name .. " = " .. str (e.val) .. (if i + 1 < entries.len then "," else "" end) .. "\n"
+    i = i + 1
+  end
+  s .. "};"
+end
+
+fun emit_enum_seq names =
+  var s = "enum {\n  "
+  var i = 0
+  for n in names do
+    s = s .. n .. " = " .. str i .. (if i + 1 < names.len then ", " else "" end)
+    i = i + 1
+  end
+  s .. "\n};"
+end
+
+fun emit_ct_enum info =
+  var s = "enum {\n"
+  var i = 0
+  for e in info do
+    s = s .. "  " .. e.id .. " = " .. str (e.val) .. (if i + 1 < info.len then "," else "" end) .. "\n"
+    i = i + 1
+  end
+  s .. "};"
+end
+
+fun emit_sym_enums () =
+  var s = "enum {\n"
+  var i = 0
+  for sy in ABI.META_SYMS do
+    s = s .. "  " .. sy.id .. " = " .. str i .. ",\n"
+    i = i + 1
+  end
+  s = s .. "  SYM__META_COUNT = " .. str i .. ",\n"
+  for sy in ABI.FIELD_SYMS do
+    s = s .. "  " .. sy.id .. " = " .. str i .. ",\n"
+    i = i + 1
+  end
+  s = s .. "  SYM__PREINTERN_COUNT = " .. str i .. "\n};"
+  s
+end
+
+fun emit_unwind_enum () =
+  var s = "typedef enum {\n  "
+  var i = 0
+  for u in ABI.UNWIND_KINDS do
+    s = s .. u.id .. " = " .. str (u.val) .. (if i + 1 < ABI.UNWIND_KINDS.len then ", " else "" end)
+    i = i + 1
+  end
+  s .. "\n} UnwindKind;"
+end
+
+fun emit_bc_decls () =
+  "/* bc_build.c, bc_verify.c, bc_qasm.c, micro.c */\n" ..
+  "void     pb_layout(PbItem* items, int nitems, const int* lbl_item, int nlbl, uint16_t** out_code, uint32_t* out_ncode);\n" ..
+  "void     bc_verify_proto(Proto* p, uint32_t nglobals);\n" ..
+  "Program* asm_load(const char* path);\n" ..
+  "void     asm_begin(const char* path);\n" ..
+  "uint32_t asm_global(const char* name);\n" ..
+  "uint32_t asm_global_once(const char* name);\n" ..
+  "Proto*   asm_shell(const char* name, int nargs, int nupv);\n" ..
+  "int      asm_fn_open(const char* name, int nargs, int nupv, int vararg, int over);\n" ..
+  "void     asm_fn_op(int fid, int op, int32_t a);\n" ..
+  "void     asm_fn_opr(int fid, int op, int reg, int32_t a);\n" ..
+  "void     asm_fn_jmp(int fid, int op, int lbl);\n" ..
+  "void     asm_fn_bind(int fid, int lbl);\n" ..
+  "uint32_t asm_fn_const_val(int fid, Val v);\n" ..
+  "uint32_t asm_fn_const_fn(int fid, const char* name);\n" ..
+  "Proto*   asm_fn_finish(int fid, int nlocals);\n" ..
+  "Proto*   asm_register_proto(Proto* p);\n" ..
+  "int      asm_fn_reopen(Proto* p);\n" ..
+  "Proto*   asm_fn_proto(int fid);\n" ..
+  "int      asm_fn_of(Proto* p);\n" ..
+  "int      asm_fn_nconsts(int fid);\n" ..
+  "Val      asm_fn_const_at(int fid, int i);\n" ..
+  "int      asm_fn_uses_global(int fid, uint32_t g);\n" ..
+  "void     asm_drop_proto(Proto* p);\n" ..
+  "int      asm_fn_mark(int fid);\n" ..
+  "void     asm_fn_rewind(int fid, int mark);\n" ..
+  "void     asm_dump(Program* prog, FILE* out);\n" ..
+  "Proto*   asm_text(const char* text);\n" ..
+  "Program* asm_finish(const char* entry);\n" ..
+  "__attribute__((noreturn, format(printf, 1, 2))) void asm_die(const char* fmt, ...);\n" ..
+  "void     asm_set_loc(const char* file, int line);\n" ..
+  "int      asm_get_line(void);\n" ..
+  "int      asm_find_global(const char* name);\n" ..
+  "uint32_t asm_add_global(const char* name, int is_once);\n" ..
+  "int      asm_nfns(void);\n" ..
+  "int      asm_find_fn(const char* name);\n" ..
+  "int      asm_fn_decl_qasm(const char* name, int nargs, int nupv, int vararg, int over, int is_body, int line);\n" ..
+  "void     asm_fn_set_nlocals(int fid, int nlocals);\n" ..
+  "void     asm_fn_make_proto(int fid);\n" ..
+  "void     asm_fn_link(int fid);\n" ..
+  "int      asm_fn_is_unlinked_body(int fid);\n" ..
+  "uint32_t asm_fn_const_name(int fid, const char* fn_name);\n" ..
+  "Val      asm_resolve_name(const char* fn_name);\n" ..
+  "void     asm_fn_op_raw(int fid, int op, int32_t a, int line);\n" ..
+  "void     asm_fn_jmp_name(int fid, int op, const char* lbl);\n" ..
+  "void     asm_fn_bind_name(int fid, const char* lbl);\n" ..
+  "const MetaObj* asm_meta_objs(int* out_n);\n" ..
+  "int      asm_meta_obj_find(ObjHeader* h);\n" ..
+  "ObjTable* micro_init(void);\n" ..
+  "void      micro_load_builtins(void);"
+end
+
+fun emit_rt_decls () =
+  "/* Unified C stack & unwind runtime (value.c) */\n" ..
+  "extern TLS_LE CStack      t_cstk[2];\n" ..
+  "extern TLS_LE UnwindNode* t_unwind;\n" ..
+  "extern __thread jmp_buf*    t_errjmp;\n" ..
+  "extern __thread UnwindNode* t_err_unw;\n" ..
+  "extern __thread int         t_gc_disabled;\n" ..
+  "extern __thread int         g_err_quiet;\n" ..
+  "void* cstk_alloc_slow(int id, size_t aligned);\n" ..
+  "void  cstk_rewind_slow(int id, CStackMark m);\n" ..
+  "void  cstk_thread_destroy(void);\n" ..
+  "void  vm_unwind_to(UnwindNode* target);\n" ..
+  "__attribute__((noreturn)) void vm_longjmp(jmp_buf* jb, UnwindNode* target, int code);\n" ..
+  "void  vm_catch_enter(CatchFrame* cf);\n" ..
+  "void  vm_catch_leave(CatchFrame* cf);\n" ..
+  "void  vm_catch_restore(CatchFrame* cf);\n" ..
+  "\n/* Program & globals */\n" ..
+  "extern uint8_t   bc_base[256];\n" ..
+  "void             bc_init(void);\n" ..
+  "extern Val       g_globals[MAX_GLOBALS];\n" ..
+  "extern Program*  g_prog;\n" ..
+  "\n/* gc.c */\n" ..
+  "extern Val       data_stack[DATA_STACK_SLOTS];\n" ..
+  "extern CallFrame call_stack[CALL_STACK_DEPTH];\n" ..
+  "extern __thread Val*       t_data_stack;\n" ..
+  "extern __thread CallFrame* t_call_stack;\n" ..
+  "extern void (*g_gc_extra_roots)(GcVisitFn);\n" ..
+  "extern int  gc_enabled, gc_stress, gc_audit;\n" ..
+  "extern GcStats gc_stats;\n" ..
+  "void  gc_init(void);\n" ..
+  "void  gc_set_loading(int v);\n" ..
+  "void  gc_immortal_begin(void);\n" ..
+  "void  gc_immortal_end(void);\n" ..
+  "void  gc_thread_init(void);\n" ..
+  "void  gc_thread_destroy(void);\n" ..
+  "void* gc_alloc(uint32_t size, GcRoots* roots);\n" ..
+  "void  gc_collect(GcRoots* roots);\n" ..
+  "int   gc_due(void);\n" ..
+  "void  gc_push_roots(GcRoots* r);\n" ..
+  "void  gc_pop_roots(void);\n" ..
+  "GcRoots* gc_roots_mark(void);\n" ..
+  "void  gc_roots_reset(GcRoots* p);\n" ..
+  "void  gc_clear_roots(void);\n" ..
+  "void  gc_sstack_mark(uint8_t** out);\n" ..
+  "void  gc_sstack_reset(uint8_t** saved);\n" ..
+  "\n/* shape.c & symtab.c */\n" ..
+  "uint32_t  shape_child(uint32_t shape, uint32_t sym, int tag);\n" ..
+  "int       shape_find(uint32_t shape, uint32_t sym);\n" ..
+  "int       shape_field_tag(uint32_t shape, int idx);\n" ..
+  "uint32_t  shape_widen(uint32_t shape, int idx);\n" ..
+  "uint32_t  shape_store(uint32_t shape, int idx, int vtag);\n" ..
+  "uint32_t  shape_child_v(uint32_t shape, uint32_t sym, Val v);\n" ..
+  "uint32_t  shape_store_v(uint32_t shape, int idx, Val v);\n" ..
+  "int       shape_field_const(uint32_t shape, int idx, Val* out);\n" ..
+  "ObjTable* shape_meta(uint32_t shape);\n" ..
+  "uint32_t  shape_set_meta(uint32_t shape, ObjTable* meta);\n" ..
+  "uint32_t  shape_nfields(uint32_t shape);\n" ..
+  "uint32_t  shape_field_sym(uint32_t shape, int idx);\n" ..
+  "uint32_t  shape_count(void);\n" ..
+  "void      shape_trace(GcVisitFn visit);\n" ..
+  "void      symtab_init(void);\n" ..
+  "uint32_t  sym_intern(const char* s);\n" ..
+  "const char* sym_name(uint32_t sym);\n" ..
+  "uint32_t  sym_count(void);\n" ..
+  "Val       sym_str_val(uint32_t sym);"
+end
+
+fun emit_val_decls () =
+  "/* value.c, grow.c, types.c, control.c, io.c */\n" ..
+  "extern HookCallFn g_hook_call;\n" ..
+  "__attribute__((noreturn, format(printf, 1, 2))) void vm_error(const char* fmt, ...);\n" ..
+  "const char* val_type_name(Val v);\n" ..
+  "void        vm_format(Val v, char* buf, size_t n);\n" ..
+  "int         val_tag(Val v);\n" ..
+  "Val         table_get(ObjTable* t, uint32_t sym);\n" ..
+  "void        table_set_slot(Val* objslot, uint32_t sym, Val v, Val* regs, Val* fp, uint32_t extent, uint32_t mask);\n" ..
+  "void        table_set_raw(Val* objslot, uint32_t sym, Val v, GcRoots* roots);\n" ..
+  "ObjClosure* closure_new(Proto* p);\n" ..
+  "ObjClosure* closure_new_upv(Proto* p);\n" ..
+  "ObjTable*   table_new_unrooted(void);\n" ..
+  "Val         vm_call_closure(ObjClosure* h, const Val* args, int nargs, GcRoots* roots);\n" ..
+  "int         vm_pack_varargs(Proto* q, Val* regs, int nargs);\n" ..
+  "int         vm_vals_eq(Val a, Val b, GcRoots* roots);\n" ..
+  "Val         vm_to_str(Val v, GcRoots* roots);\n" ..
+  "ObjClosure* vm_mk_builtin(const char* name, int nargs, BuiltinFn fn, int pure);\n" ..
+  "Proto**     vm_builtin_protos(int* out_count);\n" ..
+  "void        vm_set_field(ObjTable* t, const char* name, Val v);\n" ..
+  "extern ObjTable *g_string_meta, *g_grow_ns, *g_type_meta, *g_arrow_meta, *g_union_meta;\n" ..
+  "extern ObjTable *g_meta_type, *g_meta_named_meta, *g_type_named_meta;\n" ..
+  "extern ObjClosure* g_meta_clear_clo;\n" ..
+  "Val       gb_push_fn(Val* a, int n, GcRoots* roots);\n" ..
+  "Val       io_append_byte_fn(Val* a, int n, GcRoots* roots);\n" ..
+  "Val       io_append_fn(Val* a, int n, GcRoots* roots);\n" ..
+  "ObjTable* types_init(ObjTable* meta_ns);\n" ..
+  "int       type_prim_id(Val ty);\n" ..
+  "int       type_matches_fast(Val v, Val ty);\n" ..
+  "uint32_t  type_table_to_shape(ObjTable* t);\n" ..
+  "Val       vm_union_fn(Val* a, int n, GcRoots* roots);\n" ..
+  "void      control_init(ObjTable* dot);\n" ..
+  "void      io_init(ObjTable* dot);\n" ..
+  "void*     vm_nl_mark(void);\n" ..
+  "void      vm_nl_reset(void* p);\n" ..
+  "ObjGrow*  grow_new(uint8_t kind, uint32_t cap, ObjTable* meta, GcRoots* roots);\n" ..
+  "ObjGrow*  grow_from_str(const char* s, uint32_t len, GcRoots* roots);\n" ..
+  "void      grow_reserve(ObjGrow* g, uint32_t need, GcRoots* roots);\n" ..
+  "void      grow_widen(ObjGrow* g, uint8_t nk, GcRoots* roots);\n" ..
+  "Val       grow_concat_raw(Val a, Val b, GcRoots* roots);\n" ..
+  "Val       grow_geti_raw(Val g, Val idx, GcRoots* roots);\n" ..
+  "void      grow_seti_raw(Val g, Val idx, Val v, GcRoots* roots);\n" ..
+  "void      grow_push_raw(Val g, Val v, GcRoots* roots);\n" ..
+  "ObjTable* grow_init(void);\n" ..
+  "void      vm_set_args(int argc, char** argv);\n" ..
+  "Proto*    grow_iter_proto(void);\n" ..
+  "\n/* actor.c & ffi.c */\n" ..
+  "extern int g_multithreaded;\n" ..
+  "ObjTable*    actor_init(void);\n" ..
+  "void         ffi_init(ObjTable* dot);\n" ..
+  "ObjActor*    actor_by_aux(uint32_t aux);\n" ..
+  "CStructMeta* cstruct_by_aux(uint32_t aux);\n" ..
+  "int          cstruct_get_field(ObjGrow* g, CStructMeta* cs, uint32_t sym, GcRoots* roots, Val* out);\n" ..
+  "int          cstruct_set_field(ObjGrow* g, CStructMeta* cs, uint32_t sym, Val v);\n" ..
+  "Val          cstruct_elem_get(ObjGrow* g, int32_t idx, GcRoots* roots);\n" ..
+  "void         cstruct_elem_set(ObjGrow* g, int32_t idx, Val v);\n" ..
+  "Val          vm_extern_fn(Val* a, int n, GcRoots* roots);\n" ..
+  "Val          vm_extern_path_fn(Val* a, int n, GcRoots* roots);\n" ..
+  "ObjTable*    vm_extern_init(void);\n" ..
+  "Val          vm_call_actor(ObjActor* act, const Val* args, int nargs, GcRoots* roots);\n" ..
+  "int          ffi_parse_clayout_c(const char* spec, uint32_t* out_shape, uint8_t* out_types, uint32_t* out_offs, uint32_t* out_nf, int max_fields);"
+end
+
+-- ============================================================================
+-- 1. Generate `objs.h` (Minimal headers: fast compilation across 111k stencils)
+-- ============================================================================
+c.header objs = do
+  raw.types "/* Generated from vm/spec/abi.qz — do not edit manually. */"
+  type Val = u64
+
+  raw.types (
+    "#define VM_CC       __attribute__((preserve_none))\n" ..
+    "#define VM_MUSTTAIL __attribute__((musttail))\n" ..
+    "#define VM_COLD     __attribute__((noinline, cold))\n" ..
+    "#define TLS_LE      __thread __attribute__((tls_model(\"local-exec\")))\n" ..
+    "#define NFREGS      " .. str (ABI.LIMITS.NFREGS) .. "\n" ..
+    "#define NREGS       " .. str (ABI.LIMITS.NREGS) .. "\n" ..
+    "#define REG_T0      " .. str (ABI.LIMITS.REG_T0) .. "\n" ..
+    "#define VM_FARGS    double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7\n" ..
+    "#define VM_FPASS    f0, f1, f2, f3, f4, f5, f6, f7\n" ..
+    "#define VM_ARGS     Val* fp, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val r7, Val t0, Val t1, Val t2, VM_FARGS\n" ..
+    "#define VM_PASS     fp, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS\n" ..
+    "#define VM_IARGS    Val* fp, const uint64_t* ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, VM_FARGS\n" ..
+    "#define VM_IPASS    fp, ip, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS"
+  )
+
+  struct GcRoots = forward
+  complete GcRoots [
+    regs = ptr Val, mask = u32, fp = ptr Val, extent = u32, rawmask = u32, prev = ptr GcRoots
+  ]
+
+  type VmFunc    = ptr (fn_ty_cc("preserve_none", ABI.VM_ARG_TYPES, Val, false))
+  type BuiltinFn = ptr (fun (ptr Val, int, ptr GcRoots): Val)
+  type IFunc     = ptr (fn_ty_cc("preserve_none", ABI.VM_IARG_TYPES, Val, false))
+
+  let nb = ABI.NANBOX
+  raw.types (
+    "#define TAG_OF(v)      ((uint64_t)(v) >> 48)\n" ..
+    "#define TAG_SPECIAL    " .. nb.TAG_SPECIAL .. "\n" ..
+    "#define TAG_INT        " .. nb.TAG_INT .. "\n" ..
+    "#define TAG_CPTR       " .. nb.TAG_CPTR .. "\n" ..
+    "#define TAG_PTR        " .. nb.TAG_PTR .. "\n" ..
+    "#define V_NIL          " .. nb.V_NIL .. "\n" ..
+    "#define V_FALSE        " .. nb.V_FALSE .. "\n" ..
+    "#define V_TRUE         " .. nb.V_TRUE .. "\n" ..
+    "#define V_INTBASE      " .. nb.V_INTBASE .. "\n" ..
+    "#define V_CPTRBASE     " .. nb.V_CPTRBASE .. "\n" ..
+    "#define V_PTRBASE      " .. nb.V_PTRBASE .. "\n" ..
+    "#define PTR_MASK       " .. nb.PTR_MASK .. "\n" ..
+    "#define CANON_NAN      " .. nb.CANON_NAN .. "\n" ..
+    "#define SIGN_BIT       " .. nb.SIGN_BIT .. "\n" ..
+    "#define MKINT(i)       (V_INTBASE | (uint32_t)(int32_t)(i))\n" ..
+    "#define MKCPTR(p)      (V_CPTRBASE | ((uint64_t)(uintptr_t)(p) & PTR_MASK))\n" ..
+    "#define MKPTR(p)       (V_PTRBASE | (uint64_t)(uintptr_t)(p))\n" ..
+    "#define MKBOOL(c)      (V_FALSE + (uint64_t)((c) != 0))\n" ..
+    "#define AS_INT(v)      ((int32_t)(uint32_t)(v))\n" ..
+    "#define AS_CPTR(v)     ((void*)(uintptr_t)((v) & PTR_MASK))\n" ..
+    "#define AS_PTR(v)      ((void*)(uintptr_t)((v) & PTR_MASK))\n" ..
+    "#define IS_INT(v)      (TAG_OF(v) == TAG_INT)\n" ..
+    "#define IS_CPTR(v)     (TAG_OF(v) == TAG_CPTR)\n" ..
+    "#define IS_PTR(v)      (TAG_OF(v) == TAG_PTR)\n" ..
+    "#define IS_DBL(v)      (TAG_OF(v) != TAG_SPECIAL && TAG_OF(v) != TAG_INT && TAG_OF(v) != TAG_CPTR && TAG_OF(v) != TAG_PTR)\n" ..
+    "#define IS_FALSY(v)    ((v) == V_NIL || (v) == V_FALSE)\n" ..
+    "#define SYM_TAG_U      " .. nb.SYM_TAG_U .. "\n" ..
+    "#define SYM_TAG_V      " .. nb.SYM_TAG_V .. "\n" ..
+    "#define SYM_RETS       " .. nb.SYM_RETS .. "\n" ..
+    "#define SYM_IS_U(v)    (TAG_OF(v) == SYM_TAG_U)\n" ..
+    "#define SYM_IS_V(v)    (TAG_OF(v) == SYM_TAG_V)\n" ..
+    "#define SYM_U(loc)     (((Val)SYM_TAG_U << 48) | (Val)(loc))\n" ..
+    "#define SYM_V(n)       (((Val)SYM_TAG_V << 48) | (Val)(n))\n" ..
+    "#define SYM_PAYLOAD(v) ((uint32_t)((v) & 0xFFFFFFFFu))"
+  )
+
+  raw.types (emit_enum_vals (ABI.OBJ_KINDS))
+  raw.types (emit_enum_seq  (ABI.GROW_KINDS))
+  raw.types (emit_enum_seq  (ABI.ACT_KINDS))
+  raw.types (emit_enum_seq  (ABI.FFI_KINDS))
+  raw.types (emit_ct_enum   (ABI.CT_INFO))
+  raw.types (emit_enum_vals (ABI.OBJ_FLAGS))
+
+  struct ObjHeader = [ type = u8, mark = u8, flags = u8, _pad = u8, aux = u32 ]
+  raw.types "#define OBJ_INIT(hp, ty, ax) (*(uint64_t*)(hp) = (uint64_t)(ty) | ((uint64_t)(hp)->flags << 16) | ((uint64_t)(uint32_t)(ax) << 32))"
+  struct ObjArray  = [ h = ObjHeader, v = flex Val ]
+  struct ObjRaw    = [ h = ObjHeader, data = flex u8 ]
+  struct ObjTable  = [ h = ObjHeader, ext = ptr ObjArray, slot = arr Val (ABI.LIMITS.TABLE_INLINE) ]
+  struct Proto     = forward
+  struct ObjClosure = [ h = ObjHeader, proto = ptr Proto, upv = flex Val ]
+  struct ObjGrow   = [ h = ObjHeader, meta = ptr ObjTable, data = ptr void, len = u32, cap = u32, buf = ptr ObjHeader ]
+  struct ObjActor  = [ h = ObjHeader, sig_id = u8, nargs = u8, _pad = u16, fn = ptr void, state = ptr void ]
+
+  raw.types (
+    "#define TABLE_INLINE     " .. str (ABI.LIMITS.TABLE_INLINE) .. "\n" ..
+    "#define TABLE_SIZE       ((uint32_t)sizeof(ObjTable))\n" ..
+    "#define GROW_SIZE        ((uint32_t)sizeof(ObjGrow))\n" ..
+    "#define ACTOR_SIZE       ((uint32_t)sizeof(ObjActor))\n" ..
+    "#define CLOSURE_SIZE(n)  ((uint32_t)(sizeof(ObjClosure) + sizeof(Val) * (uint32_t)(n)))\n" ..
+    "#define RAW_SIZE(n)      ((uint32_t)(sizeof(ObjRaw) + (uint32_t)(n)))"
+  )
+
+  struct CField      = [ sym = u32, offset = u32, ctype = u8, _pad = arr u8 3, sub_cid = u32 ]
+  struct CStructMeta = [ cid = u32, size = u32, align = u32, nfields = u32, meta = ptr ObjTable, fields = ptr CField ]
+
+  struct CallFrame  = [ fp = ptr Val, closure = ptr ObjClosure ]
+  struct ProtoHead  = [ entry = ptr void, nargs = u8 ]
+  struct VmGlobals  = [
+    cf = ptr CallFrame, cf_limit = ptr CallFrame, stack_limit = ptr Val,
+    pending_stub = ptr void, jmp = ptr void,
+    nrets = u32, shape_epoch = u32, rets = arr Val 8
+  ]
+  struct AllocState = [ cur = ptr u8, limit = ptr u8 ]
+
+  -- Structural ABI layout locks verified at compile time
+  static_assert(sizeof ObjHeader == 8, "ObjHeader size")
+  static_assert(sizeof ObjTable == 80, "ObjTable size")
+  static_assert(sizeof ObjGrow == 40, "ObjGrow size")
+  static_assert(sizeof ObjActor == 32, "ObjActor size")
+  static_assert(offsetof (ObjTable.slot) == 16, "ObjTable.slot offset")
+  static_assert(offsetof (ObjGrow.data) == 16, "ObjGrow.data offset")
+  static_assert(offsetof (ObjGrow.len) == 24, "ObjGrow.len offset")
+  static_assert(offsetof (ObjGrow.cap) == 28, "ObjGrow.cap offset")
+  static_assert(offsetof (ObjGrow.buf) == 32, "ObjGrow.buf offset")
+  static_assert(offsetof (ProtoHead.entry) == 0, "ProtoHead.entry offset")
+  static_assert(offsetof (ProtoHead.nargs) == 8, "ProtoHead.nargs offset")
+  static_assert(offsetof (VmGlobals.shape_epoch) == 44, "VmGlobals.shape_epoch offset")
+  static_assert(offsetof (CStructMeta.cid) == 0, "CStructMeta.cid offset")
+  static_assert(offsetof (CStructMeta.size) == 4, "CStructMeta.size offset")
+  static_assert(offsetof (CStructMeta.meta) == 16, "CStructMeta.meta offset")
+
+  -- Stencil-visible runtime symbols & helpers
+  raw.protos (
+    "extern TLS_LE Val g_r7;\n" ..
+    "Val VM_CC vm_dispatch(VM_IARGS);\n" ..
+    "Val VM_CC vm_tailcall_dyn(VM_ARGS);\n" ..
+    "extern TLS_LE VmGlobals  g_vm;\n" ..
+    "extern TLS_LE AllocState g_alloc;\n" ..
+    "extern TLS_LE AllocState g_sstk[2];\n" ..
+    "extern int               gc_audit;\n" ..
+    "__attribute__((preserve_all)) void* vm_salloc(uint32_t k, uint32_t size);\n" ..
+    "void vm_sexit_audit(uint32_t k, uint8_t* saved);\n" ..
+    "extern TLS_LE uint8_t    g_is_actor;\n" ..
+    "__attribute__((noreturn)) void vm_error_actor_global(void);\n" ..
+    "Val  VM_CC vm_resolve_tramp(VM_ARGS);\n" ..
+    "const uint64_t* sym_rt(Val* regs, Val* fp, const uint64_t* ip);\n" ..
+    "void* sym_rt_k(Val* regs, Val* fp, uintptr_t here);\n" ..
+    "Val  VM_CC vm_sym_jmp(VM_ARGS);\n" ..
+    "Val  vm_prim2(int p, Val a, Val b);\n" ..
+    "Val  vm_prim1(int p, Val a);\n" ..
+    "Val  vm_prim2_m(int p, Val a, Val b, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "Val  vm_prim1_m(int p, Val a, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "void* jit_resolve(void* stub, Val* regs, Val* fp);\n" ..
+    "Val  vm_getf(uint32_t sym, Val o);\n" ..
+    "Val  vm_getf_m(uint32_t sym, Val o, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "void vm_setf(uint32_t sym, Val* regs, uint32_t oi, uint32_t si, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "void vm_setu(uint32_t idx, Val clo, Val v);\n" ..
+    "Val  vm_call_meta(uint32_t nargs, Val callee, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "void* vm_alloc_slow(uint32_t size, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "void vm_print(Val v);\n" ..
+    "void vm_print_m(Val v, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "Val  vm_concat_fold(Val a, Val b);\n" ..
+    "__attribute__((noreturn)) void vm_error_stack(void);\n" ..
+    "__attribute__((noreturn)) void vm_error_type(void);\n" ..
+    "__attribute__((noreturn)) void vm_error_bounds(void);\n" ..
+    "Val  vm_grow_geti(Val g, Val idx, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "void vm_grow_seti(Val* regs, uint32_t gi, uint32_t ii, uint32_t vi, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "void vm_grow_push(Val* regs, uint32_t gi, uint32_t vi, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "void vm_grow_append_slow(ObjGrow* dst, ObjGrow* src);\n" ..
+    "void vm_grow_push_slow(ObjGrow* g, Val v, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "Val  vm_cstruct_call(ObjActor* act, Val msg, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "Val  vm_check_type(Val v, Val ty, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "Val  vm_is_type(Val v, Val ty, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);\n" ..
+    "Val  vm_iter_init(Val v, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);"
+  )
+
+  raw.decl (
+    "static inline double i2d(int32_t i) {\n" ..
+    "#if defined(__x86_64__)\n" ..
+    "  if (__builtin_constant_p(i)) return (double)i;\n" ..
+    "  double d;\n" ..
+    "  __asm__(\"xorps %0, %0\\n\\tcvtsi2sdl %1, %0\" : \"=&x\"(d) : \"r\"(i));\n" ..
+    "  return d;\n" ..
+    "#else\n" ..
+    "  return (double)i;\n" ..
+    "#endif\n" ..
+    "}\n" ..
+    "static inline double val_todbl(Val v) {\n" ..
+    "  if (IS_INT(v)) return i2d(AS_INT(v));\n" ..
+    "  double d; __builtin_memcpy(&d, &v, 8); return d;\n" ..
+    "}\n" ..
+    "static inline Val val_mkdbl(double d) {\n" ..
+    "  Val v; __builtin_memcpy(&v, &d, 8);\n" ..
+    "  if (d != d) v = CANON_NAN;\n" ..
+    "  return v;\n" ..
+    "}"
+  )
+end
+
+-- ============================================================================
+-- 2. Generate `vm.h` (Full Internal Subsystem & Non-GC Systems Kit ABI)
+-- ============================================================================
+c.header vm = do
+  include local.objs
+  include std.stdio
+  include std.setjmp
+  include local.sem_gen
+
+  raw.types "/* Generated from vm/spec/abi.qz — do not edit manually. */"
+  raw.types (emit_enum_seq (ABI.ARG_KINDS))
+  raw.types (emit_enum_seq (ABI.TG_KINDS))
+  raw.types (emit_enum_seq (ABI.TY_KINDS))
+
+  raw.types (
+    "typedef struct { int op; int k; int32_t a; int len; } Ins;\n" ..
+    "enum { SYMC_LEADER = 0x80000000u };\n" ..
+    "typedef struct SymCode {\n" ..
+    "  uint64_t* code;\n" ..
+    "  uint32_t  n;\n" ..
+    "  uint32_t* at;\n" ..
+    "  uint32_t* rev;\n" ..
+    "  int16_t*  hid;\n" ..
+    "  uint8_t*  hdr;\n" ..
+    "} SymCode;"
+  )
+
+  -- Complete Proto (forward-typedef'd in objs.h)
+  raw.types (
+    "struct Proto {\n" ..
+    "  void*       entry;\n" ..
+    "  uint8_t     nargs;\n" ..
+    "  uint8_t     nlocals;\n" ..
+    "  uint8_t     nupv;\n" ..
+    "  uint8_t     wmask;\n" ..
+    "  uint16_t    id;\n" ..
+    "  char        name[40];\n" ..
+    "  uint16_t*   code;\n" ..
+    "  uint32_t    ncode;\n" ..
+    "  uint8_t*    depth;\n" ..
+    "  uint8_t*    leader;\n" ..
+    "  uint8_t*    nver;\n" ..
+    "  uint8_t*    live;\n" ..
+    "  uint8_t*    ret_live;\n" ..
+    "  uint64_t*   loc_live;\n" ..
+    "  uint8_t     shape_pure;\n" ..
+    "  uint8_t     mutates_upv;\n" ..
+    "  Val*        consts;\n" ..
+    "  uint32_t    nconsts;\n" ..
+    "  ObjClosure* closure;\n" ..
+    "  BuiltinFn   cfunc;\n" ..
+    "  uint8_t     vararg;\n" ..
+    "  uint8_t     over;\n" ..
+    "  const char* src_file;\n" ..
+    "  uint32_t    src_line;\n" ..
+    "  SymCode*    sym;\n" ..
+    "  uint8_t     pure;\n" ..
+    "};\n" ..
+    "_Static_assert(offsetof(Proto, entry) == offsetof(ProtoHead, entry) && offsetof(Proto, nargs) == offsetof(ProtoHead, nargs), \"Proto must share ProtoHead prefix\");"
+  )
+
+  raw.types (emit_sym_enums ())
+
+  raw.types (
+    "#define MAX_GLOBALS      " .. str (ABI.LIMITS.MAX_GLOBALS) .. "\n" ..
+    "#define DATA_STACK_SLOTS " .. ABI.LIMITS.DATA_STACK_SLOTS .. "\n" ..
+    "#define CALL_STACK_DEPTH " .. ABI.LIMITS.CALL_STACK_DEPTH .. "\n" ..
+    "#define FT_ANY           0\n" ..
+    "typedef struct Program {\n" ..
+    "  Proto**  protos; int nprotos;\n" ..
+    "  char**   gnames; uint8_t* gconst; uint8_t* gonce; uint32_t nglobals;\n" ..
+    "  char**   syms; uint32_t nsyms;\n" ..
+    "  Proto*   entry;\n" ..
+    "  uint8_t  has_meta;\n" ..
+    "  uint8_t  has_meta_root;\n" ..
+    "  uint8_t  upv_immutable;\n" ..
+    "  uint8_t  has_vararg;\n" ..
+    "} Program;\n" ..
+    "typedef struct PbItem { int op; int32_t a; int kind; int lbl; int is_long; uint32_t pos; } PbItem;\n" ..
+    "typedef struct MetaObj { ObjHeader* h; int parent; uint32_t sym; uint32_t shape0; } MetaObj;\n" ..
+    "typedef struct CFnSpec { uint8_t nargs, ret, ngpr, nxmm, jit_ok; uint8_t args[8]; } CFnSpec;\n" ..
+    "typedef struct GcStats { uint64_t collections, bytes_alloc, blocks, max_blocks, large; } GcStats;\n" ..
+    "typedef struct Site { uint8_t* p; uint8_t kind, sym, is_jmp; int32_t add; uint8_t* insn; uint8_t* insn_end; } Site;\n" ..
+    "typedef void (*GcVisitFn)(Val);\n" ..
+    "typedef Val  (*HookCallFn)(ObjClosure* clo, const Val* args, int nargs, Val* fp, uint32_t extent);\n" ..
+    "/* Unified non-GC grow_vec C stacks + VmUnwind */\n" ..
+    "typedef struct CSlab {\n" ..
+    "  struct CSlab* prev;\n" ..
+    "  struct CSlab* next;\n" ..
+    "  size_t        cap;\n" ..
+    "  size_t        _pad;\n" ..
+    "} CSlab;\n" ..
+    "_Static_assert(sizeof(CSlab) == 32, \"CSlab must stay 16-byte aligned\");\n" ..
+    "typedef struct CStack     { CSlab* slab; uint8_t* cur; uint8_t* endp; } CStack;\n" ..
+    "typedef struct CStackMark { CSlab* slab; uint8_t* cur; uint8_t* endp; } CStackMark;"
+  )
+
+  raw.types (
+    "typedef struct UnwindNode UnwindNode;\n" ..
+    "struct UnwindNode { UnwindNode* prev; uint8_t kind; void* arg; };\n" ..
+    emit_unwind_enum () .. "\n" ..
+    "typedef struct SavedInt    { int* slot; int old; } SavedInt;\n" ..
+    "typedef struct SavedPtr    { void* slot; void* old; } SavedPtr;\n" ..
+    "typedef struct UnwindFnRec { void (*fn)(void*); void* arg; } UnwindFnRec;\n" ..
+    "typedef struct CatchFrame {\n" ..
+    "  jmp_buf     jb;\n" ..
+    "  jmp_buf*    prev_jmp;\n" ..
+    "  UnwindNode* prev_err_unw;\n" ..
+    "  UnwindNode* entry_unw;\n" ..
+    "  CallFrame*  prev_cf;\n" ..
+    "  Val         prev_r7;\n" ..
+    "  uint8_t*    sstk[2];\n" ..
+    "  CStackMark  cstk[2];\n" ..
+    "} CatchFrame;"
+  )
+
+  raw.protos (emit_rt_decls ())
+  raw.decl (emit_val_decls ())
+
+  raw.decl (emit_bc_decls ())
+
+  raw.decl (
+    "/* runtime.c, svm.c, jit.c, sym.c, lang.c */\n" ..
+    "void     rt_init_addrs(void);\n" ..
+    "extern int svm_on;\n" ..
+    "void*    svm_thread(Proto* p);\n" ..
+    "SymCode* svm_thread_sym(Proto* p);\n" ..
+    "void     svm_load(Program* p);\n" ..
+    "extern int jit_nofacts, jit_nosuper, jit_profile, jit_trace, jit_tier, jit_ready, jit_self_inline;\n" ..
+    "void     jit_init(void);\n" ..
+    "void     jit_load(Program* p);\n" ..
+    "void     jit_attach_proto(Proto* q);\n" ..
+    "Val      jit_run(Program* p);\n" ..
+    "Val      jit_run_closure(ObjClosure* clo, const Val* args, int nargs);\n" ..
+    "void     jit_print_stats(FILE* f);\n" ..
+    "void     jit_print_profile(FILE* f);\n" ..
+    "void     jit_dump(const char* path);\n" ..
+    "uint8_t* jit_emit_raw(int force_interp, int id, const uint64_t hv[8], Site* target_site, Site* bail_site);\n" ..
+    "void     jit_prof_hit(const uint64_t* ip);\n" ..
+    "int      jit_inline_frames(const void* sp, const Proto** out, int max);\n" ..
+    "void     sym_run(Program* prog);\n" ..
+    "void     sym_run_chunk(Proto* entry);\n" ..
+    "void*    sym_nl_save(void);\n" ..
+    "void     sym_nl_restore(void* p);\n" ..
+    "extern int lang_nope, sym_pe_budget, sym_pe_rec;\n" ..
+    "Program* lang_load(const char* path, FILE* qasm);"
+  )
+
+  raw.decl (
+    "static inline Ins bc_decode(const uint16_t* code, uint32_t pc) {\n" ..
+    "  Ins in; uint16_t w = code[pc]; int ext = -1; in.len = 1;\n" ..
+    "  if ((w >> 8) == BC_EXT) { ext = w & 0xFF; w = code[pc + 1]; in.len = 2; }\n" ..
+    "  int op = w >> 8; in.op = bc_base[op]; in.k = op - in.op;\n" ..
+    "  int kind = bc_info[in.op].kind; uint32_t raw = w & 0xFF;\n" ..
+    "  if (ext >= 0) { uint32_t v = ((uint32_t)ext << 8) | raw; in.a = (kind == ARG_I || kind == ARG_J) ? (int16_t)v : (int32_t)v; }\n" ..
+    "  else in.a = (kind == ARG_I || kind == ARG_J) ? (int8_t)raw : (int32_t)raw;\n" ..
+    "  return in;\n" ..
+    "}\n" ..
+    "static inline uint32_t sym_of_prim(int p) {\n" ..
+    "  if (p == PRIM_CONCAT) return SYM_AT_CONCAT;\n" ..
+    "  if (p == PRIM_NOT)    return SYM_AT_NOT;\n" ..
+    "  if (p >= PRIM_MOD)    return (uint32_t)(SYM_AT_MOD + (p - PRIM_MOD));\n" ..
+    "  return (uint32_t)(SYM_AT_ADD + p);\n" ..
+    "}"
+  )
+end
+
+write_cli_unit objs
+write_cli_unit vm
+

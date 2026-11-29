@@ -61,6 +61,7 @@ fun put(b, s) = IO.append(b, s)
 
 fun emit s =                  -- one line of C, where the generator is
   if F != nil then
+    F.terminated = false
     var ind = ""
     var i = 0
     for i < F.ind do ind = ind .. "  "; i = i + 1 end
@@ -94,15 +95,36 @@ fun unique_at(base, level) =  -- a C name not visible here, declared in scope `l
   nm
 end
 fun unique base = if F == nil then base else unique_at(base, F.scopes.len - 1) end
+fun run_cleanups_from(mark, pop_them) =
+  var i = F.cleanups.len - 1
+  for i >= mark do
+    let fn = F.cleanups[i]
+    fn ()
+    i = i - 1
+  end
+  if pop_them then
+    for F.cleanups.len > mark do F.cleanups:pop () end
+  end
+end
 fun indent() =                -- after an emitted `{`
   F.ind = F.ind + 1
   F.scopes:push (grow ())
+  F.scope_marks:push F.cleanups.len
 end
 fun dedent() =                -- before an emitted `}`
+  let mark = F.scope_marks:pop ()
+  if F.cleanups.len > mark then
+    if F.terminated then
+      for F.cleanups.len > mark do F.cleanups:pop () end
+    else
+      run_cleanups_from(mark, true)
+    end
+  end
   F.scopes:pop ()
   F.ind = F.ind - 1
+  F.terminated = false
 end
-fun insert(g, i, x) =         -- insert x at index i of grow g
+fun c_grow_insert(g, i, x) =  -- insert x at index i of grow g
   g:push x
   var j = g.len - 1
   for j > i do g[j] = g[j - 1]; j = j - 1 end
@@ -171,7 +193,7 @@ fun decl(t0, name) =          -- a C declarator, inside out
   let k = t.k
   if k == "ptr" then
     let ik = t.inner.k
-    decl(t.inner, if ik == "arr" or ik == "fn" or ik == "flex" then "(*" .. name .. ")" else "*" .. name end)
+    decl(t.inner, if ik == "arr" or ik == "fn" or ik == "flex" then "(" .. (if ik == "fn" and t.inner.cc != nil then "__attribute__((" .. t.inner.cc .. ")) " else "" end) .. "*" .. name .. ")" else "*" .. name end)
   else if k == "qual" then
     if t.inner.k == "ptr" then decl(t.inner.inner, "*" .. t.q .. (if name == "" then "" else " " .. name end))
     else t.q .. " " .. decl(t.inner, name) end
@@ -189,7 +211,7 @@ fun volatile t = qual("volatile", t)
 fun restrict t = qual("restrict", t)
 fun arr t n = TyM [ k = "arr", inner = as_ty t, n = n ]
 fun flex t = TyM [ k = "flex", inner = t ]
-fun fn_ty(params, ret, variadic) = TyM [ k = "fn", params = params, ret = ret, variadic = variadic, names = nil ]
+fun fn_ty(params, ret, variadic) = TyM [ k = "fn", params = params, ret = ret, variadic = variadic, names = nil, cc = nil ]
 let variadic = meta [
   @named = fun (m, name) do m end,
   @sig = fun (m, sig) do fun (x) do with_sig(apply_mod(m, x), sig) end end,
@@ -241,8 +263,13 @@ end
 -- ============================================================================
 -- C values: precedence-aware expressions
 -- ============================================================================
-fun mk_expr(c, t, p, l) = EM [ _c = c, _t = t, _p = p, _l = l, _x = false, _imm = false ]   -- _x: a call; _imm: a `let` local
+fun mk_expr(c, t, p, l) = EM [ _c = c, _t = t, _p = p, _l = l, _x = false, _imm = false, _local = false ]   -- _x: a call; _imm: a `let` local
 fun lvalue(c, t) = mk_expr(c, t, 100, true)
+fun mark_local lv =
+  lv._local = true
+  lv
+end
+fun local_lval(c, t) = mark_local(lvalue(c, t))
 fun is_c v = v is EM
 
 fun esc s =
@@ -318,10 +345,17 @@ fun field(self, name) =
   if r == nil then fail ("(" .. self._c .. ") is not a struct or a pointer to one: no field ." .. name) end
   var ft = nil
   for f in r.fields do if f.name == name then ft = f.ty end end
-  if ft == nil then fail ("struct " .. r.cname .. " has no field ." .. name) end
+  if ft == nil then
+    if r.hooks.methods != nil and r.hooks.methods[name] != nil then return r.hooks.methods[name] end
+    fail ("struct " .. r.cname .. " has no field ." .. name)
+  end
   lvalue(wrap_l(self, 100) .. (if strip(self._t).k == "ptr" then "->" else "." end) .. name, ft)
 end
-fun index(self, i) = lvalue(wrap_l(self, 100) .. "[" .. code i .. "]", pointee self._t)
+fun index(self, i) =
+  let r = record_of self._t
+  if r != nil and r.hooks.on_index != nil then r.hooks.on_index(self, i)
+  else lvalue(wrap_l(self, 100) .. "[" .. code i .. "]", pointee self._t) end
+end
 EM.@get = fun (self, key) do if key is str then field(self, key) else index(self, key) end end
 EM.@set = fun (self, key, v) do store(if key is str then field(self, key) else index(self, key) end, v) end
 fun store(lhs, v) = emit (lhs._c .. " = " .. code v .. ";")
@@ -358,7 +392,7 @@ EM.@let = fun (v, name, is_var) do
     let nm = unique name
     let t = if v._t == nil then T_INT else decay v._t end
     emit (decl(t, nm) .. " = " .. v._c .. ";")
-    imm_if(lvalue(nm, t), not is_var)
+    imm_if(local_lval(nm, t), not is_var)
   end end
 end
 fun imm_if(lv, imm) =
@@ -367,10 +401,31 @@ fun imm_if(lv, imm) =
 end
 EM.@assign = fun (x, v) do emit (x._c .. " = " .. code v .. ";") end
 EM.@discard = fun v do if F != nil then emit (v._c .. ";") end end
+fun emit_ret_saved(v, nm, t) =
+  emit (decl(t, nm) .. " = " .. v._c .. ";")
+  run_cleanups_from(0, false)
+  emit ("return " .. nm .. ";")
+end
 fun emit_return v =
-  if is_nil v then emit "return;"
-  else if v is TailM then emit ("__attribute__((musttail)) return " .. code v.e .. ";")
-  else emit ("return " .. code v .. ";") end end
+  if F.cleanups.len > 0 then
+    if is_nil v then
+      run_cleanups_from(0, false)
+      emit "return;"
+    else if v is TailM then
+      run_cleanups_from(0, false)
+      emit ("__attribute__((musttail)) return " .. code v.e .. ";")
+    else if is_c v and not (v._local == true) then
+      emit_ret_saved(v, unique "rv", if v._t == nil then T_INT else decay v._t end)
+    else
+      run_cleanups_from(0, false)
+      emit ("return " .. code v .. ";")
+    end end end
+  else
+    if is_nil v then emit "return;"
+    else if v is TailM then emit ("__attribute__((musttail)) return " .. code v.e .. ";")
+    else emit ("return " .. code v .. ";") end end
+  end
+  F.terminated = true
 end
 fun set_tmp(fr, v) = set_tmp_c(fr, coerce v)
 fun set_tmp_c(fr, e) =        -- an `if` used as a value: a temporary assigned in each branch
@@ -382,7 +437,7 @@ fun set_tmp_c(fr, e) =        -- an `if` used as a value: a temporary assigned i
       var ind = ""
       var i = 1
       for i < F.ind do ind = ind .. "  "; i = i + 1 end
-      insert(F.lines, fr.pos, ind .. decl(e._t, fr.tmp) .. ";")
+      c_grow_insert(F.lines, fr.pos, ind .. decl(e._t, fr.tmp) .. ";")
     end
     emit (fr.tmp .. " = " .. e._c .. ";")
   end
@@ -402,9 +457,17 @@ EM.@if = fun (c, phase, v) do
   else emit_return v end end end
 end
 EM.@while = fun (c, phase, v) do
-  if phase == 0 then emit ("while (" .. c._c .. ") {"); indent ()
-  else if phase == 2 then dedent (); emit "}"
+  if phase == 0 then
+    emit ("while (" .. c._c .. ") {"); indent ()
+    F.break_marks:push F.cleanups.len; F.cont_marks:push F.cleanups.len
+  else if phase == 2 then
+    F.break_marks:pop (); F.cont_marks:pop (); dedent (); emit "}"
   else emit_return v end end
+end
+EM.@for = fun (self, phase, v) do
+  let r = record_of self._t
+  if r == nil or r.hooks.on_for == nil then fail ("cannot iterate over C value of type " .. tname self._t) end
+  if phase == 3 then emit_return v else r.hooks.on_for(self, phase, v) end
 end
 
 -- ============================================================================
@@ -453,12 +516,13 @@ fun emit_var(d, name, is_var) =
   else
     let nm = unique name
     emit (q .. decl(t, nm) .. init_text(t, d.init) .. ";")
-    lvalue(nm, t)
+    local_lval(nm, t)
   end
 end
 fun emit_record(kw, name, spec) =
   let r = mk_ty("rec", name)
   r.fields = grow ()
+  r.hooks = [ methods = nil, on_index = nil, on_for = nil ]
   if not same(spec, forward) and not is_nil spec then
     let ext = spec is ExtM
     let fs = entries (if ext then spec.spec else spec end)
@@ -659,9 +723,59 @@ let extern_ = meta [
 RangeM.@for = fun (r, phase, v) do
   if phase == 0 then
     F.scopes:push (grow ())
+    F.scope_marks:push F.cleanups.len
+    F.break_marks:push F.cleanups.len
+    F.cont_marks:push F.cleanups.len
     for_head(r, coerce r.lo, unique "i")
-  else if phase == 2 then dedent (); emit "}"
+  else if phase == 2 then
+    F.break_marks:pop ()
+    F.cont_marks:pop ()
+    dedent (); emit "}"
   else emit_return v end end
+end
+fun after_loop_head res =
+  F.ind = F.ind + 1
+  res
+end
+fun loop_begin(head_fn) =
+  F.scopes:push (grow ())
+  F.scope_marks:push F.cleanups.len
+  F.break_marks:push F.cleanups.len
+  F.cont_marks:push F.cleanups.len
+  after_loop_head(head_fn ())
+end
+fun loop_end() =
+  F.break_marks:pop ()
+  F.cont_marks:pop ()
+  dedent (); emit "}"
+end
+fun finish_frame(base, v) =
+  if F.cleanups.len > base then
+    if is_c v and is_void v._t then
+      emit (v._c .. ";")
+      run_cleanups_from(base, true)
+      nil
+    else if is_c v and not (v._local == true) then
+      let nm = unique "res"
+      let t = if v._t == nil then T_INT else decay v._t end
+      emit (decl(t, nm) .. " = " .. v._c .. ";")
+      run_cleanups_from(base, true)
+      local_lval(nm, t)
+    else
+      run_cleanups_from(base, true)
+      v
+    end end
+  else v end
+end
+fun c_frame blk =
+  let base = F.cleanups.len
+  let r = @.trap_return(blk, VOCAB)
+  if r.returned then
+    emit_return r.value
+    left_here ()
+    for F.cleanups.len > base do F.cleanups:pop () end
+    nil
+  else finish_frame(base, r.value) end
 end
 -- `stmt(f, x)` runs f(x) as C statements: a `return` that leaves f (a block's `return` is non-local) is a
 -- C `return`, and generation goes on. Its value is f's value when f did not leave, else nil.
@@ -689,13 +803,16 @@ fun for_head(r, lo, i) =
     emit ("for (" .. decl(lo._t, i) .. " = " .. lo._c .. "; " .. i .. " < " .. wrap_r(coerce r.hi, 60, true) .. "; " .. step .. ") {")
   end
   F.ind = F.ind + 1                                -- (its scope opened before naming i)
-  lvalue(i, lo._t)
+  local_lval(i, lo._t)
 end
 fun range(lo, hi, step...) = RangeM [ lo = lo, hi = hi, step = (if step.len > 0 then step[0] else nil end), down = false ]
 fun down(hi, lo) = RangeM [ lo = lo, hi = hi, step = nil, down = true ]
 let forever = meta [ @while = fun (c, phase, v) do
-  if phase == 0 then emit "for (;;) {"; indent ()
-  else if phase == 2 then dedent (); emit "}"
+  if phase == 0 then
+    emit "for (;;) {"; indent ()
+    F.break_marks:push F.cleanups.len; F.cont_marks:push F.cleanups.len
+  else if phase == 2 then
+    F.break_marks:pop (); F.cont_marks:pop (); dedent (); emit "}"
   else emit_return v end end
 end ] []
 
@@ -706,14 +823,15 @@ end ] []
 fun stage_fn(p) =             -- a C function: its body run on symbolic parameters
   let t = p.ty
   let prev = F
-  F = [ lines = grow (), ind = 1, scopes = [grow ()], ifs = grow () ]
+  F = [ lines = grow (), ind = 1, scopes = [grow ()], ifs = grow (),
+        cleanups = grow (), scope_marks = [0], break_marks = grow (), cont_marks = grow (), terminated = false ]
   let args = grow ()
   let names = grow ()
   var i = 0
   for i < t.params.len do
     let nm = unique t.names[i]
     names:push nm
-    args:push (lvalue(nm, t.params[i]))
+    args:push (local_lval(nm, t.params[i]))
     i = i + 1
   end
   t.names = names
@@ -722,7 +840,12 @@ fun stage_fn(p) =             -- a C function: its body run on symbolic paramete
 end
 fun finish_fn(p, t, r) =      -- the body's value is the C return value; then the function's text
   if not is_nil r then
-    if is_void t.ret then (if is_c r then emit (r._c .. ";") end) else emit_return r end
+    if is_void t.ret then
+      if is_c r then emit (r._c .. ";") end
+      if F.cleanups.len > 0 and not F.terminated then run_cleanups_from(0, true) end
+    else emit_return r end
+  else
+    if F.cleanups.len > 0 and not F.terminated then run_cleanups_from(0, true) end
   end
   let head = linkage(p.d, true) .. decl(t.ret, p.name .. "(" .. params_text(t, true) .. ")")
   put(U.protos, head .. ";\n")
@@ -766,6 +889,8 @@ fun run_unit(name, blk, vocab, header) =
 end
 
 PathM.@get = fun (p, seg) do PathM [ _segs = p._segs .. (if p._segs == "" then "" else "/" end) .. seg, _sys = p._sys ] end
+
+fun fn_ty_cc(cc_attr, params, ret, variadic) = TyM [ k = "fn", params = params, ret = ret, variadic = variadic, names = nil, cc = cc_attr ]
 
 -- ============================================================================
 -- The vocabulary (opened inside `c.unit … = do … end`)
@@ -819,7 +944,13 @@ let V = [
     fence = fun () do emit "__atomic_thread_fence(__ATOMIC_SEQ_CST);" end ],
   -- statements
   range = range, down = down, forever = forever,
-  switch = fun x do fun blk do emit ("switch (" .. code x .. ") {"); indent (); run_block blk; dedent (); emit "}" end end,
+  switch = fun x do fun blk do
+    emit ("switch (" .. code x .. ") {"); indent ()
+    F.break_marks:push F.cleanups.len
+    run_block blk
+    F.break_marks:pop ()
+    dedent (); emit "}"
+  end end,
   case = fun (vals...) do
     fun blk do
       var s = ""
@@ -827,7 +958,12 @@ let V = [
       emit (s .. "{"); indent ()
       F.fall = false
       let returned = run_block blk
-      if not F.fall and not returned then emit "break;" end
+      if not F.fall and not returned then
+        let m = F.scope_marks[F.scope_marks.len - 1]
+        if F.cleanups.len > m and not F.terminated then run_cleanups_from(m, true) end
+        emit "break;"
+        F.terminated = true
+      end
       F.fall = false
       dedent (); emit "}"
     end
@@ -836,11 +972,38 @@ let V = [
   bind = fun (nm, v) do EM.@let(coerce v, nm, false) end,     -- a C local named nm (made unique) holding v
   span = fun (lo, hi) do mk_expr(code lo .. " ... " .. code hi, (coerce lo)._t, 100, false) end,   -- a case range: `case(span(a, b))` (GNU C)
   fallthrough = fun () do F.fall = true end,
-  break = fun () do emit "break;" end,
-  continue = fun () do emit "continue;" end,
-  goto = fun l do emit ("goto " .. l.name .. ";") end,
+  break = fun () do
+    if not F.terminated then
+      if F.break_marks.len > 0 then
+        let m = F.break_marks[F.break_marks.len - 1]
+        if F.cleanups.len > m then run_cleanups_from(m, false) end
+      end
+      emit "break;"
+      F.terminated = true
+    end
+  end,
+  continue = fun () do
+    if not F.terminated then
+      if F.cont_marks.len > 0 then
+        let m = F.cont_marks[F.cont_marks.len - 1]
+        if F.cleanups.len > m then run_cleanups_from(m, false) end
+      end
+      emit "continue;"
+      F.terminated = true
+    end
+  end,
+  terminated = fun () do F != nil and F.terminated == true end,
+  goto = fun l do emit ("goto " .. l.name .. ";"); F.terminated = true end,
   place = fun l do emit (l.name .. ":;") end,
   scope = fun blk do emit "{"; indent (); run_block blk; dedent (); emit "}" end,
+  frame = c_frame,
+  on_exit = fun blk do F.cleanups:push (fun () do run_block blk end) end,
+  loop_begin = loop_begin,
+  loop_end = loop_end,
+  unique = unique,
+  lvalue = lvalue,
+  strip = strip,
+  wrap_l = wrap_l,
   asm = fun s do if F == nil then put(U.defs, "__asm__(\"" .. esc s .. "\");\n") else emit ("__asm__ volatile(\"" .. esc s .. "\");") end end,
   static_assert = fun (cond, msg) do
     let s = "_Static_assert(" .. code cond .. ", \"" .. esc msg .. "\");"
@@ -854,12 +1017,19 @@ let V = [
     lval = fun (t, s) do lvalue(s, t) end,
     stmt = fun s do emit s end,
     decl = fun s do put(U.defs, s .. "\n") end,
+    types = fun s do put(U.types, s .. "\n") end,
+    protos = fun s do put(U.protos, s .. "\n") end,
     type = fun s do prim s end ],
   lit = fun (t, s) do mk_expr(s, t, 100, false) end,
+  likely = fun x do mk_expr("__builtin_expect(!!(" .. code x .. "), 1)", T_BOOL, 100, false) end,
+  unlikely = fun x do mk_expr("__builtin_expect(!!(" .. code x .. "), 0)", T_BOOL, 100, false) end,
+  fn_ty = fn_ty,
+  fn_ty_cc = fn_ty_cc,
   use = fun tbl do for f in entries tbl do dict_set(U.names, f.name, f.val) end end,
   ext_struct = fun (name, spec) do
     let r = mk_ty("rec", name)
     r.fields = grow ()
+    r.hooks = [ methods = nil, on_index = nil, on_for = nil ]
     if not is_nil spec then
       for f in entries spec do
         let ft = f.val

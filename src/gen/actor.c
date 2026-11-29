@@ -2,12 +2,14 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "vm.h"
 #include "tilevm_actor.h"
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
-#include <dlfcn.h>
 
 typedef enum {
   W_SCALAR = 0,
@@ -32,14 +34,27 @@ typedef struct MailItem {
   ActorBox *reply;
 } MailItem;
 
+typedef struct MailItems {
+  MailItem *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} MailItems;
+
+typedef struct HdrPtrs {
+  ObjHeader **data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} HdrPtrs;
+
 struct ActorBox {
   pthread_mutex_t mu;
   pthread_cond_t cv;
-  MailItem *q;
+  MailItems q;
   uint32_t head;
   uint32_t tail;
   uint32_t count;
-  uint32_t cap;
   pthread_t thr;
   int has_thread;
   int joined;
@@ -48,60 +63,47 @@ struct ActorBox {
   ObjClosure *entry_clo;
 };
 
-#define MAX_CFIELDS 16
-#define MAX_ACTORS 4096
-#define MAX_CSTRUCTS 1024
-typedef struct CLayout {
-  uint32_t nfields;
-  uint32_t total_size;
-  uint32_t syms[MAX_CFIELDS];
-  uint8_t types[MAX_CFIELDS];
-  uint32_t offs[MAX_CFIELDS];
-  uint32_t shape;
-} CLayout;
+typedef struct ActorBoxPoolPage {
+  ActorBox *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} ActorBoxPoolPage;
 
-typedef struct CStructSpec {
-  CLayout in_lay;
-  CLayout out_lay;
-  void (*fn)(const void *, void *);
-} CStructSpec;
+typedef struct ActorBoxPoolPages {
+  ActorBoxPoolPage *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} ActorBoxPoolPages;
 
-ObjActor *actor_by_aux(uint32_t aux);
-CStructMeta *cstruct_by_aux(uint32_t aux);
-static ActorBox *box_new(void);
+typedef struct ActorBoxPool {
+  ActorBoxPoolPages pages;
+  int32_t len;
+  int stk;
+} ActorBoxPool;
+
+extern void *malloc(size_t);
+extern void *realloc(void *, size_t);
+extern void free(void *);
+extern void abort(void);
+extern void *memcpy(void *, const void *, size_t);
+extern void *memmove(void *, const void *, size_t);
+extern void *memset(void *, int, size_t);
+static inline size_t cstk_used_id(int id);
+static inline void *cstk_alloc(int id, size_t sz);
+static inline CStackMark cstk_mark(int id);
+static inline void cstk_rewind(int id, CStackMark m);
 static void wire_free(WireVal *w);
-static WireVal wire_pack(Val v);
-static ObjActor *actor_new(uint32_t kind, uint8_t sig_id, uint8_t nargs, void *fn, void *state, GcRoots *roots);
+static void check_sendable(Val v, HdrPtrs *active);
+static WireVal wire_pack_rec(Val v);
 static Val wire_unpack(const WireVal *w, GcRoots *roots);
-static void box_push(ActorBox *b, WireVal msg, ActorBox *reply);
-static int box_pop(ActorBox *b, MailItem *out, int block);
-static void parse_clayout(const char *spec, CLayout *out);
-static int parse_clayout_from_table(ObjTable *t, CLayout *out);
-static Val cstruct_invoke(CStructSpec *cs, Val msg, GcRoots *roots);
-Val vm_cstruct_call(ObjActor *act, Val msg, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
-static Val box_i64_val(int64_t x);
-static Val box_u64_val(uint64_t x);
-static int64_t unbox_i64_val(Val v, const char *what);
-static uint64_t unbox_u64_val(Val v, const char *what);
-static Val raw_load_at(const uint8_t *p, int ct, GcRoots *roots);
-static void raw_store_at(uint8_t *p, int ct, Val v);
-static Val mk_cstruct_view(uint8_t *base, uint32_t sz, uint32_t cid, ObjHeader *keep_buf, GcRoots *roots);
-int cstruct_get_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, GcRoots *roots, Val *out);
-int cstruct_set_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, Val v);
-static const char *as_cstr(Val v, const char *what);
-static int ctype_of_sig_char(char ch);
-static int ctype_of_prim_cname(const char *cn);
-static int ctype_of_val(Val ty_in, int is_ret);
-static void finalize_cfn_spec(CFnSpec *sp, const char *label);
-static Val cfn_invoke(ObjActor *act, const Val *args, int nargs, GcRoots *roots);
-Val vm_call_actor(ObjActor *act, const Val *args, int nargs, GcRoots *roots);
 void tilevm_send_int(void *actor_box, int32_t v);
 void tilevm_send_dbl(void *actor_box, double v);
 void tilevm_send_bytes(void *actor_box, const void *data, uint32_t len);
 void tilevm_send_f64_buf(void *actor_box, const double *data, uint32_t count);
 void tilevm_send_cstruct(void *actor_box, const char *spec, const void *c_struct_ptr);
 static void *actor_thread_main(void *arg);
-static ActorBox *ensure_self_box(void);
 static Val ab_self(Val *a, int n, GcRoots *roots);
 static Val ab_spawn(Val *a, int n, GcRoots *roots);
 static Val ab_send(Val *a, int n, GcRoots *roots);
@@ -110,67 +112,77 @@ static Val ab_try_recv(Val *a, int n, GcRoots *roots);
 static Val ab_reply(Val *a, int n, GcRoots *roots);
 static Val ab_ask(Val *a, int n, GcRoots *roots);
 static Val ab_join(Val *a, int n, GcRoots *roots);
-static Val ab_c_open(Val *a, int n, GcRoots *roots);
-static Val ab_c_fn(Val *a, int n, GcRoots *roots);
-static Val ab_c_struct(Val *a, int n, GcRoots *roots);
-static uint8_t *ptr_from_val(Val v, const char *what);
-Val cstruct_elem_get(ObjGrow *g, int32_t idx, GcRoots *roots);
-void cstruct_elem_set(ObjGrow *g, int32_t idx, Val v);
-static Val ab_c_new_carray(Val *a, int n, GcRoots *roots);
-static Val ab_c_def_struct(Val *a, int n, GcRoots *roots);
-static Val ab_c_new_struct(Val *a, int n, GcRoots *roots);
-static Val ab_c_new_raw(Val *a, int n, GcRoots *roots);
-static Val ab_c_view(Val *a, int n, GcRoots *roots);
-static Val ab_c_ptr_add(Val *a, int n, GcRoots *roots);
-static Val ab_c_read(Val *a, int n, GcRoots *roots);
-static Val ab_c_write(Val *a, int n, GcRoots *roots);
-static Val ab_c_str(Val *a, int n, GcRoots *roots);
-static Val ab_c_sizeof_ptr(Val *a, int n, GcRoots *roots);
-static Val ab_c_ctype(Val *a, int n, GcRoots *roots);
-static int is_struct_type_table(Val v);
-static Val extern_apply_fn(Val *a, int n, GcRoots *roots);
-Val vm_extern_path_fn(Val *a, int n, GcRoots *roots);
-ObjTable *vm_extern_init(void);
-Val vm_extern_fn(Val *a, int n, GcRoots *roots);
 ObjTable *actor_init(void);
+static inline void HdrPtrs_push(HdrPtrs *g, ObjHeader *v);
+static inline ObjHeader *HdrPtrs_pop(HdrPtrs *g);
+static inline MailItems MailItems_new(int stk, int32_t cap);
+static inline void MailItems_resize_zero(MailItems *g, int32_t n);
+static inline void MailItems_free(MailItems *g);
+static inline HdrPtrs HdrPtrs_new(int stk, int32_t cap);
+__attribute__((noinline)) static ActorBox *ActorBoxPool_alloc(ActorBoxPool *p);
+__attribute__((noinline)) static void HdrPtrs_grow(HdrPtrs *g, int32_t need);
+__attribute__((noinline)) static void MailItems_grow(MailItems *g, int32_t need);
+static inline ActorBoxPoolPage ActorBoxPoolPage_new(int stk, int32_t cap);
+static inline void ActorBoxPoolPages_push(ActorBoxPoolPages *g, ActorBoxPoolPage v);
+__attribute__((noinline)) static void ActorBoxPoolPages_grow(ActorBoxPoolPages *g, int32_t need);
 
 int g_multithreaded = 0;
-typedef uint64_t (*FfiSysVIntFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
-typedef double   (*FfiSysVDblFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
-typedef float    (*FfiSysVFltFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
-typedef void     (*FfiSysVVoidFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
-static inline uint64_t ffi_call_i(void* fn, const uint64_t* g, const double* x) { return ((FfiSysVIntFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }
-static inline double   ffi_call_d(void* fn, const uint64_t* g, const double* x) { return ((FfiSysVDblFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }
-static inline float    ffi_call_f(void* fn, const uint64_t* g, const double* x) { return ((FfiSysVFltFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }
-static inline void     ffi_call_v(void* fn, const uint64_t* g, const double* x) { ((FfiSysVVoidFn)fn)(g[0],g[1],g[2],g[3],g[4],g[5],x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7]); }
+static pthread_mutex_t g_box_mu = PTHREAD_MUTEX_INITIALIZER;
+static ActorBoxPool g_boxes = { .pages = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .len = 0, .stk = -1 };
 static __thread ActorBox *t_self_box = NULL;
 static __thread ActorBox *t_last_reply = NULL;
+static __thread ActorBox *t_reply_box = NULL;
 static ActorBox *main_box = NULL;
-static void *dl_handles[64] = {0};
-static int ndl_handles = 1;
-static ObjTable *g_extern_lib_meta = NULL;
-static pthread_mutex_t g_ffi_mu = PTHREAD_MUTEX_INITIALIZER;
-static ObjActor *g_actors[MAX_ACTORS] = {0};
-static uint32_t g_nactors = 1;
-static CStructMeta g_cstructs[MAX_CSTRUCTS] = {0};
-static uint32_t g_ncstructs = 1;
-ObjActor *actor_by_aux(uint32_t aux) {
-  uint32_t id = aux >> 8;
-  return ((id > 0) && (id < g_nactors)) ? g_actors[id] : (ObjActor *)NULL;
+static pthread_mutex_t g_main_box_mu = PTHREAD_MUTEX_INITIALIZER;
+static inline size_t cstk_used_id(int id) {
+  CStack *s = &t_cstk[id];
+  if (s->slab == NULL) {
+    return (size_t)0;
+  }
+  CSlab *root = s->slab;
+  while (root->prev != NULL) {
+    root = root->prev;
+  }
+  size_t total = (size_t)0;
+  CSlab *cur = root;
+  while (cur != NULL) {
+    if (cur == s->slab) {
+      uint8_t *base = (uint8_t *)cur + sizeof(CSlab);
+      total = total + (size_t)((uintptr_t)s->cur - (uintptr_t)base);
+      break;
+    }
+    total = total + cur->cap;
+    cur = cur->next;
+  }
+  return total;
 }
 
-CStructMeta *cstruct_by_aux(uint32_t aux) {
-  uint32_t id = aux >> 8;
-  return ((id > 0) && (id < g_ncstructs)) ? &g_cstructs[id] : (CStructMeta *)NULL;
+static inline void *cstk_alloc(int id, size_t sz) {
+  size_t aligned = (sz + (size_t)15) & ~(size_t)15;
+  if (aligned == (size_t)0) {
+    aligned = (size_t)16;
+  }
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(((uintptr_t)s->endp - (uintptr_t)s->cur) >= (uintptr_t)aligned), 1)) {
+    uint8_t *p = s->cur;
+    s->cur = p + aligned;
+    return (void *)p;
+  }
+  return cstk_alloc_slow(id, aligned);
 }
 
-static ActorBox *box_new(void) {
-  ActorBox *b = (ActorBox *)calloc(1, sizeof(ActorBox));
-  pthread_mutex_init(&b->mu, NULL);
-  pthread_cond_init(&b->cv, NULL);
-  b->cap = 64;
-  b->q = (MailItem *)calloc((size_t)b->cap, sizeof(MailItem));
-  return b;
+static inline CStackMark cstk_mark(int id) {
+  CStack *s = &t_cstk[id];
+  return (CStackMark){ .slab = s->slab, .cur = s->cur, .endp = s->endp };
+}
+
+static inline void cstk_rewind(int id, CStackMark m) {
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(s->slab == m.slab), 1)) {
+    s->cur = m.cur;
+    return;
+  }
+  cstk_rewind_slow(id, m);
 }
 
 static void wire_free(WireVal *w) {
@@ -189,7 +201,52 @@ static void wire_free(WireVal *w) {
   }
 }
 
-static WireVal wire_pack(Val v) {
+static void check_sendable(Val v, HdrPtrs *active) {
+  if (!IS_PTR(v)) {
+    return;
+  }
+  ObjHeader *h = (ObjHeader *)AS_PTR(v);
+  if (h->type == OBJ_ACTOR) {
+    return;
+  }
+  if (h->type == OBJ_GROW) {
+    ObjGrow *g = (ObjGrow *)h;
+    uint8_t gk = (uint8_t)(g->h.aux & 255);
+    if (gk != (uint8_t)GK_VAL) {
+      return;
+    }
+    for (int32_t i = (int32_t)0; i < active->len; i++) {
+      if (active->data[i] == h) {
+        vm_error("actor: cannot send cyclic value");
+      }
+    }
+    HdrPtrs_push(active, h);
+    Val *src = (Val *)g->data;
+    for (uint32_t i = (uint32_t)0; i < g->len; i++) {
+      check_sendable(src[i], active);
+    }
+    HdrPtrs_pop(active);
+    return;
+  }
+  if (h->type == OBJ_TABLE) {
+    ObjTable *t = (ObjTable *)h;
+    uint32_t nf = shape_nfields(t->h.aux);
+    for (int32_t i = (int32_t)0; i < active->len; i++) {
+      if (active->data[i] == h) {
+        vm_error("actor: cannot send cyclic value");
+      }
+    }
+    HdrPtrs_push(active, h);
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
+      check_sendable((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE], active);
+    }
+    HdrPtrs_pop(active);
+    return;
+  }
+  vm_error("actor: cannot send value of this type across actors");
+}
+
+static WireVal wire_pack_rec(Val v) {
   WireVal w = {0};
   if (!IS_PTR(v)) {
     w.kind = (uint8_t)W_SCALAR;
@@ -215,9 +272,13 @@ static WireVal wire_pack(Val v) {
       w.aux = gk;
       if (g->len != 0) {
         WireVal *wa = (WireVal *)malloc(sizeof(WireVal) * (size_t)g->len);
+        if (wa == NULL) {
+          fprintf(stderr, "out of memory\n");
+          exit(3);
+        }
         Val *src = (Val *)g->data;
         for (uint32_t i = (uint32_t)0; i < g->len; i++) {
-          wa[i] = wire_pack(src[i]);
+          wa[i] = wire_pack_rec(src[i]);
         }
         w.buf = wa;
       }
@@ -229,60 +290,33 @@ static WireVal wire_pack(Val v) {
       uint32_t nb = g->len * es;
       if (nb != 0) {
         w.buf = malloc((size_t)nb);
+        if (w.buf == NULL) {
+          fprintf(stderr, "out of memory\n");
+          exit(3);
+        }
         memcpy(w.buf, g->data, (size_t)nb);
       }
     }
     return w;
   }
-  if (h->type == OBJ_TABLE) {
-    ObjTable *t = (ObjTable *)h;
-    uint32_t sh = t->h.aux;
-    uint32_t nf = shape_nfields(sh);
-    w.kind = (uint8_t)W_TABLE;
-    w.shape = sh;
-    w.len = nf;
-    if (nf != 0) {
-      WireVal *wa = (WireVal *)malloc(sizeof(WireVal) * (size_t)nf);
-      for (uint32_t i = (uint32_t)0; i < nf; i++) {
-        wa[i] = wire_pack((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE]);
-      }
-      w.buf = wa;
+  ObjTable *t = (ObjTable *)h;
+  uint32_t sh = t->h.aux;
+  uint32_t nf = shape_nfields(sh);
+  w.kind = (uint8_t)W_TABLE;
+  w.shape = sh;
+  w.len = nf;
+  if (nf != 0) {
+    WireVal *wa = (WireVal *)malloc(sizeof(WireVal) * (size_t)nf);
+    if (wa == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
     }
-    return w;
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
+      wa[i] = wire_pack_rec((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE]);
+    }
+    w.buf = wa;
   }
-  vm_error("actor: cannot send value of this type across actors");
   return w;
-}
-
-static ObjActor *actor_new(uint32_t kind, uint8_t sig_id, uint8_t nargs, void *fn, void *state, GcRoots *roots) {
-  if ((kind == (uint32_t)ACT_CFN) || (kind == (uint32_t)ACT_CSTRUCT)) {
-    gc_immortal_begin();
-    ObjActor *a = (ObjActor *)gc_alloc(ACTOR_SIZE, NULL);
-    gc_immortal_end();
-    uint32_t aid = 0;
-    pthread_mutex_lock(&g_ffi_mu);
-    if (g_nactors < (uint32_t)MAX_ACTORS) {
-      aid = g_nactors;
-      g_nactors = g_nactors + 1;
-      g_actors[aid] = a;
-    }
-    pthread_mutex_unlock(&g_ffi_mu);
-    OBJ_INIT(&a->h, (uint8_t)OBJ_ACTOR, (uint32_t)(kind | (aid << 8)));
-    a->sig_id = sig_id;
-    a->nargs = nargs;
-    a->_pad = 0;
-    a->fn = fn;
-    a->state = state;
-    return a;
-  }
-  ObjActor *a = (ObjActor *)gc_alloc(ACTOR_SIZE, roots);
-  OBJ_INIT(&a->h, (uint8_t)OBJ_ACTOR, (uint32_t)kind);
-  a->sig_id = sig_id;
-  a->nargs = nargs;
-  a->_pad = 0;
-  a->fn = fn;
-  a->state = state;
-  return a;
 }
 
 static Val wire_unpack(const WireVal *w, GcRoots *roots) {
@@ -297,7 +331,13 @@ static Val wire_unpack(const WireVal *w, GcRoots *roots) {
           return MKPTR(ia);
         }
       }
-      ObjActor *a = actor_new((uint32_t)w->aux, 0, 0, w->buf, (void *)(uintptr_t)w->scalar, roots);
+      ObjActor *a = (ObjActor *)gc_alloc(ACTOR_SIZE, roots);
+      OBJ_INIT(&a->h, (uint8_t)OBJ_ACTOR, (uint32_t)(uint32_t)w->aux);
+      a->sig_id = 0;
+      a->nargs = 0;
+      a->_pad = 0;
+      a->fn = w->buf;
+      a->state = (void *)(uintptr_t)w->scalar;
       return MKPTR(a);
     }
     case W_GROW_RAW: {
@@ -341,23 +381,30 @@ static Val wire_unpack(const WireVal *w, GcRoots *roots) {
       ObjGrow *g = grow_new((uint8_t)GK_VAL, w->len, NULL, roots);
       Val gv = MKPTR(g);
       GcRoots rg = { .regs = &gv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-      if (roots != NULL) {
-        gc_push_roots(&rg);
-      }
       WireVal *wa = (WireVal *)w->buf;
-      for (uint32_t i = (uint32_t)0; i < w->len; i++) {
-        ((Val *)g->data)[i] = wire_unpack(&wa[i], roots);
-        g->len = i + 1;
-      }
       if (roots != NULL) {
+        GcRoots *rp = &rg;
+        gc_push_roots(rp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+        t_unwind = &unw;
+        for (uint32_t i = (uint32_t)0; i < w->len; i++) {
+          ((Val *)g->data)[i] = wire_unpack(&wa[i], roots);
+          g->len = i + 1;
+        }
+        t_unwind = unw.prev;
         gc_pop_roots();
+      } else {
+        for (uint32_t i = (uint32_t)0; i < w->len; i++) {
+          ((Val *)g->data)[i] = wire_unpack(&wa[i], NULL);
+          g->len = i + 1;
+        }
       }
       return gv;
     }
     case W_TABLE: {
       WireVal *wa = (WireVal *)w->buf;
       ObjTable *t = (ObjTable *)gc_alloc(TABLE_SIZE, roots);
-      OBJ_INIT(&t->h, (uint8_t)OBJ_TABLE, (uint32_t)0);
+      OBJ_INIT(&t->h, (uint8_t)OBJ_TABLE, (uint32_t)(uint32_t)0);
       t->ext = NULL;
       for (int i = 0; i < (int)TABLE_INLINE; i++) {
         t->slot[i] = V_NIL;
@@ -365,28 +412,49 @@ static Val wire_unpack(const WireVal *w, GcRoots *roots) {
       Val tv = MKPTR(t);
       GcRoots rt = { .regs = &tv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
       if (roots != NULL) {
-        gc_push_roots(&rt);
-      }
-      if (w->len > TABLE_INLINE) {
-        uint32_t ec = w->len - TABLE_INLINE;
-        ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ec), roots);
-        OBJ_INIT(&a->h, (uint8_t)OBJ_ARRAY, (uint32_t)ec);
-        for (uint32_t i = (uint32_t)0; i < ec; i++) {
-          a->v[i] = V_NIL;
+        GcRoots *rp = &rt;
+        gc_push_roots(rp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+        t_unwind = &unw;
+        if (w->len > TABLE_INLINE) {
+          uint32_t ec = w->len - TABLE_INLINE;
+          ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ec), roots);
+          OBJ_INIT(&a->h, (uint8_t)OBJ_ARRAY, (uint32_t)ec);
+          for (uint32_t i = (uint32_t)0; i < ec; i++) {
+            a->v[i] = V_NIL;
+          }
+          t->ext = a;
         }
-        t->ext = a;
-      }
-      for (uint32_t i = (uint32_t)0; i < w->len; i++) {
-        Val fv = wire_unpack(&wa[i], roots);
-        if (i < TABLE_INLINE) {
-          t->slot[i] = fv;
-        } else {
-          t->ext->v[i - TABLE_INLINE] = fv;
+        for (uint32_t i = (uint32_t)0; i < w->len; i++) {
+          Val fv = wire_unpack(&wa[i], roots);
+          if (i < TABLE_INLINE) {
+            t->slot[i] = fv;
+          } else {
+            t->ext->v[i - TABLE_INLINE] = fv;
+          }
         }
-      }
-      t->h.aux = w->shape;
-      if (roots != NULL) {
+        t->h.aux = w->shape;
+        t_unwind = unw.prev;
         gc_pop_roots();
+      } else {
+        if (w->len > TABLE_INLINE) {
+          uint32_t ec = w->len - TABLE_INLINE;
+          ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ec), NULL);
+          OBJ_INIT(&a->h, (uint8_t)OBJ_ARRAY, (uint32_t)ec);
+          for (uint32_t i = (uint32_t)0; i < ec; i++) {
+            a->v[i] = V_NIL;
+          }
+          t->ext = a;
+        }
+        for (uint32_t i = (uint32_t)0; i < w->len; i++) {
+          Val fv = wire_unpack(&wa[i], roots);
+          if (i < TABLE_INLINE) {
+            t->slot[i] = fv;
+          } else {
+            t->ext->v[i - TABLE_INLINE] = fv;
+          }
+        }
+        t->h.aux = w->shape;
       }
       return tv;
     }
@@ -397,881 +465,72 @@ static Val wire_unpack(const WireVal *w, GcRoots *roots) {
   return V_NIL;
 }
 
-static void box_push(ActorBox *b, WireVal msg, ActorBox *reply) {
-  pthread_mutex_lock(&b->mu);
-  if (b->count == b->cap) {
-    uint32_t nc = b->cap * 2;
-    MailItem *nq = (MailItem *)calloc((size_t)nc, sizeof(MailItem));
-    for (uint32_t i = (uint32_t)0; i < b->count; i++) {
-      nq[i] = b->q[(b->head + i) % b->cap];
-    }
-    free(b->q);
-    b->q = nq;
-    b->head = 0;
-    b->tail = b->count;
-    b->cap = nc;
-  }
-  b->q[b->tail].msg = msg;
-  b->q[b->tail].reply = reply;
-  b->tail = (b->tail + 1) % b->cap;
-  b->count = b->count + 1;
-  pthread_cond_signal(&b->cv);
-  pthread_mutex_unlock(&b->mu);
-}
-
-static int box_pop(ActorBox *b, MailItem *out, int block) {
-  pthread_mutex_lock(&b->mu);
-  while (b->count == 0) {
-    if (block == 0) {
-      pthread_mutex_unlock(&b->mu);
-      return 0;
-    }
-    pthread_cond_wait(&b->cv, &b->mu);
-  }
-  out[0] = b->q[b->head];
-  b->head = (b->head + 1) % b->cap;
-  b->count = b->count - 1;
-  pthread_mutex_unlock(&b->mu);
-  return 1;
-}
-
-static void parse_clayout(const char *spec, CLayout *out) {
-  memset(out, 0, sizeof(CLayout));
-  uint32_t off = 0;
-  uint32_t max_align = 1;
-  uint32_t sh = 0;
-  const char *p = spec;
-  while (p[0] != 0) {
-    while ((p[0] == ' ') || (p[0] == ',')) {
-      p = p + 1;
-    }
-    if (p[0] == 0) {
-      break;
-    }
-    const char *ns = p;
-    while ((p[0] != 0) && (p[0] != ':') && (p[0] != ',') && (p[0] != ' ')) {
-      p = p + 1;
-    }
-    size_t nl = (size_t)(p - ns);
-    if ((nl == 0) || (nl >= 48) || (p[0] != ':')) {
-      vm_error("actor: bad C struct spec '%s'", spec);
-    }
-    char name[48];
-    memcpy(name, ns, nl);
-    name[nl] = 0;
-    p = p + 1;
-    const char ty = p[0];
-    p = p + 1;
-    if ((ty != 'i') && (ty != 'd')) {
-      vm_error("actor: C struct field '%s' type must be 'i' or 'd'", name);
-    }
-    if (out->nfields >= (uint32_t)MAX_CFIELDS) {
-      vm_error("actor: too many C struct fields");
-    }
-    uint32_t al = (ty == 'd') ? (uint32_t)8 : (uint32_t)4;
-    if (al > max_align) {
-      max_align = al;
-    }
-    off = (off + al - 1) & ~(al - 1);
-    uint32_t sym = asm_intern_sym(name);
-    uint32_t idx = out->nfields;
-    out->nfields = out->nfields + 1;
-    out->syms[idx] = sym;
-    out->types[idx] = (uint8_t)ty;
-    out->offs[idx] = off;
-    off = off + al;
-    sh = shape_child(sh, sym, (ty == 'd') ? TG_DBL : TG_INT);
-  }
-  out->total_size = (off + max_align - 1) & ~(max_align - 1);
-  out->shape = sh;
-}
-
-static int parse_clayout_from_table(ObjTable *t, CLayout *out) {
-  memset(out, 0, sizeof(CLayout));
-  uint32_t tsh = t->h.aux;
-  uint32_t nf = shape_nfields(tsh);
-  if (nf > (uint32_t)MAX_CFIELDS) {
-    vm_error("extern: too many C struct fields");
-  }
-  uint32_t off = 0;
-  uint32_t max_align = 1;
-  uint32_t sh = 0;
-  for (uint32_t i = (uint32_t)0; i < nf; i++) {
-    uint32_t sym = shape_field_sym(tsh, (int)i);
-    int tid = type_prim_id((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE]);
-    char ty = (char)((tid == TY_INT) ? (int)'i' : (tid == TY_DBL) ? (int)'d' : 0);
-    if (ty == 0) {
-      vm_error("extern: C struct field '%s' must be @int or @dbl", g_prog->syms[sym]);
-    }
-    uint32_t al = (ty == 'd') ? (uint32_t)8 : (uint32_t)4;
-    if (al > max_align) {
-      max_align = al;
-    }
-    off = (off + al - 1) & ~(al - 1);
-    out->syms[i] = sym;
-    out->types[i] = (uint8_t)ty;
-    out->offs[i] = off;
-    off = off + al;
-    sh = shape_child(sh, sym, (ty == 'd') ? TG_DBL : TG_INT);
-  }
-  out->nfields = nf;
-  out->total_size = (nf != 0) ? ((off + max_align - 1) & ~(max_align - 1)) : (uint32_t)0;
-  out->shape = sh;
-  return 1;
-}
-
-static Val cstruct_invoke(CStructSpec *cs, Val msg, GcRoots *roots) {
-  if (!(IS_PTR(msg) && (((ObjHeader *)AS_PTR(msg))->type == OBJ_TABLE))) {
-    vm_error("actor: C struct actor expects a table message");
-  }
-  ObjTable *t = (ObjTable *)AS_PTR(msg);
-  uint8_t in_buf[256];
-  uint8_t out_buf[256];
-  memset(in_buf, 0, (size_t)cs->in_lay.total_size);
-  memset(out_buf, 0, (size_t)cs->out_lay.total_size);
-  bool fast = t->h.aux == cs->in_lay.shape;
-  for (uint32_t i = (uint32_t)0; i < cs->in_lay.nfields; i++) {
-    Val fv = fast ? ((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE]) : table_get(t, cs->in_lay.syms[i]);
-    if (cs->in_lay.types[i] == (uint8_t)'i') {
-      int32_t iv = IS_INT(fv) ? AS_INT(fv) : (int32_t)val_todbl(fv);
-      memcpy(in_buf + cs->in_lay.offs[i], &iv, 4);
-    } else {
-      double dv = val_todbl(fv);
-      memcpy(in_buf + cs->in_lay.offs[i], &dv, 8);
-    }
-  }
-  cs->fn(in_buf, out_buf);
-  if (cs->out_lay.nfields == 0) {
-    return V_NIL;
-  }
-  ObjTable *t_1 = (ObjTable *)gc_alloc(TABLE_SIZE, roots);
-  OBJ_INIT(&t_1->h, (uint8_t)OBJ_TABLE, (uint32_t)0);
-  t_1->ext = NULL;
-  for (int i = 0; i < (int)TABLE_INLINE; i++) {
-    t_1->slot[i] = V_NIL;
-  }
-  Val tv = MKPTR(t_1);
-  GcRoots rt = { .regs = &tv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-  if (roots != NULL) {
-    gc_push_roots(&rt);
-  }
-  if (cs->out_lay.nfields > TABLE_INLINE) {
-    uint32_t ec = cs->out_lay.nfields - TABLE_INLINE;
-    ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ec), roots);
-    OBJ_INIT(&a->h, (uint8_t)OBJ_ARRAY, (uint32_t)ec);
-    for (uint32_t i = (uint32_t)0; i < ec; i++) {
-      a->v[i] = V_NIL;
-    }
-    t_1->ext = a;
-  }
-  for (uint32_t i = (uint32_t)0; i < cs->out_lay.nfields; i++) {
-    Val fv = V_NIL;
-    if (cs->out_lay.types[i] == (uint8_t)'i') {
-      int32_t iv = 0;
-      memcpy(&iv, out_buf + cs->out_lay.offs[i], 4);
-      fv = MKINT((int32_t)iv);
-    } else {
-      double dv = 0.0;
-      memcpy(&dv, out_buf + cs->out_lay.offs[i], 8);
-      fv = val_mkdbl(dv);
-    }
-    if (i < TABLE_INLINE) {
-      t_1->slot[i] = fv;
-    } else {
-      t_1->ext->v[i - TABLE_INLINE] = fv;
-    }
-  }
-  t_1->h.aux = cs->out_lay.shape;
-  if (roots != NULL) {
-    gc_pop_roots();
-  }
-  return tv;
-}
-
-Val vm_cstruct_call(ObjActor *act, Val msg, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
-  GcRoots r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
-  return cstruct_invoke((CStructSpec *)act->state, msg, (regs != NULL) ? &r : (GcRoots *)NULL);
-}
-
-static Val box_i64_val(int64_t x) {
-  return ((x >= (int64_t)INT32_MIN) && (x <= (int64_t)INT32_MAX)) ? MKINT((int32_t)(int32_t)x) : val_mkdbl((double)x);
-}
-
-static Val box_u64_val(uint64_t x) {
-  return (x <= (uint64_t)INT32_MAX) ? MKINT((int32_t)(int32_t)x) : val_mkdbl((double)x);
-}
-
-static int64_t unbox_i64_val(Val v, const char *what) {
-  if (IS_INT(v)) {
-    return (int64_t)AS_INT(v);
-  }
-  if (IS_DBL(v)) {
-    return (int64_t)val_todbl(v);
-  }
-  if (IS_CPTR(v)) {
-    return (int64_t)(uintptr_t)AS_CPTR(v);
-  }
-  vm_error("ffi: expected integer/number for %s", what);
-  return 0;
-}
-
-static uint64_t unbox_u64_val(Val v, const char *what) {
-  if (IS_INT(v)) {
-    return (uint64_t)(uint32_t)AS_INT(v);
-  }
-  if (IS_DBL(v)) {
-    return (uint64_t)val_todbl(v);
-  }
-  if (IS_CPTR(v)) {
-    return (uint64_t)(uintptr_t)AS_CPTR(v);
-  }
-  vm_error("ffi: expected integer/number for %s", what);
-  return 0;
-}
-
-static Val raw_load_at(const uint8_t *p, int ct, GcRoots *roots) {
-  switch (ct) {
-    case CT_BOOL: {
-      return MKBOOL(p[0] != 0);
-    }
-    case CT_I8: {
-      int8_t x = 0;
-      memcpy(&x, p, 1);
-      return MKINT((int32_t)(int32_t)x);
-    }
-    case CT_U8: {
-      return MKINT((int32_t)(int32_t)p[0]);
-    }
-    case CT_I16: {
-      int16_t x = 0;
-      memcpy(&x, p, 2);
-      return MKINT((int32_t)(int32_t)x);
-    }
-    case CT_U16: {
-      uint16_t x = 0;
-      memcpy(&x, p, 2);
-      return MKINT((int32_t)(int32_t)x);
-    }
-    case CT_I32: {
-      int32_t x = 0;
-      memcpy(&x, p, 4);
-      return MKINT((int32_t)x);
-    }
-    case CT_U32: {
-      uint32_t x = 0;
-      memcpy(&x, p, 4);
-      return box_u64_val((uint64_t)x);
-    }
-    case CT_I64: {
-      int64_t x = 0;
-      memcpy(&x, p, 8);
-      return box_i64_val(x);
-    }
-    case CT_U64: {
-      uint64_t x = 0;
-      memcpy(&x, p, 8);
-      return box_u64_val(x);
-    }
-    case CT_F32: {
-      float x = 0;
-      memcpy(&x, p, 4);
-      return val_mkdbl((double)x);
-    }
-    case CT_F64: {
-      double x = 0;
-      memcpy(&x, p, 8);
-      return val_mkdbl(x);
-    }
-    case CT_CPTR: {
-      void *x = NULL;
-      memcpy(&x, p, sizeof(void *));
-      return MKCPTR(x);
-    }
-    case CT_CSTR: {
-      const char *s = NULL;
-      memcpy(&s, p, sizeof(const char *));
-      if (s == NULL) {
-        return V_NIL;
-      }
-      return MKPTR(grow_from_str(s, (uint32_t)strlen(s), roots));
-    }
-    default: {
-      vm_error("ffi: unsupported C type in load");
-    }
-  }
-  return V_NIL;
-}
-
-static void raw_store_at(uint8_t *p, int ct, Val v) {
-  switch (ct) {
-    case CT_BOOL: {
-      p[0] = (uint8_t)(IS_INT(v) ? (int)(AS_INT(v) != 0) : (int)!IS_FALSY(v));
-      return;
-    }
-    case CT_I8: {
-      int8_t x = (int8_t)unbox_i64_val(v, "i8");
-      memcpy(p, &x, 1);
-      return;
-    }
-    case CT_U8: {
-      p[0] = (uint8_t)unbox_i64_val(v, "u8");
-      return;
-    }
-    case CT_I16: {
-      int16_t x = (int16_t)unbox_i64_val(v, "i16");
-      memcpy(p, &x, 2);
-      return;
-    }
-    case CT_U16: {
-      uint16_t x = (uint16_t)unbox_u64_val(v, "u16");
-      memcpy(p, &x, 2);
-      return;
-    }
-    case CT_I32: {
-      int32_t x = (int32_t)unbox_i64_val(v, "i32");
-      memcpy(p, &x, 4);
-      return;
-    }
-    case CT_U32: {
-      uint32_t x = (uint32_t)unbox_u64_val(v, "u32");
-      memcpy(p, &x, 4);
-      return;
-    }
-    case CT_I64: {
-      int64_t x = unbox_i64_val(v, "i64");
-      memcpy(p, &x, 8);
-      return;
-    }
-    case CT_U64: {
-      uint64_t x = unbox_u64_val(v, "u64");
-      memcpy(p, &x, 8);
-      return;
-    }
-    case CT_F32: {
-      if (!(IS_DBL(v) || IS_INT(v))) {
-        vm_error("ffi: expected number for f32");
-      }
-      float x = (float)val_todbl(v);
-      memcpy(p, &x, 4);
-      return;
-    }
-    case CT_F64: {
-      if (!(IS_DBL(v) || IS_INT(v))) {
-        vm_error("ffi: expected number for f64");
-      }
-      double x = val_todbl(v);
-      memcpy(p, &x, 8);
-      return;
-    }
-    case CT_CPTR: case CT_CSTR: {
-      void *x = NULL;
-      if (IS_CPTR(v)) {
-        x = AS_CPTR(v);
-      } else {
-        if (v == V_NIL) {
-          x = NULL;
-        } else {
-          if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW)) {
-            x = ((ObjGrow *)AS_PTR(v))->data;
-          } else {
-            vm_error("ffi: expected cptr, grow, str, or nil for pointer field");
-          }
-        }
-      }
-      memcpy(p, &x, sizeof(void *));
-      return;
-    }
-    default: {
-      vm_error("ffi: unsupported C type in store");
-    }
-  }
-}
-
-static Val mk_cstruct_view(uint8_t *base, uint32_t sz, uint32_t cid, ObjHeader *keep_buf, GcRoots *roots) {
-  ObjTable *meta = NULL;
-  if (cid != 0) {
-    CStructMeta *cs = cstruct_by_aux(cid << 8);
-    if (cs == NULL) {
-      vm_error("ffi: invalid C struct id %u", cid);
-    }
-    meta = cs->meta;
-  }
-  ObjGrow *g = (ObjGrow *)gc_alloc(GROW_SIZE, roots);
-  OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)((uint32_t)GK_RAW | (cid << 8)));
-  g->meta = meta;
-  g->data = base;
-  g->len = sz;
-  g->cap = sz;
-  g->buf = keep_buf;
-  return MKPTR(g);
-}
-
-int cstruct_get_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, GcRoots *roots, Val *out) {
-  for (uint32_t i = (uint32_t)0; i < cs->nfields; i++) {
-    if (cs->fields[i].sym == sym) {
-      CField *fld = &cs->fields[i];
-      uint8_t *base = (uint8_t *)g->data + fld->offset;
-      if ((int)fld->ctype == CT_STRUCT) {
-        CStructMeta *sub = cstruct_by_aux(fld->sub_cid << 8);
-        if (sub == NULL) {
-          vm_error("ffi: invalid nested C struct");
-        }
-        out[0] = mk_cstruct_view(base, sub->size, fld->sub_cid, g->buf, roots);
-      } else {
-        out[0] = raw_load_at(base, (int)fld->ctype, roots);
-      }
-      return 1;
-    }
-  }
-  return 0;
-}
-
-int cstruct_set_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, Val v) {
-  for (uint32_t i = (uint32_t)0; i < cs->nfields; i++) {
-    if (cs->fields[i].sym == sym) {
-      CField *fld = &cs->fields[i];
-      uint8_t *base = (uint8_t *)g->data + fld->offset;
-      if ((int)fld->ctype == CT_STRUCT) {
-        CStructMeta *sub = cstruct_by_aux(fld->sub_cid << 8);
-        if (sub == NULL) {
-          vm_error("ffi: invalid nested C struct");
-        }
-        if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) {
-          ObjTable *tv = (ObjTable *)AS_PTR(v);
-          uint32_t tsh = tv->h.aux;
-          uint32_t nf = shape_nfields(tsh);
-          ObjGrow sub_g = { .h = g->h, .meta = sub->meta, .data = base, .len = sub->size, .cap = sub->size, .buf = g->buf };
-          for (uint32_t i_1 = (uint32_t)0; i_1 < nf; i_1++) {
-            if (cstruct_set_field(&sub_g, sub, shape_field_sym(tsh, (int)i_1), (i_1 < TABLE_INLINE) ? tv->slot[i_1] : tv->ext->v[i_1 - TABLE_INLINE]) == 0) {
-              vm_error("cstruct nested field not found");
-            }
-          }
-        } else {
-          if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW)) {
-            ObjGrow *sg = (ObjGrow *)AS_PTR(v);
-            if (sg->h.aux != ((uint32_t)GK_RAW | (fld->sub_cid << 8))) {
-              vm_error("ffi: nested struct type mismatch");
-            }
-            if (sub->size != 0) {
-              memcpy(base, sg->data, (size_t)sub->size);
-            }
-          } else {
-            vm_error("ffi: nested struct assignment expects matching C struct or table");
-          }
-        }
-      } else {
-        raw_store_at(base, (int)fld->ctype, v);
-      }
-      return 1;
-    }
-  }
-  return 0;
-}
-
-static const char *as_cstr(Val v, const char *what) {
-  if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8))) {
-    vm_error("actor: expected string for %s", what);
-  }
-  return (const char *)((ObjGrow *)AS_PTR(v))->data;
-}
-
-static int ctype_of_sig_char(char ch) {
-  switch (ch) {
-    case 'v': {
-      return CT_VOID;
-    }
-    case 'b': {
-      return CT_BOOL;
-    }
-    case 'c': {
-      return CT_I8;
-    }
-    case 'B': {
-      return CT_U8;
-    }
-    case 'h': {
-      return CT_I16;
-    }
-    case 'H': {
-      return CT_U16;
-    }
-    case 'i': {
-      return CT_I32;
-    }
-    case 'u': {
-      return CT_U32;
-    }
-    case 'q': {
-      return CT_I64;
-    }
-    case 'Q': {
-      return CT_U64;
-    }
-    case 'f': {
-      return CT_F32;
-    }
-    case 'd': {
-      return CT_F64;
-    }
-    case 'p': {
-      return CT_CPTR;
-    }
-    case 's': {
-      return CT_CSTR;
-    }
-    case 'g': {
-      return CT_GROW;
-    }
-    case 'a': {
-      return CT_ACTOR;
-    }
-    default: {
-      return -1;
-    }
-  }
-  return -1;
-}
-
-static int ctype_of_prim_cname(const char *cn) {
-  if (strcmp(cn, "void") == 0) {
-    return CT_VOID;
-  }
-  if ((strcmp(cn, "bool") == 0) || (strcmp(cn, "_Bool") == 0)) {
-    return CT_BOOL;
-  }
-  if ((strcmp(cn, "char") == 0) || (strcmp(cn, "signed char") == 0) || (strcmp(cn, "int8_t") == 0)) {
-    return CT_I8;
-  }
-  if ((strcmp(cn, "unsigned char") == 0) || (strcmp(cn, "uint8_t") == 0)) {
-    return CT_U8;
-  }
-  if ((strcmp(cn, "short") == 0) || (strcmp(cn, "int16_t") == 0)) {
-    return CT_I16;
-  }
-  if ((strcmp(cn, "unsigned short") == 0) || (strcmp(cn, "uint16_t") == 0)) {
-    return CT_U16;
-  }
-  if ((strcmp(cn, "int") == 0) || (strcmp(cn, "int32_t") == 0)) {
-    return CT_I32;
-  }
-  if ((strcmp(cn, "unsigned") == 0) || (strcmp(cn, "unsigned int") == 0) || (strcmp(cn, "uint32_t") == 0)) {
-    return CT_U32;
-  }
-  if ((strcmp(cn, "long") == 0) || (strcmp(cn, "long long") == 0) || (strcmp(cn, "int64_t") == 0) || (strcmp(cn, "ptrdiff_t") == 0) || (strcmp(cn, "intptr_t") == 0) || (strcmp(cn, "ssize_t") == 0)) {
-    return ((sizeof(long) == 8) || (strcmp(cn, "long") != 0)) ? CT_I64 : CT_I32;
-  }
-  if ((strcmp(cn, "unsigned long") == 0) || (strcmp(cn, "unsigned long long") == 0) || (strcmp(cn, "uint64_t") == 0) || (strcmp(cn, "size_t") == 0) || (strcmp(cn, "uintptr_t") == 0)) {
-    return ((sizeof(unsigned long) == 8) || (strcmp(cn, "unsigned long") != 0)) ? CT_U64 : CT_U32;
-  }
-  if (strcmp(cn, "float") == 0) {
-    return CT_F32;
-  }
-  if (strcmp(cn, "double") == 0) {
-    return CT_F64;
-  }
-  return -1;
-}
-
-static int ctype_of_val(Val ty_in, int is_ret) {
-  Val ty = ty_in;
-  int pid = type_prim_id(ty);
-  if (pid >= 0) {
-    switch (pid) {
-      case TY_VOID: {
-        return CT_VOID;
-      }
-      case TY_BOOL: {
-        return CT_BOOL;
-      }
-      case TY_INT: {
-        return CT_I32;
-      }
-      case TY_DBL: {
-        return CT_F64;
-      }
-      case TY_CPTR: {
-        return CT_CPTR;
-      }
-      case TY_STR: {
-        return CT_CSTR;
-      }
-      case TY_GROW: {
-        return CT_GROW;
-      }
-      case TY_ACTOR: {
-        return CT_ACTOR;
-      }
-      default: {
-        return -1;
-      }
-    }
-  }
-  uint32_t sym_k = asm_intern_sym("k");
-  uint32_t sym_inner = asm_intern_sym("inner");
-  uint32_t sym_cname = asm_intern_sym("cname");
-  uint32_t sym_q = asm_intern_sym("q");
-  for (int i = 0; i < 8; i++) {
-    if (!(IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE))) {
-      return -1;
-    }
-    ObjTable *tt = (ObjTable *)AS_PTR(ty);
-    Val kv = table_get(tt, sym_k);
-    if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
-      return -1;
-    }
-    const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
-    if (strcmp(ks, "qual") == 0) {
-      ty = table_get(tt, sym_inner);
-      continue;
-    }
-    if ((strcmp(ks, "ptr") == 0) || (strcmp(ks, "fn") == 0)) {
-      if ((is_ret == 0) && (strcmp(ks, "ptr") == 0)) {
-        Val in1 = table_get(tt, sym_inner);
-        if (IS_PTR(in1) && (((ObjHeader *)AS_PTR(in1))->type == OBJ_TABLE)) {
-          ObjTable *it1 = (ObjTable *)AS_PTR(in1);
-          Val ik1 = table_get(it1, sym_k);
-          Val iq1 = table_get(it1, sym_q);
-          if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ik1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(iq1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
-            Val in2 = table_get(it1, sym_inner);
-            if (IS_PTR(in2) && (((ObjHeader *)AS_PTR(in2))->type == OBJ_TABLE)) {
-              Val icn = table_get((ObjTable *)AS_PTR(in2), sym_cname);
-              if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(icn))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
-                return CT_CSTR;
-              }
-            }
-          }
-        }
-      }
-      return CT_CPTR;
-    }
-    if (strcmp(ks, "prim") == 0) {
-      Val cnv = table_get(tt, sym_cname);
-      if (!(IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8))) {
-        return -1;
-      }
-      return ctype_of_prim_cname((const char *)((ObjGrow *)AS_PTR(cnv))->data);
-    }
-    return -1;
-  }
-  return -1;
-}
-
-static void finalize_cfn_spec(CFnSpec *sp, const char *label) {
-  uint8_t ng = 0;
-  uint8_t nx = 0;
-  for (uint8_t i = (uint8_t)0; i < sp->nargs; i++) {
-    int at = (int)sp->args[i];
-    if (at == CT_VOID) {
-      vm_error("ffi: void argument in '%s'", label);
-    }
-    if ((at == CT_F32) || (at == CT_F64)) {
-      nx = nx + 1;
-    } else {
-      if (at == CT_GROW) {
-        ng = ng + 2;
-      } else {
-        ng = ng + 1;
-      }
-    }
-  }
-  if (((int)sp->ret == CT_GROW) || ((int)sp->ret == CT_ACTOR) || ((int)sp->ret == CT_STRUCT)) {
-    vm_error("ffi: unsupported return type in '%s'", label);
-  }
-  if ((ng > 6) || (nx > 8)) {
-    vm_error("ffi: '%s' exceeds System V register argument limit (6 GPR, 8 XMM)", label);
-  }
-  sp->ngpr = ng;
-  sp->nxmm = nx;
-  sp->jit_ok = (uint8_t)(int)((sp->nargs <= 8) && (ng <= 6) && (nx <= 8) && ((int)sp->ret != CT_CSTR));
-}
-
-static Val cfn_invoke(ObjActor *act, const Val *args, int nargs, GcRoots *roots) {
-  CFnSpec *sp = (CFnSpec *)act->state;
-  if (nargs != (int)sp->nargs) {
-    vm_error("actor: C function expects %d args, got %d", (int)sp->nargs, nargs);
-  }
-  uint64_t gpr[6] = {0};
-  double xmm[8] = {0};
-  int gi = 0;
-  int xi = 0;
-  for (int i = 0; i < nargs; i++) {
-    int at = (int)sp->args[i];
-    const Val av = args[i];
-    if ((at == CT_F64) || (at == CT_F32)) {
-      if (!(IS_DBL(av) || IS_INT(av))) {
-        vm_error("ffi: arg %d expected number", i);
-      }
-      double dv = val_todbl(av);
-      if (at == CT_F32) {
-        float fv = (float)dv;
-        uint32_t u = 0;
-        memcpy(&u, &fv, 4);
-        uint64_t z = (uint64_t)u;
-        memcpy(&xmm[xi], &z, 8);
-      } else {
-        xmm[xi] = dv;
-      }
-      xi = xi + 1;
-    } else {
-      if (at == CT_GROW) {
-        if (!(IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW))) {
-          vm_error("actor: expected grow arg");
-        }
-        ObjGrow *g = (ObjGrow *)AS_PTR(av);
-        gpr[gi] = (uint64_t)(uintptr_t)g->data;
-        gpr[gi + 1] = (uint64_t)g->len;
-        gi = gi + 2;
-      } else {
-        if (at == CT_ACTOR) {
-          if (!(IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_ACTOR))) {
-            vm_error("actor: expected actor arg");
-          }
-          gpr[gi] = (uint64_t)(uintptr_t)((ObjActor *)AS_PTR(av))->state;
-          gi = gi + 1;
-        } else {
-          if (at == CT_CPTR) {
-            if (IS_CPTR(av)) {
-              gpr[gi] = (uint64_t)(uintptr_t)AS_CPTR(av);
-            } else {
-              if (av == V_NIL) {
-                gpr[gi] = 0;
-              } else {
-                if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW)) {
-                  gpr[gi] = (uint64_t)(uintptr_t)((ObjGrow *)AS_PTR(av))->data;
-                } else {
-                  vm_error("ffi: arg %d expected cptr, grow, str, or nil", i);
-                }
-              }
-            }
-            gi = gi + 1;
-          } else {
-            if (at == CT_CSTR) {
-              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(av))->h.aux == GK_U8)) {
-                gpr[gi] = (uint64_t)(uintptr_t)((ObjGrow *)AS_PTR(av))->data;
-              } else {
-                if (IS_CPTR(av)) {
-                  gpr[gi] = (uint64_t)(uintptr_t)AS_CPTR(av);
-                } else {
-                  if (av == V_NIL) {
-                    gpr[gi] = 0;
-                  } else {
-                    vm_error("actor: expected string for arg%d", i);
-                  }
-                }
-              }
-              gi = gi + 1;
-            } else {
-              if (at == CT_BOOL) {
-                gpr[gi] = IS_INT(av) ? (uint64_t)(int)(AS_INT(av) != 0) : (uint64_t)(int)!IS_FALSY(av);
-                gi = gi + 1;
-              } else {
-                if ((at >= CT_I8) && (at <= CT_I32)) {
-                  if (!IS_INT(av)) {
-                    vm_error("ffi: arg %d expected int", i);
-                  }
-                  int32_t iv = AS_INT(av);
-                  gpr[gi] = (at == CT_I8) ? (uint64_t)(int64_t)(int8_t)iv : (at == CT_U8) ? (uint64_t)(uint8_t)iv : (at == CT_I16) ? (uint64_t)(int64_t)(int16_t)iv : (at == CT_U16) ? (uint64_t)(uint16_t)iv : (uint64_t)(int64_t)iv;
-                  gi = gi + 1;
-                } else {
-                  if (at == CT_I64) {
-                    gpr[gi] = (uint64_t)unbox_i64_val(av, "i64");
-                  } else {
-                    uint64_t uv = unbox_u64_val(av, "u64");
-                    gpr[gi] = (at == CT_U32) ? (uint64_t)(uint32_t)uv : uv;
-                  }
-                  gi = gi + 1;
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-  int rt = (int)sp->ret;
-  if (rt == CT_VOID) {
-    ffi_call_v(act->fn, gpr, xmm);
-    return V_NIL;
-  }
-  if (rt == CT_F64) {
-    return val_mkdbl(ffi_call_d(act->fn, gpr, xmm));
-  }
-  if (rt == CT_F32) {
-    return val_mkdbl((double)ffi_call_f(act->fn, gpr, xmm));
-  }
-  uint64_t rv = ffi_call_i(act->fn, gpr, xmm);
-  switch (rt) {
-    case CT_BOOL: {
-      return MKBOOL((uint8_t)rv != 0);
-    }
-    case CT_I8: {
-      return MKINT((int32_t)(int32_t)(int8_t)rv);
-    }
-    case CT_U8: {
-      return MKINT((int32_t)(int32_t)(uint8_t)rv);
-    }
-    case CT_I16: {
-      return MKINT((int32_t)(int32_t)(int16_t)rv);
-    }
-    case CT_U16: {
-      return MKINT((int32_t)(int32_t)(uint16_t)rv);
-    }
-    case CT_I32: {
-      return MKINT((int32_t)(int32_t)rv);
-    }
-    case CT_U32: {
-      return box_u64_val((uint64_t)(uint32_t)rv);
-    }
-    case CT_I64: {
-      return box_i64_val((int64_t)rv);
-    }
-    case CT_U64: {
-      return box_u64_val(rv);
-    }
-    case CT_CPTR: {
-      return MKCPTR((void *)(uintptr_t)rv);
-    }
-    case CT_CSTR: {
-      const char *s = (const char *)(uintptr_t)rv;
-      if (s == NULL) {
-        return V_NIL;
-      }
-      return MKPTR(grow_from_str(s, (uint32_t)strlen(s), roots));
-    }
-    default: {
-      return V_NIL;
-    }
-  }
-  return V_NIL;
-}
-
-Val vm_call_actor(ObjActor *act, const Val *args, int nargs, GcRoots *roots) {
-  uint32_t ak = act->h.aux & 255;
-  if (ak == (uint32_t)ACT_CFN) {
-    return cfn_invoke(act, args, nargs, roots);
-  }
-  if (ak == (uint32_t)ACT_CSTRUCT) {
-    if (nargs != 1) {
-      vm_error("actor: C struct actor expects 1 table argument");
-    }
-    return cstruct_invoke((CStructSpec *)act->state, args[0], roots);
-  }
-  vm_error("actor: VM actor cannot be called directly (use @actor.send or @actor.ask)");
-  return V_NIL;
-}
-
 void tilevm_send_int(void *actor_box, int32_t v) {
   WireVal w = {0};
   w.kind = (uint8_t)W_SCALAR;
   w.scalar = MKINT((int32_t)v);
-  box_push((ActorBox *)actor_box, w, NULL);
+  ActorBox *bv = (ActorBox *)actor_box;
+  WireVal mv = w;
+  void *rp = NULL;
+  pthread_mutex_t *mp = &bv->mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t cap = (uint32_t)bv->q.len;
+  if (bv->count == cap) {
+    uint32_t nc = cap * 2;
+    MailItems nq = MailItems_new(-1, (int32_t)nc);
+    MailItems_resize_zero(&nq, (int32_t)(int32_t)nc);
+    for (uint32_t i = (uint32_t)0; i < bv->count; i++) {
+      nq.data[i] = bv->q.data[(bv->head + i) % cap];
+    }
+    MailItems_free(&bv->q);
+    bv->q = nq;
+    bv->head = 0;
+    bv->tail = bv->count;
+  }
+  uint32_t cur_cap = (uint32_t)bv->q.len;
+  bv->q.data[bv->tail].msg = mv;
+  bv->q.data[bv->tail].reply = rp;
+  bv->tail = (bv->tail + 1) % cur_cap;
+  bv->count = bv->count + 1;
+  pthread_cond_signal(&bv->cv);
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
 }
 
 void tilevm_send_dbl(void *actor_box, double v) {
   WireVal w = {0};
   w.kind = (uint8_t)W_SCALAR;
   w.scalar = val_mkdbl(v);
-  box_push((ActorBox *)actor_box, w, NULL);
+  ActorBox *bv = (ActorBox *)actor_box;
+  WireVal mv = w;
+  void *rp = NULL;
+  pthread_mutex_t *mp = &bv->mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t cap = (uint32_t)bv->q.len;
+  if (bv->count == cap) {
+    uint32_t nc = cap * 2;
+    MailItems nq = MailItems_new(-1, (int32_t)nc);
+    MailItems_resize_zero(&nq, (int32_t)(int32_t)nc);
+    for (uint32_t i = (uint32_t)0; i < bv->count; i++) {
+      nq.data[i] = bv->q.data[(bv->head + i) % cap];
+    }
+    MailItems_free(&bv->q);
+    bv->q = nq;
+    bv->head = 0;
+    bv->tail = bv->count;
+  }
+  uint32_t cur_cap = (uint32_t)bv->q.len;
+  bv->q.data[bv->tail].msg = mv;
+  bv->q.data[bv->tail].reply = rp;
+  bv->tail = (bv->tail + 1) % cur_cap;
+  bv->count = bv->count + 1;
+  pthread_cond_signal(&bv->cv);
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
 }
 
 void tilevm_send_bytes(void *actor_box, const void *data, uint32_t len) {
@@ -1281,9 +540,40 @@ void tilevm_send_bytes(void *actor_box, const void *data, uint32_t len) {
   w.len = len;
   if (len != 0) {
     w.buf = malloc((size_t)len);
+    if (w.buf == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
     memcpy(w.buf, data, (size_t)len);
   }
-  box_push((ActorBox *)actor_box, w, NULL);
+  ActorBox *bv = (ActorBox *)actor_box;
+  WireVal mv = w;
+  void *rp = NULL;
+  pthread_mutex_t *mp = &bv->mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t cap = (uint32_t)bv->q.len;
+  if (bv->count == cap) {
+    uint32_t nc = cap * 2;
+    MailItems nq = MailItems_new(-1, (int32_t)nc);
+    MailItems_resize_zero(&nq, (int32_t)(int32_t)nc);
+    for (uint32_t i = (uint32_t)0; i < bv->count; i++) {
+      nq.data[i] = bv->q.data[(bv->head + i) % cap];
+    }
+    MailItems_free(&bv->q);
+    bv->q = nq;
+    bv->head = 0;
+    bv->tail = bv->count;
+  }
+  uint32_t cur_cap = (uint32_t)bv->q.len;
+  bv->q.data[bv->tail].msg = mv;
+  bv->q.data[bv->tail].reply = rp;
+  bv->tail = (bv->tail + 1) % cur_cap;
+  bv->count = bv->count + 1;
+  pthread_cond_signal(&bv->cv);
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
 }
 
 void tilevm_send_f64_buf(void *actor_box, const double *data, uint32_t count) {
@@ -1294,36 +584,103 @@ void tilevm_send_f64_buf(void *actor_box, const double *data, uint32_t count) {
   if (count != 0) {
     size_t nb = (size_t)count * sizeof(double);
     w.buf = malloc(nb);
+    if (w.buf == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
     memcpy(w.buf, data, nb);
   }
-  box_push((ActorBox *)actor_box, w, NULL);
+  ActorBox *bv = (ActorBox *)actor_box;
+  WireVal mv = w;
+  void *rp = NULL;
+  pthread_mutex_t *mp = &bv->mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t cap = (uint32_t)bv->q.len;
+  if (bv->count == cap) {
+    uint32_t nc = cap * 2;
+    MailItems nq = MailItems_new(-1, (int32_t)nc);
+    MailItems_resize_zero(&nq, (int32_t)(int32_t)nc);
+    for (uint32_t i = (uint32_t)0; i < bv->count; i++) {
+      nq.data[i] = bv->q.data[(bv->head + i) % cap];
+    }
+    MailItems_free(&bv->q);
+    bv->q = nq;
+    bv->head = 0;
+    bv->tail = bv->count;
+  }
+  uint32_t cur_cap = (uint32_t)bv->q.len;
+  bv->q.data[bv->tail].msg = mv;
+  bv->q.data[bv->tail].reply = rp;
+  bv->tail = (bv->tail + 1) % cur_cap;
+  bv->count = bv->count + 1;
+  pthread_cond_signal(&bv->cv);
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
 }
 
 void tilevm_send_cstruct(void *actor_box, const char *spec, const void *c_struct_ptr) {
-  CLayout lay;
-  parse_clayout(spec, &lay);
+  uint32_t sh = 0;
+  uint32_t nf = 0;
+  uint8_t types[16];
+  uint32_t offs[16];
+  if (ffi_parse_clayout_c(spec, &sh, types, offs, &nf, 16) != 0) {
+    vm_error("actor: bad C struct spec '%s'", spec);
+  }
   WireVal w = {0};
   w.kind = (uint8_t)W_TABLE;
-  w.shape = lay.shape;
-  w.len = lay.nfields;
-  if (lay.nfields != 0) {
-    WireVal *wa = (WireVal *)calloc((size_t)lay.nfields, sizeof(WireVal));
+  w.shape = sh;
+  w.len = nf;
+  if (nf != 0) {
+    WireVal *wa = (WireVal *)calloc((size_t)nf, sizeof(WireVal));
+    if (wa == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
     const uint8_t *base = (const uint8_t *)c_struct_ptr;
-    for (uint32_t i = (uint32_t)0; i < lay.nfields; i++) {
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
       wa[i].kind = (uint8_t)W_SCALAR;
-      if (lay.types[i] == (uint8_t)'i') {
+      if (types[i] == (uint8_t)'i') {
         int32_t iv = 0;
-        memcpy(&iv, base + lay.offs[i], 4);
+        memcpy(&iv, base + offs[i], 4);
         wa[i].scalar = MKINT((int32_t)iv);
       } else {
         double dv = 0.0;
-        memcpy(&dv, base + lay.offs[i], 8);
+        memcpy(&dv, base + offs[i], 8);
         wa[i].scalar = val_mkdbl(dv);
       }
     }
     w.buf = wa;
   }
-  box_push((ActorBox *)actor_box, w, NULL);
+  ActorBox *bv = (ActorBox *)actor_box;
+  WireVal mv = w;
+  void *rp = NULL;
+  pthread_mutex_t *mp = &bv->mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t cap = (uint32_t)bv->q.len;
+  if (bv->count == cap) {
+    uint32_t nc = cap * 2;
+    MailItems nq = MailItems_new(-1, (int32_t)nc);
+    MailItems_resize_zero(&nq, (int32_t)(int32_t)nc);
+    for (uint32_t i = (uint32_t)0; i < bv->count; i++) {
+      nq.data[i] = bv->q.data[(bv->head + i) % cap];
+    }
+    MailItems_free(&bv->q);
+    bv->q = nq;
+    bv->head = 0;
+    bv->tail = bv->count;
+  }
+  uint32_t cur_cap = (uint32_t)bv->q.len;
+  bv->q.data[bv->tail].msg = mv;
+  bv->q.data[bv->tail].reply = rp;
+  bv->tail = (bv->tail + 1) % cur_cap;
+  bv->count = bv->count + 1;
+  pthread_cond_signal(&bv->cv);
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
 }
 
 static void *actor_thread_main(void *arg) {
@@ -1331,34 +688,74 @@ static void *actor_thread_main(void *arg) {
   gc_thread_init();
   t_self_box = box;
   t_last_reply = NULL;
-  ObjActor *self_obj = actor_new((uint32_t)ACT_VM, 0, 0, NULL, box, NULL);
-  Val argv[1] = { MKPTR(self_obj) };
+  void *rt = NULL;
+  ObjActor *a = (ObjActor *)gc_alloc(ACTOR_SIZE, rt);
+  OBJ_INIT(&a->h, (uint8_t)OBJ_ACTOR, (uint32_t)(uint32_t)ACT_VM);
+  a->sig_id = 0;
+  a->nargs = 0;
+  a->_pad = 0;
+  a->fn = NULL;
+  a->state = box;
+  Val argv[1] = { MKPTR(a) };
   Proto *p = box->entry_clo->proto;
   Val res = jit_run_closure(box->entry_clo, argv, (int)p->nargs);
-  WireVal wres = wire_pack(res);
-  pthread_mutex_lock(&box->mu);
+  CStackMark mark = cstk_mark(0);
+  HdrPtrs active = HdrPtrs_new(0, 16);
+  check_sendable(res, &active);
+  cstk_rewind(0, mark);
+  WireVal wres = wire_pack_rec(res);
+  pthread_mutex_t *mp = &box->mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
   box->result = wres;
   box->done = 1;
-  pthread_mutex_unlock(&box->mu);
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
   gc_thread_destroy();
   return NULL;
 }
 
-static ActorBox *ensure_self_box(void) {
+static Val ab_self(Val *a, int n, GcRoots *roots) {
+  (void)a; (void)n;
   if (t_self_box == NULL) {
+    pthread_mutex_t *mp = &g_main_box_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
     if (main_box == NULL) {
-      main_box = box_new();
+      ActorBox *b = NULL;
+      pthread_mutex_t *mp_1 = &g_box_mu;
+      pthread_mutex_lock(mp_1);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp_1 };
+      t_unwind = &unw_1;
+      b = ActorBoxPool_alloc(&g_boxes);
+      t_unwind = unw_1.prev;
+      pthread_mutex_unlock(mp_1);
+      pthread_mutex_init(&b->mu, NULL);
+      pthread_cond_init(&b->cv, NULL);
+      b->q = MailItems_new(-1, 64);
+      MailItems_resize_zero(&b->q, (int32_t)64);
+      main_box = b;
     }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
     t_self_box = main_box;
   }
-  return t_self_box;
-}
-
-static Val ab_self(Val *a, int n, GcRoots *roots) {
-  return MKPTR(actor_new((uint32_t)ACT_VM, 0, 0, NULL, ensure_self_box(), roots));
+  ActorBox *bx = t_self_box;
+  GcRoots *rt = roots;
+  ObjActor *a_1 = (ObjActor *)gc_alloc(ACTOR_SIZE, rt);
+  OBJ_INIT(&a_1->h, (uint8_t)OBJ_ACTOR, (uint32_t)(uint32_t)ACT_VM);
+  a_1->sig_id = 0;
+  a_1->nargs = 0;
+  a_1->_pad = 0;
+  a_1->fn = NULL;
+  a_1->state = bx;
+  return MKPTR(a_1);
 }
 
 static Val ab_spawn(Val *a, int n, GcRoots *roots) {
+  (void)n;
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_CLOSURE))) {
     vm_error("actor.spawn: expected a function");
   }
@@ -1371,23 +768,75 @@ static Val ab_spawn(Val *a, int n, GcRoots *roots) {
     vm_error("actor.spawn: entry function cannot capture local upvalues (pass state via messages)");
   }
   g_multithreaded = 1;
-  ActorBox *box = box_new();
+  ActorBox *b = NULL;
+  pthread_mutex_t *mp = &g_box_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  b = ActorBoxPool_alloc(&g_boxes);
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  pthread_mutex_init(&b->mu, NULL);
+  pthread_cond_init(&b->cv, NULL);
+  b->q = MailItems_new(-1, 64);
+  MailItems_resize_zero(&b->q, (int32_t)64);
+  ActorBox *box = b;
   box->entry_clo = clo;
   box->has_thread = 1;
-  ObjActor *act = actor_new((uint32_t)ACT_VM, 0, 0, NULL, box, roots);
+  GcRoots *rt = roots;
+  ObjActor *a_1 = (ObjActor *)gc_alloc(ACTOR_SIZE, rt);
+  OBJ_INIT(&a_1->h, (uint8_t)OBJ_ACTOR, (uint32_t)(uint32_t)ACT_VM);
+  a_1->sig_id = 0;
+  a_1->nargs = 0;
+  a_1->_pad = 0;
+  a_1->fn = NULL;
+  a_1->state = box;
   if (pthread_create(&box->thr, NULL, actor_thread_main, box) != 0) {
     vm_error("actor.spawn: pthread_create failed");
   }
-  return MKPTR(act);
+  return MKPTR(a_1);
 }
 
 static Val ab_send(Val *a, int n, GcRoots *roots) {
+  (void)n;
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_ACTOR))) {
     vm_error("actor.send: expected an actor");
   }
   ObjActor *act = (ObjActor *)AS_PTR(a[0]);
   if ((act->h.aux & 255) == (uint32_t)ACT_VM) {
-    box_push((ActorBox *)act->state, wire_pack(a[1]), NULL);
+    Val vv = a[1];
+    CStackMark mark = cstk_mark(0);
+    HdrPtrs active = HdrPtrs_new(0, 16);
+    check_sendable(vv, &active);
+    cstk_rewind(0, mark);
+    ActorBox *bv = (ActorBox *)act->state;
+    WireVal mv = wire_pack_rec(vv);
+    void *rp = NULL;
+    pthread_mutex_t *mp = &bv->mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    uint32_t cap = (uint32_t)bv->q.len;
+    if (bv->count == cap) {
+      uint32_t nc = cap * 2;
+      MailItems nq = MailItems_new(-1, (int32_t)nc);
+      MailItems_resize_zero(&nq, (int32_t)(int32_t)nc);
+      for (uint32_t i = (uint32_t)0; i < bv->count; i++) {
+        nq.data[i] = bv->q.data[(bv->head + i) % cap];
+      }
+      MailItems_free(&bv->q);
+      bv->q = nq;
+      bv->head = 0;
+      bv->tail = bv->count;
+    }
+    uint32_t cur_cap = (uint32_t)bv->q.len;
+    bv->q.data[bv->tail].msg = mv;
+    bv->q.data[bv->tail].reply = rp;
+    bv->tail = (bv->tail + 1) % cur_cap;
+    bv->count = bv->count + 1;
+    pthread_cond_signal(&bv->cv);
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
     return V_NIL;
   }
   vm_call_actor(act, &a[1], 1, roots);
@@ -1395,8 +844,53 @@ static Val ab_send(Val *a, int n, GcRoots *roots) {
 }
 
 static Val ab_recv(Val *a, int n, GcRoots *roots) {
+  (void)a; (void)n;
   MailItem it;
-  box_pop(ensure_self_box(), &it, 1);
+  if (t_self_box == NULL) {
+    pthread_mutex_t *mp = &g_main_box_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (main_box == NULL) {
+      ActorBox *b = NULL;
+      pthread_mutex_t *mp_1 = &g_box_mu;
+      pthread_mutex_lock(mp_1);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp_1 };
+      t_unwind = &unw_1;
+      b = ActorBoxPool_alloc(&g_boxes);
+      t_unwind = unw_1.prev;
+      pthread_mutex_unlock(mp_1);
+      pthread_mutex_init(&b->mu, NULL);
+      pthread_cond_init(&b->cv, NULL);
+      b->q = MailItems_new(-1, 64);
+      MailItems_resize_zero(&b->q, (int32_t)64);
+      main_box = b;
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+    t_self_box = main_box;
+  }
+  ActorBox *bv = t_self_box;
+  MailItem *op = &it;
+  int got = 0;
+  pthread_mutex_t *mp = &bv->mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  while (bv->count == 0) {
+    pthread_cond_wait(&bv->cv, &bv->mu);
+  }
+  if (bv->count > 0) {
+    uint32_t cap = (uint32_t)bv->q.len;
+    op[0] = bv->q.data[bv->head];
+    bv->head = (bv->head + 1) % cap;
+    bv->count = bv->count - 1;
+    got = 1;
+  }
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  int _ok = got;
+  (void)_ok;
   t_last_reply = it.reply;
   Val v = wire_unpack(&it.msg, roots);
   wire_free(&it.msg);
@@ -1404,8 +898,53 @@ static Val ab_recv(Val *a, int n, GcRoots *roots) {
 }
 
 static Val ab_try_recv(Val *a, int n, GcRoots *roots) {
+  (void)a; (void)n;
   MailItem it;
-  if (box_pop(ensure_self_box(), &it, 0) == 0) {
+  if (t_self_box == NULL) {
+    pthread_mutex_t *mp = &g_main_box_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (main_box == NULL) {
+      ActorBox *b = NULL;
+      pthread_mutex_t *mp_1 = &g_box_mu;
+      pthread_mutex_lock(mp_1);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp_1 };
+      t_unwind = &unw_1;
+      b = ActorBoxPool_alloc(&g_boxes);
+      t_unwind = unw_1.prev;
+      pthread_mutex_unlock(mp_1);
+      pthread_mutex_init(&b->mu, NULL);
+      pthread_cond_init(&b->cv, NULL);
+      b->q = MailItems_new(-1, 64);
+      MailItems_resize_zero(&b->q, (int32_t)64);
+      main_box = b;
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+    t_self_box = main_box;
+  }
+  ActorBox *bv = t_self_box;
+  MailItem *op = &it;
+  int got = 0;
+  pthread_mutex_t *mp = &bv->mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  while (bv->count == 0) {
+    break;
+    pthread_cond_wait(&bv->cv, &bv->mu);
+  }
+  if (bv->count > 0) {
+    uint32_t cap = (uint32_t)bv->q.len;
+    op[0] = bv->q.data[bv->head];
+    bv->head = (bv->head + 1) % cap;
+    bv->count = bv->count - 1;
+    got = 1;
+  }
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  if (got == 0) {
     return V_NIL;
   }
   t_last_reply = it.reply;
@@ -1415,37 +954,132 @@ static Val ab_try_recv(Val *a, int n, GcRoots *roots) {
 }
 
 static Val ab_reply(Val *a, int n, GcRoots *roots) {
+  (void)n; (void)roots;
   if (t_last_reply == NULL) {
     vm_error("actor.reply: no pending ask to reply to");
   }
   ActorBox *rb = t_last_reply;
   t_last_reply = NULL;
-  box_push(rb, wire_pack(a[0]), NULL);
+  Val vv = a[0];
+  CStackMark mark = cstk_mark(0);
+  HdrPtrs active = HdrPtrs_new(0, 16);
+  check_sendable(vv, &active);
+  cstk_rewind(0, mark);
+  WireVal mv = wire_pack_rec(vv);
+  void *rp = NULL;
+  pthread_mutex_t *mp = &rb->mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t cap = (uint32_t)rb->q.len;
+  if (rb->count == cap) {
+    uint32_t nc = cap * 2;
+    MailItems nq = MailItems_new(-1, (int32_t)nc);
+    MailItems_resize_zero(&nq, (int32_t)(int32_t)nc);
+    for (uint32_t i = (uint32_t)0; i < rb->count; i++) {
+      nq.data[i] = rb->q.data[(rb->head + i) % cap];
+    }
+    MailItems_free(&rb->q);
+    rb->q = nq;
+    rb->head = 0;
+    rb->tail = rb->count;
+  }
+  uint32_t cur_cap = (uint32_t)rb->q.len;
+  rb->q.data[rb->tail].msg = mv;
+  rb->q.data[rb->tail].reply = rp;
+  rb->tail = (rb->tail + 1) % cur_cap;
+  rb->count = rb->count + 1;
+  pthread_cond_signal(&rb->cv);
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
   return V_NIL;
 }
 
 static Val ab_ask(Val *a, int n, GcRoots *roots) {
+  (void)n;
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_ACTOR))) {
     vm_error("actor.ask: expected an actor");
   }
   ObjActor *act = (ObjActor *)AS_PTR(a[0]);
   if ((act->h.aux & 255) == (uint32_t)ACT_VM) {
-    ActorBox *rb = box_new();
-    box_push((ActorBox *)act->state, wire_pack(a[1]), rb);
+    if (t_reply_box == NULL) {
+      ActorBox *b = NULL;
+      pthread_mutex_t *mp = &g_box_mu;
+      pthread_mutex_lock(mp);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+      t_unwind = &unw;
+      b = ActorBoxPool_alloc(&g_boxes);
+      t_unwind = unw.prev;
+      pthread_mutex_unlock(mp);
+      pthread_mutex_init(&b->mu, NULL);
+      pthread_cond_init(&b->cv, NULL);
+      b->q = MailItems_new(-1, 64);
+      MailItems_resize_zero(&b->q, (int32_t)64);
+      t_reply_box = b;
+    }
+    ActorBox *rb = t_reply_box;
+    Val vv = a[1];
+    CStackMark mark = cstk_mark(0);
+    HdrPtrs active = HdrPtrs_new(0, 16);
+    check_sendable(vv, &active);
+    cstk_rewind(0, mark);
+    ActorBox *bv = (ActorBox *)act->state;
+    WireVal mv = wire_pack_rec(vv);
+    pthread_mutex_t *mp = &bv->mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    uint32_t cap = (uint32_t)bv->q.len;
+    if (bv->count == cap) {
+      uint32_t nc = cap * 2;
+      MailItems nq = MailItems_new(-1, (int32_t)nc);
+      MailItems_resize_zero(&nq, (int32_t)(int32_t)nc);
+      for (uint32_t i = (uint32_t)0; i < bv->count; i++) {
+        nq.data[i] = bv->q.data[(bv->head + i) % cap];
+      }
+      MailItems_free(&bv->q);
+      bv->q = nq;
+      bv->head = 0;
+      bv->tail = bv->count;
+    }
+    uint32_t cur_cap = (uint32_t)bv->q.len;
+    bv->q.data[bv->tail].msg = mv;
+    bv->q.data[bv->tail].reply = rb;
+    bv->tail = (bv->tail + 1) % cur_cap;
+    bv->count = bv->count + 1;
+    pthread_cond_signal(&bv->cv);
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
     MailItem it;
-    box_pop(rb, &it, 1);
+    MailItem *op = &it;
+    int got = 0;
+    pthread_mutex_t *mp_1 = &rb->mu;
+    pthread_mutex_lock(mp_1);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp_1 };
+    t_unwind = &unw_1;
+    while (rb->count == 0) {
+      pthread_cond_wait(&rb->cv, &rb->mu);
+    }
+    if (rb->count > 0) {
+      uint32_t cap_1 = (uint32_t)rb->q.len;
+      op[0] = rb->q.data[rb->head];
+      rb->head = (rb->head + 1) % cap_1;
+      rb->count = rb->count - 1;
+      got = 1;
+    }
+    t_unwind = unw_1.prev;
+    pthread_mutex_unlock(mp_1);
+    int _ok = got;
+    (void)_ok;
     Val v = wire_unpack(&it.msg, roots);
     wire_free(&it.msg);
-    pthread_mutex_destroy(&rb->mu);
-    pthread_cond_destroy(&rb->cv);
-    free(rb->q);
-    free(rb);
     return v;
   }
   return vm_call_actor(act, &a[1], 1, roots);
 }
 
 static Val ab_join(Val *a, int n, GcRoots *roots) {
+  (void)n;
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_ACTOR))) {
     vm_error("actor.join: expected a VM actor");
   }
@@ -1464,481 +1098,6 @@ static Val ab_join(Val *a, int n, GcRoots *roots) {
   return v;
 }
 
-static Val ab_c_open(Val *a, int n, GcRoots *roots) {
-  if (a[0] == V_NIL) {
-    return MKINT((int32_t)0);
-  }
-  void *h = dlopen(as_cstr(a[0], "library path"), RTLD_LAZY);
-  if (h == NULL) {
-    vm_error("actor.c_open: %s", dlerror());
-  }
-  if (ndl_handles >= 64) {
-    vm_error("actor.c_open: too many open libraries");
-  }
-  int id = ndl_handles;
-  ndl_handles = ndl_handles + 1;
-  dl_handles[id] = h;
-  return MKINT((int32_t)id);
-}
-
-static Val ab_c_fn(Val *a, int n, GcRoots *roots) {
-  if (!IS_INT(a[0])) {
-    vm_error("actor.c_fn: expected lib handle");
-  }
-  int hid = (int)AS_INT(a[0]);
-  if ((hid < 0) || (hid >= ndl_handles)) {
-    vm_error("actor.c_fn: invalid lib handle %d", hid);
-  }
-  const char *name = as_cstr(a[1], "symbol name");
-  const char *sig = as_cstr(a[2], "signature");
-  void *sym = dlsym((hid == 0) ? RTLD_DEFAULT : dl_handles[hid], name);
-  if (sym == NULL) {
-    vm_error("actor.c_fn: symbol '%s' not found (%s)", name, dlerror());
-  }
-  CFnSpec *sp = (CFnSpec *)calloc(1, sizeof(CFnSpec));
-  char *arrow = strstr(sig, "->");
-  if ((arrow == NULL) || (arrow[2] == 0) || (arrow[3] != 0)) {
-    vm_error("actor.c_fn: bad signature '%s'", sig);
-  }
-  int na = (int)((const char *)arrow - sig);
-  if ((na < 0) || (na > 8)) {
-    vm_error("actor.c_fn: bad arity in '%s'", sig);
-  }
-  sp->nargs = (uint8_t)na;
-  for (int i = 0; i < na; i++) {
-    int ct = ctype_of_sig_char(sig[i]);
-    if ((ct < 0) || (ct == CT_VOID)) {
-      vm_error("actor.c_fn: bad arg type in '%s'", sig);
-    }
-    sp->args[i] = (uint8_t)ct;
-  }
-  int rct = ctype_of_sig_char(arrow[2]);
-  if (rct < 0) {
-    vm_error("actor.c_fn: bad return type in '%s'", sig);
-  }
-  sp->ret = (uint8_t)rct;
-  finalize_cfn_spec(sp, sig);
-  return MKPTR(actor_new((uint32_t)ACT_CFN, sp->jit_ok, sp->nargs, sym, sp, roots));
-}
-
-static Val ab_c_struct(Val *a, int n, GcRoots *roots) {
-  if (!IS_INT(a[0])) {
-    vm_error("actor.c_struct: expected lib handle");
-  }
-  int hid = (int)AS_INT(a[0]);
-  if ((hid < 0) || (hid >= ndl_handles)) {
-    vm_error("actor.c_struct: invalid lib handle %d", hid);
-  }
-  const char *name = as_cstr(a[1], "symbol name");
-  const char *ins = as_cstr(a[2], "in_schema");
-  const char *outs = as_cstr(a[3], "out_schema");
-  void *sym = dlsym((hid == 0) ? RTLD_DEFAULT : dl_handles[hid], name);
-  if (sym == NULL) {
-    vm_error("actor.c_struct: symbol '%s' not found (%s)", name, dlerror());
-  }
-  CStructSpec *cs = (CStructSpec *)calloc(1, sizeof(CStructSpec));
-  parse_clayout(ins, &cs->in_lay);
-  parse_clayout(outs, &cs->out_lay);
-  cs->fn = (void (*)(const void *, void *))sym;
-  return MKPTR(actor_new((uint32_t)ACT_CSTRUCT, 0, 1, sym, cs, roots));
-}
-
-static uint8_t *ptr_from_val(Val v, const char *what) {
-  if (IS_CPTR(v)) {
-    return (uint8_t *)AS_CPTR(v);
-  }
-  if (v == V_NIL) {
-    return NULL;
-  }
-  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW)) {
-    return (uint8_t *)((ObjGrow *)AS_PTR(v))->data;
-  }
-  vm_error("ffi: expected cptr, grow, str, or nil for %s", what);
-  return NULL;
-}
-
-Val cstruct_elem_get(ObjGrow *g, int32_t idx, GcRoots *roots) {
-  if ((idx < 0) || ((uint32_t)idx >= g->len)) {
-    vm_error_bounds();
-  }
-  CStructMeta *cs = cstruct_by_aux(g->h.aux);
-  if (cs == NULL) {
-    vm_error("ffi: invalid carray");
-  }
-  return mk_cstruct_view((uint8_t *)g->data + (size_t)(uint32_t)idx * (size_t)cs->size, cs->size, cs->cid, g->buf, roots);
-}
-
-void cstruct_elem_set(ObjGrow *g, int32_t idx, Val v) {
-  if ((idx < 0) || ((uint32_t)idx >= g->len)) {
-    vm_error_bounds();
-  }
-  CStructMeta *cs = cstruct_by_aux(g->h.aux);
-  if (cs == NULL) {
-    vm_error("ffi: invalid carray");
-  }
-  uint8_t *base = (uint8_t *)g->data + (size_t)(uint32_t)idx * (size_t)cs->size;
-  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW)) {
-    ObjGrow *sg = (ObjGrow *)AS_PTR(v);
-    if (sg->h.aux != ((uint32_t)GK_RAW | (cs->cid << 8))) {
-      vm_error("ffi: carray element type mismatch");
-    }
-    if (cs->size != 0) {
-      memcpy(base, sg->data, (size_t)cs->size);
-    }
-    return;
-  }
-  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) {
-    ObjTable *tv = (ObjTable *)AS_PTR(v);
-    uint32_t tsh = tv->h.aux;
-    uint32_t nf = shape_nfields(tsh);
-    ObjGrow sub_g = { .h = g->h, .meta = cs->meta, .data = base, .len = cs->size, .cap = cs->size, .buf = g->buf };
-    for (uint32_t i = (uint32_t)0; i < nf; i++) {
-      if (cstruct_set_field(&sub_g, cs, shape_field_sym(tsh, (int)i), (i < TABLE_INLINE) ? tv->slot[i] : tv->ext->v[i - TABLE_INLINE]) == 0) {
-        vm_error("ffi: carray field not found");
-      }
-    }
-    return;
-  }
-  vm_error("ffi: carray element assignment expects matching C struct or table");
-}
-
-static Val ab_c_new_carray(Val *a, int n, GcRoots *roots) {
-  if (!IS_INT(a[0]) || !IS_INT(a[1]) || (AS_INT(a[1]) < 0)) {
-    vm_error("c_new_carray: expected (cid, non-negative count)");
-  }
-  uint32_t cid = (uint32_t)AS_INT(a[0]);
-  uint32_t cnt = (uint32_t)AS_INT(a[1]);
-  CStructMeta *cs = cstruct_by_aux(cid << 8);
-  if (cs == NULL) {
-    vm_error("c_new_carray: invalid cid %u", cid);
-  }
-  uint32_t bytes = cnt * cs->size;
-  ObjGrow *g = grow_new((uint8_t)GK_RAW, (bytes > 0) ? bytes : (uint32_t)1, NULL, roots);
-  g->h.aux = (uint32_t)GK_CARRAY | (cid << 8);
-  g->len = cnt;
-  g->cap = cs->size;
-  return MKPTR(g);
-}
-
-static Val ab_c_def_struct(Val *a, int n, GcRoots *roots) {
-  if (g_prog != NULL) {
-    g_prog->has_meta = 1;
-  }
-  ObjTable *meta = NULL;
-  if (a[0] != V_NIL) {
-    if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE))) {
-      vm_error("c_def_struct: meta must be table or nil");
-    }
-    meta = (ObjTable *)AS_PTR(a[0]);
-  }
-  if (!IS_INT(a[1]) || !IS_INT(a[2]) || !(IS_PTR(a[3]) && (((ObjHeader *)AS_PTR(a[3]))->type == OBJ_GROW))) {
-    vm_error("c_def_struct: expected (meta, size, align, fields)");
-  }
-  uint32_t sz = (uint32_t)AS_INT(a[1]);
-  uint32_t al = (uint32_t)AS_INT(a[2]);
-  ObjGrow *fg = (ObjGrow *)AS_PTR(a[3]);
-  uint32_t nf = fg->len;
-  CField *flds = (nf > 0) ? (CField *)calloc((size_t)nf, sizeof(CField)) : (CField *)NULL;
-  uint32_t sym_name = asm_intern_sym("name");
-  uint32_t sym_offset = asm_intern_sym("offset");
-  uint32_t sym_ctype = asm_intern_sym("ctype");
-  uint32_t sym_sub = asm_intern_sym("sub_cid");
-  for (uint32_t i = (uint32_t)0; i < nf; i++) {
-    Val fv = grow_geti_raw(a[3], MKINT((int32_t)(int32_t)i), roots);
-    if (!(IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_TABLE))) {
-      vm_error("c_def_struct: field spec must be a table");
-    }
-    ObjTable *ft = (ObjTable *)AS_PTR(fv);
-    Val nmv = table_get(ft, sym_name);
-    Val ofv = table_get(ft, sym_offset);
-    Val ctv = table_get(ft, sym_ctype);
-    Val sbv = table_get(ft, sym_sub);
-    flds[i].sym = asm_intern_sym(as_cstr(nmv, "field name"));
-    flds[i].offset = (uint32_t)AS_INT(ofv);
-    flds[i].ctype = (uint8_t)AS_INT(ctv);
-    flds[i].sub_cid = IS_INT(sbv) ? (uint32_t)AS_INT(sbv) : (uint32_t)0;
-  }
-  uint32_t cid = 0;
-  pthread_mutex_lock(&g_ffi_mu);
-  if (g_ncstructs >= (uint32_t)MAX_CSTRUCTS) {
-    vm_error("ffi: too many C struct definitions");
-  }
-  cid = g_ncstructs;
-  g_ncstructs = g_ncstructs + 1;
-  g_cstructs[cid].cid = cid;
-  g_cstructs[cid].size = sz;
-  g_cstructs[cid].align = al;
-  g_cstructs[cid].nfields = nf;
-  g_cstructs[cid].meta = meta;
-  g_cstructs[cid].fields = flds;
-  pthread_mutex_unlock(&g_ffi_mu);
-  return MKINT((int32_t)(int32_t)cid);
-}
-
-static Val ab_c_new_struct(Val *a, int n, GcRoots *roots) {
-  if (!IS_INT(a[0])) {
-    vm_error("c_new_struct: expected struct cid");
-  }
-  uint32_t cid = (uint32_t)AS_INT(a[0]);
-  CStructMeta *cs = cstruct_by_aux(cid << 8);
-  if (cs == NULL) {
-    vm_error("c_new_struct: invalid cid %u", cid);
-  }
-  uint32_t cap = (cs->size > 0) ? cs->size : (uint32_t)1;
-  ObjGrow *g = grow_new((uint8_t)GK_RAW, cap, cs->meta, roots);
-  g->len = cs->size;
-  g->h.aux = (uint32_t)GK_RAW | (cid << 8);
-  return MKPTR(g);
-}
-
-static Val ab_c_new_raw(Val *a, int n, GcRoots *roots) {
-  if (!IS_INT(a[0]) || (AS_INT(a[0]) < 0)) {
-    vm_error("c_new_raw: expected non-negative byte size");
-  }
-  ObjTable *meta = NULL;
-  if (a[1] != V_NIL) {
-    if (!(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_TABLE))) {
-      vm_error("c_new_raw: meta must be table or nil");
-    }
-    if (g_prog != NULL) {
-      g_prog->has_meta = 1;
-    }
-    meta = (ObjTable *)AS_PTR(a[1]);
-  }
-  uint32_t sz = (uint32_t)AS_INT(a[0]);
-  ObjGrow *g = grow_new((uint8_t)GK_RAW, (sz > 0) ? sz : (uint32_t)1, meta, roots);
-  g->len = sz;
-  return MKPTR(g);
-}
-
-static Val ab_c_view(Val *a, int n, GcRoots *roots) {
-  if (!IS_INT(a[1]) || !IS_INT(a[2]) || !IS_INT(a[3])) {
-    vm_error("c_view: expected (src, byte_off, byte_size, cid)");
-  }
-  int32_t off = AS_INT(a[1]);
-  int32_t sz = AS_INT(a[2]);
-  uint32_t cid = (uint32_t)AS_INT(a[3]);
-  if (sz < 0) {
-    vm_error("c_view: negative size");
-  }
-  if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW)) {
-    ObjGrow *sg = (ObjGrow *)AS_PTR(a[0]);
-    uint8_t gk = (uint8_t)(sg->h.aux & 255);
-    if (gk == (uint8_t)GK_VAL) {
-      vm_error("c_view: cannot create raw C view over untyped val grow");
-    }
-    uint32_t es = ((gk == (uint8_t)GK_U8) || (gk == (uint8_t)GK_RAW)) ? (uint32_t)1 : (gk == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
-    size_t total = (size_t)sg->len * (size_t)es;
-    if ((off < 0) || (((size_t)off + (size_t)sz) > total)) {
-      vm_error_bounds();
-    }
-    return mk_cstruct_view((uint8_t *)sg->data + off, (uint32_t)sz, cid, sg->buf, roots);
-  }
-  if (IS_CPTR(a[0])) {
-    uint8_t *p = (uint8_t *)AS_CPTR(a[0]);
-    if (p == NULL) {
-      vm_error("c_view: NULL pointer");
-    }
-    return mk_cstruct_view(p + off, (uint32_t)sz, cid, NULL, roots);
-  }
-  vm_error("c_view: expected cptr or grow buffer");
-  return V_NIL;
-}
-
-static Val ab_c_ptr_add(Val *a, int n, GcRoots *roots) {
-  uint8_t *p = ptr_from_val(a[0], "ptr_add");
-  int64_t off = unbox_i64_val(a[1], "byte offset");
-  return MKCPTR(p + off);
-}
-
-static Val ab_c_read(Val *a, int n, GcRoots *roots) {
-  uint8_t *p = ptr_from_val(a[0], "read");
-  if (p == NULL) {
-    vm_error("ffi.read: NULL pointer");
-  }
-  int64_t off = unbox_i64_val(a[1], "byte offset");
-  if (!IS_INT(a[2])) {
-    vm_error("ffi.read: expected ctype id");
-  }
-  return raw_load_at(p + off, (int)AS_INT(a[2]), roots);
-}
-
-static Val ab_c_write(Val *a, int n, GcRoots *roots) {
-  uint8_t *p = ptr_from_val(a[0], "write");
-  if (p == NULL) {
-    vm_error("ffi.write: NULL pointer");
-  }
-  int64_t off = unbox_i64_val(a[1], "byte offset");
-  if (!IS_INT(a[2])) {
-    vm_error("ffi.write: expected ctype id");
-  }
-  raw_store_at(p + off, (int)AS_INT(a[2]), a[3]);
-  return V_NIL;
-}
-
-static Val ab_c_str(Val *a, int n, GcRoots *roots) {
-  uint8_t *p = ptr_from_val(a[0], "ffi.string");
-  if (p == NULL) {
-    return V_NIL;
-  }
-  uint32_t len = 0;
-  if (a[1] == V_NIL) {
-    len = (uint32_t)strlen((const char *)p);
-  } else {
-    if (!IS_INT(a[1]) || (AS_INT(a[1]) < 0)) {
-      vm_error("ffi.string: expected non-negative length or nil");
-    }
-    len = (uint32_t)AS_INT(a[1]);
-  }
-  return MKPTR(grow_from_str((const char *)p, len, roots));
-}
-
-static Val ab_c_sizeof_ptr(Val *a, int n, GcRoots *roots) {
-  return MKINT((int32_t)(int32_t)sizeof(void *));
-}
-
-static Val ab_c_ctype(Val *a, int n, GcRoots *roots) {
-  return MKINT((int32_t)ctype_of_val(a[0], 0));
-}
-
-static int is_struct_type_table(Val v) {
-  if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) || (type_prim_id(v) >= 0)) {
-    return 0;
-  }
-  return (int)(shape_meta(((ObjTable *)AS_PTR(v))->h.aux) == NULL);
-}
-
-static Val extern_apply_fn(Val *a, int n, GcRoots *roots) {
-  Val av[2] = { ((ObjTable *)AS_PTR(a[0]))->slot[0], a[1] };
-  return vm_extern_fn(av, 2, roots);
-}
-
-Val vm_extern_path_fn(Val *a, int n, GcRoots *roots) {
-  if (g_prog != NULL) {
-    g_prog->has_meta = 1;
-  }
-  ObjTable *lib = table_new_unrooted();
-  vm_set_field(lib, "path", a[0]);
-  vm_set_field(lib, "@meta", MKPTR(g_extern_lib_meta));
-  return MKPTR(lib);
-}
-
-ObjTable *vm_extern_init(void) {
-  g_extern_lib_meta = table_new_unrooted();
-  vm_set_field(g_extern_lib_meta, "@call", MKPTR(vm_mk_builtin("@extern.@call", 2, (BuiltinFn)extern_apply_fn, 0)));
-  return g_extern_lib_meta;
-}
-
-Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
-  void *dlh = RTLD_DEFAULT;
-  if (a[0] != V_NIL) {
-    dlh = dlopen(as_cstr(a[0], "library path"), RTLD_LAZY);
-    if (dlh == NULL) {
-      vm_error("extern: %s", dlerror());
-    }
-  }
-  if (!(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_TABLE))) {
-    vm_error("extern: expected a specification table");
-  }
-  ObjTable *spec = (ObjTable *)AS_PTR(a[1]);
-  uint32_t ssh = spec->h.aux;
-  uint32_t nf = shape_nfields(ssh);
-  ObjTable *out = (ObjTable *)gc_alloc(TABLE_SIZE, roots);
-  OBJ_INIT(&out->h, (uint8_t)OBJ_TABLE, (uint32_t)0);
-  out->ext = NULL;
-  for (int i = 0; i < (int)TABLE_INLINE; i++) {
-    out->slot[i] = V_NIL;
-  }
-  Val outv = MKPTR(out);
-  GcRoots ro = { .regs = &outv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-  if (roots != NULL) {
-    gc_push_roots(&ro);
-  }
-  uint32_t sym_in = asm_intern_sym("in");
-  uint32_t sym_out = asm_intern_sym("out");
-  uint32_t sym_name = asm_intern_sym("name");
-  uint32_t sym_sig = asm_intern_sym("sig");
-  for (uint32_t i = (uint32_t)0; i < nf; i++) {
-    uint32_t fsym = shape_field_sym(ssh, (int)i);
-    const char *cname = g_prog->syms[fsym];
-    Val entry = (i < TABLE_INLINE) ? spec->slot[i] : spec->ext->v[i - TABLE_INLINE];
-    if (!(IS_PTR(entry) && (((ObjHeader *)AS_PTR(entry))->type == OBJ_TABLE))) {
-      vm_error("extern: entry '%s' must be a function type (A -> B)", cname);
-    }
-    ObjTable *et = (ObjTable *)AS_PTR(entry);
-    if (shape_meta(et->h.aux) != g_arrow_meta) {
-      Val nm = table_get(et, sym_name);
-      Val sg = table_get(et, sym_sig);
-      if ((nm != V_NIL) && (sg != V_NIL) && IS_PTR(sg) && (((ObjHeader *)AS_PTR(sg))->type == OBJ_TABLE)) {
-        cname = as_cstr(nm, "C symbol name");
-        et = (ObjTable *)AS_PTR(sg);
-      }
-    }
-    if (shape_meta(et->h.aux) != g_arrow_meta) {
-      vm_error("extern: entry '%s' must be a function type (A -> B)", cname);
-    }
-    Val tin = table_get(et, sym_in);
-    Val tout = table_get(et, sym_out);
-    void *sym = dlsym(dlh, cname);
-    if (sym == NULL) {
-      vm_error("extern: symbol '%s' not found (%s)", cname, dlerror());
-    }
-    ObjActor *act = NULL;
-    if (is_struct_type_table(tin) != 0) {
-      CStructSpec *cs = (CStructSpec *)calloc(1, sizeof(CStructSpec));
-      parse_clayout_from_table((ObjTable *)AS_PTR(tin), &cs->in_lay);
-      if (is_struct_type_table(tout) != 0) {
-        parse_clayout_from_table((ObjTable *)AS_PTR(tout), &cs->out_lay);
-      } else {
-        if (ctype_of_val(tout, 1) != CT_VOID) {
-          vm_error("extern: struct actor '%s' must return a struct table or @void", cname);
-        }
-      }
-      cs->fn = (void (*)(const void *, void *))sym;
-      act = actor_new((uint32_t)ACT_CSTRUCT, 0, 1, sym, cs, roots);
-    } else {
-      CFnSpec *sp = (CFnSpec *)calloc(1, sizeof(CFnSpec));
-      if (IS_PTR(tin) && (((ObjHeader *)AS_PTR(tin))->type == OBJ_GROW)) {
-        ObjGrow *g = (ObjGrow *)AS_PTR(tin);
-        if (g->len > 8) {
-          vm_error("extern: too many arguments for '%s'", cname);
-        }
-        sp->nargs = (uint8_t)g->len;
-        for (uint32_t i_1 = (uint32_t)0; i_1 < g->len; i_1++) {
-          int ct = ctype_of_val(grow_geti_raw(tin, MKINT((int32_t)(int32_t)i_1), roots), 0);
-          if ((ct < 0) || (ct == CT_VOID)) {
-            vm_error("extern: unsupported arg type in '%s'", cname);
-          }
-          sp->args[i_1] = (uint8_t)ct;
-        }
-      } else {
-        if (ctype_of_val(tin, 0) == CT_VOID) {
-          sp->nargs = 0;
-        } else {
-          int ct = ctype_of_val(tin, 0);
-          if (ct < 0) {
-            vm_error("extern: unsupported arg type in '%s'", cname);
-          }
-          sp->nargs = 1;
-          sp->args[0] = (uint8_t)ct;
-        }
-      }
-      int rct = ctype_of_val(tout, 1);
-      if (rct < 0) {
-        vm_error("extern: unsupported return type in '%s'", cname);
-      }
-      sp->ret = (uint8_t)rct;
-      finalize_cfn_spec(sp, cname);
-      act = actor_new((uint32_t)ACT_CFN, sp->jit_ok, sp->nargs, sym, sp, roots);
-    }
-    table_set_slot(&outv, fsym, MKPTR(act), NULL, NULL, 0, 0);
-  }
-  if (roots != NULL) {
-    gc_pop_roots();
-  }
-  return outv;
-}
-
 ObjTable *actor_init(void) {
   ObjTable *t = table_new_unrooted();
   vm_set_field(t, "self", MKPTR(vm_mk_builtin("@actor.self", 0, (BuiltinFn)ab_self, 0)));
@@ -1949,20 +1108,268 @@ ObjTable *actor_init(void) {
   vm_set_field(t, "reply", MKPTR(vm_mk_builtin("@actor.reply", 1, (BuiltinFn)ab_reply, 0)));
   vm_set_field(t, "ask", MKPTR(vm_mk_builtin("@actor.ask", 2, (BuiltinFn)ab_ask, 0)));
   vm_set_field(t, "join", MKPTR(vm_mk_builtin("@actor.join", 1, (BuiltinFn)ab_join, 0)));
-  vm_set_field(t, "c_open", MKPTR(vm_mk_builtin("@actor.c_open", 1, (BuiltinFn)ab_c_open, 0)));
-  vm_set_field(t, "c_fn", MKPTR(vm_mk_builtin("@actor.c_fn", 3, (BuiltinFn)ab_c_fn, 0)));
-  vm_set_field(t, "c_struct", MKPTR(vm_mk_builtin("@actor.c_struct", 4, (BuiltinFn)ab_c_struct, 0)));
-  vm_set_field(t, "c_def_struct", MKPTR(vm_mk_builtin("@actor.c_def_struct", 4, (BuiltinFn)ab_c_def_struct, 0)));
-  vm_set_field(t, "c_new_struct", MKPTR(vm_mk_builtin("@actor.c_new_struct", 1, (BuiltinFn)ab_c_new_struct, 0)));
-  vm_set_field(t, "c_new_carray", MKPTR(vm_mk_builtin("@actor.c_new_carray", 2, (BuiltinFn)ab_c_new_carray, 0)));
-  vm_set_field(t, "c_new_raw", MKPTR(vm_mk_builtin("@actor.c_new_raw", 2, (BuiltinFn)ab_c_new_raw, 0)));
-  vm_set_field(t, "c_view", MKPTR(vm_mk_builtin("@actor.c_view", 4, (BuiltinFn)ab_c_view, 0)));
-  vm_set_field(t, "c_ptr_add", MKPTR(vm_mk_builtin("@actor.c_ptr_add", 2, (BuiltinFn)ab_c_ptr_add, 0)));
-  vm_set_field(t, "c_read", MKPTR(vm_mk_builtin("@actor.c_read", 3, (BuiltinFn)ab_c_read, 0)));
-  vm_set_field(t, "c_write", MKPTR(vm_mk_builtin("@actor.c_write", 4, (BuiltinFn)ab_c_write, 0)));
-  vm_set_field(t, "c_str", MKPTR(vm_mk_builtin("@actor.c_str", 2, (BuiltinFn)ab_c_str, 0)));
-  vm_set_field(t, "c_sizeof_ptr", MKPTR(vm_mk_builtin("@actor.c_sizeof_ptr", 0, (BuiltinFn)ab_c_sizeof_ptr, 1)));
-  vm_set_field(t, "c_ctype", MKPTR(vm_mk_builtin("@actor.c_ctype", 1, (BuiltinFn)ab_c_ctype, 0)));
   return t;
+}
+
+static inline void HdrPtrs_push(HdrPtrs *g, ObjHeader *v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    HdrPtrs_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+static inline ObjHeader *HdrPtrs_pop(HdrPtrs *g) {
+  if (g->len <= (int32_t)0) {
+    abort();
+  }
+  g->len = g->len - (int32_t)1;
+  return g->data[g->len];
+}
+
+static inline MailItems MailItems_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (MailItems){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(MailItem);
+  MailItem *data = NULL;
+  if (stk < 0) {
+    data = (MailItem *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (MailItem *)cstk_alloc(stk, nbytes);
+  }
+  return (MailItems){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void MailItems_resize_zero(MailItems *g, int32_t n) {
+  if (n < (int32_t)0) {
+    abort();
+  }
+  if (n > g->cap) {
+    MailItems_grow(g, n);
+  }
+  if (n > g->len) {
+    memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(MailItem));
+  }
+  g->len = n;
+}
+
+static inline void MailItems_free(MailItems *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
+}
+
+static inline HdrPtrs HdrPtrs_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (HdrPtrs){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(ObjHeader *);
+  ObjHeader **data = NULL;
+  if (stk < 0) {
+    data = (ObjHeader **)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (ObjHeader **)cstk_alloc(stk, nbytes);
+  }
+  return (HdrPtrs){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+__attribute__((noinline)) static ActorBox *ActorBoxPool_alloc(ActorBoxPool *p) {
+  if ((p->pages.len == (int32_t)0) || (p->pages.data[p->pages.len - (int32_t)1].len == (int32_t)64)) {
+    ActorBoxPoolPages_push(&p->pages, ActorBoxPoolPage_new(p->stk, (int32_t)64));
+  }
+  ActorBoxPoolPage *pg = &p->pages.data[p->pages.len - (int32_t)1];
+  ActorBox *slot = &pg->data[pg->len];
+  memset(slot, 0, sizeof(ActorBox));
+  pg->len = pg->len + (int32_t)1;
+  p->len = p->len + (int32_t)1;
+  return slot;
+}
+
+__attribute__((noinline)) static void HdrPtrs_grow(HdrPtrs *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(ObjHeader *);
+  if (g->stk < 0) {
+    ObjHeader **nd = (ObjHeader **)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(ObjHeader *) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  ObjHeader **nd = (ObjHeader **)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(ObjHeader *));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void MailItems_grow(MailItems *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(MailItem);
+  if (g->stk < 0) {
+    MailItem *nd = (MailItem *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(MailItem) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  MailItem *nd = (MailItem *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(MailItem));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+static inline ActorBoxPoolPage ActorBoxPoolPage_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (ActorBoxPoolPage){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(ActorBox);
+  ActorBox *data = NULL;
+  if (stk < 0) {
+    data = (ActorBox *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (ActorBox *)cstk_alloc(stk, nbytes);
+  }
+  return (ActorBoxPoolPage){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void ActorBoxPoolPages_push(ActorBoxPoolPages *g, ActorBoxPoolPage v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    ActorBoxPoolPages_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+__attribute__((noinline)) static void ActorBoxPoolPages_grow(ActorBoxPoolPages *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(ActorBoxPoolPage);
+  if (g->stk < 0) {
+    ActorBoxPoolPage *nd = (ActorBoxPoolPage *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(ActorBoxPoolPage) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  ActorBoxPoolPage *nd = (ActorBoxPoolPage *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(ActorBoxPoolPage));
+  }
+  g->data = nd;
+  g->cap = ncap;
 }
 

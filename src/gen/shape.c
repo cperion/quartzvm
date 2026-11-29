@@ -2,6 +2,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "vm.h"
 #include <stdlib.h>
 #include <string.h>
@@ -9,27 +12,24 @@
 #include <sys/mman.h>
 
 #define MAX_SHAPES 65536u
-typedef struct Shape {
-  uint32_t parent;
+#define MAX_SHAPE_FIELDS 4194304u
+typedef struct ShapeField {
+  Val cv;
   uint32_t sym;
+  uint8_t tag;
+  uint8_t isc;
+} ShapeField;
+
+typedef struct ShapeDesc {
+  uint32_t field_off;
   uint32_t nfields;
-  uint32_t *syms;
-  uint8_t *tags;
-  uint8_t *isc;
-  Val *cv;
   ObjTable *meta;
-} Shape;
+} ShapeDesc;
 
-typedef struct TEnt {
-  uint64_t key;
-  uint32_t child;
-} TEnt;
-
-typedef struct MEnt {
+typedef struct MetaKey {
   uint32_t shape;
   ObjTable *meta;
-  uint32_t child;
-} MEnt;
+} MetaKey;
 
 typedef struct SFindEnt {
   uint64_t key;
@@ -37,19 +37,66 @@ typedef struct SFindEnt {
   uint32_t _pad;
 } SFindEnt;
 
-static void ensure_root_locked(void);
-static void ensure_root(void);
-static void mput(uint32_t sh, ObjTable *meta, uint32_t child);
-static void tput(uint64_t key, uint32_t child);
-static void cput(uint64_t key, uint32_t child);
-static uint32_t new_child(uint32_t sh, uint32_t sym, int tag, int isconst, Val v);
-static uint32_t shape_child_locked(uint32_t sh, uint32_t sym, int tag);
+typedef struct ShapeFields {
+  ShapeField *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} ShapeFields;
+
+typedef struct TransMapEntry {
+  uint32_t hash;
+  uint8_t state;
+  uint64_t key;
+  uint32_t val;
+} TransMapEntry;
+
+typedef struct TransMapEntries {
+  TransMapEntry *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} TransMapEntries;
+
+typedef struct TransMap {
+  TransMapEntries entries;
+  uint32_t used;
+} TransMap;
+
+typedef struct MetaMapEntry {
+  uint32_t hash;
+  uint8_t state;
+  MetaKey key;
+  uint32_t val;
+} MetaMapEntry;
+
+typedef struct MetaMapEntries {
+  MetaMapEntry *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} MetaMapEntries;
+
+typedef struct MetaMap {
+  MetaMapEntries entries;
+  uint32_t used;
+} MetaMap;
+
+extern void *malloc(size_t);
+extern void *realloc(void *, size_t);
+extern void free(void *);
+extern void abort(void);
+extern void *memcpy(void *, const void *, size_t);
+extern void *memmove(void *, const void *, size_t);
+extern void *memset(void *, int, size_t);
+static inline size_t cstk_used_id(int id);
+static inline void *cstk_alloc(int id, size_t sz);
+static inline CStackMark cstk_mark(int id);
+static inline void cstk_rewind(int id, CStackMark m);
 uint32_t shape_child(uint32_t sh, uint32_t sym, int tag);
-static uint32_t shape_child_v_locked(uint32_t sh, uint32_t sym, Val v);
 uint32_t shape_child_v(uint32_t sh, uint32_t sym, Val v);
 int shape_find(uint32_t sh, uint32_t sym);
 ObjTable *shape_meta(uint32_t sh);
-static uint32_t shape_set_meta_locked(uint32_t sh, ObjTable *meta);
 uint32_t shape_set_meta(uint32_t sh, ObjTable *meta);
 uint32_t shape_nfields(uint32_t sh);
 uint32_t shape_field_sym(uint32_t sh, int idx);
@@ -57,258 +104,411 @@ uint32_t shape_count(void);
 int shape_field_tag(uint32_t sh, int idx);
 int shape_field_const(uint32_t sh, int idx, Val *out);
 void shape_trace(void (*visit)(Val));
-static uint32_t rebuild_locked(uint32_t sh, int idx, int tag);
 uint32_t shape_widen(uint32_t sh, int idx);
 uint32_t shape_store(uint32_t sh, int idx, int vtag);
 uint32_t shape_store_v(uint32_t sh, int idx, Val v);
+static inline TransMap TransMap_new(int stk, int32_t cap);
+static inline MetaMap MetaMap_new(int stk, int32_t cap);
+static inline uint32_t *TransMap_get_ptr(TransMap *m, uint64_t k);
+static inline uint32_t *TransMap_put(TransMap *m, uint64_t k, uint32_t v);
+static inline uint32_t *MetaMap_get_ptr(MetaMap *m, MetaKey k);
+static inline uint32_t *MetaMap_put(MetaMap *m, MetaKey k, uint32_t v);
+static inline ShapeFields ShapeFields_new(int stk, int32_t cap);
+static inline void ShapeFields_push_slice(ShapeFields *g, const ShapeField *p, int32_t n);
+static inline TransMapEntries TransMapEntries_new(int stk, int32_t cap);
+static inline void TransMapEntries_resize_zero(TransMapEntries *g, int32_t n);
+static inline MetaMapEntries MetaMapEntries_new(int stk, int32_t cap);
+static inline void MetaMapEntries_resize_zero(MetaMapEntries *g, int32_t n);
+static inline uint32_t *TransMap_get_or_put(TransMap *m, uint64_t k, uint32_t init_v, bool *out_added);
+static inline uint32_t *MetaMap_get_or_put(MetaMap *m, MetaKey k, uint32_t init_v, bool *out_added);
+static inline void ShapeFields_reserve(ShapeFields *g, int32_t n);
+__attribute__((noinline)) static void TransMapEntries_grow(TransMapEntries *g, int32_t need);
+__attribute__((noinline)) static void MetaMapEntries_grow(MetaMapEntries *g, int32_t need);
+__attribute__((noinline)) static void TransMap_rehash(TransMap *m, int32_t new_cap);
+__attribute__((noinline)) static void MetaMap_rehash(MetaMap *m, int32_t new_cap);
+__attribute__((noinline)) static void ShapeFields_grow(ShapeFields *g, int32_t need);
+static inline void TransMapEntries_free(TransMapEntries *g);
+static inline void MetaMapEntries_free(MetaMapEntries *g);
 
-static Shape *shapes = NULL;
+static ShapeDesc *shapes = NULL;
+static ShapeField *shape_fields = NULL;
 static uint32_t nshapes = 0;
+static uint32_t nshape_fields = 0;
 static pthread_mutex_t shape_mu = PTHREAD_MUTEX_INITIALIZER;
-static TEnt *ttab = NULL;
-static uint32_t tcap = 0;
-static uint32_t tcount = 0;
-static TEnt *ctab = NULL;
-static uint32_t ccap = 0;
-static uint32_t ccount = 0;
-static MEnt *mtab = NULL;
-static uint32_t mcap = 0;
-static uint32_t mcount = 0;
+static TransMap ttab = {0};
+static TransMap ctab = {0};
+static MetaMap mtab = {0};
 static __thread SFindEnt sfind_cache[1024] = {0};
-static void ensure_root_locked(void) {
-  if (nshapes != 0) {
+static inline size_t cstk_used_id(int id) {
+  CStack *s = &t_cstk[id];
+  if (s->slab == NULL) {
+    return (size_t)0;
+  }
+  CSlab *root = s->slab;
+  while (root->prev != NULL) {
+    root = root->prev;
+  }
+  size_t total = (size_t)0;
+  CSlab *cur = root;
+  while (cur != NULL) {
+    if (cur == s->slab) {
+      uint8_t *base = (uint8_t *)cur + sizeof(CSlab);
+      total = total + (size_t)((uintptr_t)s->cur - (uintptr_t)base);
+      break;
+    }
+    total = total + cur->cap;
+    cur = cur->next;
+  }
+  return total;
+}
+
+static inline void *cstk_alloc(int id, size_t sz) {
+  size_t aligned = (sz + (size_t)15) & ~(size_t)15;
+  if (aligned == (size_t)0) {
+    aligned = (size_t)16;
+  }
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(((uintptr_t)s->endp - (uintptr_t)s->cur) >= (uintptr_t)aligned), 1)) {
+    uint8_t *p = s->cur;
+    s->cur = p + aligned;
+    return (void *)p;
+  }
+  return cstk_alloc_slow(id, aligned);
+}
+
+static inline CStackMark cstk_mark(int id) {
+  CStack *s = &t_cstk[id];
+  return (CStackMark){ .slab = s->slab, .cur = s->cur, .endp = s->endp };
+}
+
+static inline void cstk_rewind(int id, CStackMark m) {
+  CStack *s = &t_cstk[id];
+  if (__builtin_expect(!!(s->slab == m.slab), 1)) {
+    s->cur = m.cur;
     return;
   }
-  shapes = (Shape *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(Shape), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (shapes == MAP_FAILED) {
-    fprintf(stderr, "out of memory\n");
-    exit(3);
-  }
-  shapes[0].parent = 0;
-  shapes[0].nfields = 0;
-  shapes[0].syms = NULL;
-  shapes[0].tags = NULL;
-  shapes[0].meta = NULL;
-  tcap = 256;
-  ttab = (TEnt *)calloc((size_t)tcap, sizeof(TEnt));
-  ccap = 64;
-  ctab = (TEnt *)calloc((size_t)ccap, sizeof(TEnt));
-  mcap = 64;
-  mtab = (MEnt *)calloc((size_t)mcap, sizeof(MEnt));
-  __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
-}
-
-static void ensure_root(void) {
-  if (__atomic_load_n(&nshapes, __ATOMIC_ACQUIRE) != 0) {
-    return;
-  }
-  pthread_mutex_lock(&shape_mu);
-  ensure_root_locked();
-  pthread_mutex_unlock(&shape_mu);
-}
-
-static void mput(uint32_t sh, ObjTable *meta, uint32_t child) {
-  if ((mcount + 1) * 2 > mcap) {
-    MEnt *old = mtab;
-    uint32_t oc = mcap;
-    mcap = mcap * 2;
-    mtab = (MEnt *)calloc((size_t)mcap, sizeof(MEnt));
-    mcount = 0;
-    for (uint32_t i = (uint32_t)0; i < oc; i++) {
-      if (old[i].child != 0) {
-        mput(old[i].shape, old[i].meta, old[i].child);
-      }
-    }
-    free(old);
-  }
-  uint64_t x = ((uint64_t)(sh + 1) << 32) ^ (uintptr_t)meta;
-  x = x ^ (x >> 33);
-  x = x * 0xff51afd7ed558ccdull;
-  x = x ^ (x >> 33);
-  uint32_t i = (uint32_t)x & (mcap - 1);
-  while (mtab[i].child != 0) {
-    i = (i + 1) & (mcap - 1);
-  }
-  mtab[i].shape = sh;
-  mtab[i].meta = meta;
-  mtab[i].child = child;
-  mcount = mcount + 1;
-}
-
-static void tput(uint64_t key, uint32_t child) {
-  if ((tcount + 1) * 2 > tcap) {
-    TEnt *old = ttab;
-    uint32_t oc = tcap;
-    tcap = tcap * 2;
-    ttab = (TEnt *)calloc((size_t)tcap, sizeof(TEnt));
-    tcount = 0;
-    for (uint32_t i = (uint32_t)0; i < oc; i++) {
-      if (old[i].key != 0) {
-        uint64_t x = old[i].key;
-        x = x ^ (x >> 33);
-        x = x * 0xff51afd7ed558ccdull;
-        x = x ^ (x >> 33);
-        uint32_t j = (uint32_t)x & (tcap - 1);
-        while (ttab[j].key != 0) {
-          j = (j + 1) & (tcap - 1);
-        }
-        ttab[j].key = old[i].key;
-        ttab[j].child = old[i].child;
-        tcount = tcount + 1;
-      }
-    }
-    free(old);
-  }
-  uint64_t x = key;
-  x = x ^ (x >> 33);
-  x = x * 0xff51afd7ed558ccdull;
-  x = x ^ (x >> 33);
-  uint32_t idx = (uint32_t)x & (tcap - 1);
-  while (ttab[idx].key != 0) {
-    idx = (idx + 1) & (tcap - 1);
-  }
-  ttab[idx].key = key;
-  ttab[idx].child = child;
-  tcount = tcount + 1;
-}
-
-static void cput(uint64_t key, uint32_t child) {
-  if ((ccount + 1) * 2 > ccap) {
-    TEnt *old = ctab;
-    uint32_t oc = ccap;
-    ccap = ccap * 2;
-    ctab = (TEnt *)calloc((size_t)ccap, sizeof(TEnt));
-    ccount = 0;
-    for (uint32_t i = (uint32_t)0; i < oc; i++) {
-      if (old[i].key != 0) {
-        uint64_t x = old[i].key;
-        x = x ^ (x >> 33);
-        x = x * 0xff51afd7ed558ccdull;
-        x = x ^ (x >> 33);
-        uint32_t j = (uint32_t)x & (ccap - 1);
-        while (ctab[j].key != 0) {
-          j = (j + 1) & (ccap - 1);
-        }
-        ctab[j].key = old[i].key;
-        ctab[j].child = old[i].child;
-        ccount = ccount + 1;
-      }
-    }
-    free(old);
-  }
-  uint64_t x = key;
-  x = x ^ (x >> 33);
-  x = x * 0xff51afd7ed558ccdull;
-  x = x ^ (x >> 33);
-  uint32_t idx = (uint32_t)x & (ccap - 1);
-  while (ctab[idx].key != 0) {
-    idx = (idx + 1) & (ccap - 1);
-  }
-  ctab[idx].key = key;
-  ctab[idx].child = child;
-  ccount = ccount + 1;
-}
-
-static uint32_t new_child(uint32_t sh, uint32_t sym, int tag, int isconst, Val v) {
-  if (nshapes >= MAX_SHAPES) {
-    fprintf(stderr, "too many shapes\n");
-    exit(3);
-  }
-  Shape *s = &shapes[nshapes];
-  Shape *par = &shapes[sh];
-  uint32_t n = par->nfields;
-  s->parent = sh;
-  s->sym = sym;
-  s->nfields = n + 1;
-  uint32_t sz = n + 1;
-  s->syms = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)sz);
-  s->tags = (uint8_t *)malloc((size_t)sz);
-  s->isc = (uint8_t *)calloc((size_t)sz, 1);
-  s->cv = (Val *)calloc((size_t)sz, sizeof(Val));
-  if (n != 0) {
-    memcpy(s->syms, par->syms, sizeof(uint32_t) * (size_t)n);
-    memcpy(s->tags, par->tags, (size_t)n);
-    memcpy(s->isc, par->isc, (size_t)n);
-    memcpy(s->cv, par->cv, sizeof(Val) * (size_t)n);
-  }
-  s->syms[n] = sym;
-  s->tags[n] = (uint8_t)tag;
-  s->isc[n] = (uint8_t)isconst;
-  s->cv[n] = v;
-  s->meta = par->meta;
-  uint32_t id = nshapes;
-  __atomic_store_n(&nshapes, id + 1, __ATOMIC_RELEASE);
-  return id;
-}
-
-static uint32_t shape_child_locked(uint32_t sh, uint32_t sym, int tag) {
-  ensure_root_locked();
-  uint64_t key = ((uint64_t)(sh + 1) << 32) | ((uint64_t)sym << 4) | (uint64_t)(tag & 15);
-  uint64_t x = key;
-  x = x ^ (x >> 33);
-  x = x * 0xff51afd7ed558ccdull;
-  x = x ^ (x >> 33);
-  uint32_t i = (uint32_t)x & (tcap - 1);
-  while (ttab[i].key != 0) {
-    if (ttab[i].key == key) {
-      return ttab[i].child;
-    }
-    i = (i + 1) & (tcap - 1);
-  }
-  uint32_t ch = new_child(sh, sym, tag, 0, 0);
-  tput(key, ch);
-  return ch;
+  cstk_rewind_slow(id, m);
 }
 
 uint32_t shape_child(uint32_t sh, uint32_t sym, int tag) {
-  pthread_mutex_lock(&shape_mu);
-  uint32_t r = shape_child_locked(sh, sym, tag);
-  pthread_mutex_unlock(&shape_mu);
-  return r;
-}
-
-static uint32_t shape_child_v_locked(uint32_t sh, uint32_t sym, Val v) {
-  ensure_root_locked();
-  int tag = val_tag(v);
-  if ((tag != TG_CLOSURE) && (tag != TG_ACTOR) && !((sym == SYM_AT_GET) && (tag == TG_TABLE))) {
-    return shape_child_locked(sh, sym, tag);
-  }
-  uint64_t key = ((uint64_t)(sh + 1) << 32) | ((uint64_t)sym << 4) | (uint64_t)(tag & 15);
-  uint64_t x = key;
-  x = x ^ (x >> 33);
-  x = x * 0xff51afd7ed558ccdull;
-  x = x ^ (x >> 33);
-  uint32_t i = (uint32_t)x & (ccap - 1);
-  while (ctab[i].key != 0) {
-    if (ctab[i].key == key) {
-      Shape *ch = &shapes[ctab[i].child];
-      return (ch->cv[ch->nfields - 1] == v) ? ctab[i].child : shape_child_locked(sh, sym, tag);
+  uint32_t res = 0;
+  pthread_mutex_t *mp = &shape_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t shv = sh;
+  uint32_t symv = sym;
+  int tagv = tag;
+  if (nshapes == 0) {
+    shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shapes == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
     }
-    i = (i + 1) & (ccap - 1);
+    shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shape_fields == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    shapes[0].field_off = 0;
+    shapes[0].nfields = 0;
+    shapes[0].meta = NULL;
+    ttab = TransMap_new(-1, (int32_t)256);
+    ctab = TransMap_new(-1, (int32_t)64);
+    mtab = MetaMap_new(-1, (int32_t)64);
+    __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
   }
-  uint32_t ch = new_child(sh, sym, tag, 1, v);
-  cput(key, ch);
-  return ch;
+  uint64_t key = ((uint64_t)(shv + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tagv & 15);
+  uint32_t *p = TransMap_get_ptr(&ttab, key);
+  uint32_t res_1 = (uint32_t)0;
+  if (p != NULL) {
+    res_1 = p[0];
+  } else {
+    uint64_t vv = (uint64_t)0;
+    if (nshapes >= MAX_SHAPES) {
+      fprintf(stderr, "too many shapes\n");
+      exit(3);
+    }
+    ShapeDesc *par = &shapes[shv];
+    uint32_t n = par->nfields;
+    uint32_t nv = n + (uint32_t)1;
+    uint32_t off = (uint32_t)0;
+    if (nv != (uint32_t)0) {
+      if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+        fprintf(stderr, "too many shape fields\n");
+        exit(3);
+      }
+      off = nshape_fields;
+      nshape_fields = off + nv;
+    }
+    uint32_t off_1 = off;
+    if (n != 0) {
+      memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n);
+    }
+    ShapeField *nf = &shape_fields[off_1 + n];
+    nf->cv = vv;
+    nf->sym = symv;
+    nf->tag = (uint8_t)tagv;
+    nf->isc = (uint8_t)0;
+    ShapeDesc *s = &shapes[nshapes];
+    s->field_off = off_1;
+    s->nfields = n + (uint32_t)1;
+    s->meta = par->meta;
+    uint32_t id = nshapes;
+    __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+    res_1 = id;
+    TransMap_put(&ttab, key, res_1);
+  }
+  res = res_1;
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  return res;
 }
 
 uint32_t shape_child_v(uint32_t sh, uint32_t sym, Val v) {
-  pthread_mutex_lock(&shape_mu);
-  uint32_t r = shape_child_v_locked(sh, sym, v);
-  pthread_mutex_unlock(&shape_mu);
-  return r;
+  uint32_t res = 0;
+  pthread_mutex_t *mp = &shape_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t shv = sh;
+  uint32_t symv = sym;
+  Val vv = v;
+  if (nshapes == 0) {
+    shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shapes == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shape_fields == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    shapes[0].field_off = 0;
+    shapes[0].nfields = 0;
+    shapes[0].meta = NULL;
+    ttab = TransMap_new(-1, (int32_t)256);
+    ctab = TransMap_new(-1, (int32_t)64);
+    mtab = MetaMap_new(-1, (int32_t)64);
+    __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+  }
+  int tag = val_tag(vv);
+  uint32_t res_1 = (uint32_t)0;
+  if ((tag != TG_CLOSURE) && (tag != TG_ACTOR) && !((symv == SYM_AT_GET) && (tag == TG_TABLE))) {
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    uint64_t key = ((uint64_t)(shv + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+    uint32_t *p = TransMap_get_ptr(&ttab, key);
+    uint32_t res_2 = (uint32_t)0;
+    if (p != NULL) {
+      res_2 = p[0];
+    } else {
+      uint64_t vv_1 = (uint64_t)0;
+      if (nshapes >= MAX_SHAPES) {
+        fprintf(stderr, "too many shapes\n");
+        exit(3);
+      }
+      ShapeDesc *par = &shapes[shv];
+      uint32_t n = par->nfields;
+      uint32_t nv = n + (uint32_t)1;
+      uint32_t off = (uint32_t)0;
+      if (nv != (uint32_t)0) {
+        if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+          fprintf(stderr, "too many shape fields\n");
+          exit(3);
+        }
+        off = nshape_fields;
+        nshape_fields = off + nv;
+      }
+      uint32_t off_1 = off;
+      if (n != 0) {
+        memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n);
+      }
+      ShapeField *nf = &shape_fields[off_1 + n];
+      nf->cv = vv_1;
+      nf->sym = symv;
+      nf->tag = (uint8_t)tag;
+      nf->isc = (uint8_t)0;
+      ShapeDesc *s = &shapes[nshapes];
+      s->field_off = off_1;
+      s->nfields = n + (uint32_t)1;
+      s->meta = par->meta;
+      uint32_t id = nshapes;
+      __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+      res_2 = id;
+      TransMap_put(&ttab, key, res_2);
+    }
+    res_1 = res_2;
+  } else {
+    uint64_t key = ((uint64_t)(shv + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+    uint32_t *p = TransMap_get_ptr(&ctab, key);
+    if (p != NULL) {
+      uint32_t cid = p[0];
+      ShapeDesc *ch = &shapes[cid];
+      ShapeField *lf = &shape_fields[ch->field_off + ch->nfields - (uint32_t)1];
+      if (lf->cv == vv) {
+        res_1 = cid;
+      } else {
+        if (nshapes == 0) {
+          shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shapes == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shape_fields == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shapes[0].field_off = 0;
+          shapes[0].nfields = 0;
+          shapes[0].meta = NULL;
+          ttab = TransMap_new(-1, (int32_t)256);
+          ctab = TransMap_new(-1, (int32_t)64);
+          mtab = MetaMap_new(-1, (int32_t)64);
+          __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+        }
+        uint64_t key_1 = ((uint64_t)(shv + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+        uint32_t *p_1 = TransMap_get_ptr(&ttab, key_1);
+        uint32_t res_2 = (uint32_t)0;
+        if (p_1 != NULL) {
+          res_2 = p_1[0];
+        } else {
+          uint64_t vv_1 = (uint64_t)0;
+          if (nshapes >= MAX_SHAPES) {
+            fprintf(stderr, "too many shapes\n");
+            exit(3);
+          }
+          ShapeDesc *par = &shapes[shv];
+          uint32_t n = par->nfields;
+          uint32_t nv = n + (uint32_t)1;
+          uint32_t off = (uint32_t)0;
+          if (nv != (uint32_t)0) {
+            if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+              fprintf(stderr, "too many shape fields\n");
+              exit(3);
+            }
+            off = nshape_fields;
+            nshape_fields = off + nv;
+          }
+          uint32_t off_1 = off;
+          if (n != 0) {
+            memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n);
+          }
+          ShapeField *nf = &shape_fields[off_1 + n];
+          nf->cv = vv_1;
+          nf->sym = symv;
+          nf->tag = (uint8_t)tag;
+          nf->isc = (uint8_t)0;
+          ShapeDesc *s = &shapes[nshapes];
+          s->field_off = off_1;
+          s->nfields = n + (uint32_t)1;
+          s->meta = par->meta;
+          uint32_t id = nshapes;
+          __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+          res_2 = id;
+          TransMap_put(&ttab, key_1, res_2);
+        }
+        res_1 = res_2;
+      }
+    } else {
+      if (nshapes >= MAX_SHAPES) {
+        fprintf(stderr, "too many shapes\n");
+        exit(3);
+      }
+      ShapeDesc *par = &shapes[shv];
+      uint32_t n = par->nfields;
+      uint32_t nv = n + (uint32_t)1;
+      uint32_t off = (uint32_t)0;
+      if (nv != (uint32_t)0) {
+        if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+          fprintf(stderr, "too many shape fields\n");
+          exit(3);
+        }
+        off = nshape_fields;
+        nshape_fields = off + nv;
+      }
+      uint32_t off_1 = off;
+      if (n != 0) {
+        memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n);
+      }
+      ShapeField *nf = &shape_fields[off_1 + n];
+      nf->cv = vv;
+      nf->sym = symv;
+      nf->tag = (uint8_t)tag;
+      nf->isc = (uint8_t)1;
+      ShapeDesc *s = &shapes[nshapes];
+      s->field_off = off_1;
+      s->nfields = n + (uint32_t)1;
+      s->meta = par->meta;
+      uint32_t id = nshapes;
+      __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+      res_1 = id;
+      TransMap_put(&ctab, key, res_1);
+    }
+  }
+  res = res_1;
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  return res;
 }
 
 int shape_find(uint32_t sh, uint32_t sym) {
-  ensure_root();
-  uint64_t k = ((uint64_t)(sh + 1) << 32) | (uint64_t)sym;
-  uint32_t slot = (sh * 2654435761u ^ sym * 40503u) & 1023;
+  if (__atomic_load_n(&nshapes, __ATOMIC_ACQUIRE) == 0) {
+    pthread_mutex_t *mp = &shape_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+  }
+  uint64_t k = ((uint64_t)(sh + (uint32_t)1) << 32) | (uint64_t)sym;
+  uint32_t slot = (sh * 2654435761u ^ sym * 40503u) & (uint32_t)1023;
   if (sfind_cache[slot].key == k) {
     return (int)sfind_cache[slot].idx;
   }
-  Shape *s = &shapes[sh];
+  ShapeDesc *s = &shapes[sh];
+  uint32_t off = s->field_off;
   int res = -1;
   for (uint32_t i = (uint32_t)0; i < s->nfields; i++) {
-    if (s->syms[i] == sym) {
+    if (shape_fields[off + i].sym == sym) {
       res = (int)i;
       break;
     }
@@ -319,96 +519,267 @@ int shape_find(uint32_t sh, uint32_t sym) {
 }
 
 ObjTable *shape_meta(uint32_t sh) {
-  ensure_root();
+  if (__atomic_load_n(&nshapes, __ATOMIC_ACQUIRE) == 0) {
+    pthread_mutex_t *mp = &shape_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+  }
   return shapes[sh].meta;
 }
 
-static uint32_t shape_set_meta_locked(uint32_t sh, ObjTable *meta) {
-  ensure_root_locked();
-  if (shapes[sh].meta == meta) {
-    return sh;
-  }
-  uint64_t x = ((uint64_t)(sh + 1) << 32) ^ (uintptr_t)meta;
-  x = x ^ (x >> 33);
-  x = x * 0xff51afd7ed558ccdull;
-  x = x ^ (x >> 33);
-  uint32_t i = (uint32_t)x & (mcap - 1);
-  while (mtab[i].child != 0) {
-    if ((mtab[i].shape == sh) && (mtab[i].meta == meta)) {
-      return mtab[i].child;
-    }
-    i = (i + 1) & (mcap - 1);
-  }
-  if (nshapes >= MAX_SHAPES) {
-    fprintf(stderr, "too many shapes\n");
-    exit(3);
-  }
-  Shape *s = &shapes[nshapes];
-  Shape *par = &shapes[sh];
-  uint32_t n = par->nfields;
-  s->parent = sh;
-  s->sym = SYM_META;
-  s->nfields = n;
-  s->meta = meta;
-  if (n != 0) {
-    uint32_t sz = n + 0;
-    s->syms = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)sz);
-    s->tags = (uint8_t *)malloc((size_t)sz);
-    s->isc = (uint8_t *)calloc((size_t)sz, 1);
-    s->cv = (Val *)calloc((size_t)sz, sizeof(Val));
-    if (n != 0) {
-      memcpy(s->syms, par->syms, sizeof(uint32_t) * (size_t)n);
-      memcpy(s->tags, par->tags, (size_t)n);
-      memcpy(s->isc, par->isc, (size_t)n);
-      memcpy(s->cv, par->cv, sizeof(Val) * (size_t)n);
-    }
-  } else {
-    s->syms = NULL;
-    s->tags = NULL;
-    s->isc = NULL;
-    s->cv = NULL;
-  }
-  uint32_t id = nshapes;
-  __atomic_store_n(&nshapes, id + 1, __ATOMIC_RELEASE);
-  mput(sh, meta, id);
-  return id;
-}
-
 uint32_t shape_set_meta(uint32_t sh, ObjTable *meta) {
-  pthread_mutex_lock(&shape_mu);
-  uint32_t r = shape_set_meta_locked(sh, meta);
-  pthread_mutex_unlock(&shape_mu);
-  return r;
+  uint32_t res = 0;
+  pthread_mutex_t *mp = &shape_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t shv = sh;
+  ObjTable *mv = meta;
+  if (nshapes == 0) {
+    shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shapes == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shape_fields == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    shapes[0].field_off = 0;
+    shapes[0].nfields = 0;
+    shapes[0].meta = NULL;
+    ttab = TransMap_new(-1, (int32_t)256);
+    ctab = TransMap_new(-1, (int32_t)64);
+    mtab = MetaMap_new(-1, (int32_t)64);
+    __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+  }
+  uint32_t res_1 = shv;
+  if (shapes[shv].meta != mv) {
+    MetaKey mk = { .shape = shv, .meta = mv };
+    uint32_t *mp_1 = MetaMap_get_ptr(&mtab, mk);
+    if (mp_1 != NULL) {
+      res_1 = mp_1[0];
+    } else {
+      if (nshapes >= MAX_SHAPES) {
+        fprintf(stderr, "too many shapes\n");
+        exit(3);
+      }
+      ShapeDesc *par = &shapes[shv];
+      uint32_t n = par->nfields;
+      uint32_t off = (uint32_t)0;
+      if (n != (uint32_t)0) {
+        if ((nshape_fields + n) > MAX_SHAPE_FIELDS) {
+          fprintf(stderr, "too many shape fields\n");
+          exit(3);
+        }
+        off = nshape_fields;
+        nshape_fields = off + n;
+      }
+      uint32_t off_1 = off;
+      if (n != 0) {
+        memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n);
+      }
+      ShapeDesc *s = &shapes[nshapes];
+      s->field_off = off_1;
+      s->nfields = n;
+      s->meta = mv;
+      uint32_t id = nshapes;
+      __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+      MetaMap_put(&mtab, mk, id);
+      res_1 = id;
+    }
+  }
+  res = res_1;
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  return res;
 }
 
 uint32_t shape_nfields(uint32_t sh) {
-  ensure_root();
+  if (__atomic_load_n(&nshapes, __ATOMIC_ACQUIRE) == 0) {
+    pthread_mutex_t *mp = &shape_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+  }
   return shapes[sh].nfields;
 }
 
 uint32_t shape_field_sym(uint32_t sh, int idx) {
-  ensure_root();
-  return shapes[sh].syms[idx];
+  if (__atomic_load_n(&nshapes, __ATOMIC_ACQUIRE) == 0) {
+    pthread_mutex_t *mp = &shape_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+  }
+  return shape_fields[shapes[sh].field_off + (uint32_t)idx].sym;
 }
 
 uint32_t shape_count(void) {
-  ensure_root();
+  if (__atomic_load_n(&nshapes, __ATOMIC_ACQUIRE) == 0) {
+    pthread_mutex_t *mp = &shape_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+  }
   return __atomic_load_n(&nshapes, __ATOMIC_ACQUIRE);
 }
 
 int shape_field_tag(uint32_t sh, int idx) {
-  ensure_root();
-  return (int)shapes[sh].tags[idx];
+  if (__atomic_load_n(&nshapes, __ATOMIC_ACQUIRE) == 0) {
+    pthread_mutex_t *mp = &shape_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+  }
+  return (int)shape_fields[shapes[sh].field_off + (uint32_t)idx].tag;
 }
 
 int shape_field_const(uint32_t sh, int idx, Val *out) {
-  ensure_root();
-  Shape *s = &shapes[sh];
-  if ((s->isc == NULL) || (s->isc[idx] == 0)) {
+  if (__atomic_load_n(&nshapes, __ATOMIC_ACQUIRE) == 0) {
+    pthread_mutex_t *mp = &shape_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+  }
+  ShapeDesc *s = &shapes[sh];
+  if ((s->nfields == 0) || (idx < 0) || ((uint32_t)idx >= s->nfields)) {
+    return 0;
+  }
+  ShapeField *f = &shape_fields[s->field_off + (uint32_t)idx];
+  if (f->isc == 0) {
     return 0;
   }
   if (out != NULL) {
-    out[0] = s->cv[idx];
+    out[0] = f->cv;
   }
   return 1;
 }
@@ -416,64 +787,451 @@ int shape_field_const(uint32_t sh, int idx, Val *out) {
 void shape_trace(void (*visit)(Val)) {
   uint32_t ns = __atomic_load_n(&nshapes, __ATOMIC_ACQUIRE);
   for (uint32_t i = (uint32_t)0; i < ns; i++) {
-    Shape *s = &shapes[i];
+    ShapeDesc *s = &shapes[i];
     if (s->meta != NULL) {
       visit(MKPTR(s->meta));
     }
-    if (s->isc == NULL) {
-      continue;
-    }
+    uint32_t off = s->field_off;
     for (uint32_t i_1 = (uint32_t)0; i_1 < s->nfields; i_1++) {
-      if (s->isc[i_1] != 0) {
-        visit(s->cv[i_1]);
+      ShapeField *f = &shape_fields[off + i_1];
+      if (f->isc != 0) {
+        visit(f->cv);
       }
     }
   }
-}
-
-static uint32_t rebuild_locked(uint32_t sh, int idx, int tag) {
-  Shape *s = &shapes[sh];
-  uint32_t n = s->nfields;
-  ObjTable *saved_meta = s->meta;
-  uint32_t *syms = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)n);
-  uint8_t *tags = (uint8_t *)malloc((size_t)n);
-  uint8_t *isc = (uint8_t *)malloc((size_t)n);
-  Val *cv = (Val *)malloc(sizeof(Val) * (size_t)n);
-  memcpy(syms, s->syms, sizeof(uint32_t) * (size_t)n);
-  memcpy(tags, s->tags, (size_t)n);
-  memcpy(isc, s->isc, (size_t)n);
-  memcpy(cv, s->cv, sizeof(Val) * (size_t)n);
-  uint32_t r = shape_set_meta_locked(0, saved_meta);
-  for (uint32_t i = (uint32_t)0; i < n; i++) {
-    if (i == (uint32_t)idx) {
-      r = shape_child_locked(r, syms[i], tag);
-    } else {
-      if (isc[i] != 0) {
-        r = shape_child_v_locked(r, syms[i], cv[i]);
-      } else {
-        r = shape_child_locked(r, syms[i], (int)tags[i]);
-      }
-    }
-  }
-  free(syms);
-  free(tags);
-  free(isc);
-  free(cv);
-  return r;
 }
 
 uint32_t shape_widen(uint32_t sh, int idx) {
-  pthread_mutex_lock(&shape_mu);
-  ensure_root_locked();
-  uint32_t t;
-  if ((shapes[sh].tags[idx] == FT_ANY) && (shapes[sh].isc[idx] == 0)) {
-    t = sh;
-  } else {
-    t = rebuild_locked(sh, idx, FT_ANY);
+  uint32_t res = sh;
+  pthread_mutex_t *mp = &shape_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  if (nshapes == 0) {
+    shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shapes == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shape_fields == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    shapes[0].field_off = 0;
+    shapes[0].nfields = 0;
+    shapes[0].meta = NULL;
+    ttab = TransMap_new(-1, (int32_t)256);
+    ctab = TransMap_new(-1, (int32_t)64);
+    mtab = MetaMap_new(-1, (int32_t)64);
+    __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
   }
-  uint32_t r = t;
-  pthread_mutex_unlock(&shape_mu);
-  return r;
+  ShapeField *f = &shape_fields[shapes[sh].field_off + (uint32_t)idx];
+  if (!((f->tag == (uint8_t)FT_ANY) && (f->isc == 0))) {
+    uint32_t shv = sh;
+    int idxv = idx;
+    int tagv = FT_ANY;
+    ShapeDesc *s = &shapes[shv];
+    uint32_t n = s->nfields;
+    ObjTable *saved_meta = s->meta;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    uint32_t res_1 = 0;
+    if (shapes[0].meta != saved_meta) {
+      MetaKey mk = { .shape = 0, .meta = saved_meta };
+      uint32_t *mp_1 = MetaMap_get_ptr(&mtab, mk);
+      if (mp_1 != NULL) {
+        res_1 = mp_1[0];
+      } else {
+        if (nshapes >= MAX_SHAPES) {
+          fprintf(stderr, "too many shapes\n");
+          exit(3);
+        }
+        ShapeDesc *par = &shapes[0];
+        uint32_t n_1 = par->nfields;
+        uint32_t off = (uint32_t)0;
+        if (n_1 != (uint32_t)0) {
+          if ((nshape_fields + n_1) > MAX_SHAPE_FIELDS) {
+            fprintf(stderr, "too many shape fields\n");
+            exit(3);
+          }
+          off = nshape_fields;
+          nshape_fields = off + n_1;
+        }
+        uint32_t off_1 = off;
+        if (n_1 != 0) {
+          memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+        }
+        ShapeDesc *s_1 = &shapes[nshapes];
+        s_1->field_off = off_1;
+        s_1->nfields = n_1;
+        s_1->meta = saved_meta;
+        uint32_t id = nshapes;
+        __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+        MetaMap_put(&mtab, mk, id);
+        res_1 = id;
+      }
+    }
+    uint32_t r = res_1;
+    CStackMark mark = cstk_mark(0);
+    ShapeFields saved = ShapeFields_new(0, (int32_t)n);
+    if (n != 0) {
+      ShapeFields_push_slice(&saved, &shape_fields[s->field_off], (int32_t)(int32_t)n);
+    }
+    for (uint32_t i = (uint32_t)0; i < n; i++) {
+      ShapeField *f_1 = &saved.data[i];
+      if (i == (uint32_t)idxv) {
+        uint32_t shv_1 = r;
+        uint32_t symv = f_1->sym;
+        if (nshapes == 0) {
+          shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shapes == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shape_fields == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shapes[0].field_off = 0;
+          shapes[0].nfields = 0;
+          shapes[0].meta = NULL;
+          ttab = TransMap_new(-1, (int32_t)256);
+          ctab = TransMap_new(-1, (int32_t)64);
+          mtab = MetaMap_new(-1, (int32_t)64);
+          __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+        }
+        uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tagv & 15);
+        uint32_t *p = TransMap_get_ptr(&ttab, key);
+        uint32_t res_2 = (uint32_t)0;
+        if (p != NULL) {
+          res_2 = p[0];
+        } else {
+          uint64_t vv = (uint64_t)0;
+          if (nshapes >= MAX_SHAPES) {
+            fprintf(stderr, "too many shapes\n");
+            exit(3);
+          }
+          ShapeDesc *par = &shapes[shv_1];
+          uint32_t n_1 = par->nfields;
+          uint32_t nv = n_1 + (uint32_t)1;
+          uint32_t off = (uint32_t)0;
+          if (nv != (uint32_t)0) {
+            if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+              fprintf(stderr, "too many shape fields\n");
+              exit(3);
+            }
+            off = nshape_fields;
+            nshape_fields = off + nv;
+          }
+          uint32_t off_1 = off;
+          if (n_1 != 0) {
+            memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+          }
+          ShapeField *nf = &shape_fields[off_1 + n_1];
+          nf->cv = vv;
+          nf->sym = symv;
+          nf->tag = (uint8_t)tagv;
+          nf->isc = (uint8_t)0;
+          ShapeDesc *s_1 = &shapes[nshapes];
+          s_1->field_off = off_1;
+          s_1->nfields = n_1 + (uint32_t)1;
+          s_1->meta = par->meta;
+          uint32_t id = nshapes;
+          __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+          res_2 = id;
+          TransMap_put(&ttab, key, res_2);
+        }
+        r = res_2;
+      } else {
+        if (f_1->isc != 0) {
+          uint32_t shv_1 = r;
+          uint32_t symv = f_1->sym;
+          Val vv = f_1->cv;
+          if (nshapes == 0) {
+            shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shapes == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shape_fields == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shapes[0].field_off = 0;
+            shapes[0].nfields = 0;
+            shapes[0].meta = NULL;
+            ttab = TransMap_new(-1, (int32_t)256);
+            ctab = TransMap_new(-1, (int32_t)64);
+            mtab = MetaMap_new(-1, (int32_t)64);
+            __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+          }
+          int tag = val_tag(vv);
+          uint32_t res_2 = (uint32_t)0;
+          if ((tag != TG_CLOSURE) && (tag != TG_ACTOR) && !((symv == SYM_AT_GET) && (tag == TG_TABLE))) {
+            if (nshapes == 0) {
+              shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+              if (shapes == MAP_FAILED) {
+                fprintf(stderr, "out of memory\n");
+                exit(3);
+              }
+              shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+              if (shape_fields == MAP_FAILED) {
+                fprintf(stderr, "out of memory\n");
+                exit(3);
+              }
+              shapes[0].field_off = 0;
+              shapes[0].nfields = 0;
+              shapes[0].meta = NULL;
+              ttab = TransMap_new(-1, (int32_t)256);
+              ctab = TransMap_new(-1, (int32_t)64);
+              mtab = MetaMap_new(-1, (int32_t)64);
+              __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+            }
+            uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+            uint32_t *p = TransMap_get_ptr(&ttab, key);
+            uint32_t res_3 = (uint32_t)0;
+            if (p != NULL) {
+              res_3 = p[0];
+            } else {
+              uint64_t vv_1 = (uint64_t)0;
+              if (nshapes >= MAX_SHAPES) {
+                fprintf(stderr, "too many shapes\n");
+                exit(3);
+              }
+              ShapeDesc *par = &shapes[shv_1];
+              uint32_t n_1 = par->nfields;
+              uint32_t nv = n_1 + (uint32_t)1;
+              uint32_t off = (uint32_t)0;
+              if (nv != (uint32_t)0) {
+                if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                  fprintf(stderr, "too many shape fields\n");
+                  exit(3);
+                }
+                off = nshape_fields;
+                nshape_fields = off + nv;
+              }
+              uint32_t off_1 = off;
+              if (n_1 != 0) {
+                memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+              }
+              ShapeField *nf = &shape_fields[off_1 + n_1];
+              nf->cv = vv_1;
+              nf->sym = symv;
+              nf->tag = (uint8_t)tag;
+              nf->isc = (uint8_t)0;
+              ShapeDesc *s_1 = &shapes[nshapes];
+              s_1->field_off = off_1;
+              s_1->nfields = n_1 + (uint32_t)1;
+              s_1->meta = par->meta;
+              uint32_t id = nshapes;
+              __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+              res_3 = id;
+              TransMap_put(&ttab, key, res_3);
+            }
+            res_2 = res_3;
+          } else {
+            uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+            uint32_t *p = TransMap_get_ptr(&ctab, key);
+            if (p != NULL) {
+              uint32_t cid = p[0];
+              ShapeDesc *ch = &shapes[cid];
+              ShapeField *lf = &shape_fields[ch->field_off + ch->nfields - (uint32_t)1];
+              if (lf->cv == vv) {
+                res_2 = cid;
+              } else {
+                if (nshapes == 0) {
+                  shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                  if (shapes == MAP_FAILED) {
+                    fprintf(stderr, "out of memory\n");
+                    exit(3);
+                  }
+                  shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                  if (shape_fields == MAP_FAILED) {
+                    fprintf(stderr, "out of memory\n");
+                    exit(3);
+                  }
+                  shapes[0].field_off = 0;
+                  shapes[0].nfields = 0;
+                  shapes[0].meta = NULL;
+                  ttab = TransMap_new(-1, (int32_t)256);
+                  ctab = TransMap_new(-1, (int32_t)64);
+                  mtab = MetaMap_new(-1, (int32_t)64);
+                  __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+                }
+                uint64_t key_1 = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+                uint32_t *p_1 = TransMap_get_ptr(&ttab, key_1);
+                uint32_t res_3 = (uint32_t)0;
+                if (p_1 != NULL) {
+                  res_3 = p_1[0];
+                } else {
+                  uint64_t vv_1 = (uint64_t)0;
+                  if (nshapes >= MAX_SHAPES) {
+                    fprintf(stderr, "too many shapes\n");
+                    exit(3);
+                  }
+                  ShapeDesc *par = &shapes[shv_1];
+                  uint32_t n_1 = par->nfields;
+                  uint32_t nv = n_1 + (uint32_t)1;
+                  uint32_t off = (uint32_t)0;
+                  if (nv != (uint32_t)0) {
+                    if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                      fprintf(stderr, "too many shape fields\n");
+                      exit(3);
+                    }
+                    off = nshape_fields;
+                    nshape_fields = off + nv;
+                  }
+                  uint32_t off_1 = off;
+                  if (n_1 != 0) {
+                    memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+                  }
+                  ShapeField *nf = &shape_fields[off_1 + n_1];
+                  nf->cv = vv_1;
+                  nf->sym = symv;
+                  nf->tag = (uint8_t)tag;
+                  nf->isc = (uint8_t)0;
+                  ShapeDesc *s_1 = &shapes[nshapes];
+                  s_1->field_off = off_1;
+                  s_1->nfields = n_1 + (uint32_t)1;
+                  s_1->meta = par->meta;
+                  uint32_t id = nshapes;
+                  __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+                  res_3 = id;
+                  TransMap_put(&ttab, key_1, res_3);
+                }
+                res_2 = res_3;
+              }
+            } else {
+              if (nshapes >= MAX_SHAPES) {
+                fprintf(stderr, "too many shapes\n");
+                exit(3);
+              }
+              ShapeDesc *par = &shapes[shv_1];
+              uint32_t n_1 = par->nfields;
+              uint32_t nv = n_1 + (uint32_t)1;
+              uint32_t off = (uint32_t)0;
+              if (nv != (uint32_t)0) {
+                if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                  fprintf(stderr, "too many shape fields\n");
+                  exit(3);
+                }
+                off = nshape_fields;
+                nshape_fields = off + nv;
+              }
+              uint32_t off_1 = off;
+              if (n_1 != 0) {
+                memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+              }
+              ShapeField *nf = &shape_fields[off_1 + n_1];
+              nf->cv = vv;
+              nf->sym = symv;
+              nf->tag = (uint8_t)tag;
+              nf->isc = (uint8_t)1;
+              ShapeDesc *s_1 = &shapes[nshapes];
+              s_1->field_off = off_1;
+              s_1->nfields = n_1 + (uint32_t)1;
+              s_1->meta = par->meta;
+              uint32_t id = nshapes;
+              __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+              res_2 = id;
+              TransMap_put(&ctab, key, res_2);
+            }
+          }
+          r = res_2;
+        } else {
+          uint32_t shv_1 = r;
+          uint32_t symv = f_1->sym;
+          int tagv_1 = (int)f_1->tag;
+          if (nshapes == 0) {
+            shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shapes == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shape_fields == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shapes[0].field_off = 0;
+            shapes[0].nfields = 0;
+            shapes[0].meta = NULL;
+            ttab = TransMap_new(-1, (int32_t)256);
+            ctab = TransMap_new(-1, (int32_t)64);
+            mtab = MetaMap_new(-1, (int32_t)64);
+            __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+          }
+          uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tagv_1 & 15);
+          uint32_t *p = TransMap_get_ptr(&ttab, key);
+          uint32_t res_2 = (uint32_t)0;
+          if (p != NULL) {
+            res_2 = p[0];
+          } else {
+            uint64_t vv = (uint64_t)0;
+            if (nshapes >= MAX_SHAPES) {
+              fprintf(stderr, "too many shapes\n");
+              exit(3);
+            }
+            ShapeDesc *par = &shapes[shv_1];
+            uint32_t n_1 = par->nfields;
+            uint32_t nv = n_1 + (uint32_t)1;
+            uint32_t off = (uint32_t)0;
+            if (nv != (uint32_t)0) {
+              if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                fprintf(stderr, "too many shape fields\n");
+                exit(3);
+              }
+              off = nshape_fields;
+              nshape_fields = off + nv;
+            }
+            uint32_t off_1 = off;
+            if (n_1 != 0) {
+              memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+            }
+            ShapeField *nf = &shape_fields[off_1 + n_1];
+            nf->cv = vv;
+            nf->sym = symv;
+            nf->tag = (uint8_t)tagv_1;
+            nf->isc = (uint8_t)0;
+            ShapeDesc *s_1 = &shapes[nshapes];
+            s_1->field_off = off_1;
+            s_1->nfields = n_1 + (uint32_t)1;
+            s_1->meta = par->meta;
+            uint32_t id = nshapes;
+            __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+            res_2 = id;
+            TransMap_put(&ttab, key, res_2);
+          }
+          r = res_2;
+        }
+      }
+    }
+    cstk_rewind(0, mark);
+    res = r;
+  }
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  return res;
 }
 
 uint32_t shape_store(uint32_t sh, int idx, int vtag) {
@@ -488,25 +1246,1328 @@ uint32_t shape_store(uint32_t sh, int idx, int vtag) {
 }
 
 uint32_t shape_store_v(uint32_t sh, int idx, Val v) {
-  ensure_root();
-  Shape *s = &shapes[sh];
-  int ft = (int)s->tags[idx];
+  if (__atomic_load_n(&nshapes, __ATOMIC_ACQUIRE) == 0) {
+    pthread_mutex_t *mp = &shape_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+  }
+  ShapeDesc *s = &shapes[sh];
+  ShapeField *f = &shape_fields[s->field_off + (uint32_t)idx];
+  int ft = (int)f->tag;
   int vt = val_tag(v);
-  if (s->isc[idx] != 0) {
-    if (s->cv[idx] == v) {
+  if (f->isc != 0) {
+    if (f->cv == v) {
       return sh;
     }
-    pthread_mutex_lock(&shape_mu);
-    uint32_t r = rebuild_locked(sh, idx, (ft == vt) ? ft : FT_ANY);
-    pthread_mutex_unlock(&shape_mu);
-    return r;
+    uint32_t res = sh;
+    pthread_mutex_t *mp = &shape_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw;
+    uint32_t shv = sh;
+    int idxv = idx;
+    int tagv = (ft == vt) ? ft : FT_ANY;
+    ShapeDesc *s_1 = &shapes[shv];
+    uint32_t n = s_1->nfields;
+    ObjTable *saved_meta = s_1->meta;
+    if (nshapes == 0) {
+      shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shapes == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (shape_fields == MAP_FAILED) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      shapes[0].field_off = 0;
+      shapes[0].nfields = 0;
+      shapes[0].meta = NULL;
+      ttab = TransMap_new(-1, (int32_t)256);
+      ctab = TransMap_new(-1, (int32_t)64);
+      mtab = MetaMap_new(-1, (int32_t)64);
+      __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    uint32_t res_1 = 0;
+    if (shapes[0].meta != saved_meta) {
+      MetaKey mk = { .shape = 0, .meta = saved_meta };
+      uint32_t *mp_1 = MetaMap_get_ptr(&mtab, mk);
+      if (mp_1 != NULL) {
+        res_1 = mp_1[0];
+      } else {
+        if (nshapes >= MAX_SHAPES) {
+          fprintf(stderr, "too many shapes\n");
+          exit(3);
+        }
+        ShapeDesc *par = &shapes[0];
+        uint32_t n_1 = par->nfields;
+        uint32_t off = (uint32_t)0;
+        if (n_1 != (uint32_t)0) {
+          if ((nshape_fields + n_1) > MAX_SHAPE_FIELDS) {
+            fprintf(stderr, "too many shape fields\n");
+            exit(3);
+          }
+          off = nshape_fields;
+          nshape_fields = off + n_1;
+        }
+        uint32_t off_1 = off;
+        if (n_1 != 0) {
+          memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+        }
+        ShapeDesc *s_2 = &shapes[nshapes];
+        s_2->field_off = off_1;
+        s_2->nfields = n_1;
+        s_2->meta = saved_meta;
+        uint32_t id = nshapes;
+        __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+        MetaMap_put(&mtab, mk, id);
+        res_1 = id;
+      }
+    }
+    uint32_t r = res_1;
+    CStackMark mark = cstk_mark(0);
+    ShapeFields saved = ShapeFields_new(0, (int32_t)n);
+    if (n != 0) {
+      ShapeFields_push_slice(&saved, &shape_fields[s_1->field_off], (int32_t)(int32_t)n);
+    }
+    for (uint32_t i = (uint32_t)0; i < n; i++) {
+      ShapeField *f_1 = &saved.data[i];
+      if (i == (uint32_t)idxv) {
+        uint32_t shv_1 = r;
+        uint32_t symv = f_1->sym;
+        if (nshapes == 0) {
+          shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shapes == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shape_fields == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shapes[0].field_off = 0;
+          shapes[0].nfields = 0;
+          shapes[0].meta = NULL;
+          ttab = TransMap_new(-1, (int32_t)256);
+          ctab = TransMap_new(-1, (int32_t)64);
+          mtab = MetaMap_new(-1, (int32_t)64);
+          __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+        }
+        uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tagv & 15);
+        uint32_t *p = TransMap_get_ptr(&ttab, key);
+        uint32_t res_2 = (uint32_t)0;
+        if (p != NULL) {
+          res_2 = p[0];
+        } else {
+          uint64_t vv = (uint64_t)0;
+          if (nshapes >= MAX_SHAPES) {
+            fprintf(stderr, "too many shapes\n");
+            exit(3);
+          }
+          ShapeDesc *par = &shapes[shv_1];
+          uint32_t n_1 = par->nfields;
+          uint32_t nv = n_1 + (uint32_t)1;
+          uint32_t off = (uint32_t)0;
+          if (nv != (uint32_t)0) {
+            if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+              fprintf(stderr, "too many shape fields\n");
+              exit(3);
+            }
+            off = nshape_fields;
+            nshape_fields = off + nv;
+          }
+          uint32_t off_1 = off;
+          if (n_1 != 0) {
+            memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+          }
+          ShapeField *nf = &shape_fields[off_1 + n_1];
+          nf->cv = vv;
+          nf->sym = symv;
+          nf->tag = (uint8_t)tagv;
+          nf->isc = (uint8_t)0;
+          ShapeDesc *s_2 = &shapes[nshapes];
+          s_2->field_off = off_1;
+          s_2->nfields = n_1 + (uint32_t)1;
+          s_2->meta = par->meta;
+          uint32_t id = nshapes;
+          __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+          res_2 = id;
+          TransMap_put(&ttab, key, res_2);
+        }
+        r = res_2;
+      } else {
+        if (f_1->isc != 0) {
+          uint32_t shv_1 = r;
+          uint32_t symv = f_1->sym;
+          Val vv = f_1->cv;
+          if (nshapes == 0) {
+            shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shapes == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shape_fields == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shapes[0].field_off = 0;
+            shapes[0].nfields = 0;
+            shapes[0].meta = NULL;
+            ttab = TransMap_new(-1, (int32_t)256);
+            ctab = TransMap_new(-1, (int32_t)64);
+            mtab = MetaMap_new(-1, (int32_t)64);
+            __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+          }
+          int tag = val_tag(vv);
+          uint32_t res_2 = (uint32_t)0;
+          if ((tag != TG_CLOSURE) && (tag != TG_ACTOR) && !((symv == SYM_AT_GET) && (tag == TG_TABLE))) {
+            if (nshapes == 0) {
+              shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+              if (shapes == MAP_FAILED) {
+                fprintf(stderr, "out of memory\n");
+                exit(3);
+              }
+              shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+              if (shape_fields == MAP_FAILED) {
+                fprintf(stderr, "out of memory\n");
+                exit(3);
+              }
+              shapes[0].field_off = 0;
+              shapes[0].nfields = 0;
+              shapes[0].meta = NULL;
+              ttab = TransMap_new(-1, (int32_t)256);
+              ctab = TransMap_new(-1, (int32_t)64);
+              mtab = MetaMap_new(-1, (int32_t)64);
+              __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+            }
+            uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+            uint32_t *p = TransMap_get_ptr(&ttab, key);
+            uint32_t res_3 = (uint32_t)0;
+            if (p != NULL) {
+              res_3 = p[0];
+            } else {
+              uint64_t vv_1 = (uint64_t)0;
+              if (nshapes >= MAX_SHAPES) {
+                fprintf(stderr, "too many shapes\n");
+                exit(3);
+              }
+              ShapeDesc *par = &shapes[shv_1];
+              uint32_t n_1 = par->nfields;
+              uint32_t nv = n_1 + (uint32_t)1;
+              uint32_t off = (uint32_t)0;
+              if (nv != (uint32_t)0) {
+                if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                  fprintf(stderr, "too many shape fields\n");
+                  exit(3);
+                }
+                off = nshape_fields;
+                nshape_fields = off + nv;
+              }
+              uint32_t off_1 = off;
+              if (n_1 != 0) {
+                memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+              }
+              ShapeField *nf = &shape_fields[off_1 + n_1];
+              nf->cv = vv_1;
+              nf->sym = symv;
+              nf->tag = (uint8_t)tag;
+              nf->isc = (uint8_t)0;
+              ShapeDesc *s_2 = &shapes[nshapes];
+              s_2->field_off = off_1;
+              s_2->nfields = n_1 + (uint32_t)1;
+              s_2->meta = par->meta;
+              uint32_t id = nshapes;
+              __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+              res_3 = id;
+              TransMap_put(&ttab, key, res_3);
+            }
+            res_2 = res_3;
+          } else {
+            uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+            uint32_t *p = TransMap_get_ptr(&ctab, key);
+            if (p != NULL) {
+              uint32_t cid = p[0];
+              ShapeDesc *ch = &shapes[cid];
+              ShapeField *lf = &shape_fields[ch->field_off + ch->nfields - (uint32_t)1];
+              if (lf->cv == vv) {
+                res_2 = cid;
+              } else {
+                if (nshapes == 0) {
+                  shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                  if (shapes == MAP_FAILED) {
+                    fprintf(stderr, "out of memory\n");
+                    exit(3);
+                  }
+                  shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                  if (shape_fields == MAP_FAILED) {
+                    fprintf(stderr, "out of memory\n");
+                    exit(3);
+                  }
+                  shapes[0].field_off = 0;
+                  shapes[0].nfields = 0;
+                  shapes[0].meta = NULL;
+                  ttab = TransMap_new(-1, (int32_t)256);
+                  ctab = TransMap_new(-1, (int32_t)64);
+                  mtab = MetaMap_new(-1, (int32_t)64);
+                  __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+                }
+                uint64_t key_1 = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+                uint32_t *p_1 = TransMap_get_ptr(&ttab, key_1);
+                uint32_t res_3 = (uint32_t)0;
+                if (p_1 != NULL) {
+                  res_3 = p_1[0];
+                } else {
+                  uint64_t vv_1 = (uint64_t)0;
+                  if (nshapes >= MAX_SHAPES) {
+                    fprintf(stderr, "too many shapes\n");
+                    exit(3);
+                  }
+                  ShapeDesc *par = &shapes[shv_1];
+                  uint32_t n_1 = par->nfields;
+                  uint32_t nv = n_1 + (uint32_t)1;
+                  uint32_t off = (uint32_t)0;
+                  if (nv != (uint32_t)0) {
+                    if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                      fprintf(stderr, "too many shape fields\n");
+                      exit(3);
+                    }
+                    off = nshape_fields;
+                    nshape_fields = off + nv;
+                  }
+                  uint32_t off_1 = off;
+                  if (n_1 != 0) {
+                    memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+                  }
+                  ShapeField *nf = &shape_fields[off_1 + n_1];
+                  nf->cv = vv_1;
+                  nf->sym = symv;
+                  nf->tag = (uint8_t)tag;
+                  nf->isc = (uint8_t)0;
+                  ShapeDesc *s_2 = &shapes[nshapes];
+                  s_2->field_off = off_1;
+                  s_2->nfields = n_1 + (uint32_t)1;
+                  s_2->meta = par->meta;
+                  uint32_t id = nshapes;
+                  __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+                  res_3 = id;
+                  TransMap_put(&ttab, key_1, res_3);
+                }
+                res_2 = res_3;
+              }
+            } else {
+              if (nshapes >= MAX_SHAPES) {
+                fprintf(stderr, "too many shapes\n");
+                exit(3);
+              }
+              ShapeDesc *par = &shapes[shv_1];
+              uint32_t n_1 = par->nfields;
+              uint32_t nv = n_1 + (uint32_t)1;
+              uint32_t off = (uint32_t)0;
+              if (nv != (uint32_t)0) {
+                if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                  fprintf(stderr, "too many shape fields\n");
+                  exit(3);
+                }
+                off = nshape_fields;
+                nshape_fields = off + nv;
+              }
+              uint32_t off_1 = off;
+              if (n_1 != 0) {
+                memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+              }
+              ShapeField *nf = &shape_fields[off_1 + n_1];
+              nf->cv = vv;
+              nf->sym = symv;
+              nf->tag = (uint8_t)tag;
+              nf->isc = (uint8_t)1;
+              ShapeDesc *s_2 = &shapes[nshapes];
+              s_2->field_off = off_1;
+              s_2->nfields = n_1 + (uint32_t)1;
+              s_2->meta = par->meta;
+              uint32_t id = nshapes;
+              __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+              res_2 = id;
+              TransMap_put(&ctab, key, res_2);
+            }
+          }
+          r = res_2;
+        } else {
+          uint32_t shv_1 = r;
+          uint32_t symv = f_1->sym;
+          int tagv_1 = (int)f_1->tag;
+          if (nshapes == 0) {
+            shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shapes == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shape_fields == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shapes[0].field_off = 0;
+            shapes[0].nfields = 0;
+            shapes[0].meta = NULL;
+            ttab = TransMap_new(-1, (int32_t)256);
+            ctab = TransMap_new(-1, (int32_t)64);
+            mtab = MetaMap_new(-1, (int32_t)64);
+            __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+          }
+          uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tagv_1 & 15);
+          uint32_t *p = TransMap_get_ptr(&ttab, key);
+          uint32_t res_2 = (uint32_t)0;
+          if (p != NULL) {
+            res_2 = p[0];
+          } else {
+            uint64_t vv = (uint64_t)0;
+            if (nshapes >= MAX_SHAPES) {
+              fprintf(stderr, "too many shapes\n");
+              exit(3);
+            }
+            ShapeDesc *par = &shapes[shv_1];
+            uint32_t n_1 = par->nfields;
+            uint32_t nv = n_1 + (uint32_t)1;
+            uint32_t off = (uint32_t)0;
+            if (nv != (uint32_t)0) {
+              if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                fprintf(stderr, "too many shape fields\n");
+                exit(3);
+              }
+              off = nshape_fields;
+              nshape_fields = off + nv;
+            }
+            uint32_t off_1 = off;
+            if (n_1 != 0) {
+              memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+            }
+            ShapeField *nf = &shape_fields[off_1 + n_1];
+            nf->cv = vv;
+            nf->sym = symv;
+            nf->tag = (uint8_t)tagv_1;
+            nf->isc = (uint8_t)0;
+            ShapeDesc *s_2 = &shapes[nshapes];
+            s_2->field_off = off_1;
+            s_2->nfields = n_1 + (uint32_t)1;
+            s_2->meta = par->meta;
+            uint32_t id = nshapes;
+            __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+            res_2 = id;
+            TransMap_put(&ttab, key, res_2);
+          }
+          r = res_2;
+        }
+      }
+    }
+    cstk_rewind(0, mark);
+    res = r;
+    t_unwind = unw.prev;
+    pthread_mutex_unlock(mp);
+    return res;
   }
   if ((ft == FT_ANY) || (ft == vt)) {
     return sh;
   }
-  pthread_mutex_lock(&shape_mu);
-  uint32_t r = rebuild_locked(sh, idx, FT_ANY);
-  pthread_mutex_unlock(&shape_mu);
-  return r;
+  uint32_t res = sh;
+  pthread_mutex_t *mp = &shape_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t shv = sh;
+  int idxv = idx;
+  int tagv = FT_ANY;
+  ShapeDesc *s_1 = &shapes[shv];
+  uint32_t n = s_1->nfields;
+  ObjTable *saved_meta = s_1->meta;
+  if (nshapes == 0) {
+    shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shapes == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shape_fields == MAP_FAILED) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    shapes[0].field_off = 0;
+    shapes[0].nfields = 0;
+    shapes[0].meta = NULL;
+    ttab = TransMap_new(-1, (int32_t)256);
+    ctab = TransMap_new(-1, (int32_t)64);
+    mtab = MetaMap_new(-1, (int32_t)64);
+    __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+  }
+  uint32_t res_1 = 0;
+  if (shapes[0].meta != saved_meta) {
+    MetaKey mk = { .shape = 0, .meta = saved_meta };
+    uint32_t *mp_1 = MetaMap_get_ptr(&mtab, mk);
+    if (mp_1 != NULL) {
+      res_1 = mp_1[0];
+    } else {
+      if (nshapes >= MAX_SHAPES) {
+        fprintf(stderr, "too many shapes\n");
+        exit(3);
+      }
+      ShapeDesc *par = &shapes[0];
+      uint32_t n_1 = par->nfields;
+      uint32_t off = (uint32_t)0;
+      if (n_1 != (uint32_t)0) {
+        if ((nshape_fields + n_1) > MAX_SHAPE_FIELDS) {
+          fprintf(stderr, "too many shape fields\n");
+          exit(3);
+        }
+        off = nshape_fields;
+        nshape_fields = off + n_1;
+      }
+      uint32_t off_1 = off;
+      if (n_1 != 0) {
+        memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+      }
+      ShapeDesc *s_2 = &shapes[nshapes];
+      s_2->field_off = off_1;
+      s_2->nfields = n_1;
+      s_2->meta = saved_meta;
+      uint32_t id = nshapes;
+      __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+      MetaMap_put(&mtab, mk, id);
+      res_1 = id;
+    }
+  }
+  uint32_t r = res_1;
+  CStackMark mark = cstk_mark(0);
+  ShapeFields saved = ShapeFields_new(0, (int32_t)n);
+  if (n != 0) {
+    ShapeFields_push_slice(&saved, &shape_fields[s_1->field_off], (int32_t)(int32_t)n);
+  }
+  for (uint32_t i = (uint32_t)0; i < n; i++) {
+    ShapeField *f_1 = &saved.data[i];
+    if (i == (uint32_t)idxv) {
+      uint32_t shv_1 = r;
+      uint32_t symv = f_1->sym;
+      if (nshapes == 0) {
+        shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (shapes == MAP_FAILED) {
+          fprintf(stderr, "out of memory\n");
+          exit(3);
+        }
+        shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (shape_fields == MAP_FAILED) {
+          fprintf(stderr, "out of memory\n");
+          exit(3);
+        }
+        shapes[0].field_off = 0;
+        shapes[0].nfields = 0;
+        shapes[0].meta = NULL;
+        ttab = TransMap_new(-1, (int32_t)256);
+        ctab = TransMap_new(-1, (int32_t)64);
+        mtab = MetaMap_new(-1, (int32_t)64);
+        __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+      }
+      uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tagv & 15);
+      uint32_t *p = TransMap_get_ptr(&ttab, key);
+      uint32_t res_2 = (uint32_t)0;
+      if (p != NULL) {
+        res_2 = p[0];
+      } else {
+        uint64_t vv = (uint64_t)0;
+        if (nshapes >= MAX_SHAPES) {
+          fprintf(stderr, "too many shapes\n");
+          exit(3);
+        }
+        ShapeDesc *par = &shapes[shv_1];
+        uint32_t n_1 = par->nfields;
+        uint32_t nv = n_1 + (uint32_t)1;
+        uint32_t off = (uint32_t)0;
+        if (nv != (uint32_t)0) {
+          if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+            fprintf(stderr, "too many shape fields\n");
+            exit(3);
+          }
+          off = nshape_fields;
+          nshape_fields = off + nv;
+        }
+        uint32_t off_1 = off;
+        if (n_1 != 0) {
+          memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+        }
+        ShapeField *nf = &shape_fields[off_1 + n_1];
+        nf->cv = vv;
+        nf->sym = symv;
+        nf->tag = (uint8_t)tagv;
+        nf->isc = (uint8_t)0;
+        ShapeDesc *s_2 = &shapes[nshapes];
+        s_2->field_off = off_1;
+        s_2->nfields = n_1 + (uint32_t)1;
+        s_2->meta = par->meta;
+        uint32_t id = nshapes;
+        __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+        res_2 = id;
+        TransMap_put(&ttab, key, res_2);
+      }
+      r = res_2;
+    } else {
+      if (f_1->isc != 0) {
+        uint32_t shv_1 = r;
+        uint32_t symv = f_1->sym;
+        Val vv = f_1->cv;
+        if (nshapes == 0) {
+          shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shapes == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shape_fields == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shapes[0].field_off = 0;
+          shapes[0].nfields = 0;
+          shapes[0].meta = NULL;
+          ttab = TransMap_new(-1, (int32_t)256);
+          ctab = TransMap_new(-1, (int32_t)64);
+          mtab = MetaMap_new(-1, (int32_t)64);
+          __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+        }
+        int tag = val_tag(vv);
+        uint32_t res_2 = (uint32_t)0;
+        if ((tag != TG_CLOSURE) && (tag != TG_ACTOR) && !((symv == SYM_AT_GET) && (tag == TG_TABLE))) {
+          if (nshapes == 0) {
+            shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shapes == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (shape_fields == MAP_FAILED) {
+              fprintf(stderr, "out of memory\n");
+              exit(3);
+            }
+            shapes[0].field_off = 0;
+            shapes[0].nfields = 0;
+            shapes[0].meta = NULL;
+            ttab = TransMap_new(-1, (int32_t)256);
+            ctab = TransMap_new(-1, (int32_t)64);
+            mtab = MetaMap_new(-1, (int32_t)64);
+            __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+          }
+          uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+          uint32_t *p = TransMap_get_ptr(&ttab, key);
+          uint32_t res_3 = (uint32_t)0;
+          if (p != NULL) {
+            res_3 = p[0];
+          } else {
+            uint64_t vv_1 = (uint64_t)0;
+            if (nshapes >= MAX_SHAPES) {
+              fprintf(stderr, "too many shapes\n");
+              exit(3);
+            }
+            ShapeDesc *par = &shapes[shv_1];
+            uint32_t n_1 = par->nfields;
+            uint32_t nv = n_1 + (uint32_t)1;
+            uint32_t off = (uint32_t)0;
+            if (nv != (uint32_t)0) {
+              if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                fprintf(stderr, "too many shape fields\n");
+                exit(3);
+              }
+              off = nshape_fields;
+              nshape_fields = off + nv;
+            }
+            uint32_t off_1 = off;
+            if (n_1 != 0) {
+              memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+            }
+            ShapeField *nf = &shape_fields[off_1 + n_1];
+            nf->cv = vv_1;
+            nf->sym = symv;
+            nf->tag = (uint8_t)tag;
+            nf->isc = (uint8_t)0;
+            ShapeDesc *s_2 = &shapes[nshapes];
+            s_2->field_off = off_1;
+            s_2->nfields = n_1 + (uint32_t)1;
+            s_2->meta = par->meta;
+            uint32_t id = nshapes;
+            __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+            res_3 = id;
+            TransMap_put(&ttab, key, res_3);
+          }
+          res_2 = res_3;
+        } else {
+          uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+          uint32_t *p = TransMap_get_ptr(&ctab, key);
+          if (p != NULL) {
+            uint32_t cid = p[0];
+            ShapeDesc *ch = &shapes[cid];
+            ShapeField *lf = &shape_fields[ch->field_off + ch->nfields - (uint32_t)1];
+            if (lf->cv == vv) {
+              res_2 = cid;
+            } else {
+              if (nshapes == 0) {
+                shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (shapes == MAP_FAILED) {
+                  fprintf(stderr, "out of memory\n");
+                  exit(3);
+                }
+                shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (shape_fields == MAP_FAILED) {
+                  fprintf(stderr, "out of memory\n");
+                  exit(3);
+                }
+                shapes[0].field_off = 0;
+                shapes[0].nfields = 0;
+                shapes[0].meta = NULL;
+                ttab = TransMap_new(-1, (int32_t)256);
+                ctab = TransMap_new(-1, (int32_t)64);
+                mtab = MetaMap_new(-1, (int32_t)64);
+                __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+              }
+              uint64_t key_1 = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tag & 15);
+              uint32_t *p_1 = TransMap_get_ptr(&ttab, key_1);
+              uint32_t res_3 = (uint32_t)0;
+              if (p_1 != NULL) {
+                res_3 = p_1[0];
+              } else {
+                uint64_t vv_1 = (uint64_t)0;
+                if (nshapes >= MAX_SHAPES) {
+                  fprintf(stderr, "too many shapes\n");
+                  exit(3);
+                }
+                ShapeDesc *par = &shapes[shv_1];
+                uint32_t n_1 = par->nfields;
+                uint32_t nv = n_1 + (uint32_t)1;
+                uint32_t off = (uint32_t)0;
+                if (nv != (uint32_t)0) {
+                  if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                    fprintf(stderr, "too many shape fields\n");
+                    exit(3);
+                  }
+                  off = nshape_fields;
+                  nshape_fields = off + nv;
+                }
+                uint32_t off_1 = off;
+                if (n_1 != 0) {
+                  memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+                }
+                ShapeField *nf = &shape_fields[off_1 + n_1];
+                nf->cv = vv_1;
+                nf->sym = symv;
+                nf->tag = (uint8_t)tag;
+                nf->isc = (uint8_t)0;
+                ShapeDesc *s_2 = &shapes[nshapes];
+                s_2->field_off = off_1;
+                s_2->nfields = n_1 + (uint32_t)1;
+                s_2->meta = par->meta;
+                uint32_t id = nshapes;
+                __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+                res_3 = id;
+                TransMap_put(&ttab, key_1, res_3);
+              }
+              res_2 = res_3;
+            }
+          } else {
+            if (nshapes >= MAX_SHAPES) {
+              fprintf(stderr, "too many shapes\n");
+              exit(3);
+            }
+            ShapeDesc *par = &shapes[shv_1];
+            uint32_t n_1 = par->nfields;
+            uint32_t nv = n_1 + (uint32_t)1;
+            uint32_t off = (uint32_t)0;
+            if (nv != (uint32_t)0) {
+              if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+                fprintf(stderr, "too many shape fields\n");
+                exit(3);
+              }
+              off = nshape_fields;
+              nshape_fields = off + nv;
+            }
+            uint32_t off_1 = off;
+            if (n_1 != 0) {
+              memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+            }
+            ShapeField *nf = &shape_fields[off_1 + n_1];
+            nf->cv = vv;
+            nf->sym = symv;
+            nf->tag = (uint8_t)tag;
+            nf->isc = (uint8_t)1;
+            ShapeDesc *s_2 = &shapes[nshapes];
+            s_2->field_off = off_1;
+            s_2->nfields = n_1 + (uint32_t)1;
+            s_2->meta = par->meta;
+            uint32_t id = nshapes;
+            __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+            res_2 = id;
+            TransMap_put(&ctab, key, res_2);
+          }
+        }
+        r = res_2;
+      } else {
+        uint32_t shv_1 = r;
+        uint32_t symv = f_1->sym;
+        int tagv_1 = (int)f_1->tag;
+        if (nshapes == 0) {
+          shapes = (ShapeDesc *)mmap(NULL, (size_t)MAX_SHAPES * sizeof(ShapeDesc), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shapes == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shape_fields = (ShapeField *)mmap(NULL, (size_t)MAX_SHAPE_FIELDS * sizeof(ShapeField), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+          if (shape_fields == MAP_FAILED) {
+            fprintf(stderr, "out of memory\n");
+            exit(3);
+          }
+          shapes[0].field_off = 0;
+          shapes[0].nfields = 0;
+          shapes[0].meta = NULL;
+          ttab = TransMap_new(-1, (int32_t)256);
+          ctab = TransMap_new(-1, (int32_t)64);
+          mtab = MetaMap_new(-1, (int32_t)64);
+          __atomic_store_n(&nshapes, (uint32_t)1, __ATOMIC_RELEASE);
+        }
+        uint64_t key = ((uint64_t)(shv_1 + (uint32_t)1) << 32) | ((uint64_t)symv << 4) | (uint64_t)(tagv_1 & 15);
+        uint32_t *p = TransMap_get_ptr(&ttab, key);
+        uint32_t res_2 = (uint32_t)0;
+        if (p != NULL) {
+          res_2 = p[0];
+        } else {
+          uint64_t vv = (uint64_t)0;
+          if (nshapes >= MAX_SHAPES) {
+            fprintf(stderr, "too many shapes\n");
+            exit(3);
+          }
+          ShapeDesc *par = &shapes[shv_1];
+          uint32_t n_1 = par->nfields;
+          uint32_t nv = n_1 + (uint32_t)1;
+          uint32_t off = (uint32_t)0;
+          if (nv != (uint32_t)0) {
+            if ((nshape_fields + nv) > MAX_SHAPE_FIELDS) {
+              fprintf(stderr, "too many shape fields\n");
+              exit(3);
+            }
+            off = nshape_fields;
+            nshape_fields = off + nv;
+          }
+          uint32_t off_1 = off;
+          if (n_1 != 0) {
+            memcpy(&shape_fields[off_1], &shape_fields[par->field_off], sizeof(ShapeField) * (size_t)n_1);
+          }
+          ShapeField *nf = &shape_fields[off_1 + n_1];
+          nf->cv = vv;
+          nf->sym = symv;
+          nf->tag = (uint8_t)tagv_1;
+          nf->isc = (uint8_t)0;
+          ShapeDesc *s_2 = &shapes[nshapes];
+          s_2->field_off = off_1;
+          s_2->nfields = n_1 + (uint32_t)1;
+          s_2->meta = par->meta;
+          uint32_t id = nshapes;
+          __atomic_store_n(&nshapes, id + (uint32_t)1, __ATOMIC_RELEASE);
+          res_2 = id;
+          TransMap_put(&ttab, key, res_2);
+        }
+        r = res_2;
+      }
+    }
+  }
+  cstk_rewind(0, mark);
+  res = r;
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  return res;
+}
+
+static inline TransMap TransMap_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (TransMap){ .entries = TransMapEntries_new(stk, (int32_t)0), .used = (uint32_t)0 };
+  }
+  int32_t ncap = (int32_t)8;
+  while (ncap < cap) {
+    ncap = ncap * (int32_t)2;
+  }
+  TransMapEntries es = TransMapEntries_new(stk, ncap);
+  TransMapEntries_resize_zero(&es, (int32_t)ncap);
+  return (TransMap){ .entries = es, .used = (uint32_t)0 };
+}
+
+static inline MetaMap MetaMap_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (MetaMap){ .entries = MetaMapEntries_new(stk, (int32_t)0), .used = (uint32_t)0 };
+  }
+  int32_t ncap = (int32_t)8;
+  while (ncap < cap) {
+    ncap = ncap * (int32_t)2;
+  }
+  MetaMapEntries es = MetaMapEntries_new(stk, ncap);
+  MetaMapEntries_resize_zero(&es, (int32_t)ncap);
+  return (MetaMap){ .entries = es, .used = (uint32_t)0 };
+}
+
+static inline uint32_t *TransMap_get_ptr(TransMap *m, uint64_t k) {
+  if ((m->used == (uint32_t)0) || (m->entries.len == (int32_t)0)) {
+    return (uint32_t *)NULL;
+  }
+  uint64_t x = (uint64_t)k;
+  x = (x ^ (x >> (uint64_t)30)) * 0xbf58476d1ce4e5b9ull;
+  x = (x ^ (x >> (uint64_t)27)) * 0x94d049bb133111ebull;
+  const uint32_t h = (uint32_t)(uint32_t)(x ^ (x >> (uint64_t)31));
+  const uint32_t mask = (uint32_t)(m->entries.len - (int32_t)1);
+  uint32_t idx = h & mask;
+  for (;;) {
+    TransMapEntry *e = &m->entries.data[idx];
+    if (e->state == (uint8_t)0) {
+      return (uint32_t *)NULL;
+    }
+    if ((e->hash == h) && (e->key == k)) {
+      return &e->val;
+    }
+    idx = (idx + (uint32_t)1) & mask;
+  }
+  return (uint32_t *)NULL;
+}
+
+static inline uint32_t *TransMap_put(TransMap *m, uint64_t k, uint32_t v) {
+  bool added = false;
+  uint32_t *vp = TransMap_get_or_put(m, k, v, &added);
+  if (!added) {
+    vp[0] = v;
+  }
+  return vp;
+}
+
+static inline uint32_t *MetaMap_get_ptr(MetaMap *m, MetaKey k) {
+  if ((m->used == (uint32_t)0) || (m->entries.len == (int32_t)0)) {
+    return (uint32_t *)NULL;
+  }
+  uint64_t x = (uint64_t)(((uint64_t)(k.shape + (uint32_t)1) << 32) ^ (uint64_t)(uintptr_t)k.meta);
+  x = (x ^ (x >> (uint64_t)30)) * 0xbf58476d1ce4e5b9ull;
+  x = (x ^ (x >> (uint64_t)27)) * 0x94d049bb133111ebull;
+  const uint32_t h = (uint32_t)(uint32_t)(x ^ (x >> (uint64_t)31));
+  const uint32_t mask = (uint32_t)(m->entries.len - (int32_t)1);
+  uint32_t idx = h & mask;
+  for (;;) {
+    MetaMapEntry *e = &m->entries.data[idx];
+    if (e->state == (uint8_t)0) {
+      return (uint32_t *)NULL;
+    }
+    if ((e->hash == h) && (e->key.shape == k.shape) && (e->key.meta == k.meta)) {
+      return &e->val;
+    }
+    idx = (idx + (uint32_t)1) & mask;
+  }
+  return (uint32_t *)NULL;
+}
+
+static inline uint32_t *MetaMap_put(MetaMap *m, MetaKey k, uint32_t v) {
+  bool added = false;
+  uint32_t *vp = MetaMap_get_or_put(m, k, v, &added);
+  if (!added) {
+    vp[0] = v;
+  }
+  return vp;
+}
+
+static inline ShapeFields ShapeFields_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (ShapeFields){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(ShapeField);
+  ShapeField *data = NULL;
+  if (stk < 0) {
+    data = (ShapeField *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (ShapeField *)cstk_alloc(stk, nbytes);
+  }
+  return (ShapeFields){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void ShapeFields_push_slice(ShapeFields *g, const ShapeField *p, int32_t n) {
+  if (n > (int32_t)0) {
+    ShapeFields_reserve(g, g->len + n);
+    memmove(g->data + g->len, p, (size_t)n * sizeof(ShapeField));
+    g->len = g->len + n;
+  }
+}
+
+static inline TransMapEntries TransMapEntries_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (TransMapEntries){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(TransMapEntry);
+  TransMapEntry *data = NULL;
+  if (stk < 0) {
+    data = (TransMapEntry *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (TransMapEntry *)cstk_alloc(stk, nbytes);
+  }
+  return (TransMapEntries){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void TransMapEntries_resize_zero(TransMapEntries *g, int32_t n) {
+  if (n < (int32_t)0) {
+    abort();
+  }
+  if (n > g->cap) {
+    TransMapEntries_grow(g, n);
+  }
+  if (n > g->len) {
+    memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(TransMapEntry));
+  }
+  g->len = n;
+}
+
+static inline MetaMapEntries MetaMapEntries_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (MetaMapEntries){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(MetaMapEntry);
+  MetaMapEntry *data = NULL;
+  if (stk < 0) {
+    data = (MetaMapEntry *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (MetaMapEntry *)cstk_alloc(stk, nbytes);
+  }
+  return (MetaMapEntries){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void MetaMapEntries_resize_zero(MetaMapEntries *g, int32_t n) {
+  if (n < (int32_t)0) {
+    abort();
+  }
+  if (n > g->cap) {
+    MetaMapEntries_grow(g, n);
+  }
+  if (n > g->len) {
+    memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(MetaMapEntry));
+  }
+  g->len = n;
+}
+
+static inline uint32_t *TransMap_get_or_put(TransMap *m, uint64_t k, uint32_t init_v, bool *out_added) {
+  if (m->entries.len == (int32_t)0) {
+    TransMap_rehash(m, (int32_t)8);
+  } else {
+    if (((uint64_t)m->used + (uint64_t)1) * (uint64_t)10 > (uint64_t)m->entries.len * (uint64_t)7) {
+      TransMap_rehash(m, m->entries.len * (int32_t)2);
+    }
+  }
+  uint64_t x = (uint64_t)k;
+  x = (x ^ (x >> (uint64_t)30)) * 0xbf58476d1ce4e5b9ull;
+  x = (x ^ (x >> (uint64_t)27)) * 0x94d049bb133111ebull;
+  const uint32_t h = (uint32_t)(uint32_t)(x ^ (x >> (uint64_t)31));
+  const uint32_t mask = (uint32_t)(m->entries.len - (int32_t)1);
+  uint32_t idx = h & mask;
+  for (;;) {
+    TransMapEntry *e = &m->entries.data[idx];
+    if (e->state == (uint8_t)0) {
+      e->hash = h;
+      e->state = (uint8_t)1;
+      e->key = k;
+      e->val = init_v;
+      m->used = m->used + (uint32_t)1;
+      if (out_added != NULL) {
+        out_added[0] = true;
+      }
+      return &e->val;
+    }
+    if ((e->hash == h) && (e->key == k)) {
+      if (out_added != NULL) {
+        out_added[0] = false;
+      }
+      return &e->val;
+    }
+    idx = (idx + (uint32_t)1) & mask;
+  }
+  return (uint32_t *)NULL;
+}
+
+static inline uint32_t *MetaMap_get_or_put(MetaMap *m, MetaKey k, uint32_t init_v, bool *out_added) {
+  if (m->entries.len == (int32_t)0) {
+    MetaMap_rehash(m, (int32_t)8);
+  } else {
+    if (((uint64_t)m->used + (uint64_t)1) * (uint64_t)10 > (uint64_t)m->entries.len * (uint64_t)7) {
+      MetaMap_rehash(m, m->entries.len * (int32_t)2);
+    }
+  }
+  uint64_t x = (uint64_t)(((uint64_t)(k.shape + (uint32_t)1) << 32) ^ (uint64_t)(uintptr_t)k.meta);
+  x = (x ^ (x >> (uint64_t)30)) * 0xbf58476d1ce4e5b9ull;
+  x = (x ^ (x >> (uint64_t)27)) * 0x94d049bb133111ebull;
+  const uint32_t h = (uint32_t)(uint32_t)(x ^ (x >> (uint64_t)31));
+  const uint32_t mask = (uint32_t)(m->entries.len - (int32_t)1);
+  uint32_t idx = h & mask;
+  for (;;) {
+    MetaMapEntry *e = &m->entries.data[idx];
+    if (e->state == (uint8_t)0) {
+      e->hash = h;
+      e->state = (uint8_t)1;
+      e->key = k;
+      e->val = init_v;
+      m->used = m->used + (uint32_t)1;
+      if (out_added != NULL) {
+        out_added[0] = true;
+      }
+      return &e->val;
+    }
+    if ((e->hash == h) && (e->key.shape == k.shape) && (e->key.meta == k.meta)) {
+      if (out_added != NULL) {
+        out_added[0] = false;
+      }
+      return &e->val;
+    }
+    idx = (idx + (uint32_t)1) & mask;
+  }
+  return (uint32_t *)NULL;
+}
+
+static inline void ShapeFields_reserve(ShapeFields *g, int32_t n) {
+  if (n > g->cap) {
+    ShapeFields_grow(g, n);
+  }
+}
+
+__attribute__((noinline)) static void TransMapEntries_grow(TransMapEntries *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(TransMapEntry);
+  if (g->stk < 0) {
+    TransMapEntry *nd = (TransMapEntry *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(TransMapEntry) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  TransMapEntry *nd = (TransMapEntry *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(TransMapEntry));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void MetaMapEntries_grow(MetaMapEntries *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(MetaMapEntry);
+  if (g->stk < 0) {
+    MetaMapEntry *nd = (MetaMapEntry *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(MetaMapEntry) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  MetaMapEntry *nd = (MetaMapEntry *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(MetaMapEntry));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void TransMap_rehash(TransMap *m, int32_t new_cap) {
+  const int stk = m->entries.stk;
+  TransMapEntries next = TransMapEntries_new(stk, new_cap);
+  TransMapEntries_resize_zero(&next, (int32_t)new_cap);
+  const uint32_t mask = (uint32_t)(new_cap - (int32_t)1);
+  const int32_t old_cap = m->entries.len;
+  for (int32_t i = (int32_t)0; i < old_cap; i++) {
+    TransMapEntry src = m->entries.data[i];
+    if (src.state != (uint8_t)0) {
+      uint32_t idx = src.hash & mask;
+      while (next.data[idx].state != (uint8_t)0) {
+        idx = (idx + (uint32_t)1) & mask;
+      }
+      next.data[idx] = src;
+    }
+  }
+  TransMapEntries_free(&m->entries);
+  m->entries = next;
+}
+
+__attribute__((noinline)) static void MetaMap_rehash(MetaMap *m, int32_t new_cap) {
+  const int stk = m->entries.stk;
+  MetaMapEntries next = MetaMapEntries_new(stk, new_cap);
+  MetaMapEntries_resize_zero(&next, (int32_t)new_cap);
+  const uint32_t mask = (uint32_t)(new_cap - (int32_t)1);
+  const int32_t old_cap = m->entries.len;
+  for (int32_t i = (int32_t)0; i < old_cap; i++) {
+    MetaMapEntry src = m->entries.data[i];
+    if (src.state != (uint8_t)0) {
+      uint32_t idx = src.hash & mask;
+      while (next.data[idx].state != (uint8_t)0) {
+        idx = (idx + (uint32_t)1) & mask;
+      }
+      next.data[idx] = src;
+    }
+  }
+  MetaMapEntries_free(&m->entries);
+  m->entries = next;
+}
+
+__attribute__((noinline)) static void ShapeFields_grow(ShapeFields *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(ShapeField);
+  if (g->stk < 0) {
+    ShapeField *nd = (ShapeField *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(ShapeField) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  ShapeField *nd = (ShapeField *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(ShapeField));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+static inline void TransMapEntries_free(TransMapEntries *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
+}
+
+static inline void MetaMapEntries_free(MetaMapEntries *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
 }
 

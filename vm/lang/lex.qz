@@ -1,0 +1,282 @@
+-- vm/lang/lex.qz — Lexer, Import Loader, Hook Scanner & Token Cursor
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.lang_spec
+
+fun emit_lang_lex () = c.within do
+  static fun is_keyword(s: cstr): int =
+    LANG_SPEC.emit_str_in_set s (LANG_SPEC.KEYWORDS)
+  end
+
+  static fun already_imported(p: cstr): int =
+    int (L.imported:has p)
+  end
+
+  static fun push_tok(t: Tok): void =
+    L.toks:push t
+  end
+
+  static fun lex_file_into(path: cstr): void =
+    var int failed = 0
+    with_file path "rb":
+      if fp == null then
+        perror path
+        failed = 1
+      else
+        fseek(fp, 0, SEEK_END)
+        let len = ftell fp
+        fseek(fp, 0, SEEK_SET)
+        activity S0:
+          var fbuf = tmp Chars (i32 (len + 1))
+          fbuf:resize_zero (i32 (len + 1))
+          if len > 0 and fread(fbuf.data, 1, usize len, fp) != usize len then
+            perror path
+            failed = 2
+          else
+            fbuf[i32 len] = char 0
+            lex_into(fbuf.data, path)
+          end
+        end
+      end
+    end
+    if failed != 0 then exit 2 end
+  end
+
+  -- Try to lex `import a.b` at line start; returns updated `s` if matched, else NULL.
+  static fun lex_try_import(s: cstr, cur_path: cstr, cur_file: cstr, line_p: ptr int): cstr =
+    let ntk = L.toks.len
+    if not (ntk == i32 0 or L.toks[ntk - i32 1].k == TK_NL) then return null end
+    if strncmp(s, "import", 6) != 0 then return null end
+    if s[6] != char 32 and s[6] != char 9 then return null end
+    var cstr q = s + 6
+    for q[0] == char 32 or q[0] == char 9 do q = q + 1 end
+    if not (isalpha(int (u8 (q[0]))) != 0 or q[0] == char 95) then return null end
+    var (arr char 256) mod = zero
+    var int ml = 0
+    for isalnum(int (u8 (q[0]))) != 0 or q[0] == char 95 or q[0] == char 46 do
+      if ml < 240 then
+        mod[ml] = select(q[0] == char 46, char 47, q[0])
+        ml = ml + 1
+      end
+      q = q + 1
+    end
+    for q[0] == char 32 or q[0] == char 9 or q[0] == char 13 do q = q + 1 end
+    let at_end = q[0] == char 10 or q[0] == char 59 or q[0] == char 0 or (q[0] == char 45 and q[1] == char 45)
+    if not at_end then return null end
+    if q[0] == char 45 and q[1] == char 45 then
+      for q[0] != char 0 and q[0] != char 10 do q = q + 1 end
+    end
+    if q[0] == char 10 then line_p[0] = line_p[0] + 1; q = q + 1
+    else if q[0] == char 59 then q = q + 1 end end
+    mod[ml] = char 0
+    var (arr char 300) fpath = zero
+    snprintf(fpath, 300, "%s.qz", mod)
+    var (ptr FILE) probe = fopen(fpath, "rb")
+    if probe == null and cur_path != null then
+      let sl = strrchr(cur_path, 47)
+      if sl != null then
+        var (arr char 300) rel = zero
+        let dl = int (sl - cur_path)
+        snprintf(rel, 300, "%.*s/%s.qz", dl, cur_path, mod)
+        probe = fopen(rel, "rb")
+        if probe != null then snprintf(fpath, 300, "%s", rel) end
+      end
+    end
+    if probe == null then lerr(line_p[0], "import: cannot open '%s'", fpath) end
+    fclose probe
+    if already_imported fpath == 0 then
+      L.imported:put(str_intern fpath, i32 1)
+      lex_file_into fpath
+      let ntk2 = L.toks.len
+      if ntk2 != i32 0 and L.toks[ntk2 - i32 1].k != TK_NL then
+        var Tok nl = zero
+        nl.k = TK_NL; nl.line = line_p[0]; nl.file = cur_file; nl.pre = NO_ID
+        push_tok nl
+      end
+    end
+    q
+  end
+
+  static fun lex_string(s: cstr, line: int, out_t: ptr Tok): cstr =
+    var cstr p = s + 1
+    activity S0:
+      var buf = tmp Chars 32
+      for p[0] != char 0 and p[0] != char 34 do
+        var char ch = char 0
+        if p[0] == char 10 then lerr(line, "unterminated string literal") end
+        if p[0] == char 92 then
+          p = p + 1
+          if p[0] == char 0 then lerr(line, "unterminated string literal") end
+          switch (p[0]):
+            case(char 110) do ch = char 10 end
+            case(char 116) do ch = char 9 end
+            case(char 114) do ch = char 13 end
+            case(char 48) do  ch = char 0 end
+            case(char 92) do  ch = char 92 end
+            case(char 34) do  ch = char 34 end
+            default do lerr(line, "unknown escape '\\%c'", p[0]) end
+          end
+          p = p + 1
+        else
+          ch = p[0]; p = p + 1
+        end
+        buf:push ch
+      end
+      if p[0] != char 34 then lerr(line, "unterminated string literal") end
+      p = p + 1
+      let slen = u32 (buf.len)
+      out_t.k = TK_STR
+      out_t.str = str_intern_n (buf.data) (buf.len)
+      out_t.slen = slen
+    end
+    p
+  end
+
+  static fun lex_number(s: cstr, line: int, out_t: ptr Tok): cstr =
+    var (ptr char) e = null
+    var int isf = 0
+    var cstr q = s
+    for isdigit(int (u8 (q[0]))) != 0 do q = q + 1 end
+    if q[0] == char 46 and isdigit(int (u8 (q[1]))) != 0 then isf = 1 end
+    if q[0] == char 101 or q[0] == char 69 then isf = 1 end
+    if isf != 0 then
+      out_t.k = TK_NUM; out_t.d = strtod(s, ref e)
+    else
+      out_t.k = TK_INT
+      let dv = strtod(s, null)
+      out_t.i = i64 (strtoll(s, ref e, 10))
+      if dv > 2147483647.0 then out_t.k = TK_NUM; out_t.d = dv end
+    end
+    if isalpha(int (u8 (e[0]))) != 0 or e[0] == char 95 then lerr(line, "bad number") end
+    e
+  end
+
+  static fun lex_into(src: cstr, cur_path: cstr): void =
+    var int line = 1
+    var cstr s = src
+    let cur_file = intern_file cur_path
+    let prev_path = L.path
+    L.path = cur_file
+    for forever do
+      var Tok t = zero
+      t.file = cur_file
+      t.pre = NO_ID
+      let s0 = s
+      for s[0] == char 32 or s[0] == char 9 or s[0] == char 13 do s = s + 1 end
+      if s[0] == char 45 and s[1] == char 45 then
+        for s[0] != char 0 and s[0] != char 10 do s = s + 1 end
+        continue ()
+      end
+      let imp = lex_try_import(s, cur_path, cur_file, ref line)
+      if imp != null then s = imp; continue () end
+      t.line = line
+      t.sp = int (s != s0 or s == src or s[-1] == char 10)
+      if s[0] == char 0 then break () end
+      if s[0] == char 10 or s[0] == char 59 then
+        if s[0] == char 10 then line = line + 1 end
+        s = s + 1
+        let ntk = L.toks.len
+        if ntk != i32 0 and L.toks[ntk - i32 1].k != TK_NL then
+          t.k = TK_NL; push_tok t
+        end
+        continue ()
+      end
+      if s[0] == char 64 and (isalpha(int (u8 (s[1]))) != 0 or s[1] == char 95) then
+        var int n = 1
+        for isalnum(int (u8 (s[n]))) != 0 or s[n] == char 95 do n = n + 1 end
+        if n > 40 then lerr(line, "meta name too long") end
+        memcpy(t.s, s, usize n); t.s[n] = char 0
+        if strcmp(t.s, "@meta") == 0 then
+          lerr(line, "`@meta` is not valid syntax; use `meta` to declare or attach a metatable, `meta.of` to inspect it, and `meta.clear` (or `meta nil`) to clear it")
+        end
+        s = s + n; t.k = TK_META
+        push_tok t; continue ()
+      end
+      if isalpha(int (u8 (s[0]))) != 0 or s[0] == char 95 then
+        var int n = 0
+        for isalnum(int (u8 (s[n]))) != 0 or s[n] == char 95 do n = n + 1 end
+        if n > 40 then lerr(line, "name too long") end
+        memcpy(t.s, s, usize n); t.s[n] = char 0
+        s = s + n
+        t.k = select(is_keyword(t.s) != 0, TK_KW, TK_ID)
+        push_tok t; continue ()
+      end
+      if isdigit(int (u8 (s[0]))) != 0 then
+        s = lex_number(s, line, ref t)
+        push_tok t; continue ()
+      end
+      if s[0] == char 34 then
+        s = lex_string(s, line, ref t)
+        push_tok t; continue ()
+      end
+      LANG_SPEC.emit_lex_op s (fun op_str op_len do
+          t.k = TK_OP
+          strcpy(t.s, op_str)
+          if op_str == "-" or op_str == "~" then
+            let prev = select(s == src, char 32, s[-1])
+            let p_ok = prev == char 32 or prev == char 9 or prev == char 10 or prev == char 13 or
+              prev == char 40 or prev == char 91 or prev == char 44 or prev == char 59 or prev == char 61
+            t.negatom = int (p_ok and s[1] != char 0 and isspace(int (u8 (s[1]))) == 0)
+          end
+          s = s + op_len
+        end) (fun () do lerr(line, "unexpected character '%c'", s[0]) end)
+      push_tok t
+    end
+    L.path = prev_path
+  end
+
+  static fun lex(src: cstr, path: cstr): void =
+    L.lexing = 1
+    lex_into(src, path)
+    L.lexing = 0
+    var Tok eof = zero
+    eof.k = TK_EOF; eof.file = intern_file path; eof.pre = NO_ID
+    push_tok eof
+  end
+
+  static fun scan_hooks(): void =
+    for i in range(i32 0, L.toks.len) do
+      if L.toks[i].k != TK_META then continue () end
+      let m = L.toks[i].s
+      LANG_SPEC.emit_scan_hooks L m
+    end
+    LANG_SPEC.emit_hk_any L
+  end
+
+  -- ==========================================================================
+  -- Token Cursor Helpers
+  -- ==========================================================================
+  static fun peek(): ptr Tok =
+    ref (L.toks[L.pos])
+  end
+  static fun isop(o: cstr): int =
+    int (L.toks[L.pos].k == TK_OP and strcmp(L.toks[L.pos].s, o) == 0)
+  end
+  static fun iskw(k: cstr): int =
+    int (L.toks[L.pos].k == TK_KW and strcmp(L.toks[L.pos].s, k) == 0)
+  end
+  static fun skip_nl(): void =
+    for L.toks[L.pos].k == TK_NL do L.pos = L.pos + 1 end
+  end
+  static fun expect_op(o: cstr): void =
+    if isop o == 0 then lerr(L.toks[L.pos].line, "expected '%s'", o) end
+    L.pos = L.pos + 1
+  end
+  static fun expect_kw(k: cstr): void =
+    skip_nl ()
+    if iskw k == 0 then lerr(L.toks[L.pos].line, "expected '%s'", k) end
+    L.pos = L.pos + 1
+  end
+  static fun expect_end(): void =
+    skip_nl ()
+    if L.toks[L.pos].k == TK_KW and strcmp(L.toks[L.pos].s, "endall") == 0 then
+      L.endall_seen = 1; return
+    end
+    if not (L.toks[L.pos].k == TK_KW and strcmp(L.toks[L.pos].s, "end") == 0) then
+      lerr(L.toks[L.pos].line, "expected 'end'")
+    end
+    L.pos = L.pos + 1
+  end
+end

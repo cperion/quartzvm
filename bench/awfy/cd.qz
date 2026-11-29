@@ -20,7 +20,7 @@ let COLOR_BLACK = 1
 
 -- ---- som.Vector ----
 let VEC_INIT = 10
-meta Vector = def
+type Vector = def
   fun new(cls, size) =
     let cap = if size == nil then 0 else size end
     let st = if cap > 0 then grow.val (cap + 1) else nil end
@@ -78,7 +78,7 @@ fun compare_numbers(a, b) =
   end
 end
 
-meta Vector2D = def
+type Vector2D = def
   fun new(cls, x, y) = cls [x = x, y = y]
   fun plus(self, other) = Vector2D [x = self.x + other.x, y = self.y + other.y]
   fun minus(self, other) = Vector2D [x = self.x - other.x, y = self.y - other.y]
@@ -89,7 +89,7 @@ meta Vector2D = def
 end
 
 -- ---- Vector3D ----
-meta Vector3D = def
+type Vector3D = def
   fun new(cls, x, y, z) = cls [x = x, y = y, z = z]
   fun plus(self, other) = Vector3D [x = self.x + other.x, y = self.y + other.y, z = self.z + other.z]
   fun minus(self, other) = Vector3D [x = self.x - other.x, y = self.y - other.y, z = self.z - other.z]
@@ -108,7 +108,7 @@ fun tree_minimum x =
   cur
 end
 
-meta Node = def
+type Node = def
   fun new(cls, key, value) =
     cls [key = key, value = value, left = nil, right = nil, parent = nil, color = COLOR_RED]
   end
@@ -145,7 +145,7 @@ fun is_black node =
   if node == nil then true else node.color == COLOR_BLACK end
 end
 
-meta RedBlackTree = def
+type RedBlackTree = def
   fun new cls = cls [root = nil]
   fun left_rotate(self, x) =
     let y = x.right
@@ -424,7 +424,7 @@ meta RedBlackTree = def
 end
 
 -- ---- CallSign, Collision, Motion ----
-meta CallSign = def
+type CallSign = def
   fun new(cls, value) = cls [value = value]
   fun compare_to(self, other) =
     if self.value == other.value then 0
@@ -434,7 +434,7 @@ end
 
 fun new_collision(a, b, pos) = [aircraft_a = a, aircraft_b = b, position = pos]
 
-meta Motion = def
+type Motion = def
   fun new(cls, callsign, pos_one, pos_two) =
     cls [callsign = callsign, pos_one = pos_one, pos_two = pos_two]
   end
@@ -501,7 +501,7 @@ fun in_axis(dv, v_c, c0, r, v_s, lo, hi) =
   end
 end
 
-meta CollisionDetector = def
+type CollisionDetector = def
   fun new cls = cls [state = RedBlackTree:new()]
   fun is_in_voxel(self, voxel, motion) =
     if voxel.x > MAX_X then false
@@ -636,7 +636,7 @@ end
 -- ---- Aircraft & Simulator ----
 fun new_aircraft(cs, pos) = [callsign = cs, position = pos]
 
-meta Simulator = def
+type Simulator = def
   fun new(cls, num_aircrafts) =
     let aircraft = Vector:new nil
     var i = 1

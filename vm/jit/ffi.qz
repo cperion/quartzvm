@@ -1,0 +1,257 @@
+-- vm/jit/ffi.qz — Direct SysV CFFI Call & CStruct Actor Lowering
+--
+-- Compiles calls to `ACT_CFN` actors directly into SysV ABI argument moves
+-- (`f0..f(nxmm-1)` in ascending order, `r3..t0` via 3 conflict-free passes) and
+-- `UOP_CALL_SYSV_{V,F,F32,I}`, plus `ACT_CSTRUCT` constructor lowering.
+
+import lib.c
+import vm.spec.abi
+import vm.spec.jit_spec
+import vm.jit.ctx
+import vm.jit.emit
+import vm.jit.state
+import vm.jit.inline
+
+-- Return coercion table for integer/pointer SysV returns: { ct, uops {op, ar}, tag, rep, dyn_res }
+fun uop1 op = [ op = op, ar = 1 ]
+fun uop2 op = [ op = op, ar = 2 ]
+
+let SYSV_RET_MAP = [
+  [ ct = "CT_BOOL", uops = [ uop1 "UOP_BOX_BOOL" ],                     tag = "TG_BOOL", rep = "REP_BOX", dyn_res = false ],
+  [ ct = "CT_I8",   uops = [ uop2 "UOP_SX_I8" ],                        tag = "TG_INT",  rep = "REP_INT", dyn_res = false ],
+  [ ct = "CT_U8",   uops = [ uop2 "UOP_ZX_U8" ],                        tag = "TG_INT",  rep = "REP_INT", dyn_res = false ],
+  [ ct = "CT_I16",  uops = [ uop2 "UOP_SX_I16" ],                       tag = "TG_INT",  rep = "REP_INT", dyn_res = false ],
+  [ ct = "CT_U16",  uops = [ uop2 "UOP_ZX_U16" ],                       tag = "TG_INT",  rep = "REP_INT", dyn_res = false ],
+  [ ct = "CT_I32",  uops = [ uop2 "UOP_ZX_U32_64" ],                    tag = "TG_INT",  rep = "REP_INT", dyn_res = false ],
+  [ ct = "CT_U32",  uops = [ uop2 "UOP_ZX_U32_64", uop1 "UOP_BOX_U64" ], tag = "TG_DYN", rep = "REP_BOX", dyn_res = true  ],
+  [ ct = "CT_I64",  uops = [ uop1 "UOP_BOX_I64" ],                      tag = "TG_DYN",  rep = "REP_BOX", dyn_res = true  ],
+  [ ct = "CT_U64",  uops = [ uop1 "UOP_BOX_U64" ],                      tag = "TG_DYN",  rep = "REP_BOX", dyn_res = true  ],
+  [ ct = "CT_CPTR", uops = [ uop1 "UOP_BOX_CPTR" ],                     tag = "TG_CPTR", rep = "REP_BOX", dyn_res = false ]
+]
+
+fun emit_ffi () = c.within do
+  -- Emit SysV direct call or CStruct call for a known actor closure; returns 1 if handled.
+  static fun try_emit_ffi_actor(cx: ptr Ctx, act: ptr ObjActor, nargs: int, next: u32, is_tail: int): int =
+    let js = cx.js; let ak = act.h.aux & u32 255
+    if ak == u32 ACT_CFN then
+      let sp = (ptr CFnSpec) (act.state)
+      if int (sp.nargs) != nargs or sp.jit_ok == u8 0 then return 0 end
+      var (arr int 8) tags = zero
+      var (arr i8 8) gdst = zero
+      var int gi = 3
+      for i in range(0, nargs) do
+        let at = int (sp.args[i]); let fi = fact(js, i)
+        var int ti = 0
+        if fi.kind == u8 K_CONST then ti = val_tag (fi.u.val) else ti = want_tag(cx, i) end
+        if ti == 0 then return 1 end
+        tags[i] = ti
+        if at == CT_F64 or at == CT_F32 then
+          if ti != TG_DBL and ti != TG_INT then return 0 end
+          gdst[i] = i8 -1
+        else if at == CT_GROW then
+          if ti != TG_GROW then return 0 end
+          gdst[i] = i8 gi; gi = gi + 2
+        else if at == CT_ACTOR then
+          if ti != TG_ACTOR then return 0 end
+          gdst[i] = i8 gi; gi = gi + 1
+        else if at == CT_CPTR then
+          if ti != TG_CPTR and ti != TG_NIL and ti != TG_GROW then return 0 end
+          gdst[i] = i8 gi; gi = gi + 1
+        else if at == CT_CSTR then
+          if ti == TG_GROW then
+            var u32 gk = u32 0; let w = want_gkind(cx, i, ref gk)
+            if w == 0 then return 1 end
+            if w < 0 or (gk & u32 255) != u32 GK_U8 then return 0 end
+          else if ti != TG_CPTR and ti != TG_NIL then return 0 end end
+          gdst[i] = i8 gi; gi = gi + 1
+        else if at == CT_BOOL then
+          if ti != TG_BOOL and ti != TG_INT and ti != TG_NIL then return 0 end
+          gdst[i] = i8 gi; gi = gi + 1
+        else if at >= CT_I8 and at <= CT_I32 then
+          if ti != TG_INT then return 0 end
+          gdst[i] = i8 gi; gi = gi + 1
+        else
+          if ti != TG_INT and ti != TG_DBL and ti != TG_CPTR then return 0 end
+          gdst[i] = i8 gi; gi = gi + 1
+        end end end end end end end
+      end
+
+      pop_slot js
+      for i in range(0, nargs) do
+        if int (sp.args[i]) == CT_GROW and (fact(js, i)).kind == u8 K_VVIEW then materialize_view(js, i) end
+      end
+      for k in range(1, 8) do
+        if js.s[k].kind == u8 K_VCLO then materialize_slot(js, k) end
+      end
+      flush js; clear_vrets js; evict_vclos_all_regs js
+
+      let real_tail = int (is_tail != 0 and js.idepth == u8 0)
+      var u8 after = u8 0
+      if real_tail == 0 then
+        if is_tail != 0 then after = live_mask_caller js else after = live_mask(js, next) end
+      end
+      for k in range(1, 3) do
+        if (u32 after & (u32 1 << k)) != u32 0 and js.s[k].kind != u8 K_CONST and js.s[k].rep == u8 REP_F then
+          box_reg(js, k)
+        end
+      end
+      var u8 sm = u8 0; var (arr Slot 8) was = zero; memcpy(was, js.s, sizeof was)
+      var u8 save_m = u8 (u32 248 & u32 after)
+      for k in range(3, 8) do
+        if (u32 save_m & (u32 1 << k)) != u32 0 and js.s[k].kind == u8 K_SHAPE and
+           int (js.s[k].tag) == TG_ACTOR and (js.s[k].u.shape >> 8) != u32 0 then
+          save_m = save_m & u8 (~(u32 1 << k))
+        end
+      end
+      void (save_window(js, extent js, save_m, ref sm, null, 0))
+
+      -- 1. Place XMM arguments f0..f(nxmm-1) in ascending order (strictly conflict-free: xi <= i == FHOME[i])
+      var int xi = 0
+      for i in range(0, nargs) do
+        let at = int (sp.args[i])
+        if at != CT_F64 and at != CT_F32 then continue () end
+        if js.s[i].kind == u8 K_CONST then
+          let dv = val_todbl (js.s[i].u.val)
+          if at == CT_F32 then
+            var f32 fv = f32 dv; var u32 u = u32 0; memcpy(ref u, ref fv, 4)
+            emit_fimm(xi, u64 u)
+          else emit_fimm(xi, val_mkdbl dv) end
+        else if js.s[i].rep == u8 REP_F then
+          let sf = int (FHOME[i])
+          if at == CT_F32 then t0 (UFF UOP_F64_TO_F32_BITS xi sf)
+          else if xi != sf then emit_fmov(xi, sf) end end
+        else
+          if tags[i] == TG_INT then t0 (UFG UOP_I2F xi i) else emit_g2f(xi, i) end
+          if at == CT_F32 then t0 (UFF UOP_F64_TO_F32_BITS xi xi) end
+        end end
+        xi = xi + 1
+      end
+
+      -- Pre-box any REP_F GPR-bound arguments before GPR moves
+      for i in range(0, nargs) do
+        if gdst[i] >= i8 0 and js.s[i].kind != u8 K_CONST and js.s[i].rep == u8 REP_F then box_reg(js, i) end
+      end
+
+      -- 2. Place GPR arguments into r3..t0 (3..8) in 3 conflict-free passes: d0 < i asc, d0 > i desc, d0 == i
+      fun emit_gpr_arg i d0 =
+        let at = int (sp.args[i]); let ti = tags[i]
+        if at == CT_GROW then
+          if js.s[i].kind == u8 K_CONST then
+            emit_movimm(d0, u64 (uintptr (as_ptr ObjGrow (js.s[i].u.val))))
+            t0 (U2 UOP_GROW_LEN (d0 + 1) d0); t0 (U2 UOP_GROW_DATA d0 d0)
+          else
+            if js.s[i].rep == u8 REP_BOX then t0 (U1 UOP_UNBOX_PTR i) end
+            if d0 < i then t0 (U2 UOP_GROW_DATA d0 i); t0 (U2 UOP_GROW_LEN (d0 + 1) i)
+            else t0 (U2 UOP_GROW_LEN (d0 + 1) i); t0 (U2 UOP_GROW_DATA d0 i) end
+          end
+        else if js.s[i].kind == u8 K_CONST then
+          let kv = js.s[i].u.val
+          if (at == CT_CPTR or at == CT_CSTR) and ti == TG_GROW and not (is_str kv) then
+            emit_movimm(d0, u64 (uintptr (as_ptr ObjGrow kv))); t0 (U2 UOP_GROW_DATA d0 d0)
+          else
+            var u64 imm = u64 0
+            if at == CT_CPTR or at == CT_CSTR then
+              imm = select(kv == V_NIL, u64 0, select(is_cptr kv, u64 (uintptr (as_cptr kv)), u64 (uintptr ((as_ptr ObjGrow kv).data))))
+            else if at == CT_ACTOR then imm = u64 (uintptr ((as_ptr ObjActor kv).state))
+            else if at == CT_BOOL then imm = select(is_int kv, u64 (int (as_int kv != 0)), u64 (int (not (is_falsy kv))))
+            else if at >= CT_I8 and at <= CT_I32 then
+              let iv = as_int kv
+              imm = select(at == CT_I8, u64 (i64 (i8 iv)), select(at == CT_U8, u64 (u8 iv),
+                    select(at == CT_I16, u64 (i64 (i16 iv)), select(at == CT_U16, u64 (u16 iv), u64 (i64 iv)))))
+            else if at == CT_I64 then
+              imm = u64 (select(is_int kv, i64 (as_int kv), select(is_cptr kv, i64 (uintptr (as_cptr kv)), i64 (val_todbl kv))))
+            else
+              let uv = select(is_int kv, u64 (u32 (as_int kv)), select(is_cptr kv, u64 (uintptr (as_cptr kv)), u64 (val_todbl kv)))
+              imm = select(at == CT_U32, u64 (u32 uv), uv)
+            end end end end end
+            emit_movimm(d0, imm)
+          end
+        else if at == CT_CPTR or at == CT_CSTR then
+          if ti == TG_NIL then emit_movimm(d0, u64 0)
+          else if ti == TG_CPTR then
+            if d0 != i then emit_mov(d0, i) end
+            t0 (U1 UOP_UNBOX_PTR d0)
+          else
+            if js.s[i].kind == u8 K_VVIEW then
+              if d0 != i then emit_mov(d0, i) end
+            else if js.s[i].rep == u8 REP_PTR then t0 (U2 UOP_GROW_DATA d0 i)
+            else
+              if d0 != i then emit_mov(d0, i) end
+              t0 (U1 UOP_UNBOX_PTR d0); t0 (U2 UOP_GROW_DATA d0 d0)
+            end end
+          end end
+        else if at == CT_ACTOR then
+          t0 (U2 UOP_ACTOR_STATE d0 i)
+        else if at == CT_BOOL then
+          t0 (U2 UOP_UNBOX_BOOL d0 i)
+        else if at == CT_I8  then t0 (U2 UOP_SX_I8 d0 i)
+        else if at == CT_U8  then t0 (U2 UOP_ZX_U8 d0 i)
+        else if at == CT_I16 then t0 (U2 UOP_SX_I16 d0 i)
+        else if at == CT_U16 then t0 (U2 UOP_ZX_U16 d0 i)
+        else if at == CT_I32 then t0 (U2 UOP_SX_I32_64 d0 i)
+        else if at == CT_U32 then
+          if ti == TG_INT then t0 (U2 UOP_ZX_U32_64 d0 i)
+          else t0 (U2 UOP_UNBOX_U64_NUM d0 i); t0 (U2 UOP_ZX_U32_64 d0 d0) end
+        else if at == CT_I64 then
+          if js.s[i].rep == u8 REP_INT then t0 (U2 UOP_SX_I32_64 d0 i) else t0 (U2 UOP_UNBOX_I64_NUM d0 i) end
+        else
+          if js.s[i].rep == u8 REP_INT then t0 (U2 UOP_ZX_U32_64 d0 i) else t0 (U2 UOP_UNBOX_U64_NUM d0 i) end
+        end end end end end end end end end end end end
+        nil
+      end
+
+      for i in range(0, nargs) do let d0 = int (gdst[i]); if d0 >= 0 and d0 < i  then emit_gpr_arg i d0 end end
+      for i in down(nargs, 0)  do let d0 = int (gdst[i]); if d0 > i              then emit_gpr_arg i d0 end end
+      for i in range(0, nargs) do let d0 = int (gdst[i]); if d0 == i             then emit_gpr_arg i d0 end end
+
+      -- 3. Emit SysV C call and coerce return into r0 / f0
+      let rt = int (sp.ret)
+      if rt == CT_VOID then
+        tK UOP_CALL_SYSV_V (uintptr (act.fn)); js.s[0] = typed TG_NIL
+      else if rt == CT_F64 or rt == CT_F32 then
+        tK (select(rt == CT_F64, UOP_CALL_SYSV_F, UOP_CALL_SYSV_F32)) (uintptr (act.fn))
+        js.s[0] = typed TG_DBL; js.s[0].rep = u8 REP_F
+      else
+        tK UOP_CALL_SYSV_I (uintptr (act.fn))
+        switch rt:
+          for entry in SYSV_RET_MAP do
+            case (c.name (entry.ct)) do
+              for u in entry.uops do
+                if u.ar == 2 then t0 (U2 (c.name (u.op)) 0 0)
+                else t0 (U1 (c.name (u.op)) 0) end
+              end
+              if entry.dyn_res then js.s[0] = dyn ()
+              else js.s[0] = typed (c.name (entry.tag)); js.s[0].rep = u8 (c.name (entry.rep)) end
+            end
+          end
+          default do js.s[0] = dyn () end
+        end
+      end end
+      if jit_nofacts != 0 then box_reg(js, 0); js.s[0] = dyn () end
+
+      for k in range(1, 3) do if (u32 after & (u32 1 << k)) == u32 0 then js.s[k] = dead () end end
+      for k in range(3, 8) do
+        if (u32 after & (u32 1 << k)) != u32 0 and was[k].kind == u8 K_CONST then
+          js.s[k] = was[k]
+        else if (u32 after & (u32 1 << k)) != u32 0 and was[k].kind == u8 K_SHAPE and
+                int (was[k].tag) == TG_ACTOR and (was[k].u.shape >> 8) != u32 0 then
+          emit_movimm(k, mk_ptr (actor_by_aux (was[k].u.shape)))
+          js.s[k] = mk(K_SHAPE, TG_ACTOR, was[k].u.shape, u64 0); js.s[k].rep = u8 REP_BOX
+        else js.s[k] = dead () end end
+      end
+      for k in range(8, int NREGS) do js.s[k] = dead () end
+      reload_window(js, extent js, sm, null, was, 1, 0)
+      js.last_nrets = i8 1
+      if is_tail != 0 then finish_tail_val(cx, 0) end
+      return 1
+    end
+    if ak == u32 ACT_CSTRUCT and nargs == 1 then
+      pop_slot js; flush js; prep_write(js, 0); to_box(cx, 0)
+      tGC UOP_CALL_CSTRUCT js (uintptr act) 0
+      widen_shapes(js, -1); js.s[0] = dyn (); clear_vrets js; js.last_nrets = i8 1
+      if is_tail != 0 then finish_tail_val(cx, 0) end
+      return 1
+    end
+    0
+  end
+end

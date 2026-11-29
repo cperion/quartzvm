@@ -1,0 +1,296 @@
+-- vm/bc/micro.qz — Runtime Wordcode Builder (`@micro`) & Builtin Entry Lowering
+--
+-- Uses `stable_pool ProtoPool` and `HEAP` `grow_vec`s for builders, `scoped S0` for
+-- dynamic symbol strings, `with_root` in `mb_begin`, `BC_SPEC.BC_OPS` for opcode
+-- registration, and `vm_builtin_protos` (`value.qz`) for `micro_load_builtins`.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+
+c.unit micro = do
+  use ABI.VM
+  use BC_SPEC
+  c_kit.install ()
+  include local.vm
+  include std.stdlib
+  include std.string
+
+  enum HoleIdx = [ H_NEXT = 0, H_TARGET = 1, H_BAIL = 2, H_A = 3, H_B = 4, H_C = 5, H_K64 = 6, H_K64B = 7 ]
+
+  grow_vec PbItems   = PbItem
+  grow_vec Ints      = int
+  stable_pool ProtoPool = Proto
+
+  struct MBuilder = [
+    p        = ptr Proto,
+    root_idx = u32,
+    items    = PbItems,
+    lbl_item = Ints,
+    finished = int
+  ]
+  grow_vec MBuilders = MBuilder
+
+  var MBuilders g_builders = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
+  var ProtoPool g_mprotos  = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
+  var (ptr ObjGrow) g_micro_roots = null
+
+  fun req_int(v, what) = c.within do
+    let vv = v; let wv = what
+    if not (is_int vv) then vm_error("micro: expected int for %s", wv) end
+    int (as_int vv)
+  end
+
+  fun req_str_buf(v, dst, cap, what) = c.within do
+    let vv = v; let dp = dst; let cv = cap; let wv = what
+    if not (is_str vv) then vm_error("micro: expected string for %s", wv) end
+    let g = as_ptr ObjGrow vv
+    var usize n = usize (g.len)
+    if n >= cv then n = cv - usize 1 end
+    if n > usize 0 then memcpy(dp, g.data, n) end
+    dp[n] = char 0
+    nil
+  end
+
+  fun get_b v = c.within do
+    let id = req_int(v, "builder")
+    if id < 0 or id >= int (g_builders.len) or g_builders.data[id].finished != 0 then
+      vm_error("micro: invalid or finished builder %d", id)
+    end
+    ref (g_builders.data[id])
+  end
+
+  fun add_item(b, op, a, kind, lbl) = c.within do
+    let bp = b; let opv = op; let av = a; let kv = kind; let lv = lbl
+    var PbItem it = [ op = opv, a = av, kind = kv, lbl = lv, is_long = 0, pos = u32 0 ]
+    if kv == ARG_I and (av < i32 (-128) or av > i32 127) then
+      if av < i32 (-32768) or av > i32 32767 then vm_error("micro: immediate %d out of range (use const)", int av) end
+      it.is_long = 1
+    end
+    if kv == ARG_U and (av < i32 0 or av > i32 255) then
+      if av < i32 0 or av > i32 65535 then vm_error("micro: operand %d out of range", int av) end
+      it.is_long = 1
+    end
+    bp.items:push it
+    nil
+  end
+
+  static fun mb_begin(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    var (arr char 40) nm = zero
+    req_str_buf(a[0], nm, sizeof nm, "name")
+    let nargs = req_int(a[1], "nargs")
+    if nargs < 0 or nargs > 8 then vm_error("micro: nargs %d out of range (0..8)", nargs) end
+    let p = g_mprotos:alloc ()
+    memset(p, 0, sizeof Proto)
+    memcpy(p.name, nm, sizeof (p.name))
+    p.nargs = u8 nargs
+    p.closure = closure_new p
+
+    var (arr Val 2) rv = [ mk_ptr (p.closure), V_NIL ]
+    var GcRoots rcg = [ regs = rv, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    var u32 ridx = 0
+    if roots != null then
+      with_root (ref rcg):
+        let cg = grow_new(u8 GK_VAL, u32 16, null, roots)
+        rv[1] = mk_ptr cg
+        ridx = g_micro_roots.len
+        grow_push_raw(mk_ptr g_micro_roots, rv[1], roots)
+        grow_push_raw(mk_ptr g_micro_roots, rv[0], roots)
+      end
+    else
+      let cg = grow_new(u8 GK_VAL, u32 16, null, null)
+      ridx = g_micro_roots.len
+      grow_push_raw(mk_ptr g_micro_roots, mk_ptr cg, null)
+      grow_push_raw(mk_ptr g_micro_roots, rv[0], null)
+    end
+
+    var MBuilder b = zero
+    b.p            = p
+    b.root_idx     = ridx
+    b.items.stk    = i32 (-1)
+    b.lbl_item.stk = i32 (-1)
+    let id = int (g_builders.len)
+    g_builders:push b
+    mk_int (i32 id)
+  end
+
+  static fun mb_proto(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    mk_ptr (b.p.closure)
+  end
+
+  static fun mb_nlocals(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    let nl = req_int(a[1], "nlocals")
+    if nl < 0 or nl > 255 then vm_error("micro: nlocals %d out of range (0..255)", nl) end
+    b.p.nlocals = u8 nl
+    V_NIL
+  end
+
+  static fun mb_const(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let b = get_b (a[0])
+    let cgv = ((ptr Val) (g_micro_roots.data))[b.root_idx]
+    let cg = as_ptr ObjGrow cgv
+    let vals = (ptr Val) (cg.data)
+    for i in range(u32 0, cg.len) do
+      if vals[i] == a[1] then return mk_int (i32 i) end
+    end
+    if cg.len >= u32 65535 then vm_error "micro: constant pool overflow" end
+    let idx = cg.len
+    grow_push_raw(cgv, a[1], roots)
+    mk_int (i32 idx)
+  end
+
+  static fun mb_sym(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    if is_int (a[0]) then return a[0] end
+    if not (is_str (a[0])) then vm_error "micro: sym expects string or int" end
+    let g = as_ptr ObjGrow (a[0])
+    var u32 id = 0
+    scoped S0:
+      let p = slice_on S0 char (i32 (g.len + u32 1))
+      if g.len > u32 0 then memcpy(p, g.data, usize (g.len)) end
+      p[g.len] = char 0
+      id = sym_intern p
+    end
+    mk_int (i32 id)
+  end
+
+  static fun mb_label(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    let id = int (b.lbl_item.len)
+    b.lbl_item:push (-1)
+    mk_int (i32 id)
+  end
+
+  static fun mb_bind(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    let l = req_int(a[1], "label")
+    if l < 0 or l >= int (b.lbl_item.len) or b.lbl_item.data[l] >= 0 then
+      vm_error("micro: invalid or duplicate label %d", l)
+    end
+    b.lbl_item.data[l] = int (b.items.len)
+    V_NIL
+  end
+
+  static fun mb_op(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    let opc = req_int(a[1], "opcode")
+    let arg = req_int(a[2], "arg")
+    if opc < 0 or opc >= BC__COUNT or int (bc_base[opc]) != opc then vm_error("micro: bad opcode %d", opc) end
+    let bi = ref (bc_info[opc])
+    if bi.banked != u8 0 then vm_error("micro: opcode %s is banked (use opr)", bi.name) end
+    if int (bi.kind) == ARG_J then vm_error("micro: opcode %s is a jump (use jmp)", bi.name) end
+    add_item(b, opc, i32 arg, int (bi.kind), -1)
+    V_NIL
+  end
+
+  static fun mb_opr(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    let opc = req_int(a[1], "opcode")
+    let reg = req_int(a[2], "reg")
+    let arg = req_int(a[3], "arg")
+    if opc < 0 or opc >= BC__COUNT or int (bc_base[opc]) != opc then vm_error("micro: bad opcode %d", opc) end
+    let bi = ref (bc_info[opc])
+    if bi.banked == u8 0 then vm_error("micro: opcode %s is not banked (use op)", bi.name) end
+    if reg < 0 or reg >= 8 then vm_error("micro: register r%d out of range (0..7)", reg) end
+    add_item(b, opc + reg, i32 arg, int (bi.kind), -1)
+    V_NIL
+  end
+
+  static fun mb_jmp(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    let opc = req_int(a[1], "opcode")
+    let l   = req_int(a[2], "label")
+    if opc != BC_JMP and opc != BC_JF and opc != BC_JT then vm_error("micro: bad jump opcode %d", opc) end
+    if l < 0 or l >= int (b.lbl_item.len) then vm_error("micro: bad label %d", l) end
+    add_item(b, opc, i32 0, ARG_J, l)
+    V_NIL
+  end
+
+  static fun mb_finish(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    if b.items.len == i32 0 then vm_error "micro: empty function" end
+    for j in range(i32 0, b.lbl_item.len) do
+      if b.lbl_item.data[j] < 0 then vm_error("micro: unbound label %d", int j) end
+    end
+    var (ptr u16) code = null
+    var u32 ncode = 0
+    pb_layout(b.items.data, int (b.items.len), b.lbl_item.data, int (b.lbl_item.len), ref code, ref ncode)
+
+    let p = b.p
+    p.code = code; p.ncode = ncode
+    let cgv = ((ptr Val) (g_micro_roots.data))[b.root_idx]
+    let cg = as_ptr ObjGrow cgv
+    if cg.len > u32 0 then
+      p.consts = (ptr Val) (calloc(usize (cg.len), sizeof Val))
+      oom_check (p.consts)
+      memcpy(p.consts, cg.data, usize (cg.len) * sizeof Val)
+      p.nconsts = cg.len
+    end
+    asm_register_proto p
+
+    ((ptr Val) (g_micro_roots.data))[b.root_idx] = V_NIL
+    ((ptr Val) (g_micro_roots.data))[b.root_idx + u32 1] = V_NIL
+    b.items:free ()
+    b.lbl_item:free ()
+    b.finished = 1
+    mk_ptr (p.closure)
+  end
+
+  export fun micro_init(): ptr ObjTable =
+    let t = table_new_unrooted ()
+    g_micro_roots = grow_new(u8 GK_VAL, u32 32, null, null)
+    vm_set_field(t, "_roots", mk_ptr g_micro_roots)
+    for op in BC_SPEC.BC_OPS do
+      if op.name != "EXT" then
+        vm_set_field(t, op.name, mk_int (lit(int, "BC_" .. op.name)))
+      end
+    end
+    for gk in [ ["GK_EMPTY", GK_EMPTY], ["GK_U8", GK_U8], ["GK_I32", GK_I32], ["GK_F64", GK_F64], ["GK_VAL", GK_VAL] ] do
+      vm_set_field(t, gk[0], mk_int (gk[1]))
+    end
+    for b in [
+      [ name = "begin",   nargs = 2, fn = mb_begin   ],
+      [ name = "proto",   nargs = 1, fn = mb_proto   ],
+      [ name = "nlocals", nargs = 2, fn = mb_nlocals ],
+      [ name = "const",   nargs = 2, fn = mb_const   ],
+      [ name = "sym",     nargs = 1, fn = mb_sym     ],
+      [ name = "label",   nargs = 1, fn = mb_label   ],
+      [ name = "bind",    nargs = 2, fn = mb_bind    ],
+      [ name = "op",      nargs = 3, fn = mb_op      ],
+      [ name = "opr",     nargs = 4, fn = mb_opr     ],
+      [ name = "jmp",     nargs = 3, fn = mb_jmp     ],
+      [ name = "finish",  nargs = 1, fn = mb_finish  ]
+    ] do
+      vm_set_field(t, b.name, mk_ptr (vm_mk_builtin("@micro." .. b.name, b.nargs, BuiltinFn (b.fn), 0)))
+    end
+    t
+  end
+
+  export fun micro_load_builtins(): void =
+    var int nb = 0
+    let ps = vm_builtin_protos (ref nb)
+    for i in range(0, nb) do
+      let p = ps[i]
+      var (arr u64 8) hv = zero
+      hv[H_A] = u64 (p.nargs)
+      hv[H_K64] = u64 (uintptr (p.cfunc))
+      p.entry = jit_emit_raw(0, lit(int, "UOP_CALL_C"), hv, null, null)
+    end
+  end
+end
+
+write_cli_unit micro

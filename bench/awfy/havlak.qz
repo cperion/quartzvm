@@ -23,7 +23,7 @@ end
 
 -- ---- som.Vector ----
 let VEC_INIT = 10
-meta Vector = def
+type Vector = def
   fun new(cls, size) =
     let cap = if size == nil then 0 else size end
     let st = if cap > 0 then grow.val (cap + 1) else nil end
@@ -124,7 +124,7 @@ meta Vector = def
 end
 
 -- ---- som.Set / som.IdentitySet ----
-meta Set = def
+type Set = def
   fun new(cls, size) =
     let sz = if size == nil then 10 else size end
     cls [items = Vector:new sz]
@@ -144,7 +144,7 @@ meta Set = def
 end
 
 -- ---- som.IdentityDictionary ----
-meta IdEntry = def
+type IdEntry = def
   fun new(cls, h, key, value, next) =
     cls [hash = h, key = key, value = value, next = next]
   end
@@ -153,7 +153,7 @@ meta IdEntry = def
   end
 end
 
-meta IdentityDictionary = def
+type IdentityDictionary = def
   fun new(cls, size) =
     let cap = if size == nil then 16 else size end
     cls [buckets = grow.val (cap + 1), cap = cap, size = 0]
@@ -274,7 +274,7 @@ let BB_IRREDUCIBLE = 4
 let UNVISITED       = 2147483647
 let MAXNONBACKPREDS = 32768
 
-meta BasicBlock = def
+type BasicBlock = def
   fun new(cls, name) =
     cls [name = name, in_edges = Vector:new 2, out_edges = Vector:new 2]
   end
@@ -294,7 +294,7 @@ fun new_edge(cfg, from_name, to_name) =
   obj
 end
 
-meta ControlFlowGraph = def
+type ControlFlowGraph = def
   fun new cls =
     cls [start_node = nil, basic_block_map = Vector:new nil, edge_list = Vector:new nil]
   end
@@ -316,7 +316,7 @@ meta ControlFlowGraph = def
   fun get_basic_blocks self = self.basic_block_map
 end
 
-meta SimpleLoop = def
+type SimpleLoop = def
   fun new(cls, bb, is_reducible) =
     let bbs = Set:new nil
     if bb != nil then bbs:add bb end
@@ -347,7 +347,7 @@ meta SimpleLoop = def
   end
 end
 
-meta LoopStructureGraph = def
+type LoopStructureGraph = def
   fun new cls =
     let loops = Vector:new nil
     let root = SimpleLoop:new(nil, true)
@@ -383,7 +383,7 @@ meta LoopStructureGraph = def
   fun num_loops self = self.loops:size()
 end
 
-meta UnionFindNode = def
+type UnionFindNode = def
   fun new cls = cls [dfs_number = 0, parent = nil, bb = nil, lp = nil]
   fun init_node(self, bb, dfs_number) =
     self.parent = self
@@ -408,7 +408,7 @@ meta UnionFindNode = def
   end
 end
 
-meta HavlakLoopFinder = def
+type HavlakLoopFinder = def
   fun new(cls, cfg, lsg) =
     cls [
       cfg = cfg,
@@ -579,7 +579,7 @@ meta HavlakLoopFinder = def
   end
 end
 
-meta LoopTesterApp = def
+type LoopTesterApp = def
   fun new cls =
     let cfg = ControlFlowGraph:new()
     let lsg = LoopStructureGraph:new()

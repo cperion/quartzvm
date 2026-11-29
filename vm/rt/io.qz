@@ -1,0 +1,338 @@
+-- vm/rt/io.qz — `@.io` file I/O, byte buffers, strings, LE readers, bitops & `@.args`
+--
+-- Uses `scoped S0` temp byte buffers, `with_file`, and `with_unlink` for atomic
+-- sibling-temp-file `write` (`rename`) so temp files and FILE* handles are always
+-- cleaned up on both normal exit and `vm_error` / `vm_longjmp`.
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+c.unit io_mod = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdlib
+  include std.string
+  include std.unistd
+
+  grow_vec Chars = char
+
+  var int g_script_argc = 0
+  var (ptr (ptr char)) g_script_argv = null
+  var u64 io_write_seq = 0
+
+  fun as_i64_arg v = select(is_int v, i64 (as_int v), i64 (val_todbl v))
+
+  fun reg_builtins tbl prefix specs =
+    for s in specs do
+      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), if s.world == true then 0 else 1 end)))
+    end
+  end
+
+  export fun vm_set_args(argc: int, argv: ptr (ptr char)): void =
+    g_script_argc = argc; g_script_argv = argv
+  end
+
+  fun as_u8_grow(v, what) = c.within do
+    let vv = v; let wv = what
+    if not (is_obj vv OBJ_GROW) then vm_error("%s: expected string or byte buffer", wv) end
+    let g = as_ptr ObjGrow vv
+    if g.h.aux == GK_EMPTY then grow_widen(g, u8 GK_U8, null) end
+    if g.h.aux != GK_U8 then vm_error("%s: expected u8 buffer / string", wv) end
+    g
+  end
+
+  static fun io_buf_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n; (void)r;"
+    mk_ptr (grow_new(u8 GK_U8, 256, g_string_meta, null))
+  end
+
+  export fun io_append_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let dst = as_u8_grow(a[0], "@.io.append")
+    let src = as_u8_grow(a[1], "@.io.append")
+    if src.len > 0 then
+      grow_reserve(dst, dst.len + src.len, null)
+      memcpy((ptr u8) (dst.data) + dst.len, src.data, usize (src.len))
+      dst.len = dst.len + src.len
+      ((ptr u8) (dst.data))[dst.len] = 0
+    end
+    a[0]
+  end
+
+  export fun io_append_byte_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let dst = as_u8_grow(a[0], "@.io.append_byte")
+    if not (is_int (a[1])) then vm_error "@.io.append_byte: expected int" end
+    grow_reserve(dst, dst.len + 1, null)
+    ((ptr u8) (dst.data))[dst.len] = u8 (as_int (a[1]))
+    dst.len = dst.len + 1
+    ((ptr u8) (dst.data))[dst.len] = 0
+    a[0]
+  end
+
+  static fun io_append_slice_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let dst = as_u8_grow(a[0], "@.io.append_slice")
+    let src = as_u8_grow(a[1], "@.io.append_slice")
+    let off = as_i64_arg (a[2]); let len = as_i64_arg (a[3])
+    if off < 0 or len < 0 or u64 (off + len) > u64 (src.len) then vm_error "@.io.append_slice: out of bounds" end
+    if len > 0 then
+      grow_reserve(dst, dst.len + u32 len, null)
+      memcpy((ptr u8) (dst.data) + dst.len, (ptr u8) (src.data) + off, usize len)
+      dst.len = dst.len + u32 len
+      ((ptr u8) (dst.data))[dst.len] = 0
+    end
+    a[0]
+  end
+
+  static fun io_read_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let p = as_u8_grow(a[0], "@.io.read")
+    var (ptr ObjGrow) g = null
+    scoped S0:
+      var pbuf = grow_on S0 Chars (i32 (p.len) + i32 1)
+      pbuf:push_slice((ptr char) (p.data), i32 (p.len))
+      let path = pbuf:cstr ()
+      with_file path "rb":
+        if fp == null then vm_error "@.io.read: cannot open file" end
+        fseek(fp, 0, SEEK_END)
+        let sz = ftell fp
+        fseek(fp, 0, SEEK_SET)
+        g = grow_new(u8 GK_U8, select(sz > 0, u32 sz, u32 1), g_string_meta, null)
+        if sz > 0 then
+          if fread(g.data, 1, usize sz, fp) != usize sz then vm_error "@.io.read: read failed" end
+          g.len = u32 sz
+          ((ptr u8) (g.data))[g.len] = 0
+        end
+      end
+    end
+    mk_ptr g
+  end
+
+  static fun io_write_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let p = as_u8_grow(a[0], "@.io.write")
+    let b = as_u8_grow(a[1], "@.io.write")
+    scoped S0:
+      var pbuf = grow_on S0 Chars (i32 (p.len) + i32 1)
+      pbuf:push_slice((ptr char) (p.data), i32 (p.len))
+      let path = pbuf:cstr ()
+      var tbuf = grow_on S0 Chars (i32 (p.len) + i32 48)
+      tbuf:resize_zero (i32 (p.len) + i32 48)
+      snprintf(tbuf.data, usize (tbuf.cap), "%s.%d.%lld.tmp", path, getpid (), llong (atomic.add(io_write_seq, 1)))
+      let tmp = cstr (tbuf.data)
+      var cstr tmp_unlink = tmp
+      with_unlink (ref tmp_unlink):
+        with_file tmp "wbx":
+          if fp == null then vm_error "@.io.write: cannot open file" end
+          if b.len > 0 and fwrite(b.data, 1, usize (b.len), fp) != usize (b.len) then
+            vm_error "@.io.write: write failed"
+          end
+        end
+        if rename(tmp, path) != 0 then vm_error "@.io.write: rename failed" end
+        tmp_unlink = null
+      end
+    end
+    V_NIL
+  end
+
+  static fun io_eprint_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let s = as_u8_grow(a[0], "@.io.eprint")
+    if s.len != 0 then fwrite(s.data, 1, usize (s.len), stderr) end
+    fputc(10, stderr)
+    V_NIL
+  end
+
+  static fun io_exit_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    exit (select(is_int (a[0]), int (as_int (a[0])), 1))
+    V_NIL
+  end
+
+  static fun io_str_find_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let hay = as_u8_grow(a[0], "@.io.str_find")
+    let ndl = as_u8_grow(a[1], "@.io.str_find")
+    var i32 st = select(is_int (a[2]), as_int (a[2]), i32 0)
+    if st < 0 then st = 0 end
+    if u32 st > hay.len then return mk_int (-1) end
+    if ndl.len == 0 then return mk_int st end
+    if ndl.len > hay.len - u32 st then return mk_int (-1) end
+    let h = (ptr (const u8)) (hay.data)
+    let p = (ptr (const u8)) (ndl.data)
+    let lim = hay.len - ndl.len
+    for i in range(u32 st, lim + 1) do
+      if h[i] == p[0] and memcmp(h + i, p, usize (ndl.len)) == 0 then return mk_int (i32 i) end
+    end
+    mk_int (-1)
+  end
+
+  static fun io_str_sub_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let s = as_u8_grow(a[0], "@.io.str_sub")
+    var i64 st = as_i64_arg (a[1])
+    var i64 ln = as_i64_arg (a[2])
+    if st < 0 then st = 0 end
+    if u64 st >= u64 (s.len) or ln <= 0 then return mk_ptr (grow_from_str("", 0, null)) end
+    if u64 (st + ln) > u64 (s.len) then ln = i64 (s.len) - st end
+    mk_ptr (grow_from_str(cstr (s.data) + st, u32 ln, null))
+  end
+
+  static fun io_str_replace_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let s   = as_u8_grow(a[0], "@.io.str_replace")
+    let pat = as_u8_grow(a[1], "@.io.str_replace")
+    let rep = as_u8_grow(a[2], "@.io.str_replace")
+    if pat.len == 0 then return a[0] end
+    let out = grow_new(u8 GK_U8, s.len + 16, g_string_meta, null)
+    let h = (ptr (const u8)) (s.data)
+    let p = (ptr (const u8)) (pat.data)
+    var u32 i = 0
+    for i < s.len do
+      if i + pat.len <= s.len and h[i] == p[0] and memcmp(h + i, p, usize (pat.len)) == 0 then
+        if rep.len != 0 then
+          grow_reserve(out, out.len + rep.len, null)
+          memcpy((ptr u8) (out.data) + out.len, rep.data, usize (rep.len))
+          out.len = out.len + rep.len
+        end
+        i = i + pat.len
+      else
+        grow_reserve(out, out.len + 1, null)
+        ((ptr u8) (out.data))[out.len] = h[i]
+        out.len = out.len + 1; i = i + 1
+      end
+    end
+    ((ptr u8) (out.data))[out.len] = 0
+    mk_ptr out
+  end
+
+  static fun io_to_int_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    if is_int (a[0]) then return a[0] end
+    if is_dbl (a[0]) then return mk_int (i32 (val_todbl (a[0]))) end
+    let s = as_u8_grow(a[0], "@.io.to_int")
+    var (arr char 64) buf = undef
+    let l = select(s.len < 63, s.len, u32 63)
+    if l != 0 then memcpy(buf, s.data, usize l) end
+    buf[l] = 0
+    mk_int (i32 (strtol(buf, null, 0)))
+  end
+
+  static fun io_to_upper_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let s = as_u8_grow(a[0], "@.io.to_upper")
+    let o = grow_new(u8 GK_U8, s.len + 1, g_string_meta, null)
+    for i in range(u32 0, s.len) do
+      let ch = ((ptr u8) (s.data))[i]
+      ((ptr u8) (o.data))[i] = select(ch >= 97 and ch <= 122, u8 (ch - 32), ch)
+    end
+    o.len = s.len
+    ((ptr u8) (o.data))[o.len] = 0
+    mk_ptr o
+  end
+
+  static fun io_cstr_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let s = as_u8_grow(a[0], "@.io.cstr")
+    let off = u64 (as_i64_arg (a[1]))
+    if off >= u64 (s.len) then return mk_ptr (grow_from_str("", 0, null)) end
+    let d = (ptr (const u8)) (s.data) + off
+    let maxl = s.len - u32 off
+    var u32 l = 0
+    for l < maxl and d[l] != 0 do l = l + 1 end
+    mk_ptr (grow_from_str(cstr d, l, null))
+  end
+
+  static fun io_hash_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let s = as_u8_grow(a[0], "@.io.hash")
+    var u32 h = lit(u32, "2166136261u")
+    let d = (ptr (const u8)) (s.data)
+    for i in range(u32 0, s.len) do
+      h = (h ^ u32 (d[i])) * lit(u32, "16777619u")
+    end
+    mk_int (i32 (h & lit(u32, "0x7FFFFFFFu")))
+  end
+
+  let BUILTIN_PARAMS = [ "a", "n", "r" ]
+  let BUILTIN_TYPES  = [ ptr Val, int, ptr GcRoots ]
+  fun def_builtin name body =
+    c.fn_decl(name, BUILTIN_PARAMS, BUILTIN_TYPES, Val, [ link = "", attrs = "", cname = nil ], fun ps do
+      c.raw.stmt "(void)a; (void)n; (void)r;"
+      body (ps[0]) (ps[1]) (ps[2])
+    end)
+  end
+
+  fun unrolled_read_le g off nb = c.within do
+    if off < 0 or u64 (off + nb) > u64 (g.len) then vm_error "@.io: binary read out of bounds" end
+    let p = (ptr (const u8)) (g.data) + off
+    var acc = u64 (p[nb - 1])
+    var k = nb - 2
+    for k >= 0 do acc = (acc << 8) | u64 (p[k]); k = k - 1 end
+    acc
+  end
+
+  let IO_LE_SPECS = [
+    [ name = "u16", nb = 2, box = do(v) mk_int (i32 v) ],
+    [ name = "u32", nb = 4, box = do(v) (let x = u32 v in select(x <= u32 INT32_MAX, mk_int (i32 x), val_mkdbl (f64 x)) end) ],
+    [ name = "i32", nb = 4, box = do(v) mk_int (i32 (u32 v)) ],
+    [ name = "u64", nb = 8, box = do(v) select(v <= u64 INT32_MAX, mk_int (i32 v), val_mkdbl (f64 v)) ],
+    [ name = "i64", nb = 8, box = do(v) (let x = i64 v in select(x >= i64 INT32_MIN and x <= i64 INT32_MAX, mk_int (i32 x), val_mkdbl (f64 x)) end) ]
+  ]
+  let io_extra_fns = grow ()
+  for sp in IO_LE_SPECS do
+    let f = def_builtin ("io_" .. sp.name .. "_fn") (fun a n r do
+      let v = unrolled_read_le (as_u8_grow(a[0], sp.name)) (as_i64_arg (a[1])) (sp.nb)
+      sp.box v
+    end)
+    io_extra_fns:push [ name = sp.name, nargs = 2, fn = f ]
+  end
+
+  let IO_BIT_SPECS = [
+    [ name = "band", op = do(x, y) x & y ],
+    [ name = "bor",  op = do(x, y) x | y ],
+    [ name = "bxor", op = do(x, y) x ^ y ],
+    [ name = "bshl", op = do(x, y) x << (y & 31) ],
+    [ name = "bshr", op = do(x, y) x >> (y & 31) ]
+  ]
+  for bs in IO_BIT_SPECS do
+    let f = def_builtin ("io_" .. bs.name .. "_fn") (fun a n r do
+      mk_int (i32 (bs.op(u32 (as_int (a[0])), u32 (as_int (a[1])))))
+    end)
+    io_extra_fns:push [ name = bs.name, nargs = 2, fn = f ]
+  end
+
+  export fun io_init(dot: ptr ObjTable): void =
+    let io = table_new_unrooted ()
+    reg_builtins io "@.io." [
+      [ name = "buf",          nargs = 0, fn = io_buf_fn ],
+      [ name = "append",       nargs = 2, fn = io_append_fn ],
+      [ name = "append_byte",  nargs = 2, fn = io_append_byte_fn ],
+      [ name = "append_slice", nargs = 4, fn = io_append_slice_fn ],
+      [ name = "read",         nargs = 1, fn = io_read_fn,   world = true ],
+      [ name = "write",        nargs = 2, fn = io_write_fn,  world = true ],
+      [ name = "eprint",       nargs = 1, fn = io_eprint_fn, world = true ],
+      [ name = "exit",         nargs = 1, fn = io_exit_fn,   world = true ],
+      [ name = "str_find",     nargs = 3, fn = io_str_find_fn ],
+      [ name = "str_sub",      nargs = 3, fn = io_str_sub_fn ],
+      [ name = "str_replace",  nargs = 3, fn = io_str_replace_fn ],
+      [ name = "to_int",       nargs = 1, fn = io_to_int_fn ],
+      [ name = "to_upper",     nargs = 1, fn = io_to_upper_fn ],
+      [ name = "cstr",         nargs = 2, fn = io_cstr_fn ],
+      [ name = "hash",         nargs = 1, fn = io_hash_fn ]
+    ]
+    reg_builtins io "@.io." io_extra_fns
+    vm_set_field(dot, "io", mk_ptr io)
+
+    let argv_g = grow_new(u8 GK_VAL, select(g_script_argc > 0, u32 g_script_argc, u32 1), null, null)
+    for i in range(0, g_script_argc) do
+      grow_push_raw(mk_ptr argv_g, mk_ptr (grow_from_str(g_script_argv[i], u32 (strlen (g_script_argv[i])), null)), null)
+    end
+    vm_set_field(dot, "args", mk_ptr argv_g)
+  end
+end
+
+write_cli_unit [ name = "io", text = io_mod.text, write = io_mod.write ]

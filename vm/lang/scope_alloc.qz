@@ -1,0 +1,461 @@
+-- vm/lang/scope_alloc.qz — Escape Analysis, Destination Specialization & Versioning
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.lang_spec
+
+fun emit_lang_scope_alloc () = c.within do
+  enum SaCtx = [ SC_HARM = 0, SC_ESC = 1, SC_RET = 2, SC_BIND = 3, SC_ARG = 4 ]
+
+  fun sa_tstack f = c.within do select(fn_of(f).sa_D == 1, 1, 0) end
+
+  static fun fn_ref(f: i32, line: int): i32 =
+    let i32 vid = L.vars.len
+    let v = L.vars:alloc ()
+    snprintf(v.name, 48, "%s", fn_of(f).name)
+    v.kind = V_NONE; v.sfn = f
+    v.fn = NO_ID; v.type = NO_ID; v.next = NO_ID; v.pv = NO_ID; v.sa_head = NO_ID
+    let n = mk(N_VAR, line); nd(n).vr = vid
+    n
+  end
+
+  static fun sa_within(f: i32, vs: int, ss: int): int =
+    var int x = vs
+    let fp = fn_of f
+    for x != 0 do
+      if x == ss then return 1 end
+      x = int (fp.sa_scpar[x])
+    end
+    0
+  end
+
+  static fun sa_var_ok(v: i32): int =
+    if v == NO_ID then return 0 end
+    let vp = vr v
+    int (vp.kind == V_LOCAL and vp.boxed == 0 and vp.sa_gen == fn_of(L.sa_f).sa_gen)
+  end
+
+  static fun sa_declare(v: i32): void =
+    if v == NO_ID then return end
+    let vp = vr v
+    let sgen = fn_of(L.sa_f).sa_gen
+    if vp.kind != V_LOCAL or vp.sa_gen == sgen then return end
+    vp.sa_gen = sgen; vp.sa_sc = L.sa_cursc; vp.sa_head = NO_ID
+  end
+
+  static fun sa_add(v: i32, st: i32): void =
+    var i32 cur_lk = vr(v).sa_head
+    for cur_lk >= i32 0 do
+      let lk = L.sa_links[cur_lk]
+      if lk.site == st then return end
+      cur_lk = lk.next
+    end
+    push_sa_site(v, st)
+    L.sa_changed = 1
+  end
+
+  static fun sa_set(fl: ptr u8): void =
+    if fl[0] == u8 0 then fl[0] = u8 1; L.sa_changed = 1 end
+  end
+
+  static fun sa_param_esc(callee: i32, i: int): int =
+    if callee == NO_ID or i >= 8 or i >= fn_of(callee).nparams then return 1 end
+    if sa_ready callee == 0 then return 1 end
+    int (fn_of(callee).sa_pesc[i])
+  end
+
+  static fun sa_mark(st: i32, ctx: int, v: i32, callee: i32, i: int): void =
+    let stp = nd st
+    switch ctx:
+      case SC_ESC do sa_set(ref (stp.sa_esc)) end
+      case SC_RET do sa_set(ref (stp.sa_ret)) end
+      case SC_BIND:
+        if sa_var_ok v == 0 then sa_set(ref (stp.sa_esc)); return end
+        sa_add(v, st)
+        if sa_within(L.sa_f, vr(v).sa_sc, stp.sa_sc) == 0 then sa_set(ref (stp.sa_out)) end
+      end
+      case SC_ARG do if sa_param_esc(callee, i) != 0 then sa_set(ref (stp.sa_esc)) end end
+      default do nil end
+    end
+  end
+
+  static fun sa_mark_var(w: i32, ctx: int, v: i32, callee: i32, i: int): void =
+    if w == NO_ID or vr(w).sa_gen != fn_of(L.sa_f).sa_gen then return end
+    var i32 cur_lk = vr(w).sa_head
+    for cur_lk >= i32 0 do
+      let lk = L.sa_links[cur_lk]
+      sa_mark(lk.site, ctx, v, callee, i)
+      cur_lk = lk.next
+    end
+  end
+
+  static fun sa_apply(e: i32, ctx: int, v: i32, callee: i32, i: int): void =
+    if e == NO_ID or ctx == SC_HARM then return end
+    let ep = nd e
+    let sgen = fn_of(L.sa_f).sa_gen
+    switch (ep.k):
+      case(N_OBJ, N_ARR, N_CALL):
+        if ep.sa_gen == sgen and ep.sa_site != u8 0 then sa_mark(e, ctx, v, callee, i) end
+      end
+      case N_VAR do sa_mark_var(ep.vr, ctx, v, callee, i) end
+      case N_IF do sa_apply(ep.b, ctx, v, callee, i); sa_apply(ep.c_, ctx, v, callee, i) end
+      case N_SEQ do if ep.n > 0 then sa_apply(L.kids[ep.koff + ep.n - 1], ctx, v, callee, i) end end
+      case(N_LETIN, N_MLETIN) do sa_apply(ep.b, ctx, v, callee, i) end
+      case(N_AND, N_OR) do sa_apply(ep.a, ctx, v, callee, i); sa_apply(ep.b, ctx, v, callee, i) end
+      case N_TUPLE do for j in range(0, ep.n) do sa_apply(L.kids[ep.koff + j], ctx, v, callee, i) end end
+      case N_LOOP do for j in range(0, ep.nvars) do sa_mark_var(L.vids[ep.voff + j], ctx, v, callee, i) end end
+      default do nil end
+    end
+  end
+
+  static fun sa_esc(e: i32): void =
+    sa_apply(e, SC_ESC, NO_ID, NO_ID, 0)
+  end
+
+  static fun sa_bind(v: i32, e: i32): void =
+    if v == NO_ID or vr(v).kind == V_NONE then return end
+    sa_apply(e, SC_BIND, v, NO_ID, 0)
+  end
+
+  static fun sa_site(nid: i32): void =
+    let np = nd nid
+    let sgen = fn_of(L.sa_f).sa_gen
+    if np.sa_gen != sgen or np.sa_site == u8 0 then L.sa_changed = 1 end
+    if np.sa_gen != sgen then
+      np.sa_gen = sgen; np.sa_esc = u8 0; np.sa_ret = u8 0; np.sa_out = u8 0; np.sa_k = u8 0
+    end
+    np.sa_site = u8 1; np.sa_sc = L.sa_cursc
+  end
+
+  static fun sa_scalar_lit(nid: i32): int =
+    if nid == NO_ID then return 0 end
+    let nk = nd(nid).k
+    int (nk == N_INT or nk == N_NUM or nk == N_NIL or nk == N_TRUE or nk == N_FALSE)
+  end
+
+  static fun sa_dest_callee(nid: i32): i32 =
+    let np = nd nid
+    let callee = np.proto
+    if callee == NO_ID or np.tail != 0 or (np.juxt != 0 and np.n > 1) or np.n != fn_of(callee).nparams or fn_of(callee).vararg != 0 then
+      return NO_ID
+    end
+    if sa_ready callee == 0 or fn_of(callee).sa_builds == 0 then return NO_ID end
+    callee
+  end
+
+  static fun sa_walk_kids(nid: i32): void =
+    each_child_id(nid, do(ch) sa_walk ch)
+  end
+
+  static fun sa_esc_kids(nid: i32): void =
+    each_child_id(nid, do(ch) sa_esc ch)
+  end
+
+  static fun sa_new_scope(): int =
+    let fp = fn_of (L.sa_f)
+    if fp.sa_nsc >= 255 then return 0 end
+    fp.sa_nsc = fp.sa_nsc + 1
+    fp.sa_scpar[fp.sa_nsc] = u8 (L.sa_cursc)
+    fp.sa_nsc
+  end
+
+  static fun sa_last(nid: i32): i32 =
+    var i32 e = nid
+    for e != NO_ID and (nd(e).k == N_SEQ or nd(e).k == N_LETIN or nd(e).k == N_MLETIN) do
+      let ep = nd e
+      if ep.k == N_SEQ then e = select(ep.n > 0, L.kids[ep.koff + ep.n - 1], NO_ID) else e = ep.b end
+    end
+    e
+  end
+
+  static fun sa_walk(nid: i32): void =
+    if nid == NO_ID then return end
+    let np = nd nid
+    switch (np.k):
+      case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_META_ROOT, N_UNIT) do return end
+      case(N_VAR, N_UPV, N_CONST, N_TEMP, N_DISCARD) do return end
+      case N_FN:
+        let pf = fn_of (np.proto)
+        for i in range(i32 0, pf.upvs.len) do
+          let u = ref (pf.upvs[i])
+          if u.in_local != 0 then sa_mark_var(u.src_var, SC_ESC, NO_ID, NO_ID, 0) end
+        end
+        return
+      end
+      case(N_OBJ, N_ARR):
+        sa_site nid
+        for i in range(0, np.n) do sa_esc(L.kids[np.koff + i]) end
+        sa_walk_kids nid; return
+      end
+      case N_CALL:
+        if sa_dest_callee nid != NO_ID then sa_site nid end
+        let callee = np.proto
+        let known = int (callee != NO_ID and np.tail == 0 and np.sa_tc == u8 0 and (np.juxt == 0 or np.n <= 1) and np.n <= fn_of(callee).nparams)
+        for i in range(0, np.n) do
+          if known != 0 then sa_apply(L.kids[np.koff + i], SC_ARG, NO_ID, callee, i)
+          else sa_esc(L.kids[np.koff + i]) end
+        end
+        if nd(np.a).k != N_VAR or nd(np.a).vr == NO_ID or vr(nd(np.a).vr).kind != V_NONE then
+          sa_esc(np.a)
+        end
+        sa_walk_kids nid; return
+      end
+      case N_GETF do sa_walk_kids nid; return end
+      case N_GETI do sa_esc(np.b); sa_walk_kids nid; return end
+      case N_SETF:
+        if strcmp(np.name, "@meta") == 0 then sa_esc(np.a) end
+        sa_esc(np.b); sa_walk_kids nid; return
+      end
+      case N_SETI do sa_esc(np.b); sa_esc(np.c_); sa_walk_kids nid; return end
+      case N_PUSH do sa_esc(np.b); sa_walk_kids nid; return end
+      case N_BIN:
+        if (np.op == B_EQ or np.op == B_NE) and (sa_scalar_lit (np.a) != 0 or sa_scalar_lit (np.b) != 0) then
+          nil
+        else
+          sa_esc(np.a); sa_esc(np.b)
+        end
+        sa_walk_kids nid; return
+      end
+      case(N_NOT, N_PRINT, N_IF, N_SEQ, N_AND, N_OR, N_TUPLE) do sa_walk_kids nid; return end
+      case(N_LET, N_LETIN):
+        sa_walk(np.a)
+        sa_declare(np.vr)
+        sa_bind(np.vr, np.a)
+        if np.k == N_LETIN then sa_walk(np.b) end
+        return
+      end
+      case N_ASSIGN:
+        sa_walk(np.a)
+        if np.op == 0 then sa_bind(np.vr, np.a) else sa_esc(np.a) end
+        return
+      end
+      case(N_MLET, N_MLETIN):
+        sa_walk(np.a)
+        for i in range(0, np.nvars) do sa_declare(L.vids[np.voff + i]) end
+        if np.a != NO_ID and nd(np.a).k == N_TUPLE and nd(np.a).n >= np.nvars then
+          let ap = nd(np.a)
+          for i in range(0, np.nvars) do
+            let vid = L.vids[np.voff + i]
+            if vid != NO_ID then sa_bind(vid, L.kids[ap.koff + i]) end
+          end
+        else
+          sa_esc(np.a)
+        end
+        if np.k == N_MLETIN then sa_walk(np.b) end
+        return
+      end
+      case N_MASSIGN:
+        sa_walk(np.a)
+        let tup = int (np.a != NO_ID and nd(np.a).k == N_TUPLE and nd(np.a).n >= np.n)
+        if tup == 0 then sa_esc(np.a) end
+        for i in range(0, np.n) do
+          let lid = L.kids[np.koff + i]
+          let lp = nd lid
+          if lp.k == N_VAR then
+            if tup != 0 then sa_bind(lp.vr, L.kids[nd(np.a).koff + i]) end
+          else if lp.k == N_GETF or lp.k == N_GETI then
+            if tup != 0 then sa_esc(L.kids[nd(np.a).koff + i]) end
+            sa_walk(lp.a); if lp.k == N_GETI then sa_esc(lp.b); sa_walk(lp.b) end
+          end end
+        end
+        return
+      end
+      case N_RETURN:
+        if np.op == 1 then sa_walk(np.c_); return end
+        sa_walk(np.a)
+        if np.a != NO_ID then
+          if fn_of(L.sa_f).is_main != 0 then sa_esc(np.a) else sa_apply(np.a, SC_RET, NO_ID, NO_ID, 0) end
+        end
+        return
+      end
+      case N_LOOP:
+        if np.op == 0 then sa_walk(np.a) end
+        for i in range(0, np.n) do sa_walk(L.kids[np.koff + i]) end
+        for i in range(0, np.nvars) do
+          let vid = L.vids[np.voff + i]
+          sa_declare vid
+          if i < np.n then sa_bind(vid, L.kids[np.koff + i]) end
+        end
+        if np.op == 2 then
+          sa_walk(np.a)
+          if np.a != NO_ID and (nd(np.a).k == N_CALL or nd(np.a).k == N_TUPLE) then sa_esc(np.a) end
+        end
+        let outer = L.sa_cursc
+        let ls = sa_new_scope ()
+        if ls == 0 then fn_of(L.sa_f).sa_state = 3; return end
+        np.sa_gen = fn_of(L.sa_f).sa_gen; np.sa_sc = ls
+        L.sa_cursc = ls
+        for i in range(0, np.nivars) do sa_declare(L.vids[np.ivoff + i]) end
+        sa_declare(np.step_var); sa_declare(np.st_var)
+        sa_walk(np.b)
+        if np.nvars > 0 then
+          let last = sa_last(np.b)
+          if last != NO_ID and nd(last).k == N_TUPLE then
+            let lp = nd last
+            for i in range(0, np.nvars) do
+              if i < lp.n then sa_bind(L.vids[np.voff + i], L.kids[lp.koff + i]) end
+            end
+          else
+            sa_bind(L.vids[np.voff], np.b)
+            for i in range(1, np.nvars) do sa_esc(np.b) end
+          end
+        end
+        L.sa_cursc = outer
+        return
+      end
+      default do nil end
+    end
+    sa_esc_kids nid
+    sa_walk_kids nid
+  end
+
+  static fun sa_tail(nid: i32): void =
+    if nid == NO_ID then return end
+    let np = nd nid
+    switch (np.k):
+      case N_SEQ do if np.n > 0 then sa_tail(L.kids[np.koff + np.n - 1]) end end
+      case N_IF do sa_tail(np.b); sa_tail(np.c_) end
+      case(N_LETIN, N_MLETIN) do sa_tail(np.b) end
+      case N_RETURN do if np.op != 1 then sa_tail(np.a) end end
+      case N_CALL do if fn_of(L.sa_f).ret_type == NO_ID and fn_of(L.sa_f).is_main == 0 then np.sa_tc = u8 1 end end
+      default do nil end
+    end
+  end
+
+  static fun sa_clear_tc(nid: i32): void =
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    nd(nid).sa_tc = u8 0
+    each_child_id(nid, do(ch) sa_clear_tc ch)
+  end
+
+  static fun sa_classify(nid: i32): void =
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    let np = nd nid
+    let fp = fn_of (L.sa_f)
+    if np.sa_gen == fp.sa_gen and np.sa_site != u8 0 then
+      np.sa_k = u8 (select(np.sa_esc != u8 0, 0, select(np.sa_ret != u8 0, 2, select(np.sa_out != u8 0, 0, 1))))
+      if np.sa_k == u8 1 then fp.sa_need[np.sa_sc] = u8 1 end
+      if np.sa_k == u8 2 then fp.sa_builds = 1 end
+    end
+    each_child_id(nid, do(ch) sa_classify ch)
+  end
+
+  static fun sa_analyze(f: i32): void =
+    let fp = fn_of f
+    if fp.sa_state != 0 or fp.body == NO_ID or fp.state != 2 then return end
+    let sf = L.sa_f; let ssc = L.sa_cursc; let sch = L.sa_changed
+    L.sa_f = f; fp.sa_state = 1
+    L.sa_ctr = L.sa_ctr + 1; fp.sa_gen = L.sa_ctr
+    fp.sa_nsc = 1; fp.sa_scpar[1] = u8 0; fp.sa_builds = 0
+    for i in range(0, 256) do fp.sa_need[i] = u8 0 end
+    L.sa_cursc = 1
+    sa_clear_tc(fp.body); sa_tail(fp.body)
+    for i in range(0, fp.nparams) do
+      let p = fp.params[i]
+      if p == NO_ID or i >= 8 then continue () end
+      if fp.sa_pn[i] == NO_ID then fp.sa_pn[i] = mk(N_UNIT, fp.line) end
+      let pn = nd (fp.sa_pn[i])
+      pn.sa_gen = fp.sa_gen; pn.sa_site = u8 1; pn.sa_sc = 1
+      pn.sa_esc = u8 0; pn.sa_ret = u8 0; pn.sa_out = u8 0
+      vr(p).sa_gen = fp.sa_gen; vr(p).sa_sc = 1; vr(p).sa_head = NO_ID
+      if vr(p).kind != V_LOCAL or vr(p).boxed != 0 then pn.sa_esc = u8 1 else sa_add(p, fp.sa_pn[i]) end
+    end
+    var int it = 0
+    L.sa_changed = 1
+    for L.sa_changed != 0 and it < 50 and fp.sa_state == 1 do
+      L.sa_changed = 0; L.sa_cursc = 1; fp.sa_nsc = 1
+      sa_walk(fp.body)
+      if fp.is_main == 0 then sa_apply(fp.body, SC_RET, NO_ID, NO_ID, 0) else sa_esc(fp.body) end
+      it = it + 1
+    end
+    if fp.sa_state == 1 and L.sa_changed == 0 then
+      sa_classify(fp.body)
+      for i in range(0, fp.nparams) do
+        var u8 esc = u8 1
+        if i < 8 and fp.sa_pn[i] != NO_ID then
+          let pnp = nd (fp.sa_pn[i])
+          if pnp.sa_esc == u8 0 and pnp.sa_ret == u8 0 and pnp.sa_out == u8 0 then esc = u8 0 end
+        end
+        fp.sa_pesc[i] = esc
+      end
+      fp.sa_state = 2
+    else
+      for i in range(0, 8) do fp.sa_pesc[i] = u8 1 end
+      fp.sa_builds = 0; fp.sa_gen = 0; fp.sa_state = 3
+    end
+    L.sa_f = sf; L.sa_cursc = ssc; L.sa_changed = sch
+  end
+
+  static fun sa_ready(callee: i32): int =
+    if fn_of(callee).sa_state == 0 then sa_analyze callee end
+    int (fn_of(callee).sa_state == 2)
+  end
+
+  static fun sa_version(callee: i32, d: int): i32 =
+    let cp = fn_of callee
+    let o = select(cp.origin != NO_ID and cp.sa_D != 0, cp.origin, callee)
+    let op = fn_of o
+    if d == 0 then return o end
+    if op.sa_ver[d] != NO_ID then return op.sa_ver[d] end
+    if op.src == NO_ID or op.upvs.len != i32 0 or op.vararg != 0 or op.over_last != NO_ID or op.is_main != 0 then return NO_ID end
+    let l = new_fn (op.name)
+    let lp = fn_of l
+    lp.file = op.file; lp.line = op.line; lp.done = 1
+    lp.parent = op.parent; lp.is_lambda = op.is_lambda; lp.origin = o
+    var int fail = 0
+    activity S0:
+      var ICtx x = zero
+      x.root = o; x.owner = l
+      x.vmap = map_on S1 IdMap 16
+      x.fmap = map_on S1 IdMap 8
+      for i in range(0, op.nparams) do lp.params[i] = inst_var(ref x, op.params[i]) end
+      lp.nparams = op.nparams
+      lp.openvar = inst_var(ref x, op.openvar)
+      lp.tokvar = inst_var(ref x, op.tokvar)
+      lp.defsvar = inst_var(ref x, op.defsvar)
+      lp.self = inst_var(ref x, op.self)
+      lp.body = inst_node(ref x, op.src)
+      lp.ret_type = inst_node(ref x, op.src_ret)
+      fail = x.fail
+    end
+    if fail != 0 then lp.dead = 1; return NO_ID end
+    lower_fn l
+    lp.sa_D = d
+    op.sa_ver[d] = l
+    l
+  end
+
+  static fun sa_rewrite(nid: i32): void =
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    let np = nd nid
+    if np.k == N_CALL and np.sa_gen == fn_of(L.sa_f).sa_gen and np.sa_site != u8 0 and np.proto != NO_ID then
+      let d = select(np.sa_k == u8 1, sa_tstack (L.sa_f) + 1, select(np.sa_k == u8 2, fn_of(L.sa_f).sa_D, 0))
+      let ver = sa_version(np.proto, d)
+      if ver == NO_ID then np.sa_k = u8 0
+      else if ver != np.proto then np.proto = ver; np.a = fn_ref(ver, np.line) end end
+    end
+    each_child_id(nid, do(ch) sa_rewrite ch)
+  end
+
+  static fun sa_prepare(f: i32): void =
+    let fp = fn_of f
+    if fp.state != 2 or fp.dead != 0 or fp.proto != null or fp.sa_on != 0 then return end
+    sa_analyze f
+    if fp.sa_state != 2 then return end
+    let sf = L.sa_f
+    L.sa_f = f
+    sa_rewrite(fp.body)
+    L.sa_f = sf
+    fp.sa_on = 1
+  end
+
+  static fun sa_pass(m: i32): void =
+    if L.hk_any != 0 then return end
+    sa_prepare m
+    var i32 i = 0
+    for i < L.fns.len do sa_prepare i; i = i + 1 end
+  end
+
+  use [ sa_tstack = sa_tstack ]
+end

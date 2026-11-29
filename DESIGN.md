@@ -788,18 +788,72 @@ Quartz is designed so clean abstractions cost nothing—provided you respect thr
 3. **Scope-stack friendly locals:** short-lived tables and `grow`s that do not escape a function or loop are automatically placed on Quartz's O(1) scope stacks (`S0`/`S1`) with zero GC overhead. Avoid storing temporary scratch tables into globals or closures unnecessarily.
 4. **Verify residue, don't guess:** run `quartz emit file.qz` to confirm combinators collapsed, and `quartz --stats --time file.qz` to check JIT versions and stubs.
 
+### 11.1 Staged C as a Systems Language (`lib/c.qz` + `lib/c_arena.qz`)
+
+When a subsystem needs standalone C (native binaries, shared libraries, FFI kernels, embedded targets) with **zero GC and zero Immix**, do not write C-flavored Quartz full of `static fun`s and explicit C types. Write **Quartz**—and pay C's syntax *only* at the ABI edge:
+
+1. **Plain Quartz `fun`s for 95% of the code.** Internal helpers (`filter`, `map`, `fold`, domain pipelines) are ordinary untyped, polymorphic, higher-order Quartz functions taking lambdas (`do(x) …`), types, and stacks. At C-generation time they inline completely—zero function pointers, zero template boilerplate, zero C signatures.
+2. **Trailing-`:` activities + `on_exit` for deterministic memory.** Use [lib/c_arena.qz](lib/c_arena.qz) (`c_arena.setup ()`, `grow_vec`, `with_stacks`, `scoped S0:`, `activity D:`) so dual bump-pointer stacks (`S0`/`S1`) manage all allocations. Scratch goes on `T`, returned values go on `D`, and `on_exit` automatically rewinds `T` on normal exit, plain `return`, `break ()`, and `continue ()`.
+3. **C types *only* at the ABI boundary.** Only `export fun` entry points (and `struct` layouts crossing that boundary) declare C types. Reach for `static fun …(k: known, …)` only when you genuinely want a shared out-of-line C function (e.g. recursion or avoiding code bloat).
+
+```quartz
+import lib.c
+import lib.c_arena
+
+c.unit arena_guide = do
+  c_arena.setup ()
+  grow_vec Ints = i32
+
+  -- Plain polymorphic Quartz helpers: zero C signatures, zero function pointers
+  fun filter(D, src, pred) =
+    let VecTy = c.strip (src._t)
+    activity D:
+      var buf = tmp VecTy 4
+      for x in src do if pred x then buf:push x end end
+      var res = out VecTy (buf.len)
+      for x in buf do res:push x end
+      res
+    end
+  end
+
+  fun fold(src, init, f) =
+    let AccTy = init._t
+    var AccTy acc = init
+    for x in src do acc = f(acc, x) end
+    acc
+  end
+
+  -- Only the exported ABI entry point carries C types
+  export fun sum_evens(n: i32): i64 =
+    var i64 total = 0
+    scoped(S0, S1):
+      var raw = grow_on S1 Ints 4
+      for i in range(i32 1, n + 1) do raw:push i end
+      let evens = filter(S0, raw, do(x) (x & 1) == 0)
+      total = fold(evens, i64 0, do(a, v) a + i64 v)
+    end
+    total
+  end
+end
+
+ensure(arena_guide.text.len > 0, "staged C unit emits standalone C with dual-stack arenas")
+```
+
+See [examples/c_scope_grow.qz](examples/c_scope_grow.qz) for a complete runnable program (verified with `clang -O2 -Wall -Wextra -Werror -fsanitize=address,undefined`).
+
 ## 12. Connecting Behavior
 
 | Need | Quartz idiom |
 |---|---|
 | Plain computation | Ordinary return value (or multi-return `q, r`) |
 | Early exit across blocks | `return value` (from `do … end` or `do(x) …`) |
-| Guaranteed cleanup | `defer cleanup ()` |
+| Guaranteed cleanup | `defer cleanup ()` (and `on_exit:` / `frame:` inside `lib/c.qz`) |
 | Loop stop without a value | `if cond then next_state end` (0-value termination in `for`) |
 | Vocabulary / activity block | `f arg: … end` (opened block) |
 | Lexical scope import | `let ..vocab` or `let ..vocab in … end` |
 | Closed multi-way dispatch | `union` value applied to a handler table (`val def … end`) |
 | Compile-time code generation | `quartz emit` / `--pe` first; `lib/staged.qz` or `@` hooks when emitting source |
+| Zero-GC standalone C systems code | Plain Quartz `fun`s + `lib/c_arena.qz` (`activity D:`, `scoped S0:`, `grow_vec`) behind `export fun` ABI edges (§11.1) |
 
 ---
 
@@ -869,6 +923,7 @@ Quartz is designed so clean abstractions cost nothing—provided you respect thr
 | Flat `for` dispatch loop over mutable `pc` under `--pe` | Continuation-threaded combinators (`op(..., nxt)`) (§11) |
 | Untyped `grow ()` widened by dynamic values in hot numeric loops | Typed `grow.i32` / `grow.f64` / `grow.u8` (§11) |
 | Reaching for `@if`/`@for` staging hooks when data + PE suffices | Plain builder + engine + `quartz emit` first (§5.8, §11) |
+| Writing C-style `static fun`s and manual cleanup everywhere in `lib/c.qz` | Plain polymorphic Quartz `fun`s + `lib/c_arena.qz` activities (`activity D:`, `scoped S0:`, `on_exit`) behind thin `export fun` ABI edges (§11.1) |
 
 ## 17. Review Checklist
 
