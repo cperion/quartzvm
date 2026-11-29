@@ -28,6 +28,7 @@ static inline size_t cstk_used_id(int id);
 static inline void *cstk_alloc(int id, size_t sz);
 static inline CStackMark cstk_mark(int id);
 static inline void cstk_rewind(int id, CStackMark m);
+void grow_set_meta(ObjGrow *g, ObjTable *meta);
 ObjGrow *grow_new(uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots);
 ObjGrow *grow_from_str(const char *s, uint32_t len, GcRoots *roots);
 void grow_reserve(ObjGrow *g, uint32_t need, GcRoots *roots);
@@ -39,7 +40,7 @@ Val vm_grow_geti(Val g, Val idx, Val *regs, Val *fp, uint32_t ext, uint32_t mask
 void vm_grow_seti(Val *regs, uint32_t gi, uint32_t ii, uint32_t vi, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 void vm_grow_push(Val *regs, uint32_t gi, uint32_t vi, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 void vm_grow_push_slow(ObjGrow *g, Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
-void vm_grow_append_slow(ObjGrow *dst, ObjGrow *src);
+void vm_grow_append_slow(ObjGrow *dst, ObjGrow *src, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 Val grow_concat_raw(Val a, Val b, GcRoots *roots);
 Val vm_concat_fold(Val a, Val b);
 static Val str_at_concat(Val *a, int n, GcRoots *roots);
@@ -67,6 +68,7 @@ static inline void Chars_reserve(Chars *g, int32_t n);
 __attribute__((noinline)) static void Chars_grow(Chars *g, int32_t need);
 
 ObjTable *g_string_meta = NULL;
+uint32_t g_string_class = 0;
 ObjTable *g_grow_ns = NULL;
 static Proto *g_grow_step_p = NULL;
 static Proto *g_grow_iter_p = NULL;
@@ -122,7 +124,39 @@ static inline void cstk_rewind(int id, CStackMark m) {
   cstk_rewind_slow(id, m);
 }
 
+void grow_set_meta(ObjGrow *g, ObjTable *meta) {
+  uint32_t na = (g->h.aux & (uint32_t)255) | (((meta == NULL) ? (uint32_t)0 : (meta == g_string_meta) ? g_string_class : class_of_meta(meta)) << 8);
+  g->meta = meta;
+  if (na != g->h.aux) {
+    g->h.aux = na;
+    g_vm.shape_epoch = g_vm.shape_epoch + 1;
+  }
+}
+
 ObjGrow *grow_new(uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots) {
+  if (cap > ((uint32_t)1 << 27)) {
+    vm_error("grow: capacity overflow");
+  }
+  if ((kind != (uint8_t)GK_VAL) && (kind != (uint8_t)GK_RAW) && (kind != (uint8_t)GK_EMPTY) && ((kind == (uint8_t)GK_U8) || (cap > 0))) {
+    uint32_t bytes = cap * (((kind == (uint8_t)GK_U8) || (kind == (uint8_t)GK_RAW)) ? (uint32_t)1 : (kind == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8) + ((kind == (uint8_t)GK_U8) ? (uint32_t)1 : (uint32_t)0);
+    void *p = gc_alloc_pair(GROW_SIZE, (uint32_t)sizeof(ObjRaw) + bytes);
+    if (p != NULL) {
+      ObjGrow *g = (ObjGrow *)p;
+      ObjRaw *r = (ObjRaw *)((uint8_t *)p + ((GROW_SIZE + (uint32_t)7) & ~(uint32_t)7));
+      OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)((uint32_t)kind | (((meta == NULL) ? (uint32_t)0 : (meta == g_string_meta) ? g_string_class : class_of_meta(meta)) << 8)));
+      r->h.type = (uint8_t)OBJ_RAW;
+      r->h.aux = bytes;
+      if (kind == (uint8_t)GK_U8) {
+        r->data[0] = 0;
+      }
+      g->meta = meta;
+      g->buf = &r->h;
+      g->data = r->data;
+      g->len = 0;
+      g->cap = cap;
+      return g;
+    }
+  }
   ObjGrow *g = NULL;
   if (meta != NULL) {
     Val _rv = MKPTR(meta);
@@ -133,7 +167,7 @@ ObjGrow *grow_new(uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots) {
       UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
       t_unwind = &unw;
       g = (ObjGrow *)gc_alloc(GROW_SIZE, roots);
-      OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)(uint32_t)kind);
+      OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)((uint32_t)kind | ((((ObjTable *)AS_PTR(_rv) == NULL) ? (uint32_t)0 : ((ObjTable *)AS_PTR(_rv) == g_string_meta) ? g_string_class : class_of_meta((ObjTable *)AS_PTR(_rv))) << 8)));
       g->meta = (ObjTable *)AS_PTR(_rv);
       g->data = NULL;
       g->len = 0;
@@ -143,7 +177,7 @@ ObjGrow *grow_new(uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots) {
       gc_pop_roots();
     } else {
       g = (ObjGrow *)gc_alloc(GROW_SIZE, roots);
-      OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)(uint32_t)kind);
+      OBJ_INIT(&g->h, (uint8_t)OBJ_GROW, (uint32_t)((uint32_t)kind | ((((ObjTable *)AS_PTR(_rv) == NULL) ? (uint32_t)0 : ((ObjTable *)AS_PTR(_rv) == g_string_meta) ? g_string_class : class_of_meta((ObjTable *)AS_PTR(_rv))) << 8)));
       g->meta = (ObjTable *)AS_PTR(_rv);
       g->data = NULL;
       g->len = 0;
@@ -198,8 +232,8 @@ ObjGrow *grow_new(uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots) {
             ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + bytes, roots);
             r->h.type = (uint8_t)OBJ_RAW;
             r->h.aux = bytes;
-            if (bytes != 0) {
-              memset(r->data, 0, (size_t)bytes);
+            if (kind == (uint8_t)GK_U8) {
+              r->data[0] = 0;
             }
             gp->buf = &r->h;
             gp->data = r->data;
@@ -242,8 +276,8 @@ ObjGrow *grow_new(uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots) {
             ObjRaw *r = (ObjRaw *)gc_alloc((uint32_t)sizeof(ObjRaw) + bytes, roots);
             r->h.type = (uint8_t)OBJ_RAW;
             r->h.aux = bytes;
-            if (bytes != 0) {
-              memset(r->data, 0, (size_t)bytes);
+            if (kind == (uint8_t)GK_U8) {
+              r->data[0] = 0;
             }
             gp->buf = &r->h;
             gp->data = r->data;
@@ -469,7 +503,7 @@ void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
         g->buf = &r->h;
         g->data = d;
         g->cap = nc;
-        g->h.aux = GK_F64;
+        g->h.aux = (g->h.aux & ~(uint32_t)255) | GK_F64;
       } else {
         if (nk == (uint8_t)GK_VAL) {
           ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)nc), roots);
@@ -504,9 +538,9 @@ void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
           g->buf = &a->h;
           g->data = a->v;
           g->cap = nc;
-          g->h.aux = GK_VAL;
+          g->h.aux = (g->h.aux & ~(uint32_t)255) | GK_VAL;
         } else {
-          g->h.aux = (uint32_t)nk;
+          g->h.aux = (g->h.aux & ~(uint32_t)255) | (uint32_t)nk;
           grow_reserve(g, nc, roots);
         }
       }
@@ -534,7 +568,7 @@ void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
         g->buf = &r->h;
         g->data = d;
         g->cap = nc;
-        g->h.aux = GK_F64;
+        g->h.aux = (g->h.aux & ~(uint32_t)255) | GK_F64;
       } else {
         if (nk == (uint8_t)GK_VAL) {
           ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)nc), roots);
@@ -569,9 +603,9 @@ void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
           g->buf = &a->h;
           g->data = a->v;
           g->cap = nc;
-          g->h.aux = GK_VAL;
+          g->h.aux = (g->h.aux & ~(uint32_t)255) | GK_VAL;
         } else {
-          g->h.aux = (uint32_t)nk;
+          g->h.aux = (g->h.aux & ~(uint32_t)255) | (uint32_t)nk;
           grow_reserve(g, nc, roots);
         }
       }
@@ -607,7 +641,7 @@ void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
         g->buf = &r->h;
         g->data = d;
         g->cap = nc;
-        g->h.aux = GK_F64;
+        g->h.aux = (g->h.aux & ~(uint32_t)255) | GK_F64;
       } else {
         if (nk == (uint8_t)GK_VAL) {
           ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)nc), roots);
@@ -642,9 +676,9 @@ void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
           g->buf = &a->h;
           g->data = a->v;
           g->cap = nc;
-          g->h.aux = GK_VAL;
+          g->h.aux = (g->h.aux & ~(uint32_t)255) | GK_VAL;
         } else {
-          g->h.aux = (uint32_t)nk;
+          g->h.aux = (g->h.aux & ~(uint32_t)255) | (uint32_t)nk;
           grow_reserve(g, nc, roots);
         }
       }
@@ -672,7 +706,7 @@ void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
         g->buf = &r->h;
         g->data = d;
         g->cap = nc;
-        g->h.aux = GK_F64;
+        g->h.aux = (g->h.aux & ~(uint32_t)255) | GK_F64;
       } else {
         if (nk == (uint8_t)GK_VAL) {
           ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)nc), roots);
@@ -707,9 +741,9 @@ void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
           g->buf = &a->h;
           g->data = a->v;
           g->cap = nc;
-          g->h.aux = GK_VAL;
+          g->h.aux = (g->h.aux & ~(uint32_t)255) | GK_VAL;
         } else {
-          g->h.aux = (uint32_t)nk;
+          g->h.aux = (g->h.aux & ~(uint32_t)255) | (uint32_t)nk;
           grow_reserve(g, nc, roots);
         }
       }
@@ -724,7 +758,7 @@ Val grow_geti_raw(Val gv, Val iv, GcRoots *roots) {
     Val k = iv;
     uint32_t *op = &sym;
     int ok = 0;
-    if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(k))->h.aux == GK_U8)) {
+    if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(k))->h.aux & 255u) == GK_U8)) {
       ObjGrow *g = (ObjGrow *)AS_PTR(k);
       CStackMark mark = cstk_mark(0);
       Chars sbuf = Chars_new(0, (int32_t)g->len + (int32_t)1);
@@ -837,12 +871,12 @@ Val grow_geti_raw(Val gv, Val iv, GcRoots *roots) {
     return cstruct_elem_get(g, AS_INT(iv), roots);
   }
   if ((g->h.aux & 255) == GK_RAW) {
-    if ((g->h.aux >> 8) != 0) {
+    if (cstruct_by_aux(g->h.aux) != NULL) {
       uint32_t sym = 0;
       Val k = iv;
       uint32_t *op = &sym;
       int ok = 0;
-      if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(k))->h.aux == GK_U8)) {
+      if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(k))->h.aux & 255u) == GK_U8)) {
         ObjGrow *g_1 = (ObjGrow *)AS_PTR(k);
         CStackMark mark = cstk_mark(0);
         Chars sbuf = Chars_new(0, (int32_t)g_1->len + (int32_t)1);
@@ -888,7 +922,7 @@ Val grow_geti_raw(Val gv, Val iv, GcRoots *roots) {
   if ((idx < 0) || ((uint32_t)idx >= g->len)) {
     vm_error_bounds();
   }
-  switch (g->h.aux) {
+  switch (g->h.aux & (uint32_t)255) {
     case GK_U8: {
       return MKINT((int32_t)(int32_t)((uint8_t *)g->data)[idx]);
     }
@@ -915,7 +949,7 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
     Val k = iv;
     uint32_t *op = &sym;
     int ok = 0;
-    if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(k))->h.aux == GK_U8)) {
+    if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(k))->h.aux & 255u) == GK_U8)) {
       ObjGrow *g = (ObjGrow *)AS_PTR(k);
       CStackMark mark = cstk_mark(0);
       Chars sbuf = Chars_new(0, (int32_t)g->len + (int32_t)1);
@@ -959,12 +993,12 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
     return;
   }
   if ((g->h.aux & 255) == GK_RAW) {
-    if ((g->h.aux >> 8) != 0) {
+    if (cstruct_by_aux(g->h.aux) != NULL) {
       uint32_t sym = 0;
       Val k = iv;
       uint32_t *op = &sym;
       int ok = 0;
-      if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(k))->h.aux == GK_U8)) {
+      if (IS_PTR(k) && (((ObjHeader *)AS_PTR(k))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(k))->h.aux & 255u) == GK_U8)) {
         ObjGrow *g_1 = (ObjGrow *)AS_PTR(k);
         CStackMark mark = cstk_mark(0);
         Chars sbuf = Chars_new(0, (int32_t)g_1->len + (int32_t)1);
@@ -1011,7 +1045,7 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
   if ((idx < 0) || ((uint32_t)idx >= g->len)) {
     vm_error_bounds();
   }
-  switch (g->h.aux) {
+  switch (g->h.aux & (uint32_t)255) {
     case GK_U8: {
       if (IS_INT(v)) {
         ((uint8_t *)g->data)[idx] = (uint8_t)AS_INT(v);
@@ -1067,11 +1101,11 @@ void grow_push_raw(Val gv, Val v, GcRoots *roots) {
     gc_push_roots(rp);
     UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
     t_unwind = &unw;
-    if (g->h.aux == GK_EMPTY) {
+    if ((g->h.aux & 255) == GK_EMPTY) {
       uint8_t k = (uint8_t)(IS_INT(_rv) ? GK_I32 : IS_DBL(_rv) ? GK_F64 : GK_VAL);
       grow_widen(g, k, roots);
     }
-    switch (g->h.aux) {
+    switch (g->h.aux & (uint32_t)255) {
       case GK_U8: {
         if (IS_INT(_rv)) {
           grow_reserve(g, g->len + 1, roots);
@@ -1132,11 +1166,11 @@ void grow_push_raw(Val gv, Val v, GcRoots *roots) {
     t_unwind = unw.prev;
     gc_pop_roots();
   } else {
-    if (g->h.aux == GK_EMPTY) {
+    if ((g->h.aux & 255) == GK_EMPTY) {
       uint8_t k = (uint8_t)(IS_INT(_rv) ? GK_I32 : IS_DBL(_rv) ? GK_F64 : GK_VAL);
       grow_widen(g, k, roots);
     }
-    switch (g->h.aux) {
+    switch (g->h.aux & (uint32_t)255) {
       case GK_U8: {
         if (IS_INT(_rv)) {
           grow_reserve(g, g->len + 1, roots);
@@ -1219,9 +1253,10 @@ void vm_grow_push_slow(ObjGrow *g, Val v, Val *regs, Val *fp, uint32_t ext, uint
   grow_push_raw(MKPTR(g), v, &r);
 }
 
-void vm_grow_append_slow(ObjGrow *dst, ObjGrow *src) {
+void vm_grow_append_slow(ObjGrow *dst, ObjGrow *src, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
+  GcRoots r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
   uint32_t m = src->len;
-  grow_reserve(dst, dst->len + m, NULL);
+  grow_reserve(dst, dst->len + m, &r);
   memcpy((uint8_t *)dst->data + dst->len, src->data, (size_t)m);
   dst->len = dst->len + m;
   ((uint8_t *)dst->data)[dst->len] = 0;
@@ -1234,7 +1269,7 @@ Val grow_concat_raw(Val a, Val b, GcRoots *roots) {
   uint32_t la = 0;
   const char *sb = NULL;
   uint32_t lb = 0;
-  if (IS_PTR(a) && (((ObjHeader *)AS_PTR(a))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a))->h.aux == GK_U8)) {
+  if (IS_PTR(a) && (((ObjHeader *)AS_PTR(a))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a))->h.aux & 255u) == GK_U8)) {
     ObjGrow *g = (ObjGrow *)AS_PTR(a);
     sa = (const char *)g->data;
     la = g->len;
@@ -1243,7 +1278,7 @@ Val grow_concat_raw(Val a, Val b, GcRoots *roots) {
     sa = ba;
     la = (uint32_t)strlen(ba);
   }
-  if (IS_PTR(b) && (((ObjHeader *)AS_PTR(b))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(b))->h.aux == GK_U8)) {
+  if (IS_PTR(b) && (((ObjHeader *)AS_PTR(b))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(b))->h.aux & 255u) == GK_U8)) {
     ObjGrow *g = (ObjGrow *)AS_PTR(b);
     sb = (const char *)g->data;
     lb = g->len;
@@ -1275,8 +1310,8 @@ Val grow_concat_raw(Val a, Val b, GcRoots *roots) {
 Val vm_concat_fold(Val a, Val b) {
   int ta = val_tag(a);
   int tb = val_tag(b);
-  bool sa = IS_PTR(a) && (((ObjHeader *)AS_PTR(a))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a))->h.aux == GK_U8) && (((ObjGrow *)AS_PTR(a))->meta == g_string_meta);
-  bool sb = IS_PTR(b) && (((ObjHeader *)AS_PTR(b))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(b))->h.aux == GK_U8) && (((ObjGrow *)AS_PTR(b))->meta == g_string_meta);
+  bool sa = IS_PTR(a) && (((ObjHeader *)AS_PTR(a))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(a))->meta == g_string_meta);
+  bool sb = IS_PTR(b) && (((ObjHeader *)AS_PTR(b))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(b))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(b))->meta == g_string_meta);
   if ((sa || sb) && (ta != TG_TABLE) && (tb != TG_TABLE) && (ta != TG_CLOSURE) && (tb != TG_CLOSURE) && ((ta != TG_GROW) || sa) && ((tb != TG_GROW) || sb)) {
     return grow_concat_raw(a, b, NULL);
   }
@@ -1287,11 +1322,11 @@ static Val str_at_concat(Val *a, int n, GcRoots *roots) {
   (void)n;
   Val va = a[0];
   Val vb = a[1];
-  if (!(IS_PTR(va) && (((ObjHeader *)AS_PTR(va))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(va))->h.aux == GK_U8) && (((ObjGrow *)AS_PTR(va))->meta == g_string_meta)) && ((val_tag(va) == TG_TABLE) || (val_tag(va) == TG_GROW))) {
+  if (!(IS_PTR(va) && (((ObjHeader *)AS_PTR(va))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(va))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(va))->meta == g_string_meta)) && ((val_tag(va) == TG_TABLE) || (val_tag(va) == TG_GROW))) {
     va = vm_to_str(va, roots);
     a[0] = va;
   }
-  if (!(IS_PTR(vb) && (((ObjHeader *)AS_PTR(vb))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vb))->h.aux == GK_U8) && (((ObjGrow *)AS_PTR(vb))->meta == g_string_meta)) && ((val_tag(vb) == TG_TABLE) || (val_tag(vb) == TG_GROW))) {
+  if (!(IS_PTR(vb) && (((ObjHeader *)AS_PTR(vb))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vb))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(vb))->meta == g_string_meta)) && ((val_tag(vb) == TG_TABLE) || (val_tag(vb) == TG_GROW))) {
     vb = vm_to_str(vb, roots);
     a[1] = vb;
   }
@@ -1305,7 +1340,7 @@ static Val str_at_str(Val *a, int n, GcRoots *roots) {
 
 static Val str_at_eq(Val *a, int n, GcRoots *roots) {
   (void)n; (void)roots;
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[0]))->h.aux == GK_U8)) || !(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[1]))->h.aux == GK_U8))) {
+  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) || !(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[1]))->h.aux & 255u) == GK_U8))) {
     return V_FALSE;
   }
   ObjGrow *ga = (ObjGrow *)AS_PTR(a[0]);
@@ -1324,7 +1359,7 @@ static Val str_at_lt(Val *a, int n, GcRoots *r) {
     vm_error("attempt to %s a non-grow value", "compare");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(vv);
-  if (g->h.aux != GK_U8) {
+  if ((g->h.aux & 255) != GK_U8) {
     vm_error("expected byte/string grow");
   }
   Val vv_1 = a[1];
@@ -1332,7 +1367,7 @@ static Val str_at_lt(Val *a, int n, GcRoots *r) {
     vm_error("attempt to %s a non-grow value", "compare");
   }
   ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
-  if (g_1->h.aux != GK_U8) {
+  if ((g_1->h.aux & 255) != GK_U8) {
     vm_error("expected byte/string grow");
   }
   uint32_t m = (g->len < g_1->len) ? g->len : g_1->len;
@@ -1347,7 +1382,7 @@ static Val str_at_le(Val *a, int n, GcRoots *r) {
     vm_error("attempt to %s a non-grow value", "compare");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(vv);
-  if (g->h.aux != GK_U8) {
+  if ((g->h.aux & 255) != GK_U8) {
     vm_error("expected byte/string grow");
   }
   Val vv_1 = a[1];
@@ -1355,7 +1390,7 @@ static Val str_at_le(Val *a, int n, GcRoots *r) {
     vm_error("attempt to %s a non-grow value", "compare");
   }
   ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
-  if (g_1->h.aux != GK_U8) {
+  if ((g_1->h.aux & 255) != GK_U8) {
     vm_error("expected byte/string grow");
   }
   uint32_t m = (g->len < g_1->len) ? g->len : g_1->len;
@@ -1370,7 +1405,7 @@ static Val str_at_gt(Val *a, int n, GcRoots *r) {
     vm_error("attempt to %s a non-grow value", "compare");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(vv);
-  if (g->h.aux != GK_U8) {
+  if ((g->h.aux & 255) != GK_U8) {
     vm_error("expected byte/string grow");
   }
   Val vv_1 = a[1];
@@ -1378,7 +1413,7 @@ static Val str_at_gt(Val *a, int n, GcRoots *r) {
     vm_error("attempt to %s a non-grow value", "compare");
   }
   ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
-  if (g_1->h.aux != GK_U8) {
+  if ((g_1->h.aux & 255) != GK_U8) {
     vm_error("expected byte/string grow");
   }
   uint32_t m = (g->len < g_1->len) ? g->len : g_1->len;
@@ -1393,7 +1428,7 @@ static Val str_at_ge(Val *a, int n, GcRoots *r) {
     vm_error("attempt to %s a non-grow value", "compare");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(vv);
-  if (g->h.aux != GK_U8) {
+  if ((g->h.aux & 255) != GK_U8) {
     vm_error("expected byte/string grow");
   }
   Val vv_1 = a[1];
@@ -1401,7 +1436,7 @@ static Val str_at_ge(Val *a, int n, GcRoots *r) {
     vm_error("attempt to %s a non-grow value", "compare");
   }
   ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
-  if (g_1->h.aux != GK_U8) {
+  if ((g_1->h.aux & 255) != GK_U8) {
     vm_error("expected byte/string grow");
   }
   uint32_t m = (g->len < g_1->len) ? g->len : g_1->len;
@@ -1420,6 +1455,9 @@ static Val gb_u8(Val *a, int n, GcRoots *r) {
   }
   uint32_t n_1 = (uint32_t)AS_INT(nv);
   ObjGrow *g = grow_new(kv, n_1, mv, rv);
+  if ((kv != (uint8_t)GK_VAL) && (n_1 != 0)) {
+    memset(g->data, 0, (size_t)n_1 * (size_t)(((kv == (uint8_t)GK_U8) || (kv == (uint8_t)GK_RAW)) ? (uint32_t)1 : (kv == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8));
+  }
   g->len = n_1;
   return MKPTR(g);
 }
@@ -1435,6 +1473,9 @@ static Val gb_i32(Val *a, int n, GcRoots *r) {
   }
   uint32_t n_1 = (uint32_t)AS_INT(nv);
   ObjGrow *g = grow_new(kv, n_1, mv, rv);
+  if ((kv != (uint8_t)GK_VAL) && (n_1 != 0)) {
+    memset(g->data, 0, (size_t)n_1 * (size_t)(((kv == (uint8_t)GK_U8) || (kv == (uint8_t)GK_RAW)) ? (uint32_t)1 : (kv == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8));
+  }
   g->len = n_1;
   return MKPTR(g);
 }
@@ -1450,6 +1491,9 @@ static Val gb_f64(Val *a, int n, GcRoots *r) {
   }
   uint32_t n_1 = (uint32_t)AS_INT(nv);
   ObjGrow *g = grow_new(kv, n_1, mv, rv);
+  if ((kv != (uint8_t)GK_VAL) && (n_1 != 0)) {
+    memset(g->data, 0, (size_t)n_1 * (size_t)(((kv == (uint8_t)GK_U8) || (kv == (uint8_t)GK_RAW)) ? (uint32_t)1 : (kv == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8));
+  }
   g->len = n_1;
   return MKPTR(g);
 }
@@ -1465,6 +1509,9 @@ static Val gb_val(Val *a, int n, GcRoots *r) {
   }
   uint32_t n_1 = (uint32_t)AS_INT(nv);
   ObjGrow *g = grow_new(kv, n_1, mv, rv);
+  if ((kv != (uint8_t)GK_VAL) && (n_1 != 0)) {
+    memset(g->data, 0, (size_t)n_1 * (size_t)(((kv == (uint8_t)GK_U8) || (kv == (uint8_t)GK_RAW)) ? (uint32_t)1 : (kv == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8));
+  }
   g->len = n_1;
   return MKPTR(g);
 }
@@ -1487,7 +1534,7 @@ static Val gb_pop(Val *a, int n, GcRoots *r) {
   }
   g->len = g->len - 1;
   uint32_t i = g->len;
-  switch (g->h.aux) {
+  switch (g->h.aux & (uint32_t)255) {
     case GK_U8: {
       uint8_t *p = (uint8_t *)g->data;
       Val out = MKINT((int32_t)(int32_t)p[i]);
@@ -1528,6 +1575,7 @@ static Val gb_collect(Val *a, int n, GcRoots *r) {
 ObjTable *grow_init(void) {
   ObjTable *sm = table_new_unrooted();
   g_string_meta = sm;
+  g_string_class = class_of_meta(sm);
   vm_set_field(sm, "@concat", MKPTR(vm_mk_builtin("@string.@concat", 2, (BuiltinFn)str_at_concat, 1)));
   vm_set_field(sm, "@str", MKPTR(vm_mk_builtin("@string.@str", 1, (BuiltinFn)str_at_str, 1)));
   vm_set_field(sm, "@eq", MKPTR(vm_mk_builtin("@string.@eq", 2, (BuiltinFn)str_at_eq, 1)));

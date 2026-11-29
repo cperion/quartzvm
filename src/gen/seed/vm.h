@@ -19,44 +19,53 @@ enum {
 enum {
   TY_VAL = 0, TY_INT = 1, TY_DBL = 2, TY_NIL = 3, TY_BOOL = 4, TY_FN = 5, TY_TABLE = 6, TY_GROW = 7, TY_ACTOR = 8, TY_STR = 9, TY_VOID = 10, TY_CPTR = 11
 };
-typedef struct { int op; int k; int32_t a; int len; } Ins;
+typedef struct Ins Ins;
+struct Ins {
+  int op;
+  int k;
+  int32_t a;
+  int len;
+};
 enum { SYMC_LEADER = 0x80000000u };
-typedef struct SymCode {
-  uint64_t* code;
-  uint32_t  n;
-  uint32_t* at;
-  uint32_t* rev;
-  int16_t*  hid;
-  uint8_t*  hdr;
-} SymCode;
+typedef struct SymCode SymCode;
+struct SymCode {
+  uint64_t *code;
+  uint32_t n;
+  uint32_t *at;
+  uint32_t *rev;
+  int16_t *hid;
+  uint8_t *hdr;
+};
+
+typedef struct Proto Proto;
 struct Proto {
-  void*       entry;
-  uint8_t     nargs;
-  uint8_t     nlocals;
-  uint8_t     nupv;
-  uint8_t     wmask;
-  uint16_t    id;
-  char        name[40];
-  uint16_t*   code;
-  uint32_t    ncode;
-  uint8_t*    depth;
-  uint8_t*    leader;
-  uint8_t*    nver;
-  uint8_t*    live;
-  uint8_t*    ret_live;
-  uint64_t*   loc_live;
-  uint8_t     shape_pure;
-  uint8_t     mutates_upv;
-  Val*        consts;
-  uint32_t    nconsts;
-  ObjClosure* closure;
-  BuiltinFn   cfunc;
-  uint8_t     vararg;
-  uint8_t     over;
-  const char* src_file;
-  uint32_t    src_line;
-  SymCode*    sym;
-  uint8_t     pure;
+  void *entry;
+  uint8_t nargs;
+  uint8_t nlocals;
+  uint8_t nupv;
+  uint8_t wmask;
+  uint16_t id;
+  char name[40];
+  uint16_t *code;
+  uint32_t ncode;
+  uint8_t *depth;
+  uint8_t *leader;
+  uint8_t *nver;
+  uint8_t *live;
+  uint8_t *ret_live;
+  uint64_t *loc_live;
+  uint8_t shape_pure;
+  uint8_t mutates_upv;
+  Val *consts;
+  uint32_t nconsts;
+  ObjClosure *closure;
+  Val (*cfunc)(Val *, int, GcRoots *);
+  uint8_t vararg;
+  uint8_t over;
+  const char *src_file;
+  uint32_t src_line;
+  SymCode *sym;
+  uint8_t pure;
 };
 _Static_assert(offsetof(Proto, entry) == offsetof(ProtoHead, entry) && offsetof(Proto, nargs) == offsetof(ProtoHead, nargs), "Proto must share ProtoHead prefix");
 enum {
@@ -116,260 +125,358 @@ enum {
   FSYM_CLEAR = 52,
   FSYM_AT_NAME = 53,
   FSYM_AT_CHECKED = 54,
-  SYM__PREINTERN_COUNT = 55
+  FSYM_NAME = 55,
+  FSYM_FN = 56,
+  FSYM_FIELD0 = 57,
+  FSYM_UNDERSCORE = 58,
+  FSYM_OK = 59,
+  FSYM_ERR = 60,
+  FSYM_TAG = 61,
+  FSYM_ARITY_U = 62,
+  FSYM_CODE = 63,
+  FSYM_KIND = 64,
+  FSYM_SIZE = 65,
+  FSYM_MTIME = 66,
+  SYM__PREINTERN_COUNT = 67
 };
 #define MAX_GLOBALS      65536
 #define DATA_STACK_SLOTS (1u << 20)
 #define CALL_STACK_DEPTH (1u << 16)
 #define FT_ANY           0
-typedef struct Program {
-  Proto**  protos; int nprotos;
-  char**   gnames; uint8_t* gconst; uint8_t* gonce; uint32_t nglobals;
-  char**   syms; uint32_t nsyms;
-  Proto*   entry;
-  uint8_t  has_meta;
-  uint8_t  has_meta_root;
-  uint8_t  upv_immutable;
-  uint8_t  has_vararg;
-} Program;
-typedef struct PbItem { int op; int32_t a; int kind; int lbl; int is_long; uint32_t pos; } PbItem;
-typedef struct MetaObj { ObjHeader* h; int parent; uint32_t sym; uint32_t shape0; } MetaObj;
-typedef struct CFnSpec { uint8_t nargs, ret, ngpr, nxmm, jit_ok; uint8_t args[8]; } CFnSpec;
-typedef struct GcStats { uint64_t collections, bytes_alloc, blocks, max_blocks, large; } GcStats;
-typedef struct Site { uint8_t* p; uint8_t kind, sym, is_jmp; int32_t add; uint8_t* insn; uint8_t* insn_end; } Site;
+typedef struct Program Program;
+struct Program {
+  Proto **protos;
+  int nprotos;
+  char **gnames;
+  uint8_t *gconst;
+  uint8_t *gonce;
+  uint32_t nglobals;
+  char **syms;
+  uint32_t nsyms;
+  Proto *entry;
+  uint8_t has_meta;
+  uint8_t has_meta_root;
+  uint8_t upv_immutable;
+  uint8_t has_vararg;
+};
+typedef struct PbItem PbItem;
+struct PbItem {
+  int op;
+  int32_t a;
+  int kind;
+  int lbl;
+  int is_long;
+  uint32_t pos;
+};
+typedef struct MetaObj MetaObj;
+struct MetaObj {
+  ObjHeader *h;
+  int parent;
+  uint32_t sym;
+  uint32_t shape0;
+};
+typedef struct CFnSpec CFnSpec;
+struct CFnSpec {
+  uint8_t nargs;
+  uint8_t ret;
+  uint8_t ngpr;
+  uint8_t nxmm;
+  uint8_t jit_ok;
+  uint8_t args[8];
+};
+typedef struct GcStats GcStats;
+struct GcStats {
+  uint64_t collections;
+  uint64_t bytes_alloc;
+  uint64_t blocks;
+  uint64_t max_blocks;
+  uint64_t large;
+};
+typedef struct Site Site;
+struct Site {
+  uint8_t *p;
+  uint8_t kind;
+  uint8_t sym;
+  uint8_t is_jmp;
+  int32_t add;
+  uint8_t *insn;
+  uint8_t *insn_end;
+};
 typedef void (*GcVisitFn)(Val);
 typedef Val  (*HookCallFn)(ObjClosure* clo, const Val* args, int nargs, Val* fp, uint32_t extent);
 /* Unified non-GC grow_vec C stacks + VmUnwind */
-typedef struct CSlab {
-  struct CSlab* prev;
-  struct CSlab* next;
-  size_t        cap;
-  size_t        _pad;
-} CSlab;
+typedef struct CSlab CSlab;
+struct CSlab {
+  CSlab *prev;
+  CSlab *next;
+  size_t cap;
+  size_t _pad;
+};
 _Static_assert(sizeof(CSlab) == 32, "CSlab must stay 16-byte aligned");
-typedef struct CStack     { CSlab* slab; uint8_t* cur; uint8_t* endp; } CStack;
-typedef struct CStackMark { CSlab* slab; uint8_t* cur; uint8_t* endp; } CStackMark;
+typedef struct CStack CStack;
+struct CStack {
+  CSlab *slab;
+  uint8_t *cur;
+  uint8_t *endp;
+};
+typedef struct CStackMark CStackMark;
+struct CStackMark {
+  CSlab *slab;
+  uint8_t *cur;
+  uint8_t *endp;
+};
+
 typedef struct UnwindNode UnwindNode;
-struct UnwindNode { UnwindNode* prev; uint8_t kind; void* arg; };
+struct UnwindNode {
+  UnwindNode *prev;
+  uint8_t kind;
+  void *arg;
+};
 typedef enum {
   UNW_MUTEX = 1, UNW_FILE = 2, UNW_IMMORTAL = 3, UNW_ROOTS = 4, UNW_RESTORE_INT = 5, UNW_RESTORE_PTR = 6, UNW_UNLINK = 7, UNW_FREE = 8, UNW_FN = 9
 } UnwindKind;
-typedef struct SavedInt    { int* slot; int old; } SavedInt;
-typedef struct SavedPtr    { void* slot; void* old; } SavedPtr;
-typedef struct UnwindFnRec { void (*fn)(void*); void* arg; } UnwindFnRec;
-typedef struct CatchFrame {
-  jmp_buf     jb;
-  jmp_buf*    prev_jmp;
-  UnwindNode* prev_err_unw;
-  UnwindNode* entry_unw;
-  CallFrame*  prev_cf;
-  Val         prev_r7;
-  uint8_t*    sstk[2];
-  CStackMark  cstk[2];
-} CatchFrame;
-/* Unified C stack & unwind runtime (value.c) */
-extern TLS_LE CStack      t_cstk[2];
-extern TLS_LE UnwindNode* t_unwind;
-extern __thread jmp_buf*    t_errjmp;
-extern __thread UnwindNode* t_err_unw;
-extern __thread int         t_gc_disabled;
-extern __thread int         g_err_quiet;
-void* cstk_alloc_slow(int id, size_t aligned);
-void  cstk_rewind_slow(int id, CStackMark m);
-void  cstk_thread_destroy(void);
-void  vm_unwind_to(UnwindNode* target);
-__attribute__((noreturn)) void vm_longjmp(jmp_buf* jb, UnwindNode* target, int code);
-void  vm_catch_enter(CatchFrame* cf);
-void  vm_catch_leave(CatchFrame* cf);
-void  vm_catch_restore(CatchFrame* cf);
+typedef struct SavedInt SavedInt;
+struct SavedInt {
+  int *slot;
+  int old;
+};
+typedef struct SavedPtr SavedPtr;
+struct SavedPtr {
+  void *slot;
+  void *old;
+};
+typedef struct UnwindFnRec UnwindFnRec;
+struct UnwindFnRec {
+  void (*fn)(void *);
+  void *arg;
+};
+typedef struct CatchFrame CatchFrame;
+struct CatchFrame {
+  jmp_buf jb;
+  jmp_buf *prev_jmp;
+  UnwindNode *prev_err_unw;
+  UnwindNode *entry_unw;
+  CallFrame *prev_cf;
+  Val prev_r7;
+  uint8_t *sstk[2];
+  CStackMark cstk[2];
+};
 
-/* Program & globals */
-extern uint8_t   bc_base[256];
-void             bc_init(void);
-extern Val       g_globals[MAX_GLOBALS];
-extern Program*  g_prog;
 
-/* gc.c */
-extern Val       data_stack[DATA_STACK_SLOTS];
+extern Val g_globals[MAX_GLOBALS];
+extern Program *g_prog;
+extern Val data_stack[DATA_STACK_SLOTS];
 extern CallFrame call_stack[CALL_STACK_DEPTH];
-extern __thread Val*       t_data_stack;
-extern __thread CallFrame* t_call_stack;
-extern void (*g_gc_extra_roots)(GcVisitFn);
-extern int  gc_enabled, gc_stress, gc_audit;
+extern __thread Val *t_data_stack;
+extern __thread CallFrame *t_call_stack;
+extern TLS_LE CStack t_cstk[2];
+extern TLS_LE UnwindNode *t_unwind;
+extern __thread jmp_buf *t_errjmp;
+extern __thread UnwindNode *t_err_unw;
+extern __thread int t_gc_disabled;
+extern __thread int g_err_quiet;
+extern int gc_enabled;
+extern int gc_stress;
 extern GcStats gc_stats;
-void  gc_init(void);
-void  gc_set_loading(int v);
-void  gc_immortal_begin(void);
-void  gc_immortal_end(void);
-void  gc_thread_init(void);
-void  gc_thread_destroy(void);
-void* gc_alloc(uint32_t size, GcRoots* roots);
-void  gc_collect(GcRoots* roots);
-int   gc_due(void);
-void  gc_push_roots(GcRoots* r);
-void  gc_pop_roots(void);
-GcRoots* gc_roots_mark(void);
-void  gc_roots_reset(GcRoots* p);
-void  gc_clear_roots(void);
-void  gc_sstack_mark(uint8_t** out);
-void  gc_sstack_reset(uint8_t** saved);
-
-/* shape.c & symtab.c */
-uint32_t  shape_child(uint32_t shape, uint32_t sym, int tag);
-int       shape_find(uint32_t shape, uint32_t sym);
-int       shape_field_tag(uint32_t shape, int idx);
-uint32_t  shape_widen(uint32_t shape, int idx);
-uint32_t  shape_store(uint32_t shape, int idx, int vtag);
-uint32_t  shape_child_v(uint32_t shape, uint32_t sym, Val v);
-uint32_t  shape_store_v(uint32_t shape, int idx, Val v);
-int       shape_field_const(uint32_t shape, int idx, Val* out);
-ObjTable* shape_meta(uint32_t shape);
-uint32_t  shape_set_meta(uint32_t shape, ObjTable* meta);
-uint32_t  shape_nfields(uint32_t shape);
-uint32_t  shape_field_sym(uint32_t shape, int idx);
-uint32_t  shape_count(void);
-void      shape_trace(GcVisitFn visit);
-void      symtab_init(void);
-uint32_t  sym_intern(const char* s);
-const char* sym_name(uint32_t sym);
-uint32_t  sym_count(void);
-Val       sym_str_val(uint32_t sym);
-
-/* value.c, grow.c, types.c, control.c, io.c */
+extern void (*g_gc_extra_roots)(void (*)(Val));
 extern HookCallFn g_hook_call;
-__attribute__((noreturn, format(printf, 1, 2))) void vm_error(const char* fmt, ...);
-const char* val_type_name(Val v);
-void        vm_format(Val v, char* buf, size_t n);
-int         val_tag(Val v);
-Val         table_get(ObjTable* t, uint32_t sym);
-void        table_set_slot(Val* objslot, uint32_t sym, Val v, Val* regs, Val* fp, uint32_t extent, uint32_t mask);
-void        table_set_raw(Val* objslot, uint32_t sym, Val v, GcRoots* roots);
-ObjClosure* closure_new(Proto* p);
-ObjClosure* closure_new_upv(Proto* p);
-ObjTable*   table_new_unrooted(void);
-Val         vm_call_closure(ObjClosure* h, const Val* args, int nargs, GcRoots* roots);
-int         vm_pack_varargs(Proto* q, Val* regs, int nargs);
-int         vm_vals_eq(Val a, Val b, GcRoots* roots);
-Val         vm_to_str(Val v, GcRoots* roots);
-ObjClosure* vm_mk_builtin(const char* name, int nargs, BuiltinFn fn, int pure);
-Proto**     vm_builtin_protos(int* out_count);
-void        vm_set_field(ObjTable* t, const char* name, Val v);
-extern ObjTable *g_string_meta, *g_grow_ns, *g_type_meta, *g_arrow_meta, *g_union_meta;
-extern ObjTable *g_meta_type, *g_meta_named_meta, *g_type_named_meta;
-extern ObjClosure* g_meta_clear_clo;
-Val       gb_push_fn(Val* a, int n, GcRoots* roots);
-Val       io_append_byte_fn(Val* a, int n, GcRoots* roots);
-Val       io_append_fn(Val* a, int n, GcRoots* roots);
-ObjTable* types_init(ObjTable* meta_ns);
-int       type_prim_id(Val ty);
-int       type_matches_fast(Val v, Val ty);
-uint32_t  type_table_to_shape(ObjTable* t);
-Val       vm_union_fn(Val* a, int n, GcRoots* roots);
-void      control_init(ObjTable* dot);
-void      io_init(ObjTable* dot);
-void*     vm_nl_mark(void);
-void      vm_nl_reset(void* p);
-ObjGrow*  grow_new(uint8_t kind, uint32_t cap, ObjTable* meta, GcRoots* roots);
-ObjGrow*  grow_from_str(const char* s, uint32_t len, GcRoots* roots);
-void      grow_reserve(ObjGrow* g, uint32_t need, GcRoots* roots);
-void      grow_widen(ObjGrow* g, uint8_t nk, GcRoots* roots);
-Val       grow_concat_raw(Val a, Val b, GcRoots* roots);
-Val       grow_geti_raw(Val g, Val idx, GcRoots* roots);
-void      grow_seti_raw(Val g, Val idx, Val v, GcRoots* roots);
-void      grow_push_raw(Val g, Val v, GcRoots* roots);
-ObjTable* grow_init(void);
-void      vm_set_args(int argc, char** argv);
-Proto*    grow_iter_proto(void);
-
-/* actor.c & ffi.c */
+extern ObjTable *g_string_meta;
+extern ObjTable *g_grow_ns;
+extern ObjTable *g_type_meta;
+extern ObjTable *g_arrow_meta;
+extern ObjTable *g_union_meta;
+extern ObjTable *g_meta_type;
+extern ObjTable *g_meta_named_meta;
+extern ObjTable *g_type_named_meta;
+extern ObjClosure *g_meta_clear_clo;
 extern int g_multithreaded;
-ObjTable*    actor_init(void);
-void         ffi_init(ObjTable* dot);
-ObjActor*    actor_by_aux(uint32_t aux);
-CStructMeta* cstruct_by_aux(uint32_t aux);
-int          cstruct_get_field(ObjGrow* g, CStructMeta* cs, uint32_t sym, GcRoots* roots, Val* out);
-int          cstruct_set_field(ObjGrow* g, CStructMeta* cs, uint32_t sym, Val v);
-Val          cstruct_elem_get(ObjGrow* g, int32_t idx, GcRoots* roots);
-void         cstruct_elem_set(ObjGrow* g, int32_t idx, Val v);
-Val          vm_extern_fn(Val* a, int n, GcRoots* roots);
-Val          vm_extern_path_fn(Val* a, int n, GcRoots* roots);
-ObjTable*    vm_extern_init(void);
-Val          vm_call_actor(ObjActor* act, const Val* args, int nargs, GcRoots* roots);
-int          ffi_parse_clayout_c(const char* spec, uint32_t* out_shape, uint8_t* out_types, uint32_t* out_offs, uint32_t* out_nf, int max_fields);
-/* bc_build.c, bc_verify.c, bc_qasm.c, micro.c */
-void     pb_layout(PbItem* items, int nitems, const int* lbl_item, int nlbl, uint16_t** out_code, uint32_t* out_ncode);
-void     bc_verify_proto(Proto* p, uint32_t nglobals);
-Program* asm_load(const char* path);
-void     asm_begin(const char* path);
-uint32_t asm_global(const char* name);
-uint32_t asm_global_once(const char* name);
-Proto*   asm_shell(const char* name, int nargs, int nupv);
-int      asm_fn_open(const char* name, int nargs, int nupv, int vararg, int over);
-void     asm_fn_op(int fid, int op, int32_t a);
-void     asm_fn_opr(int fid, int op, int reg, int32_t a);
-void     asm_fn_jmp(int fid, int op, int lbl);
-void     asm_fn_bind(int fid, int lbl);
-uint32_t asm_fn_const_val(int fid, Val v);
-uint32_t asm_fn_const_fn(int fid, const char* name);
-Proto*   asm_fn_finish(int fid, int nlocals);
-Proto*   asm_register_proto(Proto* p);
-int      asm_fn_reopen(Proto* p);
-Proto*   asm_fn_proto(int fid);
-int      asm_fn_of(Proto* p);
-int      asm_fn_nconsts(int fid);
-Val      asm_fn_const_at(int fid, int i);
-int      asm_fn_uses_global(int fid, uint32_t g);
-void     asm_drop_proto(Proto* p);
-int      asm_fn_mark(int fid);
-void     asm_fn_rewind(int fid, int mark);
-void     asm_dump(Program* prog, FILE* out);
-Proto*   asm_text(const char* text);
-Program* asm_finish(const char* entry);
-__attribute__((noreturn, format(printf, 1, 2))) void asm_die(const char* fmt, ...);
-void     asm_set_loc(const char* file, int line);
-int      asm_get_line(void);
-int      asm_find_global(const char* name);
-uint32_t asm_add_global(const char* name, int is_once);
-int      asm_nfns(void);
-int      asm_find_fn(const char* name);
-int      asm_fn_decl_qasm(const char* name, int nargs, int nupv, int vararg, int over, int is_body, int line);
-void     asm_fn_set_nlocals(int fid, int nlocals);
-void     asm_fn_make_proto(int fid);
-void     asm_fn_link(int fid);
-int      asm_fn_is_unlinked_body(int fid);
-uint32_t asm_fn_const_name(int fid, const char* fn_name);
-Val      asm_resolve_name(const char* fn_name);
-void     asm_fn_op_raw(int fid, int op, int32_t a, int line);
-void     asm_fn_jmp_name(int fid, int op, const char* lbl);
-void     asm_fn_bind_name(int fid, const char* lbl);
-const MetaObj* asm_meta_objs(int* out_n);
-int      asm_meta_obj_find(ObjHeader* h);
-ObjTable* micro_init(void);
-void      micro_load_builtins(void);
-/* runtime.c, svm.c, jit.c, sym.c, lang.c */
-void     rt_init_addrs(void);
 extern int svm_on;
-void*    svm_thread(Proto* p);
-SymCode* svm_thread_sym(Proto* p);
-void     svm_load(Program* p);
-extern int jit_nofacts, jit_nosuper, jit_profile, jit_trace, jit_tier, jit_ready, jit_self_inline;
-void     jit_init(void);
-void     jit_load(Program* p);
-void     jit_attach_proto(Proto* q);
-Val      jit_run(Program* p);
-Val      jit_run_closure(ObjClosure* clo, const Val* args, int nargs);
-void     jit_print_stats(FILE* f);
-void     jit_print_profile(FILE* f);
-void     jit_dump(const char* path);
-uint8_t* jit_emit_raw(int force_interp, int id, const uint64_t hv[8], Site* target_site, Site* bail_site);
-void     jit_prof_hit(const uint64_t* ip);
-int      jit_inline_frames(const void* sp, const Proto** out, int max);
-void     sym_run(Program* prog);
-void     sym_run_chunk(Proto* entry);
-void*    sym_nl_save(void);
-void     sym_nl_restore(void* p);
-extern int lang_nope, sym_pe_budget, sym_pe_rec;
-Program* lang_load(const char* path, FILE* qasm);
+extern int jit_nofacts;
+extern int jit_nosuper;
+extern int jit_profile;
+extern int jit_trace;
+extern int jit_tier;
+extern int jit_ready;
+extern int jit_self_inline;
+extern int lang_nope;
+extern int sym_pe_budget;
+extern int sym_pe_rec;
+extern uint8_t bc_base[256];
+void bc_init(void);
+void bc_verify_proto(Proto *, uint32_t);
+void *cstk_alloc_slow(int, size_t);
+void cstk_rewind_slow(int, CStackMark);
+void cstk_thread_destroy(void);
+void vm_unwind_to(UnwindNode *);
+__attribute__((noreturn)) void vm_longjmp(jmp_buf *, UnwindNode *, int);
+void vm_catch_enter(CatchFrame *);
+void vm_catch_leave(CatchFrame *);
+void vm_catch_restore(CatchFrame *);
+__attribute__((noreturn, format(printf, 1, 2))) void vm_error(const char *, ...);
+const char *val_type_name(Val);
+int val_tag(Val);
+void vm_format(Val, char *, size_t);
+Val vm_to_str(Val, GcRoots *);
+int vm_vals_eq(Val, Val, GcRoots *);
+Val table_get(ObjTable *, uint32_t);
+void table_set_slot(Val *, uint32_t, Val, Val *, Val *, uint32_t, uint32_t);
+void table_set_raw(Val *, uint32_t, Val, GcRoots *);
+ObjClosure *closure_new(Proto *);
+ObjClosure *closure_new_upv(Proto *);
+ObjTable *table_new_unrooted(void);
+Val vm_call_closure(ObjClosure *, const Val *, int, GcRoots *);
+Val vm_call_actor(ObjActor *, const Val *, int, GcRoots *);
+int vm_pack_varargs(Proto *, Val *, int);
+ObjTable *types_init(ObjTable *);
+int type_prim_id(Val);
+uint32_t type_table_to_shape(ObjTable *);
+void control_init(ObjTable *);
+void io_init(ObjTable *);
+void ffi_init(ObjTable *);
+uint32_t shape_child(uint32_t, uint32_t, int);
+uint32_t shape_child_v(uint32_t, uint32_t, Val);
+uint32_t shape_widen(uint32_t, int);
+int shape_find(uint32_t, uint32_t);
+ObjTable *shape_meta(uint32_t);
+uint32_t shape_set_meta(uint32_t, ObjTable *);
+uint32_t shape_nfields(uint32_t);
+uint32_t shape_field_sym(uint32_t, int);
+int shape_field_tag(uint32_t, int);
+int shape_field_const(uint32_t, int, Val *);
+uint32_t shape_store(uint32_t, int, int);
+uint32_t shape_store_v(uint32_t, int, Val);
+uint32_t shape_count(void);
+void shape_trace(void (*)(Val));
+void ffi_trace(void (*)(Val));
+void ffi_thread_destroy(void);
+int gc_is_thread_local(ObjHeader *);
+void symtab_init(void);
+uint32_t sym_intern(const char *);
+const char *sym_name(uint32_t);
+uint32_t sym_count(void);
+Val sym_str_val(uint32_t);
+void gc_init(void);
+void gc_thread_init(void);
+void gc_thread_destroy(void);
+void io_thread_destroy(void);
+void gc_set_loading(int);
+void gc_immortal_begin(void);
+void gc_immortal_end(void);
+void *gc_alloc(uint32_t, GcRoots *);
+void *gc_alloc_pair(uint32_t, uint32_t);
+void gc_collect(GcRoots *);
+int gc_due(void);
+void gc_push_roots(GcRoots *);
+void gc_pop_roots(void);
+GcRoots *gc_roots_mark(void);
+void gc_roots_reset(GcRoots *);
+void gc_clear_roots(void);
+void gc_sstack_mark(uint8_t **);
+void gc_sstack_reset(uint8_t **);
+ObjGrow *grow_new(uint8_t, uint32_t, ObjTable *, GcRoots *);
+ObjGrow *grow_from_str(const char *, uint32_t, GcRoots *);
+void grow_reserve(ObjGrow *, uint32_t, GcRoots *);
+void grow_widen(ObjGrow *, uint8_t, GcRoots *);
+Val grow_concat_raw(Val, Val, GcRoots *);
+Val grow_geti_raw(Val, Val, GcRoots *);
+void grow_seti_raw(Val, Val, Val, GcRoots *);
+void grow_push_raw(Val, Val, GcRoots *);
+ObjTable *grow_init(void);
+Proto *grow_iter_proto(void);
+Val gb_push_fn(Val *, int, GcRoots *);
+Val io_append_byte_fn(Val *, int, GcRoots *);
+Val io_append_fn(Val *, int, GcRoots *);
+int type_matches_fast(Val, Val);
+void pb_layout(PbItem *, int, const int *, int, uint16_t **, uint32_t *);
+Program *asm_load(const char *);
+void asm_begin(const char *);
+uint32_t asm_global(const char *);
+uint32_t asm_global_once(const char *);
+Proto *asm_shell(const char *, int, int);
+int asm_fn_open(const char *, int, int, int, int);
+void asm_fn_op(int, int, int32_t);
+void asm_fn_opr(int, int, int, int32_t);
+void asm_fn_jmp(int, int, int);
+void asm_fn_bind(int, int);
+uint32_t asm_fn_const_val(int, Val);
+uint32_t asm_fn_const_fn(int, const char *);
+int asm_fn_reopen(Proto *);
+Proto *asm_fn_proto(int);
+int asm_fn_of(Proto *);
+int asm_fn_nconsts(int);
+Val asm_fn_const_at(int, int);
+int asm_fn_uses_global(int, uint32_t);
+void asm_drop_proto(Proto *);
+int asm_fn_mark(int);
+void asm_fn_rewind(int, int);
+Proto *asm_fn_finish(int, int);
+void asm_dump(Program *, FILE *);
+Proto *asm_text(const char *);
+Program *asm_finish(const char *);
+Proto *asm_register_proto(Proto *);
+__attribute__((noreturn, format(printf, 1, 2))) void asm_die(const char *, ...);
+void asm_set_loc(const char *, int);
+int asm_get_line(void);
+int asm_find_global(const char *);
+uint32_t asm_add_global(const char *, int);
+int asm_nfns(void);
+int asm_find_fn(const char *);
+int asm_fn_decl_qasm(const char *, int, int, int, int, int, int);
+void asm_fn_set_nlocals(int, int);
+void asm_fn_make_proto(int);
+void asm_fn_link(int);
+int asm_fn_is_unlinked_body(int);
+uint32_t asm_fn_const_name(int, const char *);
+Val asm_resolve_name(const char *);
+void asm_fn_op_raw(int, int, int32_t, int);
+void asm_fn_jmp_name(int, int, const char *);
+void asm_fn_bind_name(int, const char *);
+const MetaObj *asm_meta_objs(int *);
+int asm_meta_obj_find(ObjHeader *);
+Program *lang_load(const char *, FILE *);
+void vm_set_args(int, char **);
+void *svm_thread(Proto *);
+SymCode *svm_thread_sym(Proto *);
+void svm_load(Program *);
+ObjTable *micro_init(void);
+void micro_load_builtins(void);
+ObjTable *actor_init(void);
+ObjActor *actor_by_aux(uint32_t);
+CStructMeta *cstruct_by_aux(uint32_t);
+uint32_t class_of_meta(ObjTable *);
+ObjTable *class_meta(uint32_t);
+void grow_set_meta(ObjGrow *, ObjTable *);
+int cstruct_get_field(ObjGrow *, CStructMeta *, uint32_t, GcRoots *, Val *);
+int cstruct_set_field(ObjGrow *, CStructMeta *, uint32_t, Val);
+Val cstruct_elem_get(ObjGrow *, int32_t, GcRoots *);
+void cstruct_elem_set(ObjGrow *, int32_t, Val);
+ObjTable *vm_extern_init(void);
+Val vm_extern_path_fn(Val *, int, GcRoots *);
+Val vm_extern_fn(Val *, int, GcRoots *);
+Val vm_union_fn(Val *, int, GcRoots *);
+ObjClosure *vm_mk_builtin(const char *, int, BuiltinFn, int);
+Proto **vm_builtin_protos(int *);
+int ffi_parse_clayout_c(const char *, uint32_t *, uint8_t *, uint32_t *, uint32_t *, int);
+void sym_run(Program *);
+void sym_run_chunk(Proto *);
+void *sym_nl_save(void);
+void sym_nl_restore(void *);
+void *vm_nl_mark(void);
+void vm_nl_reset(void *);
+void vm_set_field(ObjTable *, const char *, Val);
+void rt_init_addrs(void);
+void jit_init(void);
+void jit_load(Program *);
+void jit_attach_proto(Proto *);
+Val jit_run(Program *);
+Val jit_run_closure(ObjClosure *, const Val *, int);
+uint8_t *jit_emit_raw(int, int, const uint64_t *, Site *, Site *);
+void jit_print_stats(FILE *);
+void jit_print_profile(FILE *);
+void jit_dump(const char *);
+void jit_prof_hit(const uint64_t *);
+int jit_inline_frames(const void *, const Proto **, int);
+
 static inline Ins bc_decode(const uint16_t* code, uint32_t pc) {
   Ins in; uint16_t w = code[pc]; int ext = -1; in.len = 1;
   if ((w >> 8) == BC_EXT) { ext = w & 0xFF; w = code[pc + 1]; in.len = 2; }

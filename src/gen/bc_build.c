@@ -582,7 +582,7 @@ void asm_begin(const char *path) {
       uint32_t sh = t->h.aux;
       for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
         Val v = (i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE];
-        if (IS_PTR(v) && !(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8))) {
+        if (IS_PTR(v) && !(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8))) {
           ObjHeader *hv_1 = (ObjHeader *)AS_PTR(v);
           int pv = qi;
           uint32_t sv_1 = shape_field_sym(sh, (int)i);

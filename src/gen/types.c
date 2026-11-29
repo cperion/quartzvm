@@ -217,7 +217,7 @@ static int type_matches(Val v, Val ty, GcRoots *roots) {
         return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_ACTOR));
       }
       case TY_STR: {
-        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8));
+        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8));
       }
       case TY_VOID: {
         return (int)(v == V_NIL);
@@ -320,8 +320,8 @@ Val vm_check_type(Val v, Val ty, Val *regs, Val *fp, uint32_t ext, uint32_t mask
     char buf[64];
     vm_format(v, buf, sizeof(buf));
     if (type_prim_id(ty) >= 0) {
-      Val nm = table_get((ObjTable *)AS_PTR(ty), sym_intern("name"));
-      if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nm))->h.aux == GK_U8)) {
+      Val nm = table_get((ObjTable *)AS_PTR(ty), FSYM_NAME);
+      if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8)) {
         vm_error("type check failed: expected %s, got %s", (const char *)((ObjGrow *)AS_PTR(nm))->data, buf);
       }
     }
@@ -333,7 +333,7 @@ Val vm_check_type(Val v, Val ty, Val *regs, Val *fp, uint32_t ext, uint32_t mask
 static Val type_at_str(Val *a, int n, GcRoots *roots) {
   (void)n;
   if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE)) {
-    Val nm = table_get((ObjTable *)AS_PTR(a[0]), sym_intern("name"));
+    Val nm = table_get((ObjTable *)AS_PTR(a[0]), FSYM_NAME);
     if (nm != V_NIL) {
       return nm;
     }
@@ -391,7 +391,7 @@ static Val type_at_call(Val *a, int n, GcRoots *roots) {
     }
     case TY_STR: {
       Val s = vm_to_str(x, roots);
-      if (IS_PTR(s) && (((ObjHeader *)AS_PTR(s))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(s))->h.aux == GK_U8)) {
+      if (IS_PTR(s) && (((ObjHeader *)AS_PTR(s))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(s))->h.aux & 255u) == GK_U8)) {
         return s;
       }
       char buf[64];
@@ -456,13 +456,13 @@ static Val variant_str_fn(Val *a, int n, GcRoots *roots) {
   (void)n;
   ObjTable *t = (ObjTable *)AS_PTR(a[0]);
   ObjTable *vm = shape_meta(t->h.aux);
-  Val tagv = (vm != NULL) ? table_get(vm, sym_intern("_tag")) : V_NIL;
-  Val arfv = (vm != NULL) ? table_get(vm, sym_intern("_arity")) : MKINT((int32_t)0);
+  Val tagv = (vm != NULL) ? table_get(vm, FSYM_TAG) : V_NIL;
+  Val arfv = (vm != NULL) ? table_get(vm, FSYM_ARITY_U) : MKINT((int32_t)0);
   int ar = IS_INT(arfv) ? (int)AS_INT(arfv) : 0;
-  if ((ar == 0) && IS_PTR(tagv) && (((ObjHeader *)AS_PTR(tagv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tagv))->h.aux == GK_U8)) {
+  if ((ar == 0) && IS_PTR(tagv) && (((ObjHeader *)AS_PTR(tagv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tagv))->h.aux & 255u) == GK_U8)) {
     return tagv;
   }
-  const char *tname = (IS_PTR(tagv) && (((ObjHeader *)AS_PTR(tagv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tagv))->h.aux == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(tagv))->data : (const char *)"<variant>";
+  const char *tname = (IS_PTR(tagv) && (((ObjHeader *)AS_PTR(tagv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tagv))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(tagv))->data : (const char *)"<variant>";
   Val out = MKPTR(grow_from_str(tname, (uint32_t)strlen(tname), roots));
   GcRoots ro = { .regs = &out, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
   if (roots != NULL) {
@@ -511,7 +511,7 @@ static Val variant_eq_fn(Val *a, int n, GcRoots *roots) {
   if ((ma == NULL) || (ma != mb)) {
     return V_FALSE;
   }
-  Val arfv = table_get(ma, sym_intern("_arity"));
+  Val arfv = table_get(ma, FSYM_ARITY_U);
   int ar = IS_INT(arfv) ? (int)AS_INT(arfv) : 0;
   for (int i = 0; i < ar; i++) {
     char b[8];
@@ -531,7 +531,7 @@ static Val union_fallback_fn(Val *a, int n, GcRoots *roots) {
   if (!(IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_TABLE))) {
     vm_error("union switch expects a handler table");
   }
-  Val under = table_get((ObjTable *)AS_PTR(h), sym_intern("_"));
+  Val under = table_get((ObjTable *)AS_PTR(h), FSYM_UNDERSCORE);
   if (under != V_NIL) {
     if (IS_PTR(under) && (((ObjHeader *)AS_PTR(under))->type == OBJ_CLOSURE)) {
       ObjClosure *clo = (ObjClosure *)AS_PTR(under);
@@ -547,8 +547,8 @@ static Val union_fallback_fn(Val *a, int n, GcRoots *roots) {
     return under;
   }
   ObjTable *vm = (IS_PTR(self) && (((ObjHeader *)AS_PTR(self))->type == OBJ_TABLE)) ? shape_meta(((ObjTable *)AS_PTR(self))->h.aux) : (ObjTable *)NULL;
-  Val tagv = (vm != NULL) ? table_get(vm, sym_intern("_tag")) : V_NIL;
-  const char *tn = (IS_PTR(tagv) && (((ObjHeader *)AS_PTR(tagv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tagv))->h.aux == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(tagv))->data : (const char *)"?";
+  Val tagv = (vm != NULL) ? table_get(vm, FSYM_TAG) : V_NIL;
+  const char *tn = (IS_PTR(tagv) && (((ObjHeader *)AS_PTR(tagv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tagv))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(tagv))->data : (const char *)"?";
   vm_error("union switch: missing handler for '%s'", tn);
   return V_NIL;
 }
@@ -696,10 +696,10 @@ static Val meta_clear_fn(Val *a, int n, GcRoots *r) {
   } else {
     if (IS_PTR(tgv) && (((ObjHeader *)AS_PTR(tgv))->type == OBJ_GROW)) {
       ObjGrow *g = (ObjGrow *)AS_PTR(tgv);
-      if (((g->h.aux & 255) == GK_CARRAY) || (((g->h.aux & 255) == GK_RAW) && ((g->h.aux >> 8) != 0))) {
+      if (((g->h.aux & 255) == GK_CARRAY) || (((g->h.aux & 255) == GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
         vm_error("cannot set metatable on C struct or C array");
       }
-      g->meta = mtv;
+      grow_set_meta(g, mtv);
       res = tgv;
     } else {
       vm_error("meta target must be a table or grow, got %s", val_type_name(tgv));
@@ -735,7 +735,7 @@ static Val meta_type_at_call(Val *a, int n, GcRoots *r) {
       Val av[2] = { a[0], a[1] };
       if (IS_FALSY(vm_call_closure((ObjClosure *)AS_PTR(cv), av, 2, r))) {
         Val nm = table_get(mt, FSYM_AT_NAME);
-        if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nm))->h.aux == GK_U8)) {
+        if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8)) {
           ObjGrow *g = (ObjGrow *)AS_PTR(nm);
           vm_error("type '%.*s': @check failed", (int)g->len, (const char *)g->data);
         } else {
@@ -757,10 +757,10 @@ static Val meta_type_at_call(Val *a, int n, GcRoots *r) {
   } else {
     if (IS_PTR(tgv) && (((ObjHeader *)AS_PTR(tgv))->type == OBJ_GROW)) {
       ObjGrow *g = (ObjGrow *)AS_PTR(tgv);
-      if (((g->h.aux & 255) == GK_CARRAY) || (((g->h.aux & 255) == GK_RAW) && ((g->h.aux >> 8) != 0))) {
+      if (((g->h.aux & 255) == GK_CARRAY) || (((g->h.aux & 255) == GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
         vm_error("cannot set metatable on C struct or C array");
       }
-      g->meta = mt;
+      grow_set_meta(g, mt);
       res = tgv;
     } else {
       vm_error("meta target must be a table or grow, got %s", val_type_name(tgv));
@@ -794,7 +794,7 @@ static Val meta_type_at_str(Val *a, int n, GcRoots *r) {
   (void)n;
   if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE)) {
     Val nm = table_get((ObjTable *)AS_PTR(a[0]), FSYM_AT_NAME);
-    if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nm))->h.aux == GK_U8)) {
+    if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8)) {
       return nm;
     }
   }
@@ -811,7 +811,7 @@ static Val meta_named_at_call(Val *a, int n, GcRoots *r) {
   if (g_prog != NULL) {
     g_prog->has_meta = 1;
   }
-  Val nm = table_get(box, sym_intern("name"));
+  Val nm = table_get(box, FSYM_NAME);
   Val sv = spec;
   if (nm != V_NIL) {
     table_set_raw(&sv, FSYM_AT_NAME, nm, r);
@@ -841,7 +841,7 @@ static Val meta_ns_at_named(Val *a, int n, GcRoots *r) {
   (void)n;
   ObjTable *b = table_new_unrooted();
   Val bv = MKPTR(b);
-  table_set_raw(&bv, sym_intern("name"), a[1], r);
+  table_set_raw(&bv, FSYM_NAME, a[1], r);
   table_set_raw(&bv, SYM_META, MKPTR(g_meta_named_meta), r);
   return bv;
 }
@@ -853,7 +853,7 @@ static Val type_named_at_call(Val *a, int n, GcRoots *r) {
   if (!(IS_PTR(spec) && (((ObjHeader *)AS_PTR(spec))->type == OBJ_TABLE))) {
     vm_error("type expects a table, got %s", val_type_name(spec));
   }
-  Val nm = table_get(box, sym_intern("name"));
+  Val nm = table_get(box, FSYM_NAME);
   if (g_prog != NULL) {
     g_prog->has_meta = 1;
   }
@@ -885,7 +885,7 @@ static Val type_ns_at_named(Val *a, int n, GcRoots *r) {
   (void)n;
   ObjTable *b = table_new_unrooted();
   Val bv = MKPTR(b);
-  table_set_raw(&bv, sym_intern("name"), a[1], r);
+  table_set_raw(&bv, FSYM_NAME, a[1], r);
   table_set_raw(&bv, SYM_META, MKPTR(g_type_named_meta), r);
   return bv;
 }

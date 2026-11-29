@@ -37,11 +37,19 @@ let JIT_GLOBALS = [
   [ "uop_handler", c.ptr (c.const (c.ptr c.void)) ],
   [ "prim_commut", c.ptr (c.const c.u8) ],
   [ "prim_cmp",    c.ptr (c.const c.u8) ],
-  [ "st_code",     c.ptr (c.const c.u8) ],
-  [ "gb_push_fn",  ABI.T_BuiltinFn ],
-  [ "io_append_byte_fn", ABI.T_BuiltinFn ],
-  [ "io_append_fn", ABI.T_BuiltinFn ]
+  [ "st_code",     c.ptr (c.const c.u8) ]
 ]
+
+-- Builtins the JIT lowers inline once a call resolves to them (a constant callee, or a method found through the
+-- receiver's class) and each argument is what its row says: `any`, `int`, or `u8grow` (a byte string / buffer).
+-- `ret`: the call's value (`nil`, or `arg0` for a builtin returning its first argument); `lower`: a lowering in
+-- vm/jit/ops.qz (INTRINSIC_LOWERINGS). A builtin not listed is called.
+let INTRINSICS = [
+  [ fn = "gb_push_fn",        args = [ "any", "any" ],       ret = "nil",  lower = "push" ],
+  [ fn = "io_append_byte_fn", args = [ "u8grow", "int" ],    ret = "arg0", lower = "push" ],
+  [ fn = "io_append_fn",      args = [ "u8grow", "u8grow" ], ret = "arg0", lower = "append_u8" ]
+]
+for i in INTRINSICS do JIT_GLOBALS:push [ i.fn, ABI.T_BuiltinFn ] end
 for g in JIT_GLOBALS do jbind (g[0]) (c.ext_var(g[0], g[1])) end
 
 let JIT_FNS = [
@@ -423,5 +431,6 @@ let JIT_SPEC = [
   is_mut_shape = is_mut_shape,
   emit_store_rep = emit_store_rep,
   emit_fusion = emit_fusion,
-  FUSION = FUSION
+  FUSION = FUSION,
+  INTRINSICS = INTRINSICS
 ]

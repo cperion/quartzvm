@@ -1040,6 +1040,14 @@ let V = [
     r
   end,
   ext_fn = fun (name, sig) do cfun(name, sig_ty sig) end,
+  -- C text for headers generated from the same records: a declaration of `name` (a type, or a Quartz signature
+  -- `fun (A): R` / `variadic (fun …)`), and a struct definition from an ext_struct's fields
+  decl_text = fun (t, name) do decl(if is_ty t then t else sig_ty t end, name) end,
+  struct_text = fun r do
+    var body = ""
+    for f in r.fields do body = body .. "  " .. decl(f.ty, f.name) .. ";\n" end
+    "typedef struct " .. r.cname .. " " .. r.cname .. ";\nstruct " .. r.cname .. " {\n" .. body .. "};"
+  end,
   ext_var = fun (name, ty) do lvalue(name, ty) end,
   fn_decl = fun (name, params, types, ret, mods, body) do
     let ps = grow ()

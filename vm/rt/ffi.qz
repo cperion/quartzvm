@@ -22,7 +22,11 @@ c.unit ffi = do
 
   define MAX_CFIELDS  = 16
   define MAX_ACTORS   = 4096
-  define MAX_CSTRUCTS = 1024
+  -- A grow's class (`h.aux >> 8`) is its identity beyond the element kind: a metatable, plus a C layout when it is a
+  -- C struct; `ObjGrow.meta` caches the class's metatable. So one guard on the header word proves a grow's layout
+  -- and its meta. Class 0: no metatable. A C array's upper bits are its element's struct class (the array itself
+  -- has no metatable).
+  define MAX_CLASSES  = 65536
 
   struct CLayout = [
     nfields = u32, total_size = u32,
@@ -59,7 +63,7 @@ c.unit ffi = do
   var pthread_mutex_t g_ffi_mu = PTHREAD_MUTEX_INITIALIZER
   var (arr (ptr ObjActor) MAX_ACTORS) g_actors       = zero
   var u32 g_nactors                                  = 1
-  var (arr CStructMeta MAX_CSTRUCTS) g_cstructs      = zero
+  var (arr CStructMeta MAX_CLASSES) g_cstructs      = zero
   var u32 g_ncstructs                                = 1
   var CFnPool g_cfn_pool       = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
   var CSpecPool g_cspec_pool   = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
@@ -114,7 +118,53 @@ c.unit ffi = do
   export fun cstruct_by_aux(aux: u32): ptr CStructMeta =
     let id = aux >> 8
     let n = atomic.load_acq g_ncstructs
-    select(id > 0 and id < n, ref (g_cstructs[id]), (ptr CStructMeta) null)
+    select(id > 0 and id < n and g_cstructs[id].layout != 0, ref (g_cstructs[id]), (ptr CStructMeta) null)
+  end
+
+  export fun class_meta(cls: u32): ptr ObjTable =
+    let n = atomic.load_acq g_ncstructs
+    select(cls > 0 and cls < n, g_cstructs[cls].meta, (ptr ObjTable) null)
+  end
+
+  -- The class of a grow with metatable `meta` and no C layout: found, or registered on first use
+  export fun class_of_meta(meta: ptr ObjTable): u32 =
+    if meta == null then return 0 end
+    var u32 n = atomic.load_acq g_ncstructs
+    for i in range(u32 1, n) do
+      if g_cstructs[i].layout == 0 and g_cstructs[i].meta == meta then return i end
+    end
+    var u32 cls = 0
+    with_lock (ref g_ffi_mu):
+      let m = g_ncstructs
+      for i in range(n, m) do
+        if cls == 0 and g_cstructs[i].layout == 0 and g_cstructs[i].meta == meta then cls = i end
+      end
+      if cls == 0 then
+        if m >= u32 MAX_CLASSES then vm_error "too many grow classes (distinct metatables on grows)" end
+        cls = m
+        g_cstructs[cls].cid = cls; g_cstructs[cls].meta = meta; g_cstructs[cls].layout = 0
+        g_cstructs[cls].size = 0; g_cstructs[cls].align = 0; g_cstructs[cls].nfields = 0; g_cstructs[cls].fields = null
+        atomic.store_rel(g_ncstructs, cls + u32 1)
+      end
+    end
+    cls
+  end
+
+  export fun ffi_trace(visit: ptr (fun (Val): void)): void =
+    let n = atomic.load_acq g_ncstructs
+    for i in range(u32 1, n) do
+      let m = g_cstructs[i].meta
+      if m != null then visit (mk_ptr m) end
+    end
+  end
+
+  export fun ffi_thread_destroy(): void =
+    with_lock (ref g_ffi_mu):
+      for i in range(u32 1, g_ncstructs) do
+        let m = g_cstructs[i].meta
+        if m != null and gc_is_thread_local (ref (m.h)) != 0 then g_cstructs[i].meta = null end
+      end
+    end
   end
 
   fun actor_new_ffi(kind, sig_id, nargs, fn, state) = c.within do
@@ -807,7 +857,7 @@ c.unit ffi = do
       end
       -- Short lock-protected commit ONLY (all validation & vm_error finished above!)
       with_lock (ref g_ffi_mu):
-        if g_ncstructs >= u32 MAX_CSTRUCTS then vm_error "ffi: too many C struct definitions" end
+        if g_ncstructs >= u32 MAX_CLASSES then vm_error "ffi: too many C struct definitions" end
         cid = g_ncstructs
         let flds = parsed:clone HEAP
         g_cstructs[cid].cid     = cid
@@ -816,6 +866,7 @@ c.unit ffi = do
         g_cstructs[cid].nfields = nf
         g_cstructs[cid].meta    = meta
         g_cstructs[cid].fields  = flds.data
+        g_cstructs[cid].layout  = 1
         atomic.store_rel(g_ncstructs, cid + u32 1)
       end
     end

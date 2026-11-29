@@ -525,7 +525,7 @@ void vm_format(Val v, char *buf, size_t n) {
       if ((g->h.aux & (uint32_t)255) == GK_U8) {
         snprintf(buf, n, "%.*s", (int)g->len, (g->data != NULL) ? (const char *)g->data : (const char *)"");
       } else {
-        if (((g->h.aux & (uint32_t)255) == GK_RAW) && ((g->h.aux >> 8) != 0)) {
+        if (((g->h.aux & (uint32_t)255) == GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL)) {
           snprintf(buf, n, "<cstruct size=%u>", g->len);
         } else {
           if ((g->h.aux & (uint32_t)255) == GK_CARRAY) {
@@ -552,7 +552,7 @@ void vm_format(Val v, char *buf, size_t n) {
 }
 
 void vm_print(Val v) {
-  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8)) {
+  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8)) {
     ObjGrow *g = (ObjGrow *)AS_PTR(v);
     if (g->len != 0) {
       fwrite(g->data, 1, (size_t)g->len, stdout);
@@ -793,7 +793,7 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
   GcRoots *r = (regs != NULL) ? &_r : (GcRoots *)NULL;
   if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW)) {
     ObjGrow *g = (ObjGrow *)AS_PTR(o);
-    if (((g->h.aux & 255) == GK_RAW) && ((g->h.aux >> 8) != 0)) {
+    if (((g->h.aux & 255) == GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL)) {
       CStructMeta *cs = cstruct_by_aux(g->h.aux);
       Val fv = V_NIL;
       if ((cs != NULL) && (cstruct_get_field(g, cs, sym, r, &fv) != 0)) {
@@ -1488,7 +1488,7 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
 static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int raw_set) {
   if (IS_PTR(op[0]) && (((ObjHeader *)AS_PTR(op[0]))->type == OBJ_GROW)) {
     ObjGrow *g = (ObjGrow *)AS_PTR(op[0]);
-    if (((g->h.aux & 255) == GK_RAW) && ((g->h.aux >> 8) != 0)) {
+    if (((g->h.aux & 255) == GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL)) {
       if (sym == SYM_META) {
         vm_error("cannot change @meta of C struct");
       }
@@ -1499,13 +1499,13 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
     }
     if (sym == SYM_META) {
       if (vp[0] == V_NIL) {
-        g->meta = NULL;
+        grow_set_meta(g, NULL);
         return;
       }
       if (!(IS_PTR(vp[0]) && (((ObjHeader *)AS_PTR(vp[0]))->type == OBJ_TABLE))) {
         vm_error("metatable must be a table or nil");
       }
-      g->meta = (ObjTable *)AS_PTR(vp[0]);
+      grow_set_meta(g, (ObjTable *)AS_PTR(vp[0]));
       return;
     }
     Val vv = op[0];

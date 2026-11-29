@@ -166,7 +166,7 @@ static Val mb_begin(Val *a, int n, GcRoots *roots) {
   Val vv = a[0];
   char *dp = nm;
   size_t cv = sizeof(nm);
-  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8))) {
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8))) {
     vm_error("micro: expected string for %s", "name");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(vv);
@@ -291,7 +291,7 @@ static Val mb_sym(Val *a, int n, GcRoots *roots) {
   if (IS_INT(a[0])) {
     return a[0];
   }
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[0]))->h.aux == GK_U8))) {
+  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8))) {
     vm_error("micro: sym expects string or int");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);

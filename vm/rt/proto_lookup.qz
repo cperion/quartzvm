@@ -17,6 +17,10 @@ import lib.c
 --   on_visit  : nil | (fun t -> unit)        (optional)
 --   on_unknown: nil | (fun () -> unit)       (optional; defaults to on_miss)
 --   is_table  : nil | (fun val -> bool/expr) (optional; defaults to val_tag val == TG_TABLE)
+
+-- proto_lookup looks a public name up in each table's own fields; a hook name (`@...`) only through `@get`
+fun is_public_sym sym = c.within do int ((sym_name sym)[0] != char "@") end
+
 fun proto_lookup start_meta sym is_pub max_hops hooks = c.within do
   let need_done = hooks.on_too_deep != nil
   var (ptr ObjTable) cur = start_meta

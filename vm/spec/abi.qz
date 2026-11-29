@@ -151,7 +151,19 @@ let FIELD_SYMS = [
   [ id = "FSYM_MICRO",       str = "micro" ],
   [ id = "FSYM_CLEAR",       str = "clear" ],
   [ id = "FSYM_AT_NAME",     str = "@name" ],
-  [ id = "FSYM_AT_CHECKED",  str = "@checked" ]
+  [ id = "FSYM_AT_CHECKED",  str = "@checked" ],
+  [ id = "FSYM_NAME",        str = "name" ],
+  [ id = "FSYM_FN",          str = "fn" ],
+  [ id = "FSYM_FIELD0",      str = "_0" ],
+  [ id = "FSYM_UNDERSCORE",  str = "_" ],
+  [ id = "FSYM_OK",          str = "Ok" ],
+  [ id = "FSYM_ERR",         str = "Err" ],
+  [ id = "FSYM_TAG",         str = "_tag" ],
+  [ id = "FSYM_ARITY_U",     str = "_arity" ],
+  [ id = "FSYM_CODE",        str = "code" ],
+  [ id = "FSYM_KIND",        str = "kind" ],
+  [ id = "FSYM_SIZE",        str = "size" ],
+  [ id = "FSYM_MTIME",       str = "mtime" ]
 ]
 
 let UNWIND_KINDS = [
@@ -172,7 +184,7 @@ let UNWIND_KINDS = [
 let T_ObjHeader  = c.ext_struct("ObjHeader",  [ type = c.u8, mark = c.u8, flags = c.u8, _pad = c.u8, aux = c.u32 ])
 let T_ObjArray   = c.ext_struct("ObjArray",   [ h = T_ObjHeader, v = c.flex T_VAL ])
 let T_ObjRaw     = c.ext_struct("ObjRaw",     [ h = T_ObjHeader, data = c.flex c.u8 ])
-let T_ObjTable   = c.ext_struct("ObjTable",   [ h = T_ObjHeader, ext = c.ptr T_ObjArray, slot = c.arr T_VAL 8 ])
+let T_ObjTable   = c.ext_struct("ObjTable",   [ h = T_ObjHeader, ext = c.ptr T_ObjArray, slot = c.arr T_VAL (LIMITS.TABLE_INLINE) ])
 let T_Proto      = c.ext_struct("Proto",      nil)
 let T_SymCode    = c.ext_struct("SymCode", [
   code = c.ptr c.u64, n = c.u32, at = c.ptr c.u32, rev = c.ptr c.u32, hid = c.ptr c.i16, hdr = c.ptr c.u8
@@ -191,7 +203,7 @@ let T_CField     = c.ext_struct("CField", [
 ])
 let T_CStructMeta = c.ext_struct("CStructMeta", [
   cid = c.u32, size = c.u32, align = c.u32, nfields = c.u32,
-  meta = c.ptr T_ObjTable, fields = c.ptr T_CField
+  meta = c.ptr T_ObjTable, fields = c.ptr T_CField, layout = c.u32
 ])
 let T_CallFrame  = c.ext_struct("CallFrame",  [ fp = c.ptr T_VAL, closure = c.ptr T_ObjClosure ])
 let T_ProtoHead  = c.ext_struct("ProtoHead",  [ entry = c.ptr c.void, nargs = c.u8 ])
@@ -336,7 +348,7 @@ fun is_ptr v      = c.raw.expr(c.bool, "IS_PTR(" .. v._c .. ")")
 fun is_dbl v      = c.raw.expr(c.bool, "IS_DBL(" .. v._c .. ")")
 fun is_falsy v    = c.raw.expr(c.bool, "IS_FALSY(" .. v._c .. ")")
 fun is_obj v tid  = is_ptr v and (as_hdr v).type == tid
-fun is_str v      = is_obj v (k_int "OBJ_GROW") and (as_ptr T_ObjGrow v).h.aux == k_u32 "GK_U8"
+fun is_str v      = is_obj v (k_int "OBJ_GROW") and ((as_ptr T_ObjGrow v).h.aux & k_u32 "255u") == k_u32 "GK_U8"
 fun obj_init hp ty aux = c.raw.stmt ("OBJ_INIT(" .. hp._c .. ", " .. (c.u8 ty)._c .. ", " .. (c.u32 aux)._c .. ");")
 fun obj_as ty hdr = (c.ptr ty) hdr
 
@@ -458,29 +470,33 @@ vm_bind "MAP_FAILED" (c.lit(c.ptr c.void, "MAP_FAILED"))
 vm_bind "RTLD_DEFAULT" (c.lit(c.ptr c.void, "RTLD_DEFAULT"))
 vm_bind "PTHREAD_MUTEX_INITIALIZER" (c.lit(T_MUTEX, "PTHREAD_MUTEX_INITIALIZER"))
 
-let GLOBAL_BINDS = [
-  [ "g_vm", T_VmGlobals ],
-  [ "g_alloc", T_AllocState ],
-  [ "g_is_actor", c.u8 ],
-  [ "g_globals", c.ptr T_VAL ],
+-- The VM's globals as C declares them: `objs.h` / `vm.h` are generated from these (`gen_headers.qz`), so a
+-- definition that disagrees fails to compile. attrs: `tls` (storage), `hdr` ("objs": stencils see it; "none":
+-- declared by another generated header)
+let VM_VARS = [
+  [ "g_vm", T_VmGlobals, [ tls = "TLS_LE", hdr = "objs" ] ],
+  [ "g_alloc", T_AllocState, [ tls = "TLS_LE", hdr = "objs" ] ],
+  [ "g_sstk", c.arr T_AllocState 2, [ tls = "TLS_LE", hdr = "objs" ] ],
+  [ "g_is_actor", c.u8, [ tls = "TLS_LE", hdr = "objs" ] ],
+  [ "g_r7", T_VAL, [ tls = "TLS_LE", hdr = "objs" ] ],
+  [ "gc_audit", c.int, [ hdr = "objs" ] ],
+  [ "g_globals", c.arr T_VAL (c.lit(c.int, "MAX_GLOBALS")) ],
   [ "g_prog", c.ptr T_Program ],
-  [ "g_r7", T_VAL ],
-  [ "data_stack", c.ptr T_VAL ],
-  [ "call_stack", c.ptr T_CallFrame ],
-  [ "t_data_stack", c.ptr T_VAL ],
-  [ "t_call_stack", c.ptr T_CallFrame ],
-  [ "t_cstk", c.arr T_CStack 2 ],
-  [ "t_unwind", c.ptr T_UnwindNode ],
-  [ "t_errjmp", c.ptr T_JMPBUF ],
-  [ "t_err_unw", c.ptr T_UnwindNode ],
-  [ "t_gc_disabled", c.int ],
-  [ "g_err_quiet", c.int ],
+  [ "data_stack", c.arr T_VAL (c.lit(c.int, "DATA_STACK_SLOTS")) ],
+  [ "call_stack", c.arr T_CallFrame (c.lit(c.int, "CALL_STACK_DEPTH")) ],
+  [ "t_data_stack", c.ptr T_VAL, [ tls = "__thread" ] ],
+  [ "t_call_stack", c.ptr T_CallFrame, [ tls = "__thread" ] ],
+  [ "t_cstk", c.arr T_CStack 2, [ tls = "TLS_LE" ] ],
+  [ "t_unwind", c.ptr T_UnwindNode, [ tls = "TLS_LE" ] ],
+  [ "t_errjmp", c.ptr T_JMPBUF, [ tls = "__thread" ] ],
+  [ "t_err_unw", c.ptr T_UnwindNode, [ tls = "__thread" ] ],
+  [ "t_gc_disabled", c.int, [ tls = "__thread" ] ],
+  [ "g_err_quiet", c.int, [ tls = "__thread" ] ],
   [ "gc_enabled", c.int ],
   [ "gc_stress", c.int ],
-  [ "gc_audit", c.int ],
-  [ "g_sstk", c.arr T_AllocState 2 ],
   [ "gc_stats", T_GcStats ],
-  [ "g_hook_call", c.ptr (fun (c.ptr T_ObjClosure, c.ptr (c.const T_VAL), c.int, c.ptr T_VAL, c.u32): T_VAL) ],
+  [ "g_gc_extra_roots", c.ptr (fun (c.ptr (fun (T_VAL): c.void)): c.void) ],
+  [ "g_hook_call", T_HookCallFn ],
   [ "g_string_meta", c.ptr T_ObjTable ],
   [ "g_grow_ns", c.ptr T_ObjTable ],
   [ "g_type_meta", c.ptr T_ObjTable ],
@@ -502,13 +518,16 @@ let GLOBAL_BINDS = [
   [ "lang_nope", c.int ],
   [ "sym_pe_budget", c.int ],
   [ "sym_pe_rec", c.int ],
-  [ "bc_base", c.ptr c.u8 ],
-  [ "bc_info", c.ptr (c.const T_BcInfo) ],
+  [ "bc_base", c.arr c.u8 256 ],
+  [ "bc_info", c.ptr (c.const T_BcInfo), [ hdr = "none" ] ]
+]
+let LIBC_VARS = [
   [ "stdin", c.ptr T_FILE ],
   [ "stdout", c.ptr T_FILE ],
   [ "stderr", c.ptr T_FILE ]
 ]
-for g in GLOBAL_BINDS do vm_bind (g[0]) (c.ext_var(g[0], g[1])) end
+for g in VM_VARS do vm_bind (g[0]) (c.ext_var(g[0], g[1])) end
+for g in LIBC_VARS do vm_bind (g[0]) (c.ext_var(g[0], g[1])) end
 
 fun bind_fn_list xs =
   for f in xs do vm_bind (f[0]) (c.ext_fn(f[0], f[1])) end
@@ -589,54 +608,54 @@ fun init_libc_fns () =
   ]
 end
 
-fun init_vm_fns_rt () =
-  bind_fn_list [
-  -- VM cross-TU ABI functions
-  [ "val_todbl",     fun (T_VAL): c.f64 ],
-  [ "val_mkdbl",     fun (c.f64): T_VAL ],
-  [ "sym_of_prim",   fun (c.int): c.u32 ],
+-- The VM's cross-unit functions, as C declares them (generated into `objs.h` / `vm.h`; attrs as for VM_VARS, plus
+-- `pre`: attributes before the declaration)
+let VM_FNS_RT = [
+  [ "val_todbl",     fun (T_VAL): c.f64, [ hdr = "none" ] ],
+  [ "val_mkdbl",     fun (c.f64): T_VAL, [ hdr = "none" ] ],
+  [ "sym_of_prim",   fun (c.int): c.u32, [ hdr = "none" ] ],
   [ "bc_init",       fun (): c.void ],
-  [ "bc_decode",     fun (c.ptr (c.const c.u16), c.u32): T_Ins ],
+  [ "bc_decode",     fun (c.ptr (c.const c.u16), c.u32): T_Ins, [ hdr = "none" ] ],
   [ "bc_verify_proto", fun (c.ptr T_Proto, c.u32): c.void ],
   [ "cstk_alloc_slow", fun (c.int, c.usize): c.ptr c.void ],
   [ "cstk_rewind_slow", fun (c.int, T_CStackMark): c.void ],
   [ "cstk_thread_destroy", fun (): c.void ],
   [ "vm_unwind_to",  fun (c.ptr T_UnwindNode): c.void ],
-  [ "vm_longjmp",    fun (c.ptr T_JMPBUF, c.ptr T_UnwindNode, c.int): c.void ],
+  [ "vm_longjmp",    fun (c.ptr T_JMPBUF, c.ptr T_UnwindNode, c.int): c.void, [ pre = "__attribute__((noreturn))" ] ],
   [ "vm_catch_enter",   fun (c.ptr T_CatchFrame): c.void ],
   [ "vm_catch_leave",   fun (c.ptr T_CatchFrame): c.void ],
   [ "vm_catch_restore", fun (c.ptr T_CatchFrame): c.void ],
-  [ "vm_error",      c.variadic (fun (c.cstr): c.void) ],
-  [ "vm_error_bounds", fun (): c.void ],
+  [ "vm_error",      c.variadic (fun (c.cstr): c.void), [ pre = "__attribute__((noreturn, format(printf, 1, 2)))" ] ],
+  [ "vm_error_bounds", fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ],
   [ "val_type_name", fun (T_VAL): c.cstr ],
   [ "val_tag",       fun (T_VAL): c.int ],
   [ "vm_format",     fun (T_VAL, c.ptr c.char, c.usize): c.void ],
-  [ "vm_print",      fun (T_VAL): c.void ],
-  [ "vm_print_m",    fun (T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void ],
+  [ "vm_print",      fun (T_VAL): c.void, [ hdr = "objs" ] ],
+  [ "vm_print_m",    fun (T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
   [ "vm_to_str",     fun (T_VAL, c.ptr T_GcRoots): T_VAL ],
   [ "vm_vals_eq",    fun (T_VAL, T_VAL, c.ptr T_GcRoots): c.int ],
   [ "table_get",     fun (c.ptr T_ObjTable, c.u32): T_VAL ],
-  [ "vm_getf",       fun (c.u32, T_VAL): T_VAL ],
-  [ "vm_getf_m",     fun (c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "vm_getf",       fun (c.u32, T_VAL): T_VAL, [ hdr = "objs" ] ],
+  [ "vm_getf_m",     fun (c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
   [ "table_set_slot", fun (c.ptr T_VAL, c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32): c.void ],
   [ "table_set_raw", fun (c.ptr T_VAL, c.u32, T_VAL, c.ptr T_GcRoots): c.void ],
-  [ "vm_setu",       fun (c.u32, T_VAL, T_VAL): c.void ],
+  [ "vm_setu",       fun (c.u32, T_VAL, T_VAL): c.void, [ hdr = "objs" ] ],
   [ "closure_new",   fun (c.ptr T_Proto): c.ptr T_ObjClosure ],
   [ "closure_new_upv", fun (c.ptr T_Proto): c.ptr T_ObjClosure ],
   [ "table_new_unrooted", fun (): c.ptr T_ObjTable ],
   [ "vm_call_closure", fun (c.ptr T_ObjClosure, c.ptr (c.const T_VAL), c.int, c.ptr T_GcRoots): T_VAL ],
-  [ "vm_call_meta",  fun (c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "vm_call_meta",  fun (c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
   [ "vm_call_actor", fun (c.ptr T_ObjActor, c.ptr (c.const T_VAL), c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_pack_varargs", fun (c.ptr T_Proto, c.ptr T_VAL, c.int): c.int ],
-  [ "vm_prim2",      fun (c.int, T_VAL, T_VAL): T_VAL ],
-  [ "vm_prim1",      fun (c.int, T_VAL): T_VAL ],
-  [ "vm_prim2_m",    fun (c.int, T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
-  [ "vm_prim1_m",    fun (c.int, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
-  [ "prim_fold2",    fun (c.int, T_VAL, T_VAL, c.ptr T_VAL): c.int ],
-  [ "prim_fold1",    fun (c.int, T_VAL, c.ptr T_VAL): c.int ],
-  [ "vm_check_type", fun (T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
-  [ "vm_is_type",    fun (T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
-  [ "vm_iter_init",  fun (T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL ],
+  [ "vm_prim2",      fun (c.int, T_VAL, T_VAL): T_VAL, [ hdr = "objs" ] ],
+  [ "vm_prim1",      fun (c.int, T_VAL): T_VAL, [ hdr = "objs" ] ],
+  [ "vm_prim2_m",    fun (c.int, T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
+  [ "vm_prim1_m",    fun (c.int, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
+  [ "prim_fold2",    fun (c.int, T_VAL, T_VAL, c.ptr T_VAL): c.int, [ hdr = "none" ] ],
+  [ "prim_fold1",    fun (c.int, T_VAL, c.ptr T_VAL): c.int, [ hdr = "none" ] ],
+  [ "vm_check_type", fun (T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
+  [ "vm_is_type",    fun (T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
+  [ "vm_iter_init",  fun (T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
   [ "types_init",    fun (c.ptr T_ObjTable): c.ptr T_ObjTable ],
   [ "type_prim_id",  fun (T_VAL): c.int ],
   [ "type_table_to_shape", fun (c.ptr T_ObjTable): c.u32 ],
@@ -657,6 +676,9 @@ fun init_vm_fns_rt () =
   [ "shape_store_v", fun (c.u32, c.int, T_VAL): c.u32 ],
   [ "shape_count",   fun (): c.u32 ],
   [ "shape_trace",   fun (c.ptr (fun (T_VAL): c.void)): c.void ],
+  [ "ffi_trace",     fun (c.ptr (fun (T_VAL): c.void)): c.void ],
+  [ "ffi_thread_destroy", fun (): c.void ],
+  [ "gc_is_thread_local", fun (c.ptr T_ObjHeader): c.int ],
   [ "symtab_init",   fun (): c.void ],
   [ "sym_intern",    fun (c.cstr): c.u32 ],
   [ "sym_name",      fun (c.u32): c.cstr ],
@@ -665,13 +687,15 @@ fun init_vm_fns_rt () =
   [ "gc_init",       fun (): c.void ],
   [ "gc_thread_init", fun (): c.void ],
   [ "gc_thread_destroy", fun (): c.void ],
+  [ "io_thread_destroy", fun (): c.void ],
   [ "gc_set_loading", fun (c.int): c.void ],
   [ "gc_immortal_begin", fun (): c.void ],
   [ "gc_immortal_end",   fun (): c.void ],
   [ "gc_alloc",      fun (c.u32, c.ptr T_GcRoots): c.ptr c.void ],
+  [ "gc_alloc_pair", fun (c.u32, c.u32): c.ptr c.void ],
   [ "gc_collect",    fun (c.ptr T_GcRoots): c.void ],
   [ "gc_due",        fun (): c.int ],
-  [ "vm_error_actor_global", fun (): c.void ],
+  [ "vm_error_actor_global", fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ],
   [ "gc_push_roots", fun (c.ptr T_GcRoots): c.void ],
   [ "gc_pop_roots",  fun (): c.void ],
   [ "gc_roots_mark", fun (): c.ptr T_GcRoots ],
@@ -688,12 +712,31 @@ fun init_vm_fns_rt () =
   [ "grow_seti_raw", fun (T_VAL, T_VAL, T_VAL, c.ptr T_GcRoots): c.void ],
   [ "grow_push_raw", fun (T_VAL, T_VAL, c.ptr T_GcRoots): c.void ],
   [ "grow_init",     fun (): c.ptr T_ObjTable ],
-  [ "grow_iter_proto", fun (): c.ptr T_Proto ]
-  ]
-end
+  [ "grow_iter_proto", fun (): c.ptr T_Proto ],
+  [ "gb_push_fn",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "io_append_byte_fn", fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "io_append_fn",      fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "type_matches_fast", fun (T_VAL, T_VAL): c.int ],
+  -- called only from stencils
+  [ "vm_concat_fold",   fun (T_VAL, T_VAL): T_VAL, [ hdr = "objs" ] ],
+  [ "vm_cstruct_call",  fun (c.ptr T_ObjActor, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
+  [ "vm_grow_geti",     fun (T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
+  [ "vm_grow_seti",     fun (c.ptr T_VAL, c.u32, c.u32, c.u32, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
+  [ "vm_grow_push",     fun (c.ptr T_VAL, c.u32, c.u32, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
+  [ "vm_grow_push_slow", fun (c.ptr T_ObjGrow, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
+  [ "vm_grow_append_slow", fun (c.ptr T_ObjGrow, c.ptr T_ObjGrow, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
+  [ "vm_setf",          fun (c.u32, c.ptr T_VAL, c.u32, c.u32, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
+  [ "vm_alloc_slow",    fun (c.u32, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.ptr c.void, [ hdr = "objs" ] ],
+  [ "vm_salloc",        fun (c.u32, c.u32): c.ptr c.void, [ hdr = "objs", pre = "__attribute__((preserve_all))" ] ],
+  [ "vm_sexit_audit",   fun (c.u32, c.ptr c.u8): c.void, [ hdr = "objs" ] ],
+  [ "jit_resolve",      fun (c.ptr c.void, c.ptr T_VAL, c.ptr T_VAL): c.ptr c.void, [ hdr = "objs" ] ],
+  [ "sym_rt",           fun (c.ptr T_VAL, c.ptr T_VAL, c.ptr (c.const c.u64)): c.ptr (c.const c.u64), [ hdr = "objs" ] ],
+  [ "sym_rt_k",         fun (c.ptr T_VAL, c.ptr T_VAL, c.uintptr): c.ptr c.void, [ hdr = "objs" ] ],
+  [ "vm_error_stack",   fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ],
+  [ "vm_error_type",    fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ]
+]
 
-fun init_vm_fns_upper () =
-  bind_fn_list [
+let VM_FNS_UPPER = [
   [ "pb_layout",     fun (c.ptr T_PbItem, c.int, c.ptr (c.const c.int), c.int, c.ptr (c.ptr c.u16), c.ptr c.u32): c.void ],
   [ "asm_load",      fun (c.cstr): c.ptr T_Program ],
   [ "asm_begin",     fun (c.cstr): c.void ],
@@ -721,7 +764,7 @@ fun init_vm_fns_upper () =
   [ "asm_text",      fun (c.cstr): c.ptr T_Proto ],
   [ "asm_finish",    fun (c.cstr): c.ptr T_Program ],
   [ "asm_register_proto", fun (c.ptr T_Proto): c.ptr T_Proto ],
-  [ "asm_die",               c.variadic (fun (c.cstr): c.void) ],
+  [ "asm_die",               c.variadic (fun (c.cstr): c.void), [ pre = "__attribute__((noreturn, format(printf, 1, 2)))" ] ],
   [ "asm_set_loc",           fun (c.cstr, c.int): c.void ],
   [ "asm_get_line",          fun (): c.int ],
   [ "asm_find_global",       fun (c.cstr): c.int ],
@@ -750,6 +793,9 @@ fun init_vm_fns_upper () =
   [ "actor_init",    fun (): c.ptr T_ObjTable ],
   [ "actor_by_aux",  fun (c.u32): c.ptr T_ObjActor ],
   [ "cstruct_by_aux", fun (c.u32): c.ptr T_CStructMeta ],
+  [ "class_of_meta",  fun (c.ptr T_ObjTable): c.u32 ],
+  [ "class_meta",     fun (c.u32): c.ptr T_ObjTable ],
+  [ "grow_set_meta",  fun (c.ptr T_ObjGrow, c.ptr T_ObjTable): c.void ],
   [ "cstruct_get_field", fun (c.ptr T_ObjGrow, c.ptr T_CStructMeta, c.u32, c.ptr T_GcRoots, c.ptr T_VAL): c.int ],
   [ "cstruct_set_field", fun (c.ptr T_ObjGrow, c.ptr T_CStructMeta, c.u32, T_VAL): c.int ],
   [ "cstruct_elem_get", fun (c.ptr T_ObjGrow, c.i32, c.ptr T_GcRoots): T_VAL ],
@@ -780,12 +826,13 @@ fun init_vm_fns_upper () =
   [ "jit_dump",      fun (c.cstr): c.void ],
   [ "jit_prof_hit",  fun (c.ptr (c.const c.u64)): c.void ],
   [ "jit_inline_frames", fun (c.ptr (c.const c.void), c.ptr (c.ptr (c.const T_Proto)), c.int): c.int ]
-  ]
-end
+]
+let VM_FNS = grow ()
+for f in VM_FNS_RT do VM_FNS:push f end
+for f in VM_FNS_UPPER do VM_FNS:push f end
 
 init_libc_fns ()
-init_vm_fns_rt ()
-init_vm_fns_upper ()
+bind_fn_list VM_FNS
 
 let _fn_fprintf = c.ext_fn("fprintf", c.variadic (fun (c.ptr T_FILE, c.cstr): c.int))
 let _fn_exit    = c.ext_fn("exit", fun (c.int): c.void)
@@ -830,7 +877,8 @@ let ABI = [
   T_CSlab = T_CSlab, T_CStack = T_CStack, T_CStackMark = T_CStackMark,
   T_UnwindNode = T_UnwindNode, T_SavedInt = T_SavedInt, T_SavedPtr = T_SavedPtr,
   T_UnwindFnRec = T_UnwindFnRec, T_CatchFrame = T_CatchFrame,
-  T_BuiltinFn = T_BuiltinFn, T_HookCallFn = T_HookCallFn
+  T_BuiltinFn = T_BuiltinFn, T_HookCallFn = T_HookCallFn,
+  VM_VARS = VM_VARS, VM_FNS = VM_FNS
 ]
 
 fun write_cli_unit unit =

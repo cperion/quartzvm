@@ -107,7 +107,7 @@ c.unit sym = do
     else if h.type == OBJ_GROW then
       let g = obj_as ObjGrow h
       if g.meta != null then walk (mk_ptr (g.meta)) end
-      if h.aux == u32 GK_VAL then for i in range(u32 0, g.len) do walk (((ptr Val) (g.data))[i]) end end
+      if (h.aux & 255) == u32 GK_VAL then for i in range(u32 0, g.len) do walk (((ptr Val) (g.data))[i]) end end
     else if h.type == OBJ_CLOSURE then
       let cl = obj_as ObjClosure h; let q = cl.proto
       if q.cfunc == null and rfn_any q == null then

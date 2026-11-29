@@ -51,17 +51,20 @@ c.unit io_mod = do
   let F_OK_V     = lit(int, "F_OK")
   let EOF_V      = lit(int, "EOF")
 
-  struct VmFile = [ fp = ptr FILE, flags = u32, pad = u32 ]
-  define FILE_OWNED = lit(u32, "1u")
-  define FILE_PIPE  = lit(u32, "2u")
+  -- A File is its own iterator: `lines` / `chunks n` / `bytes` set the mode (and chunk size) of its next `@iter`,
+  -- which takes it and resets to lines. A file has one read position, so a mode per file loses nothing.
+  struct VmFile = [ fp = ptr FILE, flags = u32, chunk = u32 ]
+  define FILE_OWNED       = lit(u32, "1u")
+  define FILE_PIPE        = lit(u32, "2u")
+  define FILE_ITER_CHUNKS = lit(u32, "4u")
+  define FILE_ITER_BYTES  = lit(u32, "8u")
+  define FILE_ITER_MASK   = lit(u32, "12u")
 
   var int g_script_argc = 0
   var (ptr (ptr char)) g_script_argv = null
   var u64 io_write_seq = 0
 
   var (ptr ObjTable)   g_file_meta          = null
-  var (ptr ObjTable)   g_chunk_iter_meta    = null
-  var (ptr ObjTable)   g_byte_iter_meta     = null
   var (ptr ObjClosure) g_file_line_step_clo = null
   var (ptr ObjClosure) g_file_chunk_step_clo = null
   var (ptr ObjClosure) g_file_byte_step_clo = null
@@ -121,8 +124,8 @@ c.unit io_mod = do
     let vv = v; let wv = what; let rv = r
     if not (is_obj vv OBJ_GROW) then vm_error("%s: expected string or byte buffer", wv) end
     let g = as_ptr ObjGrow vv
-    if g.h.aux == GK_EMPTY then grow_widen(g, u8 GK_U8, rv) end
-    if g.h.aux != GK_U8 then vm_error("%s: expected u8 buffer / string", wv) end
+    if (g.h.aux & 255) == GK_EMPTY then grow_widen(g, u8 GK_U8, rv) end
+    if (g.h.aux & 255) != GK_U8 then vm_error("%s: expected u8 buffer / string", wv) end
     g
   end
 
@@ -143,13 +146,13 @@ c.unit io_mod = do
         let tbl = table_new_unrooted ()
         rv[0] = mk_ptr tbl
         table_set_raw(ref (rv[0]), SYM_META, mk_ptr m, r)
-        table_set_raw(ref (rv[0]), sym_intern "_0", rv[1], r)
+        table_set_raw(ref (rv[0]), FSYM_FIELD0, rv[1], r)
       end
     else
       let tbl = table_new_unrooted ()
       rv[0] = mk_ptr tbl
       table_set_raw(ref (rv[0]), SYM_META, mk_ptr m, null)
-      table_set_raw(ref (rv[0]), sym_intern "_0", rv[1], null)
+      table_set_raw(ref (rv[0]), FSYM_FIELD0, rv[1], null)
     end
     rv[0]
   end
@@ -170,7 +173,7 @@ c.unit io_mod = do
   end
 
   static fun result_val(res: Val): Val =
-    table_get(as_ptr ObjTable res, sym_intern "_0")
+    table_get(as_ptr ObjTable res, FSYM_FIELD0)
   end
 
   static fun result_dispatch(self: Val, hval: Val, sym_tag: u32, tag_name: cstr, r: ptr GcRoots): Val =
@@ -190,7 +193,7 @@ c.unit io_mod = do
       end
       return fn
     end
-    let under = table_get(h, sym_intern "_")
+    let under = table_get(h, FSYM_UNDERSCORE)
     if under != V_NIL then
       if is_obj under OBJ_CLOSURE then
         let clo = as_ptr ObjClosure under
@@ -210,12 +213,12 @@ c.unit io_mod = do
 
   static fun result_ok_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
-    result_dispatch(a[0], a[1], sym_intern "Ok", "Ok", r)
+    result_dispatch(a[0], a[1], FSYM_OK, "Ok", r)
   end
 
   static fun result_err_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
-    result_dispatch(a[0], a[1], sym_intern "Err", "Err", r)
+    result_dispatch(a[0], a[1], FSYM_ERR, "Err", r)
   end
 
   static fun result_str_impl(res: Val, pfx: cstr, r: ptr GcRoots): Val =
@@ -248,7 +251,7 @@ c.unit io_mod = do
     let ma = shape_meta (ta.h.aux); let mb = shape_meta (tb.h.aux)
     if ma == null or ma != mb then return V_FALSE end
     if ma != g_ok_meta and ma != g_err_meta then return V_FALSE end
-    let sym0 = sym_intern "_0"
+    let sym0 = FSYM_FIELD0
     mk_bool (vm_vals_eq(table_get(ta, sym0), table_get(tb, sym0), r) != 0)
   end
 
@@ -388,8 +391,8 @@ c.unit io_mod = do
   static fun curry_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
     if n < 2 then vm_error "curried call: expected argument" end
     let t = as_ptr ObjTable (a[0])
-    let fv = table_get(t, sym_intern "fn")
-    let av_obj = table_get(t, sym_intern "args")
+    let fv = table_get(t, FSYM_FN)
+    let av_obj = table_get(t, FSYM_ARGS)
     let g = as_ptr ObjGrow av_obj
     let old_n = int (g.len)
     let total = old_n + (n - 1)
@@ -413,15 +416,15 @@ c.unit io_mod = do
         let tbl = table_new_unrooted ()
         rv[0] = mk_ptr tbl
         table_set_raw(ref (rv[0]), SYM_META, mk_ptr g_curry_meta, r)
-        table_set_raw(ref (rv[0]), sym_intern "fn", mk_ptr fn_clo, r)
-        table_set_raw(ref (rv[0]), sym_intern "args", rv[1], r)
+        table_set_raw(ref (rv[0]), FSYM_FN, mk_ptr fn_clo, r)
+        table_set_raw(ref (rv[0]), FSYM_ARGS, rv[1], r)
       end
     else
       let tbl = table_new_unrooted ()
       rv[0] = mk_ptr tbl
       table_set_raw(ref (rv[0]), SYM_META, mk_ptr g_curry_meta, null)
-      table_set_raw(ref (rv[0]), sym_intern "fn", mk_ptr fn_clo, null)
-      table_set_raw(ref (rv[0]), sym_intern "args", rv[1], null)
+      table_set_raw(ref (rv[0]), FSYM_FN, mk_ptr fn_clo, null)
+      table_set_raw(ref (rv[0]), FSYM_ARGS, rv[1], null)
     end
     rv[0]
   end
@@ -757,14 +760,14 @@ c.unit io_mod = do
     let vf = (ptr VmFile) (g.data)
     vf.fp = fp
     vf.flags = flags
-    vf.pad = 0
+    vf.chunk = 0
     g
   end
 
   fun check_file(v, what) = c.within do
     if not (is_obj v OBJ_GROW) then vm_error("%s: expected File", what) end
     let g = as_ptr ObjGrow v
-    if g.meta != g_file_meta or g.h.aux != u32 GK_RAW then vm_error("%s: expected File", what) end
+    if g.meta != g_file_meta or (g.h.aux & 255) != u32 GK_RAW then vm_error("%s: expected File", what) end
     nil
   end
 
@@ -802,17 +805,22 @@ c.unit io_mod = do
     1
   end
 
+  -- getline's buffer, reused by every line read on this thread: a line is copied into its string at once. One past
+  -- 1 MB (a huge line) is released after use rather than kept.
+  tls var (ptr char) t_line_buf = null
+  tls var usize t_line_cap = 0
+
+  export fun io_thread_destroy(): void =
+    free t_line_buf; t_line_buf = null; t_line_cap = 0
+  end
+
   static fun read_stream_line(fp: ptr FILE, r: ptr GcRoots, out_val: ptr Val, out_err_code: ptr int): int =
-    var (ptr char) line = null
-    var usize cap = 0
-    let nr = getline(ref line, ref cap, fp)
+    let nr = getline(ref t_line_buf, ref t_line_cap, fp)
     if nr < 0 then
-      let ec = errno_v
-      let bad = ferror fp
-      if line != null then free line end
-      if bad != 0 then out_err_code[0] = ec; return -1 end
+      if ferror fp != 0 then out_err_code[0] = errno_v; return -1 end
       return 0
     end
+    let line = t_line_buf
     var usize len = usize nr
     if len > 0 and line[len - 1] == char "\n" then len = len - 1 end
     if len > 0 and line[len - 1] == char "\r" then len = len - 1 end
@@ -820,7 +828,7 @@ c.unit io_mod = do
     if len > 0 then memcpy(sg.data, line, len) end
     ((ptr u8) (sg.data))[len] = 0
     sg.len = u32 len
-    free line
+    if t_line_cap > usize (1 << 20) then io_thread_destroy () end
     out_val[0] = mk_ptr sg
     1
   end
@@ -971,48 +979,41 @@ c.unit io_mod = do
 
   static fun file_at_iter_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)r;"
-    check_file(a[0], "File:@iter")
+    let vf = as_file(a[0], "File:@iter")
+    let mode = vf.flags & FILE_ITER_MASK
+    vf.flags = vf.flags & ~FILE_ITER_MASK
     g_vm.rets[1] = a[0]
     g_vm.nrets = 2
-    mk_ptr g_file_line_step_clo
+    mk_ptr (select(mode == FILE_ITER_CHUNKS, g_file_chunk_step_clo,
+            select(mode == FILE_ITER_BYTES, g_file_byte_step_clo, g_file_line_step_clo)))
   end
 
   static fun file_lines_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)r;"
-    check_file(a[0], "File:lines")
+    let vf = as_file(a[0], "File:lines")
+    vf.flags = vf.flags & ~FILE_ITER_MASK
     a[0]
   end
 
   static fun file_chunks_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     if n < 1 or n > 2 then vm_error "File:chunks: expected 0 or 1 argument ([chunk_size])" end
-    check_file(a[0], "File:chunks")
+    raw.stmt "(void)r;"
+    let vf = as_file(a[0], "File:chunks")
     var i32 sz = 65536
     if n == 2 then
       if not (is_int (a[1])) or as_int (a[1]) <= 0 then vm_error "File:chunks: expected positive int size" end
       sz = as_int (a[1])
     end
-    let tbl = table_new_unrooted ()
-    var Val tv = mk_ptr tbl
-    with_val_root tv r (fun rtv do
-      table_set_raw(ref rtv, SYM_META, mk_ptr g_chunk_iter_meta, r)
-      table_set_raw(ref rtv, sym_intern "file", a[0], r)
-      table_set_raw(ref rtv, sym_intern "size", mk_int sz, r)
-      tv = rtv
-    end)
-    tv
+    vf.flags = (vf.flags & ~FILE_ITER_MASK) | FILE_ITER_CHUNKS
+    vf.chunk = u32 sz
+    a[0]
   end
 
   static fun file_bytes_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    check_file(a[0], "File:bytes")
-    let tbl = table_new_unrooted ()
-    var Val tv = mk_ptr tbl
-    with_val_root tv r (fun rtv do
-      table_set_raw(ref rtv, SYM_META, mk_ptr g_byte_iter_meta, r)
-      table_set_raw(ref rtv, sym_intern "file", a[0], r)
-      tv = rtv
-    end)
-    tv
+    raw.stmt "(void)n; (void)r;"
+    let vf = as_file(a[0], "File:bytes")
+    vf.flags = (vf.flags & ~FILE_ITER_MASK) | FILE_ITER_BYTES
+    a[0]
   end
 
   static fun file_line_step_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -1029,21 +1030,11 @@ c.unit io_mod = do
     a[0]
   end
 
-  static fun chunk_iter_at_iter_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    g_vm.rets[1] = a[0]
-    g_vm.nrets = 2
-    mk_ptr g_file_chunk_step_clo
-  end
-
   static fun file_chunk_step_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
-    let t = as_ptr ObjTable (a[0])
-    let fv = table_get(t, sym_intern "file")
-    let szv = table_get(t, sym_intern "size")
-    let vf = as_file(fv, "File:chunks")
+    let vf = as_file(a[0], "File:chunks")
     if vf.fp == null then g_vm.nrets = 0; return V_NIL end
-    let want = u32 (as_int szv)
+    let want = vf.chunk
     let g = grow_new(u8 GK_U8, want, g_string_meta, r)
     let got = fread(g.data, 1, usize want, vf.fp)
     if got == 0 then
@@ -1056,14 +1047,6 @@ c.unit io_mod = do
     g_vm.rets[1] = mk_ptr g
     g_vm.nrets = 2
     a[0]
-  end
-
-  static fun byte_iter_at_iter_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    let t = as_ptr ObjTable (a[0])
-    g_vm.rets[1] = table_get(t, sym_intern "file")
-    g_vm.nrets = 2
-    mk_ptr g_file_byte_step_clo
   end
 
   static fun file_byte_step_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -1144,14 +1127,14 @@ c.unit io_mod = do
       with_root (ref rg):
         let tbl = table_new_unrooted ()
         rv[0] = mk_ptr tbl
-        table_set_raw(ref (rv[0]), sym_intern "out", rv[1], r)
-        table_set_raw(ref (rv[0]), sym_intern "code", mk_int code, r)
+        table_set_raw(ref (rv[0]), FSYM_OUT, rv[1], r)
+        table_set_raw(ref (rv[0]), FSYM_CODE, mk_int code, r)
       end
     else
       let tbl = table_new_unrooted ()
       rv[0] = mk_ptr tbl
-      table_set_raw(ref (rv[0]), sym_intern "out", rv[1], null)
-      table_set_raw(ref (rv[0]), sym_intern "code", mk_int code, null)
+      table_set_raw(ref (rv[0]), FSYM_OUT, rv[1], null)
+      table_set_raw(ref (rv[0]), FSYM_CODE, mk_int code, null)
     end
     ret_ok(rv[0], r)
   end
@@ -1252,17 +1235,17 @@ c.unit io_mod = do
         let tbl = table_new_unrooted ()
         rv[0] = mk_ptr tbl
         let szv = select(st.st_size <= i64 INT32_MAX and st.st_size >= 0, mk_int (i32 (st.st_size)), val_mkdbl (f64 (st.st_size)))
-        table_set_raw(ref (rv[0]), sym_intern "size", szv, r)
-        table_set_raw(ref (rv[0]), sym_intern "kind", rv[1], r)
-        table_set_raw(ref (rv[0]), sym_intern "mtime", val_mkdbl (f64 (st.st_mtime)), r)
+        table_set_raw(ref (rv[0]), FSYM_SIZE, szv, r)
+        table_set_raw(ref (rv[0]), FSYM_KIND, rv[1], r)
+        table_set_raw(ref (rv[0]), FSYM_MTIME, val_mkdbl (f64 (st.st_mtime)), r)
       end
     else
       let tbl = table_new_unrooted ()
       rv[0] = mk_ptr tbl
       let szv = select(st.st_size <= i64 INT32_MAX and st.st_size >= 0, mk_int (i32 (st.st_size)), val_mkdbl (f64 (st.st_size)))
-      table_set_raw(ref (rv[0]), sym_intern "size", szv, null)
-      table_set_raw(ref (rv[0]), sym_intern "kind", rv[1], null)
-      table_set_raw(ref (rv[0]), sym_intern "mtime", val_mkdbl (f64 (st.st_mtime)), null)
+      table_set_raw(ref (rv[0]), FSYM_SIZE, szv, null)
+      table_set_raw(ref (rv[0]), FSYM_KIND, rv[1], null)
+      table_set_raw(ref (rv[0]), FSYM_MTIME, val_mkdbl (f64 (st.st_mtime)), null)
     end
     ret_ok(rv[0], r)
   end
@@ -1536,16 +1519,6 @@ c.unit io_mod = do
         [ name = "@str",      nargs = 1,   fn = file_at_str_fn,    world = true ]
       ]
       vm_set_field(g_file_meta, "seek_from", mk_ptr g_file_seek_from_clo)
-
-      g_chunk_iter_meta = table_new_unrooted ()
-      reg_builtins g_chunk_iter_meta "@ChunkIter." [
-        [ name = "@iter", nargs = 1, fn = chunk_iter_at_iter_fn, world = true ]
-      ]
-
-      g_byte_iter_meta = table_new_unrooted ()
-      reg_builtins g_byte_iter_meta "@ByteIter." [
-        [ name = "@iter", nargs = 1, fn = byte_iter_at_iter_fn, world = true ]
-      ]
 
       stdin_g  = mk_file_handle(stdin,  0, null)
       stdout_g = mk_file_handle(stdout, 0, null)

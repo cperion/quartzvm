@@ -13,7 +13,7 @@
 
 #define MAX_CFIELDS 16
 #define MAX_ACTORS 4096
-#define MAX_CSTRUCTS 1024
+#define MAX_CLASSES 65536
 typedef struct CLayout {
   uint32_t nfields;
   uint32_t total_size;
@@ -89,6 +89,10 @@ static inline CStackMark cstk_mark(int id);
 static inline void cstk_rewind(int id, CStackMark m);
 ObjActor *actor_by_aux(uint32_t aux);
 CStructMeta *cstruct_by_aux(uint32_t aux);
+ObjTable *class_meta(uint32_t cls);
+uint32_t class_of_meta(ObjTable *meta);
+void ffi_trace(void (*visit)(Val));
+void ffi_thread_destroy(void);
 int ffi_parse_clayout_c(const char *spec, uint32_t *out_shape, uint8_t *out_types, uint32_t *out_offs, uint32_t *out_nf, int max_fields);
 Val vm_cstruct_call(ObjActor *act, Val msg, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 int cstruct_get_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, GcRoots *roots, Val *out);
@@ -142,7 +146,7 @@ static ObjTable *g_extern_lib_meta = NULL;
 static pthread_mutex_t g_ffi_mu = PTHREAD_MUTEX_INITIALIZER;
 static ObjActor *g_actors[MAX_ACTORS] = {0};
 static uint32_t g_nactors = 1;
-static CStructMeta g_cstructs[MAX_CSTRUCTS] = {0};
+static CStructMeta g_cstructs[MAX_CLASSES] = {0};
 static uint32_t g_ncstructs = 1;
 static CFnPool g_cfn_pool = { .pages = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .len = 0, .stk = -1 };
 static CSpecPool g_cspec_pool = { .pages = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .len = 0, .stk = -1 };
@@ -206,7 +210,77 @@ ObjActor *actor_by_aux(uint32_t aux) {
 CStructMeta *cstruct_by_aux(uint32_t aux) {
   uint32_t id = aux >> 8;
   uint32_t n = __atomic_load_n(&g_ncstructs, __ATOMIC_ACQUIRE);
-  return ((id > 0) && (id < n)) ? &g_cstructs[id] : (CStructMeta *)NULL;
+  return ((id > 0) && (id < n) && (g_cstructs[id].layout != 0)) ? &g_cstructs[id] : (CStructMeta *)NULL;
+}
+
+ObjTable *class_meta(uint32_t cls) {
+  uint32_t n = __atomic_load_n(&g_ncstructs, __ATOMIC_ACQUIRE);
+  return ((cls > 0) && (cls < n)) ? g_cstructs[cls].meta : (ObjTable *)NULL;
+}
+
+uint32_t class_of_meta(ObjTable *meta) {
+  if (meta == NULL) {
+    return 0;
+  }
+  uint32_t n = __atomic_load_n(&g_ncstructs, __ATOMIC_ACQUIRE);
+  for (uint32_t i = (uint32_t)1; i < n; i++) {
+    if ((g_cstructs[i].layout == 0) && (g_cstructs[i].meta == meta)) {
+      return i;
+    }
+  }
+  uint32_t cls = 0;
+  pthread_mutex_t *mp = &g_ffi_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t m = g_ncstructs;
+  for (uint32_t i = n; i < m; i++) {
+    if ((cls == 0) && (g_cstructs[i].layout == 0) && (g_cstructs[i].meta == meta)) {
+      cls = i;
+    }
+  }
+  if (cls == 0) {
+    if (m >= (uint32_t)MAX_CLASSES) {
+      vm_error("too many grow classes (distinct metatables on grows)");
+    }
+    cls = m;
+    g_cstructs[cls].cid = cls;
+    g_cstructs[cls].meta = meta;
+    g_cstructs[cls].layout = 0;
+    g_cstructs[cls].size = 0;
+    g_cstructs[cls].align = 0;
+    g_cstructs[cls].nfields = 0;
+    g_cstructs[cls].fields = NULL;
+    __atomic_store_n(&g_ncstructs, cls + (uint32_t)1, __ATOMIC_RELEASE);
+  }
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  return cls;
+}
+
+void ffi_trace(void (*visit)(Val)) {
+  uint32_t n = __atomic_load_n(&g_ncstructs, __ATOMIC_ACQUIRE);
+  for (uint32_t i = (uint32_t)1; i < n; i++) {
+    ObjTable *m = g_cstructs[i].meta;
+    if (m != NULL) {
+      visit(MKPTR(m));
+    }
+  }
+}
+
+void ffi_thread_destroy(void) {
+  pthread_mutex_t *mp = &g_ffi_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  for (uint32_t i = (uint32_t)1; i < g_ncstructs; i++) {
+    ObjTable *m = g_cstructs[i].meta;
+    if ((m != NULL) && (gc_is_thread_local(&m->h) != 0)) {
+      g_cstructs[i].meta = NULL;
+    }
+  }
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
 }
 
 int ffi_parse_clayout_c(const char *spec, uint32_t *out_shape, uint8_t *out_types, uint32_t *out_offs, uint32_t *out_nf, int max_fields) {
@@ -861,7 +935,7 @@ Val vm_call_actor(ObjActor *act, const Val *args, int nargs, GcRoots *roots) {
               gi = gi + 1;
             } else {
               if (at == CT_CSTR) {
-                if (IS_PTR(arg_v) && (((ObjHeader *)AS_PTR(arg_v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(arg_v))->h.aux == GK_U8)) {
+                if (IS_PTR(arg_v) && (((ObjHeader *)AS_PTR(arg_v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(arg_v))->h.aux & 255u) == GK_U8)) {
                   gpr[gi] = (uint64_t)(uintptr_t)((ObjGrow *)AS_PTR(arg_v))->data;
                 } else {
                   if (IS_CPTR(arg_v)) {
@@ -1116,7 +1190,7 @@ static Val ab_c_open(Val *a, int n, GcRoots *roots) {
     return MKINT((int32_t)0);
   }
   Val vv = a[0];
-  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8))) {
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8))) {
     vm_error("actor: expected string for %s", "library path");
   }
   const char *path = (const char *)((ObjGrow *)AS_PTR(vv))->data;
@@ -1165,12 +1239,12 @@ static Val ab_c_fn(Val *a, int n, GcRoots *roots) {
   }
   void *dlh = h;
   Val vv = a[1];
-  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8))) {
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8))) {
     vm_error("actor: expected string for %s", "symbol name");
   }
   const char *name = (const char *)((ObjGrow *)AS_PTR(vv))->data;
   Val vv_1 = a[2];
-  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8))) {
+  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8))) {
     vm_error("actor: expected string for %s", "signature");
   }
   const char *sig = (const char *)((ObjGrow *)AS_PTR(vv_1))->data;
@@ -1434,17 +1508,17 @@ static Val ab_c_struct(Val *a, int n, GcRoots *roots) {
   }
   void *dlh = h;
   Val vv = a[1];
-  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8))) {
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8))) {
     vm_error("actor: expected string for %s", "symbol name");
   }
   const char *name = (const char *)((ObjGrow *)AS_PTR(vv))->data;
   Val vv_1 = a[2];
-  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8))) {
+  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8))) {
     vm_error("actor: expected string for %s", "in_schema");
   }
   const char *ins = (const char *)((ObjGrow *)AS_PTR(vv_1))->data;
   Val vv_2 = a[3];
-  if (!(IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_2))->h.aux == GK_U8))) {
+  if (!(IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8))) {
     vm_error("actor: expected string for %s", "out_schema");
   }
   const char *outs = (const char *)((ObjGrow *)AS_PTR(vv_2))->data;
@@ -1628,7 +1702,7 @@ static Val ab_c_def_struct(Val *a, int n, GcRoots *roots) {
     Val ofv = table_get(ft, sym_offset);
     Val ctv = table_get(ft, sym_ctype);
     Val sbv = table_get(ft, sym_sub);
-    if (!(IS_PTR(nmv) && (((ObjHeader *)AS_PTR(nmv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nmv))->h.aux == GK_U8))) {
+    if (!(IS_PTR(nmv) && (((ObjHeader *)AS_PTR(nmv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nmv))->h.aux & 255u) == GK_U8))) {
       vm_error("actor: expected string for %s", "field name");
     }
     CField f = { .sym = sym_intern((const char *)((ObjGrow *)AS_PTR(nmv))->data), .offset = (uint32_t)AS_INT(ofv), .ctype = (uint8_t)AS_INT(ctv), .sub_cid = IS_INT(sbv) ? (uint32_t)AS_INT(sbv) : (uint32_t)0 };
@@ -1638,7 +1712,7 @@ static Val ab_c_def_struct(Val *a, int n, GcRoots *roots) {
   pthread_mutex_lock(mp);
   UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
   t_unwind = &unw;
-  if (g_ncstructs >= (uint32_t)MAX_CSTRUCTS) {
+  if (g_ncstructs >= (uint32_t)MAX_CLASSES) {
     vm_error("ffi: too many C struct definitions");
   }
   cid = g_ncstructs;
@@ -1650,6 +1724,7 @@ static Val ab_c_def_struct(Val *a, int n, GcRoots *roots) {
   g_cstructs[cid].nfields = nf;
   g_cstructs[cid].meta = meta;
   g_cstructs[cid].fields = flds.data;
+  g_cstructs[cid].layout = 1;
   __atomic_store_n(&g_ncstructs, cid + (uint32_t)1, __ATOMIC_RELEASE);
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
@@ -2286,7 +2361,7 @@ static Val ab_c_ctype(Val *a, int n, GcRoots *roots) {
       }
       ObjTable *tt = (ObjTable *)AS_PTR(ty);
       Val kv = table_get(tt, sym_k);
-      if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+      if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
         break;
       }
       const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -2302,11 +2377,11 @@ static Val ab_c_ctype(Val *a, int n, GcRoots *roots) {
             ObjTable *it1 = (ObjTable *)AS_PTR(in1);
             Val ik1 = table_get(it1, sym_k);
             Val iq1 = table_get(it1, sym_intern("q"));
-            if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ik1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(iq1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
+            if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ik1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(iq1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
               Val in2 = table_get(it1, sym_inner);
               if (IS_PTR(in2) && (((ObjHeader *)AS_PTR(in2))->type == OBJ_TABLE)) {
                 Val icn = table_get((ObjTable *)AS_PTR(in2), sym_cname);
-                if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(icn))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
+                if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(icn))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
                   ct = CT_CSTR;
                 }
               }
@@ -2317,7 +2392,7 @@ static Val ab_c_ctype(Val *a, int n, GcRoots *roots) {
       }
       if (strcmp(ks, "prim") == 0) {
         Val cnv = table_get(tt, sym_cname);
-        if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+        if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
           const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
           int ct_1 = -1;
           if (strcmp(cnv_1, "void") == 0) {
@@ -2405,7 +2480,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
   void *dlh = RTLD_DEFAULT;
   if (a[0] != V_NIL) {
     Val vv = a[0];
-    if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8))) {
+    if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8))) {
       vm_error("actor: expected string for %s", "library path");
     }
     dlh = dlopen((const char *)((ObjGrow *)AS_PTR(vv))->data, RTLD_LAZY);
@@ -2446,7 +2521,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
         Val nm = table_get(et, k_sym_name);
         Val sg = table_get(et, k_sym_sig);
         if ((nm != V_NIL) && (sg != V_NIL) && IS_PTR(sg) && (((ObjHeader *)AS_PTR(sg))->type == OBJ_TABLE)) {
-          if (!(IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nm))->h.aux == GK_U8))) {
+          if (!(IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8))) {
             vm_error("actor: expected string for %s", "C symbol name");
           }
           cname = (const char *)((ObjGrow *)AS_PTR(nm))->data;
@@ -2590,7 +2665,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               }
               ObjTable *tt = (ObjTable *)AS_PTR(ty);
               Val kv = table_get(tt, sym_k);
-              if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+              if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
                 break;
               }
               const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -2604,7 +2679,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               }
               if (strcmp(ks, "prim") == 0) {
                 Val cnv = table_get(tt, sym_cname);
-                if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+                if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                   const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                   int ct_1 = -1;
                   if (strcmp(cnv_1, "void") == 0) {
@@ -2764,7 +2839,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 }
                 ObjTable *tt = (ObjTable *)AS_PTR(ty);
                 Val kv = table_get(tt, sym_k);
-                if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+                if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
                   break;
                 }
                 const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -2780,11 +2855,11 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                       ObjTable *it1 = (ObjTable *)AS_PTR(in1);
                       Val ik1 = table_get(it1, sym_k);
                       Val iq1 = table_get(it1, sym_intern("q"));
-                      if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ik1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(iq1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
+                      if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ik1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(iq1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
                         Val in2 = table_get(it1, sym_inner);
                         if (IS_PTR(in2) && (((ObjHeader *)AS_PTR(in2))->type == OBJ_TABLE)) {
                           Val icn = table_get((ObjTable *)AS_PTR(in2), sym_cname);
-                          if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(icn))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
+                          if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(icn))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
                             ct = CT_CSTR;
                           }
                         }
@@ -2795,7 +2870,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 }
                 if (strcmp(ks, "prim") == 0) {
                   Val cnv = table_get(tt, sym_cname);
-                  if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+                  if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                     const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                     int ct_1 = -1;
                     if (strcmp(cnv_1, "void") == 0) {
@@ -2910,7 +2985,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               }
               ObjTable *tt = (ObjTable *)AS_PTR(ty);
               Val kv = table_get(tt, sym_k);
-              if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+              if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
                 break;
               }
               const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -2926,11 +3001,11 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                     ObjTable *it1 = (ObjTable *)AS_PTR(in1);
                     Val ik1 = table_get(it1, sym_k);
                     Val iq1 = table_get(it1, sym_intern("q"));
-                    if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ik1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(iq1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
+                    if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ik1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(iq1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
                       Val in2 = table_get(it1, sym_inner);
                       if (IS_PTR(in2) && (((ObjHeader *)AS_PTR(in2))->type == OBJ_TABLE)) {
                         Val icn = table_get((ObjTable *)AS_PTR(in2), sym_cname);
-                        if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(icn))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
+                        if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(icn))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
                           ct = CT_CSTR;
                         }
                       }
@@ -2941,7 +3016,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               }
               if (strcmp(ks, "prim") == 0) {
                 Val cnv = table_get(tt, sym_cname);
-                if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+                if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                   const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                   int ct_1 = -1;
                   if (strcmp(cnv_1, "void") == 0) {
@@ -3052,7 +3127,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 }
                 ObjTable *tt = (ObjTable *)AS_PTR(ty_1);
                 Val kv = table_get(tt, sym_k);
-                if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+                if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
                   break;
                 }
                 const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -3068,11 +3143,11 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                       ObjTable *it1 = (ObjTable *)AS_PTR(in1);
                       Val ik1 = table_get(it1, sym_k);
                       Val iq1 = table_get(it1, sym_intern("q"));
-                      if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ik1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(iq1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
+                      if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ik1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(iq1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
                         Val in2 = table_get(it1, sym_inner);
                         if (IS_PTR(in2) && (((ObjHeader *)AS_PTR(in2))->type == OBJ_TABLE)) {
                           Val icn = table_get((ObjTable *)AS_PTR(in2), sym_cname);
-                          if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(icn))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
+                          if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(icn))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
                             ct_1 = CT_CSTR;
                           }
                         }
@@ -3083,7 +3158,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 }
                 if (strcmp(ks, "prim") == 0) {
                   Val cnv = table_get(tt, sym_cname);
-                  if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+                  if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                     const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                     int ct_2 = -1;
                     if (strcmp(cnv_1, "void") == 0) {
@@ -3199,7 +3274,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
             }
             ObjTable *tt = (ObjTable *)AS_PTR(ty);
             Val kv = table_get(tt, sym_k);
-            if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+            if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
               break;
             }
             const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -3213,7 +3288,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
             }
             if (strcmp(ks, "prim") == 0) {
               Val cnv = table_get(tt, sym_cname);
-              if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+              if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                 const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                 int ct_1 = -1;
                 if (strcmp(cnv_1, "void") == 0) {
@@ -3363,7 +3438,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
         Val nm = table_get(et, k_sym_name);
         Val sg = table_get(et, k_sym_sig);
         if ((nm != V_NIL) && (sg != V_NIL) && IS_PTR(sg) && (((ObjHeader *)AS_PTR(sg))->type == OBJ_TABLE)) {
-          if (!(IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(nm))->h.aux == GK_U8))) {
+          if (!(IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8))) {
             vm_error("actor: expected string for %s", "C symbol name");
           }
           cname = (const char *)((ObjGrow *)AS_PTR(nm))->data;
@@ -3507,7 +3582,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               }
               ObjTable *tt = (ObjTable *)AS_PTR(ty);
               Val kv = table_get(tt, sym_k);
-              if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+              if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
                 break;
               }
               const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -3521,7 +3596,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               }
               if (strcmp(ks, "prim") == 0) {
                 Val cnv = table_get(tt, sym_cname);
-                if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+                if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                   const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                   int ct_1 = -1;
                   if (strcmp(cnv_1, "void") == 0) {
@@ -3681,7 +3756,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 }
                 ObjTable *tt = (ObjTable *)AS_PTR(ty);
                 Val kv = table_get(tt, sym_k);
-                if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+                if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
                   break;
                 }
                 const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -3697,11 +3772,11 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                       ObjTable *it1 = (ObjTable *)AS_PTR(in1);
                       Val ik1 = table_get(it1, sym_k);
                       Val iq1 = table_get(it1, sym_intern("q"));
-                      if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ik1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(iq1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
+                      if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ik1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(iq1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
                         Val in2 = table_get(it1, sym_inner);
                         if (IS_PTR(in2) && (((ObjHeader *)AS_PTR(in2))->type == OBJ_TABLE)) {
                           Val icn = table_get((ObjTable *)AS_PTR(in2), sym_cname);
-                          if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(icn))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
+                          if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(icn))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
                             ct = CT_CSTR;
                           }
                         }
@@ -3712,7 +3787,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 }
                 if (strcmp(ks, "prim") == 0) {
                   Val cnv = table_get(tt, sym_cname);
-                  if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+                  if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                     const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                     int ct_1 = -1;
                     if (strcmp(cnv_1, "void") == 0) {
@@ -3827,7 +3902,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               }
               ObjTable *tt = (ObjTable *)AS_PTR(ty);
               Val kv = table_get(tt, sym_k);
-              if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+              if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
                 break;
               }
               const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -3843,11 +3918,11 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                     ObjTable *it1 = (ObjTable *)AS_PTR(in1);
                     Val ik1 = table_get(it1, sym_k);
                     Val iq1 = table_get(it1, sym_intern("q"));
-                    if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ik1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(iq1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
+                    if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ik1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(iq1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
                       Val in2 = table_get(it1, sym_inner);
                       if (IS_PTR(in2) && (((ObjHeader *)AS_PTR(in2))->type == OBJ_TABLE)) {
                         Val icn = table_get((ObjTable *)AS_PTR(in2), sym_cname);
-                        if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(icn))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
+                        if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(icn))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
                           ct = CT_CSTR;
                         }
                       }
@@ -3858,7 +3933,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               }
               if (strcmp(ks, "prim") == 0) {
                 Val cnv = table_get(tt, sym_cname);
-                if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+                if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                   const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                   int ct_1 = -1;
                   if (strcmp(cnv_1, "void") == 0) {
@@ -3969,7 +4044,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 }
                 ObjTable *tt = (ObjTable *)AS_PTR(ty_1);
                 Val kv = table_get(tt, sym_k);
-                if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+                if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
                   break;
                 }
                 const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -3985,11 +4060,11 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                       ObjTable *it1 = (ObjTable *)AS_PTR(in1);
                       Val ik1 = table_get(it1, sym_k);
                       Val iq1 = table_get(it1, sym_intern("q"));
-                      if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ik1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(iq1))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
+                      if (IS_PTR(ik1) && (((ObjHeader *)AS_PTR(ik1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ik1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(ik1))->data, "qual") == 0) && IS_PTR(iq1) && (((ObjHeader *)AS_PTR(iq1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(iq1))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(iq1))->data, "const") == 0)) {
                         Val in2 = table_get(it1, sym_inner);
                         if (IS_PTR(in2) && (((ObjHeader *)AS_PTR(in2))->type == OBJ_TABLE)) {
                           Val icn = table_get((ObjTable *)AS_PTR(in2), sym_cname);
-                          if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(icn))->h.aux == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
+                          if (IS_PTR(icn) && (((ObjHeader *)AS_PTR(icn))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(icn))->h.aux & 255u) == GK_U8) && (strcmp((const char *)((ObjGrow *)AS_PTR(icn))->data, "char") == 0)) {
                             ct_1 = CT_CSTR;
                           }
                         }
@@ -4000,7 +4075,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 }
                 if (strcmp(ks, "prim") == 0) {
                   Val cnv = table_get(tt, sym_cname);
-                  if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+                  if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                     const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                     int ct_2 = -1;
                     if (strcmp(cnv_1, "void") == 0) {
@@ -4116,7 +4191,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
             }
             ObjTable *tt = (ObjTable *)AS_PTR(ty);
             Val kv = table_get(tt, sym_k);
-            if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(kv))->h.aux == GK_U8))) {
+            if (!(IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(kv))->h.aux & 255u) == GK_U8))) {
               break;
             }
             const char *ks = (const char *)((ObjGrow *)AS_PTR(kv))->data;
@@ -4130,7 +4205,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
             }
             if (strcmp(ks, "prim") == 0) {
               Val cnv = table_get(tt, sym_cname);
-              if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cnv))->h.aux == GK_U8)) {
+              if (IS_PTR(cnv) && (((ObjHeader *)AS_PTR(cnv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cnv))->h.aux & 255u) == GK_U8)) {
                 const char *cnv_1 = (const char *)((ObjGrow *)AS_PTR(cnv))->data;
                 int ct_1 = -1;
                 if (strcmp(cnv_1, "void") == 0) {

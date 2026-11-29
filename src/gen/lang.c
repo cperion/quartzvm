@@ -15536,7 +15536,7 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
 }
 
 static const char *opt_chunk_name(Val *a, int n, int idx, const char *fallback, char *out, size_t cap) {
-  if ((n > idx) && IS_PTR(a[idx]) && (((ObjHeader *)AS_PTR(a[idx]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[idx]))->h.aux == GK_U8)) {
+  if ((n > idx) && IS_PTR(a[idx]) && (((ObjHeader *)AS_PTR(a[idx]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[idx]))->h.aux & 255u) == GK_U8)) {
     ObjGrow *g = (ObjGrow *)AS_PTR(a[idx]);
     size_t k = ((size_t)g->len < (cap - (size_t)1)) ? (size_t)g->len : (cap - (size_t)1);
     if (k > (size_t)0) {
@@ -15556,7 +15556,7 @@ static Val lang_loadstring_fn(Val *a, int n, GcRoots *roots) {
   char cnm[128] = {0};
   const char *cname = opt_chunk_name(a, n, 1, "<loadstring>", cnm, sizeof(cnm));
   Val env = (n >= 3) ? a[2] : V_NIL;
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[0]))->h.aux == GK_U8))) {
+  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8))) {
     vm_error("%s expects a string", "@loadstring");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
@@ -15612,7 +15612,7 @@ static Val lang_loadfile_fn(Val *a, int n, GcRoots *roots) {
     vm_error("@loadfile expects (path[, env])");
   }
   Val env = (n >= 2) ? a[1] : V_NIL;
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[0]))->h.aux == GK_U8))) {
+  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8))) {
     vm_error("%s expects a string", "@loadfile");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
@@ -15635,7 +15635,7 @@ static Val lang_load_fn(Val *a, int n, GcRoots *roots) {
   char cnm[128] = {0};
   const char *cname = opt_chunk_name(a, n, 1, "<load>", cnm, sizeof(cnm));
   Val env = (n >= 3) ? a[2] : V_NIL;
-  if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(a[0]))->h.aux == GK_U8)) {
+  if (IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) {
     ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
     ObjClosure *clo = NULL;
     Chars g_1 = Chars_new(-1, (int32_t)((int)g->len + 1));
@@ -15667,7 +15667,7 @@ static Val lang_load_fn(Val *a, int n, GcRoots *roots) {
     if (chunk == V_NIL) {
       break;
     }
-    if (!(IS_PTR(chunk) && (((ObjHeader *)AS_PTR(chunk))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(chunk))->h.aux == GK_U8))) {
+    if (!(IS_PTR(chunk) && (((ObjHeader *)AS_PTR(chunk))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(chunk))->h.aux & 255u) == GK_U8))) {
       vm_error("@load reader must return string or nil");
     }
     ObjGrow *cg = (ObjGrow *)AS_PTR(chunk);

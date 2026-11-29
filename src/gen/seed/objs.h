@@ -107,90 +107,92 @@ enum {
   OF_LARGE = 1,
   OF_IMMORTAL = 2
 };
-typedef struct ObjHeader {
+typedef struct ObjHeader ObjHeader;
+struct ObjHeader {
   uint8_t type;
   uint8_t mark;
   uint8_t flags;
   uint8_t _pad;
   uint32_t aux;
-} ObjHeader;
-
+};
 #define OBJ_INIT(hp, ty, ax) (*(uint64_t*)(hp) = (uint64_t)(ty) | ((uint64_t)(hp)->flags << 16) | ((uint64_t)(uint32_t)(ax) << 32))
-typedef struct ObjArray {
+typedef struct ObjArray ObjArray;
+struct ObjArray {
   ObjHeader h;
   Val v[];
-} ObjArray;
-
-typedef struct ObjRaw {
+};
+typedef struct ObjRaw ObjRaw;
+struct ObjRaw {
   ObjHeader h;
   uint8_t data[];
-} ObjRaw;
-
-typedef struct ObjTable {
+};
+typedef struct ObjTable ObjTable;
+struct ObjTable {
   ObjHeader h;
   ObjArray *ext;
   Val slot[8];
-} ObjTable;
-
+};
 typedef struct Proto Proto;
-typedef struct ObjClosure {
+typedef struct ObjClosure ObjClosure;
+struct ObjClosure {
   ObjHeader h;
   Proto *proto;
   Val upv[];
-} ObjClosure;
-
-typedef struct ObjGrow {
+};
+typedef struct ObjGrow ObjGrow;
+struct ObjGrow {
   ObjHeader h;
   ObjTable *meta;
   void *data;
   uint32_t len;
   uint32_t cap;
   ObjHeader *buf;
-} ObjGrow;
-
-typedef struct ObjActor {
+};
+typedef struct ObjActor ObjActor;
+struct ObjActor {
   ObjHeader h;
   uint8_t sig_id;
   uint8_t nargs;
   uint16_t _pad;
   void *fn;
   void *state;
-} ObjActor;
-
+};
 #define TABLE_INLINE     8
 #define TABLE_SIZE       ((uint32_t)sizeof(ObjTable))
 #define GROW_SIZE        ((uint32_t)sizeof(ObjGrow))
 #define ACTOR_SIZE       ((uint32_t)sizeof(ObjActor))
 #define CLOSURE_SIZE(n)  ((uint32_t)(sizeof(ObjClosure) + sizeof(Val) * (uint32_t)(n)))
 #define RAW_SIZE(n)      ((uint32_t)(sizeof(ObjRaw) + (uint32_t)(n)))
-typedef struct CField {
+typedef struct CField CField;
+struct CField {
   uint32_t sym;
   uint32_t offset;
   uint8_t ctype;
   uint8_t _pad[3];
   uint32_t sub_cid;
-} CField;
-
-typedef struct CStructMeta {
+};
+typedef struct CStructMeta CStructMeta;
+struct CStructMeta {
   uint32_t cid;
   uint32_t size;
   uint32_t align;
   uint32_t nfields;
   ObjTable *meta;
   CField *fields;
-} CStructMeta;
-
-typedef struct CallFrame {
+  uint32_t layout;
+};
+typedef struct CallFrame CallFrame;
+struct CallFrame {
   Val *fp;
   ObjClosure *closure;
-} CallFrame;
-
-typedef struct ProtoHead {
+};
+typedef struct ProtoHead ProtoHead;
+struct ProtoHead {
   void *entry;
   uint8_t nargs;
-} ProtoHead;
-
-typedef struct VmGlobals {
+};
+typedef struct VmGlobals VmGlobals;
+struct VmGlobals {
   CallFrame *cf;
   CallFrame *cf_limit;
   Val *stack_limit;
@@ -199,13 +201,12 @@ typedef struct VmGlobals {
   uint32_t nrets;
   uint32_t shape_epoch;
   Val rets[8];
-} VmGlobals;
-
-typedef struct AllocState {
+};
+typedef struct AllocState AllocState;
+struct AllocState {
   uint8_t *cur;
   uint8_t *limit;
-} AllocState;
-
+};
 _Static_assert(sizeof(ObjHeader) == 8, "ObjHeader size");
 _Static_assert(sizeof(ObjTable) == 80, "ObjTable size");
 _Static_assert(sizeof(ObjGrow) == 40, "ObjGrow size");
@@ -221,47 +222,48 @@ _Static_assert(offsetof(VmGlobals, shape_epoch) == 44, "VmGlobals.shape_epoch of
 _Static_assert(offsetof(CStructMeta, cid) == 0, "CStructMeta.cid offset");
 _Static_assert(offsetof(CStructMeta, size) == 4, "CStructMeta.size offset");
 _Static_assert(offsetof(CStructMeta, meta) == 16, "CStructMeta.meta offset");
-extern TLS_LE Val g_r7;
-Val VM_CC vm_dispatch(VM_IARGS);
-Val VM_CC vm_tailcall_dyn(VM_ARGS);
-extern TLS_LE VmGlobals  g_vm;
+extern TLS_LE VmGlobals g_vm;
 extern TLS_LE AllocState g_alloc;
 extern TLS_LE AllocState g_sstk[2];
-extern int               gc_audit;
-__attribute__((preserve_all)) void* vm_salloc(uint32_t k, uint32_t size);
-void vm_sexit_audit(uint32_t k, uint8_t* saved);
-extern TLS_LE uint8_t    g_is_actor;
+extern TLS_LE uint8_t g_is_actor;
+extern TLS_LE Val g_r7;
+extern int gc_audit;
+Val VM_CC vm_dispatch(VM_IARGS);
+Val VM_CC vm_tailcall_dyn(VM_ARGS);
+Val VM_CC vm_resolve_tramp(VM_ARGS);
+Val VM_CC vm_sym_jmp(VM_ARGS);
+__attribute__((noreturn)) void vm_error_bounds(void);
+void vm_print(Val);
+void vm_print_m(Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+Val vm_getf(uint32_t, Val);
+Val vm_getf_m(uint32_t, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+void vm_setu(uint32_t, Val, Val);
+Val vm_call_meta(uint32_t, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+Val vm_prim2(int, Val, Val);
+Val vm_prim1(int, Val);
+Val vm_prim2_m(int, Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+Val vm_prim1_m(int, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+Val vm_check_type(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+Val vm_is_type(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+Val vm_iter_init(Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 __attribute__((noreturn)) void vm_error_actor_global(void);
-Val  VM_CC vm_resolve_tramp(VM_ARGS);
-const uint64_t* sym_rt(Val* regs, Val* fp, const uint64_t* ip);
-void* sym_rt_k(Val* regs, Val* fp, uintptr_t here);
-Val  VM_CC vm_sym_jmp(VM_ARGS);
-Val  vm_prim2(int p, Val a, Val b);
-Val  vm_prim1(int p, Val a);
-Val  vm_prim2_m(int p, Val a, Val b, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-Val  vm_prim1_m(int p, Val a, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-void* jit_resolve(void* stub, Val* regs, Val* fp);
-Val  vm_getf(uint32_t sym, Val o);
-Val  vm_getf_m(uint32_t sym, Val o, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-void vm_setf(uint32_t sym, Val* regs, uint32_t oi, uint32_t si, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-void vm_setu(uint32_t idx, Val clo, Val v);
-Val  vm_call_meta(uint32_t nargs, Val callee, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-void* vm_alloc_slow(uint32_t size, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-void vm_print(Val v);
-void vm_print_m(Val v, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-Val  vm_concat_fold(Val a, Val b);
+Val vm_concat_fold(Val, Val);
+Val vm_cstruct_call(ObjActor *, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+Val vm_grow_geti(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+void vm_grow_seti(Val *, uint32_t, uint32_t, uint32_t, Val *, uint32_t, uint32_t, uint32_t);
+void vm_grow_push(Val *, uint32_t, uint32_t, Val *, uint32_t, uint32_t, uint32_t);
+void vm_grow_push_slow(ObjGrow *, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+void vm_grow_append_slow(ObjGrow *, ObjGrow *, Val *, Val *, uint32_t, uint32_t, uint32_t);
+void vm_setf(uint32_t, Val *, uint32_t, uint32_t, Val *, uint32_t, uint32_t, uint32_t);
+void *vm_alloc_slow(uint32_t, Val *, Val *, uint32_t, uint32_t, uint32_t);
+__attribute__((preserve_all)) void *vm_salloc(uint32_t, uint32_t);
+void vm_sexit_audit(uint32_t, uint8_t *);
+void *jit_resolve(void *, Val *, Val *);
+const uint64_t *sym_rt(Val *, Val *, const uint64_t *);
+void *sym_rt_k(Val *, Val *, uintptr_t);
 __attribute__((noreturn)) void vm_error_stack(void);
 __attribute__((noreturn)) void vm_error_type(void);
-__attribute__((noreturn)) void vm_error_bounds(void);
-Val  vm_grow_geti(Val g, Val idx, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-void vm_grow_seti(Val* regs, uint32_t gi, uint32_t ii, uint32_t vi, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-void vm_grow_push(Val* regs, uint32_t gi, uint32_t vi, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-void vm_grow_append_slow(ObjGrow* dst, ObjGrow* src);
-void vm_grow_push_slow(ObjGrow* g, Val v, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-Val  vm_cstruct_call(ObjActor* act, Val msg, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-Val  vm_check_type(Val v, Val ty, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-Val  vm_is_type(Val v, Val ty, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
-Val  vm_iter_init(Val v, Val* regs, Val* fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
+
 
 static inline double i2d(int32_t i) {
 #if defined(__x86_64__)

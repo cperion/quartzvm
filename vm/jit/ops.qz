@@ -407,6 +407,50 @@ fun emit_ops () = c.within do
   -- ==========================================================================
   -- Objects, Grows, C-Structs & Progressive Typing
   -- ==========================================================================
+  -- A metatable's own field `s`: -1 absent, 0 present but not constant, 1 constant (its value in out)
+  static fun jit_meta_field(t: ptr ObjTable, s: u32, out: ptr Val): int =
+    let i = shape_find(t.h.aux, s)
+    if i < 0 then return -1 end
+    if shape_field_const(t.h.aux, i, out) == 0 then return 0 end
+    1
+  end
+
+  -- proto_lookup run at compile time: 1 a constant (in out; each table it read is guarded), 0 unknown (not
+  -- constant, or an `@get` function: left to the generic path), -1 not in the chain
+  fun resolve_meta(cx, meta, sym, out) = c.within do
+    var int res = -1
+    var Val cv = V_NIL
+    proto_lookup meta sym (is_public_sym sym) 16 [
+      find_own    = fun t s do
+        let k = jit_meta_field(t, s, ref cv)
+        [ found = (k >= 0), exact = (k == 1), val = cv ]
+      end,
+      meta_of     = fun t do shape_meta (t.h.aux) end,
+      has_at_get  = fun t do shape_find(t.h.aux, u32 SYM_AT_GET) >= 0 end,
+      is_table    = fun v do is_obj v OBJ_TABLE end,
+      on_visit    = fun t do guard_shape_k(cx, t, t.h.aux) end,
+      on_unknown  = fun () do res = 0 end,
+      on_miss     = fun () do res = -1 end,
+      on_found    = fun v do out[0] = v; res = 1 end,
+      on_get_hook = fun g do res = 0 end,
+      on_too_deep = fun () do res = 0 end
+    ]
+    res
+  end
+
+  -- A grow's (non-layout) field from its header word: its class's metatable chain, then `@grow`
+  static fun resolve_grow_field(cx: ptr Ctx, gaux: u32, sym: u32, out: ptr Val): int =
+    let meta = select((gaux & u32 255) == u32 GK_CARRAY, (ptr ObjTable) null, class_meta (gaux >> 8))
+    var int r = -1
+    if meta != null then r = resolve_meta(cx, meta, sym, out) end
+    if r == -1 and g_grow_ns != null then
+      let gs = g_grow_ns.h.aux
+      r = select(jit_meta_field(g_grow_ns, sym, out) == 1, 1, 0)
+      if r == 1 then guard_shape_k(cx, g_grow_ns, gs) end
+    end
+    int (r == 1)
+  end
+
   fun getf_cstruct(cx, o, sym) = c.within do
     let js = cx.js
     var u32 gaux = u32 0; let gk = want_gkind(cx, o, ref gaux)
@@ -532,70 +576,16 @@ fun emit_ops () = c.within do
       if jit_nofacts != 0 then box_reg(js, o); js.s[o] = dyn () end
       return
     end
-    if t == TG_GROW and jit_nofacts == 0 and (fact(js, o)).kind != u8 K_VVIEW and
-       g_string_meta != null and sym != u32 FSYM_CAP then
-      if generic_here c == 0 then
-        let sms = g_string_meta.h.aux; let si = shape_find(sms, sym); var Val sv = u64 0
-        if si >= 0 and shape_meta sms == null and shape_find(sms, u32 SYM_AT_GET) < 0 and shape_field_const(sms, si, ref sv) != 0 then
-          var int is_str_m = 0
-          if js.s[o].kind == u8 K_CONST then
-            let pg = as_ptr ObjGrow (js.s[o].u.val); is_str_m = int (pg.meta == g_string_meta)
-          else if c.peek != null then
-            let r = phys(js, o)
-            let pg = select(js.s[r].rep == u8 REP_PTR, (ptr ObjGrow) (uintptr (c.peek[r])), as_ptr ObjGrow (c.peek[r]))
-            is_str_m = int (pg.meta == g_string_meta)
-          else defer_compile c; return end end
-          if is_str_m != 0 then
-            if js.s[o].kind == u8 K_CONST then to_ptr(c, o) end
-            let r = phys(js, o)
-            guard_shape_k(c, g_string_meta, sms)
-            tK (U1 (select(js.s[r].rep == u8 REP_PTR, UOP_GUARD_GROW_META_P, UOP_GUARD_GROW_META)) r) (uintptr g_string_meta)
-            bind_stub BAIL (bail_stub c); set_const(js, o, sv); return
-          end
-        end
-      end
-    end
-    if t == TG_GROW and jit_nofacts == 0 and (fact(js, o)).kind != u8 K_VVIEW and
-       g_grow_ns != null and sym != u32 FSYM_CAP then
-      if generic_here c == 0 then
-        let gs = g_grow_ns.h.aux; let gi = shape_find(gs, sym); var Val fv = u64 0
-        if gi >= 0 and shape_field_const(gs, gi, ref fv) != 0 then
-          var int is_std = 0
-          if js.s[o].kind == u8 K_CONST then
-            let pg = as_ptr ObjGrow (js.s[o].u.val); is_std = int (pg.meta == null or pg.meta == g_string_meta)
-          else if c.peek != null then
-            let r = phys(js, o)
-            let pg = select(js.s[r].rep == u8 REP_PTR, (ptr ObjGrow) (uintptr (c.peek[r])), as_ptr ObjGrow (c.peek[r]))
-            is_std = int (pg.meta == null or pg.meta == g_string_meta)
-          else defer_compile c; return end end
-          if is_std != 0 then
-            var int sm_ok = 1
-            if g_string_meta != null then
-              let sms = g_string_meta.h.aux
-              if shape_find(sms, sym) >= 0 then sm_ok = 0
-              else
-                let gm = shape_find(sms, u32 SYM_AT_GET)
-                if gm >= 0 then
-                  var Val gmv = V_NIL
-                  if shape_field_const(sms, gm, ref gmv) == 0 or gmv != mk_ptr g_string_meta then sm_ok = 0 end
-                end
-              end
-              if sm_ok != 0 then guard_shape_k(c, g_string_meta, sms) end
-            end
-            if sm_ok != 0 then
-              if js.s[o].kind == u8 K_CONST then to_ptr(c, o) end
-              let r = phys(js, o)
-              guard_shape_k(c, g_grow_ns, gs)
-              tK (U1 (select(js.s[r].rep == u8 REP_PTR, UOP_GUARD_GROW_STD_ITER_P, UOP_GUARD_GROW_STD_ITER)) r) (uintptr g_string_meta)
-              bind_stub BAIL (bail_stub c); set_const(js, o, fv); return
-            end
-          end
-        end
-      end
-    end
+    -- A grow's field: what vm_getf_m does, decided at compile time. Its C layout first, then its class's metatable
+    -- chain (proto_lookup itself, over constant fields), then `@grow`; the class guard on the header proves the meta.
     if t == TG_GROW and jit_nofacts == 0 then
       if generic_here c == 0 then
         if getf_cstruct(c, o, sym) != 0 then return end
+        if (fact(js, o)).kind != u8 K_VVIEW and sym != u32 FSYM_CAP then
+          var u32 gaux = u32 0; let gk = want_gkind(c, o, ref gaux); if gk == 0 then return end
+          var Val fv = V_NIL
+          if gk == 1 and resolve_grow_field(c, gaux, sym, ref fv) != 0 then set_const(js, o, fv); return end
+        end
       end
     end
     var u32 shape = u32 0; var int sh = -1
@@ -862,16 +852,16 @@ fun emit_ops () = c.within do
         pop_slot js; done = 1
       end
     end
-    if done == 0 and gk == 1 and kind >= u32 GK_U8 and kind <= u32 GK_VAL and not (kind == u32 GK_F64 and FHOME[dst] < i8 0) then
+    if done == 0 and gk == 1 and (kind & u32 255) >= u32 GK_U8 and (kind & u32 255) <= u32 GK_VAL and not ((kind & u32 255) == u32 GK_F64 and FHOME[dst] < i8 0) then
       to_ptr(cx, g)
       if js.s[idx].kind == u8 K_CONST then materialize_const(js, idx, 0) end
       let rg = phys(js, g); let ri = phys(js, idx)
       retire_operands(js, dst, g, idx)
-      if kind == u32 GK_F64 then
+      if (kind & u32 255) == u32 GK_F64 then
         t0 (UFGG UOP_GROW_GET_F64 (int (FHOME[dst])) rg ri); bind_code BAIL (g_jit.error_bounds_code)
         js.s[dst] = typed TG_DBL; js.s[dst].rep = u8 REP_F
-      else if kind == u32 GK_U8 or kind == u32 GK_I32 then
-        t0 (U3 (select(kind == u32 GK_U8, UOP_GROW_GET_U8, UOP_GROW_GET_I32)) dst rg ri)
+      else if (kind & u32 255) == u32 GK_U8 or (kind & u32 255) == u32 GK_I32 then
+        t0 (U3 (select((kind & u32 255) == u32 GK_U8, UOP_GROW_GET_U8, UOP_GROW_GET_I32)) dst rg ri)
         bind_code BAIL (g_jit.error_bounds_code)
         js.s[dst] = typed TG_INT; js.s[dst].rep = u8 REP_INT
       else
@@ -919,27 +909,27 @@ fun emit_ops () = c.within do
     var u32 kind = u32 0; var int gk = -1
     if done == 0 and tg == TG_GROW and ti == TG_INT and tv > 0 then gk = want_gkind(cx, g, ref kind); if gk == 0 then done = 1 end end
     if done == 0 then
-      let fast = int (gk == 1 and (((kind == u32 GK_U8 or kind == u32 GK_I32) and tv == TG_INT) or
-                                   (kind == u32 GK_F64 and (tv == TG_DBL or tv == TG_INT)) or kind == u32 GK_VAL))
+      let fast = int (gk == 1 and ((((kind & u32 255) == u32 GK_U8 or (kind & u32 255) == u32 GK_I32) and tv == TG_INT) or
+                                   ((kind & u32 255) == u32 GK_F64 and (tv == TG_DBL or tv == TG_INT)) or (kind & u32 255) == u32 GK_VAL))
       if fast != 0 then
         (fact(js, val)).fresh = u8 0
         if phys(js, g) == phys(js, val) then materialize(js, select(js.s[val].kind == u8 K_ALIAS, val, g)) end
-        if kind == u32 GK_VAL and phys(js, idx) == phys(js, val) then materialize(js, select(js.s[val].kind == u8 K_ALIAS, val, idx)) end
+        if (kind & u32 255) == u32 GK_VAL and phys(js, idx) == phys(js, val) then materialize(js, select(js.s[val].kind == u8 K_ALIAS, val, idx)) end
         to_ptr(cx, g)
         if js.s[idx].kind == u8 K_CONST then materialize_const(js, idx, 0) end
         let rg = phys(js, g); let ri = phys(js, idx)
-        if kind == u32 GK_F64 then
+        if (kind & u32 255) == u32 GK_F64 then
           var u32 used = u32 0; let fv = place_f(cx, val, tv, ref used)
           if fv >= 0 then
             t0 (UGGF UOP_GROW_SET_F64 rg ri fv); bind_code BAIL (g_jit.error_bounds_code)
             pop_slots(js, 3); done = 1
           end
-        else if kind == u32 GK_U8 or kind == u32 GK_I32 then
+        else if (kind & u32 255) == u32 GK_U8 or (kind & u32 255) == u32 GK_I32 then
           if js.s[val].kind == u8 K_CONST and jit_nosuper == 0 then
-            tA (U2 (select(kind == u32 GK_U8, UOP_GROW_SET_U8_K, UOP_GROW_SET_I32_K)) rg ri) (u64 (i64 (as_int (js.s[val].u.val))))
+            tA (U2 (select((kind & u32 255) == u32 GK_U8, UOP_GROW_SET_U8_K, UOP_GROW_SET_I32_K)) rg ri) (u64 (i64 (as_int (js.s[val].u.val))))
           else
             if js.s[val].kind == u8 K_CONST then materialize_const(js, val, 0) end
-            t0 (U3 (select(kind == u32 GK_U8, UOP_GROW_SET_U8, UOP_GROW_SET_I32)) rg ri (phys(js, val)))
+            t0 (U3 (select((kind & u32 255) == u32 GK_U8, UOP_GROW_SET_U8, UOP_GROW_SET_I32)) rg ri (phys(js, val)))
           end
           bind_code BAIL (g_jit.error_bounds_code); pop_slots(js, 3); done = 1
         else
@@ -972,18 +962,18 @@ fun emit_ops () = c.within do
     var u32 kind = u32 0; var int gk = -1
     if res < 0 and tg == TG_GROW and tv > 0 then gk = want_gkind(cx, g, ref kind); if gk == 0 then res = 0 end end
     if res < 0 then
-      let fast = int (gk == 1 and (((kind == u32 GK_U8 or kind == u32 GK_I32) and tv == TG_INT) or
-                                   (kind == u32 GK_F64 and (tv == TG_DBL or tv == TG_INT)) or kind == u32 GK_VAL))
+      let fast = int (gk == 1 and ((((kind & u32 255) == u32 GK_U8 or (kind & u32 255) == u32 GK_I32) and tv == TG_INT) or
+                                   ((kind & u32 255) == u32 GK_F64 and (tv == TG_DBL or tv == TG_INT)) or (kind & u32 255) == u32 GK_VAL))
       if fast != 0 then
         (fact(js, val)).fresh = u8 0
         if phys(js, g) == phys(js, val) then materialize(js, select(js.s[val].kind == u8 K_ALIAS, val, g)) end
         to_ptr(cx, g); let rg = phys(js, g)
-        if kind == u32 GK_F64 then
+        if (kind & u32 255) == u32 GK_F64 then
           var u32 used = u32 0; let fv = place_f(cx, val, tv, ref used)
           if fv >= 0 then tGC (UGF UOP_GROW_PUSH_F64 rg fv) js 0 0; res = 1 end
-        else if kind == u32 GK_U8 or kind == u32 GK_I32 then
+        else if (kind & u32 255) == u32 GK_U8 or (kind & u32 255) == u32 GK_I32 then
           if js.s[val].kind == u8 K_CONST then materialize_const(js, val, 0) end
-          tGC (U2 (select(kind == u32 GK_U8, UOP_GROW_PUSH_U8, UOP_GROW_PUSH_I32)) rg (phys(js, val))) js 0 0; res = 1
+          tGC (U2 (select((kind & u32 255) == u32 GK_U8, UOP_GROW_PUSH_U8, UOP_GROW_PUSH_I32)) rg (phys(js, val))) js 0 0; res = 1
         else
           to_box(cx, val); tGC (U2 UOP_GROW_PUSH_VAL rg (phys(js, val))) js 0 0; res = 1
         end end
@@ -1053,6 +1043,27 @@ fun emit_ops () = c.within do
     res
   end
 
+  -- Whether a grow with header word `gaux` is of type `tt`, as its class decides: 1 / 0, or -1 when its class does not
+  -- decide it (a structural type, or one with `@check`). A C struct type: its class; a nominal type: its metatable.
+  static fun type_is_nominal(tt: ptr ObjTable): int =
+    int (g_meta_type != null and shape_meta (tt.h.aux) == g_meta_type and shape_find(tt.h.aux, u32 SYM_AT_CHECK) < 0)
+  end
+  static fun type_cid(tt: ptr ObjTable): u32 =
+    let cidv = table_get(tt, u32 FSYM_CID)
+    select(is_int cidv and as_int cidv > 0, u32 (as_int cidv), u32 0)
+  end
+  static fun class_decides(tt: ptr ObjTable): int = int (type_cid tt != u32 0 or type_is_nominal tt != 0)
+
+  static fun grow_aux_is(gaux: u32, tt: ptr ObjTable): int =
+    let cid = type_cid tt
+    if cid != u32 0 then return int (gaux == (u32 GK_RAW | (cid << 8))) end
+    if type_is_nominal tt != 0 then
+      let m = select((gaux & u32 255) == u32 GK_CARRAY, (ptr ObjTable) null, class_meta (gaux >> 8))
+      return int (m == tt)
+    end
+    -1
+  end
+
   fun check_type cx = c.within do
     let js = cx.js; let v = (TOS js 1); let ty = (TOS js 0)
     let ft = fact(js, ty)
@@ -1072,7 +1083,7 @@ fun emit_ops () = c.within do
             fv[0] = typed wt; pop_slot js; done = 1
           end end
         else if tid == TY_STR then
-          if fv.kind == u8 K_SHAPE and fv.tag == u8 TG_GROW and fv.u.shape == u32 GK_U8 then pop_slot js; done = 1 end
+          if fv.kind == u8 K_SHAPE and fv.tag == u8 TG_GROW and (fv.u.shape & u32 255) == u32 GK_U8 then pop_slot js; done = 1 end
         else if tid < 0 and is_obj tyv OBJ_TABLE then
           let tt = as_ptr ObjTable tyv
           if g_meta_type != null and shape_meta (tt.h.aux) == g_meta_type and shape_find(tt.h.aux, u32 SYM_AT_CHECK) < 0 and
@@ -1083,18 +1094,35 @@ fun emit_ops () = c.within do
               pop_slot js; done = 1
             end
           end
+          if done == 0 and fv.kind == u8 K_SHAPE and fv.tag == u8 TG_GROW and grow_aux_is(fv.u.shape, tt) == 1 then
+            pop_slot js; done = 1
+          end
           if done == 0 then
             let cidv = table_get(tt, u32 FSYM_CID)
             if is_int cidv and as_int cidv > 0 then
               let exp_aux = u32 GK_RAW | (u32 (as_int cidv) << 8)
-              if fv.kind == u8 K_SHAPE and fv.tag == u8 TG_GROW and fv.u.shape == exp_aux then pop_slot js; done = 1
-              else if fv.kind == u8 K_DYN or (fv.kind == u8 K_TYPED and fv.tag == u8 TG_GROW) then
+              if fv.kind == u8 K_DYN or (fv.kind == u8 K_TYPED and fv.tag == u8 TG_GROW) then
                 let rv = phys(js, v); let is_p = int (js.s[rv].rep == u8 REP_PTR)
                 if is_p == 0 and slot_tag fv != TG_GROW then t0 (U1 UOP_GUARD_GROW rv); bind_code BAIL (g_jit.error_type_code) end
                 tA (U1 (select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE)) rv) (u64 exp_aux); bind_code BAIL (g_jit.error_type_code)
                 let r0_ = fv.rep; fv[0] = mk(K_SHAPE, TG_GROW, exp_aux, u64 0); fv.rep = r0_
                 note_loc_fact(js, rv); pop_slot js; done = 1
-              end end
+              end
+            end
+          end
+          -- a nominal type on an unknown grow: learn its class (one header guard), then its class decides
+          if done == 0 and (fv.kind == u8 K_DYN or (fv.kind == u8 K_TYPED and fv.tag == u8 TG_GROW)) and generic_here cx == 0 and
+             class_decides tt != 0 then
+            if cx.peek == null then defer_compile cx; done = 1
+            else
+              let rv = phys(js, v); let is_p = int (js.s[rv].rep == u8 REP_PTR)
+              let pt = select(is_p != 0, select(((ptr ObjHeader) (uintptr (cx.peek[rv]))).type == u8 OBJ_GROW, TG_GROW, 0), val_tag (cx.peek[rv]))
+              if pt == TG_GROW then
+                let wt = want_tag(cx, v)
+                var u32 ga = u32 0
+                let wg = select(wt == TG_GROW, want_gkind(cx, v, ref ga), -1)
+                if wg == 1 and grow_aux_is(ga, tt) == 1 then pop_slot js; done = 1 end
+              end
             end
           end
           if done == 0 and fv.kind == u8 K_SHAPE and fv.tag == u8 TG_TABLE then
@@ -1157,13 +1185,13 @@ fun emit_ops () = c.within do
               set_const(js, v, V_FALSE); pop_slot js; done = 1
             end end end
           end
+          if done == 0 and fv.kind == u8 K_SHAPE and fv.tag == u8 TG_GROW and grow_aux_is(fv.u.shape, tt) >= 0 then
+            set_const(js, v, mk_bool (grow_aux_is(fv.u.shape, tt))); pop_slot js; done = 1
+          end
           if done == 0 then
-            let cidv = table_get(tt, u32 FSYM_CID)
-            if is_int cidv and as_int cidv > 0 and fv.kind == u8 K_SHAPE and fv.tag == u8 TG_GROW then
-              set_const(js, v, mk_bool (int (fv.u.shape == (u32 GK_RAW | (u32 (as_int cidv) << 8))))); pop_slot js; done = 1
-            else if fv.kind == u8 K_SHAPE and fv.tag == u8 TG_TABLE then
+            if fv.kind == u8 K_SHAPE and fv.tag == u8 TG_TABLE then
               if shape_satisfies_type(fv.u.shape, tt) != 0 then set_const(js, v, V_TRUE); pop_slot js; done = 1 end
-            end end
+            end
           end
         end end
       end
@@ -1322,52 +1350,64 @@ fun emit_ops () = c.within do
     nil
   end
 
+  -- An intrinsic's argument check (JIT_SPEC.INTRINSICS): 1 it holds, 0 not known yet (compiled later), -1 it does
+  -- not (the builtin is called)
+  fun intrinsic_arg(cx, i, pred) = c.within do
+    var int r = 1
+    if pred == "int" then
+      let js = cx.js
+      let t = select(js.s[i].kind == u8 K_CONST, val_tag (js.s[i].u.val), want_tag(cx, i))
+      r = select(t == 0, 0, select(t == TG_INT, 1, -1))
+    else if pred == "u8grow" then
+      let t = want_tag(cx, i)
+      if t == 0 then r = 0
+      else if t != TG_GROW then r = -1
+      else
+        var u32 ga = u32 0; let gk = want_gkind(cx, i, ref ga)
+        r = select(gk == 0, 0, select(gk == 1 and (ga & u32 255) == u32 GK_U8, 1, -1))
+      end end
+    end end
+    r
+  end
+
+  -- `append_u8`: string:put on two byte strings, inline (UOP_GROW_APPEND_U8)
+  static fun lower_append_u8(cx: ptr Ctx): int =
+    let js = cx.js
+    if phys(js, 0) == phys(js, 1) then materialize(js, select(js.s[1].kind == u8 K_ALIAS, 1, 0)) end
+    to_ptr(cx, 0); to_ptr(cx, 1)
+    tGC (U2 UOP_GROW_APPEND_U8 (phys(js, 0)) (phys(js, 1))) js 0 0
+    1
+  end
+
+  -- The lowerings JIT_SPEC.INTRINSICS names; each returns 0 when it left the op to a later compile
+  let INTRINSIC_LOWERINGS = [
+    push      = fun cx do gpush_slots(cx, 0, 1) end,
+    append_u8 = fun cx do lower_append_u8 cx end
+  ]
+
   static fun compile_call_s(cx: ptr Ctx, nargs: int, next: u32, is_tail: int): void =
     let js = cx.js; let top = (TOS js 0); let f = fact(js, top)
     var int done = 0
     if jit_nofacts == 0 and f.kind == u8 K_CONST and val_tag (f.u.val) == TG_CLOSURE then
       let clo = as_ptr ObjClosure (f.u.val); let q = (ptr Proto) (clo.proto)
       if int (q.nargs) == nargs and q.vararg == u8 0 then
-        if q.cfunc == gb_push_fn and nargs == 2 then
-          if gpush_slots(cx, 0, 1) != 0 then
-            pop_slot js; clear_vrets js; set_const(js, 0, V_NIL)
-            if is_tail != 0 then finish_tail_val(cx, 0) end
-          end
-          done = 1
-        end
-        if done == 0 and q.cfunc == io_append_byte_fn and nargs == 2 then
-          let tg = want_tag(cx, 0); if tg == 0 then done = 1 end
-          var int tv = 0
-          if done == 0 then
-            if js.s[1].kind == u8 K_CONST then tv = val_tag (js.s[1].u.val) else tv = want_tag(cx, 1) end
-            if tv == 0 then done = 1 end
-          end
-          var u32 kind = u32 0; var int gk = -1
-          if done == 0 and tg == TG_GROW then gk = want_gkind(cx, 0, ref kind); if gk == 0 then done = 1 end end
-          if done == 0 and gk == 1 and kind == u32 GK_U8 and tv == TG_INT then
-            if gpush_slots(cx, 0, 1) != 0 then
-              pop_slot js; clear_vrets js
-              if is_tail != 0 then finish_tail_val(cx, 0) end
+        for it in JIT_SPEC.INTRINSICS do
+          if done == 0 and q.cfunc == c.name (it.fn) and nargs == it.args.len then
+            var int ok = 1
+            var int k = 0
+            for p in it.args do
+              if ok == 1 then ok = intrinsic_arg(cx, k, p) end
+              k = k + 1
             end
-            done = 1
-          end
-        end
-        if done == 0 and q.cfunc == io_append_fn and nargs == 2 then
-          let t0_ = want_tag(cx, 0); if t0_ == 0 then done = 1 end
-          var int t1_ = 0
-          if done == 0 then t1_ = want_tag(cx, 1); if t1_ == 0 then done = 1 end end
-          var u32 k0 = u32 0; var u32 k1 = u32 0; var int g0 = -1; var int g1 = -1
-          if done == 0 and t0_ == TG_GROW and t1_ == TG_GROW then
-            g0 = want_gkind(cx, 0, ref k0); if g0 == 0 then done = 1
-            else g1 = want_gkind(cx, 1, ref k1); if g1 == 0 then done = 1 end end
-          end
-          if done == 0 and g0 == 1 and g1 == 1 and k0 == u32 GK_U8 and k1 == u32 GK_U8 then
-            if phys(js, 0) == phys(js, 1) then materialize(js, select(js.s[1].kind == u8 K_ALIAS, 1, 0)) end
-            to_ptr(cx, 0); to_ptr(cx, 1)
-            t0 (U2 UOP_GROW_APPEND_U8 (phys(js, 0)) (phys(js, 1)))
-            pop_slot js; clear_vrets js
-            if is_tail != 0 then finish_tail_val(cx, 0) end
-            done = 1
+            if ok == 0 then done = 1 end
+            if ok == 1 then
+              if (INTRINSIC_LOWERINGS[it.lower]) cx != 0 then
+                pop_slot js; clear_vrets js; js.last_nrets = i8 1
+                if it.ret == "nil" then set_const(js, 0, V_NIL) end
+                if is_tail != 0 then finish_tail_val(cx, 0) end
+              end
+              done = 1
+            end
           end
         end
         if done == 0 then pop_slot js; emit_call_known(cx, clo, q, -1, next, is_tail); done = 1 end
@@ -1633,28 +1673,21 @@ fun emit_ops () = c.within do
         end
       end end
     end
-    if done == 0 and jit_nofacts == 0 and tg == TG_GROW and g_string_meta != null and table_get(g_string_meta, u32 SYM_AT_ITER) == V_NIL and generic_here cx == 0 then
-      var int is_std = 0
-      if js.s[top].kind == u8 K_CONST then
-        let pg = as_ptr ObjGrow (js.s[top].u.val); is_std = int (pg.meta == null or pg.meta == g_string_meta)
-      else if cx.peek != null then
-        let r = phys(js, top)
-        let pg = select(js.s[r].rep == u8 REP_PTR, (ptr ObjGrow) (uintptr (cx.peek[r])), as_ptr ObjGrow (cx.peek[r]))
-        is_std = int (pg.meta == null or pg.meta == g_string_meta)
-      else defer_compile cx; done = 1 end end
-      if done == 0 and is_std != 0 then
-        var u32 gk = u32 0; let wg = want_gkind(cx, top, ref gk)
-        if wg == 0 then
-          done = 1
-        else if wg > 0 then
+    -- A grow iterates as vm_iter_fn decides: its class's `@iter` hook, else the standard grow iterator
+    if done == 0 and jit_nofacts == 0 and tg == TG_GROW and generic_here cx == 0 then
+      var u32 gaux = u32 0; let wg = want_gkind(cx, top, ref gaux)
+      if wg == 0 then
+        done = 1
+      else if wg > 0 then
+        let m = select((gaux & u32 255) == u32 GK_CARRAY, (ptr ObjTable) null, class_meta (gaux >> 8))
+        var (ptr ObjClosure) hook = null; var int hk = 0
+        if m != null then hk = check_meta_hook(cx, m, u32 SYM_AT_ITER, ref hook) end
+        if hk >= 0 then
           if js.s[top].kind == u8 K_CONST then to_ptr(cx, top) end
-          let r = phys(js, top)
-          guard_shape_k(cx, g_string_meta, g_string_meta.h.aux)
-          tK (U1 (select(js.s[r].rep == u8 REP_PTR, UOP_GUARD_GROW_STD_ITER_P, UOP_GUARD_GROW_STD_ITER)) r) (uintptr g_string_meta)
-          bind_stub BAIL (bail_stub cx)
-          if try_inline_meta(cx, (grow_iter_proto ()).closure, ref top, 1, top, js.depth, next) != 0 then done = 1 end
-        end end
-      end
+          let it = select(hk == 1, hook, (grow_iter_proto ()).closure)
+          if try_inline_meta(cx, it, ref top, 1, top, js.depth, next) != 0 then done = 1 end
+        end
+      end end
     end
     if done == 0 then
       clear_vrets js; to_box(cx, top); let ps = phys(js, top)
@@ -1834,7 +1867,10 @@ fun emit_ops () = c.within do
         case(CLS_ITER) do iter_op(c, next) end
         case(CLS_GETG) do
           push_slot js
-          if jit_nofacts == 0 and g_prog.gconst[ins.a] != u8 0 then set_const(js, (TOS js 0), g_globals[ins.a])
+          -- a const global, or a write-once one (a top-level `let`: main's one SETG) already set, is its value from
+          -- here on: compilation is lazy, so a set one was set before this code runs
+          if jit_nofacts == 0 and (g_prog.gconst[ins.a] != u8 0 or (g_prog.gonce[ins.a] != u8 0 and g_globals[ins.a] != V_NIL)) then
+            set_const(js, (TOS js 0), g_globals[ins.a])
           else
             prep_write(js, (TOS js 0))
             let op = select(g_prog.gconst[ins.a] != u8 0 or g_prog.gonce[ins.a] != u8 0, UOP_LOAD_GLOBAL, UOP_LOAD_GLOBAL_MUT)

@@ -104,6 +104,7 @@ __attribute__((noreturn)) void vm_error_actor_global(void);
 void gc_thread_destroy(void);
 static Block *new_block(GcHeap *h);
 static void *alloc_large(GcHeap *h, uint32_t size);
+void *gc_alloc_pair(uint32_t s1, uint32_t s2);
 void *gc_alloc(uint32_t size, GcRoots *roots);
 void gc_push_roots(GcRoots *r);
 void gc_pop_roots(void);
@@ -115,6 +116,7 @@ void vm_sexit_audit(uint32_t k, uint8_t *saved);
 void gc_sstack_mark(uint8_t **out);
 void gc_sstack_reset(uint8_t **saved);
 void *vm_alloc_slow(uint32_t size, Val *regs, Val *fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
+int gc_is_thread_local(ObjHeader *o);
 static void visit_obj(ObjHeader *o);
 static void visit_val(Val v);
 void gc_collect(GcRoots *roots);
@@ -302,6 +304,7 @@ __attribute__((noreturn)) void vm_error_actor_global(void) {
 void gc_thread_destroy(void) {
   GcHeap *h = g_heap;
   if ((h != NULL) && (h->is_main == 0)) {
+    ffi_thread_destroy();
     for (int32_t i = 0; i < h->blocks.len; i++) {
       free(h->blocks.data[i]);
     }
@@ -370,6 +373,36 @@ static void *alloc_large(GcHeap *h, uint32_t size) {
     gc_stats.large = gc_stats.large + 1;
   }
   return o;
+}
+
+void *gc_alloc_pair(uint32_t s1, uint32_t s2) {
+  uint32_t a = (s1 + 7) & ~(uint32_t)7;
+  uint32_t b = (s2 + 7) & ~(uint32_t)7;
+  if ((t_immortal != 0) || (gc_stress != 0) || (a > LINE_SIZE) || (b > LINE_SIZE)) {
+    return NULL;
+  }
+  uint8_t *t;
+  if (((&g_alloc)->cur != NULL) && (((&g_alloc)->cur + a + b) <= (&g_alloc)->limit)) {
+    uint8_t *p = (&g_alloc)->cur;
+    (&g_alloc)->cur = (&g_alloc)->cur + a + b;
+    t = p;
+  } else {
+    t = NULL;
+  }
+  uint8_t *p = t;
+  if (p == NULL) {
+    return NULL;
+  }
+  ObjHeader *h1 = (ObjHeader *)p;
+  ObjHeader *h2 = (ObjHeader *)((uint8_t *)p + a);
+  h1->mark = 0;
+  h1->flags = 0;
+  h2->mark = 0;
+  h2->flags = 0;
+  if (g_heap->is_main != 0) {
+    gc_stats.bytes_alloc = gc_stats.bytes_alloc + (uint64_t)(a + b);
+  }
+  return p;
 }
 
 void *gc_alloc(uint32_t size, GcRoots *roots) {
@@ -615,6 +648,22 @@ void *vm_alloc_slow(uint32_t size, Val *regs, Val *fp, uint32_t extent, uint32_t
   return gc_alloc(size, &r);
 }
 
+int gc_is_thread_local(ObjHeader *o) {
+  if ((g_heap == NULL) || (g_heap->is_main != 0) || ((o->flags & (uint8_t)OF_IMMORTAL) != 0)) {
+    return 0;
+  }
+  GcHeap *hv = g_heap;
+  ObjHeader *ov = o;
+  int found = 0;
+  for (int32_t i = 0; i < hv->larges.len; i++) {
+    if (hv->larges.data[i].o == ov) {
+      found = 1;
+      break;
+    }
+  }
+  return ((o->flags & (uint8_t)OF_LARGE) != 0) ? found : (int)(((Block *)((uintptr_t)o & ~(uintptr_t)(BLOCK_SIZE - 1)))->owner == g_heap);
+}
+
 static void visit_obj(ObjHeader *o) {
   GcHeap *h = g_heap;
   if ((o->flags & (uint8_t)OF_IMMORTAL) != 0) {
@@ -780,6 +829,7 @@ void gc_collect(GcRoots *roots) {
     }
     shape_trace(visit_val);
   }
+  ffi_trace(visit_val);
   pthread_mutex_t *mp = &g_immortal_lock;
   pthread_mutex_lock(mp);
   UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };

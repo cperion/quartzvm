@@ -8938,7 +8938,7 @@ Program *asm_load(const char *path) {
 }
 
 static void d_collect(DumpCtx *d, Val v) {
-  if (!IS_PTR(v) || (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8))) {
+  if (!IS_PTR(v) || (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(v))->meta == g_string_meta))) {
     return;
   }
   ObjHeader *h = (ObjHeader *)AS_PTR(v);
@@ -9001,7 +9001,7 @@ static void d_collect(DumpCtx *d, Val v) {
       if (g->meta != NULL) {
         d_collect(d, MKPTR(g->meta));
       }
-      if (g->h.aux == (uint32_t)GK_VAL) {
+      if ((g->h.aux & 255) == (uint32_t)GK_VAL) {
         for (uint32_t i = (uint32_t)0; i < g->len; i++) {
           d_collect(d, ((Val *)g->data)[i]);
         }
@@ -9117,7 +9117,8 @@ void asm_dump(Program *prog, FILE *out) {
         fputs("table ()\n", op);
       } else {
         if (h->type == (uint8_t)OBJ_GROW) {
-          fprintf(op, "grow %s\n", gk_names[(h->aux < (uint32_t)5) ? h->aux : (uint32_t)0]);
+          uint32_t gk = h->aux & (uint32_t)255;
+          fprintf(op, "grow %s\n", gk_names[(gk < (uint32_t)5) ? gk : (uint32_t)0]);
         } else {
           if (h->type == (uint8_t)OBJ_CLOSURE) {
             fprintf(op, "clo %s\n", ((ObjClosure *)h)->proto->name);
@@ -9171,7 +9172,7 @@ void asm_dump(Program *prog, FILE *out) {
                   }
                   fputs(buf, op);
                 } else {
-                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(vv))->meta == g_string_meta)) {
                     ObjGrow *g = (ObjGrow *)AS_PTR(vv);
                     const char *sp = (const char *)g->data;
                     uint32_t lv = g->len;
@@ -9276,7 +9277,7 @@ void asm_dump(Program *prog, FILE *out) {
                   }
                   fputs(buf, op);
                 } else {
-                  if (IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(fv))->h.aux == GK_U8)) {
+                  if (IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(fv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(fv))->meta == g_string_meta)) {
                     ObjGrow *g = (ObjGrow *)AS_PTR(fv);
                     const char *sp = (const char *)g->data;
                     uint32_t lv = g->len;
@@ -9380,7 +9381,7 @@ void asm_dump(Program *prog, FILE *out) {
                     }
                     fputs(buf, op);
                   } else {
-                    if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                    if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(vv))->meta == g_string_meta)) {
                       ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv);
                       const char *sp = (const char *)g_1->data;
                       uint32_t lv = g_1->len;
@@ -9464,13 +9465,13 @@ void asm_dump(Program *prog, FILE *out) {
             if (i_1 > (uint32_t)0) {
               fputs(", ", op);
             }
-            if (g->h.aux == (uint32_t)GK_U8) {
+            if ((g->h.aux & 255) == (uint32_t)GK_U8) {
               fprintf(op, "%u", (uint32_t)((uint8_t *)g->data)[i_1]);
             } else {
-              if (g->h.aux == (uint32_t)GK_I32) {
+              if ((g->h.aux & 255) == (uint32_t)GK_I32) {
                 fprintf(op, "%d", (int)((int32_t *)g->data)[i_1]);
               } else {
-                if (g->h.aux == (uint32_t)GK_F64) {
+                if ((g->h.aux & 255) == (uint32_t)GK_F64) {
                   Val vv = val_mkdbl(((double *)g->data)[i_1]);
                   if (vv == V_NIL) {
                     fputs("nil", op);
@@ -9492,7 +9493,7 @@ void asm_dump(Program *prog, FILE *out) {
                             }
                             fputs(buf, op);
                           } else {
-                            if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                            if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(vv))->meta == g_string_meta)) {
                               ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv);
                               const char *sp = (const char *)g_1->data;
                               uint32_t lv = g_1->len;
@@ -9583,7 +9584,7 @@ void asm_dump(Program *prog, FILE *out) {
                             }
                             fputs(buf, op);
                           } else {
-                            if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                            if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(vv))->meta == g_string_meta)) {
                               ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv);
                               const char *sp = (const char *)g_1->data;
                               uint32_t lv = g_1->len;
@@ -9691,7 +9692,7 @@ void asm_dump(Program *prog, FILE *out) {
                       }
                       fputs(buf, op);
                     } else {
-                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(vv))->meta == g_string_meta)) {
                         ObjGrow *g = (ObjGrow *)AS_PTR(vv);
                         const char *sp = (const char *)g->data;
                         uint32_t lv = g->len;
@@ -9792,7 +9793,7 @@ void asm_dump(Program *prog, FILE *out) {
               }
               fputs(buf, op);
             } else {
-              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(vv))->meta == g_string_meta)) {
                 ObjGrow *g = (ObjGrow *)AS_PTR(vv);
                 const char *sp = (const char *)g->data;
                 uint32_t lv = g->len;
@@ -9944,7 +9945,7 @@ void asm_dump(Program *prog, FILE *out) {
                     }
                     fputs(buf, op_1);
                   } else {
-                    if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                    if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(vv))->meta == g_string_meta)) {
                       ObjGrow *g = (ObjGrow *)AS_PTR(vv);
                       const char *sp = (const char *)g->data;
                       uint32_t lv = g->len;
@@ -10061,7 +10062,7 @@ void asm_dump(Program *prog, FILE *out) {
                     }
                     fputs(buf, op_1);
                   } else {
-                    if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                    if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(vv))->meta == g_string_meta)) {
                       ObjGrow *g = (ObjGrow *)AS_PTR(vv);
                       const char *sp = (const char *)g->data;
                       uint32_t lv = g->len;
@@ -10288,7 +10289,7 @@ void asm_dump(Program *prog, FILE *out) {
                       }
                       fputs(buf, op_1);
                     } else {
-                      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cv))->h.aux == GK_U8)) {
+                      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(cv))->meta == g_string_meta)) {
                         ObjGrow *g = (ObjGrow *)AS_PTR(cv);
                         const char *sp = (const char *)g->data;
                         uint32_t lv = g->len;
@@ -10395,7 +10396,7 @@ void asm_dump(Program *prog, FILE *out) {
                       }
                       fputs(buf, op_1);
                     } else {
-                      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(cv))->h.aux == GK_U8)) {
+                      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cv))->h.aux & 255u) == GK_U8) && (((ObjGrow *)AS_PTR(cv))->meta == g_string_meta)) {
                         ObjGrow *g = (ObjGrow *)AS_PTR(cv);
                         const char *sp = (const char *)g->data;
                         uint32_t lv = g->len;

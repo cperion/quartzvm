@@ -19,6 +19,7 @@ c.unit grow_mod = do
   include std.pthread
 
   export var (ptr ObjTable) g_string_meta = null
+  export var u32            g_string_class = 0
   export var (ptr ObjTable) g_grow_ns     = null
   var (ptr Proto) g_grow_step_p           = null
   var (ptr Proto) g_grow_iter_p           = null
@@ -100,12 +101,45 @@ c.unit grow_mod = do
     a
   end
 
+  -- A grow's header word is its kind | class << 8, and `meta` caches its class's metatable: these keep the two in
+  -- step. Strings, the common case, skip the registry.
+  fun class_for meta = c.within do
+    select(meta == null, u32 0, select(meta == g_string_meta, g_string_class, class_of_meta meta))
+  end
+  fun grow_header(kind, meta) = c.within do u32 kind | (class_for meta << 8) end
+
+  export fun grow_set_meta(g: ptr ObjGrow, meta: ptr ObjTable): void =
+    let na = (g.h.aux & u32 255) | (class_for meta << 8)
+    g.meta = meta
+    if na != g.h.aux then g.h.aux = na; g_vm.shape_epoch = g_vm.shape_epoch + 1 end
+  end
+
+  -- A scalar grow (string, i32 / f64 vector) whose header and buffer fit the current hole together: one bump, no
+  -- roots. The buffer is uninitialized, as in grow_new.
+  fun grow_new_pair(kind, cap, meta) = c.within do
+    let bytes = cap * elem_size kind + select(kind == u8 GK_U8, u32 1, u32 0)
+    let p = gc_alloc_pair(GROW_SIZE, u32 (sizeof ObjRaw) + bytes)
+    if p != null then
+      let g = (ptr ObjGrow) p
+      let r = (ptr ObjRaw) ((ptr u8) p + ((GROW_SIZE + u32 7) & ~(u32 7)))
+      obj_init (ref (g.h)) OBJ_GROW (grow_header(kind, meta))
+      r.h.type = u8 OBJ_RAW; r.h.aux = bytes
+      if kind == u8 GK_U8 then r.data[0] = 0 end
+      g.meta = meta; g.buf = ref (r.h); g.data = r.data; g.len = 0; g.cap = cap
+      return g
+    end
+  end
+
   export fun grow_new(kind: u8, cap: u32, meta: ptr ObjTable, roots: ptr GcRoots): ptr ObjGrow =
+    if cap > (u32 1 << 27) then vm_error "grow: capacity overflow" end
+    if kind != u8 GK_VAL and kind != u8 GK_RAW and kind != u8 GK_EMPTY and (kind == u8 GK_U8 or cap > 0) then
+      grow_new_pair(kind, cap, meta)
+    end
     var (ptr ObjGrow) g = null
     if meta != null then
       with_val_root (mk_ptr meta) roots (fun mv do
         g = (ptr ObjGrow) (gc_alloc(GROW_SIZE, roots))
-        obj_init (ref (g.h)) OBJ_GROW (u32 kind)
+        obj_init (ref (g.h)) OBJ_GROW (grow_header(kind, as_ptr ObjTable mv))
         g.meta = as_ptr ObjTable mv
         g.data = null; g.len = 0; g.cap = 0; g.buf = null
       end)
@@ -129,7 +163,9 @@ c.unit grow_mod = do
         else if kind != u8 GK_EMPTY then
           let bytes = cap * elem_size kind + select(kind == u8 GK_U8, u32 1, u32 0)
           let r = alloc_raw(bytes, roots)
-          if bytes != 0 then memset(r.data, 0, usize bytes) end
+          -- uninitialized: its creator fills what it exposes (`mk_sized` zeroes a sized grow); a u8 grow is an empty
+          -- C string from the start
+          if kind == u8 GK_U8 then r.data[0] = 0 end
           gp.buf = ref (r.h); gp.data = r.data; gp.cap = cap
         end end end
         g = gp
@@ -189,7 +225,7 @@ c.unit grow_mod = do
             let s = (ptr u8) (g.data)
             for i in range(u32 0, n) do d[i] = f64 (s[i]) end
           end end
-          g.buf = ref (r.h); g.data = d; g.cap = nc; g.h.aux = GK_F64
+          g.buf = ref (r.h); g.data = d; g.cap = nc; g.h.aux = (g.h.aux & ~u32 255) | GK_F64
         else if nk == u8 GK_VAL then
           let a = alloc_val_buf(nc, roots)
           switch ok:
@@ -202,9 +238,9 @@ c.unit grow_mod = do
               end
             end
           end
-          g.buf = ref (a.h); g.data = a.v; g.cap = nc; g.h.aux = GK_VAL
+          g.buf = ref (a.h); g.data = a.v; g.cap = nc; g.h.aux = (g.h.aux & ~u32 255) | GK_VAL
         else
-          g.h.aux = u32 nk
+          g.h.aux = (g.h.aux & ~u32 255) | u32 nk
           grow_reserve(g, nc, roots)
         end end
       end)
@@ -282,7 +318,7 @@ c.unit grow_mod = do
       return cstruct_elem_get(g, as_int iv, roots)
     end
     if (g.h.aux & 255) == GK_RAW then
-      if (g.h.aux >> 8) != 0 then
+      if cstruct_by_aux (g.h.aux) != null then
         var u32 sym = 0
         if str_key_sym(iv, ref sym) != 0 then
           let cs = cstruct_by_aux (g.h.aux)
@@ -307,7 +343,7 @@ c.unit grow_mod = do
     if not (is_int iv) then vm_error "grow index must be an int" end
     let idx = as_int iv
     if idx < 0 or u32 idx >= g.len then vm_error_bounds () end
-    switch g.h.aux:
+    switch (g.h.aux & u32 255):
       for gk in GROW_KINDS do
         case(lit(int, gk.tag)) do return gk.load((ptr (gk.cty)) (g.data), idx) end
       end
@@ -348,7 +384,7 @@ c.unit grow_mod = do
       return
     end
     if (g.h.aux & 255) == GK_RAW then
-      if (g.h.aux >> 8) != 0 then
+      if cstruct_by_aux (g.h.aux) != null then
         var u32 sym = 0
         if str_key_sym(iv, ref sym) != 0 then
           let cs = cstruct_by_aux (g.h.aux)
@@ -374,7 +410,7 @@ c.unit grow_mod = do
     if not (is_int iv) then vm_error "grow index must be an int" end
     let idx = as_int iv
     if idx < 0 or u32 idx >= g.len then vm_error_bounds () end
-    switch g.h.aux:
+    switch (g.h.aux & u32 255):
       for gk in GROW_KINDS do
         case(lit(int, gk.tag)):
           if gk.can_store == nil then
@@ -398,7 +434,7 @@ c.unit grow_mod = do
       vm_error "cannot push to fixed-size C struct or array"
     end
     with_val_root v roots (fun vv do
-      if g.h.aux == GK_EMPTY then
+      if (g.h.aux & 255) == GK_EMPTY then
         let k = u8 (select(is_int vv, GK_I32, select(is_dbl vv, GK_F64, GK_VAL)))
         grow_widen(g, k, roots)
       end
@@ -407,7 +443,7 @@ c.unit grow_mod = do
         ((ptr Val) (g.data))[g.len] = vv
         g.len = g.len + 1
       end
-      switch g.h.aux:
+      switch (g.h.aux & u32 255):
         for gk in GROW_KINDS do
           case(lit(int, gk.tag)):
             if gk.can_store == nil then
@@ -461,9 +497,10 @@ c.unit grow_mod = do
     grow_push_raw(mk_ptr g, v, ref r)
   end
 
-  export fun vm_grow_append_slow(dst: ptr ObjGrow, src: ptr ObjGrow): void =
+  export fun vm_grow_append_slow(dst: ptr ObjGrow, src: ptr ObjGrow, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
+    var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
     let m = src.len
-    grow_reserve(dst, dst.len + m, null)
+    grow_reserve(dst, dst.len + m, ref r)
     memcpy((ptr u8) (dst.data) + dst.len, src.data, usize m)
     dst.len = dst.len + m
     ((ptr u8) (dst.data))[dst.len] = 0
@@ -534,7 +571,7 @@ c.unit grow_mod = do
 
   fun as_u8 v = c.within do
     let g = as_grow(v, "compare")
-    if g.h.aux != GK_U8 then vm_error "expected byte/string grow" end
+    if (g.h.aux & 255) != GK_U8 then vm_error "expected byte/string grow" end
     g
   end
 
@@ -577,6 +614,7 @@ c.unit grow_mod = do
     if not (is_int nv) or as_int nv < 0 then vm_error "grow: expected non-negative int length" end
     let n = u32 (as_int nv)
     let g = grow_new(kv, n, mv, rv)
+    if kv != u8 GK_VAL and n != 0 then memset(g.data, 0, usize n * usize (elem_size kv)) end
     g.len = n
     mk_ptr g
   end
@@ -599,7 +637,7 @@ c.unit grow_mod = do
     if g.len == 0 then vm_error "grow: pop from empty grow" end
     g.len = g.len - 1
     let i = g.len
-    switch g.h.aux:
+    switch (g.h.aux & u32 255):
       for gk in GROW_KINDS do
         case(lit(int, gk.tag)):
           let p = (ptr (gk.cty)) (g.data)
@@ -622,6 +660,7 @@ c.unit grow_mod = do
   export fun grow_init(): ptr ObjTable =
     let sm = table_new_unrooted ()
     g_string_meta = sm
+    g_string_class = class_of_meta sm
     reg_builtins sm "@string." [
       [ name = "@concat", nargs = 2, fn = str_at_concat ],
       [ name = "@str",    nargs = 1, fn = str_at_str ],

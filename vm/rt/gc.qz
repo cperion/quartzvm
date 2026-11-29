@@ -223,6 +223,7 @@ c.unit gc = do
   export fun gc_thread_destroy(): void =
     let h = g_heap
     if h != null and h.is_main == 0 then
+      ffi_thread_destroy ()
       for b in h.blocks do free b end
       for lg in h.larges do free (lg.o) end
       h.blocks:free (); h.freel:free (); h.recyl:free ()
@@ -303,6 +304,21 @@ c.unit gc = do
     h.large_bytes = h.large_bytes + usize size
     if h.is_main != 0 then gc_stats.large = gc_stats.large + 1 end
     o
+  end
+
+  -- Two small objects, contiguous in the current hole, when it has room for both (else null: use gc_alloc). Nothing
+  -- can collect between them, so a caller linking one to the other needs no roots: grow_new's header + buffer.
+  export fun gc_alloc_pair(s1: u32, s2: u32): ptr void =
+    let a = (s1 + 7) & ~(u32 7)
+    let b = (s2 + 7) & ~(u32 7)
+    if t_immortal != 0 or gc_stress != 0 or a > LINE_SIZE or b > LINE_SIZE then return null end
+    let p = bump_alloc (ref g_alloc) (a + b)
+    if p == null then return null end
+    let h1 = (ptr ObjHeader) p
+    let h2 = (ptr ObjHeader) ((ptr u8) p + a)
+    h1.mark = 0; h1.flags = 0; h2.mark = 0; h2.flags = 0
+    if g_heap.is_main != 0 then gc_stats.bytes_alloc = gc_stats.bytes_alloc + u64 (a + b) end
+    p
   end
 
   export fun gc_alloc(size: u32, roots: ptr GcRoots): ptr void =
@@ -469,6 +485,11 @@ c.unit gc = do
     found
   end
 
+  export fun gc_is_thread_local(o: ptr ObjHeader): int =
+    if g_heap == null or g_heap.is_main != 0 or (o.flags & u8 OF_IMMORTAL) != 0 then return 0 end
+    select((o.flags & u8 OF_LARGE) != 0, owns_large(g_heap, o), int ((block_of o).owner == g_heap))
+  end
+
   static fun visit_obj(o: ptr ObjHeader): void =
     let h = g_heap
     if (o.flags & u8 OF_IMMORTAL) != 0 then return end
@@ -523,6 +544,7 @@ c.unit gc = do
       end
       shape_trace visit_val
     end
+    ffi_trace visit_val
     with_lock (ref g_immortal_lock):
       for im in g_immortals do h.mstack:push im end
     end

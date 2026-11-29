@@ -305,7 +305,7 @@ fun emit_sym_emit () = c.within do
       else if h.type == OBJ_GROW then
         let g = obj_as ObjGrow h
         if g.meta != null then escape_real ((ptr ObjHeader) (g.meta)) end
-        if g.h.aux == u32 GK_VAL then
+        if (g.h.aux & 255) == u32 GK_VAL then
           for i in range(u32 0, g.len) do escape (((ptr Val) (g.data))[i]) end
         end
       else if h.type == OBJ_CLOSURE then

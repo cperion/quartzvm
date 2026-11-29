@@ -155,7 +155,7 @@ c.unit types_mod = do
       var (arr char 64) buf = undef
       vm_format(v, buf, sizeof buf)
       if type_prim_id ty >= 0 then
-        let nm = table_get(as_ptr ObjTable ty, sym_intern "name")
+        let nm = table_get(as_ptr ObjTable ty, FSYM_NAME)
         if is_str nm then
           vm_error("type check failed: expected %s, got %s", cstr ((as_ptr ObjGrow nm).data), buf)
         end
@@ -179,7 +179,7 @@ c.unit types_mod = do
   static fun type_at_str(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     if is_obj (a[0]) OBJ_TABLE then
-      let nm = table_get(as_ptr ObjTable (a[0]), sym_intern "name")
+      let nm = table_get(as_ptr ObjTable (a[0]), FSYM_NAME)
       if nm != V_NIL then return nm end
     end
     mk_ptr (grow_from_str("<type>", 6, roots))
@@ -267,8 +267,8 @@ c.unit types_mod = do
     raw.stmt "(void)n;"
     let t = as_ptr ObjTable (a[0])
     let vm = shape_meta (t.h.aux)
-    let tagv = select(vm != null, table_get(vm, sym_intern "_tag"), V_NIL)
-    let arfv = select(vm != null, table_get(vm, sym_intern "_arity"), mk_int 0)
+    let tagv = select(vm != null, table_get(vm, FSYM_TAG), V_NIL)
+    let arfv = select(vm != null, table_get(vm, FSYM_ARITY_U), mk_int 0)
     let ar = select(is_int arfv, int (as_int arfv), 0)
     if ar == 0 and is_str tagv then return tagv end
     let tname = select(is_str tagv, cstr ((as_ptr ObjGrow tagv).data), cstr "<variant>")
@@ -302,7 +302,7 @@ c.unit types_mod = do
     let ta = as_ptr ObjTable (a[0]); let tb = as_ptr ObjTable (a[1])
     let ma = shape_meta (ta.h.aux); let mb = shape_meta (tb.h.aux)
     if ma == null or ma != mb then return V_FALSE end
-    let arfv = table_get(ma, sym_intern "_arity")
+    let arfv = table_get(ma, FSYM_ARITY_U)
     let ar = select(is_int arfv, int (as_int arfv), 0)
     for i in range(0, ar) do
       let sym = payload_sym i
@@ -315,7 +315,7 @@ c.unit types_mod = do
     raw.stmt "(void)n;"
     let self = a[0]; let h = a[1]
     if not (is_obj h OBJ_TABLE) then vm_error "union switch expects a handler table" end
-    let under = table_get(as_ptr ObjTable h, sym_intern "_")
+    let under = table_get(as_ptr ObjTable h, FSYM_UNDERSCORE)
     if under != V_NIL then
       if is_obj under OBJ_CLOSURE then
         let clo = as_ptr ObjClosure under
@@ -327,7 +327,7 @@ c.unit types_mod = do
       return under
     end
     let vm = select(is_obj self OBJ_TABLE, shape_meta ((as_ptr ObjTable self).h.aux), (ptr ObjTable) null)
-    let tagv = select(vm != null, table_get(vm, sym_intern "_tag"), V_NIL)
+    let tagv = select(vm != null, table_get(vm, FSYM_TAG), V_NIL)
     let tn = select(is_str tagv, cstr ((as_ptr ObjGrow tagv).data), cstr "?")
     vm_error("union switch: missing handler for '%s'", tn)
     V_NIL
@@ -477,10 +477,10 @@ c.unit types_mod = do
       res = tv
     else if is_obj tgv OBJ_GROW then
       let g = as_ptr ObjGrow tgv
-      if (g.h.aux & 255) == GK_CARRAY or ((g.h.aux & 255) == GK_RAW and (g.h.aux >> 8) != 0) then
+      if (g.h.aux & 255) == GK_CARRAY or ((g.h.aux & 255) == GK_RAW and cstruct_by_aux (g.h.aux) != null) then
         vm_error "cannot set metatable on C struct or C array"
       end
-      g.meta = mtv
+      grow_set_meta(g, mtv)
       res = tgv
     else
       vm_error("meta target must be a table or grow, got %s", val_type_name tgv)
@@ -552,7 +552,7 @@ c.unit types_mod = do
       vm_error("meta expects a table, got %s", val_type_name spec)
     end
     if g_prog != null then g_prog.has_meta = 1 end
-    let nm = table_get(box, sym_intern "name")
+    let nm = table_get(box, FSYM_NAME)
     var Val sv = spec
     if nm != V_NIL then table_set_raw(ref sv, FSYM_AT_NAME, nm, r) end
     table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
@@ -576,7 +576,7 @@ c.unit types_mod = do
     raw.stmt "(void)n;"
     let b = table_new_unrooted ()
     var Val bv = mk_ptr b
-    table_set_raw(ref bv, sym_intern "name", a[1], r)
+    table_set_raw(ref bv, FSYM_NAME, a[1], r)
     table_set_raw(ref bv, SYM_META, mk_ptr g_meta_named_meta, r)
     bv
   end
@@ -587,7 +587,7 @@ c.unit types_mod = do
     if not (is_obj spec OBJ_TABLE) then
       vm_error("type expects a table, got %s", val_type_name spec)
     end
-    let nm = table_get(box, sym_intern "name")
+    let nm = table_get(box, FSYM_NAME)
     if g_prog != null then g_prog.has_meta = 1 end
     var Val sv = spec
     if nm != V_NIL then table_set_raw(ref sv, FSYM_AT_NAME, nm, r) end
@@ -613,7 +613,7 @@ c.unit types_mod = do
     raw.stmt "(void)n;"
     let b = table_new_unrooted ()
     var Val bv = mk_ptr b
-    table_set_raw(ref bv, sym_intern "name", a[1], r)
+    table_set_raw(ref bv, FSYM_NAME, a[1], r)
     table_set_raw(ref bv, SYM_META, mk_ptr g_type_named_meta, r)
     bv
   end

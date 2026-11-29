@@ -1,6 +1,6 @@
 -- vm/rt/symtab.qz — Thread-safe pre-interned symbol table + bc_base wordcode table
 --
--- Pre-interns ALL `ABI.META_SYMS` (`0..28`) and `ABI.FIELD_SYMS` (`29..54`)
+-- Pre-interns ALL `ABI.META_SYMS` (`0..28`) and `ABI.FIELD_SYMS` (`29..66`)
 -- so `SYM_*` / `FSYM_*` match interned IDs 1:1 with zero runtime `strcmp`s.
 -- Uses `stable_bytes` + `hash_map` (on `HEAP`) + mmap'd fixed-base lookup arrays
 -- for O(1) lock-free `sym_name(id)` and fast-path cached `sym_str_val(id)`.

@@ -3715,16 +3715,16 @@ Val VM_CC ih_GROW_PUSH_VAL__t2__t2(VM_IARGS) {
 #undef TARGET
 #undef BAIL
 #undef BAIL2
-#define NEXT() do { ip += 1; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define HOLE_A ((char*)(uintptr_t)0)
-#define HOLE_B ((char*)(uintptr_t)0)
-#define HOLE_C ((char*)(uintptr_t)0)
-#define A32 ((int32_t)0)
-#define AU ((uint32_t)0)
-#define B32 ((int32_t)0)
-#define BU ((uint32_t)0)
-#define C32 ((int32_t)0)
-#define CU ((uint32_t)0)
+#define NEXT() do { ip += 4; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define HOLE_A ((char*)(uintptr_t)ip[1])
+#define HOLE_B ((char*)(uintptr_t)ip[2])
+#define HOLE_C ((char*)(uintptr_t)ip[3])
+#define A32 ((int32_t)ip[1])
+#define AU ((uint32_t)ip[1])
+#define B32 ((int32_t)ip[2])
+#define BU ((uint32_t)ip[2])
+#define C32 ((int32_t)ip[3])
+#define CU ((uint32_t)ip[3])
 #define K64() ((uint64_t)0)
 #define K64B() ((uint64_t)0)
 #define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
@@ -3733,7 +3733,9 @@ Val VM_CC ih_GROW_PUSH_VAL__t2__t2(VM_IARGS) {
 #define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 Val VM_CC ih_GROW_APPEND_U8__r0__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3745,7 +3747,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3757,7 +3761,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3769,7 +3775,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3781,7 +3789,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3793,7 +3803,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3805,7 +3817,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3817,7 +3831,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3829,7 +3845,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3841,7 +3859,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3853,7 +3873,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r0__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r0; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3865,7 +3887,9 @@ Val VM_CC ih_GROW_APPEND_U8__r0__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3877,7 +3901,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3889,7 +3915,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3901,7 +3929,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3913,7 +3943,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3925,7 +3957,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3937,7 +3971,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3949,7 +3985,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3961,7 +3999,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3973,7 +4013,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3985,7 +4027,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r1__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r1; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -3997,7 +4041,9 @@ Val VM_CC ih_GROW_APPEND_U8__r1__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4009,7 +4055,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4021,7 +4069,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4033,7 +4083,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4045,7 +4097,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4057,7 +4111,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4069,7 +4125,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4081,7 +4139,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4093,7 +4153,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4105,7 +4167,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4117,7 +4181,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r2__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r2; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4129,7 +4195,9 @@ Val VM_CC ih_GROW_APPEND_U8__r2__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4141,7 +4209,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4153,7 +4223,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4165,7 +4237,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4177,7 +4251,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4189,7 +4265,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4201,7 +4279,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4213,7 +4293,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4225,7 +4307,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4237,7 +4321,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4249,7 +4335,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r3__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r3; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4261,7 +4349,9 @@ Val VM_CC ih_GROW_APPEND_U8__r3__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4273,7 +4363,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4285,7 +4377,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4297,7 +4391,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4309,7 +4405,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4321,7 +4419,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4333,7 +4433,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4345,7 +4447,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4357,7 +4461,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4369,7 +4475,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4381,7 +4489,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r4__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r4; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4393,7 +4503,9 @@ Val VM_CC ih_GROW_APPEND_U8__r4__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4405,7 +4517,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4417,7 +4531,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4429,7 +4545,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4441,7 +4559,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4453,7 +4573,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4465,7 +4587,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4477,7 +4601,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4489,7 +4615,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4501,7 +4629,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4513,7 +4643,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r5__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r5; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4525,7 +4657,9 @@ Val VM_CC ih_GROW_APPEND_U8__r5__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4537,7 +4671,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4549,7 +4685,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4561,7 +4699,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4573,7 +4713,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4585,7 +4727,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4597,7 +4741,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4609,7 +4755,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4621,7 +4769,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4633,7 +4783,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4645,7 +4797,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r6__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)r6; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4657,7 +4811,9 @@ Val VM_CC ih_GROW_APPEND_U8__r6__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4669,7 +4825,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4681,7 +4839,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4693,7 +4853,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4705,7 +4867,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4717,7 +4881,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4729,7 +4895,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4741,7 +4909,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4753,7 +4923,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4765,7 +4937,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4777,7 +4951,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__r7__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)g_r7; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4789,7 +4965,9 @@ Val VM_CC ih_GROW_APPEND_U8__r7__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4801,7 +4979,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4813,7 +4993,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4825,7 +5007,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4837,7 +5021,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4849,7 +5035,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4861,7 +5049,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4873,7 +5063,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4885,7 +5077,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4897,7 +5091,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4909,7 +5105,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t0__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t0; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4921,7 +5119,9 @@ Val VM_CC ih_GROW_APPEND_U8__t0__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4933,7 +5133,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4945,7 +5147,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4957,7 +5161,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4969,7 +5175,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4981,7 +5189,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -4993,7 +5203,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5005,7 +5217,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5017,7 +5231,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5029,7 +5245,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5041,7 +5259,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t1__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t1; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5053,7 +5273,9 @@ Val VM_CC ih_GROW_APPEND_U8__t1__t2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__r0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)r0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5065,7 +5287,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__r0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__r1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)r1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5077,7 +5301,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__r1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__r2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)r2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5089,7 +5315,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__r2(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__r3(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)r3; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5101,7 +5329,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__r3(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__r4(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)r4; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5113,7 +5343,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__r4(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__r5(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)r5; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5125,7 +5357,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__r5(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__r6(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)r6; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5137,7 +5371,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__r6(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__r7(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)g_r7; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5149,7 +5385,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__r7(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__t0(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)t0; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5161,7 +5399,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__t0(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__t1(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)t1; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }
@@ -5173,7 +5413,9 @@ Val VM_CC ih_GROW_APPEND_U8__t2__t1(VM_IARGS) {
 }
 Val VM_CC ih_GROW_APPEND_U8__t2__t2(VM_IARGS) {
   ObjGrow* g = (ObjGrow*)(uintptr_t)t2; ObjGrow* s = (ObjGrow*)(uintptr_t)t2; uint32_t n = g->len, m = s->len;
-  if (__builtin_expect(n + m > g->cap, 0)) { vm_grow_append_slow(g, s); NEXT(); }
+  if (__builtin_expect(n + m > g->cap, 0)) {
+    SPILL; vm_grow_append_slow(g, s, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();
+  }
   uint8_t* d = (uint8_t*)g->data + n; const uint8_t* p = (const uint8_t*)s->data;
   if (m >= 8) {
     uint64_t x; for (uint32_t k = 0; k + 8 < m; k += 8) { __builtin_memcpy(&x, p + k, 8); __builtin_memcpy(d + k, &x, 8); __asm__("" : "+r"(k)); }

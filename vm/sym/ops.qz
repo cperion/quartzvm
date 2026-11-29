@@ -977,8 +977,8 @@ fun emit_sym_ret () = c.within do
           end
         else if is_obj tg OBJ_GROW and nmv == V_NIL then
           let g = as_ptr ObjGrow tg
-          if (g.h.aux & u32 255) != u32 GK_CARRAY and not ((g.h.aux & u32 255) == u32 GK_RAW and (g.h.aux >> u32 8) != u32 0) then
-            g.meta = select(mv == V_NIL, (ptr ObjTable) null, as_ptr ObjTable mv)
+          if (g.h.aux & u32 255) != u32 GK_CARRAY and not ((g.h.aux & u32 255) == u32 GK_RAW and cstruct_by_aux (g.h.aux) != null) then
+            grow_set_meta(g, select(mv == V_NIL, (ptr ObjTable) null, as_ptr ObjTable mv))
             if g_prog != null and mv != V_NIL then g_prog.has_meta = 1 end
             g_sym.real_mut = g_sym.real_mut + 1
             op[0] = tg; ok = 1
@@ -1064,9 +1064,9 @@ fun emit_sym_ret () = c.within do
             if try_set_meta_pe (args[0]) cw V_NIL 0 (ref r) != 0 then done = 1 end
           end
         else if g_meta_named_meta != null and m == g_meta_named_meta and n == 1 then
-          if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, sym_intern "name")) 0 (ref r) != 0 then done = 1 end
+          if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, FSYM_NAME)) 0 (ref r) != 0 then done = 1 end
         else if g_type_named_meta != null and m == g_type_named_meta and n == 1 then
-          if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, sym_intern "name")) 1 (ref r) != 0 then done = 1 end
+          if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, FSYM_NAME)) 1 (ref r) != 0 then done = 1 end
         else if m != null then
           let hv = table_get(m, SYM_AT_CALL)
           if is_obj hv OBJ_CLOSURE then

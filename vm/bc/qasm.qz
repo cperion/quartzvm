@@ -1335,8 +1335,10 @@ c.unit bc_qasm = do
     nil
   end
 
+  fun is_str_lit v = is_str v and (as_ptr ObjGrow v).meta == g_string_meta
+
   static fun d_collect(d: ptr DumpCtx, v: Val): void =
-    if not (is_ptr v) or is_str v then return end
+    if not (is_ptr v) or is_str_lit v then return end
     let h = as_hdr v
     if h.type == u8 OBJ_CLOSURE then
       let cl = obj_as ObjClosure h
@@ -1374,7 +1376,7 @@ c.unit bc_qasm = do
     else if h.type == u8 OBJ_GROW then
       let g = obj_as ObjGrow h
       if g.meta != null then d_collect(d, mk_ptr (g.meta)) end
-      if g.h.aux == u32 GK_VAL then for i in range(u32 0, g.len) do d_collect(d, ((ptr Val) (g.data))[i]) end end
+      if (g.h.aux & 255) == u32 GK_VAL then for i in range(u32 0, g.len) do d_collect(d, ((ptr Val) (g.data))[i]) end end
     else if h.type == u8 OBJ_CLOSURE then
       let cl = obj_as ObjClosure h
       for i in range(u32 0, cl.h.aux) do d_collect(d, cl.upv[i]) end
@@ -1392,7 +1394,7 @@ c.unit bc_qasm = do
       snprintf(buf, sizeof buf, "%.17g", val_todbl vv)
       if strpbrk(buf, ".eni") == null then strncat(buf, ".0", sizeof buf - strlen buf - usize 1) end
       fputs(buf, op)
-    else if is_str vv then
+    else if is_str_lit vv then
       let g = as_ptr ObjGrow vv
       dump_str_lit(op, cstr (g.data), g.len)
     else
@@ -1422,7 +1424,7 @@ c.unit bc_qasm = do
         fputs("path ", op); d_name(dp, op, pi)
         fprintf(op, " sym.%s\n", sym_name (dp.metas[dp.objs.data[i].mi].sym))
       else if h.type == u8 OBJ_TABLE then fputs("table ()\n", op)
-      else if h.type == u8 OBJ_GROW then fprintf(op, "grow %s\n", gk_names[select(h.aux < u32 5, h.aux, u32 0)])
+      else if h.type == u8 OBJ_GROW then let gk = h.aux & u32 255; fprintf(op, "grow %s\n", gk_names[select(gk < u32 5, gk, u32 0)])
       else if h.type == u8 OBJ_CLOSURE then fprintf(op, "clo %s\n", (obj_as ObjClosure h).proto.name)
       else fputs("table ()\n", op) end end end end
     end
@@ -1449,9 +1451,9 @@ c.unit bc_qasm = do
           fputs("  set.grow ", op); d_name(dp, op, int i); fputs(" [", op)
           for gi in range(u32 0, g.len) do
             if gi > u32 0 then fputs(", ", op) end
-            if g.h.aux == u32 GK_U8 then fprintf(op, "%u", u32 (((ptr u8) (g.data))[gi]))
-            else if g.h.aux == u32 GK_I32 then fprintf(op, "%d", int (((ptr i32) (g.data))[gi]))
-            else if g.h.aux == u32 GK_F64 then dump_const(dp, op, val_mkdbl (((ptr f64) (g.data))[gi]))
+            if (g.h.aux & 255) == u32 GK_U8 then fprintf(op, "%u", u32 (((ptr u8) (g.data))[gi]))
+            else if (g.h.aux & 255) == u32 GK_I32 then fprintf(op, "%d", int (((ptr i32) (g.data))[gi]))
+            else if (g.h.aux & 255) == u32 GK_F64 then dump_const(dp, op, val_mkdbl (((ptr f64) (g.data))[gi]))
             else dump_const(dp, op, ((ptr Val) (g.data))[gi]) end end end
           end
           fputs("]\n", op)

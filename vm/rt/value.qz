@@ -206,7 +206,7 @@ c.unit value = do
         let g = as_ptr ObjGrow v
         if (g.h.aux & u32 255) == GK_U8 then
           snprintf(buf, n, "%.*s", int (g.len), select(g.data != null, cstr (g.data), cstr ""))
-        else if (g.h.aux & u32 255) == GK_RAW and (g.h.aux >> 8) != 0 then
+        else if (g.h.aux & u32 255) == GK_RAW and cstruct_by_aux (g.h.aux) != null then
           snprintf(buf, n, "<cstruct size=%u>", g.len)
         else if (g.h.aux & u32 255) == GK_CARRAY then
           snprintf(buf, n, "<carray len=%u>", g.len)
@@ -282,7 +282,6 @@ c.unit value = do
     vm_print v
   end
 
-  fun is_public_sym sym = int ((sym_name sym)[0] != char "@")
 
   fun proto_get(o, m, sym, roots) = c.within do
     let ov = o; let mv = m; let sv = sym; let rv = roots
@@ -320,7 +319,7 @@ c.unit value = do
     let r = mk_roots regs fp ext mask rawmask
     if is_obj o OBJ_GROW then
       let g = as_ptr ObjGrow o
-      if (g.h.aux & 255) == GK_RAW and (g.h.aux >> 8) != 0 then
+      if (g.h.aux & 255) == GK_RAW and cstruct_by_aux (g.h.aux) != null then
         let cs = cstruct_by_aux (g.h.aux)
         var Val fv = V_NIL
         if cs != null and cstruct_get_field(g, cs, sym, r, ref fv) != 0 then return fv end
@@ -402,15 +401,15 @@ c.unit value = do
   static fun table_set_impl(op: ptr Val, sym: u32, vp: ptr Val, roots: ptr GcRoots, raw_set: int): void =
     if is_obj (op[0]) OBJ_GROW then
       let g = as_ptr ObjGrow (op[0])
-      if (g.h.aux & 255) == GK_RAW and (g.h.aux >> 8) != 0 then
+      if (g.h.aux & 255) == GK_RAW and cstruct_by_aux (g.h.aux) != null then
         if sym == SYM_META then vm_error "cannot change @meta of C struct" end
         let cs = cstruct_by_aux (g.h.aux)
         if cs != null and cstruct_set_field(g, cs, sym, vp[0]) != 0 then return end
       end
       if sym == SYM_META then
-        if vp[0] == V_NIL then g.meta = null; return end
+        if vp[0] == V_NIL then grow_set_meta(g, null); return end
         if not (is_obj (vp[0]) OBJ_TABLE) then vm_error "metatable must be a table or nil" end
-        g.meta = as_ptr ObjTable (vp[0])
+        grow_set_meta(g, as_ptr ObjTable (vp[0]))
         return
       end
       let h = find_hook (op[0]) SYM_AT_SET

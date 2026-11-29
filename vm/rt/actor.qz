@@ -243,13 +243,10 @@ c.unit actor = do
           end
           return mk_ptr g
         end
-        var (ptr ObjTable) meta = select((w.aux & 128) != 0, g_string_meta, (ptr ObjTable) null)
-        if gk == u8 GK_RAW and w.shape != 0 then
-          let cs = cstruct_by_aux (w.shape << 8)
-          if cs != null then meta = cs.meta end
-        end
-        let g = grow_new(gk, w.len, meta, roots)
-        if gk == u8 GK_RAW and w.shape != 0 then g.h.aux = u32 GK_RAW | (w.shape << 8) end
+        -- a C struct takes its class (layout + meta) back; anything else its metatable (strings)
+        let cs = select(gk == u8 GK_RAW and w.shape != 0, cstruct_by_aux (w.shape << 8), (ptr CStructMeta) null)
+        let g = grow_new(gk, w.len, select((w.aux & 128) != 0, g_string_meta, (ptr ObjTable) null), roots)
+        if cs != null then g.h.aux = u32 GK_RAW | (w.shape << 8); g.meta = cs.meta end
         if w.len != 0 and w.buf != null then
           let es = select(gk == u8 GK_U8 or gk == u8 GK_RAW, u32 1, select(gk == u8 GK_I32, u32 4, u32 8))
           memcpy(g.data, w.buf, usize (w.len) * usize es)
@@ -406,6 +403,7 @@ c.unit actor = do
     with_lock (ref (box.mu)):
       box.result = wres; box.done = 1
     end
+    io_thread_destroy ()
     gc_thread_destroy ()
     null
   end

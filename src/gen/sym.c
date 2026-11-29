@@ -2179,7 +2179,7 @@ static void escape_real(ObjHeader *h) {
   int res = 0;
   if (IS_PTR(v)) {
     ObjHeader *h_1 = (ObjHeader *)AS_PTR(v);
-    if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8)) {
+    if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8)) {
       res = 0;
     } else {
       if ((h_1->type == OBJ_TABLE) && (type_prim_id(v) >= 0)) {
@@ -2645,7 +2645,7 @@ static void escape_real(ObjHeader *h) {
       if (g->meta != NULL) {
         escape_real((ObjHeader *)g->meta);
       }
-      if (g->h.aux == (uint32_t)GK_VAL) {
+      if ((g->h.aux & 255) == (uint32_t)GK_VAL) {
         for (uint32_t i = (uint32_t)0; i < g->len; i++) {
           Val wv = ((Val *)g->data)[i];
           if (SYM_IS_V(wv)) {
@@ -7230,7 +7230,7 @@ static Val sym_hook(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32
           int res_1 = 0;
           if (IS_PTR(vv)) {
             ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-            if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+            if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
               res_1 = 0;
             } else {
               if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -8802,7 +8802,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
               int res_1 = 0;
               if (IS_PTR(sw)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(sw);
-                if (IS_PTR(sw) && (((ObjHeader *)AS_PTR(sw))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(sw))->h.aux == GK_U8)) {
+                if (IS_PTR(sw) && (((ObjHeader *)AS_PTR(sw))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(sw))->h.aux & 255u) == GK_U8)) {
                   res_1 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(sw) >= 0)) {
@@ -8918,7 +8918,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
             int res_1 = 0;
             if (IS_PTR(dw)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(dw);
-              if (IS_PTR(dw) && (((ObjHeader *)AS_PTR(dw))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(dw))->h.aux == GK_U8)) {
+              if (IS_PTR(dw) && (((ObjHeader *)AS_PTR(dw))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(dw))->h.aux & 255u) == GK_U8)) {
                 res_1 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(dw) >= 0)) {
@@ -8957,7 +8957,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
             int res_3 = 0;
             if (IS_PTR(sw)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(sw);
-              if (IS_PTR(sw) && (((ObjHeader *)AS_PTR(sw))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(sw))->h.aux == GK_U8)) {
+              if (IS_PTR(sw) && (((ObjHeader *)AS_PTR(sw))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(sw))->h.aux & 255u) == GK_U8)) {
                 res_3 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(sw) >= 0)) {
@@ -8996,7 +8996,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
             int res_5 = 0;
             if (IS_PTR(sw)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(sw);
-              if (IS_PTR(sw) && (((ObjHeader *)AS_PTR(sw))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(sw))->h.aux == GK_U8)) {
+              if (IS_PTR(sw) && (((ObjHeader *)AS_PTR(sw))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(sw))->h.aux & 255u) == GK_U8)) {
                 res_5 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(sw) >= 0)) {
@@ -9100,7 +9100,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   int res_1 = 0;
                   if (IS_PTR(xv)) {
                     ObjHeader *h = (ObjHeader *)AS_PTR(xv);
-                    if (IS_PTR(xv) && (((ObjHeader *)AS_PTR(xv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(xv))->h.aux == GK_U8)) {
+                    if (IS_PTR(xv) && (((ObjHeader *)AS_PTR(xv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(xv))->h.aux & 255u) == GK_U8)) {
                       res_1 = 0;
                     } else {
                       if ((h->type == OBJ_TABLE) && (type_prim_id(xv) >= 0)) {
@@ -9182,7 +9182,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   int res_1 = 0;
                   if (IS_PTR(xv)) {
                     ObjHeader *h = (ObjHeader *)AS_PTR(xv);
-                    if (IS_PTR(xv) && (((ObjHeader *)AS_PTR(xv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(xv))->h.aux == GK_U8)) {
+                    if (IS_PTR(xv) && (((ObjHeader *)AS_PTR(xv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(xv))->h.aux & 255u) == GK_U8)) {
                       res_1 = 0;
                     } else {
                       if ((h->type == OBJ_TABLE) && (type_prim_id(xv) >= 0)) {
@@ -9311,7 +9311,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                 int res_1 = 0;
                 if (IS_PTR(tg)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(tg);
-                  if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tg))->h.aux == GK_U8)) {
+                  if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tg))->h.aux & 255u) == GK_U8)) {
                     res_1 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(tg) >= 0)) {
@@ -9392,8 +9392,8 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   } else {
                     if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (nmv == V_NIL)) {
                       ObjGrow *g = (ObjGrow *)AS_PTR(tg);
-                      if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && ((g->h.aux >> (uint32_t)8) != (uint32_t)0))) {
-                        g->meta = (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv);
+                      if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
+                        grow_set_meta(g, (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv));
                         if ((g_prog != NULL) && (mv != V_NIL)) {
                           g_prog->has_meta = 1;
                         }
@@ -9433,7 +9433,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
               int res_1 = 0;
               if (IS_PTR(vv)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                   res_1 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -10315,7 +10315,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
           int res_1 = 0;
           if (IS_PTR(vv)) {
             ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-            if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+            if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
               res_1 = 0;
             } else {
               if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -10376,7 +10376,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
               int res_4 = 0;
               if (IS_PTR(vv_1)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                   res_4 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -10434,7 +10434,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
               int res_6 = 0;
               if (IS_PTR(vv_2)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv_2);
-                if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_2))->h.aux == GK_U8)) {
+                if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
                   res_6 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv_2) >= 0)) {
@@ -10620,7 +10620,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   int res_4 = 0;
                   if (IS_PTR(tg)) {
                     ObjHeader *h = (ObjHeader *)AS_PTR(tg);
-                    if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tg))->h.aux == GK_U8)) {
+                    if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tg))->h.aux & 255u) == GK_U8)) {
                       res_4 = 0;
                     } else {
                       if ((h->type == OBJ_TABLE) && (type_prim_id(tg) >= 0)) {
@@ -10731,7 +10731,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   int res_3 = 0;
                   if (IS_PTR(tg_1)) {
                     ObjHeader *h = (ObjHeader *)AS_PTR(tg_1);
-                    if (IS_PTR(tg_1) && (((ObjHeader *)AS_PTR(tg_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tg_1))->h.aux == GK_U8)) {
+                    if (IS_PTR(tg_1) && (((ObjHeader *)AS_PTR(tg_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tg_1))->h.aux & 255u) == GK_U8)) {
                       res_3 = 0;
                     } else {
                       if ((h->type == OBJ_TABLE) && (type_prim_id(tg_1) >= 0)) {
@@ -10812,8 +10812,8 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     } else {
                       if (IS_PTR(tg_1) && (((ObjHeader *)AS_PTR(tg_1))->type == OBJ_GROW) && (nmv == V_NIL)) {
                         ObjGrow *g = (ObjGrow *)AS_PTR(tg_1);
-                        if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && ((g->h.aux >> (uint32_t)8) != (uint32_t)0))) {
-                          g->meta = (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv);
+                        if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
+                          grow_set_meta(g, (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv));
                           if ((g_prog != NULL) && (mv != V_NIL)) {
                             g_prog->has_meta = 1;
                           }
@@ -10834,7 +10834,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
             if ((g_meta_named_meta != NULL) && (m == g_meta_named_meta) && (n == 1)) {
               Val tg = args[0];
               Val mv = MKPTR(g_meta_type);
-              Val nmv = table_get((ObjTable *)AS_PTR(cw), sym_intern("name"));
+              Val nmv = table_get((ObjTable *)AS_PTR(cw), FSYM_NAME);
               Val *op = &r;
               int ok_1 = 0;
               Rec *vt = NULL;
@@ -10901,7 +10901,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   int res_2 = 0;
                   if (IS_PTR(tg)) {
                     ObjHeader *h = (ObjHeader *)AS_PTR(tg);
-                    if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tg))->h.aux == GK_U8)) {
+                    if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tg))->h.aux & 255u) == GK_U8)) {
                       res_2 = 0;
                     } else {
                       if ((h->type == OBJ_TABLE) && (type_prim_id(tg) >= 0)) {
@@ -10982,8 +10982,8 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     } else {
                       if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (nmv == V_NIL)) {
                         ObjGrow *g = (ObjGrow *)AS_PTR(tg);
-                        if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && ((g->h.aux >> (uint32_t)8) != (uint32_t)0))) {
-                          g->meta = (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv);
+                        if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
+                          grow_set_meta(g, (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv));
                           if ((g_prog != NULL) && (mv != V_NIL)) {
                             g_prog->has_meta = 1;
                           }
@@ -11003,7 +11003,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
               if ((g_type_named_meta != NULL) && (m == g_type_named_meta) && (n == 1)) {
                 Val tg = args[0];
                 Val mv = MKPTR(g_meta_type);
-                Val nmv = table_get((ObjTable *)AS_PTR(cw), sym_intern("name"));
+                Val nmv = table_get((ObjTable *)AS_PTR(cw), FSYM_NAME);
                 Val *op = &r;
                 int ok_1 = 0;
                 Rec *vt = NULL;
@@ -11086,7 +11086,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     int res_2 = 0;
                     if (IS_PTR(tg)) {
                       ObjHeader *h = (ObjHeader *)AS_PTR(tg);
-                      if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tg))->h.aux == GK_U8)) {
+                      if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tg))->h.aux & 255u) == GK_U8)) {
                         res_2 = 0;
                       } else {
                         if ((h->type == OBJ_TABLE) && (type_prim_id(tg) >= 0)) {
@@ -11168,8 +11168,8 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                       } else {
                         if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (nmv == V_NIL)) {
                           ObjGrow *g = (ObjGrow *)AS_PTR(tg);
-                          if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && ((g->h.aux >> (uint32_t)8) != (uint32_t)0))) {
-                            g->meta = (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv);
+                          if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
+                            grow_set_meta(g, (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv));
                             if ((g_prog != NULL) && (mv != V_NIL)) {
                               g_prog->has_meta = 1;
                             }
@@ -11265,7 +11265,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                               int res_2 = 0;
                               if (IS_PTR(tg)) {
                                 ObjHeader *h_1 = (ObjHeader *)AS_PTR(tg);
-                                if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tg))->h.aux == GK_U8)) {
+                                if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tg))->h.aux & 255u) == GK_U8)) {
                                   res_2 = 0;
                                 } else {
                                   if ((h_1->type == OBJ_TABLE) && (type_prim_id(tg) >= 0)) {
@@ -11346,8 +11346,8 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                 } else {
                                   if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (nmv == V_NIL)) {
                                     ObjGrow *g = (ObjGrow *)AS_PTR(tg);
-                                    if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && ((g->h.aux >> (uint32_t)8) != (uint32_t)0))) {
-                                      g->meta = (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv);
+                                    if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
+                                      grow_set_meta(g, (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv));
                                       if ((g_prog != NULL) && (mv != V_NIL)) {
                                         g_prog->has_meta = 1;
                                       }
@@ -11451,7 +11451,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                               int res_2 = 0;
                               if (IS_PTR(tg)) {
                                 ObjHeader *h_1 = (ObjHeader *)AS_PTR(tg);
-                                if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(tg))->h.aux == GK_U8)) {
+                                if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(tg))->h.aux & 255u) == GK_U8)) {
                                   res_2 = 0;
                                 } else {
                                   if ((h_1->type == OBJ_TABLE) && (type_prim_id(tg) >= 0)) {
@@ -11533,8 +11533,8 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                 } else {
                                   if (IS_PTR(tg) && (((ObjHeader *)AS_PTR(tg))->type == OBJ_GROW) && (nmv == V_NIL)) {
                                     ObjGrow *g = (ObjGrow *)AS_PTR(tg);
-                                    if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && ((g->h.aux >> (uint32_t)8) != (uint32_t)0))) {
-                                      g->meta = (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv);
+                                    if (((g->h.aux & (uint32_t)255) != (uint32_t)GK_CARRAY) && !(((g->h.aux & (uint32_t)255) == (uint32_t)GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
+                                      grow_set_meta(g, (mv == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(mv));
                                       if ((g_prog != NULL) && (mv != V_NIL)) {
                                         g_prog->has_meta = 1;
                                       }
@@ -11577,7 +11577,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                               int res_2 = 0;
                               if (IS_PTR(vv_2)) {
                                 ObjHeader *h_1 = (ObjHeader *)AS_PTR(vv_2);
-                                if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_2))->h.aux == GK_U8)) {
+                                if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
                                   res_2 = 0;
                                 } else {
                                   if ((h_1->type == OBJ_TABLE) && (type_prim_id(vv_2) >= 0)) {
@@ -12677,7 +12677,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
             int res_4 = 0;
             if (IS_PTR(vv)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                 res_4 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -12738,7 +12738,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                 int res_7 = 0;
                 if (IS_PTR(vv_1)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                     res_7 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -12796,7 +12796,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                 int res_9 = 0;
                 if (IS_PTR(vv_2)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv_2);
-                  if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_2))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
                     res_9 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv_2) >= 0)) {
@@ -13216,7 +13216,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
             int res_2 = 0;
             if (IS_PTR(vv)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -13844,7 +13844,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
       int res_2 = 0;
       if (IS_PTR(o)) {
         ObjHeader *h = (ObjHeader *)AS_PTR(o);
-        if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+        if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
           res_2 = 0;
         } else {
           if ((h->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -13901,7 +13901,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
       int res_1 = 0;
       if (IS_PTR(vv)) {
         ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-        if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+        if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
           res_1 = 0;
         } else {
           if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -13943,7 +13943,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
       int res_1 = 0;
       if (IS_PTR(o)) {
         ObjHeader *h = (ObjHeader *)AS_PTR(o);
-        if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+        if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
           res_1 = 0;
         } else {
           if ((h->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -13985,7 +13985,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
           int res_3 = 0;
           if (IS_PTR(o)) {
             ObjHeader *h = (ObjHeader *)AS_PTR(o);
-            if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+            if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
               res_3 = 0;
             } else {
               if ((h->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -14046,7 +14046,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
               int res_6 = 0;
               if (IS_PTR(vv)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                   res_6 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -14104,7 +14104,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
               int res_8 = 0;
               if (IS_PTR(vv_1)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                   res_8 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -14597,7 +14597,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
             int res_5 = 0;
             if (IS_PTR(mw)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(mw);
-              if (IS_PTR(mw) && (((ObjHeader *)AS_PTR(mw))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(mw))->h.aux == GK_U8)) {
+              if (IS_PTR(mw) && (((ObjHeader *)AS_PTR(mw))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(mw))->h.aux & 255u) == GK_U8)) {
                 res_5 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(mw) >= 0)) {
@@ -14804,7 +14804,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
     int res_1 = 0;
     if (IS_PTR(o)) {
       ObjHeader *h = (ObjHeader *)AS_PTR(o);
-      if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+      if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
         res_1 = 0;
       } else {
         if ((h->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -14877,7 +14877,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
           int res_4 = 0;
           if (IS_PTR(o)) {
             ObjHeader *h = (ObjHeader *)AS_PTR(o);
-            if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+            if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
               res_4 = 0;
             } else {
               if ((h->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -14938,7 +14938,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
               int res_7 = 0;
               if (IS_PTR(vv)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                   res_7 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -14996,7 +14996,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
               int res_9 = 0;
               if (IS_PTR(vv_1)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                   res_9 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -15163,7 +15163,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
           int res_4 = 0;
           if (IS_PTR(o)) {
             ObjHeader *h = (ObjHeader *)AS_PTR(o);
-            if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+            if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
               res_4 = 0;
             } else {
               if ((h->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -15224,7 +15224,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
               int res_7 = 0;
               if (IS_PTR(vv)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                   res_7 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -15282,7 +15282,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
               int res_9 = 0;
               if (IS_PTR(vv_1)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                   res_9 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -15463,7 +15463,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
           int res_4 = 0;
           if (IS_PTR(o)) {
             ObjHeader *h = (ObjHeader *)AS_PTR(o);
-            if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+            if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
               res_4 = 0;
             } else {
               if ((h->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -15524,7 +15524,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
               int res_7 = 0;
               if (IS_PTR(vv)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                   res_7 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -15582,7 +15582,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
               int res_9 = 0;
               if (IS_PTR(vv_1)) {
                 ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                   res_9 = 0;
                 } else {
                   if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -15980,7 +15980,7 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
     int res_1 = 0;
     if (IS_PTR(o)) {
       ObjHeader *h = (ObjHeader *)AS_PTR(o);
-      if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+      if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
         res_1 = 0;
       } else {
         if ((h->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -17003,7 +17003,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_2 = 0;
             if (IS_PTR(av)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(av);
-              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(av))->h.aux == GK_U8)) {
+              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(av))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(av) >= 0)) {
@@ -17064,7 +17064,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_5 = 0;
                 if (IS_PTR(vv)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                     res_5 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -17122,7 +17122,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_7 = 0;
                 if (IS_PTR(vv_1)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                     res_7 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -17197,7 +17197,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_2 = 0;
             if (IS_PTR(bv)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(bv);
-              if (IS_PTR(bv) && (((ObjHeader *)AS_PTR(bv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(bv))->h.aux == GK_U8)) {
+              if (IS_PTR(bv) && (((ObjHeader *)AS_PTR(bv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(bv))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(bv) >= 0)) {
@@ -17258,7 +17258,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_5 = 0;
                 if (IS_PTR(vv)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                     res_5 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -17316,7 +17316,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_7 = 0;
                 if (IS_PTR(vv_1)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                     res_7 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -17655,7 +17655,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_2 = 0;
             if (IS_PTR(av)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(av);
-              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(av))->h.aux == GK_U8)) {
+              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(av))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(av) >= 0)) {
@@ -17716,7 +17716,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_5 = 0;
                 if (IS_PTR(vv)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                     res_5 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -17774,7 +17774,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_7 = 0;
                 if (IS_PTR(vv_1)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                     res_7 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -17849,7 +17849,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_2 = 0;
             if (IS_PTR(bv)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(bv);
-              if (IS_PTR(bv) && (((ObjHeader *)AS_PTR(bv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(bv))->h.aux == GK_U8)) {
+              if (IS_PTR(bv) && (((ObjHeader *)AS_PTR(bv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(bv))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(bv) >= 0)) {
@@ -17910,7 +17910,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_5 = 0;
                 if (IS_PTR(vv)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                     res_5 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -17968,7 +17968,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_7 = 0;
                 if (IS_PTR(vv_1)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                     res_7 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -18401,7 +18401,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_2 = 0;
             if (IS_PTR(av)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(av);
-              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(av))->h.aux == GK_U8)) {
+              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(av))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(av) >= 0)) {
@@ -18462,7 +18462,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_5 = 0;
                 if (IS_PTR(vv)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                     res_5 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -18520,7 +18520,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_7 = 0;
                 if (IS_PTR(vv_1)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                     res_7 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -18595,7 +18595,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_2 = 0;
             if (IS_PTR(bv)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(bv);
-              if (IS_PTR(bv) && (((ObjHeader *)AS_PTR(bv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(bv))->h.aux == GK_U8)) {
+              if (IS_PTR(bv) && (((ObjHeader *)AS_PTR(bv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(bv))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(bv) >= 0)) {
@@ -18656,7 +18656,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_5 = 0;
                 if (IS_PTR(vv)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                     res_5 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -18714,7 +18714,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_7 = 0;
                 if (IS_PTR(vv_1)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                     res_7 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -19110,7 +19110,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_2 = 0;
             if (IS_PTR(av)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(av);
-              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(av))->h.aux == GK_U8)) {
+              if (IS_PTR(av) && (((ObjHeader *)AS_PTR(av))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(av))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(av) >= 0)) {
@@ -19171,7 +19171,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_5 = 0;
                 if (IS_PTR(vv)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                     res_5 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -19229,7 +19229,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_7 = 0;
                 if (IS_PTR(vv_1)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                     res_7 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -23263,7 +23263,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             is_tbl_g = 1;
           }
         }
-        if (IS_PTR(i) && (((ObjHeader *)AS_PTR(i))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(i))->h.aux == GK_U8) && (is_tbl_g != 0)) {
+        if (IS_PTR(i) && (((ObjHeader *)AS_PTR(i))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(i))->h.aux & 255u) == GK_U8) && (is_tbl_g != 0)) {
           ObjGrow *sg = (ObjGrow *)AS_PTR(i);
           uint32_t sym = 0;
           CStackMark mark = cstk_mark(0);
@@ -23390,7 +23390,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_3 = 0;
             if (IS_PTR(g)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(g);
-              if (IS_PTR(g) && (((ObjHeader *)AS_PTR(g))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(g))->h.aux == GK_U8)) {
+              if (IS_PTR(g) && (((ObjHeader *)AS_PTR(g))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(g))->h.aux & 255u) == GK_U8)) {
                 res_3 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(g) >= 0)) {
@@ -23772,7 +23772,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             is_tbl_g = 1;
           }
         }
-        if (IS_PTR(i) && (((ObjHeader *)AS_PTR(i))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(i))->h.aux == GK_U8) && (is_tbl_g != 0)) {
+        if (IS_PTR(i) && (((ObjHeader *)AS_PTR(i))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(i))->h.aux & 255u) == GK_U8) && (is_tbl_g != 0)) {
           ObjGrow *sg = (ObjGrow *)AS_PTR(i);
           uint32_t sym = 0;
           CStackMark mark = cstk_mark(0);
@@ -23867,7 +23867,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_3 = 0;
             if (IS_PTR(g)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(g);
-              if (IS_PTR(g) && (((ObjHeader *)AS_PTR(g))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(g))->h.aux == GK_U8)) {
+              if (IS_PTR(g) && (((ObjHeader *)AS_PTR(g))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(g))->h.aux & 255u) == GK_U8)) {
                 res_3 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(g) >= 0)) {
@@ -24276,7 +24276,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_3 = 0;
             if (IS_PTR(g)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(g);
-              if (IS_PTR(g) && (((ObjHeader *)AS_PTR(g))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(g))->h.aux == GK_U8)) {
+              if (IS_PTR(g) && (((ObjHeader *)AS_PTR(g))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(g))->h.aux & 255u) == GK_U8)) {
                 res_3 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(g) >= 0)) {
@@ -24612,7 +24612,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_3 = 0;
                 if (IS_PTR(ty)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(ty);
-                  if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ty))->h.aux == GK_U8)) {
+                  if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ty))->h.aux & 255u) == GK_U8)) {
                     res_3 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(ty) >= 0)) {
@@ -24680,7 +24680,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_2 = 0;
             if (IS_PTR(v)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(v);
-              if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8)) {
+              if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(v) >= 0)) {
@@ -24722,7 +24722,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_4 = 0;
                 if (IS_PTR(ty)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(ty);
-                  if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ty))->h.aux == GK_U8)) {
+                  if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ty))->h.aux & 255u) == GK_U8)) {
                     res_4 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(ty) >= 0)) {
@@ -24783,7 +24783,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     int res_7 = 0;
                     if (IS_PTR(vv)) {
                       ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                         res_7 = 0;
                       } else {
                         if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -24841,7 +24841,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     int res_9 = 0;
                     if (IS_PTR(vv_1)) {
                       ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                         res_9 = 0;
                       } else {
                         if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -25211,7 +25211,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_3 = 0;
                 if (IS_PTR(ty)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(ty);
-                  if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ty))->h.aux == GK_U8)) {
+                  if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ty))->h.aux & 255u) == GK_U8)) {
                     res_3 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(ty) >= 0)) {
@@ -25278,7 +25278,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_2 = 0;
             if (IS_PTR(v)) {
               ObjHeader *h = (ObjHeader *)AS_PTR(v);
-              if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(v))->h.aux == GK_U8)) {
+              if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8)) {
                 res_2 = 0;
               } else {
                 if ((h->type == OBJ_TABLE) && (type_prim_id(v) >= 0)) {
@@ -25320,7 +25320,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 int res_4 = 0;
                 if (IS_PTR(ty)) {
                   ObjHeader *h = (ObjHeader *)AS_PTR(ty);
-                  if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(ty))->h.aux == GK_U8)) {
+                  if (IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ty))->h.aux & 255u) == GK_U8)) {
                     res_4 = 0;
                   } else {
                     if ((h->type == OBJ_TABLE) && (type_prim_id(ty) >= 0)) {
@@ -25381,7 +25381,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     int res_7 = 0;
                     if (IS_PTR(vv)) {
                       ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                         res_7 = 0;
                       } else {
                         if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -25439,7 +25439,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     int res_9 = 0;
                     if (IS_PTR(vv_1)) {
                       ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
-                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                         res_9 = 0;
                       } else {
                         if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -25823,7 +25823,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     int res_5 = 0;
                     if (IS_PTR(mw)) {
                       ObjHeader *h_1 = (ObjHeader *)AS_PTR(mw);
-                      if (IS_PTR(mw) && (((ObjHeader *)AS_PTR(mw))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(mw))->h.aux == GK_U8)) {
+                      if (IS_PTR(mw) && (((ObjHeader *)AS_PTR(mw))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(mw))->h.aux & 255u) == GK_U8)) {
                         res_5 = 0;
                       } else {
                         if ((h_1->type == OBJ_TABLE) && (type_prim_id(mw) >= 0)) {
@@ -25878,7 +25878,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
               int res_3 = 0;
               if (IS_PTR(o)) {
                 ObjHeader *h_1 = (ObjHeader *)AS_PTR(o);
-                if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+                if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
                   res_3 = 0;
                 } else {
                   if ((h_1->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -25920,7 +25920,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   int res_5 = 0;
                   if (IS_PTR(o)) {
                     ObjHeader *h_1 = (ObjHeader *)AS_PTR(o);
-                    if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+                    if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
                       res_5 = 0;
                     } else {
                       if ((h_1->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -25981,7 +25981,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       int res_8 = 0;
                       if (IS_PTR(vv)) {
                         ObjHeader *h_1 = (ObjHeader *)AS_PTR(vv);
-                        if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                        if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                           res_8 = 0;
                         } else {
                           if ((h_1->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -26039,7 +26039,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       int res_10 = 0;
                       if (IS_PTR(vv_1)) {
                         ObjHeader *h_1 = (ObjHeader *)AS_PTR(vv_1);
-                        if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv_1))->h.aux == GK_U8)) {
+                        if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
                           res_10 = 0;
                         } else {
                           if ((h_1->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
@@ -26158,7 +26158,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     int res_3 = 0;
                     if (IS_PTR(vv)) {
                       ObjHeader *h_1 = (ObjHeader *)AS_PTR(vv);
-                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(vv))->h.aux == GK_U8)) {
+                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
                         res_3 = 0;
                       } else {
                         if ((h_1->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
@@ -26404,7 +26404,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int res_3 = 0;
             if (IS_PTR(o)) {
               ObjHeader *h_1 = (ObjHeader *)AS_PTR(o);
-              if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(o))->h.aux == GK_U8)) {
+              if (IS_PTR(o) && (((ObjHeader *)AS_PTR(o))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(o))->h.aux & 255u) == GK_U8)) {
                 res_3 = 0;
               } else {
                 if ((h_1->type == OBJ_TABLE) && (type_prim_id(o) >= 0)) {
@@ -27671,7 +27671,7 @@ static void walk(Val v) {
       if (g->meta != NULL) {
         walk(MKPTR(g->meta));
       }
-      if (h->aux == (uint32_t)GK_VAL) {
+      if ((h->aux & 255) == (uint32_t)GK_VAL) {
         for (uint32_t i = (uint32_t)0; i < g->len; i++) {
           walk(((Val *)g->data)[i]);
         }
@@ -27801,7 +27801,7 @@ void sym_run(Program *prog) {
       g_sym.atmp[i] = -1;
     }
   }
-  Val (*hook0)(ObjClosure *, const Val *, int, Val *, uint32_t) = g_hook_call;
+  HookCallFn hook0 = g_hook_call;
   int quiet0 = g_err_quiet;
   Val r70 = g_r7;
   g_vm.cf_limit = &t_call_stack[(int)CALL_STACK_DEPTH - 1];
@@ -28029,7 +28029,7 @@ void sym_run_chunk(Proto *entry) {
       g_sym.atmp[i] = -1;
     }
   }
-  Val (*hook0)(ObjClosure *, const Val *, int, Val *, uint32_t) = g_hook_call;
+  HookCallFn hook0 = g_hook_call;
   int quiet0 = g_err_quiet;
   Val r70 = g_r7;
   CallFrame *cf0 = g_vm.cf;

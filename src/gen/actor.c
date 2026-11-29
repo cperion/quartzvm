@@ -356,16 +356,11 @@ static Val wire_unpack(const WireVal *w, GcRoots *roots) {
         }
         return MKPTR(g);
       }
-      ObjTable *meta = ((w->aux & 128) != 0) ? g_string_meta : (ObjTable *)NULL;
-      if ((gk == (uint8_t)GK_RAW) && (w->shape != 0)) {
-        CStructMeta *cs = cstruct_by_aux(w->shape << 8);
-        if (cs != NULL) {
-          meta = cs->meta;
-        }
-      }
-      ObjGrow *g = grow_new(gk, w->len, meta, roots);
-      if ((gk == (uint8_t)GK_RAW) && (w->shape != 0)) {
+      CStructMeta *cs = ((gk == (uint8_t)GK_RAW) && (w->shape != 0)) ? cstruct_by_aux(w->shape << 8) : (CStructMeta *)NULL;
+      ObjGrow *g = grow_new(gk, w->len, ((w->aux & 128) != 0) ? g_string_meta : (ObjTable *)NULL, roots);
+      if (cs != NULL) {
         g->h.aux = (uint32_t)GK_RAW | (w->shape << 8);
+        g->meta = cs->meta;
       }
       if ((w->len != 0) && (w->buf != NULL)) {
         uint32_t es = ((gk == (uint8_t)GK_U8) || (gk == (uint8_t)GK_RAW)) ? (uint32_t)1 : (gk == (uint8_t)GK_I32) ? (uint32_t)4 : (uint32_t)8;
@@ -712,6 +707,7 @@ static void *actor_thread_main(void *arg) {
   box->done = 1;
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
+  io_thread_destroy();
   gc_thread_destroy();
   return NULL;
 }
