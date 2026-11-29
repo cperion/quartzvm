@@ -1,6 +1,6 @@
 # QuartzVM (`qvm`) & Quartz (`quartz`) — Architecture and Specification
 
-Quartz is a small, dynamically typed, lexically scoped language implemented across two staging transitions over **QuartzVM (`qvm`)**, a self-hosted virtual machine built from declarative specifications (`boot/spec/` and `gen/semantics.qz`), a subset-C compiler (`lib/c.qz`), a two-mode stack VM (`sv_*` concrete + `ss_*` symbolic), a single-pass Lazy Basic-Block Versioning (LBBV) JIT, and a copy-and-patch native stencil generator.
+Quartz is a small, dynamically typed, lexically scoped language implemented across two staging transitions over **QuartzVM (`qvm`)**, a self-hosted virtual machine built from declarative specifications (`vm/spec/` and `vm/gen/semantics.qz`), a subset-C compiler (`lib/c.qz` + `lib/c_arena.qz` + `vm/kit/c_kit.qz`), a two-mode stack VM (`sv_*` concrete + `ss_*` symbolic), a single-pass Lazy Basic-Block Versioning (LBBV) JIT, and a copy-and-patch native stencil generator.
 
 `SPEC.md` is the normative architectural specification of the current codebase, unifying the VM core, the symbolic stack-VM partial evaluator (originally in `PE.md`), the region/scope-stack allocation model (`GC.md`), the LBBV JIT, and the Quartz frontend and staging system.
 
@@ -12,11 +12,11 @@ Compilation and execution form a tower of small, well-separated representations:
 
 ```
   Source (.qz)
-      │  [boot/lang.qz]  lex, parse, resolve, AST lowering, sa_* scope proof
+      │  [vm/lang/]     lex, parse, resolve, AST lowering, sa_* scope proof
       ▼
   Wordcode Protos (in memory or .qasm)
       │
-      ├──► Transition 1: Symbolic Stack VM  [boot/sym.qz + gen/semantics.qz (ss_*)]
+      ├──► Transition 1: Symbolic Stack VM  [vm/sym/ + vm/gen/semantics.qz (ss_*)]
       │       Interprets the stack VM symbolically on Tier 1:
       │       • known words      = ordinary runtime Val values
       │       • unknown words    = SYM_U(loc) (0x7FFC)
@@ -26,7 +26,7 @@ Compilation and execution form a tower of small, well-separated representations:
       │       (Default for `quartz emit`; opt-in via `--pe` for `quartz run`.)
       ▼
   Residual Wordcode (.qasm text or direct Proto graph in memory)
-      │  [boot/asm.qz]   lex/parse (if .qasm), verify, thread, shape fixpoint
+      │  [vm/bc/]       lex/parse (if .qasm), verify, thread, shape fixpoint
       ▼
   Transition 2: Execution Tiers  [qvm / runtime]
       ├── --tier=stack  : Direct threaded stack VM (`sv_*` handlers or SVM stencils)
@@ -37,9 +37,9 @@ Compilation and execution form a tower of small, well-separated representations:
 
 ### Design Principles
 
-1. **Single source of semantics (`gen/semantics.qz`).** Every primitive (`PRIMS`, 20 ops), every wordcode instruction (`BC`, 76 entries / 139 encoded opcodes grouped into 51 `CLS_*` classes), every micro-op family (`317` `UopBase` families expanding to `103,076` concrete templates/stencils), every concrete stack-VM handler (`484` `sv_*` handlers + `970` stack-VM stencils), and every symbolic stack-VM sibling (`ss_*` handlers + `svm_sym_leader`/`svm_sym_exit`) is generated from one Quartz program (`gen/semantics.qz`).
+1. **Single source of semantics (`vm/gen/semantics.qz`).** Every primitive (`PRIMS`, 20 ops), every wordcode instruction (`BC`, 76 entries / 139 encoded opcodes grouped into 51 `CLS_*` classes), every micro-op sequence (`374` templates expanding to `111,652` micro-op variants/stencils), every concrete stack-VM handler (`484` `sv_*` handlers + `970` stack-VM stencils), and every symbolic stack-VM sibling (`ss_*` handlers + `svm_sym_leader`/`svm_sym_exit`) is generated from one Quartz program (`vm/gen/semantics.qz`).
 2. **One symbolic VM per VM.** Partial evaluation does **not** live in an ad-hoc AST abstract interpreter or separate AST JIT. Transition 1 runs a symbolic sibling (`ss_*`) of the stack VM (`sv_*`) on Tier 1 directly over `Val` words. All pure arithmetic, shape/table/grow mechanics, closure creation, metatable lookup, and tail calls reuse the concrete runtime (`prim_fold*`, `table_get`, `table_set`, `ObjShape`, `ObjGrow`, etc.).
-3. **Bytecode is statically scoped and register-partitioned.** Every `.qasm` function passes a static single-pass verifier (`boot/asm.qz`) guaranteeing bounded expression stack depth (`0..3`), balanced lexical scope enter/exit depth (`sdep`), immutable closed-over captures (`fresh`), and exact operand/return liveness (`live`, `ret_live`).
+3. **Bytecode is statically scoped and register-partitioned.** Every `.qasm` function passes a static single-pass verifier (`vm/bc/verify.qz`) guaranteeing bounded expression stack depth (`0..3`), balanced lexical scope enter/exit depth (`sdep`), immutable closed-over captures (`fresh`), and exact operand/return liveness (`live`, `ret_live`).
 4. **Type and allocation specialization without profiling feedback.** Transition 2 specializes blocks solely via Lazy Basic-Block Versioning (LBBV) driven by runtime observations and stub-triggered recompilation, guarded by typed + constant object shapes (`shape_epoch`), without a separate tracing loop profiler.
 
 ---
@@ -48,34 +48,35 @@ Compilation and execution form a tower of small, well-separated representations:
 
 | Path | Role |
 | :--- | :--- |
-| [`Makefile`](file:///home/cperion_ext/dev/quartzvm/Makefile) | Builds `quartzvm`, `qvm`, `quartz`, `build/c_actor_plugin.so`, and generated C/stencil artifacts (`bootstrap`, `seed`, `test`, `clean`) |
-| [`src/objs.h`](file:///home/cperion_ext/dev/quartzvm/src/objs.h), [`src/vm.h`](file:///home/cperion_ext/dev/quartzvm/src/vm.h), [`src/tilevm_actor.h`](file:///home/cperion_ext/dev/quartzvm/src/tilevm_actor.h) | Hand-written C headers defining the ABI, value tagging, object headers, VM globals, and C->VM actor FFI |
-| [`boot/spec/model.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/model.qz) | Single-source struct & GC schema (`OBJECTS`, `PRIM_TYPES`, `IARG_NAMES`, `VM` & `MODEL` vocabularies) |
-| [`boot/spec/cli_spec.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/cli_spec.qz) | Shared CLI flags and help printer for `qvm` and `quartz` |
-| [`boot/spec/jit_spec.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/jit_spec.qz) | `JIT_VOCAB` micro-op encoders (`U1`..`UGFFF`), store helpers, and declarative 2/3/4-op superinstruction fusion rules |
-| [`boot/spec/lang_spec.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/lang_spec.qz) | Quartz tokens, 22 keywords, 13 builtins, 10 compiler hooks (`@if`..`@sig`), 43 AST node kinds, unary/binary folds |
-| [`gen/semantics.qz`](file:///home/cperion_ext/dev/quartzvm/gen/semantics.qz) | Generates `sem_gen.{c,h}`, `int_table.c`, `st_int_*.c`, `st_jit_*.c`, `stencils_gen.h`/`stencils.bin`, `svm_gen.c`, `st_svm.c`, `svm_stencils_gen.h`/`svm_stencils.bin` |
-| [`boot/shape.qz`](file:///home/cperion_ext/dev/quartzvm/boot/shape.qz) | Typed + constant hidden-class shape tree (`MAX_SHAPES = 65536`) and widening |
-| [`boot/gc.qz`](file:///home/cperion_ext/dev/quartzvm/boot/gc.qz) | Per-actor Immix mark-region allocator, TLS scope stacks `g_sstk[2]`, thread roots |
-| [`boot/runtime.qz`](file:///home/cperion_ext/dev/quartzvm/boot/runtime.qz) | TLS VM globals (`g_vm`, `g_alloc`, `g_r7`), dispatcher entrypoints, profiler/stub trampolines |
-| [`boot/value.qz`](file:///home/cperion_ext/dev/quartzvm/boot/value.qz) | Diagnostics (`vm_error`), inline frame formatting, primitive fallback, property/metatable dispatch, `type_matches` |
-| [`boot/grow.qz`](file:///home/cperion_ext/dev/quartzvm/boot/grow.qz) | `ObjGrow` dynamic typed vectors, strings, first-class types & unions, iterators, `NlRec` (`return`/`defer`), `@.apply`/`@.io`/`@.args` |
-| [`boot/actor.qz`](file:///home/cperion_ext/dev/quartzvm/boot/actor.qz) | Isolated actor threads, `WireVal`/`ActorBox` mailboxes, typed `extern` FFI (`d->d`..`gi->d`), `CLayout` C structs |
-| [`boot/micro.qz`](file:///home/cperion_ext/dev/quartzvm/boot/micro.qz) | `@micro` runtime Proto builder and `vm_mk_builtin` |
-| [`boot/svm.qz`](file:///home/cperion_ext/dev/quartzvm/boot/svm.qz) | Stack VM loader, direct-threading (`svm_thread`), symbolic-threading (`svm_thread_sym`, `SymCode`) |
-| [`boot/sym.qz`](file:///home/cperion_ext/dev/quartzvm/boot/sym.qz) | Symbolic Stack VM runtime (`sym_rt`, `sym_run`, `sym_run_chunk`), virtual heap, trace specialization, rollback |
-| [`boot/asm.qz`](file:///home/cperion_ext/dev/quartzvm/boot/asm.qz) | `.qasm` assembler, static verifier, bytecode serializer (`asm_dump`), `shape_pure` fixpoint (`asm_finish`) |
-| [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) | LBBV JIT compiler (`Slot`, `VClo`, `VRet`, `KShape`, superinstruction window, lazy stubs, epoch guards, Tier 0/1 emitters) |
-| [`boot/lang.qz`](file:///home/cperion_ext/dev/quartzvm/boot/lang.qz) | Quartz lexer, Pratt/recursive parser, resolver, AST lowering, `sa_*` scope-allocation pass, `@load*` chunk compiler |
-| [`boot/qvm_main.qz`](file:///home/cperion_ext/dev/quartzvm/boot/qvm_main.qz), [`boot/quartz_main.qz`](file:///home/cperion_ext/dev/quartzvm/boot/quartz_main.qz) | Executable entrypoints (`qvm` and `quartz`) |
-| [`lib/c.qz`](file:///home/cperion_ext/dev/quartzvm/lib/c.qz), [`lib/qasm.qz`](file:///home/cperion_ext/dev/quartzvm/lib/qasm.qz), [`lib/staged.qz`](file:///home/cperion_ext/dev/quartzvm/lib/staged.qz) | Self-hosted subset-C emitter, dual-backend `.qasm` DSL (`qasm.text`/`qasm.jit`), and typed multi-stage Quartz (`staged`) |
-| `src/gen/seed/` | Pre-generated seed C and stencil files for Stage 0 compilation without a pre-existing `quartz` binary |
+| [`Makefile`](Makefile) | Builds `quartzvm`, `qvm`, `quartz`, `build/c_actor_plugin.so`, and generated C/header/stencil artifacts (`bootstrap`, `seed`, `verify-fixpoint`, `test`, `clean`) |
+| `build/objs.h`, `build/vm.h`, [`src/tilevm_actor.h`](src/tilevm_actor.h) | Internal ABI headers (`objs.h`, `vm.h`) generated by [`vm/spec/gen_headers.qz`](vm/spec/gen_headers.qz) from `vm/spec/abi.qz`, plus the hand-written public C->VM actor embedding header |
+| [`vm/kit/c_kit.qz`](vm/kit/c_kit.qz) | VM staged-C toolkit on `lib/c.qz` + `lib/c_arena.qz`: `@named hash_map` & `stable_pool` on `grow_vec`, `VmUnwind`, and unwind-safe resource activities |
+| [`vm/spec/abi.qz`](vm/spec/abi.qz) | Single-source struct & GC schema (`OBJECTS`, `PRIM_TYPES`, `WELL_KNOWN_SYMS`, `VM` & `ABI` vocabularies) |
+| [`vm/spec/bc_spec.qz`](vm/spec/bc_spec.qz), [`vm/spec/cli_spec.qz`](vm/spec/cli_spec.qz) | Wordcode ISA spec (`BC_OPS`, encoding, verifier deltas, classes) and shared CLI flags/help printer for `qvm` and `quartz` |
+| [`vm/spec/jit_spec.qz`](vm/spec/jit_spec.qz) | `JIT_SPEC.VOCAB` micro-op encoders (`U1`..`UGFFF`), store helpers, and declarative superinstruction fusion rules |
+| [`vm/spec/lang_spec.qz`](vm/spec/lang_spec.qz) | Quartz tokens, 22 keywords, 13 builtins, 10 compiler hooks (`@if`..`@sig`), AST node kinds, unary/binary folds |
+| [`vm/gen/semantics.qz`](vm/gen/semantics.qz) | Generates `sem_gen.{c,h}`, `int_table.c`, `st_int_*.c`, `st_jit_*.c`, `stencils_gen.h`/`stencils.bin`, `svm_gen.c`, `st_svm.c`, `svm_stencils_gen.h`/`svm_stencils.bin` |
+| [`vm/rt/shape.qz`](vm/rt/shape.qz) | Typed + constant hidden-class shape tree (`MAX_SHAPES = 65536`) and widening |
+| [`vm/rt/gc.qz`](vm/rt/gc.qz) | Per-actor Immix mark-region allocator, TLS scope stacks `g_sstk[2]`, thread roots |
+| [`vm/exec/runtime.qz`](vm/exec/runtime.qz) | Dispatcher tables and JIT/runtime address bindings (`rt_init_addrs`) |
+| [`vm/rt/symtab.qz`](vm/rt/symtab.qz), [`vm/rt/value.qz`](vm/rt/value.qz), [`vm/rt/proto_lookup.qz`](vm/rt/proto_lookup.qz) | Pre-interned thread-safe symbol table, diagnostics (`vm_error`), inline frame formatting, primitive fallback, unified prototype dispatch, `type_matches` |
+| [`vm/rt/grow.qz`](vm/rt/grow.qz), [`vm/rt/types.qz`](vm/rt/types.qz), [`vm/rt/control.qz`](vm/rt/control.qz), [`vm/rt/io.qz`](vm/rt/io.qz) | `ObjGrow` dynamic typed vectors, strings, first-class types & unions, iterators, `NlRec` (`return`/`defer`), `@.apply`, and `@.io` |
+| [`vm/rt/actor.qz`](vm/rt/actor.qz), [`vm/rt/ffi.qz`](vm/rt/ffi.qz) | Isolated actor threads, `WireVal`/`ActorBox` mailboxes, declarative `extern` SysV FFI, `CStructMeta` views |
+| [`vm/bc/micro.qz`](vm/bc/micro.qz) | `@micro` runtime Proto builder and `vm_mk_builtin` |
+| [`vm/exec/svm.qz`](vm/exec/svm.qz) | Stack VM loader, direct-threading (`svm_thread`), symbolic-threading (`svm_thread_sym`, `SymCode`) |
+| `vm/sym/` ([`unit.qz`](vm/sym/unit.qz)) | Symbolic Stack VM runtime (`sym_rt`, `sym_run`, `sym_run_chunk`), virtual heap, trace specialization, rollback (`ctx`, `state`, `ops`, `merge`, `emit`) |
+| [`vm/bc/build.qz`](vm/bc/build.qz), [`vm/bc/verify.qz`](vm/bc/verify.qz), [`vm/bc/qasm.qz`](vm/bc/qasm.qz) | Unified bytecode builder, static verifier & backward liveness, `shape_pure` fixpoint (`asm_finish`), `.qasm` arena parser/serializer (`asm_dump`) |
+| `vm/jit/` ([`unit.qz`](vm/jit/unit.qz)) | LBBV JIT compiler (`ctx`, `state`, `emit`, `inline`, `ops`, `ffi`, `rt`): `Slot`, `VClo`, `VRet`, `KShape`, superinstruction window, lazy stubs, epoch guards, Tier 0/1 emitters |
+| `vm/lang/` ([`unit.qz`](vm/lang/unit.qz)) | Quartz frontend (`ctx`, `lex`, `parse`, `homes`, `inst`, `lower`, `scope_alloc`, `codegen`, `load`): flat `grow_vec` compiler on `S0`/`S1`, `sa_*` scope-allocation pass, `@load*` chunk compiler |
+| [`vm/main/qvm.qz`](vm/main/qvm.qz), [`vm/main/quartz.qz`](vm/main/quartz.qz) | Executable entrypoints (`qvm` and `quartz`) |
+| [`lib/c.qz`](lib/c.qz), [`lib/c_arena.qz`](lib/c_arena.qz), [`lib/staged.qz`](lib/staged.qz), [`lib/qasm.qz`](lib/qasm.qz) | Self-hosted subset-C emitter, dual-stack `S0`/`S1`/`HEAP` arenas, typed multi-stage Quartz (`staged`), and `.qasm` DSL |
+| `src/gen/seed/` | Pre-generated seed headers, C files, and stencil blobs for Stage 0 compilation without a pre-existing `quartz` binary |
 
 ### Build Pipeline
 
-- **`make` / default build:** Compiles `src/gen/seed/*.c` plus `boot/*.qz` (which are compiled to C via the seed or `make bootstrap`) with Clang (`-O2 -fno-strict-aliasing`, `-ffreestanding`/tail-call friendly flags in `STFLAGS`/`ITFLAGS`/`RTFLAGS`, `-no-pie -rdynamic -lm -pthread -ldl`), producing `quartz`, `qvm`, `quartzvm` (symlink/build alias), `build/c_actor_plugin.so`, and `build/svm_stencils_gen.h`.
-- **`make bootstrap`:** Uses `./quartz` to compile `gen/semantics.qz` and `boot/*.qz` (`lib/c.qz`) into `build/`, splits the template tables across `NCHUNK = 16` translation units (`st_int_0..15.c`, `st_jit_0..15.c`), compiles them with Clang to ELF `.o` objects, extracts raw x86-64 machine code stencils (`extract` -> `stencils_gen.h`/`stencils.bin`; `extract-svm` -> `svm_stencils_gen.h`/`svm_stencils.bin`), and links the fresh binaries.
-- **`make seed`:** Copies the regenerated artifacts from `build/` into `src/gen/seed/`.
+- **`make` / default build:** Uses generated headers (`build/objs.h`, `build/vm.h`) and semantic/stencil files (from `src/gen/seed/` on cold start, or regenerated via `./quartz`) plus `src/gen/*.c` with Clang (`RTFLAGS` includes `-Wall -Wextra -Werror -Wno-unused-function`, `-no-pie -rdynamic -lm -pthread -ldl`), producing `quartz`, `qvm`, `quartzvm`, `build/c_actor_plugin.so`, and `build/svm_stencils_gen.h`.
+- **`make bootstrap`:** Uses `./quartz` to compile the 21 `vm/` units in parallel into `src/gen/`, while `build/.gen` generates `objs.h`/`vm.h` (`vm/spec/gen_headers.qz`) and splits template tables across `NCHUNK = 16` translation units (`vm/gen/semantics.qz` -> `st_int_0..15.c`, `st_jit_0..15.c`), compiling them with Clang to ELF `.o` objects and extracting x86-64 machine code stencils (`extract` -> `stencils_gen.h`/`stencils.bin`; `extract-svm` -> `svm_stencils_gen.h`/`svm_stencils.bin`).
+- **`make seed` & `make verify-fixpoint`:** `make seed` copies generated headers, tables, and stencils from `build/` into `src/gen/seed/`; `make verify-fixpoint` runs a fresh self-hosted generation pass into `build/fixpoint/` and checks byte-for-byte identity against `src/gen/` and `build/`.
 
 ---
 
@@ -113,7 +114,7 @@ Additional runtime/symbolic sentinel:
 
 **Properties:**
 1. Concrete runtime values (`TAG_SPECIAL`, `TAG_INT`, `TAG_PTR`, `double`) never collide with `SYM_TAG_U` or `SYM_TAG_V`.
-2. Symbolic words never leak into Tier 0/Tier 2 user execution: before Transition 2, `boot/sym.qz` ensures every surviving virtual object is either eliminated (if dead/non-escaping) or materialized as a real heap constant in residual bytecode (`data` / `set.*`), and every unknown word lives purely as a stack/register/local slot manipulated by generated residual instructions.
+2. Symbolic words never leak into Tier 0/Tier 2 user execution: before Transition 2, `vm/sym/` ensures every surviving virtual object is either eliminated (if dead/non-escaping) or materialized as a real heap constant in residual bytecode (`data` / `set.*`), and every unknown word lives purely as a stack/register/local slot manipulated by generated residual instructions.
 
 ---
 
@@ -121,7 +122,7 @@ Additional runtime/symbolic sentinel:
 
 ### 5.1 Instruction Encoding (`BC` and `u32` Words)
 
-Every function (`Proto`) compiles to a stream of 32-bit unsigned bytecode words (`uint32_t *code`, length `ncode`). Word encoding reserves the low 8 bits (`[0..7]`) for the opcode (allowing **139** concrete opcode values across **76** `BC_*` definitions—`9` register-banked instructions expanding across `8` register variants `0..7` plus `67` unbanked opcodes—grouped into **51** `CLS_*` classes in [`src/gen/seed/sem_gen.h`](file:///home/cperion_ext/dev/quartzvm/src/gen/seed/sem_gen.h)). Immediate operands (`K` constants, register indices `A`/`B`, local slots, jump targets `T`, global indices, proto indices, arity/counts) pack either into upper bits of the instruction word or into trailing 32-bit words as defined by [`gen/semantics.qz`](file:///home/cperion_ext/dev/quartzvm/gen/semantics.qz).
+Every function (`Proto`) compiles to a stream of bytecode words (`uint16_t *code`, length `ncode` via `BC_EXT` prefixing). Word encoding packs the opcode/register byte (allowing **139** concrete opcode values across **76** `BC_*` definitions—`9` register-banked instructions expanding across `8` register variants `0..7` plus `67` unbanked opcodes—grouped into **51** `CLS_*` classes in [`src/gen/seed/sem_gen.h`](src/gen/seed/sem_gen.h)) and 8- or 16-bit operands as defined by [`vm/spec/bc_spec.qz`](vm/spec/bc_spec.qz) and [`vm/gen/semantics.qz`](vm/gen/semantics.qz).
 
 Every `BC` entry carries a static effect signature `eff`:
 - **`""` (pure):** Stack/register/local dataflow, arithmetic (`ADD_S`, `SUB_S`, `MUL_S`, `DIV_S`, comparisons, `CONCAT_S`, bitwise `% & | ^ << >> ~`), local/register moves, constants (`PUSH_K`, `PUSH_I`, literals), control-flow jumps (`JMP`, `JF`, `JT`). Note: division by zero raises a runtime error even though `DIV_S` is tagged pure for constant-folding (`prim_fold2` returns failure on error, letting the VM trap/residualize cleanly).
@@ -162,9 +163,9 @@ Every `BC` entry carries a static effect signature `eff`:
 - **Functions & Prototypes:**
   - `proto <name> = [params = P, locals = L, upvs = U, vararg = ...]`
   - `define <name>: ... end` or combined `func <name> = [...]: ... end`
-- **Mnemonics (`boot/asm.qz`):** Nested/flat forms such as `mov.i r0 1`, `add.s ()`, `add.si 1`, `call.static f (a, ...)`, `scope.enter.s0` / `scope.enter.s1`, `scope.exit.s0` / `scope.exit.s1`, `obj.new.s0` / `obj.new.s1`, `grow.new.s0` / `grow.new.s1`, `bind TOP`, `label L:`, `L:` targets, `jt L`, `jf L`, `jmp L`.
+- **Mnemonics (`vm/bc/qasm.qz`):** Nested/flat forms such as `mov.i r0 1`, `add.s ()`, `add.si 1`, `call.static f (a, ...)`, `scope.enter.s0` / `scope.enter.s1`, `scope.exit.s0` / `scope.exit.s1`, `obj.new.s0` / `obj.new.s1`, `grow.new.s0` / `grow.new.s1`, `bind TOP`, `label L:`, `L:` targets, `jt L`, `jf L`, `jmp L`.
 
-### 5.4 Static Verifier Guarantees (`boot/asm.qz`)
+### 5.4 Static Verifier Guarantees (`vm/bc/verify.qz`)
 
 Before execution or JIT compilation, every `Proto` is statically verified:
 1. **Stack discipline (`0 <= sd <= 3`):** Each instruction's stack effect must match uniformly at every merge point (`label`), keeping evaluation stack depth `sd` within `[0, 3]` and equal to `0` at every `RET*` / `TAILCALL*`.
@@ -187,9 +188,9 @@ Every invocation uses a compact `CallFrame` entry on the per-thread call stack (
 
 ## 7. Transition 1: Scope Allocation & Symbolic Stack VM Partial Evaluation
 
-Transition 1 executes in [`boot/lang.qz`](file:///home/cperion_ext/dev/quartzvm/boot/lang.qz) (`sa_pass`) followed by [`boot/sym.qz`](file:///home/cperion_ext/dev/quartzvm/boot/sym.qz) (`sym_run` / `sym_run_chunk`) when `quartz emit` runs (unless `--no-pe` is passed) or when `quartz run`/`check` is invoked with `--pe` (or `--pe-budget` / `--pe-rec`).
+Transition 1 executes in [`vm/lang/`](vm/lang/unit.qz) (`sa_pass` in [`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz)) followed by [`vm/sym/`](vm/sym/unit.qz) (`sym_run` / `sym_run_chunk`) when `quartz emit` runs (unless `--no-pe` is passed) or when `quartz run`/`check` is invoked with `--pe` (or `--pe-budget` / `--pe-rec`).
 
-### 7.1 AST Scope Allocation Analysis & Specialization (`sa_pass` in `boot/lang.qz`)
+### 7.1 AST Scope Allocation Analysis & Specialization (`sa_pass` in `vm/lang/scope_alloc.qz`)
 
 Right after AST lowering and before bytecode emission, `sa_pass` proves which `table` (`N_TABLE`) and `grow` (`N_GROW`) allocations never escape their enclosing function scope:
 
@@ -214,7 +215,7 @@ Source (.qz) ──► plain lowering ──► Wordcode Protos
                    Residual Wordcode + Serialized Constant Objects
 ```
 
-The interpreter loop IS the concrete stack VM (`sv_*`) with a generated symbolic sibling (`ss_*`). Because every VM instruction handler in `gen/semantics.qz` is built from modular micro-op compositions, generating `ss_*` alongside `sv_*` requires zero duplicated language semantics.
+The interpreter loop IS the concrete stack VM (`sv_*`) with a generated symbolic sibling (`ss_*`). Because every VM instruction handler in `vm/gen/semantics.qz` is built from modular micro-op compositions, generating `ss_*` alongside `sv_*` requires zero duplicated language semantics.
 
 ### 7.3 Symbolic Values
 
@@ -228,12 +229,12 @@ Every data-stack slot, register `r0..r7`, local `l[k]`, upvalue, global, and tab
 
 ### 7.4 How `ss_*` Works (Two Cases Per Instruction)
 
-For every bytecode instruction in `gen/semantics.qz`, the generated `ss_*` sibling dispatches automatically on the tags of its runtime inputs:
+For every bytecode instruction in `vm/gen/semantics.qz`, the generated `ss_*` sibling dispatches automatically on the tags of its runtime inputs:
 
 1. **Known case + locally handled forms:**
    - **Pure instructions (`eff == ""`):** If all popped/read inputs are **known** (neither `SYM_TAG_U` nor `SYM_TAG_V`), the handler executes the **exact concrete micro-operation** (e.g., `prim_fold2` / `prim_fold1`) and pushes the concrete `Val`. Nothing is emitted!
    - **Data movement (`PUSH_*`, `POP_*`, `MOV*`, `LDL`, `STL`, `DUP`, `DROP`, `SWAP`, jumps with known target/predicate):** Operates directly on the abstract registers/stack/locals whether slots hold known, unknown, or virtual values—preserving identities across local moves without touching residual code until necessary.
-   - **Fallback / residualizing cases (`SYM_RT`):** Whenever an instruction encounters `SYM_U`, `SYM_V`, a heap/world effect (`r`, `w`, `a`, `W`), a branch on an unknown value, or a control transfer (`c`), the stencil jumps via `vm_sym_jmp` to `sym_rt()` in [`boot/sym.qz`](file:///home/cperion_ext/dev/quartzvm/boot/sym.qz).
+   - **Fallback / residualizing cases (`SYM_RT`):** Whenever an instruction encounters `SYM_U`, `SYM_V`, a heap/world effect (`r`, `w`, `a`, `W`), a branch on an unknown value, or a control transfer (`c`), the stencil jumps via `vm_sym_jmp` to `sym_rt()` in [`vm/sym/ops.qz`](vm/sym/ops.qz).
 
 ### 7.5 Virtual Objects (`SYM_V`), `once`, Reads/Writes, and The Heap Rule
 
@@ -256,7 +257,7 @@ A virtual object `SYM_V(id)` models a compile-time allocated `table`, `grow`, or
 
 ### 7.6 Control Flow: Branches, Joins, `Catch` Speculation, and Loop Headers
 
-The symbolic VM evaluates programs over a CFG worklist (`run_worklist` in `boot/sym.qz`):
+The symbolic VM evaluates programs over a CFG worklist (`run_worklist` in `vm/sym/`):
 
 1. **Known branch (`JF` / `JT` on a concrete value):** Follows only the taken branch, pruning dead paths completely (constant folding conditionals, polymorphic dispatch on known types, etc.).
 2. **Unknown branch (`JF` / `JT` on `SYM_U`):** Emits the conditional branch, saves a snapshot (`Catch`) of virtual heap / state, explores the fallthrough path up to join/exit, then **rolls back** to the branch point and explores the target path cleanly.
@@ -266,15 +267,15 @@ The symbolic VM evaluates programs over a CFG worklist (`run_worklist` in `boot/
    - Differing values widen to `SYM_U` (emitting `MOVK` / `PUSH_K` materializations on the arm(s) that carried known values prior to the join so runtime SSA/stack agrees at the merge point!).
 4. **Loop headers & termination (`header_enter` / `back_edge`):**
    - **Rule (`RF_MAIN` vs `RF_SPEC` vs `RF_GENERIC`):**
-     - **Level 1 (`header_enter` / `back_edge` with `Header` generalization):** When entering a loop header (`sym.qz` + `SymCode.hdr` marked by `svm_thread_sym`), the symbolic VM snapshots its header state `Hdr`. On reaching a backward branch (`back_edge`) whose state differs from `Hdr`: if the header state still carried known loop induction variables (`i = 0`, `m` unknown), the symbolic VM **generalizes the varying slots to `SYM_U` at the header and rewinds (`longjmp` / `reenter`)** back to the header, re-evaluating the loop body **once** against unknown loop-carried state so cyclic code with unknown bounds always terminates in one generalized residue.
+     - **Level 1 (`header_enter` / `back_edge` with `Header` generalization):** When entering a loop header (`vm/sym/merge.qz` + `SymCode.hdr` marked by `svm_thread_sym`), the symbolic VM snapshots its header state `Hdr`. On reaching a backward branch (`back_edge`) whose state differs from `Hdr`: if the header state still carried known loop induction variables (`i = 0`, `m` unknown), the symbolic VM **generalizes the varying slots to `SYM_U` at the header and rewinds (`vm_longjmp` / `reenter`)** back to the header, re-evaluating the loop body **once** against unknown loop-carried state so cyclic code with unknown bounds always terminates in one generalized residue.
      - **Completely known loop (e.g. `for i in 1..10` with concrete body):** If every step preserves concrete known values (`pow(x, 3)` unrolling: `k = 3`, `k = 2`, `k = 1`, `k = 0`), the backward branch condition is known and unrolls cleanly without needing a residual loop!
      - **Level 2 (`RF_SPEC` function specialization):** Calls whose arguments contain at least one known value (or constant closure/table/type) are specialized per distinct argument tuple `(proto, known_args)`—even if the callee contains loops (`proto_has_loop` checks loops, specialization cap prevents explosion)—creating a dedicated residual `Proto` (e.g., specializing `pow(x, 3)` on known `n = 3` into `x * x * x`). Functions called with all-unknown arguments or exceeding specialization budget fall back to `RF_GENERIC` (`once = 0`).
      - **Re-entry convergence (`enter` / `reenter`):** If a specialized entry is re-entered with incompatible argument shapes/knownness (or recursive cycles), `reenter` widens conflicting parameters into `U` and restarts the trace for that specialization cleanly.
 
 ### 7.7 Builtins and Runtime Chunk Compilation (`@loadstring` / `@loadfile` / `@load`)
 
-- **`try_builtin` (`boot/sym.qz`):** Pure builtins (`q.pure != 0`, e.g. math functions or pure helpers) called with all-known arguments inside `once != 0 && RF_MAIN` execute **at compile time** (`@env`, `staged`, pure constant computations). Impure builtins (`@io.open`, actor spawns, random, non-pure C calls) always residualize.
-- **`sym_run_chunk` (`boot/lang.qz` + `boot/sym.qz`):** Dynamically compiled Quartz code (`@loadstring`, `@loadfile`, `@load`) runs through the exact same pipeline (`sa_pass` -> `assemble_reach` -> `sym_run_chunk`) before returning its entry closure at runtime.
+- **`try_builtin` (`vm/sym/ops.qz`):** Pure builtins (`q.pure != 0`, e.g. math functions or pure helpers) called with all-known arguments inside `once != 0 && RF_MAIN` execute **at compile time** (`@env`, `staged`, pure constant computations). Impure builtins (`@io.open`, actor spawns, random, non-pure C calls) always residualize.
+- **`sym_run_chunk` (`vm/lang/load.qz` + `vm/sym/unit.qz`):** Dynamically compiled Quartz code (`@loadstring`, `@loadfile`, `@load`) runs through the exact same pipeline (`sa_pass` -> `assemble_reach` -> `sym_run_chunk`) before returning its entry closure at runtime.
 
 ### 7.8 Concrete Traces Illustrating Symbolic Execution
 
@@ -285,42 +286,42 @@ The symbolic VM evaluates programs over a CFG worklist (`run_worklist` in `boot/
 
 ### 7.9 Three-Artifact Correctness Verification (`tests/pe/`)
 
-Verification of Transition 1 does **not** rely on an AST oracle interpreter. Every test case (`p01`..`p09` in [`tests/pe/`](file:///home/cperion_ext/dev/quartzvm/tests/pe/run.sh)) states its own ground truth via three orthogonal artifacts:
-1. **`.expect`:** Exact expected output when executing `quartz <file.qz>` (and in [`tests/run.sh`](file:///home/cperion_ext/dev/quartzvm/tests/run.sh), across all 14 Tier 0 / Tier 1 / Stack VM / `--no-facts` / `--gc-stress` / `--gc-audit` combinations).
+Verification of Transition 1 does **not** rely on an AST oracle interpreter. Every test case (`p01`..`p09` in [`tests/pe/`](tests/pe/run.sh)) states its own ground truth via three orthogonal artifacts:
+1. **`.expect`:** Exact expected output when executing `quartz <file.qz>` (and in [`tests/run.sh`](tests/run.sh), across all 14 Tier 0 / Tier 1 / Stack VM / `--no-facts` / `--gc-stress` / `--gc-audit` combinations).
 2. **`.emit`:** Substring assertions (and `!`-prefixed forbidden substrings, with optional `$` end-of-line anchors) checked against `quartz emit <file.qz>` verifying expected residualization (`pow` loop eliminated, constant arithmetic folded away, dead allocations removed, known structures emitted as `data` / `set.*`).
-3. **`.roundtrip`:** `quartz emit <file.qz>` output fed back into standalone `qvm` (`qvm <emitted.qasm>`), proving `.qasm` serialization of known objects and residual protos runs identically to `.expect` end-to-end without `boot/lang.qz`.
+3. **`.roundtrip`:** `quartz emit <file.qz>` output fed back into standalone `qvm` (`qvm <emitted.qasm>`), proving `.qasm` serialization of known objects and residual protos runs identically to `.expect` end-to-end without `vm/lang/`.
 
 ---
 
 ## 8. Object System, Hidden Shapes, Grows, Types, and Actors
 
-All heap objects share a compact `ObjHeader` (kind `OBJ_*`, flags `OF_LARGE`, `OF_IMMORTAL`, mark/color metadata, plus kind-specific layout defined in [`boot/spec/model.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/model.qz) and [`src/objs.h`](file:///home/cperion_ext/dev/quartzvm/src/objs.h)).
+All heap objects share a compact `ObjHeader` (kind `OBJ_*`, flags `OF_LARGE`, `OF_IMMORTAL`, mark/color metadata, plus kind-specific layout defined in [`vm/spec/abi.qz`](vm/spec/abi.qz) and generated into `build/objs.h`).
 
 ### 8.1 Object Kinds (`OBJ_*`)
 
 | Kind | Constant | Size / Inline Layout & Semantics |
 | :--- | :--- | :--- |
 | **Closure** | `OBJ_CLOSURE = 1` | `Proto *p`, `uint16_t nupv`, flexible trailing `Val upv[]`. Upvalues are immutable after construction (`SETU` on `fresh` closures only). |
-| **Table** | `OBJ_TABLE = 2` | `TABLE_SIZE = 80` bytes total (`ObjHeader`, `uint32_t shape`, `ObjTable *meta`, overflow `ObjArray *arr`, plus `TABLE_INLINE = 8` inline `Val slot[8]` slots). Tables double as structs, dictionaries, objects (with `meta` delegation up to 16 hops in `proto_get`), and namespaces. |
-| **Raw** | `OBJ_RAW = 3` | Variable-length opaque/byte payload: interned/UTF-8 immutable strings (`str`), binary byte slabs, C-struct metadata (`CStructSpec`), or `extern` `dlopen` handle wrappers. |
-| **Grow** | `OBJ_GROW = 4` | `GROW_SIZE = 40` bytes (`ObjHeader`, `kind`, `len`, `cap`, `data` pointer). Monotonically widened dynamic array: `GK_EMPTY (0) -> GK_U8 (1) -> GK_I32 (2) -> GK_F64 (3) -> GK_VAL (4)`. Any kind transition widens the backing buffer (`grow_widen`) and bumps `g_vm.shape_epoch`. |
-| **Array** | `OBJ_ARRAY = 5` | Backing storage array for overflow table slots (`slot >= 8`) or `ObjGrow` `Val` buffers. |
-| **Actor** | `OBJ_ACTOR = 6` | `ACTOR_SIZE = 32` bytes + isolated thread/mailbox pointer (`ActorBox`), mutex/condvar synchronized queue of deep-copied `WireVal` messages. |
+| **Table** | `OBJ_TABLE = 2` | `TABLE_SIZE = 80` bytes total (`ObjHeader`, `uint32_t shape`, `ObjTable *meta`, overflow `ObjArray *arr`, plus `TABLE_INLINE = 8` inline `Val slot[8]` slots). Tables double as structs, dictionaries, objects (with `meta` delegation up to 16 hops in `proto_lookup`), and namespaces. |
+| **Raw** | `OBJ_RAW = 5` | Variable-length opaque/byte payload backing strings, binary slabs, and raw C-struct views via `ObjGrow.buf`. |
+| **Grow** | `OBJ_GROW = 4` | `GROW_SIZE = 40` bytes (`ObjHeader`, `meta`, `data`, `len`, `cap`, `buf`). Monotonically widened dynamic array: `GK_EMPTY (0) -> GK_U8 (1) -> GK_I32 (2) -> GK_F64 (3) -> GK_VAL (4)` (plus `GK_RAW = 5` / `GK_CARRAY = 6`). Any kind transition widens the backing buffer (`grow_widen`) and bumps `g_vm.shape_epoch`. |
+| **Array** | `OBJ_ARRAY = 3` | Backing storage array for overflow table slots (`slot >= 8`) or `ObjGrow` `Val` buffers. |
+| **Actor** | `OBJ_ACTOR = 6` | `ACTOR_SIZE = 32` bytes + isolated thread/mailbox/FFI descriptor (`ACT_VM` / `ACT_CFN` / `ACT_CSTRUCT`), mutex/condvar synchronized queue of deep-copied `WireVal` messages. |
 
-### 8.2 Typed + Constant Shape Tree (`boot/shape.qz`)
+### 8.2 Typed + Constant Shape Tree (`vm/rt/shape.qz`)
 
 - **`MAX_SHAPES = 65536`:** Global monotonic tree of hidden shapes indexed by `uint32_t shape_id`.
 - **Shape transitions track both field name, property index/kind, and narrow value/constant tags:**
   - `TG_CLOSURE`, `TG_ACTOR`, and `@get` meta entries (`SYM_AT_GET`) can bind the exact constant `Proto*`, `Actor`, or metatable property directly in the shape (`shape_child_v`), enabling **direct monomorphic method and closure call devirtualization** guarded by a single shape check!
   - Mutations that violate a shape's narrowed field tag widen via `shape_widen` to a more general shape and bump **`g_vm.shape_epoch`**, invalidating cached in-flight shape assumptions in LBBV code (`CHECK_EPOCH_FP`).
-  - Lookup hot paths use a thread-local hash cache (`sfind_cache[1024]`).
+  - Lookup hot paths use open-addressing `hash_map`s over flat `ShapeFields` `grow_vec` storage.
 
-### 8.3 First-Class Types, Structs, Unions, and Non-Local `return`/`defer` (`boot/value.qz`, `boot/grow.qz`)
+### 8.3 First-Class Types, Structs, Unions, and Non-Local `return`/`defer` (`vm/rt/{value,grow,types,control}.qz`)
 
 - **First-class types:** Primitive type constructors (`val`, `int`, `dbl`, `nil`, `bool`, `fn`, `table`, `grow`, `actor`, `str`, `void`), structural table types (`[ x = int, y = int ]`), arrow signatures (`int -> int`), custom predicate types (`@check` metatable hook), and disjoint unions (`union(A, B, ...)` producing tagged constructors + pattern/type matching dispatchers). Checked via `CHECK` (`is_type` error) and tested via `IS` (`is`).
-- **Non-local `return` & `defer` (`NlRec`):** Implemented via `setjmp`/`longjmp` chains anchored to frames (`@.trap_return`), saving and restoring both the data stack, call frame depth, and scope stack marks (`NlRec.sstk` + `gc_sstack_mark/reset`) while executing pending `defer` blocks in LIFO order before unwinding!
+- **Non-local `return` & `defer` (`NlRec`):** Implemented via `setjmp`/`vm_longjmp` chains anchored to frames (`@.trap_return`), unwinding `t_unwind` and saving/restoring data stack, call frame depth, and both VM (`g_sstk[2]`) and staged-C (`t_cstk[2]`) scope stack marks while executing pending `defer` blocks in LIFO order before unwinding!
 
-### 8.4 Isolated Actors and C FFI (`boot/actor.qz`, [`src/tilevm_actor.h`](file:///home/cperion_ext/dev/quartzvm/src/tilevm_actor.h))
+### 8.4 Isolated Actors and C FFI (`vm/rt/{actor,ffi}.qz`, [`src/tilevm_actor.h`](src/tilevm_actor.h))
 
 - **Zero shared mutable heap:** Spawned actors initialize their own `gc_thread_init` heap, TLS `g_vm` / `g_alloc` / `g_sstk[2]`, data stack (`65536` slots), and call stack (`4096` frames). Reading or writing module globals from a non-main actor raises `vm_error_actor_global` (`g_is_actor != 0`).
 - **Message passing:** `WireVal` deep-serializes primitives, strings, tables, grows, and functions (by `Proto` + serializable state) into lock-protected `ActorBox` queues (`:send`, `:recv`, `:try_recv`).
@@ -330,14 +331,14 @@ All heap objects share a compact `ObjHeader` (kind `OBJ_*`, flags `OF_LARGE`, `O
 
 ## 9. Transition 2: Execution Tiers
 
-Every loaded `Proto` executes cleanly under three user-selectable tiers (`--tier=jit|interp|stack`), plus Tier 1 execution inside Transition 1 (`boot/sym.qz`).
+Every loaded `Proto` executes cleanly under three user-selectable tiers (`--tier=jit|interp|stack`), plus Tier 1 execution inside Transition 1 (`vm/sym/`).
 
-### 9.1 Stack VM (`--tier=stack`, `boot/svm.qz` + `gen/semantics.qz`)
+### 9.1 Stack VM (`--tier=stack`, `vm/exec/svm.qz` + `vm/gen/semantics.qz`)
 
 - Direct-threaded VM (`svm_thread`) mapping each bytecode word + operands into direct handler pointers (`svm_fn[484]` `sv_*` handlers in `src/gen/seed/svm_gen.c`) or extracted native stack-VM stencils (`SVM_ST_COUNT = 970` stencils, `213,710` code bytes).
 - **Symbolic threading (`svm_thread_sym`):** Populates `SymCode` arrays for every `Proto`, sets `SYMC_LEADER` (`0x80000000u`) on jump/loop targets, replaces backward branches with `svm_sym_rt_fn` traps so `back_edge` fires cleanly without runtime overhead inside straight-line sequences, and compiles `sv_*`'s exact sibling `ss_*` handlers.
 
-### 9.2 Single-Pass LBBV Compiler (`boot/jit.qz`)
+### 9.2 Single-Pass LBBV Compiler (`vm/jit/`)
 
 Lazy Basic-Block Versioning compiles micro-ops **lazily per reachable `(bc_pc, context)` version** up to `CAP = 64` versions per basic block header (`MAX_STUB_SITES = 16`, `NLOC = 16` tracked locals, `UBUF_CAP = 8` peephole window):
 
@@ -355,24 +356,24 @@ Lazy Basic-Block Versioning compiles micro-ops **lazily per reachable `(bc_pc, c
 - **Function Inlining (`MAX_INLINE_DEPTH = 4`, `MAX_SELF_INLINE = 4`, `MAX_INLINE_WORDS = 64`):**
   - Small static/known-closure callees and bounded self-recursive calls (`--self-inline=N`, default `4`) inline directly into the caller's LBBV context, inheriting caller known types, `REP_INT`/`REP_F` unboxing, and virtual closures, while recording `InlineSpan` metadata for error stack traces (`vm_error`).
 - **Lazy OSR Stubs (`UOP_LAZY_STUB`):**
-  - Untaken guard/branch paths emit tiny cold stubs instead of eagerly compiling cold paths. When first executed at runtime, the stub calls back into `jit.qz` to compile the continuation block specialized to the exact observed types/shapes/representations and patches the branch directly (`Patch` cache).
-- **Superinstruction Fusion (`boot/spec/jit_spec.qz` + `PendingOp`):**
-  - A sliding window (`UBUF_CAP = 8`) in `boot/jit.qz` matches 2-, 3-, and 4-micro-op idioms generated in `gen/semantics.qz` (e.g., `ADD_RI_INC_MOV_JMP`, `BGE_RR_JMP`, `UNBOX_PTR_GET_FIELD`, `GET_FIELD_G2F`, `G2F_XMUL_FFK`, `XADD_FFK_DIV_K`, `BOX_INT_RET`) into single native stencils.
+  - Untaken guard/branch paths emit tiny cold stubs instead of eagerly compiling cold paths. When first executed at runtime, the stub calls back into `vm/jit/rt.qz` to compile the continuation block specialized to the exact observed types/shapes/representations and patches the branch directly (`Patch` cache).
+- **Superinstruction Fusion (`vm/spec/jit_spec.qz` + `PendingOp`):**
+  - A sliding window (`UBUF_CAP = 8`) in `vm/jit/emit.qz` matches 2-, 3-, and 4-micro-op idioms generated from `vm/spec/jit_spec.qz` (e.g., `ADD_RI_INC_MOV_JMP`, `BGE_RR_JMP`, `UNBOX_PTR_GET_FIELD`, `GET_FIELD_G2F`, `G2F_XMUL_FFK`, `XADD_FFK_DIV_K`, `BOX_INT_RET`) into single native stencils.
 
 ### 9.3 Tier 1 (`--tier=interp`) vs Tier 0 Copy-and-Patch (`--tier=jit`)
 
 Both tiers execute the **exact same LBBV micro-op stream**:
 - **Tier 1 (`--tier=interp`, `st_int_*.c`):** Emits an array of `(handler_fn, packed_immediates)` words executed by `vm_dispatch` via direct `preserve_none` tail-call chaining (`int_table.c` + `st_int_0..15.c`).
 - **Tier 0 (`--tier=jit`, `st_jit_*.c` -> `stencils.bin`):** Emits native x86-64 machine code by copying pre-compiled ELF64 stencils into a contiguous **256 MB RWX code mmap** + **64 MB RWX stub mmap** allocated within ±2 GB (enabling 32-bit PC-relative calls/jumps and TLS relocations):
-  - **ELF64 Binary Stencil Extractor (`gen/semantics.qz` §6):** Compiles `st_jit_*.c` and `st_svm.c` with Clang, inspects ELF `.o` sections, validates `.rodata` safety, strips trailing `E9 <NEXT>` tail-call jumps so contiguous stencils fall through straight-line, inverts mid-stencil / tail conditional jumps to patch direct jump targets, resolves `RK_TPOFF32` thread-local offsets (`g_vm`, `g_alloc`, `g_sstk`, `g_r7`, `g_is_actor`) relative to `main_tls_base`, and writes `ST_COUNT = 103,076` JIT stencils (`5,609,652` code bytes) + `SVM_ST_COUNT = 970` stack-VM stencils (`213,710` code bytes).
+  - **ELF64 Binary Stencil Extractor (`vm/gen/semantics.qz`):** Compiles `st_jit_*.c` and `st_svm.c` with Clang, inspects ELF `.o` sections, validates `.rodata` safety, strips trailing `E9 <NEXT>` tail-call jumps so contiguous stencils fall through straight-line, inverts mid-stencil / tail conditional jumps to patch direct jump targets, resolves `RK_TPOFF32` thread-local offsets (`g_vm`, `g_alloc`, `g_sstk`, `g_r7`, `g_is_actor`) relative to `main_tls_base`, and writes `ST_COUNT = 111,652` JIT stencils (`6,471,966` code bytes) + `SVM_ST_COUNT = 970` stack-VM stencils (`213,710` code bytes).
 
 ---
 
 ## 10. Memory Management: Per-Actor Immix GC & Scope Stacks (`S0`/`S1`)
 
-QuartzVM pairs a per-actor **Immix mark-region collector** ([`boot/gc.qz`](file:///home/cperion_ext/dev/quartzvm/boot/gc.qz)) with **two lexical scope stacks (`S0`, `S1`)** for deterministic zero-GC temporary allocations.
+QuartzVM pairs a per-actor **Immix mark-region collector** ([`vm/rt/gc.qz`](vm/rt/gc.qz)) with **two lexical scope stacks (`S0`, `S1`)** for deterministic zero-GC temporary allocations.
 
-### 10.1 Immix Collector (`boot/gc.qz`)
+### 10.1 Immix Collector (`vm/rt/gc.qz`)
 
 - **Blocks & Lines:** `BLOCK_SIZE = 32,768` B (`32` KiB), `LINE_SIZE = 128` B, `NLINES = 256` lines per block, reserving metadata in lines `0..2` (`FIRST_LINE = 3`).
 - **Size classes:** Normal allocations (`<= MEDIUM_MAX = 8,192` B) bump-allocate inside recyclable free lines of Immix blocks; allocations `> 8,192` B go directly to an `OF_LARGE` malloc block list swept on collection.
@@ -384,7 +385,7 @@ QuartzVM pairs a per-actor **Immix mark-region collector** ([`boot/gc.qz`](file:
 
 | Mechanism | Description |
 | :--- | :--- |
-| **Per-thread slabs** | `g_sstk[0]` (`S0`, inner function/loop scope) and `g_sstk[1]` (`S1`, destination-passed return scope) are bump-pointer stacks built from chained `32,768`-byte `SSlab` blocks (`boot/gc.qz`). |
+| **Per-thread slabs** | `g_sstk[0]` (`S0`, inner function/loop scope) and `g_sstk[1]` (`S1`, destination-passed return scope) are bump-pointer stacks built from chained `32,768`-byte `SSlab` blocks (`vm/rt/gc.qz`). |
 | **Bytecode ops** | `SCOPE_ENTER bank`, `SCOPE_EXIT bank`, `NEWOBJ_S bank`, `NEWGROW_S bank` (plus LBBV ops `SCOPE_ENTER_{0,1}`, `SCOPE_EXIT_{0,1}`, `SCOPE_EXIT_AUD_{0,1}`, `ALLOC_TABLE_S{0,1}`, `ALLOC_GROW_S{0,1}`). |
 | **O(1) allocation & free** | `SCOPE_ENTER` saves the current slab cursor; `NEWOBJ_S` / `NEWGROW_S` bump-allocate directly in the slab (falling back to `vm_salloc` on slab overflow); `SCOPE_EXIT` restores the cursor in O(1) without touching the Immix heap. |
 | **Safe scanning & unwinding** | GC traces objects inside `g_sstk[2]` (`sstack_trace`) up to each stack's live top pointer (`top`) so any surviving reference from a scoped object into the Immix heap stays rooted; non-local `return`/`defer` unwinds (`NlRec`) save/restore both scope cursors cleanly. |
@@ -394,15 +395,15 @@ QuartzVM pairs a per-actor **Immix mark-region collector** ([`boot/gc.qz`](file:
 
 ## 11. Quartz Language (`.qz`) Frontend & Staged Metaprogramming
 
-[`boot/lang.qz`](file:///home/cperion_ext/dev/quartzvm/boot/lang.qz) and [`boot/spec/lang_spec.qz`](file:///home/cperion_ext/dev/quartzvm/boot/spec/lang_spec.qz) implement the full frontend:
+[`vm/lang/`](vm/lang/unit.qz) and [`vm/spec/lang_spec.qz`](vm/spec/lang_spec.qz) implement the full frontend:
 
 - **Lexicon & Operators:** **22 keywords** (`let`, `var`, `in`, `do`, `end`, `endall`, `def`, `fun`, `if`, `then`, `else`, `for`, `is`, `and`, `or`, `not`, `nil`, `true`, `false`, `print`, `return`, `defer`), **13 reserved builtins** (`int`, `dbl`, `bool`, `str`, `table`, `ptr`, `val`, `void`, `grow`, `actor`, `extern`, `union`, `string`), **17 binary operators** (`+ - * / < <= > >= == != .. % & | ^ << >>`), unary `-`, `not`, `~`, and **`@`-prefixed compiler intrinsics** (`@error`, `@io`, `@args`, `@fields`, `@sym_name`, `@apply`, `@micro`, `@env`, `@loadstring`, `@loadfile`, `@load`, `@trap_return`, `@same` (identity, never a hook), `@arity` (a function's parameter count, for generators), etc.).
 - **Type & Function Annotations:** Optional typed bindings (`let int x = 1`, `fun add(int a, int b): int = ...`), variadic functions (`over` / varargs packed with `vm_pack_varargs`), typed struct constructors/checks, and method syntax `obj:m(x)` (`@call`, `@get`, `@set`, `@named`, `@iter`, `@check`, plus operator metamethods `@add`, `@sub`, `@mul`, `@div`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@concat`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`).
 - **Compiler Staging Hooks (`HOOKS`):** User tables/values can define lexical/AST-level staging hooks `@if`, `@while`, `@for`, `@not`, `@let`, `@assign`, `@discard`, `@and`, `@or`, `@sig` plus `@named` field naming.
 - **First-Class Libraries (`lib/`):**
-  - [`lib/c.qz`](file:///home/cperion_ext/dev/quartzvm/lib/c.qz): Subset-C compiler embedded in Quartz that translates typed Quartz (`static fun`, `struct`, `ptr`, fixed arrays, bitfields/enums, `extern`) to C—used directly by `make bootstrap` to compile `gen/semantics.qz` and `boot/*.qz` cleanly.
-  - [`lib/qasm.qz`](file:///home/cperion_ext/dev/quartzvm/lib/qasm.qz): Dual-backend Quartz DSL producing either standalone `.qasm` text (`qasm.text`) or live JIT-compiled `@micro` prototypes (`qasm.jit`).
-  - [`lib/staged.qz`](file:///home/cperion_ext/dev/quartzvm/lib/staged.qz): First-class multi-stage programming (`staged fun`, `staged.jit`, `staged.text`, `staged.file`) building hygienic residual `.qz` modules over symbolic terms (`TM`) and compiling live at runtime via `@loadstring`.
+  - [`lib/c.qz`](lib/c.qz) + [`lib/c_arena.qz`](lib/c_arena.qz): Subset-C compiler embedded in Quartz that translates typed Quartz (`static fun`, `struct`, `ptr`, fixed arrays, bitfields/enums, `extern`) and dual-stack `S0`/`S1`/`HEAP` `grow_vec` arenas to C—used directly by `make bootstrap` to compile `vm/` cleanly.
+  - [`lib/qasm.qz`](lib/qasm.qz): Dual-backend Quartz DSL producing either standalone `.qasm` text (`qasm.text`) or live JIT-compiled `@micro` prototypes (`qasm.jit`).
+  - [`lib/staged.qz`](lib/staged.qz): First-class multi-stage programming (`staged fun`, `staged.jit`, `staged.text`, `staged.file`) building hygienic residual `.qz` modules over symbolic terms (`TM`) and compiling live at runtime via `@loadstring`.
 - **Dynamic Compilation:** `@loadstring(src[, env])`, `@loadfile(path[, env])`, `@load(...)`, and `@env` run `lang_compile_chunk` (including `sa_pass` and `sym_run_chunk`), seamlessly invoking Transition 1 PE + Transition 2 LBBV JIT at runtime.
 
 ---
@@ -411,24 +412,24 @@ QuartzVM pairs a per-actor **Immix mark-region collector** ([`boot/gc.qz`](file:
 
 | Resource | Limit | Source |
 | :--- | :--- | :--- |
-| Main thread data stack | `1,048,576` `Val` slots (`DATA_STACK_SLOTS`) | [`src/vm.h`](file:///home/cperion_ext/dev/quartzvm/src/vm.h) |
-| Main thread call stack | `65,536` frames (`CALL_STACK_DEPTH`) | [`src/vm.h`](file:///home/cperion_ext/dev/quartzvm/src/vm.h) |
-| Actor thread stacks | `65,536` data slots, `4,096` call frames | [`boot/gc.qz`](file:///home/cperion_ext/dev/quartzvm/boot/gc.qz) |
-| Globals | `65,536` (`MAX_GLOBALS`) | [`src/vm.h`](file:///home/cperion_ext/dev/quartzvm/src/vm.h) |
-| Shapes | `65,536` (`MAX_SHAPES`) | [`boot/shape.qz`](file:///home/cperion_ext/dev/quartzvm/boot/shape.qz) |
-| Inline table fields | `8` slots (`TABLE_INLINE`, `80` B header+inline) | [`src/objs.h`](file:///home/cperion_ext/dev/quartzvm/src/objs.h) |
-| Prototype metatable chain | `16` hops (`proto_get`) | [`boot/value.qz`](file:///home/cperion_ext/dev/quartzvm/boot/value.qz) |
-| JIT block versions | `64` (`CAP`) per basic block header | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
-| JIT stub sites per version | `16` (`MAX_STUB_SITES`) | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
-| JIT tracked locals / shapes / vclos | `16` locals (`NLOC`), `8` `KShape`s, `8` `VClo`s (`8` upvs each) | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
-| JIT inlining | Depth `4` (`MAX_INLINE_DEPTH`), self-inline `4` (`MAX_SELF_INLINE`), body `64` words | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
-| JIT RWX mmaps | `256` MB code + `64` MB stubs (within ±2 GB) | [`boot/jit.qz`](file:///home/cperion_ext/dev/quartzvm/boot/jit.qz) |
-| Immix block & scope slab | `32,768` B (`256 × 128` B lines, `MEDIUM_MAX = 8,192` B) | [`boot/gc.qz`](file:///home/cperion_ext/dev/quartzvm/boot/gc.qz) |
-| C struct FFI fields | `16` (`MAX_CFIELDS`, `i` and `d`) | [`boot/actor.qz`](file:///home/cperion_ext/dev/quartzvm/boot/actor.qz) |
+| Main thread data stack | `1,048,576` `Val` slots (`DATA_STACK_SLOTS`) | [`vm/spec/abi.qz`](vm/spec/abi.qz) |
+| Main thread call stack | `65,536` frames (`CALL_STACK_DEPTH`) | [`vm/spec/abi.qz`](vm/spec/abi.qz) |
+| Actor thread stacks | `65,536` data slots, `4,096` call frames | [`vm/rt/gc.qz`](vm/rt/gc.qz) |
+| Globals | `65,536` (`MAX_GLOBALS`) | [`vm/spec/abi.qz`](vm/spec/abi.qz) |
+| Shapes | `65,536` (`MAX_SHAPES`) | [`vm/rt/shape.qz`](vm/rt/shape.qz) |
+| Inline table fields | `8` slots (`TABLE_INLINE`, `80` B header+inline) | [`vm/spec/abi.qz`](vm/spec/abi.qz) |
+| Prototype metatable chain | `16` hops (`proto_lookup`) | [`vm/rt/proto_lookup.qz`](vm/rt/proto_lookup.qz) |
+| JIT block versions | `64` (`CAP`) per basic block header | [`vm/jit/ctx.qz`](vm/jit/ctx.qz) |
+| JIT stub sites per version | `16` (`MAX_STUB_SITES`) | [`vm/jit/ctx.qz`](vm/jit/ctx.qz) |
+| JIT tracked locals / shapes / vclos | `16` locals (`NLOC`), `8` `KShape`s, `8` `VClo`s (`8` upvs each) | [`vm/jit/ctx.qz`](vm/jit/ctx.qz) |
+| JIT inlining | Depth `4` (`MAX_INLINE_DEPTH`), self-inline `4` (`MAX_SELF_INLINE`), body `64` words | [`vm/jit/ctx.qz`](vm/jit/ctx.qz) |
+| JIT RWX mmaps | `256` MB code + `64` MB stubs (within ±2 GB) | [`vm/jit/ctx.qz`](vm/jit/ctx.qz) |
+| Immix block & scope slab | `32,768` B (`256 × 128` B lines, `MEDIUM_MAX = 8,192` B) | [`vm/rt/gc.qz`](vm/rt/gc.qz) |
+| C struct FFI fields | `16` (`MAX_CFIELDS`, `i` and `d`) | [`vm/rt/ffi.qz`](vm/rt/ffi.qz) |
 
 ---
 
-## 13. Command-Line Interface (`boot/spec/cli_spec.qz`)
+## 13. Command-Line Interface (`vm/spec/cli_spec.qz`)
 
 ### `qvm [options] <file.qasm>`
 Runs verified `.qasm` assembly directly in Transition 2.
@@ -464,9 +465,9 @@ Runs verified `.qasm` assembly directly in Transition 2.
 
 | Suite | Coverage | Location |
 | :--- | :--- | :--- |
-| **VM & Language (`make test`)** | `26` `.qasm` VM tests + `53` `.qz` language/library/actor/FFI/scope-stack tests checked against `.expect` across `14` execution configurations (Tier 0 JIT / Tier 1 `--interp` / `--tier=stack` combined with `--no-facts`, `--gc-stress`, and `--gc-audit`, plus `.emit` and `.roundtrip` checks) | [`tests/run.sh`](file:///home/cperion_ext/dev/quartzvm/tests/run.sh) |
-| **Symbolic PE Acceptance (`tests/pe/run.sh`)** | `9` focused partial-evaluation acceptance suites (`p01_alloc_loop_runs` through `p09_known_objects_in_qasm`) validating `.expect`, `.emit`, and `.roundtrip` invariants | [`tests/pe/run.sh`](file:///home/cperion_ext/dev/quartzvm/tests/pe/run.sh) |
-| **Microbenchmarks & AWFY** | Native comparisons against LuaJIT (`alloc`, `dbl`, `fib`, `field`, `inline`, `loop`, `nbody`, `quicksort`, `sieve`, `spectral`, `trees`, `closures`, `dispatch`, `matmul`, plus 15 Are-We-Fast-Yet benchmarks in `bench/awfy/`) | [`bench/run.sh`](file:///home/cperion_ext/dev/quartzvm/bench/run.sh) |
+| **VM & Language (`make test`)** | `26` `.qasm` VM tests + `76` `.qz` language/library/actor/FFI/scope-stack tests checked against `.expect` across `14` execution configurations (`1,432` total checks across Tier 0 JIT / Tier 1 `--interp` / `--tier=stack` combined with `--no-facts`, `--gc-stress`, and `--gc-audit`, plus `.emit` and `.roundtrip` checks) | [`tests/run.sh`](tests/run.sh) |
+| **Symbolic PE Acceptance (`tests/pe/run.sh`)** | `9` focused partial-evaluation acceptance suites (`p01_alloc_loop_runs` through `p09_known_objects_in_qasm`) validating `.expect`, `.emit`, and `.roundtrip` invariants | [`tests/pe/run.sh`](tests/pe/run.sh) |
+| **Microbenchmarks & AWFY** | Native comparisons against LuaJIT (`alloc`, `dbl`, `fib`, `field`, `inline`, `loop`, `nbody`, `quicksort`, `sieve`, `spectral`, `trees`, `closures`, `dispatch`, `matmul`, plus 15 Are-We-Fast-Yet benchmarks in `bench/awfy/`) | [`bench/run.sh`](bench/run.sh) |
 
 ---
 
@@ -474,10 +475,10 @@ Runs verified `.qasm` assembly directly in Transition 2.
 
 QuartzVM retains the core lazy basic-block versioning insight of Chevalier-Boisvert & Feeley (ECOOP 2015) while departing substantially in seven areas:
 
-1. **Whole-VM single-pass LBBV:** Whereas the paper targets intra-procedural JS type specialization, `boot/jit.qz` integrates LBBV directly with NaN-boxing, `REP_BOX`/`REP_INT`/`REP_PTR`/`REP_F` representation unboxing, known shape chains (`KShape`), delayed virtual closures (`VClo`), multi-return register passing (`VRet`), and cross-call inlining in a single pass without a separate SSA IR.
-2. **Copy-and-patch native generation from declarative semantics:** Instead of hand-written assembler templates, Tier 0 native stencils (`103,076` JIT stencils + `970` stack-VM stencils) and Tier 1 handlers are extracted automatically from one C/Quartz semantic specification (`gen/semantics.qz`), complete with TLS offset patching and tail-jump elimination.
-3. **Combined Symbolic Stack VM in Transition 1:** Constant folding, specialization across call graphs, closure beta-reduction, dead-allocation elimination, and loop-bound unrolling happen *prior* to LBBV in a symbolic sibling (`ss_*`) of the stack VM (`boot/sym.qz`), eliminating separate AST-level partial evaluators or multi-tier baseline profilers.
-4. **Static register allocation + scope stacks (`S0`/`S1`) before bytecode emission:** `boot/lang.qz` lowers expressions into verified register homes (`r0..r7` + stack) and inserts explicit `SCOPE_ENTER`/`SCOPE_EXIT`/`NEWOBJ_S`/`NEWGROW_S` instructions (`S0`/`S1`) proven escape-free statically, offloading short-lived objects from Immix GC.
+1. **Whole-VM single-pass LBBV:** Whereas the paper targets intra-procedural JS type specialization, `vm/jit/` integrates LBBV directly with NaN-boxing, `REP_BOX`/`REP_INT`/`REP_PTR`/`REP_F` representation unboxing, known shape chains (`KShape`), delayed virtual closures (`VClo`), multi-return register passing (`VRet`), and cross-call inlining in a single pass without a separate SSA IR.
+2. **Copy-and-patch native generation from declarative semantics:** Instead of hand-written assembler templates, Tier 0 native stencils (`111,652` JIT stencils + `970` stack-VM stencils) and Tier 1 handlers are extracted automatically from one C/Quartz semantic specification (`vm/gen/semantics.qz`), complete with TLS offset patching and tail-jump elimination.
+3. **Combined Symbolic Stack VM in Transition 1:** Constant folding, specialization across call graphs, closure beta-reduction, dead-allocation elimination, and loop-bound unrolling happen *prior* to LBBV in a symbolic sibling (`ss_*`) of the stack VM (`vm/sym/`), eliminating separate AST-level partial evaluators or multi-tier baseline profilers.
+4. **Static register allocation + scope stacks (`S0`/`S1`) before bytecode emission:** `vm/lang/` lowers expressions into verified register homes (`r0..r7` + stack) and inserts explicit `SCOPE_ENTER`/`SCOPE_EXIT`/`NEWOBJ_S`/`NEWGROW_S` instructions (`S0`/`S1`) proven escape-free statically, offloading short-lived objects from Immix GC.
 5. **Typed & constant shape tree with `shape_epoch`:** Hidden shapes track field value tags and constant closures/metatables (`shape_child_v`) rather than property names alone, backed by cheap frame-level epoch checks (`CHECK_EPOCH_FP`).
-6. **Superinstruction fusion (`PendingOp`):** Adjacent micro-ops are fused declaratively via `boot/spec/jit_spec.qz` rules over an 8-op peephole buffer before Tier 0/Tier 1 emission.
-7. **Self-hosted VM & C backend:** Every VM subsystem (`boot/*.qz`, `gen/semantics.qz`, `boot/spec/*.qz`) is written in typed Quartz compiled via [`lib/c.qz`](file:///home/cperion_ext/dev/quartzvm/lib/c.qz), with no hand-written `.c` implementation files in `src/`.
+6. **Superinstruction fusion (`PendingOp`):** Adjacent micro-ops are fused declaratively via `vm/spec/jit_spec.qz` rules over an 8-op peephole buffer before Tier 0/Tier 1 emission.
+7. **Self-hosted VM & C backend:** Every VM subsystem (`vm/*.qz`, `vm/gen/semantics.qz`, `vm/spec/*.qz`) is written in typed Quartz compiled via [`lib/c.qz`](lib/c.qz), with generated internal headers (`build/objs.h`, `build/vm.h`) and no hand-written `.c` implementation files in `src/`.

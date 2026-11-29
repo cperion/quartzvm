@@ -3,8 +3,8 @@
 A fast x86-64 VM, JIT, and programming language in which **execution is tiling and optimization is tile removal**, built from *Tile Removal: Unifying a preserve_none Virtual Machine with Single-Pass Partial-Evaluation Copy-and-Patch Compilation*.
 
 The repository builds two cleanly separated executables:
-- **`quartzvm` (`qvm`)** — the standalone **QuartzVM** bytecode engine. Executes Quartz-DSL stack wordcode (`.qasm` — a strict valid-Quartz DSL subset with zero string names) on Tier 0 (copy-and-patch x86-64 JIT), Tier 1 (threaded micro-op interpreter), or the stack VM (direct-threaded wordcode handlers generated from [`gen/semantics.qz`](gen/semantics.qz)). Links **zero** frontend code.
-- **`quartz`** — the **Quartz** language CLI (`run`, `emit`, `check`). Lowers `.qz` source with static scope-stack escape analysis (`S0`/`S1`) and embeds **QuartzVM**: `emit` runs **Transition-1 Symbolic Stack VM Partial Evaluation** ([`boot/sym.qz`](boot/sym.qz)) by default to produce portable residual `.qasm` (opt-in for `run` via `--pe` / `--pe-budget` / `--pe-rec`), while `run` executes directly through Transition-2 LBBV JIT unless `--pe` is passed.
+- **`quartzvm` (`qvm`)** — the standalone **QuartzVM** bytecode engine. Executes Quartz-DSL stack wordcode (`.qasm` — a strict valid-Quartz DSL subset with zero string names) on Tier 0 (copy-and-patch x86-64 JIT), Tier 1 (threaded micro-op interpreter), or the stack VM (direct-threaded wordcode handlers generated from [`vm/gen/semantics.qz`](vm/gen/semantics.qz)). Links **zero** frontend code.
+- **`quartz`** — the **Quartz** language CLI (`run`, `emit`, `check`). Lowers `.qz` source with static scope-stack escape analysis (`S0`/`S1`) and embeds **QuartzVM**: `emit` runs **Transition-1 Symbolic Stack VM Partial Evaluation** ([`vm/sym/`](vm/sym/unit.qz)) by default to produce portable residual `.qasm` (opt-in for `run` via `--pe` / `--pe-budget` / `--pe-rec`), while `run` executes directly through Transition-2 LBBV JIT unless `--pe` is passed.
 
 ---
 
@@ -75,7 +75,7 @@ Each of these is an ordinary Quartz library or program built from the features a
 - **[lib/c.qz](lib/c.qz) — C as staged Quartz.** Declaration words (`struct`, `extern`, `export fun`) and staging
   hooks make a Quartz program over C values emit C: helpers and tables run while generating, and only what they
   emit remains ([examples/c_vm.qz](examples/c_vm.qz) generates a bytecode VM from one opcode table). The VM, the
-  JIT and the compiler in `boot/` are written with it.
+  JIT and the compiler in `vm/` are written with it (`lib/c.qz` + `lib/c_arena.qz` + `vm/kit/c_kit.qz`).
 - **[examples/markup.qz](examples/markup.qz)**, **[examples/turtle.qz](examples/turtle.qz)** — document and drawing
   DSLs built on opened blocks.
 - **[examples/raymarch.qz](examples/raymarch.qz)** — an SDF scene language; scene builders fold their constant
@@ -91,9 +91,9 @@ Each of these is an ordinary Quartz library or program built from the features a
 
 ```
 Quartz source (.qz)
-   │  [boot/lang.qz]  lex, parse, AST lowering, sa_* scope-stack escape proof (S0 / S1)
+   │  [vm/lang/]     lex, parse, AST lowering, sa_* scope-stack escape proof (S0 / S1)
    ▼
-   ├──► Transition 1 — Symbolic Stack VM (boot/sym.qz + ss_* handlers on Tier 1)
+   ├──► Transition 1 — Symbolic Stack VM (vm/sym/ + ss_* handlers on Tier 1)
    │       Default for `quartz emit` (opt-in via `--pe` / `--pe-budget` / `--pe-rec` for `run`)
    │       Words:    known (Val) | unknown SYM_U (0x7FFC) | virtual object SYM_V (0x7FFD)
    │       Reduces:  prim_fold1/2, branches, loop generalization / specialization (RF_SPEC),
@@ -102,17 +102,17 @@ Quartz source (.qz)
    │
    ▼  Standalone boundary (`quartz emit file.qz -o out.qasm`  -->  `qvm out.qasm`)
    │
-   ▼  Transition 2 — `quartzvm` / `qvm` LBBV compiler (boot/jit.qz)
+   ▼  Transition 2 — `quartzvm` / `qvm` LBBV compiler (vm/jit/)
       Lattice:  Unified Slot (K_DEAD..K_ALIAS) across registers, locals, VClo upvalues,
                 KShape constant/typed shapes, and virtual multi-returns (VRet)
       Reduces:  runtime types/shapes/representations (BOX, INT, PTR, F in xmm0..7), shape-epoch
                 preservation across calls, F2I/I2F tiling, inline frames, O(1)-stack hardware
                 TAILCALL + TAILCALL_VCLO, 8-op superinstruction fusion
       Emits:    Residual 3-Address Micro-op Program
-                  ├── Tier 0 (`--tier=jit`):    103,076 copy-and-patch x86-64 stencils (317 UopBase families)
+                  ├── Tier 0 (`--tier=jit`):    111,652 copy-and-patch x86-64 stencils (374 templates)
                   └── Tier 1 (`--tier=interp`): threaded micro-op interpreter from the same semantics
 
-   (Stack VM: `boot/svm.qz` direct-threads wordcode into 484 `sv_*` handlers / 970 stencils, `--tier=stack`)
+   (Stack VM: `vm/exec/svm.qz` direct-threads wordcode into 484 `sv_*` handlers / 970 stencils, `--tier=stack`)
 ```
 
 ---
@@ -120,9 +120,9 @@ Quartz source (.qz)
 ## Core Design Highlights
 
 - **Pinned registers (`preserve_none`):** `11` GPR slots (`r0..r7` architectural + `r8..r10` internal) and `8` hardware `xmm` double registers (`f0..f7`) pinned via Clang's `preserve_none` calling convention.
-- **One semantic source ([gen/semantics.qz](gen/semantics.qz)):** every primitive (`20`), wordcode instruction (`76` entries / `139` encoded opcodes), micro-op template (`317` `UopBase` families → `103,076` Tier-0 stencils with `TPOFF32` local-exec TLS relocations + Tier-1 handlers), and Stack VM handler (`484` concrete `sv_*` / `970` stencils + `ss_*` symbolic siblings) is generated from one Quartz program, including the ELF64 binary stencil extractor.
+- **One semantic source ([vm/gen/semantics.qz](vm/gen/semantics.qz)):** every primitive (`20`), wordcode instruction (`76` entries / `139` encoded opcodes), micro-op template (`374` templates → `111,652` Tier-0 stencils with `TPOFF32` local-exec TLS relocations + Tier-1 handlers), and Stack VM handler (`484` concrete `sv_*` / `970` stencils + `ss_*` symbolic siblings) is generated from one Quartz program, including the ELF64 binary stencil extractor.
 - **Shape-epoch preservation across calls:** typed + constant hidden classes (`shape_child_v`) track closures, actors, and `@get` targets directly; non-fresh shape/grow transitions bump `g_vm.shape_epoch`; non-inlined calls guard surviving `KShape`s with `SAVE_EPOCH_FP` / `CHECK_EPOCH_FP`.
-- **Per-actor Immix GC & Scope Stacks ([boot/gc.qz](boot/gc.qz)):** non-moving per-actor mark-region collector (`32` KiB blocks / `128` B lines) paired with two O(1) lexical bump-pointer scope stacks (`S0` inner scope, `S1` caller-destination scope) verified statically by `boot/asm.qz` and auditable via `--gc-audit`.
+- **Per-actor Immix GC & Scope Stacks ([vm/rt/gc.qz](vm/rt/gc.qz)):** non-moving per-actor mark-region collector (`32` KiB blocks / `128` B lines) paired with two O(1) lexical bump-pointer scope stacks (`S0` inner scope, `S1` caller-destination scope) verified statically by `vm/bc/verify.qz` and auditable via `--gc-audit`.
 - **Quartz language ([SYNTAX.md](SYNTAX.md)):** `22` keywords, unified `fun` parameter rule & flat currying, `def`/`[...]` tables & opened vocabulary blocks (`do … end`), multiple return values (`0..8`), unified `for` & `@iter`, auto-specializing `grow` (`u8`/`i32`/`f64`/`val`) & strings, first-class types / progressive typing / `union`, `@` meta & lexical staging hooks, `@loadstring`/`@loadfile`/`@load`/`@env`, `@micro` DSL emitter, and concurrent `actor` + JIT-erased `extern` C FFI.
 
 ---
@@ -133,15 +133,13 @@ Requires Clang ≥ 19 (built with `clang-22`; `make CC=...` to override).
 
 ```bash
 make -j$(nproc)              # builds ./quartzvm, ./qvm (-> quartzvm), ./quartz, and test plugin
-make test                    # runs the full differential test suite in parallel (1,106 checks)
-make bootstrap               # regenerate src/gen/*.c from boot/*.qz with ./quartz
-make seed                    # refresh the cold-start stencils and tables in src/gen/seed/ from build/
+make -j$(nproc) test         # runs the full differential test suite in parallel (1,432 checks)
+make -j$(nproc) bootstrap    # regenerate src/gen/*.c (21 units) from vm/ with ./quartz
+make seed                    # refresh cold-start headers, tables, and stencils in src/gen/seed/
+make verify-fixpoint         # verify byte-for-byte self-hosting fixpoint of all generated files
 ```
 
-The VM and the Quartz front end are written in Quartz, in `boot/*.qz` on the C DSL (`lib/c.qz`); `make bootstrap`
-compiles them with `./quartz` to the C in `src/gen/`, which the build compiles. The stencils and semantic tables are
-generated by `./quartz gen/semantics.qz` when `./quartz` exists, and copied from `src/gen/seed/` otherwise, so a
-fresh checkout builds with only a C compiler.
+The VM and the Quartz front end are written in staged Quartz in `vm/` (using `lib/c.qz`, `lib/c_arena.qz`, and `vm/kit/c_kit.qz`); `make bootstrap` compiles the 21 units in parallel with `./quartz` to `src/gen/`, which the C build compiles. The headers (`build/objs.h`, `build/vm.h`), stencils, and semantic tables are generated by `./quartz vm/spec/gen_headers.qz` and `./quartz vm/gen/semantics.qz` when `./quartz` exists, and copied from `src/gen/seed/` on a cold start, so a fresh checkout builds with only a C compiler.
 
 ### Quartz Language CLI (`./quartz`)
 
@@ -257,22 +255,20 @@ luajit bench/awfy/run.lua          # all 14 AWFY benchmarks vs LuaJIT
 | Path | What |
 |---|---|
 | `editors/tree-sitter-quartz/` | Tree-sitter grammar + queries (highlights, folds, indents, C injections); `install-nvim.sh` sets up Neovim without touching its config |
-| `boot/*.qz` | The VM and the Quartz front end, in Quartz on the C DSL; `make bootstrap` compiles each `boot/M.qz` to `src/gen/M.c` (`boot/spec/` holds the shared specs: model, language tables, JIT fusion, CLI) |
-| `src/gen/*.c` | The generated C the build compiles (do not edit: regenerate with `make bootstrap`) |
-| `src/gen/seed/` | Cold-start stencils and tables, copied to `build/` when there is no `./quartz` yet (`make seed` refreshes them) |
-| `src/objs.h`, `src/vm.h`, `src/tilevm_actor.h` | Hand-written headers: the value ABI (`NFREGS = 8`, tags, `i2d`, `val_todbl`), the VM interface, the actor C API |
-| `gen/semantics.qz` | Pure-Quartz staging host (imports `lib/c.qz`): `20` primitives, `76` bytecode entries, `317` `UopBase` families → `103,076` Tier-0 stencils + Tier-1 handlers, `484` Stack VM handlers / `970` stencils + `ss_*` symbolic siblings, ELF64 stencil extractor (`TPOFF32` TLS) |
-| `lib/c.qz` | The C DSL: C as staged Quartz (`c.unit` / `c.header`, types, declarations, decorators, statements, `raw.*`) |
+| `vm/` | The VM and the Quartz front end, written in staged Quartz (`lib/c.qz` + `lib/c_arena.qz` + `vm/kit/c_kit.qz`); `make bootstrap` compiles the 21 units in parallel to `src/gen/*.c` |
+| `vm/spec/` | Single-source specs (`abi.qz`, `bc_spec.qz`, `cli_spec.qz`, `jit_spec.qz`, `lang_spec.qz`) and `gen_headers.qz`, which generates `build/objs.h` and `build/vm.h` |
+| `vm/kit/c_kit.qz` | Shared VM staged-C toolkit built on `lib/c.qz` + `lib/c_arena.qz`: `@named hash_map` & `stable_pool` on `grow_vec`, `VmUnwind`, and unwind-safe activities (`with_lock`, `with_root`, `with_catch`, `scoped`, `activity`) |
+| `src/gen/*.c` | The 21 generated C translation units compiled by the build (do not edit: regenerate with `make bootstrap`) |
+| `src/gen/seed/` | Cold-start headers (`objs.h`, `vm.h`), stencils, and tables, copied to `build/` when there is no `./quartz` yet (`make seed` refreshes them) |
+| `src/tilevm_actor.h` | Public C->VM actor embedding header (the only hand-written `.h`; internal `objs.h`/`vm.h` are generated into `build/`) |
+| `vm/gen/semantics.qz` | Pure-Quartz staging host (imports `lib/c.qz` + `vm/spec/`): `20` primitives, `76` bytecode entries, `374` templates → `111,652` Tier-0 stencils + Tier-1 handlers, `484` Stack VM handlers / `970` stencils + `ss_*` symbolic siblings, ELF64 stencil extractor (`TPOFF32` TLS) |
+| `lib/c.qz`, `lib/c_arena.qz` | The C DSL (`c.unit` / `c.header`, types, declarations, `frame:`/`on_exit:`) and dual-stack `S0`/`S1`/`HEAP` `grow_vec` arenas |
 | `lib/staged.qz` | First-class staged Quartz (`staged fun`, `staged.text`/`staged.file` -> hygienic `.qz`, `staged.jit` -> `@loadstring` live LBBV JIT) |
 | `lib/qasm.qz` | Dual-backend zero-string `.qasm` DSL (`qasm.text` -> `.qasm` for `qvm`, `qasm.jit` -> live `@micro` closures) |
-| `boot/quartz_main.qz`, `boot/qvm_main.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check`, tier & PE/JIT options, embedded QuartzVM) and the standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |
-| `boot/lang.qz` | Quartz front end: lexer, parser, `sa_*` scope-allocation proof & destination specialization (`S0`/`S1`), register home allocator, plain wordcode emitter, `@load*` compiler |
-| `boot/sym.qz` | Transition-1 Symbolic Stack VM runtime (`sym_run`, `sym_rt`): `SYM_TAG_U`/`SYM_TAG_V` words, `once`/`oid`, `RF_SPEC`/`RF_GENERIC`, loop generalization, `.qasm` `data`/`set.*` materialization |
-| `boot/jit.qz` | Transition-2 LBBV compiler over unified `Slot` lattice, `KShape`, shape-epoch preservation, `F2I`/`I2F` constructor tiling, `PendingOp` superinstruction fusion, lazy stubs, Tier-0 & Tier-1 emitters |
-| `boot/asm.qz` | Quartz-DSL `.qasm` reader/lowerer (valid `.qz` DSL subset, zero strings), serializer (`asm_dump`), static verifier & backward liveness (`sdep`, `live`, `ret_live`, `shape_pure`) |
-| `boot/svm.qz` | The stack VM's loader: threads wordcode into `svm_gen.c` handlers (`--tier=stack`) and `SymCode` symbolic headers |
-| `boot/grow.qz` | Auto-specializing `grow` buffer (`u8`/`i32`/`f64`/`val`) + JIT-inlined `@iter`, first-class types, `union`, `string`, `NlRec` (`return`/`defer`), root `__meta` |
-| `boot/actor.qz` | Concurrent OS-thread VM actors, deep-copy `WireVal` mailboxes, declarative `extern` + JIT-erased C FFI |
-| `boot/micro.qz` | Unified GC-safe binary `Proto` builder (`@micro`) feeding `asm_register_proto` -> LBBV / Tier 0 / Tier 1 / stack VM |
-| `boot/gc.qz` | Non-moving per-actor Immix collector + TLS bump-pointer scope stacks `g_sstk[2]` (`S0`/`S1`) and `--gc-audit` poisoning |
-| `boot/shape.qz`, `boot/value.qz`, `boot/runtime.qz` | Lock-free cached typed + constant hidden classes (`shape_child_v`), metatable dispatch, `vm_dispatch`, resolver/profiling trampolines |
+| `vm/main/{quartz,qvm}.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check`, tier & PE/JIT options, embedded QuartzVM) and standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |
+| `vm/lang/*.qz` | Modular frontend (`ctx`, `lex`, `parse`, `homes`, `inst`, `lower`, `scope_alloc`, `codegen`, `load`, `unit`): flat `grow_vec` compiler on `S0`/`S1`, `sa_*` escape proof & destination specialization, typed direct-binary emitter, `@load*` compiler -> `lang.c` |
+| `vm/sym/*.qz` | Transition-1 Symbolic Stack VM (`ctx`, `state`, `ops`, `merge`, `emit`, `unit`): `SYM_TAG_U`/`SYM_TAG_V` words, `once`/`oid`, `RF_SPEC`/`RF_GENERIC`, loop generalization, `.qasm` `data`/`set.*` materialization -> `sym.c` |
+| `vm/jit/*.qz` | Transition-2 LBBV compiler (`ctx`, `state`, `emit`, `inline`, `ops`, `ffi`, `rt`, `unit`): unified `Slot` lattice, `KShape`, shape-epoch preservation, `F2I`/`I2F` constructor tiling, superinstruction fusion, SysV FFI erasure, lazy stubs, Tier-0 & Tier-1 emitters -> `jit.c` |
+| `vm/bc/*.qz` | Unified bytecode builder (`build.qz`), static verifier & liveness (`verify.qz`), `.qasm` arena parser/serializer (`qasm.qz`), and `@micro` Proto builder (`micro.qz`) |
+| `vm/exec/{runtime,svm}.qz` | Dispatcher tables, `vm_dispatch`, and the Stack VM loader (`svm_thread` for `--tier=stack`, `svm_thread_sym` for `SymCode`) |
+| `vm/rt/*.qz` | Focused runtime subsystems: `gc.qz` (Immix + `S0`/`S1` scope stacks), `shape.qz`, `symtab.qz`, `value.qz` + `proto_lookup.qz`, `grow.qz`, `types.qz`, `control.qz` (`NlRec`/`defer`), `io.qz`, `actor.qz`, and `ffi.qz` |

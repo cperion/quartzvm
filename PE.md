@@ -1,7 +1,7 @@
 # Partial evaluation: the symbolic sibling of each VM
 
-Status: design. It replaces the current partial evaluation: the fact lattice, `attempt` and `run_thunk` in
-`boot/lang.qz`, the LBBV and `jit_comptime` with its sandbox in `boot/jit.qz`, and the oracle (`boot/oracle.qz`).
+Status: design. It replaces the old partial evaluation: the fact lattice, `attempt` and `run_thunk` in
+the early frontend (`boot/lang.qz`), the LBBV and `jit_comptime` with its sandbox in the early JIT, and the old oracle (`boot/oracle.qz`).
 
 ## 1. The principle
 
@@ -69,7 +69,7 @@ CALL f: f known: enter f and keep evaluating, with whatever is known
 `residue(v)` materializes what the evaluator knows. If `v` is known, it emits `v` as a constant into its slot. If
 `v` is unknown, it is already in its slot.
 
-**Known inputs are not enough to run.** Each op in `gen/semantics.qz` carries its effect class as data:
+**Known inputs are not enough to run.** Each op in `vm/gen/semantics.qz` carries its effect class as data:
 
 | effect | runs at compile time when its inputs are known and… |
 |---|---|
@@ -244,7 +244,7 @@ condition goes, which is a runtime fact.
 emitted once per state that execution actually reaches, as a version, and is never regenerated. A state that
 matches an existing version jumps to it. A state that does not match makes a new version. Each block gets at most
 64 versions. Past that, the state is widened to generic and the generic version is used, as the LBBV does today
-(`CAP = 64`, `widen_generic` in `boot/jit.qz`).
+(`CAP = 64`, `widen_generic` in `vm/jit/`).
 
 ### 6.1 The state compared at a header is finite
 
@@ -446,7 +446,7 @@ The design of level 2 (which facts to peek, guard placement, versions) is done w
 
 ## 9. Generated, not written
 
-`gen/semantics.qz` is the single source of truth. The micro-op templates are the only primitive semantics, and
+`vm/gen/semantics.qz` is the single source of truth. The micro-op templates are the only primitive semantics, and
 each wordcode op is a composition of micro-ops. From that one source the generator produces, for each level, the
 real handler (execution) and its symbolic sibling (partial execution):
 
