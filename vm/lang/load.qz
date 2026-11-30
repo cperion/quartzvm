@@ -241,87 +241,129 @@ fun emit_lang_load () = c.within do
   end
 
   -- ==========================================================================
-  -- Entry Point: `lang_load`
+  -- Entry Points: `lang_load` & `lang_load_for_obs`
   -- ==========================================================================
-  export fun lang_load(path: cstr, qasm: ptr FILE): ptr Program =
+  fun obs_collect_imports(out_imp_hash, out_nimp) = c.within do
+    let ihp = (ptr u64) out_imp_hash; let nip = (ptr u32) out_nimp
+    if ihp != null or nip != null then
+      var u64 ih = lit(u64, "14695981039346656037ull")
+      var u32 ni = u32 0
+      for i in range(i32 0, L.imported.entries.len) do
+        let e = ref (L.imported.entries.data[i])
+        if e.state == u8 1 and e.key != null then
+          let ifid = src_intern_path (e.key)
+          let isf = select(ifid != u16 0, src_get ifid, null)
+          let ch = select(isf != null, isf.content_hash, u64 0)
+          ih = (ih ^ ch) * lit(u64, "1099511628211ull")
+          ni = ni + u32 1
+        end
+      end
+      if ihp != null then ihp[0] = ih end
+      if nip != null then nip[0] = ni end
+    end
+    nil
+  end
+
+  fun emit_compile_pipeline(path, is_obs, io_fail_ref, out_imp_hash, out_nimp) = c.within do
+    let pv = path; let obsv = is_obs; let iofr = io_fail_ref
+    let ihp = (ptr u64) out_imp_hash; let nip = (ptr u32) out_nimp
+    scoped(S0, S1):
+      reset_compiler pv
+      let root_fid = src_load_disk pv
+      if root_fid == u16 0 then
+        if obsv == 0 then perror pv end
+        iofr[0] = 1
+      else
+        let sf = src_get root_fid
+        L.lexing = 1
+        lex_into_fid(sf.data, pv, root_fid)
+        L.lexing = 0
+        var Tok eof = zero
+        eof.k = TK_EOF; eof.file = intern_file pv; eof.pre = NO_ID
+        eof.span = mk_span(root_fid, sf.len, u16 0)
+        push_tok eof
+      end
+      if iofr[0] == 0 then
+        scan_hooks ()
+        let m = new_root_fn("main", intern_file pv, 1)
+        L.cur = m; L.lines_depth = 0
+        prescan ()
+        fn_of(m).body = parse_lines(null, null)
+        fn_of(m).done = 1
+        if peek().k != TK_EOF then
+          if L.recover_mode != 0 then rec_err(peek().span, peek().line, DK_SYNTAX, "unexpected '%s'", peek().s)
+          else lerr(peek().line, "unexpected '%s'", peek().s) end
+        end
+        for i in range(i32 0, L.fns.len) do
+          if fn_of(i).done == 0 then
+            if L.recover_mode != 0 then
+              if fn_of(i).nparams < 0 then fn_of(i).nparams = 0 end
+              fn_of(i).body = mk_hole(HOLE_ERR, NO_ID, fn_of(i).decl_span, fn_of(i).line)
+              fn_of(i).done = 1
+            else
+              lerr(0, "internal: function '%s' never defined", fn_of(i).name)
+            end
+          end
+        end
+        for i in range(i32 0, L.fns.len) do
+          if i != m then snap_fn i end
+        end
+        lower_fn m
+        sa_pass m
+        if L.recover_mode != 0 then
+          for i in range(i32 0, L.fns.len) do
+            let fp = fn_of i
+            if i != m and fp.dead == 0 and fp.done != 0 and fp.state == 0 and fp.parent == m and fp.is_lambda == 0 and fp.file != null and fn_of(m).file != null and strcmp(fp.file, fn_of(m).file) == 0 then
+              lower_fn i; sa_pass i
+            end
+          end
+        end
+        L.reach:trunc (i32 0)
+        for i in range(i32 0, L.fns.len) do
+          if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end
+        end
+        reach_fn m
+        assemble_reach ()
+        obs_collect_imports(ihp, nip)
+      end
+    end
+    nil
+  end
+
+  fun lang_compile_file(path, is_obs, out_imp_hash, out_nimp) = c.within do
+    let pv = path; let obsv = is_obs
+    let ihp = (ptr u64) out_imp_hash; let nip = (ptr u32) out_nimp
     var (ptr Program) p = null
     var int io_fail = 0
     with_saved_int (ref L.compiling) 1:
       with_saved_int (ref L.runtime) 0:
-        asm_begin path
-        let meta_root = as_ptr ObjTable (g_globals[0])
-        vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn, 0)))
-        vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn, 0)))
-        vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn, 0)))
-        scoped(S0, S1):
-          reset_compiler path
-          let root_fid = src_load_disk path
-          if root_fid == u16 0 then
-            perror path
-            io_fail = 1
-          else
-            let sf = src_get root_fid
-            L.lexing = 1
-            lex_into_fid(sf.data, path, root_fid)
-            L.lexing = 0
-            var Tok eof = zero
-            eof.k = TK_EOF; eof.file = intern_file path; eof.pre = NO_ID
-            eof.span = mk_span(root_fid, sf.len, u16 0)
-            push_tok eof
+        with_saved_int (ref lang_check_mode) (select(obsv != 0, 1, lang_check_mode)):
+          asm_begin pv
+          if obsv == 0 then
+            let meta_root = as_ptr ObjTable (g_globals[0])
+            vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn, 0)))
+            vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn, 0)))
+            vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn, 0)))
           end
+          emit_compile_pipeline(pv, obsv, ref io_fail, ihp, nip)
           if io_fail == 0 then
-            scan_hooks ()
-            let m = new_root_fn("main", intern_file path, 1)
-            L.cur = m; L.lines_depth = 0
-            prescan ()
-            fn_of(m).body = parse_lines(null, null)
-            fn_of(m).done = 1
-            if peek().k != TK_EOF then
-              if L.recover_mode != 0 then
-                rec_err(peek().span, peek().line, DK_SYNTAX, "unexpected '%s'", peek().s)
-              else
-                lerr(peek().line, "unexpected '%s'", peek().s)
-              end
-            end
-            for i in range(i32 0, L.fns.len) do
-              if fn_of(i).done == 0 then
-                if L.recover_mode != 0 then
-                  if fn_of(i).nparams < 0 then fn_of(i).nparams = 0 end
-                  fn_of(i).body = mk_hole(HOLE_ERR, NO_ID, fn_of(i).decl_span, fn_of(i).line)
-                  fn_of(i).done = 1
-                else
-                  lerr(0, "internal: function '%s' never defined", fn_of(i).name)
-                end
-              end
-            end
-            for i in range(i32 0, L.fns.len) do
-              if i != m then snap_fn i end
-            end
-            lower_fn m
-            sa_pass m
-            if L.recover_mode != 0 then
-              for i in range(i32 0, L.fns.len) do
-                let fp = fn_of i
-                if i != m and fp.dead == 0 and fp.done != 0 and fp.state == 0 and fp.parent == m and fp.is_lambda == 0 and fp.file != null and fn_of(m).file != null and strcmp(fp.file, fn_of(m).file) == 0 then
-                  lower_fn i; sa_pass i
-                end
-              end
-            end
-            L.reach:trunc (i32 0)
-            for i in range(i32 0, L.fns.len) do
-              if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end
-            end
-            reach_fn m
-            assemble_reach ()
+            p = asm_finish "main"
+            if obsv == 0 and lang_nope == 0 then sym_run p; p = asm_finish "main" end
           end
-        end
-        if io_fail == 0 then
-          p = asm_finish "main"
-          if lang_nope == 0 then sym_run p; p = asm_finish "main" end
         end
       end
     end
-    if io_fail != 0 then exit 2 end
+    if obsv == 0 and io_fail != 0 then exit 2 end
+    p
+  end
+
+  export fun lang_load_for_obs(path: cstr, out_imp_hash: ptr u64, out_nimp: ptr u32): ptr Program =
+    lang_compile_file(path, 1, out_imp_hash, out_nimp)
+  end
+
+  export fun lang_load(path: cstr, qasm: ptr FILE): ptr Program =
+    obs_set_compiler lang_load_for_obs
+    let p = lang_compile_file(path, 0, null, null)
     if qasm != null then
       fprintf(qasm, "-- generated from %s\n", path)
       asm_dump(p, qasm)

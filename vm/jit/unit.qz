@@ -10,6 +10,7 @@ import vm.spec.jit_spec
 import vm.jit.ctx
 import vm.jit.emit
 import vm.jit.state
+import vm.jit.vec
 import vm.jit.inline
 import vm.jit.ffi
 import vm.jit.ops
@@ -24,6 +25,7 @@ c.unit jit = do
   emit_emit ()
   emit_state ()
   emit_edges ()
+  emit_vec ()
   emit_inline ()
   emit_ffi ()
   emit_ops_helpers ()

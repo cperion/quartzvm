@@ -259,7 +259,8 @@ fun emit_sym_emit () = c.within do
     else if kind == RK_GROW then
       if sop >= 0 then e_op BC_NEWGROW_S (i32 ((gk << 1) | sop)) else e_op BC_NEWGROW (i32 gk) end
     else
-      e_op BC_NEWCLO (e_const (mk_ptr (qp.closure)))
+      let cbc = select(sop == 0, BC_NEWCLO_S0, select(sop == 1, BC_NEWCLO_S1, BC_NEWCLO))
+      e_op cbc (e_const (mk_ptr (qp.closure)))
     end end
     e_op BC_POP_L (i32 res)
     for i in range(0, int ((rec_of id).f.len)) do

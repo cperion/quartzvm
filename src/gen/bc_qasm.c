@@ -1407,6 +1407,8 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
     }
     a3 = cur_1;
   }
+  int clo_bc = BC_NEWCLO_S0;
+  int clo_bc_1 = BC_NEWCLO_S1;
   switch (op[0]) {
     case 110: {
       bool cond = strcmp(op + 1, "op") == 0;
@@ -5194,6 +5196,260 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
           ui = ui + (int32_t)1;
           uch = c->nodes.data[uch].next_sib;
         }
+        return;
+      }
+      bool cond_7 = strcmp(op + 1, "lo.alloc.s0") == 0;
+      if (cond_7) {
+        if (k != (int32_t)2) {
+          asm_die("clo.alloc.sk fn");
+        }
+        QParseCtx *cp_2 = c;
+        int32_t iv_2 = a1;
+        QNode *nd_1 = &cp_2->nodes.data[iv_2];
+        asm_set_loc(NULL, nd_1->line);
+        QLit res = {0};
+        if (nd_1->k == QN_SYM) {
+          res = (QLit){ .kind = 0, .v = MKINT((int32_t)(int32_t)sym_intern(nd_1->s)), .name = NULL };
+        } else {
+          if ((iv_2 < (int32_t)0) || (cp_2->nodes.data[iv_2].k != QN_ATOM)) {
+            asm_die("expected %s", "literal");
+          }
+          char *sv = cp_2->nodes.data[iv_2].s;
+          QLit l = { .kind = 0, .v = V_NIL, .name = NULL };
+          if (strcmp(sv, "nil") == 0) {
+            l.v = V_NIL;
+          } else {
+            if (strcmp(sv, "true") == 0) {
+              l.v = V_TRUE;
+            } else {
+              if (strcmp(sv, "false") == 0) {
+                l.v = V_FALSE;
+              } else {
+                if (sv[0] == '\"') {
+                  size_t sl = strlen(sv);
+                  if ((sl < (size_t)2) || (sv[sl - (size_t)1] != '\"')) {
+                    asm_die("unterminated string literal");
+                  }
+                  Chars buf = Chars_new(0, (int32_t)sl);
+                  uint32_t n = 0;
+                  size_t i_1 = 1;
+                  while ((i_1 + (size_t)1) < sl) {
+                    if ((sv[i_1] == '\\') && ((i_1 + (size_t)2) < sl)) {
+                      i_1 = i_1 + (size_t)1;
+                      switch (sv[i_1]) {
+                        case 'n': {
+                          Chars_push(&buf, '\n');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case 't': {
+                          Chars_push(&buf, '\t');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case 'r': {
+                          Chars_push(&buf, '\r');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case '0': {
+                          Chars_push(&buf, (char)0);
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case '\\': {
+                          Chars_push(&buf, '\\');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case '\"': {
+                          Chars_push(&buf, '\"');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        default: {
+                          Chars_push(&buf, sv[i_1]);
+                          n = n + (uint32_t)1;
+                        }
+                      }
+                    } else {
+                      Chars_push(&buf, sv[i_1]);
+                      n = n + (uint32_t)1;
+                    }
+                    i_1 = i_1 + (size_t)1;
+                  }
+                  l.v = MKPTR(grow_from_str(buf.data, n, NULL));
+                } else {
+                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                    if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
+                      l.v = val_mkdbl(strtod(sv, NULL));
+                    } else {
+                      l.kind = 3;
+                      size_t len = strlen(sv);
+                      char *dst = (char *)cstk_alloc(1, (size_t)(int32_t)(len + (size_t)1) * sizeof(char));
+                      memcpy(dst, sv, len + (size_t)1);
+                      l.name = dst;
+                    }
+                  } else {
+                    char *ep = NULL;
+                    int isint = 1;
+                    const char *p = sv;
+                    while (p[0] != (char)0) {
+                      const char ch = p[0];
+                      if ((ch == '.') || (ch == 'e') || (ch == 'E') || (ch == 'n') || (ch == 'i')) {
+                        isint = 0;
+                      }
+                      p = p + 1;
+                    }
+                    if (isint != 0) {
+                      long long x = strtoll(sv, &ep, 0);
+                      if (ep[0] != (char)0) {
+                        asm_die("bad literal '%s'", sv);
+                      }
+                      l.v = ((x >= (long long)INT32_MIN) && (x <= (long long)INT32_MAX)) ? MKINT((int32_t)(int32_t)x) : val_mkdbl((double)x);
+                    } else {
+                      double d = strtod(sv, &ep);
+                      if (ep[0] != (char)0) {
+                        asm_die("bad literal '%s'", sv);
+                      }
+                      l.v = val_mkdbl(d);
+                    }
+                  }
+                }
+              }
+            }
+          }
+          res = l;
+        }
+        QLit lv = res;
+        asm_fn_op_raw(fid, clo_bc, (lv.kind == 0) ? (int32_t)asm_fn_const_val(fid, lv.v) : (int32_t)asm_fn_const_name(fid, lv.name), line);
+        return;
+      }
+      bool cond_8 = strcmp(op + 1, "lo.alloc.s1") == 0;
+      if (cond_8) {
+        if (k != (int32_t)2) {
+          asm_die("clo.alloc.sk fn");
+        }
+        QParseCtx *cp_2 = c;
+        int32_t iv_2 = a1;
+        QNode *nd_1 = &cp_2->nodes.data[iv_2];
+        asm_set_loc(NULL, nd_1->line);
+        QLit res = {0};
+        if (nd_1->k == QN_SYM) {
+          res = (QLit){ .kind = 0, .v = MKINT((int32_t)(int32_t)sym_intern(nd_1->s)), .name = NULL };
+        } else {
+          if ((iv_2 < (int32_t)0) || (cp_2->nodes.data[iv_2].k != QN_ATOM)) {
+            asm_die("expected %s", "literal");
+          }
+          char *sv = cp_2->nodes.data[iv_2].s;
+          QLit l = { .kind = 0, .v = V_NIL, .name = NULL };
+          if (strcmp(sv, "nil") == 0) {
+            l.v = V_NIL;
+          } else {
+            if (strcmp(sv, "true") == 0) {
+              l.v = V_TRUE;
+            } else {
+              if (strcmp(sv, "false") == 0) {
+                l.v = V_FALSE;
+              } else {
+                if (sv[0] == '\"') {
+                  size_t sl = strlen(sv);
+                  if ((sl < (size_t)2) || (sv[sl - (size_t)1] != '\"')) {
+                    asm_die("unterminated string literal");
+                  }
+                  Chars buf = Chars_new(0, (int32_t)sl);
+                  uint32_t n = 0;
+                  size_t i_1 = 1;
+                  while ((i_1 + (size_t)1) < sl) {
+                    if ((sv[i_1] == '\\') && ((i_1 + (size_t)2) < sl)) {
+                      i_1 = i_1 + (size_t)1;
+                      switch (sv[i_1]) {
+                        case 'n': {
+                          Chars_push(&buf, '\n');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case 't': {
+                          Chars_push(&buf, '\t');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case 'r': {
+                          Chars_push(&buf, '\r');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case '0': {
+                          Chars_push(&buf, (char)0);
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case '\\': {
+                          Chars_push(&buf, '\\');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        case '\"': {
+                          Chars_push(&buf, '\"');
+                          n = n + (uint32_t)1;
+                          break;
+                        }
+                        default: {
+                          Chars_push(&buf, sv[i_1]);
+                          n = n + (uint32_t)1;
+                        }
+                      }
+                    } else {
+                      Chars_push(&buf, sv[i_1]);
+                      n = n + (uint32_t)1;
+                    }
+                    i_1 = i_1 + (size_t)1;
+                  }
+                  l.v = MKPTR(grow_from_str(buf.data, n, NULL));
+                } else {
+                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                    if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
+                      l.v = val_mkdbl(strtod(sv, NULL));
+                    } else {
+                      l.kind = 3;
+                      size_t len = strlen(sv);
+                      char *dst = (char *)cstk_alloc(1, (size_t)(int32_t)(len + (size_t)1) * sizeof(char));
+                      memcpy(dst, sv, len + (size_t)1);
+                      l.name = dst;
+                    }
+                  } else {
+                    char *ep = NULL;
+                    int isint = 1;
+                    const char *p = sv;
+                    while (p[0] != (char)0) {
+                      const char ch = p[0];
+                      if ((ch == '.') || (ch == 'e') || (ch == 'E') || (ch == 'n') || (ch == 'i')) {
+                        isint = 0;
+                      }
+                      p = p + 1;
+                    }
+                    if (isint != 0) {
+                      long long x = strtoll(sv, &ep, 0);
+                      if (ep[0] != (char)0) {
+                        asm_die("bad literal '%s'", sv);
+                      }
+                      l.v = ((x >= (long long)INT32_MIN) && (x <= (long long)INT32_MAX)) ? MKINT((int32_t)(int32_t)x) : val_mkdbl((double)x);
+                    } else {
+                      double d = strtod(sv, &ep);
+                      if (ep[0] != (char)0) {
+                        asm_die("bad literal '%s'", sv);
+                      }
+                      l.v = val_mkdbl(d);
+                    }
+                  }
+                }
+              }
+            }
+          }
+          res = l;
+        }
+        QLit lv = res;
+        asm_fn_op_raw(fid, clo_bc_1, (lv.kind == 0) ? (int32_t)asm_fn_const_val(fid, lv.v) : (int32_t)asm_fn_const_name(fid, lv.name), line);
         return;
       }
       break;
@@ -10590,6 +10846,14 @@ void asm_dump(Program *prog, FILE *out) {
         }
         case BC_NEWCLO: {
           fprintf(out, "    clo.alloc %s\n", ((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->name);
+          break;
+        }
+        case BC_NEWCLO_S0: {
+          fprintf(out, "    clo.alloc.s0 %s\n", ((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->name);
+          break;
+        }
+        case BC_NEWCLO_S1: {
+          fprintf(out, "    clo.alloc.s1 %s\n", ((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->name);
           break;
         }
         case BC_SETU: {

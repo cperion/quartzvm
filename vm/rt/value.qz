@@ -157,8 +157,8 @@ c.unit value = do
           push_fl(p, pc, hp)
         else
           let w = select(jit_tier != 0 and g_vm.frame_ips != null and g_vm.cf_base != null, uintptr (g_vm.frame_ips[cur_cf - g_vm.cf_base]), uintptr 0)
-          var (arr FrameLoc 5) sub = undef
-          let nsub = jit_resolve_frame(spp, ref cursor, w, p, sub, 5)
+          var (arr FrameLoc 9) sub = undef
+          let nsub = jit_resolve_frame(spp, ref cursor, w, p, sub, 9)
           if nsub > 0 then
             for j in range(0, nsub) do push_fl(sub[j].proto, sub[j].pc, sub[j].has_pc) end
           else
@@ -462,6 +462,19 @@ c.unit value = do
     vm_prim1(p, a)
   end
 
+  -- CALL_CFUNC: builtin `fn` on the spilled registers. The frame's roots are pushed; the builtin gets roots of
+  -- its own for its arguments (as jit_hook_call does), so a callback it makes pushes a different record.
+  export fun vm_call_cfunc(fn: ptr void, nargs: u32, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
+    let fr = mk_roots regs fp ext mask rawmask
+    var GcRoots ar = [ regs = regs, mask = (u32 1 << nargs) - u32 1, fp = fp, extent = ext, rawmask = u32 0, prev = null ]
+    var Val res = V_NIL
+    g_vm.nrets = 1
+    with_root fr:
+      res = Val ((BuiltinFn fn)(regs, int nargs, ref ar))
+    end
+    res
+  end
+
   export fun vm_call_meta(nargs: u32, callee: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
     let r = mk_roots regs fp ext mask rawmask
     if is_obj callee OBJ_CLOSURE then return call_hook(as_ptr ObjClosure callee, regs, int nargs, r) end
@@ -524,12 +537,17 @@ c.unit value = do
       if eidx >= ocap then
         var u32 ncap = select(ocap != 0, ocap * 2, u32 4)
         for ncap <= eidx do ncap = ncap * 2 end
-        let na = (ptr ObjArray) (gc_alloc(u32 (sizeof ObjArray + sizeof Val * usize ncap), roots))
-        na.h.type = u8 OBJ_ARRAY; na.h.aux = ncap
-        for i in range(u32 0, ncap) do
-          na.v[i] = select(i < ocap, t.ext.v[i], V_NIL)
+        if t.ext != null and gc_sextend(ref (t.h), ref (t.ext.h), u32 (sizeof ObjArray + sizeof Val * usize ocap), u32 (sizeof ObjArray + sizeof Val * usize ncap)) != 0 then
+          for i in range(ocap, ncap) do t.ext.v[i] = V_NIL end
+          t.ext.h.aux = ncap
+        else
+          let na = (ptr ObjArray) (gc_alloc_for(ref (t.h), u32 (sizeof ObjArray + sizeof Val * usize ncap), roots))
+          na.h.type = u8 OBJ_ARRAY; na.h.aux = ncap
+          for i in range(u32 0, ncap) do
+            na.v[i] = select(i < ocap, t.ext.v[i], V_NIL)
+          end
+          t.ext = na
         end
-        t.ext = na
       end
       t.ext.v[eidx] = vp[0]
     else

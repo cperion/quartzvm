@@ -1,0 +1,325 @@
+-- lib/json.qz — Pure-Quartz JSON Encoder & Decoder
+
+let json = (fun () do
+  let null_val = [ __json_null = true ]
+
+  fun is_null v = v is table and v.__json_null == true
+
+  let C_QUOT = "\""[0]
+  let C_BSL  = "\\"[0]
+  let C_FSL  = "/"[0]
+  let C_B    = "b"[0]
+  let C_F    = "f"[0]
+  let C_N    = "n"[0]
+  let C_R    = "r"[0]
+  let C_T    = "t"[0]
+  let C_U    = "u"[0]
+  let C_LBR  = "["[0]
+  let C_RBR  = "]"[0]
+  let C_LCR  = "{"[0]
+  let C_RCR  = "}"[0]
+  let C_COL  = ":"[0]
+  let C_COM  = ","[0]
+  let C_MIN  = "-"[0]
+  let C_PLS  = "+"[0]
+  let C_DOT  = "."[0]
+  let C_E    = "e"[0]
+  let C_EU   = "E"[0]
+  let C_0    = "0"[0]
+  let C_9    = "9"[0]
+  let C_A    = "a"[0]
+  let C_FU   = "F"[0]
+  let C_AU   = "A"[0]
+
+  let HEX = "0123456789abcdef"
+
+  fun encode_str(b, s) =
+    b:byte C_QUOT
+    var run = 0
+    var i = 0
+    let n = s.len
+    for i < n do
+      let ch = s[i]
+      if ch == C_QUOT or ch == C_BSL or ch < 32 then
+        if i > run then b:put (s:sub(run, i - run)) end
+        if ch == C_QUOT then b:put "\\\""
+        else if ch == C_BSL then b:put "\\\\"
+        else if ch == 8 then b:put "\\b"
+        else if ch == 12 then b:put "\\f"
+        else if ch == 10 then b:put "\\n"
+        else if ch == 13 then b:put "\\r"
+        else if ch == 9 then b:put "\\t"
+        else
+          b:put "\\u00"
+          b:byte (HEX[(ch >> 4) & 15])
+          b:byte (HEX[ch & 15])
+        end end end end end end end
+        run = i + 1
+      end
+      i = i + 1
+    end
+    if n > run then b:put (s:sub(run, n - run)) end
+    b:byte C_QUOT
+  end
+
+  fun encode_into(b, v) =
+    if v == nil or is_null v then
+      b:put "null"
+    else if v is bool then
+      b:put (if v then "true" else "false" end)
+    else if v is int or v is dbl then
+      b:put (str v)
+    else if v is string then
+      encode_str(b, v)
+    else if v is grow then
+      b:byte C_LBR
+      var i = 0
+      for i < v.len do
+        if i > 0 then b:byte C_COM end
+        encode_into(b, v[i])
+        i = i + 1
+      end
+      b:byte C_RBR
+    else if v is table then
+      b:byte C_LCR
+      var first = true
+      for f in @.fields v do
+        if not first then b:byte C_COM end
+        first = false
+        encode_str(b, f.name)
+        b:byte C_COL
+        encode_into(b, f.val)
+      end
+      b:byte C_RCR
+    else
+      @.error "json.encode: unsupported value type"
+    end end end end end end
+  end
+
+  fun encode v =
+    let b = string:new ()
+    encode_into(b, v)
+    b
+  end
+
+  -- ── Decoder ───────────────────────────────────────────────────────────────
+  fun skip_ws st =
+    for st.pos < st.n and (st.s[st.pos] == 32 or st.s[st.pos] == 9 or st.s[st.pos] == 10 or st.s[st.pos] == 13) do
+      st.pos = st.pos + 1
+    end
+  end
+
+  fun expect_kw(st, kw) =
+    let m = kw.len
+    if st.pos + m > st.n then @.error ("json.decode: unexpected end of input expecting " .. kw) end
+    if st.s:sub(st.pos, m) != kw then @.error ("json.decode: expected " .. kw) end
+    st.pos = st.pos + m
+  end
+
+  fun hex_digit ch =
+    if ch >= C_0 and ch <= C_9 then return ch - C_0 end
+    if ch >= C_A and ch <= C_F then return 10 + (ch - C_A) end
+    if ch >= C_AU and ch <= C_FU then return 10 + (ch - C_AU) end
+    @.error "json.decode: invalid hex escape"
+  end
+
+  fun push_utf8(b, cp) =
+    if cp < 128 then
+      b:byte cp
+    else if cp < 2048 then
+      b:byte (192 | (cp >> 6))
+      b:byte (128 | (cp & 63))
+    else if cp < 65536 then
+      b:byte (224 | (cp >> 12))
+      b:byte (128 | ((cp >> 6) & 63))
+      b:byte (128 | (cp & 63))
+    else
+      b:byte (240 | (cp >> 18))
+      b:byte (128 | ((cp >> 12) & 63))
+      b:byte (128 | ((cp >> 6) & 63))
+      b:byte (128 | (cp & 63))
+    end end end
+  end
+
+  fun parse_u16 st =
+    if st.pos + 4 > st.n then @.error "json.decode: truncated \\u escape" end
+    var cp = 0
+    var k = 0
+    for k < 4 do
+      cp = (cp << 4) | hex_digit (st.s[st.pos + k])
+      k = k + 1
+    end
+    st.pos = st.pos + 4
+    cp
+  end
+
+  fun parse_str st =
+    st.pos = st.pos + 1
+    let b = string:new ()
+    var run = st.pos
+    for st.pos < st.n do
+      let ch = st.s[st.pos]
+      if ch == C_QUOT then
+        if st.pos > run then b:put (st.s:sub(run, st.pos - run)) end
+        st.pos = st.pos + 1
+        return b
+      end
+      if ch == C_BSL then
+        if st.pos > run then b:put (st.s:sub(run, st.pos - run)) end
+        st.pos = st.pos + 1
+        if st.pos >= st.n then @.error "json.decode: unterminated escape" end
+        let esc = st.s[st.pos]
+        st.pos = st.pos + 1
+        if esc == C_QUOT then b:byte C_QUOT
+        else if esc == C_BSL then b:byte C_BSL
+        else if esc == C_FSL then b:byte C_FSL
+        else if esc == C_B then b:byte 8
+        else if esc == C_F then b:byte 12
+        else if esc == C_N then b:byte 10
+        else if esc == C_R then b:byte 13
+        else if esc == C_T then b:byte 9
+        else if esc == C_U then
+          var cp = parse_u16 st
+          if cp >= 55296 and cp <= 56319 and st.pos + 2 <= st.n and st.s[st.pos] == C_BSL and st.s[st.pos + 1] == C_U then
+            st.pos = st.pos + 2
+            let lo = parse_u16 st
+            if lo >= 56320 and lo <= 57343 then
+              cp = 65536 + (((cp - 55296) << 10) | (lo - 56320))
+            end
+          end
+          push_utf8(b, cp)
+        else
+          @.error "json.decode: invalid string escape"
+        end end end end end end end end end
+        run = st.pos
+      else
+        if ch < 32 then @.error "json.decode: unescaped control character" end
+        st.pos = st.pos + 1
+      end
+    end
+    @.error "json.decode: unterminated string"
+  end
+
+  fun parse_num st =
+    var neg = false
+    if st.s[st.pos] == C_MIN then neg = true; st.pos = st.pos + 1 end
+    if st.pos >= st.n or st.s[st.pos] < C_0 or st.s[st.pos] > C_9 then
+      @.error "json.decode: invalid number"
+    end
+    var is_flt = false
+    var iv = 0
+    var dv = 0.0
+    if st.s[st.pos] == C_0 then
+      st.pos = st.pos + 1
+    else
+      for st.pos < st.n and st.s[st.pos] >= C_0 and st.s[st.pos] <= C_9 do
+        let d = st.s[st.pos] - C_0
+        if not is_flt and iv <= 214748364 and (iv < 214748364 or d <= 7) then
+          iv = iv * 10 + d
+        else
+          if not is_flt then dv = dbl iv; is_flt = true end
+          dv = dv * 10.0 + dbl d
+        end
+        st.pos = st.pos + 1
+      end
+    end
+    if st.pos < st.n and st.s[st.pos] == C_DOT then
+      if not is_flt then dv = dbl iv; is_flt = true end
+      st.pos = st.pos + 1
+      if st.pos >= st.n or st.s[st.pos] < C_0 or st.s[st.pos] > C_9 then
+        @.error "json.decode: invalid fraction"
+      end
+      var place = 0.1
+      for st.pos < st.n and st.s[st.pos] >= C_0 and st.s[st.pos] <= C_9 do
+        dv = dv + dbl (st.s[st.pos] - C_0) * place
+        place = place * 0.1
+        st.pos = st.pos + 1
+      end
+    end
+    if st.pos < st.n and (st.s[st.pos] == C_E or st.s[st.pos] == C_EU) then
+      if not is_flt then dv = dbl iv; is_flt = true end
+      st.pos = st.pos + 1
+      var eneg = false
+      if st.pos < st.n and (st.s[st.pos] == C_PLS or st.s[st.pos] == C_MIN) then
+        eneg = st.s[st.pos] == C_MIN
+        st.pos = st.pos + 1
+      end
+      if st.pos >= st.n or st.s[st.pos] < C_0 or st.s[st.pos] > C_9 then
+        @.error "json.decode: invalid exponent"
+      end
+      var exp = 0
+      for st.pos < st.n and st.s[st.pos] >= C_0 and st.s[st.pos] <= C_9 do
+        if exp < 1000 then exp = exp * 10 + (st.s[st.pos] - C_0) end
+        st.pos = st.pos + 1
+      end
+      var p10 = 1.0
+      var k = 0
+      for k < exp do p10 = p10 * 10.0; k = k + 1 end
+      if eneg then dv = dv / p10 else dv = dv * p10 end
+    end
+    if is_flt then return if neg then -dv else dv end end
+    if neg then -iv else iv end
+  end
+
+  var parse_val = nil
+
+  fun parse_arr st =
+    st.pos = st.pos + 1
+    let arr = grow ()
+    skip_ws st
+    if st.pos < st.n and st.s[st.pos] == C_RBR then st.pos = st.pos + 1; return arr end
+    for true do
+      arr:push (parse_val st)
+      skip_ws st
+      if st.pos >= st.n then @.error "json.decode: unterminated array" end
+      if st.s[st.pos] == C_RBR then st.pos = st.pos + 1; return arr end
+      if st.s[st.pos] != C_COM then @.error "json.decode: expected ',' or ']'" end
+      st.pos = st.pos + 1
+    end
+  end
+
+  fun parse_obj st =
+    st.pos = st.pos + 1
+    let obj = []
+    skip_ws st
+    if st.pos < st.n and st.s[st.pos] == C_RCR then st.pos = st.pos + 1; return obj end
+    for true do
+      skip_ws st
+      if st.pos >= st.n or st.s[st.pos] != C_QUOT then @.error "json.decode: expected string key" end
+      let key = parse_str st
+      skip_ws st
+      if st.pos >= st.n or st.s[st.pos] != C_COL then @.error "json.decode: expected ':'" end
+      st.pos = st.pos + 1
+      obj[key] = parse_val st
+      skip_ws st
+      if st.pos >= st.n then @.error "json.decode: unterminated object" end
+      if st.s[st.pos] == C_RCR then st.pos = st.pos + 1; return obj end
+      if st.s[st.pos] != C_COM then @.error "json.decode: expected ',' or '}'" end
+      st.pos = st.pos + 1
+    end
+  end
+
+  parse_val = fun st do
+    skip_ws st
+    if st.pos >= st.n then @.error "json.decode: unexpected end of input" end
+    let ch = st.s[st.pos]
+    if ch == C_LCR then return parse_obj st end
+    if ch == C_LBR then return parse_arr st end
+    if ch == C_QUOT then return parse_str st end
+    if ch == C_T then expect_kw(st, "true"); return true end
+    if ch == C_F then expect_kw(st, "false"); return false end
+    if ch == C_N then expect_kw(st, "null"); return null_val end
+    if ch == C_MIN or (ch >= C_0 and ch <= C_9) then return parse_num st end
+    @.error "json.decode: unexpected character"
+  end
+
+  fun decode(s: str) =
+    var st = [ s = s, pos = 0, n = s.len ]
+    let v = parse_val st
+    skip_ws st
+    if st.pos != st.n then @.error "json.decode: trailing characters" end
+    v
+  end
+
+  [ null = null_val, is_null = is_null, encode = encode, decode = decode ]
+end) ()

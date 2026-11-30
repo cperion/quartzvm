@@ -226,37 +226,48 @@ Val VM_CC st_GUARD_PROTO_P__t2(VM_ARGS) {
   if (((ObjClosure*)(uintptr_t)t2)->proto != (struct Proto*)K64()) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__r0(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r0))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r0))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__r1(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r1))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r1))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__r2(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r2))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r2))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__r3(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r3))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r3))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__r4(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r4))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r4))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__r5(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r5))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r5))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__r6(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r6))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r6))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__r7(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r7))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r7))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__t0(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__t1(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t1))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t1))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GUARD_ARITY__t2(VM_ARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t2))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t2))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC st_GET_FIELD__r0__r0(VM_ARGS) {
   r0 = *(Val*)((char*)(uintptr_t)r0 + (intptr_t)HOLE_A); NEXT();
@@ -9346,6 +9357,9 @@ Val VM_CC st_GENERIC_SETF__t2__t1(VM_ARGS) {
 }
 Val VM_CC st_GENERIC_SETF__t2__t2(VM_ARGS) {
   SPILL; vm_setf(AU, regs, 10, 10, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); RELOAD; NEXT();
+}
+Val VM_CC st_CALL_CFUNC(VM_ARGS) {
+  SPILL; r0 = vm_call_cfunc((void*)K64(), AU & 255u, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, AU >> 8); NEXT();
 }
 Val VM_CC st_CALL_META__r0(VM_ARGS) {
   SPILL; r0 = vm_call_meta(AU, r0, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();

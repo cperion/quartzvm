@@ -292,7 +292,7 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
         }
         break;
       }
-      case CLS_NEWCLO: {
+      case CLS_NEWCLO: case CLS_NEWCLO_S0: case CLS_NEWCLO_S1: {
         if ((uint32_t)ins.a >= pv_1->nconsts) {
           vfail_fn(pv_1, pc, "constant out of range");
         }
@@ -332,7 +332,7 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
     if (nd > 3) {
       vfail_fn(pv_1, pc, "scratch stack depth %d > 3 (tos_depth is 0..3; spill to locals)", nd);
     }
-    if (cls == CLS_NEWCLO) {
+    if ((cls == CLS_NEWCLO) || (cls == CLS_NEWCLO_S0) || (cls == CLS_NEWCLO_S1)) {
       fr = fr | (uint8_t)((uint32_t)1 << d);
     } else {
       if (cls == CLS_DUP) {
@@ -438,7 +438,30 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
       if ((t < (int64_t)0) || (t >= (int64_t)n) || (isstart_1[t] == (uint8_t)0)) {
         vfail_fn(pv_1, pc, "bad branch target");
       }
-      pv_1->leader[t] = (uint8_t)1;
+      if ((uint32_t)t <= pc) {
+        int has_idx = 0;
+        uint32_t q = (uint32_t)t;
+        while (q <= pc) {
+          Ins qins = bc_decode(pv_1->code, q);
+          int qcls = (int)bc_info[qins.op].cls;
+          if ((qcls == CLS_GETI) || (qcls == CLS_SETI) || (qcls == CLS_PUSH_NRETS)) {
+            has_idx = 1;
+            break;
+          }
+          q = q + (uint32_t)qins.len;
+        }
+        if (has_idx != 0) {
+          pv_1->leader[t] = (uint8_t)2;
+        } else {
+          if (pv_1->leader[t] == (uint8_t)0) {
+            pv_1->leader[t] = (uint8_t)1;
+          }
+        }
+      } else {
+        if (pv_1->leader[t] == (uint8_t)0) {
+          pv_1->leader[t] = (uint8_t)1;
+        }
+      }
       succ[ns] = (uint32_t)t;
       ns = ns + 1;
       if ((cls == CLS_JF) || (cls == CLS_JT)) {

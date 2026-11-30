@@ -31,54 +31,62 @@ fun emit_ctx () = c.within do
   fun any_site acc sym i = if i == SITES.len then acc else any_site (acc or sym == c.name (SITES[i].sym)) sym (i + 1) end
   fun is_site sym = any_site (sym == c.name (SITES[0].sym)) sym 1
 
-  enum SlotKind = [ K_DEAD = 0, K_DYN = 1, K_TYPED = 2, K_SHAPE = 3, K_CLOSURE = 4, K_CONST = 5, K_VCLO = 6, K_ALIAS = 7, K_VVIEW = 8 ]
+  enum SlotKind = [ K_DEAD = 0, K_DYN = 1, K_TYPED = 2, K_SHAPE = 3, K_CLOSURE = 4, K_CONST = 5, K_VOBJ = 6, K_ALIAS = 7, K_VVIEW = 8 ]
   enum RepKind  = [ REP_BOX = 0, REP_INT = 1, REP_PTR = 2, REP_F = 3 ]
+  -- a virtual object (K_VOBJ): a closure not allocated yet, or a variadic argument list not packed yet
+  enum VObjKind = [ VK_CLO = 0, VK_LIST = 1 ]
   enum StubKind = [
     SK_EDGE = 0, SK_PEEK = 1, SK_OVERFLOW = 2, SK_RETURN = 3, SK_ENTRY = 4,
     SK_ERR_CALL = 5, SK_ERR_ARITY = 6, SK_ERR_TYPE = 7, SK_ERR_BOUNDS = 8, SK_ERR_STACK = 9, SK_ERR_HOLE = 10
   ]
 
   define CAP              = 255
-  define MAX_INLINE_WORDS = 64
+  define MAX_INLINE_WORDS = 256
   define NLOC             = 64
+  define INLOC            = 16
   define MAX_STUB_SITES   = 16
-  define MAX_VCLOS        = 8
-  define MAX_VCLO_UPVS    = 8
+  define MAX_VOBJS        = 8
+  define MAX_VOBJ_SLOTS   = 8
   define MAX_KSHAPES      = 8
   define UBUF_CAP         = 8
-  define MAX_INLINE_DEPTH = 4
+  define UBUF_SLOTS       = 64
+  define MAX_INLINE_DEPTH = 8
   define MAX_SELF_INLINE  = 4
   define IVER_BITS        = 16
+  define VREC_CAP         = 64
+  define VHOP_CAP         = 12
 
   struct JitStats = [
     versions = u64, stubs = u64, peeks = u64, overflows = u64, inlined = u64,
     resolves = u64, generic = u64, inplace = u64, capped = u64, words = u64,
-    ns = u64, splits = u64, vclo_new = u64, vclo_mat = u64, fused = u64
+    ns = u64, splits = u64, vobj_new = u64, vobj_mat = u64, fused = u64, vec_loops = u64
   ]
   union SlotVal = [ val = Val, shape = u32 ]
-  struct Slot = [ kind = u8, tag = u8, src = u8, rep = u8, fresh = u8, u = SlotVal ]
+  struct Slot = [ kind = u8, tag = u8, src = u8, rep = u8, fresh = u8, sloc = u8, u = SlotVal ]
   static_assert(sizeof Slot == 16, "Slot should be 16 bytes")
 
-  struct VClo = [ proto_id = u16, nupv = u8, used = u8, upv = arr Slot 8 ]
+  struct VObj = [ proto_id = u16, n = u8, used = u8, kind = u8, stk = u8, el = arr Slot 8 ]
   struct KShape = [ obj = u64, shape = u32 ]
   struct IFrame = [
     ret_pc = u32, call_pc = u32, proto = ptr Proto, bias = u8, clo_slot = u8, vspill = u8,
-    clo_vclo = i8, ret_dst = i8, ret_depth = u8, wsave = u8,
-    smask = u8, cmask = u8, nsave = u8, sslot = arr u8 8, clo_const = Val,
-    loc = arr Slot 64, saved = arr Slot 8
+    clo_vobj = i8, ret_dst = i8, ret_depth = u8,
+    smask = u8, vmask = u8, sslot = arr u8 8, home = arr u8 8, clo_const = Val,
+    loc = arr Slot 16, saved = arr Slot 8
   ]
   struct JitState = [
-    s = arr Slot 11, loc = arr Slot 64, ret = arr Slot 8,
-    depth = u8, sloc = arr u8 11, idepth = u8, bias = u8, vspill = u8,
-    entry = u8, clo_slot = u8, nksh = u8, nvclos = u8,
-    clo_vclo = i8, last_nrets = i8,
+    s = arr Slot 11, v = arr Slot 8, ret = arr Slot 8,
+    home = arr u8 8,
+    depth = u8, idepth = u8, bias = u8, vspill = u8,
+    entry = u8, clo_slot = u8, nksh = u8, nvobjs = u8,
+    clo_vobj = i8, last_nrets = i8,
     ksh = arr KShape 8, clo_const = Val, proto = ptr Proto, pc = u32,
-    vclos = arr VClo 8, istack = arr IFrame 4
+    loc = arr Slot 64,
+    vobjs = arr VObj 8, istack = arr IFrame 8
   ]
   struct StubInfo = [
     kind = u8, nsites = u8, aux = u8, aux2 = u8,
     code = ptr u8, result = ptr u8, site0 = Site, more_sites = ptr Site,
-    entry_proto = ptr Proto, aux_val = Val, js = JitState
+    entry_proto = ptr Proto, aux_val = Val, vhead = ptr void, js = JitState
   ]
   fun pending_fields () =
     let fs = [ [ name = "id", val = int ], [ name = "pc", val = u32 ], [ name = "hv", val = arr u64 9 ] ]
@@ -87,12 +95,23 @@ fun emit_ctx () = c.within do
     fs
   end
   struct PendingOp = pending_fields ()
+  struct VHead = [
+    addr = ptr u8,
+    head_stub = ptr void,
+    head_js = JitState,
+    iv = i8,
+    end_r = i8,
+    end_k = i32,
+    done = u8,
+    nhops = u8,
+    hops = arr PendingOp 12
+  ]
   struct Ctx = [
     js = ptr JitState, peek = ptr (const Val), force_dbl = int,
     pre = JitState, bail = ptr StubInfo, ovf = ptr StubInfo,
     ended = int, jumped = int, block_start = int
   ]
-  struct CodeSpan = [ lo = uintptr, hi = uintptr, n = u8, frames = arr FrameLoc 5 ]
+  struct CodeSpan = [ lo = uintptr, hi = uintptr, n = u8, frames = arr FrameLoc 9 ]
   struct ProfRec = [
     ip = ptr (const u64), next_ip = ptr (const u64), id = int, prev_idx = i32,
     is_leader = u8, hits = u64, fall_hits = u64, fall2_hits = u64
@@ -126,6 +145,7 @@ fun emit_ctx () = c.within do
 
   export var int jit_nofacts     = 0
   export var int jit_nosuper     = 0
+  export var int jit_novec       = 0
   export var int jit_profile     = 0
   export var int jit_tier        = 0
   export var int jit_trace       = 0
@@ -155,17 +175,24 @@ fun emit_ctx () = c.within do
     micro_int_cur = ptr u8, micro_int_end = ptr u8,
     sites = arr Site 16, nsites = int,
     main_tls_base = uintptr,
-    ubuf = arr PendingOp 8, unbuf = int,
+    ubuf = arr PendingOp 64, uhead = int, unbuf = int,
     edge_live = u8, edge_llive = u64, edge_rlive = u8,
     code_spans = CodeSpans,
     cur_pc = u32,
-    cur_frames_n = u8, cur_frames_skip_top = u8, cur_frames = arr FrameLoc 5,
-    err_frames_n = u8, err_frames = arr FrameLoc 5,
+    cur_frames_n = u8, cur_frames_skip_top = u8, cur_frames = arr FrameLoc 9,
+    err_frames_n = u8, err_frames = arr FrameLoc 9,
     prof_recs = ProfRecs,
     prof_total = u64,
     prof_last_next = ptr (const u64),
     prof_last_idx = i32,
-    prof_last_fell = int
+    prof_last_fell = int,
+    has_avx2 = int,
+    vh_pend_active = int, vh_pend_nops = int, vh_pend_addr = ptr u8, vh_pend_stub = ptr StubInfo,
+    vh_pend_js = JitState,
+    vh_pend_ops = arr PendingOp 12,
+    vrec_active = int, vrec_ok = int, vrec_n = int, vrec_vh = ptr VHead, vrec_wait_stub = ptr StubInfo,
+    vrec = arr PendingOp 64,
+    vec_entry = ptr u8
   ]
 
   var pthread_mutex_t g_jit_mu = PTHREAD_MUTEX_INITIALIZER
@@ -227,6 +254,7 @@ fun emit_ctx () = c.within do
   end
 
   raw.decl "static void ubuf_flush(void);"
+  raw.decl "static uint8_t* vec_try_emit(VHead* vh);"
 
   fun copy_frames_to js dst_n dst_arr =
     var u8 idep = js.idepth

@@ -1,0 +1,11 @@
+-- The closure stays live in a bank register while a stack copy escapes into a table.
+fun test(seed) =
+  let f = fun () do seed end
+  let obj = [f = f]
+  print (f ())
+  print (obj.f ())
+  print (f == obj.f)
+end
+
+test 42
+

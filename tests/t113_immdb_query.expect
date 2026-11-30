@@ -1,0 +1,7 @@
+persisted:5000:chunks=3
+q1:vec_agg:cols=2(views,rev):n=5000:v=243834.0:rev=1637996.25:eq=true:src=true
+q2:fused_agg:cols=4:params=3:na=950:nb=377:eq=true
+q3:group_dense:grps=6:k0=0:626:24:eq=true
+q4:group_hash:grps=25:g0=0:200:g24=24:200:eq=true
+q5:select:len=7:r0=95.0,19,997.5:eq=true
+schema:833:after_drop=0

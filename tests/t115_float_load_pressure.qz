@@ -1,0 +1,13 @@
+-- All five float-capable bank registers are occupied at test's entry.
+fun test(g, a, b, c, d) =
+  let x = g[0]
+  let y = g[1]
+  print (x + y)
+  print (a + b + c + d)
+end
+
+let g = grow.f64 2
+g[0] = 1.25
+g[1] = 2.5
+fun run () = test(g, 1, 2, 3, 4)
+run ()

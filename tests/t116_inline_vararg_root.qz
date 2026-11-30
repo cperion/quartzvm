@@ -1,0 +1,13 @@
+-- Packing an inline vararg list must keep its virtual closure arguments live.
+fun call_one(xs...) =
+  let f = xs[0]
+  f ()
+end
+
+fun run(invoke, x) =
+  let f = fun () do x + 1 end
+  let value = invoke(f)
+  value + 10
+end
+
+print (run(call_one, 31))

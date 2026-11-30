@@ -20,6 +20,7 @@ typedef uint64_t Val;
 #define VM_PASS     fp, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS
 #define VM_IARGS    Val* fp, const uint64_t* ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, VM_FARGS
 #define VM_IPASS    fp, ip, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS
+extern TLS_LE Val g_vsave[2];
 typedef struct GcRoots GcRoots;
 struct GcRoots {
   Val *regs;
@@ -114,14 +115,16 @@ enum {
 };
 enum {
   OF_LARGE = 1,
-  OF_IMMORTAL = 2
+  OF_IMMORTAL = 2,
+  OF_S0 = 4,
+  OF_S1 = 8
 };
 typedef struct ObjHeader ObjHeader;
 struct ObjHeader {
   uint8_t type;
   uint8_t mark;
   uint8_t flags;
-  uint8_t _pad;
+  uint8_t sdepth;
   uint32_t aux;
 };
 #define OBJ_INIT(hp, ty, ax) (*(uint64_t*)(hp) = (uint64_t)(ty) | ((uint64_t)(hp)->flags << 16) | ((uint64_t)(uint32_t)(ax) << 32))
@@ -199,6 +202,7 @@ typedef struct ProtoHead ProtoHead;
 struct ProtoHead {
   void *entry;
   uint8_t nargs;
+  uint8_t vararg;
 };
 typedef struct VmGlobals VmGlobals;
 struct VmGlobals {
@@ -229,6 +233,7 @@ _Static_assert(offsetof(ObjGrow, cap) == 28, "ObjGrow.cap offset");
 _Static_assert(offsetof(ObjGrow, buf) == 32, "ObjGrow.buf offset");
 _Static_assert(offsetof(ProtoHead, entry) == 0, "ProtoHead.entry offset");
 _Static_assert(offsetof(ProtoHead, nargs) == 8, "ProtoHead.nargs offset");
+_Static_assert(offsetof(ProtoHead, vararg) == 9, "ProtoHead.vararg offset");
 _Static_assert(offsetof(VmGlobals, shape_epoch) == 44, "VmGlobals.shape_epoch offset");
 _Static_assert(offsetof(CStructMeta, cid) == 0, "CStructMeta.cid offset");
 _Static_assert(offsetof(CStructMeta, size) == 4, "CStructMeta.size offset");
@@ -236,6 +241,7 @@ _Static_assert(offsetof(CStructMeta, meta) == 16, "CStructMeta.meta offset");
 extern TLS_LE VmGlobals g_vm;
 extern TLS_LE AllocState g_alloc;
 extern TLS_LE AllocState g_sstk[2];
+extern TLS_LE uint32_t g_sdepth[2];
 extern TLS_LE uint8_t g_is_actor;
 extern TLS_LE Val g_r7;
 extern int gc_audit;
@@ -258,6 +264,7 @@ Val vm_check_type(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_is_type(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_iter_init(Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 __attribute__((noreturn)) void vm_error_actor_global(void);
+Val vm_call_cfunc(void *, uint32_t, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_concat_fold(Val, Val);
 Val vm_cstruct_call(ObjActor *, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_grow_geti(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);

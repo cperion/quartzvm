@@ -34197,3 +34197,366 @@ Val VM_CC st_BOX_PTR_SET_FIELD_ADD__t2__t1(VM_ARGS) {
 Val VM_CC st_BOX_PTR_SET_FIELD_ADD__t2__t2(VM_ARGS) {
   t2 = V_PTRBASE | t2; ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
 }
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r0__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r0; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r1__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r1; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r2__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r2; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r3__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r3; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r4__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r4; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r5__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r5; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r6__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r6; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__r7__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)r7; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t0__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t0; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t1__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t1; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__r0(VM_ARGS) {
+  r0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__r1(VM_ARGS) {
+  r1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__r2(VM_ARGS) {
+  r2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r2; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__r3(VM_ARGS) {
+  r3 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r3; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__r4(VM_ARGS) {
+  r4 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r4; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__r5(VM_ARGS) {
+  r5 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r5; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__r6(VM_ARGS) {
+  r6 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r6; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__r7(VM_ARGS) {
+  r7 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = r7; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__t0(VM_ARGS) {
+  t0 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = t0; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__t1(VM_ARGS) {
+  t1 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = t1; o->h.aux = BU; NEXT();
+}
+Val VM_CC st_MOV_IMM_SET_FIELD_ADD__t2__t2(VM_ARGS) {
+  t2 = K64(); ObjTable* o = (ObjTable*)(uintptr_t)t2; *(Val*)((char*)o + (intptr_t)HOLE_A) = t2; o->h.aux = BU; NEXT();
+}

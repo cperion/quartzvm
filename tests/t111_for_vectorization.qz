@@ -1,0 +1,212 @@
+-- t111_for_vectorization.qz — Unified `for` iterator/fold + affine indexing vectorization tests
+
+fun zip(a, b) =
+  let n = if a.len < b.len then a.len else b.len end
+  fun i do if i < n then i + 1, a[i], b[i] end end, 0
+end
+
+fun izip(a, b) =
+  let n = if a.len < b.len then a.len else b.len end
+  fun i do if i < n then i + 1, i, a[i], b[i] end end, 0
+end
+
+fun slice(a, off, n) =
+  fun i do if i < n then i + 1, a[off + i] end end, 0
+end
+
+fun zip_slice(a, off, b, n) =
+  fun i do if i < n then i + 1, a[off + i], b[i] end end, 0
+end
+
+fun zip_slice2(A, o1, B, o2, n) =
+  fun i do if i < n then i + 1, A[o1 + i], B[o2 + i] end end, 0
+end
+
+fun row_dot_off(A, off, B, n) =
+  var acc = 0.0
+  var i = 0
+  for i < n do
+    acc = acc + A[off + i] * B[i]
+    i = i + 1
+  end
+  acc
+end
+
+fun slice_sum_off(A, off, n) =
+  var acc = 0.0
+  for x in slice(A, off, n) do
+    acc = acc + x
+  end
+  acc
+end
+
+fun slice_dot2(A, o1, B, o2, n) =
+  var acc = 0.0
+  for x, y in zip_slice2(A, o1, B, o2, n) do
+    acc = acc + x * y
+  end
+  acc
+end
+
+fun sum_len_f64 a =
+  var s = 0.0
+  var i = 0
+  for i < a.len do
+    s = s + a[i]
+    i = i + 1
+  end
+  s
+end
+
+fun fold_f64 a =
+  for s = 0.0, x in a do s + x end
+end
+
+fun fold_i32 a =
+  for s = 0, x in a do s + x end
+end
+
+fun dot_zip_fold(a, b) =
+  for s = 0.0, x, y in zip(a, b) do s + x * y end
+end
+
+fun dot_zip_mut(a, b) =
+  var dot = 0.0
+  for x, y in zip(a, b) do
+    dot = dot + x * y
+  end
+  dot
+end
+
+fun axpy_izip(c, a, b) =
+  for i, x, y in izip(a, b) do
+    c[i] = x * 2.0 + y
+  end
+end
+
+fun sum_slice_row(A, r, n) =
+  for s = 0.0, x in slice(A, r * n, n) do s + x end
+end
+
+fun dot_slice_direct(A, r, n, B) =
+  var s = 0.0
+  var i = 0
+  for i < n do
+    s = s + A[r * n + i] * B[i]
+    i = i + 1
+  end
+  s
+end
+
+fun dot_zip_slice(A, r, B, n) =
+  for s = 0.0, x, y in zip_slice(A, r * n, B, n) do s + x * y end
+end
+
+fun stencil3(out, a, n) =
+  var i = 1
+  for i < n - 1 do
+    out[i] = 0.25 * a[i - 1] + 0.5 * a[i] + 0.25 * a[i + 1]
+    i = i + 1
+  end
+end
+
+fun recurrence_bad r =
+  var i = 1
+  for i < r.len do
+    r[i] = r[i - 1] + 1.0
+    i = i + 1
+  end
+end
+
+fun mk_f64(n, base, step) =
+  let a = grow.f64 n
+  var i = 0
+  for i < n do a[i] = base + i * step; i = i + 1 end
+  a
+end
+
+fun mk_i32(n, base, step) =
+  let a = grow.i32 n
+  var i = 0
+  for i < n do a[i] = base + i * step; i = i + 1 end
+  a
+end
+
+fun check_sum a =
+  var s = 0.0
+  var i = 0
+  for i < a.len do s = s + a[i]; i = i + 1 end
+  s
+end
+
+for n in [3, 103] do
+  let a = mk_f64(n, 1.0, 0.25)
+  let b = mk_f64(n, 2.0, -0.125)
+  let c = grow.f64 n
+  let ai = mk_i32(n, 3, 2)
+
+  var r_len = 0.0
+  var r_fold = 0.0
+  var r_i32 = 0
+  var r_zf = 0.0
+  var r_zm = 0.0
+  for k = 0:
+    if k < 4 then
+      r_len = sum_len_f64 a
+      r_fold = fold_f64 a
+      r_i32 = fold_i32 ai
+      r_zf = dot_zip_fold(a, b)
+      r_zm = dot_zip_mut(a, b)
+      axpy_izip(c, a, b)
+      k + 1
+    end
+  end
+
+  print ("k:" .. n .. ":" .. r_len .. ":" .. r_fold .. ":" .. r_i32 .. ":" .. r_zf .. ":" .. r_zm .. ":" .. check_sum c)
+
+  -- Affine slice tests (3xN matrix in flat grow)
+  let M = mk_f64(3 * n, 0.5, 0.125)
+  let M2 = mk_f64(3 * n, 2.0, -0.125)
+  var r_sl = 0.0
+  var r_sd = 0.0
+  var r_zs = 0.0
+  for k = 0:
+    if k < 4 then
+      r_sl = sum_slice_row(M, 2, n)
+      r_sd = dot_slice_direct(M, 1, n, b)
+      r_zs = dot_zip_slice(M, 2, b, n)
+      k + 1
+    end
+  end
+  print ("slice:" .. n .. ":" .. r_sl .. ":" .. r_sd .. ":" .. r_zs)
+
+  -- Nested-loop boxed TG_INT affine slice tests (r = 0..7 triggers Version #1 + #2)
+  var nr_rd = 0.0
+  var nr_ss = 0.0
+  var nr_sd = 0.0
+  for r = 0:
+    if r < 8 then
+      let o1 = (r % 3) * n
+      let o2 = ((r + 1) % 3) * n
+      nr_rd = nr_rd + row_dot_off(M, o1, b, n)
+      nr_ss = nr_ss + slice_sum_off(M, o1, n)
+      nr_sd = nr_sd + slice_dot2(M, o1, M2, o2, n)
+      r + 1
+    end
+  end
+  print ("nslice:" .. n .. ":" .. nr_rd .. ":" .. nr_ss .. ":" .. nr_sd)
+
+  -- 1D 3-point stencil (distinct out + alias out === a)
+  let sout = mk_f64(n, 0.0, 0.0)
+  for k = 0:
+    if k < 4 then stencil3(sout, a, n); k + 1 end
+  end
+  let alias = mk_f64(n, 1.0, 0.5)
+  stencil3(alias, alias, n)
+  print ("sten:" .. n .. ":" .. check_sum sout .. ":" .. check_sum alias)
+
+  -- Sequential recurrence negative test (must match --no-vec)
+  let rec = mk_f64(n, 1.0, 0.0)
+  recurrence_bad rec
+  print ("rec:" .. n .. ":" .. rec[0] .. ":" .. rec[n - 1] .. ":" .. check_sum rec)
+end

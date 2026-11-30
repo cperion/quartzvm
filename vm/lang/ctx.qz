@@ -57,17 +57,24 @@ fun emit_lang_ctx () = c.within do
     i = i64, d = f64, line = int, file = cstr, span = u64, negatom = int, sp = int, pre = i32
   ]
 
+  enum SaKind = [ SAK_NONE = 0, SAK_STR = 1, SAK_GROW = 2, SAK_STR_NS = 3 ]
+  enum SaBuiltin = [
+    SABI_NONE = 0, SABI_GROW_EMPTY = 1, SABI_GROW_U8 = 2, SABI_GROW_I32 = 3, SABI_GROW_F64 = 4,
+    SABI_GROW_VAL = 5, SABI_STR_NEW = 6, SABI_STR = 7, SABI_CONCAT = 8,
+    SABI_SUB = 9, SABI_TAIL = 10, SABI_LOWER = 11, SABI_UPPER = 12
+  ]
+
   struct SaLink = [ site = i32, next = i32 ]
 
   struct Var = [
     name = arr char 48, fn = i32, kind = int,
-    home = int, idx = int,
+    vreg = i32, p_reg = i8, s_slot = i16,
     is_var = int, boxed = int, worded = int, selfref = int, is_open = u8,
     sfn = i32, cval = Val, decl_span = u64,
     top = int, is_float = u8,
     type = i32, gname = arr char 48, next = i32,
     seq = int, pv = i32,
-    sa_gen = int, sa_sc = int, sa_head = i32
+    sa_gen = int, sa_sc = int, sa_head = i32, sa_ty = u8, sa_fn = i32
   ]
 
   struct Node = [
@@ -80,9 +87,9 @@ fun emit_lang_ctx () = c.within do
     voff = i32, nvars = int,
     ivoff = i32, nivars = int,
     step_var = i32, st_var = i32,
-    hc = i8, nd = i8, eff = i8, mc = i8,
+    hc = i8, nd = i8, eff = i8,
     packed = u8,
-    sa_gen = int, sa_site = u8, sa_k = u8, sa_esc = u8, sa_ret = u8, sa_out = u8, sa_tc = u8, sa_sc = int
+    sa_gen = int, sa_site = u8, sa_k = u8, sa_esc = u8, sa_ret = u8, sa_out = u8, sa_tc = u8, sa_ty = u8, sa_bi = u8, sa_sc = int
   ]
 
   struct Upv = [ in_local = int, is_self = int, orig = i32, src_var = i32, src_idx = int ]
@@ -102,7 +109,7 @@ fun emit_lang_ctx () = c.within do
     ret_type = i32, openvar = i32,
     parent = i32, curry = i32, self = i32,
     upvs = Upvs,
-    fid = int, maxL = int, ntemp = int, maxtemp = int, sd = int, done = int,
+    fid = int, scope_cur = int, scope_max = int, sd = int, done = int,
     is_main = int, is_lambda = int, vararg = int, is_defer = int,
     overs = Ids,
     over_last = i32, over_lbl = int,
@@ -115,6 +122,7 @@ fun emit_lang_ctx () = c.within do
     origin = i32,
     sa_state = int, sa_gen = int, sa_pesc = arr u8 8, sa_pn = arr i32 8, sa_builds = int,
     sa_D = int, sa_ver = arr i32 3, sa_on = int,
+    sa_un = arr i32 16, sa_uesc = arr u8 16, sa_ret_ty = u8,
     sa_nsc = int, sa_scpar = arr u8 256, sa_need = arr u8 256,
     sa_nopen = int, sa_open = arr int 64
   ]
@@ -330,7 +338,7 @@ fun emit_lang_ctx () = c.within do
     p.vr = NO_ID; p.proto = NO_ID
     p.a = NO_ID; p.b = NO_ID; p.c_ = NO_ID
     p.step_var = NO_ID; p.st_var = NO_ID
-    p.hc = i8 (-1); p.nd = i8 (-1); p.eff = i8 (-1); p.mc = i8 (-1)
+    p.hc = i8 (-1); p.nd = i8 (-1); p.eff = i8 (-1)
     id
   end
 
@@ -465,6 +473,7 @@ fun emit_lang_ctx () = c.within do
       f.file = L.toks[L.pos].file; f.line = L.toks[L.pos].line; f.decl_span = L.toks[L.pos].span
     end
     for i in range(0, 8) do f.params[i] = NO_ID; f.sa_pn[i] = NO_ID end
+    for i in range(0, 16) do f.sa_un[i] = NO_ID end
     for i in range(0, 3) do f.sa_ver[i] = NO_ID end
     f.body = NO_ID; f.ret_type = NO_ID; f.openvar = NO_ID
     f.parent = NO_ID; f.curry = NO_ID; f.self = NO_ID
@@ -501,7 +510,8 @@ fun emit_lang_ctx () = c.within do
     let v = L.vars:alloc ()
     snprintf(v.name, 48, "%s", cstr nm)
     v.fn = L.cur; v.kind = int kind; v.next = L.scope; L.scope = vid
-    v.sfn = NO_ID; v.type = NO_ID; v.pv = NO_ID; v.sa_head = NO_ID
+    v.vreg = NO_ID; v.p_reg = i8 (-1); v.s_slot = i16 0
+    v.sfn = NO_ID; v.type = NO_ID; v.pv = NO_ID; v.sa_head = NO_ID; v.sa_fn = NO_ID
     let bline = select(L.pos >= 0 and L.pos < int (L.toks.len), L.toks[L.pos].line, 0)
     v.decl_span = tok_span_for bline
     L.nbound = L.nbound + 1; v.seq = L.nbound
@@ -676,6 +686,11 @@ fun emit_lang_ctx () = c.within do
     TK_EOF = TK_EOF, TK_NL = TK_NL, TK_ID = TK_ID, TK_META = TK_META, TK_KW = TK_KW,
     TK_INT = TK_INT, TK_NUM = TK_NUM, TK_STR = TK_STR, TK_OP = TK_OP,
     V_LOCAL = V_LOCAL, V_GLOBAL = V_GLOBAL, V_NONE = V_NONE,
+    SAK_NONE = SAK_NONE, SAK_STR = SAK_STR, SAK_GROW = SAK_GROW, SAK_STR_NS = SAK_STR_NS,
+    SABI_NONE = SABI_NONE, SABI_GROW_EMPTY = SABI_GROW_EMPTY, SABI_GROW_U8 = SABI_GROW_U8,
+    SABI_GROW_I32 = SABI_GROW_I32, SABI_GROW_F64 = SABI_GROW_F64, SABI_GROW_VAL = SABI_GROW_VAL,
+    SABI_STR_NEW = SABI_STR_NEW, SABI_STR = SABI_STR, SABI_CONCAT = SABI_CONCAT,
+    SABI_SUB = SABI_SUB, SABI_TAIL = SABI_TAIL, SABI_LOWER = SABI_LOWER, SABI_UPPER = SABI_UPPER,
     BOP_BC = BOP_BC,
     NO_ID = NO_ID,
     Tok = Tok, SaLink = SaLink, Var = Var, Node = Node, Upv = Upv, Fn = Fn,

@@ -1,0 +1,79 @@
+-- t107_obs_salsa.qz: @.obs diagnostics, completion, hover, spread goto-def, references, symbols, Salsa incremental cache, jit_shapes
+
+let FPATH = "tests/__obs_mem.qz"
+
+-- 1-based lines:
+-- 1: fun foo a = a + 1
+-- 2: let base = [ alpha = 10 ]
+-- 3: let ext = [ ..base, beta = 20 ]
+-- 4: fun bar x =
+-- 5:   let r = ext.alpha + foo x
+-- 6:   r + ext.beta
+-- 7: end
+let src1 = "fun foo a = a + 1\nlet base = [ alpha = 10 ]\nlet ext = [ ..base, beta = 20 ]\nfun bar x =\n  let r = ext.alpha + foo x\n  r + ext.beta\nend\n"
+
+@.obs.set_file(FPATH, src1)
+let ds1 = @.obs.check FPATH
+print ("diags1=" .. str (ds1.len))
+
+let syms = @.obs.symbols FPATH
+var saw_foo = false
+var saw_bar = false
+var saw_base = false
+for s in syms do
+  if s.name == "foo" and s.kind == "fn" then saw_foo = true end
+  if s.name == "bar" and s.kind == "fn" then saw_bar = true end
+  if s.name == "base" then saw_base = true end
+end
+print ("syms=" .. str saw_foo .. "," .. str saw_bar .. "," .. str saw_base)
+
+-- Spread goto_def: line 5 col 15 is `ext.alpha` -> jumps to line 2 (`let base = [ alpha = 10 ]`)
+let gd = @.obs.goto_def(FPATH, 5, 15)
+print ("goto_def_ok=" .. str (gd != nil and gd.line == 2))
+
+-- Hover on `ext.alpha` line 5 col 15
+let hv = @.obs.hover(FPATH, 5, 15)
+print ("hover_ok=" .. str (hv != nil and hv.text.len > 0))
+
+-- References on `alpha` via `ext.alpha` line 5 col 15
+let refs = @.obs.references(FPATH, 5, 15)
+print ("refs_ok=" .. str (refs != nil and refs.len >= 2))
+
+-- Completion on `ext.` inside `bar` at line 6 col 7 (across spread!)
+let src_comp = "fun foo a = a + 1\nlet base = [ alpha = 10 ]\nlet ext = [ ..base, beta = 20 ]\nfun bar x =\n  let r = ext.alpha + foo x\n  ext.\nend\n"
+@.obs.set_file(FPATH, src_comp)
+let comp = @.obs.complete(FPATH, 6, 7)
+var has_alpha = false
+var has_beta = false
+for c in comp do
+  if c.label == "alpha" then has_alpha = true end
+  if c.label == "beta" then has_beta = true end
+end
+print ("comp=" .. str has_alpha .. "," .. str has_beta)
+
+-- Salsa incremental cache test: edit `bar` while keeping `foo` unchanged
+@.obs.set_file(FPATH, src1)
+let _c0 = @.obs.check FPATH
+let st0 = @.obs.stats ()
+
+let src2 = "fun foo a = a + 1\nlet base = [ alpha = 10 ]\nlet ext = [ ..base, beta = 20 ]\nfun bar x =\n  let r = ext.alpha + foo x\n  r + ext.beta + 1\nend\n"
+@.obs.set_file(FPATH, src2)
+let ds2 = @.obs.check FPATH
+let st1 = @.obs.stats ()
+print ("salsa_hit=" .. str (ds2.len == 0 and st1.fn_hits > st0.fn_hits and st1.top_misses > st0.top_misses))
+
+-- Top hit on repeated check without changes
+let _c1 = @.obs.check FPATH
+let st2 = @.obs.stats ()
+print ("top_hit=" .. str (st2.top_hits > st1.top_hits))
+
+-- Diagnostic check on broken code
+let src_err = "fun bad () = unknown_xyz + 1\n"
+@.obs.set_file(FPATH, src_err)
+let ds_err = @.obs.check FPATH
+print ("err_diag=" .. str (ds_err.len > 0 and ds_err[0].sev == 1))
+
+let shapes = @.obs.jit_shapes ()
+print ("shapes_is_grow=" .. str (shapes is grow))
+
+@.obs.drop_file FPATH

@@ -19,12 +19,10 @@ c.unit control = do
 
   struct NlRec = forward
   complete NlRec [
-    token        = Val,
-    defers       = Val,
-    v            = Val,
-    target       = Val,
+    vals         = arr Val 4,   -- 0=token, 1=defers, 2=v, 3=target
     trap         = int,
     sstk         = arr (ptr u8) 2,
+    sdepth       = arr u32 2,
     cstk         = arr CStackMark 2,
     entry_unw    = ptr UnwindNode,
     prev_jmp     = ptr jmp_buf,
@@ -52,11 +50,8 @@ c.unit control = do
     nl_top = (ptr NlRec) p
   end
 
-  fun nl_enter(rec, token, defers, trap) = c.within do
-    let rv = rec; let tv = token; let dv = defers; let trv = trap
-    memset(rv, 0, sizeof NlRec)
-    rv.token        = tv
-    rv.defers       = dv
+  fun nl_enter(rec, trap) = c.within do
+    let rv = rec; let trv = trap
     rv.trap         = trv
     rv.cf           = g_vm.cf
     rv.roots        = gc_roots_mark ()
@@ -67,6 +62,7 @@ c.unit control = do
     rv.cstk[0]      = cstk_mark 0
     rv.cstk[1]      = cstk_mark 1
     gc_sstack_mark (rv.sstk)
+    gc_sdepth_mark (rv.sdepth)
     rv.sym          = sym_nl_save ()
     rv.prev         = nl_top
     nl_top          = rv
@@ -82,17 +78,23 @@ c.unit control = do
     set_ref(g_r7, rv.r7)
     set_ref(t_errjmp, rv.prev_jmp)
     set_ref(t_err_unw, rv.prev_err_unw)
-    gc_sstack_reset (rv.sstk)
     nl_top    = rv.prev
     sym_nl_restore (rv.sym)
+    nil
+  end
+
+  fun nl_restore_sstack rec = c.within do
+    let rv = rec
+    gc_sstack_reset (rv.sstk)
+    gc_sdepth_reset (rv.sdepth)
     nil
   end
 
   fun nl_pending rec = c.within do
     let rv = rec
     var int p = 0
-    if is_obj (rv.defers) OBJ_GROW then
-      if (as_ptr ObjGrow (rv.defers)).len > 0 then p = 1 end
+    if is_obj (rv.vals[1]) OBJ_GROW then
+      if (as_ptr ObjGrow (rv.vals[1])).len > 0 then p = 1 end
     end
     p
   end
@@ -100,10 +102,10 @@ c.unit control = do
   noreturn static fun nl_unwind(token: Val, v: Val): void =
     var (ptr NlRec) r = nl_top
     for r != null do
-      var int stop = int (r.trap != 0 or r.token == token)
+      var int stop = int (r.trap != 0 or r.vals[0] == token)
       if stop == 0 then stop = nl_pending r end
       if stop != 0 then
-        r.v = v; r.target = token
+        r.vals[2] = v; r.vals[3] = token
         vm_longjmp(ref (r.jb), r.entry_unw, 1)
       end
       r = r.prev
@@ -111,23 +113,24 @@ c.unit control = do
     vm_error "return from a function that has already returned"
   end
 
-  fun nl_run_defers(defers, keep0, keep1, r) = c.within do
-    let dv = defers; let k0 = keep0; let k1 = keep1; let rv = r
-    if is_obj dv OBJ_GROW then
-      var (arr Val 3) keep = [ k0, k1, dv ]
-      var GcRoots kr = [ regs = keep, mask = 7, fp = null, extent = 0, rawmask = 0, prev = null ]
-      with_root (ref kr):
-        let saved_n = g_vm.nrets
-        var (arr Val 8) saved_rets = undef
-        memcpy(saved_rets, g_vm.rets, sizeof saved_rets)
-        let g = as_ptr ObjGrow dv
-        for g.len > 0 do
-          let f = grow_geti_raw(keep[2], mk_int (i32 (g.len - 1)), null)
-          g.len = g.len - 1
+  fun nl_run_defers(defers_slot, r) = c.within do
+    let ds = defers_slot; let rv = r
+    if is_obj (ds[0]) OBJ_GROW then
+      let saved_n = g_vm.nrets
+      let nkeep = select(saved_n <= u32 8, saved_n, u32 8)
+      var (arr Val 8) saved_rets = zero
+      if nkeep > u32 0 then memcpy(saved_rets, g_vm.rets, usize nkeep * sizeof Val) end
+      var GcRoots sr = [ regs = saved_rets, mask = u32 255, fp = null, extent = 0, rawmask = 0, prev = null ]
+      with_root (ref sr):
+        for (as_ptr ObjGrow (ds[0])).len > u32 0 do
+          let g = as_ptr ObjGrow (ds[0])
+          let idx = i32 (g.len - u32 1)
+          let f = grow_geti_raw(ds[0], mk_int idx, null)
+          g.len = u32 idx
           if is_obj f OBJ_CLOSURE then vm_call_closure(as_ptr ObjClosure f, null, 0, rv) end
         end
         g_vm.nrets = saved_n
-        memcpy(g_vm.rets, saved_rets, sizeof saved_rets)
+        if nkeep > u32 0 then memcpy(g_vm.rets, saved_rets, usize nkeep * sizeof Val) end
         nil
       end
     end
@@ -136,19 +139,34 @@ c.unit control = do
 
   static fun vm_scope_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
-    var NlRec rec = undef
-    nl_enter(ref rec, a[0], a[1], 0)
-    if setjmp (rec.jb) == 0 then
-      let res = vm_call_closure(as_ptr ObjClosure (a[2]), null, 0, r)
-      nl_top = rec.prev
-      nl_run_defers(rec.defers, res, V_NIL, r)
-      return res
+    var NlRec rec = zero
+    rec.vals[0] = a[0]
+    rec.vals[1] = a[1]
+    rec.vals[2] = V_NIL
+    rec.vals[3] = V_NIL
+    var Val out = V_NIL
+    var GcRoots nr = [ regs = rec.vals, mask = u32 15, fp = null, extent = 0, rawmask = 0, prev = null ]
+    with_root (ref nr):
+      nl_enter(ref rec, 0)
+      if setjmp (rec.jb) == 0 then
+        rec.vals[2] = vm_call_closure(as_ptr ObjClosure (a[2]), null, 0, r)
+        nl_top = rec.prev
+        nl_run_defers(ref (rec.vals[1]), r)
+        out = rec.vals[2]
+      else
+        nl_restore (ref rec)
+        nl_run_defers(ref (rec.vals[1]), r)
+        nl_restore_sstack (ref rec)
+        if rec.vals[3] == rec.vals[0] then
+          g_vm.nrets = 1
+          out = rec.vals[2]
+        else
+          nl_unwind(rec.vals[3], rec.vals[2])
+        end
+      end
+      nil
     end
-    nl_restore (ref rec)
-    nl_run_defers(rec.defers, rec.v, rec.target, r)
-    if rec.target == rec.token then g_vm.nrets = 1; return rec.v end
-    nl_unwind(rec.target, rec.v)
-    V_NIL
+    out
   end
 
   static fun vm_return_to_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -162,23 +180,33 @@ c.unit control = do
     if not (is_obj (a[0]) OBJ_CLOSURE) then
       vm_error("@.trap_return: expected closure, got %s", val_type_name (a[0]))
     end
-    var NlRec rec = undef
-    nl_enter(ref rec, V_NIL, V_NIL, 1)
-    var Val res = V_NIL
+    var NlRec rec = zero
+    rec.vals[0] = V_NIL
+    rec.vals[1] = V_NIL
+    rec.vals[2] = a[1]
+    rec.vals[3] = V_NIL
     var int returned = 0
-    if setjmp (rec.jb) == 0 then
-      var (arr Val 1) arg = [ a[1] ]
-      res = vm_call_closure(as_ptr ObjClosure (a[0]), arg, 1, r)
-      nl_top = rec.prev
-    else
-      nl_restore (ref rec)
-      res = rec.v; returned = 1
+    var Val out = V_NIL
+    var GcRoots nr = [ regs = rec.vals, mask = u32 15, fp = null, extent = 0, rawmask = 0, prev = null ]
+    with_root (ref nr):
+      nl_enter(ref rec, 1)
+      if setjmp (rec.jb) == 0 then
+        rec.vals[2] = vm_call_closure(as_ptr ObjClosure (a[0]), ref (rec.vals[2]), 1, r)
+        nl_top = rec.prev
+      else
+        nl_restore (ref rec)
+        nl_restore_sstack (ref rec)
+        returned = 1
+      end
+      let t = table_new_unrooted ()
+      rec.vals[3] = mk_ptr t
+      vm_set_field(as_ptr ObjTable (rec.vals[3]), "returned", select(returned != 0, V_TRUE, V_FALSE))
+      vm_set_field(as_ptr ObjTable (rec.vals[3]), "value", rec.vals[2])
+      g_vm.nrets = 1
+      out = rec.vals[3]
+      nil
     end
-    let t = table_new_unrooted ()
-    vm_set_field(t, "returned", select(returned != 0, V_TRUE, V_FALSE))
-    vm_set_field(t, "value", res)
-    g_vm.nrets = 1
-    mk_ptr t
+    out
   end
 
   fun apply_arg(self, nself, a, nfront, lst, i) = c.within do
@@ -194,7 +222,7 @@ c.unit control = do
     res
   end
 
-  static fun vm_apply_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  export fun vm_apply_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
     if n < 2 then vm_error "@.apply: needs a function and a list" end
     var Val f = a[0]
     let lst = a[n - 1]
@@ -293,6 +321,7 @@ c.unit control = do
     for i in range(u32 0, nf) do
       table_set_raw(ref dstv, shape_field_sym(sh, int i), slot_of src i, r)
     end
+    if obs_active () != 0 then obs_copy_origins(uintptr (as_hdr dstv), uintptr src) end
     let smeta = shape_meta sh
     if smeta != null then table_set_raw(ref dstv, SYM_META, mk_ptr smeta, r) end
     V_NIL

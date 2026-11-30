@@ -1,0 +1,16 @@
+{
+  "nextId": 2,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Diagnose residual JIT test failures",
+      "description": "Reproduce t105 and t112 with focused runs, trace failure mechanisms, report without repo edits.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796054971020,
+      "updatedAt": 1796055583490
+    }
+  ]
+}

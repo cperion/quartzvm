@@ -18,8 +18,11 @@ fun emit_lang_lower () = c.within do
     if v == NO_ID then return end
     if is_float_expr init != 0 then vr(v).is_float = u8 1 end
     let inp = nd init
-    if vr(v).is_var == 0 and vr(v).kind != V_NONE and inp.k == N_FN and fn_of(inp.proto).state == 2 and fn_of(inp.proto).upvs.len == i32 0 then
-      vr(v).kind = V_NONE; vr(v).sfn = inp.proto; return
+    if vr(v).is_var == 0 and inp.k == N_FN and fn_of(inp.proto).state == 2 then
+      vr(v).sa_fn = inp.proto
+      if vr(v).kind != V_NONE and fn_of(inp.proto).upvs.len == i32 0 then
+        vr(v).kind = V_NONE; vr(v).sfn = inp.proto; return
+      end
     end
     declare_global v
   end

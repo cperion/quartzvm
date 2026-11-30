@@ -36,6 +36,7 @@ c.unit diag = do
   var (ptr SrcFile) g_srcs     = null
   var u32 g_nsrcs              = 0
   var u32 g_src_ready          = 0
+  var u64 g_src_epoch          = u64 1
 
   var Diags g_diags            = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
   var int   g_collecting       = 0
@@ -112,10 +113,13 @@ c.unit diag = do
       sfv.len = lv
       sfv.content_hash = h
       sfv.rev = sfv.rev + u32 1
+      g_src_epoch = g_src_epoch + u64 1
     end
     sfv.is_overlay = ov
     nil
   end
+
+  export fun src_epoch(): u64 = g_src_epoch
 
   export fun src_intern_path(path: cstr): u16 =
     if path == null or path[0] == char 0 or strcmp(path, "<input>") == 0 then return u16 0 end
@@ -287,6 +291,28 @@ c.unit diag = do
     if out_col != null then out_col[0] = col end
     if out_end_col != null then out_end_col[0] = ecol end
     sf.path
+  end
+
+  export fun src_pos_to_off(fid: u16, line: u32, col: u32): u32 =
+    let n = atomic.load_acq g_nsrcs
+    if fid == u16 0 or u32 fid >= n then return u32 0 end
+    let sf = ref (g_srcs[fid])
+    if sf.data == null and sf.is_overlay == u8 0 and sf.path != null and sf.path[0] != char "<" then
+      let _ = src_load_disk (sf.path)
+      raw.stmt ("(void)" .. _._c .. ";")
+    end
+    with_lock (ref g_src_mu):
+      ensure_line_offs_locked sf
+    end
+    if sf.line_offs == null or sf.nlines == u32 0 then return u32 0 end
+    let ln = select(line > u32 0, select(line <= sf.nlines, line, sf.nlines), u32 1)
+    let lstart = sf.line_offs[ln - u32 1]
+    var u32 lend = select(ln < sf.nlines, sf.line_offs[ln] - u32 1, sf.len)
+    if lend > lstart and sf.data[lend - u32 1] == char 13 then lend = lend - u32 1 end
+    let c0 = select(col > u32 0, col - u32 1, u32 0)
+    var u32 off = lstart + c0
+    if off > lend then off = lend end
+    off
   end
 
   -- ==========================================================================
@@ -540,6 +566,7 @@ c.unit diag = do
         sf.is_overlay = u8 0
         if sf.data != null then free (sf.data); sf.data = null; sf.len = u32 0 end
         if sf.line_offs != null then free (sf.line_offs); sf.line_offs = null; sf.nlines = u32 0 end
+        g_src_epoch = g_src_epoch + u64 1
       end
     end
     V_NIL

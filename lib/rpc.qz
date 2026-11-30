@@ -1,0 +1,77 @@
+-- lib/rpc.qz — JSON-RPC 2.0 `Content-Length` Stdio Framing
+
+import lib.json
+import lib.str
+
+let rpc = (fun () do
+  fun read_exact(inp, n) =
+    let buf = string:new ()
+    for buf.len < n do
+      let need = n - buf.len
+      let r = inp:read need
+      if not (r:is_ok) then return nil end
+      let chunk = r:unwrap
+      if chunk == nil or chunk.len == 0 then return nil end
+      buf:put chunk
+    end
+    buf
+  end
+
+  fun read_msg inp =
+    var clen = -1
+    var saw_header = false
+    var done = false
+    for not done do
+      let lr = inp:read_line ()
+      if not (lr:is_ok) then return nil end
+      let line = lr:unwrap
+      if line == nil then return nil end
+      let trimmed = strings.trim line
+      if trimmed.len == 0 then
+        if saw_header then done = true end
+      else
+        saw_header = true
+        let lo = trimmed:lower
+        if lo:starts_with "content-length:" then
+          clen = (strings.trim (trimmed:sub(15, trimmed.len - 15))):to_int
+        end
+      end
+    end
+    if clen < 0 then @.error "rpc.read_msg: missing Content-Length header" end
+    if clen == 0 then return nil end
+    let body = read_exact(inp, clen)
+    if body == nil then return nil end
+    json.decode body
+  end
+
+  fun write_msg(out, msg) =
+    let body = json.encode msg
+    let hdr = "Content-Length: " .. str (body.len) .. "\r\n\r\n"
+    (out:write hdr):unwrap
+    (out:write body):unwrap
+    (out:flush ()):unwrap
+  end
+
+  fun reply(out, id, result) =
+    var resp = [ jsonrpc = "2.0", id = id, result = result ]
+    write_msg(out, resp)
+  end
+
+  fun notify(out, method, params) =
+    var msg = [ jsonrpc = "2.0", method = method, params = params ]
+    write_msg(out, msg)
+  end
+
+  fun send_error(out, id, code, message) =
+    var msg = [ jsonrpc = "2.0", id = id, error = [ code = code, message = message ] ]
+    write_msg(out, msg)
+  end
+
+  [
+    read_msg  = read_msg,
+    write_msg = write_msg,
+    reply     = reply,
+    notify    = notify,
+    error     = send_error
+  ]
+end) ()

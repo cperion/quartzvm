@@ -1,10 +1,6 @@
 # Scope allocation: proven GC-free objects on Goose stacks
 
-Status: design. The GC stays as it is (SPEC §11, non-moving Immix). This adds one thing: an object the compiler
-**proves** never outlives a scope goes on a scope stack, and is freed when that scope ends. That scope can be
-the caller's: following Goose, a function builds the value it returns directly in its caller's scope (the
-*destination*, passed down through calls). The GC never sees these objects. Everything else is allocated by the
-GC exactly as today.
+Status: implemented ([`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz), [`vm/rt/gc.qz`](vm/rt/gc.qz), [`vm/bc/verify.qz`](vm/bc/verify.qz); companion to [SPEC.md §10](SPEC.md#10-memory-management-per-actor-immix-gc--scope-stacks-s0s1)). The GC stays as it is (non-moving Immix). This adds one thing: an object the compiler **proves** never outlives a scope goes on a scope stack, and is freed when that scope ends. That scope can be the caller's: following Goose, a function builds the value it returns directly in its caller's scope (the *destination*, passed down through calls). The GC never sees these objects (except when scanning live stack roots for references into the GC heap). Everything else is allocated by the GC as usual.
 
 There are no write barriers, no promotion, no runtime escape checks and no runtime destination: safety comes
 only from the proof, and destinations are static. As in Goose, which "specializes functions for each root", a
@@ -25,13 +21,9 @@ builds on `D` sit in its caller's scope, which is the caller's `T`, and are free
 
 ## 2. The proof
 
-The proof is the last step of partial evaluation: it runs on the residual AST once `pe_fn` is done, before code is
-generated. PE has already resolved callees, inlined small functions and specialized closures, which is what lets
-the proof see known calls instead of unknown ones.
+The proof (`sa_pass` in [`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz)) runs immediately after AST lowering (`lower_fn`) and **before** bytecode emission and Transition-1 symbolic PE (`sym_run`). It is disabled when lexical staging hooks (`L.hk_any != 0`) are active.
 
-**Sites.** A site is an allocation (a table literal `[…]`, `obj.new`, `grow`) or a **destination call**: a call
-to a known function (`n.proto` or `known_callee`) that builds values at its destination (§2.3). A site's
-**scope** is the innermost loop body containing it, or else the function body.
+**Sites.** A site is an allocation (a table literal `N_OBJ`, a grow literal `N_ARR`, a closure with upvalues `N_FN` → `NEWCLO_S0`/`NEWCLO_S1`, a scope-allocated builtin call such as `grow.*`, `string:new`, `str`, `sub`, `tail`, `lower`, `upper` → `@._s{0,1}_*`, or `..` string concatenation → `@._s{0,1}_concat`) or a **destination call**: a call to a known non-vararg, non-tail callee (`sa_dest_callee`) that builds values at its destination (§2.3). A site's **scope** is the innermost loop body containing it, or else the function body.
 
 ### 2.1 Local sites
 
@@ -41,23 +33,23 @@ every expression or variable it flows into must be harmless:
 
 | Harmless use of local value `v` | Why it is safe |
 |---|---|
-| reading it: `v.f`, `v[i]`, `v.len`, `#v`, iteration over it | gives a value out, keeps nothing |
+| reading it: `v.f`, `v[i]`, `v.len`, iteration over it | gives a value out, keeps nothing |
 | comparing it with a scalar literal: `v == nil`, `v != 0` | identity only: no hook can run (`v` has no metatable, and a scalar has none either) |
 | writing *into* it a value that is not local: `v.f = e`, `v[i] = e`, `v:push e` | `v` keeps `e` alive, not the reverse |
 | binding it to a variable declared in the site's scope or a scope inside it | that variable dies with the scope |
 | passing it to a known function whose parameter does not escape (§2.4), in a call that is not a tail call | the callee keeps nothing |
-| printing it (`print v`) | reads only |
+| primitive type checks (`v is T`, `v: T` where `T` is in `sa_prim_type`) | built-in tag checks never retain `v` |
+| non-escaping builtins/methods: `print v`, `@.scope`, `@.fields`, `@.arity`, `@.same`, string methods (`put`, `byte`, `slice`, `clear`, `find`, `find_from`, `starts_with`, `ends_with`, `hash`, `to_int`, `cstr`, `pop`), grow methods (`push`, `pop`, `clear`) | read/mutate `v` without storing `v` outward |
 
 **Any other use escapes**, except returning (§2.2). That includes:
 - storing `v` anywhere: into another object (local or not), a global, an upvalue;
 - binding `v` to a variable declared in an enclosing scope;
-- capturing `v` in a closure;
-- passing `v` to an unknown or dynamic callee, a builtin, or a parameter that escapes;
+- capturing `v` in an escaping closure (non-escaping local closures such as activity blocks are scope-allocated via `NEWCLO_S0`/`NEWCLO_S1`);
+- passing `v` to an unknown or dynamic callee, an escaping builtin, or a parameter that escapes;
 - setting `v`'s metatable, or using `v` as an operand that could call a hook;
 - comparing `v` with anything but a scalar literal: comparing two objects can run the *other* operand's `@eq` hook,
   which receives `v`;
-- a type check (`v is T`, a typed `let` or parameter): a user type's `@check` hook receives `v`;
-- `str v` and any other builtin call;
+- a non-primitive type check (`v is T`, a typed `let` or parameter on a user `meta`/`type`/`@check` or structural record): a user type's `@check` hook receives `v`;
 - passing `v` to a **tail call**: the frame and its scopes are gone before the callee runs;
 - using `v` as a table key.
 
@@ -106,9 +98,7 @@ A function that builds at its destination has up to three versions, one per dest
 (the original), and the **`S0`** and **`S1`** versions. A version's destination and temporary stack are
 constants of its code.
 
-- **Making the versions.** A version is made after PE the same way `lift_fn` makes a lifted function: instantiate the
-  unevaluated body (`o.src`) with `ICtx`, run `pe_fn` on it, memoize it on the original. The proof then runs on it
-  too, so it may call other functions' versions in turn.
+- **Making the versions (`sa_version` in `vm/lang/scope_alloc.qz`).** A version is cloned from the pre-lowered AST snapshot (`op.src`) via `inst_node`/`inst_var` (`ICtx` maps on `S1`), run through `lower_fn`, and memoized in `op.sa_ver[0..2]` (`0` heap, `1` `S0`, `2` `S1`). `sa_pass` processes newly appended versions iteratively, so cloned versions specialize their own callees and can also rewrite local upvalued builder closures (`sa_rewrite`).
 - **Choosing a version.** A call site picks a version from the static facts it has: a local destination call takes
   the version for the caller's `T`, a destination call that is a destination site takes the version for the
   caller's `D`, and any other call takes the heap version.
@@ -118,30 +108,20 @@ constants of its code.
 - **The number of versions is bounded.** There are at most three per function, and only for functions that have
   a destination site. A function in a recursive cycle has none (§2.4), so specialization always terminates.
 
-A probe confirmed the mechanism. Cloning every direct call's callee after `pe_fn` this way (550 clones over the 62
-`.qz` tests) passes the full suite.
-
 ## 3. Runtime
 
-- **Stacks.** `S0` and `S1` per thread, over a per-thread slab pool. Slabs are never given to the GC heap, and
-  never freed while the thread lives.
+- **Stacks.** `S0` and `S1` per thread, over a per-thread slab pool (`32,768`-byte `SSlab`s). Slabs are never given to the GC heap, and never freed while the thread lives.
 - **No runtime destination.** `D` and `T` are constants of each version (§2.6). There is no `g_dest`, no
   destination op, and no frame slot for it.
 - **`SCOPE_ENTER` / `SCOPE_EXIT`.** Entering a scope saves `T`'s pointer in a frame slot; exiting restores it, one
   store. A scope gets them only if one of its local sites, or a callee building at a destination it passes, can
   allocate on `T`.
-- **Allocation.** `NEWOBJ_S`/`NEWGROW_S` take the stack, `S0` or `S1`, as an operand and bump on it. They are
-  used for local allocations (on `T`) and for destination allocations in the `S0`/`S1` versions (on `D`). In the
-  heap version, destination allocations are ordinary `NEWOBJ`/`NEWGROW`. A grow's buffer always comes from the
-  GC; stack objects may point to GC objects.
-- **GC roots.** At each collection the GC walks the live part of `S0` and `S1` (objects are contiguous, sizes come
-  from `obj_size`) and traces their fields as roots.
-- **The GC ignores stack objects.** `visit_obj` already skips objects in blocks the heap doesn't own, so a stale
-  register pointing at a popped object is harmless: its slab is still mapped, and never a heap block.
-- **Every exit restores.** `break`, `continue`, `return`, tail calls and fallthrough all execute `SCOPE_EXIT`.
-  `NlRec` saves and restores both stack pointers. The verifier checks that enter and exit balance on every path.
+- **Allocation & backing buffers.** `NEWOBJ_S`/`NEWGROW_S`/`NEWCLO_S0`/`NEWCLO_S1` bump-allocate on `S0` or `S1` (`vm_salloc` on slab overflow). They are used for local allocations (on `T`) and for destination allocations in the `S0`/`S1` versions (on `D`). In the heap version, destination allocations are ordinary `NEWOBJ`/`NEWGROW`/`NEWCLO`. Grow and table-overflow backing buffers are also allocated and extended in place on `S0`/`S1` via `gc_alloc_for`, `grow_new_on`, and `gc_sextend` (guarded by `ObjHeader.sdepth == g_sdepth[k]`); stack objects may point to GC objects.
+- **GC roots.** At each collection the GC walks the live part of `S0` and `S1` (`sstack_trace`: objects are contiguous, sizes come from `obj_size`) and traces their fields as roots.
+- **The GC ignores stack objects.** `visit_obj` skips objects in blocks the heap doesn't own (`block_of(o).owner != h`), so a stale register pointing at a popped object is harmless: its slab is still mapped, and never a heap block.
+- **Every exit restores.** Loop iteration end, function `return`, self-tail-loop `JMP 0`, tail calls, and fallthrough all execute `SCOPE_EXIT`. `NlRec` saves and restores both scope cursors (`g_sstk[2]`, `g_sdepth[2]`). The verifier checks that enter and exit balance on every path (`sdep == 0` at every `RET*` and `TAILCALL*`).
 - **Threads.** Each thread has its own stacks. Stack objects never cross threads, because passing to a builtin,
-  such as a send, escapes.
+  such as `:send`, escapes (and `WireVal` deep-copies values across actor mailboxes).
 
 **Cost.** A function with no sites compiles exactly as today. The added work is one store to enter a scope and
 one to leave it, in scopes that need them. Destinations cost nothing at run time; their price is code size, up
@@ -172,31 +152,18 @@ referenced from a stack, because it scans both stacks as roots.
 
 ## 5. Audit and tests
 
-- **`--gc-audit`:** popped stack memory is filled with `0xDD`. Any use of a freed object then hits an invalid type
-  tag, and the GC aborts if it reaches a poisoned object.
-- **The full suite, in every mode, in normal and audit modes.** Every mode must print each test's `.expect`, so
-  scope allocation never changes program meaning.
-- **Per-feature tests** for:
-  - loop and function temporaries;
-  - constructors that return a new object, used locally by the caller (built in the caller's scope);
-  - pass-through returns (`fun f x = g x`);
-  - every escape rule (each must make the site a GC site);
-  - non-escaping parameters;
-  - `break`/`return` out of scopes, and unwinding.
-- **Measurements:** the share of allocations on the stacks (`--stats`), and time and memory against the current
-  GC on `bench/`. Code without sites must compile exactly as before.
+- **`--gc-audit`:** `vm_sexit_audit` overwrites popped scope-stack slices with `0xDD` (`221`). Any use of a freed object hits an invalid type tag or poisoned pointer at runtime (`visit_obj` skips non-heap blocks without an explicit `0xDD` abort check).
+- **The full suite across all modes (`make test` / `make test-gc`):** [`tests/run.sh`](tests/run.sh) runs `--gc-audit` across Tier 0 (`--jit`), Tier 1 (`--interp`), and `--tier=stack` by default (plus `--gc-stress` with `make test-gc`), ensuring scope allocation never changes program behavior.
+- **Dedicated scope-stack & escape tests:** [`tests/t78_scope_stacks.qasm`](tests/t78_scope_stacks.qasm), [`tests/t79_lang_scope_alloc.qz`](tests/t79_lang_scope_alloc.qz), and [`tests/t109_scope_types_activities.qz`](tests/t109_scope_types_activities.qz) cover loop and function temporaries, destination-built constructors and strings, pass-through returns, escape rules, non-escaping parameters, scope-allocated closures (`NEWCLO_S0`/`NEWCLO_S1`), and `@.scope` / `@.return_to` unwinding.
+- **Measurements:** `--stats` reports JIT and GC statistics alongside `bench/`.
 
-## 6. Implementation steps
+## 6. Implementation
 
-1. Runtime: the two stacks, `SCOPE_ENTER`/`SCOPE_EXIT`, `NEWOBJ_S`/`NEWGROW_S`, the root scan in `gc_collect`,
-   `NlRec`, and audit poisoning.
-2. Verifier: balanced scopes. Oracle: the new ops as no-ops (stack allocations become GC allocations).
-3. `lang.qz`, after `pe_fn`: the proof (§2) with summaries, the versions per destination (§2.6), and emitting the ops
-   for sites and scopes.
-4. Tests, audit runs, and measurements (§5).
+1. **Runtime ([`vm/rt/gc.qz`](vm/rt/gc.qz), [`vm/rt/grow.qz`](vm/rt/grow.qz), [`vm/rt/control.qz`](vm/rt/control.qz)):** `g_sstk[2]`, `g_sdepth[2]`, `vm_salloc`, `gc_alloc_for`, `gc_sextend`, `sstack_trace`, `NlRec` save/restore, and `vm_sexit_audit` (`0xDD` poisoning).
+2. **Verifier ([`vm/bc/verify.qz`](vm/bc/verify.qz)):** Balanced `sdep` across CFG merges and `sdep == 0` at every `RET*` / `TAILCALL*`.
+3. **Frontend & Codegen ([`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz), [`vm/lang/codegen.qz`](vm/lang/codegen.qz)):** `sa_pass` escape summaries, `sa_version` destination specialization, and emission of `SCOPE_ENTER`/`SCOPE_EXIT`/`NEWOBJ_S`/`NEWGROW_S`/`NEWCLO_S0`/`NEWCLO_S1` and `@._s{0,1}_*` builtins.
+4. **Transition 1 & Transition 2 ([`vm/sym/`](vm/sym/unit.qz), [`vm/jit/`](vm/jit/unit.qz)):** Symbolic tracking/reclamation of scoped `Rec`s (`scid`/`sop`) and native `ALLOC_*_S{0,1}` / `SCOPE_ENTER_{0,1}` / `SCOPE_EXIT_{0,1}` / `SCOPE_EXIT_AUD_{0,1}` micro-op lowering.
 
-## 7. Later, only if measurements ask for it
+## 7. Possible future extensions
 
-- **Locals inside locals** (nested literals), with alias tracking through fields.
-- **Local closures**, which the JIT's virtual closures partly cover already.
-- **More stacks**, Goose's one growable value per stack, so grows extend in place instead of reallocating.
+- **Locals inside locals** (nested literals such as `[p = [x = 1]]`), with alias tracking through fields.

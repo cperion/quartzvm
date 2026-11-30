@@ -115,6 +115,11 @@ __attribute__((preserve_all)) void *vm_salloc(uint32_t k, uint32_t size);
 void vm_sexit_audit(uint32_t k, uint8_t *saved);
 void gc_sstack_mark(uint8_t **out);
 void gc_sstack_reset(uint8_t **saved);
+void gc_sdepth_mark(uint32_t *out);
+void gc_sdepth_reset(const uint32_t *saved);
+void *gc_salloc(uint32_t k, uint32_t size);
+void *gc_alloc_for(ObjHeader *owner, uint32_t size, GcRoots *roots);
+int gc_sextend(ObjHeader *owner, ObjHeader *buf, uint32_t old_size, uint32_t new_size);
 void *vm_alloc_slow(uint32_t size, Val *regs, Val *fp, uint32_t extent, uint32_t mask, uint32_t rawmask);
 int gc_is_thread_local(ObjHeader *o);
 static void visit_obj(ObjHeader *o);
@@ -142,6 +147,7 @@ CallFrame call_stack[CALL_STACK_DEPTH];
 static const uint64_t *frame_ip_stack[CALL_STACK_DEPTH] = {0};
 __thread __attribute__((tls_model("local-exec"))) AllocState g_alloc;
 __thread __attribute__((tls_model("local-exec"))) AllocState g_sstk[2];
+__thread __attribute__((tls_model("local-exec"))) uint32_t g_sdepth[2] = {0};
 static __thread SSlab *t_sbase[2];
 __thread __attribute__((tls_model("local-exec"))) uint8_t g_is_actor = 0;
 __thread Val *t_data_stack;
@@ -211,7 +217,7 @@ static inline void cstk_rewind(int id, CStackMark m) {
 
 int gc_due(void) {
   GcHeap *h = g_heap;
-  return (int)((((size_t)h->blocks.len + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit) && ((h->freel.len == 0) || (h->large_bytes / (size_t)BLOCK_SIZE >= (size_t)h->heap_limit)));
+  return (int)((((size_t)(h->blocks.len - h->freel.len) + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit) && ((h->freel.len == 0) || (h->large_bytes / (size_t)BLOCK_SIZE >= (size_t)h->heap_limit)));
 }
 
 void gc_set_loading(int v) {
@@ -258,6 +264,7 @@ void gc_init(void) {
     t_sbase[i] = sl;
     g_sstk[i].cur = (uint8_t *)sl + FIRST_LINE * LINE_SIZE;
     g_sstk[i].limit = (uint8_t *)sl + BLOCK_SIZE;
+    g_sdepth[i] = (uint32_t)0;
   }
 }
 
@@ -302,6 +309,7 @@ void gc_thread_init(void) {
     t_sbase[i] = sl;
     g_sstk[i].cur = (uint8_t *)sl + FIRST_LINE * LINE_SIZE;
     g_sstk[i].limit = (uint8_t *)sl + BLOCK_SIZE;
+    g_sdepth[i] = (uint32_t)0;
   }
 }
 
@@ -448,7 +456,7 @@ void *gc_alloc(uint32_t size, GcRoots *roots) {
     collected = 1;
   }
   if (size > MEDIUM_MAX) {
-    if ((collected == 0) && (roots != NULL) && can_gc && (((size_t)h->blocks.len + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit)) {
+    if ((collected == 0) && (roots != NULL) && can_gc && (((size_t)(h->blocks.len - h->freel.len) + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit)) {
       gc_collect(roots);
     }
     ObjHeader *o = (ObjHeader *)alloc_large(h, size);
@@ -542,7 +550,7 @@ void *gc_alloc(uint32_t size, GcRoots *roots) {
       h->cur_line = FIRST_LINE;
       continue;
     }
-    if ((collected == 0) && (roots != NULL) && can_gc && (((size_t)h->blocks.len + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit) && (h->freel.len == 0)) {
+    if ((collected == 0) && (roots != NULL) && can_gc && (((size_t)(h->blocks.len - h->freel.len) + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit) && (h->freel.len == 0)) {
       gc_collect(roots);
       collected = 1;
       continue;
@@ -653,6 +661,80 @@ void gc_sstack_reset(uint8_t **saved) {
       g_sstk[i].limit = (uint8_t *)(SSlab *)(Block *)((uintptr_t)(saved[i] - 1) & ~(uintptr_t)(BLOCK_SIZE - 1)) + BLOCK_SIZE;
     }
   }
+}
+
+void gc_sdepth_mark(uint32_t *out) {
+  out[0] = g_sdepth[0];
+  out[1] = g_sdepth[1];
+}
+
+void gc_sdepth_reset(const uint32_t *saved) {
+  g_sdepth[0] = saved[0];
+  g_sdepth[1] = saved[1];
+}
+
+void *gc_salloc(uint32_t k, uint32_t size) {
+  if (t_immortal != 0) {
+    return NULL;
+  }
+  uint32_t sz = (size + 7) & ~(uint32_t)7;
+  if (sz > MEDIUM_MAX) {
+    return NULL;
+  }
+  AllocState *st = &g_sstk[k];
+  uint8_t *t;
+  if ((st->cur != NULL) && ((st->cur + sz) <= st->limit)) {
+    uint8_t *p = st->cur;
+    st->cur = st->cur + sz;
+    t = p;
+  } else {
+    t = NULL;
+  }
+  void *p = t;
+  if (p == NULL) {
+    p = vm_salloc(k, sz);
+  }
+  ObjHeader *h = (ObjHeader *)p;
+  h->mark = 0;
+  h->flags = (uint8_t)((k == (uint32_t)0) ? OF_S0 : OF_S1);
+  uint32_t sd = g_sdepth[k];
+  h->sdepth = (uint8_t)((sd < (uint32_t)255) ? sd : (uint32_t)255);
+  return p;
+}
+
+void *gc_alloc_for(ObjHeader *owner, uint32_t size, GcRoots *roots) {
+  if ((owner != NULL) && ((owner->flags & (uint8_t)(OF_S0 | OF_S1)) != (uint8_t)0)) {
+    uint32_t k = ((owner->flags & (uint8_t)OF_S1) != (uint8_t)0) ? (uint32_t)1 : (uint32_t)0;
+    if ((owner->sdepth < (uint8_t)255) && ((uint32_t)owner->sdepth == g_sdepth[k])) {
+      void *p = gc_salloc(k, size);
+      if (p != NULL) {
+        return p;
+      }
+    }
+  }
+  return gc_alloc(size, roots);
+}
+
+int gc_sextend(ObjHeader *owner, ObjHeader *buf, uint32_t old_size, uint32_t new_size) {
+  if ((owner == NULL) || (buf == NULL) || ((owner->flags & (uint8_t)(OF_S0 | OF_S1)) == (uint8_t)0)) {
+    return 0;
+  }
+  uint32_t k = ((owner->flags & (uint8_t)OF_S1) != (uint8_t)0) ? (uint32_t)1 : (uint32_t)0;
+  uint8_t sf = (uint8_t)((k == (uint32_t)0) ? OF_S0 : OF_S1);
+  if (((buf->flags & sf) == (uint8_t)0) || (owner->sdepth >= (uint8_t)255) || ((uint32_t)owner->sdepth != g_sdepth[k])) {
+    return 0;
+  }
+  uint32_t osz = (old_size + 7) & ~(uint32_t)7;
+  uint32_t nsz = (new_size + 7) & ~(uint32_t)7;
+  if (nsz > MEDIUM_MAX) {
+    return 0;
+  }
+  AllocState *st = &g_sstk[k];
+  if ((((uint8_t *)buf + osz) == st->cur) && (((uint8_t *)buf + nsz) <= st->limit)) {
+    st->cur = (uint8_t *)buf + nsz;
+    return 1;
+  }
+  return 0;
 }
 
 void *vm_alloc_slow(uint32_t size, Val *regs, Val *fp, uint32_t extent, uint32_t mask, uint32_t rawmask) {
@@ -839,6 +921,7 @@ void gc_collect(GcRoots *roots) {
         }
       }
     }
+    asm_visit_saved_roots(visit_val);
     shape_trace(visit_val);
   }
   ffi_trace(visit_val);
@@ -861,6 +944,12 @@ void gc_collect(GcRoots *roots) {
         ObjHeader *o = (ObjHeader *)p;
         switch (o->type) {
           case OBJ_TABLE: {
+            if (o->aux != (uint32_t)0) {
+              ObjTable *m = shape_meta(o->aux);
+              if (m != NULL) {
+                visit_obj(&m->h);
+              }
+            }
             ObjTable *t = (ObjTable *)o;
             if (t->ext != NULL) {
               visit_obj(&t->ext->h);
@@ -941,6 +1030,12 @@ void gc_collect(GcRoots *roots) {
     ObjHeader *o = ObjPtrs_pop(&h->mstack);
     switch (o->type) {
       case OBJ_TABLE: {
+        if (o->aux != (uint32_t)0) {
+          ObjTable *m = shape_meta(o->aux);
+          if (m != NULL) {
+            visit_obj(&m->h);
+          }
+        }
         ObjTable *t = (ObjTable *)o;
         if (t->ext != NULL) {
           visit_obj(&t->ext->h);

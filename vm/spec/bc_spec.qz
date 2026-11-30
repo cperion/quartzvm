@@ -10,7 +10,7 @@ let SVM_KINDS = [ "nloc", "a", "const", "target", "global", "proto", "nupv" ]
 
 -- Stack VM variant selectors: the fact, fixed when a proto is threaded, that picks a handler's variant
 -- (`SVS_<SEL>`; `SVS_NONE`, variant 0, is 0).
-let SVM_SELS = [ "a", "a1", "audit", "gconst", "vararg", "a0" ]
+let SVM_SELS = [ "a", "a1", "audit", "gconst", "a0" ]
 
 fun cl name t =
   t.name = name
@@ -37,7 +37,8 @@ let CLASSES = [
   cl "newgrow" [], cl "geti" [], cl "seti" [ shape = "mutates" ], cl "push" [ shape = "mutates" ], cl "check" [], cl "is" [],
   cl "newclo" [ a = "const", clo = true ], cl "setu" [], cl "getu" [ a = "upv" ], cl "print" [ shape = "hook" ],
   cl "scope_enter" [ a = "scope", scope = 1 ], cl "scope_exit" [ a = "scope", scope = -1 ],
-  cl "newobj_s" [], cl "newgrow_s" [], cl "hole" []
+  cl "newobj_s" [], cl "newgrow_s" [],
+  cl "newclo_s0" [ a = "const", clo = true ], cl "newclo_s1" [ a = "const", clo = true ], cl "hole" []
 ]
 
 -- Canonical 76-entry bytecode instruction table (zero duplication with `semantics.qz`)
@@ -109,6 +110,8 @@ add_bc "SCOPE_EXIT"      [ arg = "U", cls = "scope_exit", eff = "a" ]
 add_bc "NEWOBJ_S"        [ arg = "U", cls = "newobj_s", push = 1, eff = "a" ]
 add_bc "NEWGROW_S"       [ arg = "U", cls = "newgrow_s", push = 1, eff = "a" ]
 add_bc "HOLE"            [ arg = "U", cls = "hole", pop = 1, push = 1, eff = "re" ]
+add_bc "NEWCLO_S0"       [ arg = "U", cls = "newclo_s0", push = 1, eff = "a" ]
+add_bc "NEWCLO_S1"       [ arg = "U", cls = "newclo_s1", push = 1, eff = "a" ]
 
 fun class_named name =
   var r = nil

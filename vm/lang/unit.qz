@@ -1,7 +1,7 @@
 -- vm/lang/unit.qz — Top-Level Assembler for the Quartz Language Frontend (`lang.c`)
 --
 -- Composes the 9 Fat-Quartz frontend modules into one C translation unit (`build/v2/lang.c`):
---   ctx -> lex -> parse -> homes -> inst -> scope_alloc -> lower -> codegen -> load
+--   ctx -> lex -> parse -> homes -> inst -> scope_alloc -> lower -> regalloc -> codegen -> load
 -- Exports only `lang_nope` and `lang_load` matching `build/v2/vm.h`.
 
 import lib.c
@@ -16,6 +16,7 @@ import vm.lang.homes
 import vm.lang.inst
 import vm.lang.scope_alloc
 import vm.lang.lower
+import vm.lang.regalloc
 import vm.lang.codegen
 import vm.lang.load
 
@@ -30,6 +31,7 @@ c.unit lang = do
   emit_lang_inst ()
   emit_lang_lower ()
   emit_lang_scope_alloc ()
+  emit_lang_regalloc ()
   emit_lang_codegen ()
   emit_lang_load ()
 end

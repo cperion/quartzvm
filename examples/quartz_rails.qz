@@ -1,0 +1,1319 @@
+-- examples/quartz_rails.qz — Quartz on Rails: a small, fast, single-file web framework + app
+--
+-- Everything is a pull stream or a builder:
+--   server     `for conn, req in http_requests(...)`: complete requests (split reads, pipelining, limits,
+--              keep-alive, partial sends and idle timeouts handled inside), SO_REUSEPORT epoll actors
+--   data       pure-Quartz `lib/immdb.qz`: B+Tree prefix/range cursors stream posts via `for post in ...`
+--   views      `page "Posts" do  ul do  li do a [href = path] title end  end  end`: element words write the
+--              response directly, text escaped by default; `obj do field "id" id end` for JSON
+--   routes     `routes do  get "/posts/:id" show  end`: path params arrive as handler arguments
+--
+-- HTTP/1.1: incremental parsing, Content-Length bodies, 400 / 413 / 431 / 501, HTTP/1.0 + 1.1 keep-alive, HEAD.
+-- Workers share one immdb mmap file; a commit by another worker invalidates this worker's caches.
+-- A handler error raised with `halt` becomes a response; a VM runtime error stops the worker (not catchable
+-- from Quartz code).
+--
+-- Usage:
+--   ./quartz run examples/quartz_rails.qz                    -- self tests (the server's own connection code)
+--   ./quartz run examples/quartz_rails.qz bench [N]          -- in-process requests/s, no sockets
+--   ./quartz run examples/quartz_rails.qz serve 8080 4 [db]  -- live server: 4 workers, one immdb file
+
+import lib.immdb
+
+let MAX_HEADER = 8192          -- request line + headers
+let MAX_BODY   = 1048576
+let IDLE_SECS  = 30.0
+let NO_ARGS    = grow.val 0
+
+-- ============================================================================
+-- 1. FFI: POSIX sockets / epoll (libc)
+-- ============================================================================
+
+fun load_libc () =
+  extern libc "libc.so.6" = def
+    socket        = fun (int, int, int): int
+    setsockopt    = fun (int, int, int, cptr, int): int
+    bind          = fun (int, cptr, int): int
+    listen        = fun (int, int): int
+    accept4       = fun (int, cptr, cptr, int): int
+    recv          = fun (int, cptr, int, int): int
+    send          = fun (int, cptr, int, int): int
+    close         = fun (int): int
+    epoll_create1 = fun (int): int
+    epoll_ctl     = fun (int, int, int, cptr): int
+    epoll_wait    = fun (int, cptr, int, int): int
+  end
+  libc
+end
+
+-- ============================================================================
+-- 2. Text: escaping, URL decoding, forms, numbers, a string-keyed map
+-- ============================================================================
+
+fun html_escape_into(buf, s) =
+  let txt = if s is str then s else str s end
+  var i = 0
+  for i < txt.len:
+    let c = txt[i]
+    if c == 38 then buf:put "&amp;"
+    else if c == 60 then buf:put "&lt;"
+    else if c == 62 then buf:put "&gt;"
+    else if c == 34 then buf:put "&quot;"
+    else if c == 39 then buf:put "&#39;"
+    else buf:byte c end end end end end
+    i = i + 1
+  end
+  nil
+end
+
+fun hex1 n = if n < 10 then 48 + n else 87 + n end
+
+fun json_str_into(buf, s) =
+  buf:byte 34
+  var i = 0
+  for i < s.len:
+    let c = s[i]
+    if c == 34 then buf:put "\\\""
+    else if c == 92 then buf:put "\\\\"
+    else if c == 10 then buf:put "\\n"
+    else if c == 13 then buf:put "\\r"
+    else if c == 9 then buf:put "\\t"
+    else if c < 32 then buf:put "\\u00"; buf:byte (hex1 (c >> 4)); buf:byte (hex1 (c & 15))
+    else buf:byte c end end end end end end
+    i = i + 1
+  end
+  buf:byte 34
+  nil
+end
+
+fun hex_digit c =
+  if c >= 48 and c <= 57 then c - 48
+  else if c >= 65 and c <= 70 then c - 55
+  else if c >= 97 and c <= 102 then c - 87
+  else -1 end end end
+end
+
+fun url_decode s =
+  let n = s.len
+  let buf = string:new
+  var i = 0
+  for i < n:
+    let c = s[i]
+    if c == 43 then buf:byte 32; i = i + 1
+    else if c == 37 and i + 2 < n then
+      let h1 = hex_digit (s[i + 1]); let h2 = hex_digit (s[i + 2])
+      if h1 >= 0 and h2 >= 0 then buf:byte (h1 * 16 + h2); i = i + 3
+      else buf:byte c; i = i + 1 end
+    else buf:byte c; i = i + 1 end end
+  end
+  string buf
+end
+
+-- `a=1&b=two` as a flat list of decoded name, value
+fun parse_pairs s =
+  let out = grow.val 0
+  let n = s.len
+  var i = 0
+  for i < n:
+    var amp = s:find_from(i, "&")
+    if amp < 0 then amp = n end
+    var eq = i
+    for eq < amp and s[eq] != 61 do eq = eq + 1 end
+    if eq < amp then out:push (url_decode (s:sub(i, eq - i))); out:push (url_decode (s:sub(eq + 1, amp - eq - 1)))
+    else if amp > i then out:push (url_decode (s:sub(i, amp - i))); out:push "" end end
+    i = amp + 1
+  end
+  out
+end
+fun pair_get(ps, name) =
+  var i = 0
+  for i < ps.len:
+    if ps[i] == name then return ps[i + 1] end
+    i = i + 2
+  end
+  nil
+end
+
+-- a non-negative decimal int, or -1
+fun parse_uint s =
+  if s == nil or s.len == 0 or s.len > 9 then return -1 end
+  var v = 0
+  var i = 0
+  for i < s.len:
+    let c = s[i]
+    if c < 48 or c > 57 then return -1 end
+    v = v * 10 + (c - 48)
+    i = i + 1
+  end
+  v
+end
+
+fun trim s =
+  var a = 0
+  var b = s.len
+  for a < b and (s[a] == 32 or s[a] == 9) do a = a + 1 end
+  for b > a and (s[b - 1] == 32 or s[b - 1] == 9) do b = b - 1 end
+  if a == 0 and b == s.len then s else s:sub(a, b - a) end
+end
+fun blank s = s == nil or (trim s).len == 0
+
+-- A string-keyed hash map (open addressing). Tables have fields, not keys: a table indexed by runtime strings
+-- interns each key and grows a shape per new key.
+fun strmap () = [ keys = grow.val 16, vals = grow.val 16, count = 0 ]
+fun sm_slot(m, k) =
+  let mask = m.keys.len - 1
+  var i = k:hash & mask
+  for m.keys[i] != nil and m.keys[i] != k do i = (i + 1) & mask end
+  i
+end
+fun sm_get(m, k) = m.vals[sm_slot(m, k)]
+fun sm_set(m, k, v) =
+  if (m.count + 1) * 2 > m.keys.len then
+    let ok = m.keys; let ov = m.vals
+    m.keys = grow.val (ok.len * 2); m.vals = grow.val (ok.len * 2)
+    var j = 0
+    for j < ok.len:
+      if ok[j] != nil then
+        let s2 = sm_slot(m, ok[j])
+        m.keys[s2] = ok[j]
+        m.vals[s2] = ov[j]
+      end
+      j = j + 1
+    end
+  end
+  let i = sm_slot(m, k)
+  if m.keys[i] == nil then m.count = m.count + 1 end
+  m.keys[i] = k
+  m.vals[i] = v
+  nil
+end
+
+-- ============================================================================
+-- 3. HTTP/1.1: requests, responses, connections
+-- ============================================================================
+
+fun reason code =
+  if code == 200 then "OK" else if code == 201 then "Created" else if code == 204 then "No Content"
+  else if code == 303 then "See Other" else if code == 400 then "Bad Request" else if code == 404 then "Not Found"
+  else if code == 405 then "Method Not Allowed" else if code == 413 then "Payload Too Large"
+  else if code == 422 then "Unprocessable Content" else if code == 431 then "Request Header Fields Too Large"
+  else if code == 501 then "Not Implemented" else "Status" end end end end end end end end end end end
+end
+
+-- A request: `req:header "content-type"`, `req:form "title"`, `req:query "limit"`
+meta Request = def
+  fun header(self, name) = pair_get(self.headers, name)
+  fun form(self, name) =
+    if self.form_ps == nil then
+      let ct = pair_get(self.headers, "content-type")
+      self.form_ps = if ct != nil and ct:starts_with "application/x-www-form-urlencoded" then parse_pairs (self.body) else NO_ARGS end
+    end
+    pair_get(self.form_ps, name)
+  end
+  fun query(self, name) =
+    if self.query_ps == nil then self.query_ps = parse_pairs (self.qs) end
+    pair_get(self.query_ps, name)
+  end
+end
+
+-- Parse one request at `off` in `buf`: ("more", nil, off) until it is complete, ("ok", request, next offset),
+-- or (status, nil, off) for a request to refuse (then close the connection)
+fun parse_request(buf, off) =
+  let he = buf:find_from(off, "\r\n\r\n")
+  if he < 0 then
+    if buf.len - off > MAX_HEADER then return 431, nil, off end
+    return "more", nil, off
+  end
+  if he - off > MAX_HEADER then return 431, nil, off end
+  let le = buf:find_from(off, "\r\n")
+  let sp1 = buf:find_from(off, " ")
+  if sp1 <= off or sp1 > le then return 400, nil, off end
+  let sp2 = buf:find_from(sp1 + 1, " ")
+  if sp2 <= sp1 + 1 or sp2 > le then return 400, nil, off end
+  let method = buf:sub(off, sp1 - off)
+  let target = buf:sub(sp1 + 1, sp2 - sp1 - 1)
+  let version = buf:sub(sp2 + 1, le - sp2 - 1)
+  if not (version == "HTTP/1.1" or version == "HTTP/1.0") or target[0] != 47 then return 400, nil, off end
+
+  let headers = grow.val 0            -- lowercased name, value: few per request, a scan beats a map
+  var clen = 0
+  var conn_v = ""
+  var p = le + 2
+  for p < he:
+    var e = buf:find_from(p, "\r\n")
+    if e < 0 or e > he then e = he end
+    let colon = buf:find_from(p, ":")
+    if colon < 0 or colon > e then return 400, nil, off end
+    let name = (buf:sub(p, colon - p)):lower
+    let value = trim (buf:sub(colon + 1, e - colon - 1))
+    if name == "transfer-encoding" then return 501, nil, off end
+    if name == "content-length" then
+      clen = parse_uint value
+      if clen < 0 then return 400, nil, off end
+      if clen > MAX_BODY then return 413, nil, off end
+    end
+    if name == "connection" then conn_v = value:lower end
+    headers:push name
+    headers:push value
+    p = e + 2
+  end
+  let body_at = he + 4
+  if buf.len - body_at < clen then return "more", nil, off end
+
+  let q = target:find "?"
+  let keep = if version == "HTTP/1.1" then conn_v != "close" else conn_v == "keep-alive" end
+  "ok", Request [ method = method, path = (if q < 0 then target else target:sub(0, q) end),
+                  qs = (if q < 0 then "" else target:tail (q + 1) end), headers = headers,
+                  body = (if clen > 0 then buf:sub(body_at, clen) else "" end), keep_alive = keep,
+                  form_ps = nil, query_ps = nil ], body_at + clen
+end
+
+-- A response: status, content type, body, extra header lines
+fun response(status, ctype, body) = [ status = status, ctype = ctype, body = body, extra = "" ]
+fun html body = response(200, "text/html; charset=utf-8", body)
+fun plain body = response(200, "text/plain; charset=utf-8", body)
+fun status code res =
+  res.status = code
+  res
+end
+fun with_header(res, name, value) =
+  res.extra = res.extra .. name .. ": " .. value .. "\r\n"
+  res
+end
+fun redirect path = with_header(response(303, "text/plain; charset=utf-8", ""), "Location", path)
+fun created path res = with_header(status 201 res, "Location", path)
+
+fun serialize_into(out, res, keep, is_head) =
+  out:put "HTTP/1.1 "; out:put (str (res.status)); out:byte 32; out:put (reason (res.status))
+  out:put "\r\nContent-Type: "; out:put (res.ctype)
+  out:put "\r\nContent-Length: "; out:put (str (res.body.len))
+  out:put (if keep then "\r\nConnection: keep-alive\r\nServer: Quartz-Rails\r\n" else "\r\nConnection: close\r\nServer: Quartz-Rails\r\n" end)
+  out:put (res.extra)
+  out:put "\r\n"
+  if not is_head then out:put (res.body) end
+  nil
+end
+
+-- A connection: bytes in, complete requests queued (in order), responses out
+fun new_conn () = [ inb = string:new, out = string:new, ready = grow.val 0, next = 0, close = false, last = 0.0 ]
+
+-- take `data[0..n)`: queue every complete request; refuse a malformed one (answered, then closed)
+fun conn_feed(c, data, n) =
+  c.inb:slice(data, 0, n)
+  var off = 0
+  var going = not c.close
+  for going:
+    let state, req, nxt = parse_request(c.inb, off)
+    if state == "ok" then
+      c.ready:push req
+      off = nxt
+      if not req.keep_alive then going = false end
+    else if state == "more" then going = false
+    else
+      serialize_into(c.out, status state (plain (str state .. " " .. reason state)), false, false)
+      c.close = true
+      going = false
+    end end
+  end
+  if off > 0 then
+    if off >= c.inb.len then c.inb:clear else c.inb = string (c.inb:tail off) end
+  end
+  nil
+end
+
+-- `for req in conn_requests c`: the queued requests, in order
+fun conn_requests c =
+  fun s do
+    if s.next < s.ready.len then
+      let r = s.ready[s.next]
+      s.next = s.next + 1
+      if s.next == s.ready.len then s.ready = grow.val 0; s.next = 0 end
+      s, r
+    end
+  end, c
+end
+
+fun respond(c, req, res) =
+  serialize_into(c.out, res, req.keep_alive, req.method == "HEAD")
+  if not req.keep_alive then c.close = true end
+  nil
+end
+
+-- ============================================================================
+-- 4. Builders: HTML elements and JSON values written straight into the response buffer
+-- ============================================================================
+
+-- The words of `page` / `fragment` / `json` blocks (one set per actor: they write into its buffer stack)
+fun builders () =
+  let st = [ bufs = grow.val 0, first = grow.i32 0, after_key = false ]
+  fun out () = st.bufs[st.bufs.len - 1]
+  let V = []                                     -- the vocabulary blocks see (filled below)
+
+  fun attrs_into(b, attrs) =
+    for f in @.fields attrs:
+      let v = f.val
+      if v == true then b:byte 32; b:put (f.name)
+      else if v != nil and v != false then
+        b:byte 32; b:put (f.name); b:put "=\""; html_escape_into(b, v); b:byte 34
+      end end
+    end
+    nil
+  end
+  fun content x =
+    if x == nil then nil
+    else if x is str or x is int or x is dbl or x is bool then html_escape_into(out (), x)
+    else x V end end
+  end
+  -- `p "text"`, `ul do … end`, `a [href = "/x"] "text"`
+  fun element tag =
+    fun x do
+      if x is table then
+        fun body do
+          let b = out ()
+          b:byte 60; b:put tag; attrs_into(b, x); b:byte 62
+          content body
+          b:put "</"; b:put tag; b:byte 62
+          nil
+        end
+      else
+        let b = out ()
+        b:byte 60; b:put tag; b:byte 62
+        content x
+        b:put "</"; b:put tag; b:byte 62
+        nil
+      end
+    end
+  end
+  -- `input [name = "title"]`
+  fun void_element tag =
+    fun attrs do
+      let b = out ()
+      b:byte 60; b:put tag; attrs_into(b, attrs); b:byte 62
+      nil
+    end
+  end
+  for t in [ "nav", "main", "section", "article", "header", "footer", "div", "span", "p", "h1", "h2", "h3",
+             "ul", "ol", "li", "a", "strong", "em", "small", "code", "pre", "form", "label", "textarea",
+             "button" ] do V[t] = element t end
+  for t in [ "input", "br", "hr" ] do V[t] = void_element t end
+  -- the document's own elements: only `page` writes them (`html` / `text` are also response words)
+  let html_el = element "html"
+  let head_el = element "head"
+  let title_el = element "title"
+  let body_el = element "body"
+  let meta_el = void_element "meta"
+  V.text = fun x do html_escape_into(out (), x) end
+  V.raw = fun x do (out ()):put x end
+
+  -- JSON: `obj do field "id" 1; field "tags" do arr do item "x" end end end`
+  fun vstart () =
+    if st.after_key then st.after_key = false
+    else if st.first.len > 0 then
+      let k = st.first.len - 1
+      if st.first[k] == 1 then st.first[k] = 0 else (out ()):byte 44 end
+    end end
+    nil
+  end
+  fun scalar_into(b, v) =
+    if v == nil then b:put "null"
+    else if v == true then b:put "true"
+    else if v == false then b:put "false"
+    else if v is str then json_str_into(b, v)
+    else b:put (str v) end end end end
+  end
+  fun container(open_c, close_c, body) =
+    vstart ()
+    (out ()):byte open_c
+    st.first:push 1
+    body V
+    let _ = st.first:pop ()
+    (out ()):byte close_c
+    nil
+  end
+  fun value v =
+    if v is str or v is int or v is dbl or v is bool or v == nil then
+      vstart ()
+      scalar_into(out (), v)
+    else v V end
+  end
+  V.obj = fun body do container(123, 125, body) end
+  V.arr = fun body do container(91, 93, body) end
+  V.item = value
+  V.field = fun name v do
+    vstart ()
+    let b = out ()
+    json_str_into(b, name); b:byte 58
+    st.after_key = true
+    value v
+  end
+
+  -- run `body` into a fresh buffer: the text it wrote
+  fun render body =
+    st.bufs:push (string:new)
+    body V
+    string (st.bufs:pop ())
+  end
+  V.fragment = render
+  V.page = fun title body do
+    render do
+      raw "<!doctype html>"
+      html_el do
+        head_el do
+          meta_el [charset = "utf-8"]
+          title_el title
+        end
+        body_el do
+          nav do
+            a [href = "/posts"] "Posts"; text " | "
+            a [href = "/posts/new"] "New post"; text " | "
+            a [href = "/api/posts"] "JSON"
+          end
+          main body
+        end
+      end
+    end
+  end
+  V.json = fun body do response(200, "application/json", render body) end
+  V.html = html
+  V
+end
+
+-- ============================================================================
+-- 5. Routing: `routes do get "/posts/:id" show end`; halt; middleware
+-- ============================================================================
+
+fun split_path p =
+  let segs = grow.val 0
+  var i = 1
+  for i <= p.len:
+    var e = p:find_from(i, "/")
+    if e < 0 then e = p.len end
+    if e > i then segs:push (p:sub(i, e - i)) end
+    i = e + 1
+  end
+  segs
+end
+
+fun routes body =
+  let r = [ list = grow.val 0, middleware = grow.val 0, handler = nil ]
+  fun add(m, pattern, hd) =
+    let segs = split_path pattern
+    var n = 0
+    for s in segs do if s[0] == 58 then n = n + 1 end end
+    r.list:push [ method = m, segs = segs, nparams = n, handler = hd ]
+    nil
+  end
+  body [
+    get    = fun p hd do add("GET", p, hd) end,
+    post   = fun p hd do add("POST", p, hd) end,
+    put    = fun p hd do add("PUT", p, hd) end,
+    patch  = fun p hd do add("PATCH", p, hd) end,
+    delete = fun p hd do add("DELETE", p, hd) end,
+    use    = fun mw do r.middleware:push mw end
+  ]
+  r
+end
+
+let HALT = [ name = "halt" ]
+fun halt code msg = @.return_to(HALT, status code (plain msg))
+fun halt_with res = @.return_to(HALT, res)
+fun not_found msg = halt 404 msg
+
+fun matches(pat, segs) =
+  if pat.len != segs.len then return false end
+  var i = 0
+  for i < pat.len:
+    let ps = pat[i]
+    if ps[0] != 58 and ps != segs[i] then return false end
+    i = i + 1
+  end
+  true
+end
+-- the k-th `:param` value of a matched path
+fun param_at(pat, segs, k) =
+  var seen = 0
+  var i = 0
+  for i < pat.len:
+    if (pat[i])[0] == 58 then
+      if seen == k then return url_decode (segs[i]) end
+      seen = seen + 1
+    end
+    i = i + 1
+  end
+  nil
+end
+
+-- route; the handler gets the request then the path params; a `halt` anywhere below becomes the response
+fun dispatch(r, req) =
+  let segs = split_path (req.path)
+  let meth = if req.method == "HEAD" then "GET" else req.method end
+  var allow = ""
+  for rt in r.list:
+    if matches(rt.segs, segs) then
+      if rt.method == meth then
+        let hd = rt.handler
+        let n = rt.nparams
+        return @.scope(HALT, nil, fun () do
+          if n == 0 then hd req
+          else if n == 1 then hd(req, param_at(rt.segs, segs, 0))
+          else hd(req, param_at(rt.segs, segs, 0), param_at(rt.segs, segs, 1)) end end
+        end)
+      end
+      allow = allow .. (if allow == "" then "" else ", " end) .. rt.method
+    end
+  end
+  if allow != "" then return with_header(status 405 (plain "405 Method Not Allowed"), "Allow", allow) end
+  status 404 (plain "404 Not Found")
+end
+
+-- middleware: `fun (req, nxt)` calling `nxt req`, outermost first; composed once
+fun handle(r, req) =
+  if r.handler == nil then
+    var hd = fun q do dispatch(r, q) end
+    var i = r.middleware.len - 1
+    for i >= 0:
+      let mw = r.middleware[i]
+      let inner = hd
+      hd = fun q do mw(q, inner) end
+      i = i - 1
+    end
+    r.handler = hd
+  end
+  (r.handler) req
+end
+
+-- HTML forms can only GET / POST: `_method=PUT` (or DELETE / PATCH) in a POST form overrides the method
+fun method_override(req, nxt) =
+  if req.method == "POST" then
+    let m = req:form "_method"
+    if m != nil then req.method = m:upper end
+  end
+  nxt req
+end
+
+-- ============================================================================
+-- 6. Data: persistent Immix B+Tree (`lib/immdb.qz`) + a versioned cache
+-- ============================================================================
+
+let METRIC_ROWS = 2048
+
+fun col_sum a =
+  var s = 0.0
+  var i = 0
+  for i < a.len do
+    s = s + a[i]
+    i = i + 1
+  end
+  s
+end
+
+fun col_dot(a, b, n) =
+  var s = 0.0
+  var i = 0
+  for i < n do
+    s = s + a[i] * b[i]
+    i = i + 1
+  end
+  s
+end
+
+fun hex_byte(n: int): int = if n < 10 then 48 + n else 87 + n end
+
+-- 6-byte inline key `"p00001"`..`"pfffff"`: zero heap allocation, exact numeric `id` sort order
+fun post_key(id: int): str =
+  let g = grow.u8 6
+  g[0] = 112 -- 'p'
+  g[1] = hex_byte ((id >> 16) & 15)
+  g[2] = hex_byte ((id >> 12) & 15)
+  g[3] = hex_byte ((id >> 8)  & 15)
+  g[4] = hex_byte ((id >> 4)  & 15)
+  g[5] = hex_byte (id & 15)
+  string g
+end
+
+fun data_kit db =
+  let mk_key = post_key
+  [
+    posts_index = fun () do db:prefix("p"):values end,
+    posts_full  = fun lim do
+      if lim >= 0 then db:prefix("p"):values:take lim else db:prefix("p"):values end
+    end,
+    post_by_id  = fun id do
+      if id < 0 or id > 1048575 then return nil end
+      db:get (mk_key id)
+    end,
+    insert_post = fun (title, body) do
+      db:tx:
+        let cur = get "_seq"
+        let id = (if cur == nil then 0 else cur end) + 1
+        put "_seq" id
+        put (mk_key id) [ id = id, title = title, body = body ]
+        id
+      end
+    end,
+    update_post = fun (title, body, id) do
+      if id < 0 or id > 1048575 then return 0 end
+      let k = mk_key id
+      let out = db:try_tx:
+        if not (has k) then
+          Tx.Abort 0
+        else
+          put k [ id = id, title = title, body = body ]
+          Tx.Commit 1
+        end
+      end
+      out def
+        fun Commit n = n
+        fun Abort n  = n
+      end
+    end,
+    delete_post = fun id do
+      if id < 0 or id > 1048575 then return 0 end
+      if db:del (mk_key id) then 1 else 0 end
+    end,
+    metrics_cols = fun () do
+      let vs = db:get "m:v"
+      let rs = db:get "m:r"
+      vs, rs
+    end,
+    sync = fun () do db:refresh end,
+    txid = fun () do db.txid end
+  ]
+end
+
+-- versioned cache: `cached(c, key, version) do … end` recomputes only when the version moved
+fun new_cache vocab = [ map = strmap (), hits = 0, misses = 0, vocab = vocab ]   -- vocab: what its blocks see
+fun cached(c, key, ver) =
+  fun body do
+    let cur = sm_get(c.map, key)
+    if cur != nil and cur.ver == ver then
+      c.hits = c.hits + 1
+      return cur.val
+    end
+    c.misses = c.misses + 1
+    let v = body (c.vocab)
+    sm_set(c.map, key, [ ver = ver, val = v ])
+    v
+  end
+end
+
+-- ============================================================================
+-- 7. The application: a blog with HTML pages and a JSON API
+-- ============================================================================
+
+fun setup_db db =
+  let mk_key = post_key
+  let nrows = METRIC_ROWS
+  let new_f64 = grow.f64
+  let to_dbl = dbl
+  if not (db:has "_seq") or not (db:has "m:v") then
+    db:tx:
+      if not (has "_seq") then
+        put "_seq" 2
+        put (mk_key 1) [ id = 1, title = "Hello, Quartz on Rails", body = "A tiny framework in one file, served by Quartz actors." ]
+        put (mk_key 2) [ id = 2, title = "Fast by construction", body = "Routing, immdb and HTML compile down to straight-line native code." ]
+      end
+      if not (has "m:v") then
+        let vs = new_f64 nrows
+        let rs = new_f64 nrows
+        var i = 0
+        for i < nrows do
+          vs[i] = to_dbl ((i % 97) + 1)
+          rs[i] = to_dbl ((i % 53) + 1) * 0.25
+          i = i + 1
+        end
+        put "m:v" vs
+        put "m:r" rs
+      end
+    end
+  end
+  nil
+end
+
+fun make_app db =
+  let B = builders ()
+  let ..B
+  let D = data_kit db
+  let ..D
+  let cache = new_cache B
+
+  -- Cache versions: the list, each row (by id), and a generation that moves when another worker's
+  -- connection commits: then everything cached here is stale
+  let ver = [ list = 1, rows = grow.i32 0, gen = 0, seen = -1 ]
+  fun row_ver id = ver.gen * 1048576 + (if id < ver.rows.len then ver.rows[id] else 0 end)
+  fun touch id =
+    for ver.rows.len <= id do ver.rows:push 0 end
+    ver.rows[id] = ver.rows[id] + 1
+    ver.list = ver.list + 1
+    ver.seen = txid ()
+    nil
+  end
+  fun db_sync(req, nxt) =
+    let dv = sync ()
+    if dv != ver.seen then
+      if ver.seen >= 0 then ver.gen = ver.gen + 1; ver.list = ver.list + 1 end
+      ver.seen = dv
+    end
+    nxt req
+  end
+
+  -- ---- model --------------------------------------------------------------
+  fun validate req =
+    let errors = grow.val 0
+    let title = req:form "title"
+    if blank title then errors:push "Title can't be blank" end
+    if title != nil and title.len > 120 then errors:push "Title is too long (120 characters max)" end
+    if blank (req:form "body") then errors:push "Body can't be blank" end
+    errors
+  end
+  fun post_id s =
+    let id = parse_uint s
+    if id < 0 then not_found "Post not found" end
+    id
+  end
+
+  -- ---- views --------------------------------------------------------------
+  -- Inside a block, a name not bound in the enclosing code is a word of the vocabulary (globals such as `str`
+  -- included), so values a template needs are computed outside it
+  fun post_card(id, title) =
+    let link = "/posts/" .. str id
+    (cached(cache, "card:" .. str id, row_ver id)) do
+      fragment do li do a [href = link] title end end
+    end
+  end
+
+  fun post_form(action, method, title, body, errors) =
+    fragment do
+      if errors.len > 0 then
+        ul [class = "errors"] do for e in errors do li e end end
+      end
+      form [method = "post", action = action] do
+        if method != "POST" then input [type = "hidden", name = "_method", value = method] end
+        input [name = "title", value = title]
+        textarea [name = "body"] body
+        button "Save"
+      end
+    end
+  end
+
+  fun post_json(id, title, body) =
+    obj do
+      field "id" id
+      field "title" title
+      field "body" body
+    end
+  end
+
+  -- ---- handlers -----------------------------------------------------------
+  fun index req =
+    html ((cached(cache, "index", ver.list)) do
+      page "Posts" do
+        h1 "Posts"
+        ul do for post in posts_index () do raw (post_card(post.id, post.title)) end end
+      end
+    end)
+  end
+
+  fun show(req, ids) =
+    let id = post_id ids
+    html ((cached(cache, "show:" .. ids, row_ver id)) do
+      let post = post_by_id id
+      if post == nil then not_found "Post not found" end
+      page (post.title) do
+        article do
+          h1 (post.title)
+          p (post.body)
+        end
+        p do a [href = "/posts/" .. ids .. "/edit"] "Edit" end
+        form [method = "post", action = "/posts/" .. ids] do
+          input [type = "hidden", name = "_method", value = "DELETE"]
+          button "Delete"
+        end
+      end
+    end)
+  end
+
+  fun new_post req =
+    html (page "New post" do
+      h1 "New post"
+      raw (post_form("/posts", "POST", "", "", NO_ARGS))
+    end)
+  end
+
+  fun create req =
+    let errors = validate req
+    if errors.len > 0 then
+      return status 422 (html (page "New post" do
+        h1 "New post"
+        raw (post_form("/posts", "POST", req:form "title", req:form "body", errors))
+      end))
+    end
+    let id = insert_post(req:form "title", req:form "body")
+    touch id
+    redirect ("/posts/" .. str id)
+  end
+
+  fun edit(req, ids) =
+    let id = post_id ids
+    let post = post_by_id id
+    if post == nil then not_found "Post not found" end
+    html (page "Edit" do
+      h1 "Edit post"
+      raw (post_form("/posts/" .. ids, "PUT", post.title, post.body, NO_ARGS))
+    end)
+  end
+
+  fun update(req, ids) =
+    let id = post_id ids
+    let errors = validate req
+    if errors.len > 0 then
+      return status 422 (html (page "Edit" do
+        h1 "Edit post"
+        raw (post_form("/posts/" .. ids, "PUT", req:form "title", req:form "body", errors))
+      end))
+    end
+    if update_post(req:form "title", req:form "body", id) == 0 then not_found "Post not found" end
+    touch id
+    redirect ("/posts/" .. ids)
+  end
+
+  fun destroy(req, ids) =
+    let id = post_id ids
+    if delete_post id == 0 then not_found "Post not found" end
+    touch id
+    redirect "/posts"
+  end
+
+  fun api_index req =
+    let lim_s = req:query "limit"
+    let lim = if lim_s == nil then -1 else parse_uint lim_s end
+    let doc = (cached(cache, "api:" .. str lim, ver.list)) do
+      fragment do
+        arr do for post in posts_full lim do post_json(post.id, post.title, post.body) end end
+      end
+    end
+    response(200, "application/json", doc)
+  end
+
+  fun api_show(req, ids) =
+    let id = parse_uint ids
+    let post = if id >= 0 then post_by_id id else nil end
+    if post == nil then halt_with (status 404 (json do obj do field "error" "not found" end end)) end
+    json do post_json(post.id, post.title, post.body) end
+  end
+
+  fun api_create req =
+    let errors = validate req
+    if errors.len > 0 then
+      return status 422 (json do obj do field "errors" do arr do for e in errors do item e end end end end end)
+    end
+    let id = insert_post(req:form "title", req:form "body")
+    touch id
+    created ("/api/posts/" .. str id) (json do post_json(id, req:form "title", req:form "body") end)
+  end
+
+  fun api_stats req =
+    let vs, rs = metrics_cols ()
+    let n = if vs.len < rs.len then vs.len else rs.len end
+    let total_views = col_sum vs
+    let total_rev = col_dot(vs, rs, n)
+    json do
+      obj do
+        field "n" n
+        field "views" total_views
+        field "revenue" total_rev
+      end
+    end
+  end
+
+  let app = routes do
+    use db_sync
+    use method_override
+    get    "/"                 do(req) redirect "/posts"
+    get    "/health"           do(req) plain "ok"
+    get    "/posts"            index
+    get    "/posts/new"        new_post
+    post   "/posts"            create
+    get    "/posts/:id"        show
+    get    "/posts/:id/edit"   edit
+    put    "/posts/:id"        update
+    delete "/posts/:id"        destroy
+    get    "/api/posts"        api_index
+    post   "/api/posts"        api_create
+    get    "/api/stats"        api_stats
+    get    "/api/posts/:id"    api_show
+  end
+  app.cache = cache
+  app
+end
+
+-- ============================================================================
+-- 8. Server: `for conn, req in http_requests(...)` over SO_REUSEPORT + epoll
+-- ============================================================================
+
+fun put_u32_le(buf, off, v) =
+  buf[off] = v & 255; buf[off + 1] = (v >> 8) & 255
+  buf[off + 2] = (v >> 16) & 255; buf[off + 3] = (v >> 24) & 255
+  nil
+end
+fun get_u32_le(buf, off) = buf[off] | (buf[off + 1] << 8) | (buf[off + 2] << 16) | (buf[off + 3] << 24)
+
+let EPOLLIN = 1
+let EPOLLOUT = 4
+let EPOLLRDHUP = 8192
+
+fun open_listener(libc, port) =
+  let fd = libc.socket(2, 1 | 2048 | 524288, 0)         -- AF_INET, SOCK_STREAM | NONBLOCK | CLOEXEC
+  if fd < 0 then @.error "socket() failed" end
+  let one = grow.u8 4; one[0] = 1
+  libc.setsockopt(fd, 1, 2, cptr one, 4)                  -- SO_REUSEADDR
+  libc.setsockopt(fd, 1, 15, cptr one, 4)                 -- SO_REUSEPORT
+  let addr = grow.u8 16
+  addr[0] = 2; addr[2] = (port >> 8) & 255; addr[3] = port & 255
+  if libc.bind(fd, cptr addr, 16) < 0 then libc.close fd; @.error "bind() failed" end
+  if libc.listen(fd, 4096) < 0 then libc.close fd; @.error "listen() failed" end
+  fd
+end
+
+-- Every complete request on every connection of listener `lfd`, as (connection, request). Between pulls it
+-- sends what the handlers wrote (a short write waits for EPOLLOUT), accepts, reads, and closes idle
+-- connections.
+fun http_requests(libc, lfd) =
+  let ep = libc.epoll_create1 524288
+  let ev = grow.u8 12
+  fun ctl(op, fd, events) =
+    put_u32_le(ev, 0, events); put_u32_le(ev, 4, fd); put_u32_le(ev, 8, 0)
+    libc.epoll_ctl(ep, op, fd, cptr ev)
+  end
+  ctl(1, lfd, EPOLLIN)
+  let one = grow.u8 4; one[0] = 1
+  let S = [ conns = grow.val 0, active = grow.val 0, ai = 0, cur = nil, evbuf = grow.u8 (128 * 12),
+            rbuf = grow.u8 65536, sweep = @sys.clock () ]
+
+  fun conn_of fd = if fd < S.conns.len then S.conns[fd] else nil end
+  fun drop fd =
+    ctl(2, fd, 0)
+    libc.close fd
+    S.conns[fd] = nil
+    nil
+  end
+  -- send pending output; keep a short write's rest for EPOLLOUT
+  fun flush c =
+    let fd = c.fd
+    if c.out.len > 0 then
+      let sent = libc.send(fd, cptr (c.out), c.out.len, 16384)    -- MSG_NOSIGNAL
+      if sent >= c.out.len then
+        c.out:clear
+        if c.waiting then c.waiting = false; ctl(3, fd, EPOLLIN | EPOLLRDHUP) end
+      else
+        if sent > 0 then c.out = string (c.out:tail sent) end
+        if not c.waiting then c.waiting = true; ctl(3, fd, EPOLLIN | EPOLLOUT | EPOLLRDHUP) end
+        return nil
+      end
+    end
+    if c.close then drop fd end
+    nil
+  end
+  fun accept_all () =
+    var more = true
+    for more:
+      let cfd = libc.accept4(lfd, nil, nil, 2048 | 524288)
+      if cfd < 0 then more = false
+      else
+        libc.setsockopt(cfd, 6, 1, cptr one, 4)              -- TCP_NODELAY
+        for S.conns.len <= cfd do S.conns:push nil end
+        let c = new_conn ()
+        c.fd = cfd; c.waiting = false; c.last = @sys.clock ()
+        S.conns[cfd] = c
+        ctl(1, cfd, EPOLLIN | EPOLLRDHUP)
+      end
+    end
+    nil
+  end
+  -- wait for events: connections with queued requests end up in S.active
+  fun poll () =
+    let nev = libc.epoll_wait(ep, cptr (S.evbuf), 128, 1000)
+    var i = 0
+    for i < nev:
+      let evs = get_u32_le(S.evbuf, i * 12)
+      let fd = get_u32_le(S.evbuf, i * 12 + 4)
+      i = i + 1
+      if fd == lfd then accept_all ()
+      else
+        let c = conn_of fd
+        if c != nil and (evs & EPOLLOUT) != 0 then flush c end
+        if conn_of fd != nil and (evs & EPOLLIN) != 0 then
+          let n = libc.recv(fd, cptr (S.rbuf), 65536, 0)
+          if n <= 0 then drop fd
+          else
+            c.last = @sys.clock ()
+            conn_feed(c, S.rbuf, n)
+            if c.ready.len > c.next then S.active:push c else flush c end
+          end
+        end
+      end
+    end
+    let now = @sys.clock ()
+    if now - S.sweep > 2.0 then
+      S.sweep = now
+      var fd = 0
+      for fd < S.conns.len:
+        let c = S.conns[fd]
+        if c != nil and now - c.last > IDLE_SECS then drop fd end
+        fd = fd + 1
+      end
+    end
+    nil
+  end
+  fun s do
+    for true:
+      if S.cur != nil then
+        let c = S.cur
+        if c.next < c.ready.len then
+          let r = c.ready[c.next]
+          c.next = c.next + 1
+          return s, c, r
+        end
+        c.ready = grow.val 0; c.next = 0
+        S.cur = nil
+        flush c
+      end
+      if S.ai < S.active.len then
+        let c = S.active[S.ai]
+        S.ai = S.ai + 1
+        if conn_of (c.fd) == c then S.cur = c end
+      else
+        S.active = grow.val 0; S.ai = 0
+        poll ()
+      end
+    end
+  end, S
+end
+
+fun worker(self: actor): int =
+  let cfg = actor.recv ()
+  let libc = load_libc ()
+  let imm = immdb.new ()
+  let db = imm.open (cfg.db)
+  defer db:close
+  let app = make_app db
+  let lfd = open_listener(libc, cfg.port)
+  actor.send(cfg.ready, [ ok = true ])
+  for conn, req in http_requests(libc, lfd) do respond(conn, req, handle(app, req)) end
+  0
+end
+
+fun serve(port, nworkers, path) =
+  immdb.reserve 256:
+    let db = immdb.open path
+    setup_db db
+    db:close
+  end
+  let me = actor.self ()
+  let ws = grow.val nworkers
+  var i = 0
+  for i < nworkers:
+    let w = actor.spawn worker
+    actor.send(w, [ port = port, ready = me, db = path ])
+    ws[i] = w
+    i = i + 1
+  end
+  i = 0
+  for i < nworkers do let _ = actor.recv (); i = i + 1 end
+  print ("Quartz on Rails: " .. str nworkers .. " workers on http://127.0.0.1:" .. str port .. " (database " .. path .. ")")
+  i = 0
+  for i < nworkers do actor.join (ws[i]); i = i + 1 end
+end
+
+-- ============================================================================
+-- 9. Self tests: raw byte streams through the server's own connection code
+-- ============================================================================
+
+fun run_tests () =
+  let mem_path = "/tmp/quartz_rails_mem_" .. str (@sys.pid ()) .. ".immdb"
+  let _rm0 = immdb.unlink mem_path
+  var db = nil
+  immdb.nosync:
+    db = immdb.open mem_path
+  end
+  defer let _rm1 = immdb.unlink mem_path
+  defer db:close
+  setup_db db
+  let app = make_app db
+  let stats = [ pass = 0, fail = 0 ]
+
+  -- feed `raw` in pieces of `chunk` bytes (0: at once), answering as requests complete: (output, closed)
+  fun exchange_on(a, raw, chunk) =
+    let c = new_conn ()
+    var off = 0
+    for off < raw.len:
+      let n = if chunk <= 0 or raw.len - off < chunk then raw.len - off else chunk end
+      conn_feed(c, raw:sub(off, n), n)
+      for req in conn_requests c do respond(c, req, handle(a, req)) end
+      off = off + n
+    end
+    c.out, c.close
+  end
+  fun exchange(raw, chunk) = exchange_on(app, raw, chunk)
+  fun check(name, ok, detail) =
+    if ok then stats.pass = stats.pass + 1
+    else
+      stats.fail = stats.fail + 1
+      print ("FAIL " .. name .. ": " .. detail)
+    end
+    nil
+  end
+  fun expect(name, raw, chunk, code, needle) =
+    let out, _ = exchange(raw, chunk)
+    check(name, out:starts_with ("HTTP/1.1 " .. str code .. " ") and out:find needle >= 0, out:sub(0, if out.len < 300 then out.len else 300 end))
+    out
+  end
+  fun count(hay, needle) =
+    var n = 0
+    var p = hay:find needle
+    for p >= 0:
+      n = n + 1
+      p = hay:find_from(p + 1, needle)
+    end
+    n
+  end
+  fun post_req(path, body) =
+    "POST " .. path .. " HTTP/1.1\r\nHost: t\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " ..
+      str (body.len) .. "\r\n\r\n" .. body
+  end
+
+  expect("home redirects", "GET / HTTP/1.1\r\nHost: t\r\n\r\n", 0, 303, "Location: /posts")
+  expect("index", "GET /posts HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, ">Fast by construction</a></li>")
+  expect("show", "GET /posts/1 HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, "<h1>Hello, Quartz on Rails</h1>")
+  expect("missing post", "GET /posts/99 HTTP/1.1\r\nHost: t\r\n\r\n", 0, 404, "Post not found")
+  expect("bad id", "GET /posts/abc HTTP/1.1\r\nHost: t\r\n\r\n", 0, 404, "Post not found")
+  expect("unknown route", "GET /nope HTTP/1.1\r\nHost: t\r\n\r\n", 0, 404, "404 Not Found")
+  expect("405 + Allow", "PATCH /posts HTTP/1.1\r\nHost: t\r\n\r\n", 0, 405, "Allow: GET, POST")
+  expect("json index", "GET /api/posts HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, "[{\"id\":1,\"title\":\"Hello, Quartz on Rails\"")
+  let lim1, _ = exchange("GET /api/posts?limit=1 HTTP/1.1\r\nHost: t\r\n\r\n", 0)
+  check("json limit=1 has one post", count(lim1, "\"id\":") == 1, lim1)
+  expect("json 404", "GET /api/posts/42 HTTP/1.1\r\nHost: t\r\n\r\n", 0, 404, "{\"error\":\"not found\"}")
+  expect("json show", "GET /api/posts/2 HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, "{\"id\":2,\"title\":\"Fast by construction\",\"body\":")
+  expect("json stats", "GET /api/stats HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, "{\"n\":2048,\"views\":99879.0,\"revenue\":669371.25}")
+
+  -- forms, validation, redirects, method override
+  expect("create", post_req("/posts", "title=Third+post&body=Hello+%3Cworld%3E"), 0, 303, "Location: /posts/3")
+  expect("escaped", "GET /posts/3 HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, "Hello &lt;world&gt;")
+  expect("invalid -> 422", post_req("/posts", "title=&body="), 0, 422, "<li>Title can&#39;t be blank</li>")
+  expect("edit form", "GET /posts/3/edit HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, "<input type=\"hidden\" name=\"_method\" value=\"PUT\">")
+  expect("update via _method", post_req("/posts/3", "_method=PUT&title=Edited&body=New+body"), 0, 303, "Location: /posts/3")
+  expect("updated", "GET /posts/3 HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, "<h1>Edited</h1>")
+  expect("index sees edit", "GET /posts HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, ">Edited</a>")
+  expect("api create", post_req("/api/posts", "title=Via+API&body=json"), 0, 201, "Location: /api/posts/4")
+  expect("api invalid", post_req("/api/posts", "title=x"), 0, 422, "{\"errors\":[\"Body can't be blank\"]}")
+  expect("delete via _method", post_req("/posts/4", "_method=DELETE"), 0, 303, "Location: /posts")
+  expect("deleted", "GET /api/posts/4 HTTP/1.1\r\nHost: t\r\n\r\n", 0, 404, "not found")
+
+  -- the protocol: framing, pipelining, limits, keep-alive
+  let two = "GET /health HTTP/1.1\r\nHost: t\r\n\r\nGET /posts/1 HTTP/1.1\r\nHost: t\r\n\r\n"
+  let out2, _ = exchange(two, 0)
+  check("pipelined: two responses", count(out2, "HTTP/1.1 200 OK") == 2, out2)
+  let out3, _ = exchange(two, 1)
+  check("byte-by-byte: same responses", out3 == out2, out3)
+  let split_body, _ = exchange(post_req("/api/posts", "title=Split&body=across+reads"), 7)
+  check("body split across reads", split_body:starts_with "HTTP/1.1 201", split_body)
+  expect("HEAD has a length", "HEAD /health HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, "Content-Length: 2\r\n")
+  let head, _ = exchange("HEAD /health HTTP/1.1\r\nHost: t\r\n\r\n", 0)
+  check("HEAD: nothing after headers", head:ends_with "\r\n\r\n", head)
+  let _, c10 = exchange("GET /health HTTP/1.0\r\n\r\n", 0)
+  check("HTTP/1.0 closes", c10, "kept open")
+  let _, c10k = exchange("GET /health HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", 0)
+  check("HTTP/1.0 keep-alive stays", not c10k, "closed")
+  let _, cclose = exchange("GET /health HTTP/1.1\r\nConnection: close\r\n\r\n", 0)
+  check("Connection: close", cclose, "kept open")
+  expect("malformed -> 400", "GARBAGE\r\n\r\n", 0, 400, "Connection: close")
+  expect("bad version -> 400", "GET / HTTP/9\r\n\r\n", 0, 400, "400")
+  expect("chunked -> 501", "POST /posts HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", 0, 501, "501")
+  expect("huge body -> 413", "POST /posts HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n", 0, 413, "413")
+  let big = string:new
+  big:put "GET /health HTTP/1.1\r\nX-Big: "
+  var k = 0
+  for k < MAX_HEADER do big:byte 97; k = k + 1 end
+  big:put "\r\n\r\n"
+  expect("huge headers -> 431", string big, 0, 431, "431")
+  let after_bad, cb = exchange("GARBAGE\r\n\r\nGET /health HTTP/1.1\r\n\r\n", 0)
+  check("nothing answered after a 400", cb and count(after_bad, "HTTP/1.1") == 1, after_bad)
+  expect("percent-decoded param", "GET /posts/%31 HTTP/1.1\r\nHost: t\r\n\r\n", 0, 200, "Hello, Quartz on Rails")
+
+  -- two workers on one database file: a write through one is seen by the other, cached pages included
+  let path = "/tmp/quartz_rails_test_" .. str (@sys.pid ()) .. ".immdb"
+  let _r = immdb.unlink path
+  let d1 = immdb.open path
+  setup_db d1
+  let w1 = make_app d1
+  let d2 = immdb.open path
+  let w2 = make_app d2
+  fun via(a, raw) =
+    let out, _ = exchange_on(a, raw, 0)
+    out
+  end
+  check("worker 2 caches the index", (via(w2, "GET /posts HTTP/1.1\r\n\r\n")):find ">Fast by construction</a>" >= 0, "index")
+  check("worker 2 shows post 1", (via(w2, "GET /posts/1 HTTP/1.1\r\n\r\n")):find "<h1>Hello" >= 0, "show")
+  let made = via(w1, post_req("/posts", "title=Shared+write&body=from+worker+1"))
+  check("worker 1 writes", made:starts_with "HTTP/1.1 303", made)
+  check("worker 2 sees the new post", (via(w2, "GET /posts/3 HTTP/1.1\r\n\r\n")):find "<h1>Shared write</h1>" >= 0, "show")
+  check("worker 2's cached index is refreshed", (via(w2, "GET /posts HTTP/1.1\r\n\r\n")):find ">Shared write</a>" >= 0, "index")
+  let upd = via(w1, post_req("/posts/3", "_method=PUT&title=Renamed+by+1&body=updated"))
+  check("worker 1 updates", upd:starts_with "HTTP/1.1 303", upd)
+  check("worker 2 sees the update (show)", (via(w2, "GET /posts/3 HTTP/1.1\r\n\r\n")):find "<h1>Renamed by 1</h1>" >= 0, "show")
+  check("worker 2 sees the update (index)", (via(w2, "GET /posts HTTP/1.1\r\n\r\n")):find ">Renamed by 1</a>" >= 0, "index")
+  d1:close
+  d2:close
+  let _r2 = immdb.unlink path
+
+  print ("cache: " .. str (app.cache.hits) .. " hits, " .. str (app.cache.misses) .. " misses")
+  print (str (stats.pass) .. " passed, " .. str (stats.fail) .. " failed")
+end
+
+-- ============================================================================
+-- 10. In-process benchmark: bytes in, bytes out, no sockets
+-- ============================================================================
+
+fun run_bench n =
+  let bench_path = "/tmp/quartz_rails_bench_" .. str (@sys.pid ()) .. ".immdb"
+  let _rm0 = immdb.unlink bench_path
+  var db = nil
+  immdb.nosync:
+    db = immdb.open bench_path
+  end
+  defer let _rm1 = immdb.unlink bench_path
+  defer db:close
+  setup_db db
+  let app = make_app db
+  let c = new_conn ()
+  let reqs = [ "GET /posts HTTP/1.1\r\nHost: b\r\n\r\n", "GET /api/posts HTTP/1.1\r\nHost: b\r\n\r\n",
+               "GET /posts/1 HTTP/1.1\r\nHost: b\r\n\r\n", "GET /api/posts/2 HTTP/1.1\r\nHost: b\r\n\r\n" ]
+  var bytes = 0
+  let t0 = @sys.clock ()
+  var i = 0
+  for i < n:
+    let r = reqs[i % 4]
+    conn_feed(c, r, r.len)
+    for req in conn_requests c do respond(c, req, handle(app, req)) end
+    bytes = bytes + c.out.len
+    c.out:clear
+    i = i + 1
+  end
+  let dt = @sys.clock () - t0
+  print (str n .. " requests in " .. str (int (dt * 1000.0)) .. " ms: " .. str (int (dbl n / dt)) .. " req/s, " ..
+         str bytes .. " bytes (cache " .. str (app.cache.hits) .. " hits)")
+end
+
+-- ============================================================================
+-- 11. Entry
+-- ============================================================================
+
+let ARGS = @.args
+if ARGS.len >= 1 and ARGS[0] == "serve" then
+  serve(if ARGS.len >= 2 then (ARGS[1]):to_int () else 8080 end, if ARGS.len >= 3 then (ARGS[2]):to_int () else 4 end,
+        if ARGS.len >= 4 then ARGS[3] else "/tmp/quartz_rails.immdb" end)
+else if ARGS.len >= 1 and ARGS[0] == "bench" then
+  run_bench (if ARGS.len >= 2 then (ARGS[1]):to_int () else 200000 end)
+else
+  run_tests ()
+end end

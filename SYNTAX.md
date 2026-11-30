@@ -1,8 +1,8 @@
 # Quartz Syntax & Language Reference
 
-Quartz (`.qz`) is a compact, expression-oriented, Microbe-inspired language compiled to **QuartzVM (`qvm`)** stack wordcode through **Transition-1 Partial Evaluation & Residualization** (with an embedded QuartzVM instance powering compile-time evaluation).
+Quartz (`.qz`) is a compact, expression-oriented, Microbe-inspired language compiled to **QuartzVM (`qvm`)** stack wordcode—executed directly via LBBV JIT by default in `quartz run`, or specialized ahead of time through **Transition-1 Partial Evaluation & Residualization** (`quartz emit` by default, or `quartz run --pe`).
 
-> **CLI:** `quartz run file.qz` · `quartz emit file.qz -o out.qasm` · `quartz check file.qz` · `qvm out.qasm`
+> **CLI:** `quartz run file.qz` · `quartz emit file.qz -o out.qasm` · `quartz check file.qz` · `quartz lsp` · `qvm out.qasm`
 
 ---
 
@@ -12,7 +12,7 @@ Quartz (`.qz`) is a compact, expression-oriented, Microbe-inspired language comp
 - **Line separators:** newlines and `;` separate statements. A newline right after an infix operator, `=`, `,`, or `(` continues the expression.
 - **Keywords (22):** `let`, `var`, `in`, `do`, `end`, `endall`, `def`, `fun`, `if`, `then`, `else`, `for`, `is`, `and`, `or`, `not`, `nil`, `true`, `false`, `print`, `return`, `defer`.
 - **Identifiers:** `[A-Za-z_][A-Za-z0-9_]*` (up to 40 chars).
-- **Hook & root-meta names:** `@[A-Za-z_][A-Za-z0-9_]*` (`@add`, `@str`, `@get`, `@call`, `@iter`, `@if`, `@micro`, …; note `@meta` is not valid surface syntax — use `meta`, `meta.of`, and `meta.clear`).
+- **Hook & root-meta names:** `@[A-Za-z_][A-Za-z0-9_]*` (up to 40 bytes total including `@`: `@add`, `@str`, `@get`, `@call`, `@iter`, `@if`, `@micro`, …; note `@meta` is not valid surface syntax — use `meta`, `meta.of`, and `meta.clear`).
 - **Numbers:**
   - `int`: 32-bit signed integers (`0`, `42`, `-1`). Values beyond `2147483647` or arithmetic overflows automatically promote to `dbl`.
   - `dbl`: IEEE-754 64-bit floating-point (`3.14`, `1e-5`, `2.0`).
@@ -31,7 +31,7 @@ Quartz uses a small set of clean spacing rules (same family as Microbe / Ruby):
 | `f [1, 2]` (space before `[`) | Calling `f` with a `grow` literal argument |
 | `M@add` (no space before `@`) | Accessing hook field `@add` on metatable `M` |
 | `f @grow` (space before `@`) | Calling `f` with root meta field `@.grow` |
-| `f -1` (space before `-`, touching `1`) | Calling `f` with negative atom `-1` |
+| `f -1` / `f ~1` (space before `-`/`~`, touching atom) | Calling `f` with negative / bitwise-NOT atom `-1` / `~1` |
 | `n - 1` (spaces around `-`) | Subtraction `n - 1` |
 | `fun a:` / `fun (a, b):` | Line-ending `:` after parameters = `do` |
 | `expr:` / `for cond:` | Line-ending `:` after anything else = opened block / body |
@@ -78,7 +78,7 @@ var  <name> [: T] = <expr>                     -- a mutable binding
 
 - **The name follows the word that defines it:** `let x`, `fun add`, `extern libm`, `int n`.
 - **After `fun`, the arguments are parameters (they bind names in the body); after any other word they are values.**
-- **`: T` checks a value; a word in front builds it** (`let x: int = 3.9` fails, `int x = 3.9` converts to 4).
+- **`: T` checks a value; a word in front builds it** (`let x: int = 3.9` fails, `int x = 3.9` converts to 3).
 - **A name is in scope inside its own definition when the initializer is a function** (`fun`, a lambda, a block): recursion.
 
 ### `let` (immutable) and `var` (mutable)
@@ -166,6 +166,7 @@ fun with_mutex m blk =
 end
 
 -- Variadic: the last parameter takes the extra arguments as a list; `xs...` spreads a list into a call
+-- (In LBBV, <= 8 rest args are virtualized as `VK_LIST` `VObj`s across inlined calls, linear forwarding, and loops)
 fun sum(xs...) =
   var s = 0
   for x in xs do s = s + x end
@@ -327,7 +328,7 @@ print (s:find "quartz")              -- 13 (`s:find_from pos pat`, `s:replace pa
 ```
 
 Built-in OS namespaces use curried low-arity signatures and return a native `Result` union (`@io.Ok v` / `@io.Err msg`):
-- `@io`: `open path mode`, `popen cmd mode`, `exec cmd`, `read_file path`, `write_file path data`, `eprint msg`, `stdin`/`stdout`/`stderr`, `File` streams (`for line in f`, `chunks`, `bytes`, `seek_from whence off`, `close`)
+- `@io`: `open path mode`, `popen cmd mode`, `exec cmd`, `read_file path`, `write_file path data`, `eprint msg`, `stdin`/`stdout`/`stderr`, `File` streams (`for line in f`, `lines`, `chunks`, `bytes`, `seek_from whence off`, `close`)
 - `@fs`: `stat path`, `exists path`, `remove path`, `rename old new`, `mkdir path`, `listdir path`
 - `@sys`: `args`, `env name`, `cwd ()`, `clock ()`, `pid ()`, `exit [code]`
 - `lib/io` & `lib/str`: `io.with_file`, `io.with_pipe`, lazy `@iter` `Stream` combinators (`stream(src):map ...:filter ...:take n`), and `strings` (`split`, `join`, `trim`, `build`).
@@ -337,7 +338,7 @@ Built-in OS namespaces use curried low-arity signatures and return a native `Res
 ## 9. First-Class Types, Progressive Typing, `type` & `union`
 
 Built-in types & metatable words live in the global namespace (shadowable by `let`/`var`):
-`int`, `dbl`, `bool`, `str`, `table`, `grow`, `actor`, `val`, `void`, `union`, `extern`, `string`, `meta`, `type`.
+`int`, `dbl`, `bool`, `str`, `table`, `ptr` (alias of `table`), `val`, `void`, `cptr`, `grow`, `actor`, `extern`, `union`, `string`, `meta`, `type` (plus `@fn` / `@.fn` and `@.nil` on `@`).
 
 ```quartz
 -- Callable constructors (int/dbl compile directly to 1-instruction F2I/I2F tiles!)
@@ -385,8 +386,8 @@ end
 ## 10. `meta`, `@` Hooks, `@micro`, `actor` & `extern`
 
 - **`meta`, `type` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) and `type Name = def … end` (or `type spec`) create named/anonymous metatables; calling `Name target` attaches it to a `table` or `grow` (enforcing `Name@check(Name, target)` first if `@check` is defined) and returns `target`. `x is type` checks whether `x` is a type (primitive, `union`, `meta`, `type`, or any table with `@check`), enabling checked generic constructors like `fun Option(T: type): type = …`. `meta.of x` returns `x`'s metatable (or `nil`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check`. Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
-- **`@loadstring`, `@load`, `@loadfile`, `@env` & `lib/staged.qz`:** Lua-style runtime Quartz compilation (`@loadstring(src[, name[, env]])`, `@load(reader_or_str[, name[, env]])`, `@loadfile(path[, env])`) returning 0-arg closures compiled through Transition-1 PE and QuartzVM's unified LBBV JIT, plus `@env` (`@.env`) exposing the current lexical environment as a table (pass directly as `env` to `@loadstring`/`@load`/`@loadfile`). On top of `@loadstring`, [lib/staged.qz](lib/staged.qz) provides first-class staged Quartz (`staged fun`, `staged.text`, `staged.file`, `staged.jit`) from a single hygienic `.qz` emitter — Quartz's macro system in the same language (see [examples/micro_dsl.qz](examples/micro_dsl.qz)). Low-level binary `Proto` emission remains available via `@micro` (used by `lib/qasm.qz`).
-- **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and zero-copy `grow` slabs, unified with declarative C FFI (`extern "libm.so.6" libm = def fun hypot(dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_FFI_*` machine calls (see [examples/actors.qz](examples/actors.qz)).
+- **`@loadstring`, `@load`, `@loadfile`, `@env` & `lib/staged.qz`:** Lua-style runtime Quartz compilation (`@loadstring(src[, name[, env]])`, `@load(reader_or_str[, name[, env]])`, `@loadfile(path[, env])`) returning 0-arg closures compiled with `sa_pass` (plus Transition-1 PE via `sym_run_chunk` when PE is enabled via `--pe` / `lang_nope == 0`) and QuartzVM's unified LBBV JIT, plus `@env` (`@.env`) exposing the current lexical environment as a table (pass directly as `env` to `@loadstring`/`@load`/`@loadfile`). On top of `@loadstring`, [lib/staged.qz](lib/staged.qz) provides first-class staged Quartz (`staged fun`, `staged.text`, `staged.file`, `staged.jit`) from a single hygienic `.qz` emitter — Quartz's macro system in the same language (see [examples/micro_dsl.qz](examples/micro_dsl.qz)). Low-level binary `Proto` emission remains available via `@micro` (used by `lib/qasm.qz`).
+- **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and deep-copied `WireVal` message passing, unified with declarative SysV C FFI (`extern libm "libm.so.6" = def hypot = fun (dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_SYSV_*` / `CALL_CSTRUCT` machine calls, plus zero-copy `CStructMeta` views via [lib/ffi.qz](lib/ffi.qz) (see [examples/actors.qz](examples/actors.qz)).
 
 ---
 
@@ -396,7 +397,7 @@ A value whose metatable defines staging hooks is **symbolic**: ordinary `if`, `f
 `let`, `x = e`, `return` and call statements on it call the hooks, so a code generator is written as
 plain Quartz and emits code; known values still compute (an `if` on a known value picks its branch at
 generation time). Hooks: `@if`, `@while`, `@for` (phases 0 begin, 1 else, 2 end, 3 return), `@not`, `@and`,
-`@or`, `@let`, `@assign`, `@discard` — see SPEC §17.5 and `tests/t64_lang_staging.qz`:
+`@or`, `@let`, `@assign`, `@discard`, `@sig` — see [SPEC.md §11](SPEC.md#11-quartz-language-qz-frontend--staged-metaprogramming) and `tests/t64_lang_staging.qz`:
 ```quartz
 fun body(x, n) =                    -- run with x, n symbolic, this emits C:
   let y = x + 1                     --   int y = (x + 1);
@@ -417,7 +418,7 @@ Otherwise generation stops with an error naming the variable. State that differs
 declared with a type word (`var int r = 0`, whose assignments emit code). The check covers assignments made
 directly in the construct, not in functions called from it, and not mutations of tables.
 
-`lib/c.qz` builds C on this (SPEC §17.6):
+`lib/c.qz` builds C on this ([SPEC.md §11](SPEC.md#11-quartz-language-qz-frontend--staged-metaprogramming), [DESIGN.md §11.1](DESIGN.md#111-staged-c-as-a-systems-language-libcqz--libc_arenaqz)):
 ```quartz
 import lib.c
 c.unit demo = do
@@ -472,7 +473,8 @@ let guest = while_op(
 ```
 
 Notice the split CLI defaults fit this workflow directly:
-- **`quartz run` / `check` (`--no-pe` default):** instant startup for everyday `.qz` code; LBBV handles runtime specialization.
+- **`quartz run` (`--no-pe` default):** instant startup for everyday `.qz` code; LBBV handles runtime specialization.
+- **`quartz check` (`sym_check` on by default, `--no-pe` to skip):** multi-error parsing (`BC_HOLE` recovery), bytecode verification, and symbolic type/flow checking.
 - **`quartz emit` (PE on by default) / `quartz run --pe`:** run Transition-1 PE ahead of time to burn away semantic adapters and emit lean standalone `.qasm` for `qvm`.
 
 ### Slow-Path Traps to Avoid

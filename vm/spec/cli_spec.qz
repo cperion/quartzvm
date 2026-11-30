@@ -25,6 +25,38 @@ fun build_cli cfg =
     include std.stdlib
     include std.string
     include std.time
+    include std.unistd
+
+    let readlink_fn = c.ext_fn("readlink", fun (c.cstr, c.ptr c.char, c.usize): c.isize)
+
+    fun resolve_lsp_path(buf, bsz) = c.within do
+      let bp = buf; let bz = bsz
+      var cstr out = "lib/lsp.qz"
+      let probe = fopen(out, "rb")
+      if probe != null then
+        fclose probe
+      else
+        let n = readlink_fn("/proc/self/exe", bp, usize (bz - 64))
+        if n > isize 0 then
+          bp[n] = char 0
+          let slash = strrchr(bp, int (char "/"))
+          if slash != null then
+            slash[0] = char 0
+            var (arr char 1024) tmp = zero
+            snprintf(tmp, sizeof tmp, "%s/lib/lsp.qz", bp)
+            let p1 = fopen(tmp, "rb")
+            if p1 != null then
+              fclose p1; snprintf(bp, usize bz, "%s", tmp); out = bp
+            else
+              snprintf(tmp, sizeof tmp, "%s/../lib/lsp.qz", bp)
+              let p2 = fopen(tmp, "rb")
+              if p2 != null then fclose p2; snprintf(bp, usize bz, "%s", tmp); out = bp end
+            end
+          end
+        end
+      end
+      out
+    end
 
     static fun now_s(): f64 =
       var timespec ts = undef
@@ -75,11 +107,14 @@ fun build_cli cfg =
       var cstr path      = null
       var cstr dump_path = null
       var int first_arg  = 1
+      var (arr char 1024) lsp_buf = zero
+      raw.stmt "(void)lsp_buf;"
 
       let st = [
         use_stack = use_stack, show_stats = show_stats, show_time = show_time,
         dump_path = dump_path,
         jit_tier = jit_tier, jit_nofacts = jit_nofacts, jit_nosuper = jit_nosuper,
+        jit_novec = jit_novec,
         jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline,
         gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope,
         lang_check_mode = lang_check_mode, diag_pretty = diag_pretty,
@@ -98,7 +133,8 @@ fun build_cli cfg =
         if first_arg < argc then
           if strcmp(argv[first_arg], "run") == 0 then mode = 0; first_arg = first_arg + 1
           else if strcmp(argv[first_arg], "emit") == 0 then mode = 1; first_arg = first_arg + 1
-          else if strcmp(argv[first_arg], "check") == 0 then mode = 2; first_arg = first_arg + 1 end end end
+          else if strcmp(argv[first_arg], "check") == 0 then mode = 2; first_arg = first_arg + 1
+          else if strcmp(argv[first_arg], "lsp") == 0 then mode = 0; first_arg = first_arg + 1; path = resolve_lsp_path(lsp_buf, sizeof lsp_buf) end end end end
         end
       end
 
@@ -227,6 +263,9 @@ let SHARED_OPT_ITEMS = [
   [ usage = "--no-super",      desc = "Disable peephole superinstruction fusion",
     kind = "exact", flags = ["--no-super"],
     action = fun st v do c.set_ref(st.jit_nosuper, 1) end ],
+  [ usage = "--no-vec",        desc = "Disable LBBV vectorization",
+    kind = "exact", flags = ["--no-vec"],
+    action = fun st v do c.set_ref(st.jit_novec, 1) end ],
   [ usage = "--self-inline=N", desc = "Max recursive self-inline depth (default: 4)",
     kind = "prefix", prefix = "--self-inline=",
     action = fun st v do c.set_ref(st.jit_self_inline, st.atoi v) end ],

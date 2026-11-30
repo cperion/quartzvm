@@ -58,6 +58,7 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
 Val vm_getf(uint32_t sym, Val o);
 Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
+Val vm_call_cfunc(void *fn, uint32_t nargs, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int raw_set);
 void table_set_slot(Val *op, uint32_t sym, Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask);
@@ -320,6 +321,7 @@ void vm_catch_enter(CatchFrame *cf) {
   cf->prev_cf = g_vm.cf;
   cf->prev_r7 = g_r7;
   gc_sstack_mark(cf->sstk);
+  gc_sdepth_mark(cf->sdepth);
   t_errjmp = &cf->jb;
   t_err_unw = cf->entry_unw;
 }
@@ -335,6 +337,7 @@ void vm_catch_restore(CatchFrame *cf) {
   g_vm.cf = cf->prev_cf;
   g_r7 = cf->prev_r7;
   gc_sstack_reset(cf->sstk);
+  gc_sdepth_reset(cf->sdepth);
   t_errjmp = cf->prev_jmp;
   t_err_unw = cf->prev_err_unw;
 }
@@ -485,8 +488,8 @@ __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(co
             }
           } else {
             uintptr_t w = ((jit_tier != 0) && (g_vm.frame_ips != NULL) && (g_vm.cf_base != NULL)) ? (uintptr_t)g_vm.frame_ips[cur_cf - g_vm.cf_base] : (uintptr_t)0;
-            FrameLoc sub[5];
-            int nsub = jit_resolve_frame(spp, &cursor, w, p, sub, 5);
+            FrameLoc sub[9];
+            int nsub = jit_resolve_frame(spp, &cursor, w, p, sub, 9);
             if (nsub > 0) {
               for (int i = 0; i < nsub; i++) {
                 if ((done_trace == 0) && (sub[i].proto != NULL) && (nlist < 40)) {
@@ -1592,6 +1595,21 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
   return vm_prim1(p, a);
 }
 
+Val vm_call_cfunc(void *fn, uint32_t nargs, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
+  GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
+  GcRoots *fr = (regs != NULL) ? &_r : (GcRoots *)NULL;
+  GcRoots ar = { .regs = regs, .mask = ((uint32_t)1 << nargs) - (uint32_t)1, .fp = fp, .extent = ext, .rawmask = (uint32_t)0, .prev = NULL };
+  Val res = V_NIL;
+  g_vm.nrets = 1;
+  gc_push_roots(fr);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)fr };
+  t_unwind = &unw;
+  res = (Val)((BuiltinFn)fn)(regs, (int)nargs, &ar);
+  t_unwind = unw.prev;
+  gc_pop_roots();
+  return res;
+}
+
 Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
   GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
   GcRoots *r = (regs != NULL) ? &_r : (GcRoots *)NULL;
@@ -1828,13 +1846,20 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
       while (ncap <= eidx) {
         ncap = ncap * 2;
       }
-      ObjArray *na = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ncap), roots);
-      na->h.type = (uint8_t)OBJ_ARRAY;
-      na->h.aux = ncap;
-      for (uint32_t i = (uint32_t)0; i < ncap; i++) {
-        na->v[i] = (i < ocap) ? t->ext->v[i] : V_NIL;
+      if ((t->ext != NULL) && (gc_sextend(&t->h, &t->ext->h, (uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ocap), (uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ncap)) != 0)) {
+        for (uint32_t i = ocap; i < ncap; i++) {
+          t->ext->v[i] = V_NIL;
+        }
+        t->ext->h.aux = ncap;
+      } else {
+        ObjArray *na = (ObjArray *)gc_alloc_for(&t->h, (uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ncap), roots);
+        na->h.type = (uint8_t)OBJ_ARRAY;
+        na->h.aux = ncap;
+        for (uint32_t i = (uint32_t)0; i < ncap; i++) {
+          na->v[i] = (i < ocap) ? t->ext->v[i] : V_NIL;
+        }
+        t->ext = na;
       }
-      t->ext = na;
     }
     t->ext->v[eidx] = vp[0];
   } else {

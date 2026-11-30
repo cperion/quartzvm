@@ -1,0 +1,173 @@
+-- t113_immdb_query.qz — Staged Columnar Query Compiler (`lib/query.qz` + `lib/staged.qz` + `lib/immdb.qz`)
+
+import lib.immdb
+import lib.query
+
+let path = "/tmp/qz_t113_query_" .. str (@sys.pid ()) .. ".immdb"
+let _ = immdb.unlink path
+
+let NROWS = 5000
+let SCHEMA = [ views = dbl, rev = dbl, clicks = int, country = int ]
+
+-- Build & persist 5000 rows across 3 stripes (2048 + 2048 + 904), then close & reopen
+let vs = grow.f64 NROWS
+let rs = grow.f64 NROWS
+let cs = grow.i32 NROWS
+let gs = grow.i32 NROWS
+var i = 0
+for i < NROWS do
+  vs[i] = dbl ((i % 97) + 1)
+  rs[i] = dbl ((i % 53) + 1) * 0.25
+  cs[i] = i % 25
+  gs[i] = i % 6
+  i = i + 1
+end
+immdb.nosync:
+  let db0 = immdb.open path
+  let tbl0 = query.table(db0, "events", SCHEMA)
+  let nw = tbl0:write_cols [ views = vs, rev = rs, clicks = cs, country = gs ]
+  print ("persisted:" .. nw .. ":chunks=" .. tbl0:nchunks)
+  db0:close
+end
+
+let db = immdb.open path
+let tbl = query.table(db, "events", SCHEMA)
+
+fun approx(a, b) =
+  let d = dbl a - dbl b
+  (if d < 0.0 then -d else d end) < 0.0001
+end
+
+-- 1. Q1 (`vec_agg` — unfiltered AVX2+FMA sum/dot reductions + automatic column pruning)
+let q1 = query.compile tbl:
+  agg [
+    n   = count (),
+    v   = sum views,
+    rev = sum (do(r) r.views * r.rev),
+    av  = avg (do(r) r.views * r.rev)
+  ]
+end
+
+let p1 = q1:plan
+let src1 = q1:source
+let r1 = q1 ()
+let i1 = q1:run_interp ()
+let q1_ok = (r1.n == i1.n) and approx(r1.v, i1.v) and approx(r1.rev, i1.rev) and approx(r1.av, i1.av)
+print ("q1:" .. p1.kind .. ":cols=" .. p1.cols.len .. "(" .. p1.cols[0] .. "," .. p1.cols[1] .. "):n=" .. r1.n ..
+       ":v=" .. r1.v .. ":rev=" .. r1.rev .. ":eq=" .. q1_ok ..
+       ":src=" .. (src1:find "for " >= 0 and src1:find "cols.views" >= 0))
+
+-- 2. Q2 (`fused_agg` + parameterized `where` + Quartz helper with `let`/`if` + `min`/`max`/`avg`)
+fun net_rev r =
+  let x = r.views * r.rev
+  if r.clicks > 5 then x * 1.25 else x end
+end
+
+let q2 = query.compile tbl:
+  where (do(r, p) r.views >= p.min_v and (r.country == p.c1 or r.country == p.c2) and not (r.clicks == 0))
+  agg [
+    n  = count (),
+    s  = sum net_rev,
+    lo = min net_rev,
+    hi = max net_rev,
+    av = avg net_rev
+  ]
+end
+
+let p2 = q2:plan
+let pa = [ min_v = 40.0, c1 = 1, c2 = 3 ]
+let pb = [ min_v = 75.0, c1 = 0, c2 = 4 ]
+let r2a = q2 pa
+let i2a = q2:run_interp pa
+let r2b = q2 pb
+let i2b = q2:run_interp pb
+let ok2a = r2a.n == i2a.n and approx(r2a.s, i2a.s) and approx(r2a.lo, i2a.lo) and approx(r2a.hi, i2a.hi) and approx(r2a.av, i2a.av)
+let ok2b = r2b.n == i2b.n and approx(r2b.s, i2b.s) and approx(r2b.lo, i2b.lo) and approx(r2b.hi, i2b.hi) and approx(r2b.av, i2b.av)
+print ("q2:" .. p2.kind .. ":cols=" .. p2.cols.len .. ":params=" .. p2.params.len ..
+       ":na=" .. r2a.n .. ":nb=" .. r2b.n .. ":eq=" .. (ok2a and ok2b))
+
+-- 3. Q3 (`group_dense` — filtered direct-indexed integer GROUP BY)
+let q3 = query.compile tbl:
+  where (do(r) r.views >= 25.0)
+  group_by(country, 8)
+  agg [
+    n   = count (),
+    v   = sum views,
+    rev = sum (do(r) r.views * r.rev),
+    mx  = max clicks
+  ]
+end
+
+let p3 = q3:plan
+let r3 = q3 ()
+let i3 = q3:run_interp ()
+var ok3 = r3.len == i3.len
+var k = 0
+for k < r3.len do
+  let a = r3[k]; let b = i3[k]
+  if a.key != b.key or a.n != b.n or a.mx != b.mx or not approx(a.v, b.v) or not approx(a.rev, b.rev) then
+    ok3 = false
+  end
+  k = k + 1
+end
+print ("q3:" .. p3.kind .. ":grps=" .. r3.len .. ":k0=" .. r3[0].key .. ":" .. r3[0].n .. ":" .. r3[0].mx .. ":eq=" .. ok3)
+
+-- 4. Q4 (`group_hash` — 25 distinct keys exercises grow_ht 16 -> 32)
+let q4 = query.compile tbl:
+  group_by clicks
+  agg [
+    n   = count (),
+    rev = sum (do(r) r.views * r.rev),
+    av  = avg views
+  ]
+end
+
+let p4 = q4:plan
+let r4 = q4 ()
+let i4 = q4:run_interp ()
+var ok4 = r4.len == i4.len
+k = 0
+for k < r4.len do
+  let a = r4[k]; let b = i4[k]
+  if a.key != b.key or a.n != b.n or not approx(a.rev, b.rev) or not approx(a.av, b.av) then
+    ok4 = false
+  end
+  k = k + 1
+end
+print ("q4:" .. p4.kind .. ":grps=" .. r4.len .. ":g0=" .. r4[0].key .. ":" .. r4[0].n .. ":g24=" .. r4[24].key .. ":" .. r4[24].n .. ":eq=" .. ok4)
+
+-- 5. Q5 (`select` + `limit` — filtered columnar materialization with early stripe stop)
+let q5 = query.compile tbl:
+  where (do(r) r.views >= 95.0 and r.clicks > 10)
+  select [
+    views   = views,
+    clicks  = clicks,
+    revenue = do(r) r.views * r.rev
+  ]
+  limit 7
+end
+
+let p5 = q5:plan
+let r5 = q5 ()
+let i5 = q5:run_interp ()
+var ok5 = r5.views.len == 7 and r5.views.len == i5.views.len
+k = 0
+for k < r5.views.len do
+  if not approx(r5.views[k], i5.views[k]) or r5.clicks[k] != i5.clicks[k] or not approx(r5.revenue[k], i5.revenue[k]) then
+    ok5 = false
+  end
+  k = k + 1
+end
+print ("q5:" .. p5.kind .. ":len=" .. r5.views.len .. ":r0=" .. r5.views[0] .. "," .. r5.clicks[0] .. "," .. r5.revenue[0] .. ":eq=" .. ok5)
+
+-- 6. Schema-only query reused via `q:exec tbl` + `tbl:drop`
+let qs = query.compile_schema SCHEMA:
+  where (do(r) r.country == 2)
+  agg [ n = count () ]
+end
+let rs = qs:exec tbl
+tbl:drop
+print ("schema:" .. rs.n .. ":after_drop=" .. tbl:nrows)
+
+db:close
+let _ = immdb.unlink path

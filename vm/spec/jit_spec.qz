@@ -37,7 +37,10 @@ let JIT_GLOBALS = [
   [ "uop_handler", c.ptr (c.const (c.ptr c.void)) ],
   [ "prim_commut", c.ptr (c.const c.u8) ],
   [ "prim_cmp",    c.ptr (c.const c.u8) ],
-  [ "st_code",     c.ptr (c.const c.u8) ]
+  [ "st_code",     c.ptr (c.const c.u8) ],
+  [ "vm_apply_builtin", ABI.T_BuiltinFn ],    -- `@.apply`: a spread of a virtual list becomes a direct call
+  [ "str_at_eq",   ABI.T_BuiltinFn ],         -- `string`'s @eq / @ne: inline compares (string_cmp)
+  [ "str_at_ne",   ABI.T_BuiltinFn ]
 ]
 
 -- Builtins the JIT lowers inline once a call resolves to them (a constant callee, or a method found through the
@@ -98,6 +101,16 @@ fun UFGG b f a x         = b + (f * NREGS_I + a) * NREGS_I + x
 fun UGGF b d a f         = b + (d * NREGS_I + a) * NFREGS_I + f
 fun UFFG b d a s         = b + (d * NFREGS_I + a) * NREGS_I + s
 fun UGFFF b d a x s      = b + ((d * NFREGS_I + a) * NFREGS_I + x) * NFREGS_I + s
+let NVP_I = c.lit(c.int, "5")
+let NVS_I = c.lit(c.int, "3")
+fun UP b p               = b + p
+fun UV b d               = b + d
+fun UPP b d a            = b + d * NVP_I + a
+fun UVP b d p            = b + d * NVP_I + p
+fun UPV b p d            = b + p * NVS_I + d
+fun UPG b p g            = b + p * NREGS_I + g
+fun UGP b g p            = b + g * NVP_I + p
+fun UVGG b d a x         = b + (d * NREGS_I + a) * NREGS_I + x
 fun FBIT k               = c.lit(c.u32, "1u") << (c.lit(c.int, "16") + k)
 fun TOS js p             = c.lit(c.int, "REG_T0") + c.int (js.depth) - 1 - p
 

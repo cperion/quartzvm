@@ -15,6 +15,7 @@ c.unit runtime = do
   export var (arr Val MAX_GLOBALS) g_globals = undef
   export var (ptr Program) g_prog = null
   export tls_le var Val g_r7 = undef
+  export tls_le var (arr Val 2) g_vsave = zero
 
   let SAVE_GPRS = [ "r13", "r14", "r15", "rdi", "rsi", "rdx", "rcx", "r8", "r9", "r11", "rax" ]
   var save_s = ""

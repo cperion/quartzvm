@@ -356,6 +356,66 @@ fun emit_lang_parse () = c.within do
     o
   end
 
+  fun obs_note_resolved(nid, use_sp, nm) = c.within do
+    let r = i32 nid; let usp = u64 use_sp; let nms = cstr nm
+    if obs_active () != 0 and usp != u64 0 and r != NO_ID and nd(r).k == N_VAR then
+      nd(r).span = usp
+      let v = nd(r).vr
+      if v != NO_ID and vr(v).decl_span != u64 0 then
+        obs_add_ref(usp, vr(v).decl_span, sym_intern nms, u8 0)
+      end
+    end
+    r
+  end
+
+  fun obs_note_decl(v, kind, bsp) = c.within do
+    let vv = i32 v; let kv = u8 kind; let bv = u64 bsp
+    if obs_active () != 0 and vv != NO_ID and vr(vv).decl_span != u64 0 then
+      let psp = select(L.cur != NO_ID and fn_of(L.cur).is_main == 0, fn_of(L.cur).decl_span, u64 0)
+      obs_add_symbol(vr(vv).name, vr(vv).decl_span, bv, psp, kv, null)
+      obs_add_ref(vr(vv).decl_span, vr(vv).decl_span, sym_intern (vr(vv).name), u8 2)
+    end
+    nil
+  end
+
+  fun nlogical f = c.within do select(fn_of(f).overs.len != i32 0, 7 + int (fn_of(f).overs.len), fn_of(f).nparams) end
+  fun logical_param(f, i) = c.within do select(fn_of(f).overs.len != i32 0 and i >= 7, fn_of(f).overs[i - 7], fn_of(f).params[i]) end
+
+  fun obs_note_fn_decl(f, v, nsp) = c.within do
+    let ff = i32 f; let vv = i32 v; let nspv = u64 nsp
+    if obs_active () != 0 and ff != NO_ID and vv != NO_ID and vr(vv).decl_span != u64 0 then
+      let fp = fn_of ff
+      let bl = select(fp.body_len > u32 0, select(fp.body_len < u32 65535, u16 (fp.body_len), u16 65535), span_len nspv)
+      let bv = select(nspv != u64 0, mk_span(span_file nspv, span_off nspv, bl), u64 0)
+      let pr = fp.parent
+      let psp = select(pr != NO_ID and fn_of(pr).is_main == 0, fn_of(pr).decl_span, u64 0)
+      var (arr char 256) sbuf = zero
+      var int pos = snprintf(sbuf, sizeof sbuf, "fun %s(", vr(vv).name)
+      let nlo = select(fp.nparams > 0, nlogical ff, 0)
+      for pi in range(0, nlo) do
+        let pv = logical_param(ff, pi)
+        if pi > 0 and pos < 230 then pos = pos + snprintf(sbuf + pos, usize (250 - pos), ", ") end
+        if pos < 230 then pos = pos + snprintf(sbuf + pos, usize (250 - pos), "%s", vr(pv).name) end
+        let pt = vr(pv).type
+        if pt != NO_ID and nd(pt).k == N_VAR and nd(pt).vr != NO_ID and pos < 230 then
+          pos = pos + snprintf(sbuf + pos, usize (250 - pos), ": %s", vr(nd(pt).vr).name)
+        end
+      end
+      if fp.vararg != 0 and pos < 230 then
+        pos = pos + snprintf(sbuf + pos, usize (250 - pos), "%s...", select(nlo > 0, cstr ", ", cstr ""))
+      end
+      if pos < 250 then pos = pos + snprintf(sbuf + pos, usize (255 - pos), ")") end
+      let rt = fp.ret_type
+      if rt != NO_ID and nd(rt).k == N_VAR and nd(rt).vr != NO_ID and pos < 245 then
+        let _ = snprintf(sbuf + pos, usize (255 - pos), ": %s", vr(nd(rt).vr).name)
+        raw.stmt ("(void)" .. _._c .. ";")
+      end
+      obs_add_symbol(vr(vv).name, vr(vv).decl_span, bv, psp, u8 1, sbuf)
+      obs_add_ref(vr(vv).decl_span, vr(vv).decl_span, sym_intern (vr(vv).name), u8 2)
+    end
+    nil
+  end
+
   static fun parse_primary(): i32 =
     let t = peek ()
     let line = t.line
@@ -368,14 +428,14 @@ fun emit_lang_parse () = c.within do
       if strcmp(idnm, "_") == 0 then
         var i32 v = L.scope
         for v != NO_ID do
-          if strcmp(vr(v).name, "_") == 0 then L.pos = L.pos + 1; return resolve(idnm, line) end
+          if strcmp(vr(v).name, "_") == 0 then L.pos = L.pos + 1; return obs_note_resolved(resolve(idnm, line), t.span, idnm) end
           v = vr(v).next
         end
         if L.toks[L.pos + 1].k == TK_OP and (strcmp(L.toks[L.pos + 1].s, ",") == 0 or strcmp(L.toks[L.pos + 1].s, "=") == 0) then
           L.pos = L.pos + 1; return mk(N_DISCARD, line)
         end
       end
-      L.pos = L.pos + 1; return resolve(idnm, line)
+      L.pos = L.pos + 1; return obs_note_resolved(resolve(idnm, line), t.span, idnm)
     end
     if t.k == TK_META then
       var (arr char 48) mnm = zero
@@ -503,7 +563,7 @@ fun emit_lang_parse () = c.within do
         if is_head_def_any (L.pos) != 0 then
           var (arr char 48) hnm = zero
           let nl = L.toks[head_def_name(L.pos, 1)].line
-          let init = parse_head_decl(hnm, 0, null)
+          let init = parse_head_decl(hnm, 0, null, null)
           check_dup_names(ref ns, hnm, nl)
           ns:push (str_intern hnm)
           vs:push init
@@ -514,10 +574,11 @@ fun emit_lang_parse () = c.within do
         end
         if isop "." != 0 and L.toks[L.pos + 1].k == TK_ID then
           let fline = L.toks[L.pos + 1].line
+          let fsp = L.toks[L.pos + 1].span
           let fname = str_intern (L.toks[L.pos + 1].s)
           check_dup_names(ref ns, fname, fline)
           L.pos = L.pos + 2
-          let rval = resolve(fname, fline)
+          let rval = obs_note_resolved(resolve(fname, fline), fsp, fname)
           ns:push fname
           vs:push rval
           skip_nl ()
@@ -726,7 +787,7 @@ fun emit_lang_parse () = c.within do
         continue ()
       end
       let fsp = peek().span
-      let g = mk(N_GETF, peek().line); nd(g).a = e; nd(g).span = span_join(nd(e).span, fsp)
+      let g = mk(N_GETF, peek().line); nd(g).a = e; nd(g).span = fsp
       snprintf(nd(g).name, 48, "%s", peek().s)
       L.pos = L.pos + 1; e = g
     end
@@ -787,10 +848,27 @@ fun emit_lang_parse () = c.within do
     letn
   end
 
+  static fun method_colon_pos(): int =
+    if isop ":" != 0 and peek().sp == 0 and colon_block () == 0 then
+      return L.pos
+    end
+    var int q = L.pos
+    for L.toks[q].k == TK_NL do q = q + 1 end
+    if q > L.pos and L.toks[q].k == TK_OP and strcmp(L.toks[q].s, ":") == 0 then
+      let nxt = ref (L.toks[q + 1])
+      if nxt.sp == 0 and (nxt.k == TK_ID or nxt.k == TK_META or nxt.k == TK_KW) then
+        return q
+      end
+    end
+    -1
+  end
+
   static fun parse_method_chain(head_in: i32): i32 =
     var i32 head = head_in
     for forever do
-      if not (isop ":" != 0 and peek().sp == 0 and colon_block () == 0) then break () end
+      let cpos = method_colon_pos ()
+      if cpos < 0 then break () end
+      L.pos = cpos
       let mline = peek().line; let col_sp = peek().span; L.pos = L.pos + 1
       if peek().k != TK_ID and peek().k != TK_META and peek().k != TK_KW then
         if L.recover_mode != 0 then
@@ -828,34 +906,38 @@ fun emit_lang_parse () = c.within do
 
   static fun parse_app(): i32 =
     var i32 head = parse_postfix ()
-    if isop ":" != 0 and peek().sp == 0 and colon_block () == 0 then head = parse_method_chain head end
-    let cb = L.in_loop_cond == 0 and colon_block () != 0
-    if is_lit head != 0 or nd(head).k == N_UNIT or nd(head).k == N_OBJ or nd(head).k == N_ARR or not (starts_atom () != 0 or cb) then
-      return head
-    end
-    let cid = mk(N_CALL, nd(head).line); nd(cid).a = head; nd(cid).juxt = 1
-    activity S0:
-      var vs = tmp Ids 8
-      for forever do
-        if starts_atom () == 0 and not (L.in_loop_cond == 0 and colon_block () != 0) then break () end
-        var i32 a = NO_ID
-        if L.in_loop_cond == 0 and colon_block () != 0 then
-          let bl = peek().line; L.pos = L.pos + 1; a = parse_block bl
-        else
-          a = parse_postfix ()
-        end
-        if nd(a).k == N_UNIT then
-          if vs.len != i32 0 or starts_atom () != 0 then lerr(nd(a).line, "() means \"no arguments\" and stands alone") end
-          break ()
-        end
-        if int (vs.len) == 255 then lerr(nd(a).line, "more than 255 arguments") end
-        vs:push a
+    for forever do
+      if method_colon_pos () >= 0 then head = parse_method_chain head end
+      let cb = L.in_loop_cond == 0 and colon_block () != 0
+      if is_lit head != 0 or nd(head).k == N_UNIT or nd(head).k == N_OBJ or nd(head).k == N_ARR or not (starts_atom () != 0 or cb) then
+        break ()
       end
-      nd(cid).n = int (vs.len)
-      nd(cid).koff = commit_kids (ref vs)
-      nd(cid).span = span_join(nd(head).span, L.toks[L.pos - 1].span)
+      let cid = mk(N_CALL, nd(head).line); nd(cid).a = head; nd(cid).juxt = 1
+      activity S0:
+        var vs = tmp Ids 8
+        for forever do
+          if starts_atom () == 0 and not (L.in_loop_cond == 0 and colon_block () != 0) then break () end
+          var i32 a = NO_ID
+          if L.in_loop_cond == 0 and colon_block () != 0 then
+            let bl = peek().line; L.pos = L.pos + 1; a = parse_block bl
+          else
+            a = parse_postfix ()
+          end
+          if nd(a).k == N_UNIT then
+            if vs.len != i32 0 or starts_atom () != 0 then lerr(nd(a).line, "() means \"no arguments\" and stands alone") end
+            break ()
+          end
+          if int (vs.len) == 255 then lerr(nd(a).line, "more than 255 arguments") end
+          vs:push a
+        end
+        nd(cid).n = int (vs.len)
+        nd(cid).koff = commit_kids (ref vs)
+        nd(cid).span = span_join(nd(head).span, L.toks[L.pos - 1].span)
+      end
+      head = cid
+      if method_colon_pos () < 0 then break () end
     end
-    cid
+    head
   end
 
   static fun parse_unary(): i32 =
@@ -1125,6 +1207,7 @@ fun emit_lang_parse () = c.within do
     if is_head_def (L.pos) != 0 then return parse_head_def(allow_stmt, select(is_var != 0, 2, 1)) end
     if peek().k != TK_ID then lerr(line, "expected a name after %s", select(is_var != 0, "var", "let")) end
     let nt = peek ()
+    let nsp = nt.span
     var (arr char 48) nm = zero
     snprintf(nm, 48, "%s", nt.s); L.pos = L.pos + 1
     var i32 ty = NO_ID
@@ -1132,12 +1215,14 @@ fun emit_lang_parse () = c.within do
     if isop "," != 0 then
       var (arr cstr 8) names = zero
       var (arr i32 8) types = zero
-      names[0] = str_intern nm; types[0] = ty
+      var (arr u64 8) spans = zero
+      names[0] = str_intern nm; types[0] = ty; spans[0] = nsp
       var int nv = 1
       for isop "," != 0 do
         if nv == 8 then lerr(peek().line, "more than 8 names in %s", select(is_var != 0, "var", "let")) end
         L.pos = L.pos + 1; skip_nl ()
         if peek().k != TK_ID then lerr(peek().line, "expected a name after ','") end
+        spans[nv] = peek().span
         names[nv] = str_intern (peek().s); L.pos = L.pos + 1
         types[nv] = NO_ID
         if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; types[nv] = parse_type () end
@@ -1151,7 +1236,8 @@ fun emit_lang_parse () = c.within do
       for i in range(0, nv) do
         if strcmp(names[i], "_") == 0 then L.vids[voff + i] = NO_ID; continue () end
         let v = bind_binding(names[i], int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and has_in == 0), "m")
-        vr(v).is_var = is_var; vr(v).type = types[i]; L.vids[voff + i] = v
+        vr(v).is_var = is_var; vr(v).type = types[i]; vr(v).decl_span = spans[i]; L.vids[voff + i] = v
+        obs_note_decl(v, select(is_var != 0, 3, 2), u64 0)
       end
       if has_in != 0 then
         L.pos = L.pos + 1
@@ -1173,14 +1259,16 @@ fun emit_lang_parse () = c.within do
       L.pos = L.pos + 1
       var i32 f = f_pre
       if f != NO_ID then v = known_fn_var f
-      else f = new_fn nm; fn_of(f).nparams = -1; v = bind_fn(nm, f) end
+      else f = new_fn nm; fn_of(f).decl_span = nsp; fn_of(f).nparams = -1; v = bind_fn(nm, f); vr(v).decl_span = nsp end
       fn_of(f).self = v
       init = select(lam, parse_lambda(f, line), parse_fn(f, line))
+      obs_note_fn_decl(f, v, nsp)
     else
       init = parse_expr ()
       if ty != NO_ID then let chk = mk(N_CHECK, line); nd(chk).a = init; nd(chk).b = ty; init = chk end
       v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and iskw "in" == 0), "")
-      vr(v).is_var = is_var; vr(v).type = ty
+      vr(v).is_var = is_var; vr(v).type = ty; vr(v).decl_span = nsp
+      obs_note_decl(v, select(is_var != 0, 3, 2), u64 0)
     end
     if iskw "in" != 0 then
       if vr(v).kind == V_GLOBAL then lerr(line, "internal: global binding with in") end
@@ -1193,15 +1281,17 @@ fun emit_lang_parse () = c.within do
   static fun parse_fn_def(allow_stmt: int): i32 =
     let line = peek().line; L.pos = L.pos + 1
     let nt = peek ()
+    let nsp = nt.span
     var (arr char 48) nm = zero
     snprintf(nm, 48, "%s", nt.s)
     var i32 f = nt.pre
     L.pos = L.pos + 1
     var i32 v = NO_ID
     if f != NO_ID then v = known_fn_var f
-    else f = new_fn nm; fn_of(f).nparams = -1; v = bind_fn(nm, f) end
+    else f = new_fn nm; fn_of(f).decl_span = nsp; fn_of(f).nparams = -1; v = bind_fn(nm, f); vr(v).decl_span = nsp end
     fn_of(f).self = v; L.def_body = 1
     let init = parse_fn(f, line)
+    obs_note_fn_decl(f, v, nsp)
     if iskw "in" != 0 then
       if vr(v).kind == V_GLOBAL then lerr(line, "internal: global binding with in") end
       return parse_let_in_body(v, init, line)
@@ -1234,9 +1324,10 @@ fun emit_lang_parse () = c.within do
     let n = mk(N_LET, line); nd(n).vr = v; nd(n).a = init; n
   end
 
-  static fun parse_head_decl(nm_out: ptr char, bindk: int, out_v: ptr i32): i32 =
+  static fun parse_head_decl(nm_out: ptr char, bindk: int, out_v: ptr i32, out_sp: ptr u64): i32 =
     let line = peek().line
     let head = parse_postfix ()
+    if out_sp != null then out_sp[0] = peek().span end
     snprintf(nm_out, 48, "%s", peek().s); L.pos = L.pos + 1
     var i32 cid = named_head(head, nm_out, line)
     if isop "(" != 0 and peek().sp == 0 then
@@ -1295,11 +1386,14 @@ fun emit_lang_parse () = c.within do
     let line = peek().line
     var (arr char 48) nm = zero
     var i32 v = NO_ID
-    let init = parse_head_decl(nm, select(bindk != 0, bindk, 1), ref v)
+    var u64 nsp = u64 0
+    let init = parse_head_decl(nm, select(bindk != 0, bindk, 1), ref v, ref nsp)
     if v == NO_ID then
       v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and iskw "in" == 0), "h")
       vr(v).is_var = int (bindk == 2); vr(v).worded = 1
     end
+    if nsp != u64 0 then vr(v).decl_span = nsp end
+    obs_note_decl(v, select(bindk == 2, 3, 2), u64 0)
     finish_decl(v, init, line, allow_stmt, nm)
   end
 
@@ -1313,7 +1407,7 @@ fun emit_lang_parse () = c.within do
     if nid == NO_ID then return NO_ID end
     let cid = mk(nd(nid).k, nd(nid).line)
     nd(cid)[0] = nd(nid)[0]
-    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1); nd(cid).mc = i8 (-1)
+    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1)
     if nd(nid).k == N_FN then return cid end
     rebuild_children_id(cid, nid, LANG_SPEC.MASK_V_COPY, do(ch) copy_node ch)
     if nd(cid).k == N_LETIN and nd(cid).vr != NO_ID and vr(nd(cid).vr).fn != NO_ID and vr(nd(cid).vr).fn != L.cur then
@@ -1386,7 +1480,7 @@ fun emit_lang_parse () = c.within do
       var i32 v = NO_ID
       var i32 init = NO_ID
       if is_head_def (L.pos) != 0 then
-        init = parse_head_decl(nm, select(is_var != 0, 2, 1), ref v)
+        init = parse_head_decl(nm, select(is_var != 0, 2, 1), ref v, null)
         init = decorate(init, words, nw, nm, line)
         if v == NO_ID then
           v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and iskw "in" == 0), "h")
@@ -1426,11 +1520,14 @@ fun emit_lang_parse () = c.within do
 
   static fun parse_def_table(allow_stmt: int): i32 =
     let line = peek().line; L.pos = L.pos + 1
+    let nsp = peek().span
     var (arr char 48) nm = zero
     snprintf(nm, 48, "%s", peek().s); L.pos = L.pos + 1
     expect_op "="
     let init = parse_table line
     let v = bind_binding(nm, int (L.lines_depth == 0 and fn_of(L.cur).is_main != 0 and iskw "in" == 0), "d")
+    vr(v).decl_span = nsp
+    obs_note_decl(v, 2, u64 0)
     if iskw "in" != 0 then
       if vr(v).kind == V_GLOBAL then lerr(line, "internal: global binding with in") end
       return parse_let_in_body(v, init, line)
@@ -1814,10 +1911,6 @@ fun emit_lang_parse () = c.within do
     o
   end
 
-  fun nlogical f = c.within do select(fn_of(f).overs.len != i32 0, 7 + int (fn_of(f).overs.len), fn_of(f).nparams) end
-
-  fun logical_param(f, i) = c.within do select(fn_of(f).overs.len != i32 0 and i >= 7, fn_of(f).overs[i - 7], fn_of(f).params[i]) end
-
   static fun add_param(f: i32, pv: i32, line: int): void =
     let fp = fn_of f
     if fp.nparams < 8 then fp.params[fp.nparams] = pv; fp.nparams = fp.nparams + 1; return end
@@ -1905,7 +1998,10 @@ fun emit_lang_parse () = c.within do
     for i in range(i32 0, fp.overs.len) do
       if strcmp(vr(fp.overs[i]).name, peek().s) == 0 then lerr(line, "parameter '%s' given twice", peek().s) end
     end
+    let psp = peek().span
     let pv = bind_var(peek().s, V_LOCAL); L.pos = L.pos + 1
+    vr(pv).decl_span = psp
+    obs_note_decl(pv, 4, u64 0)
     if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; vr(pv).type = parse_type () end
     add_param(f, pv, line)
   end
@@ -1933,7 +2029,10 @@ fun emit_lang_parse () = c.within do
       if isop ":" != 0 and colon_block () == 0 then L.pos = L.pos + 1; fn_of(f).ret_type = parse_type () end
     else
       if peek().k == TK_ID then
+        let psp = peek().span
         let pv = bind_var(peek().s, V_LOCAL); L.pos = L.pos + 1
+        vr(pv).decl_span = psp
+        obs_note_decl(pv, 4, u64 0)
         fn_of(f).params[fn_of(f).nparams] = pv; fn_of(f).nparams = fn_of(f).nparams + 1
         if isop ":" != 0 and colon_block () == 0 then lerr(peek().line, "a typed parameter goes in parentheses: fun (x: T) do … end") end
         if isop "=" != 0 and def_flag == 0 then lerr(peek().line, "a function's name follows `fun`: fun name x = …, fun name(a, b) = …") end
@@ -2046,7 +2145,8 @@ fun emit_lang_parse () = c.within do
           end
           let f = new_fn (L.toks[i + 1].s); fn_of(f).nparams = -1
           fn_of(f).file = t.file; fn_of(f).line = t.line; fn_of(f).decl_span = L.toks[i + 1].span
-          void (bind_fn(L.toks[i + 1].s, f))
+          let fv = bind_fn(L.toks[i + 1].s, f)
+          vr(fv).decl_span = fn_of(f).decl_span
           L.toks[i + 1].pre = f
         end
       end

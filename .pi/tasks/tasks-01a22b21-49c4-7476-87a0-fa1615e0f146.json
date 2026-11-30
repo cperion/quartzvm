@@ -1,0 +1,71 @@
+{
+  "nextId": 7,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Trace register allocation and typing",
+      "description": "Locate allocator, register lifetime/type rules and relevant tests in QuartzVM; identify concrete defects.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796053186153,
+      "updatedAt": 1796053283276
+    },
+    {
+      "id": "2",
+      "subject": "Fix confirmed bugs and add regressions",
+      "description": "Make targeted changes to confirmed register/type defects and cover them with tests.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796053188980,
+      "updatedAt": 1796053445111
+    },
+    {
+      "id": "3",
+      "subject": "Verify changes",
+      "description": "Full make test now passes 968/968, plus 98 focused checks with GC stress enabled. Shape and JIT self-hosted C generation match checked-in outputs.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796053191150,
+      "updatedAt": 1796055875912
+    },
+    {
+      "id": "4",
+      "subject": "Separate post-call restore from register eviction",
+      "description": "Refactor real-call state reset and reload for VM and FFI, preserving nonphysical values and representations; add regression.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796054463526,
+      "updatedAt": 1796054909586
+    },
+    {
+      "id": "5",
+      "subject": "Validate remaining register boundary issues",
+      "description": "Fixed register ownership, scratch capture lifetime, inline return relocation, and virtual vararg root retention. Full make test 968/0; focused GC-stress matrix 98/0; shape and JIT self-generation byte-compare to checked-in outputs.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796054466248,
+      "updatedAt": 1796055870004
+    },
+    {
+      "id": "6",
+      "subject": "Trace remaining staging and LSP failures",
+      "description": "Minimize the t67 C-unit or LSP failure and test targeted changes against the full suite and self-hosting.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796054969340,
+      "updatedAt": 1796055866653
+    }
+  ]
+}

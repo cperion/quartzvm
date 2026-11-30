@@ -48,6 +48,8 @@ static Val type_ns_at_call(Val *a, int n, GcRoots *r);
 static Val type_ns_at_named(Val *a, int n, GcRoots *r);
 static Val type_ns_at_check(Val *a, int n, GcRoots *r);
 static Val type_ns_at_str(Val *a, int n, GcRoots *r);
+static Val str_s0_fn(Val *a, int n, GcRoots *roots);
+static Val str_s1_fn(Val *a, int n, GcRoots *roots);
 ObjTable *types_init(ObjTable *dot);
 
 ObjTable *g_type_meta = NULL;
@@ -911,6 +913,40 @@ static Val type_ns_at_str(Val *a, int n, GcRoots *r) {
   return MKPTR(grow_from_str("type", 4, r));
 }
 
+static Val str_s0_fn(Val *a, int n, GcRoots *roots) {
+  (void)n;
+  Val s = vm_to_str(a[0], roots);
+  Val out = s;
+  if (IS_PTR(s) && (((ObjHeader *)AS_PTR(s))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(s))->h.aux & 255u) == GK_U8)) {
+    if ((((ObjHeader *)AS_PTR(s))->flags & (uint8_t)(OF_S0 | OF_S1)) != (uint8_t)0) {
+      ObjGrow *g = (ObjGrow *)AS_PTR(s);
+      out = MKPTR(grow_from_str_on(1, (const char *)g->data, g->len, roots));
+    }
+  } else {
+    char buf[64];
+    vm_format(s, buf, sizeof(buf));
+    out = MKPTR(grow_from_str_on(1, buf, (uint32_t)strlen(buf), roots));
+  }
+  return out;
+}
+
+static Val str_s1_fn(Val *a, int n, GcRoots *roots) {
+  (void)n;
+  Val s = vm_to_str(a[0], roots);
+  Val out = s;
+  if (IS_PTR(s) && (((ObjHeader *)AS_PTR(s))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(s))->h.aux & 255u) == GK_U8)) {
+    if ((((ObjHeader *)AS_PTR(s))->flags & (uint8_t)(OF_S0 | OF_S1)) != (uint8_t)0) {
+      ObjGrow *g = (ObjGrow *)AS_PTR(s);
+      out = MKPTR(grow_from_str_on(2, (const char *)g->data, g->len, roots));
+    }
+  } else {
+    char buf[64];
+    vm_format(s, buf, sizeof(buf));
+    out = MKPTR(grow_from_str_on(2, buf, (uint32_t)strlen(buf), roots));
+  }
+  return out;
+}
+
 ObjTable *types_init(ObjTable *dot) {
   ObjTable *root = (dot != NULL) ? dot : table_new_unrooted();
   ObjTable *gr = grow_init();
@@ -1056,6 +1092,9 @@ ObjTable *types_init(ObjTable *dot) {
   g_prim_types[iv_9] = t_9;
   vm_set_field(root, "cptr", MKPTR(t_9));
   vm_set_field(root, "ptr", MKPTR(g_prim_types[TY_TABLE]));
+  grow_init_s(root);
+  vm_set_field(root, "_s0_str", MKPTR(vm_mk_builtin("@_s0_str", 1, (BuiltinFn)str_s0_fn, 1)));
+  vm_set_field(root, "_s1_str", MKPTR(vm_mk_builtin("@_s1_str", 1, (BuiltinFn)str_s1_fn, 1)));
   return root;
 }
 

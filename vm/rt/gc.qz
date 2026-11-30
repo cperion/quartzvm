@@ -64,6 +64,7 @@ c.unit gc = do
   var (arr (ptr (const u64)) CALL_STACK_DEPTH) frame_ip_stack = zero
   export tls_le var AllocState g_alloc = undef
   export tls_le var (arr AllocState 2) g_sstk = undef
+  export tls_le var (arr u32 2) g_sdepth = zero
   tls var (arr (ptr SSlab) 2) t_sbase = undef
   export tls_le var u8 g_is_actor = 0
   export tls var (ptr Val) t_data_stack = undef
@@ -85,7 +86,8 @@ c.unit gc = do
   -- Curried generation-time helpers
   fun block_of p = (ptr Block) ((uintptr p) & ~(uintptr (BLOCK_SIZE - 1)))
   fun sslab_of p = (ptr SSlab) (block_of (p - 1))
-  fun due h = usize (h.blocks.len) + h.large_bytes / usize BLOCK_SIZE >= usize (h.heap_limit)
+  -- blocks in use, not every block ever taken: free blocks stay in `blocks` and must not keep a collection due
+  fun due h = usize (h.blocks.len - h.freel.len) + h.large_bytes / usize BLOCK_SIZE >= usize (h.heap_limit)
 
   fun bump_alloc a sz =
     if a.cur != null and a.cur + sz <= a.limit then
@@ -106,7 +108,15 @@ c.unit gc = do
     switch o.type:
       for obj in ABI.OBJECTS do
         if obj.trace != nil then
-          case(lit(int, obj.name)) do obj.trace o visit_obj visit_val end
+          case(lit(int, obj.name)) do
+            if obj.name == "OBJ_TABLE" then
+              if o.aux != u32 0 then
+                let m = shape_meta (o.aux)
+                if m != null then visit_obj (ref (m.h)) end
+              end
+            end
+            obj.trace o visit_obj visit_val
+          end
         end
       end
     end
@@ -186,6 +196,7 @@ c.unit gc = do
       t_sbase[k] = sl
       g_sstk[k].cur   = (ptr u8) sl + FIRST_LINE * LINE_SIZE
       g_sstk[k].limit = (ptr u8) sl + BLOCK_SIZE
+      g_sdepth[k]     = u32 0
     end
     nil
   end
@@ -450,6 +461,56 @@ c.unit gc = do
     end
   end
 
+  export fun gc_sdepth_mark(out: ptr u32): void =
+    out[0] = g_sdepth[0]; out[1] = g_sdepth[1]
+  end
+
+  export fun gc_sdepth_reset(saved: ptr (const u32)): void =
+    g_sdepth[0] = saved[0]; g_sdepth[1] = saved[1]
+  end
+
+  export fun gc_salloc(k: u32, size: u32): ptr void =
+    if t_immortal != 0 then return null end
+    let sz = (size + 7) & ~(u32 7)
+    if sz > MEDIUM_MAX then return null end
+    let st = ref (g_sstk[k])
+    var (ptr void) p = bump_alloc st sz
+    if p == null then p = vm_salloc(k, sz) end
+    let h = (ptr ObjHeader) p
+    h.mark = 0
+    h.flags = u8 (select(k == u32 0, OF_S0, OF_S1))
+    let sd = g_sdepth[k]
+    h.sdepth = u8 (select(sd < u32 255, sd, u32 255))
+    p
+  end
+
+  export fun gc_alloc_for(owner: ptr ObjHeader, size: u32, roots: ptr GcRoots): ptr void =
+    if owner != null and (owner.flags & u8 (OF_S0 | OF_S1)) != u8 0 then
+      let k = select((owner.flags & u8 OF_S1) != u8 0, u32 1, u32 0)
+      if owner.sdepth < u8 255 and u32 (owner.sdepth) == g_sdepth[k] then
+        let p = gc_salloc(k, size)
+        if p != null then return p end
+      end
+    end
+    gc_alloc(size, roots)
+  end
+
+  export fun gc_sextend(owner: ptr ObjHeader, buf: ptr ObjHeader, old_size: u32, new_size: u32): int =
+    if owner == null or buf == null or (owner.flags & u8 (OF_S0 | OF_S1)) == u8 0 then return 0 end
+    let k = select((owner.flags & u8 OF_S1) != u8 0, u32 1, u32 0)
+    let sf = u8 (select(k == u32 0, OF_S0, OF_S1))
+    if (buf.flags & sf) == u8 0 or owner.sdepth >= u8 255 or u32 (owner.sdepth) != g_sdepth[k] then return 0 end
+    let osz = (old_size + 7) & ~(u32 7)
+    let nsz = (new_size + 7) & ~(u32 7)
+    if nsz > MEDIUM_MAX then return 0 end
+    let st = ref (g_sstk[k])
+    if (ptr u8) buf + osz == st.cur and (ptr u8) buf + nsz <= st.limit then
+      st.cur = (ptr u8) buf + nsz
+      return 1
+    end
+    0
+  end
+
   fun sstack_trace () = c.within do
     for k in range(0, 2) do
       let top = sslab_of (g_sstk[k].cur)
@@ -551,6 +612,7 @@ c.unit gc = do
           for i in range(u32 0, q.nconsts) do visit_val (q.consts[i]) end
         end
       end
+      asm_visit_saved_roots visit_val
       shape_trace visit_val
     end
     ffi_trace visit_val

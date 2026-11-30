@@ -1,0 +1,1131 @@
+-- vm/rt/obs.qz — Salsa-Style Incremental Observation Engine (`SymDb`) & `@.obs` Builtins
+--
+-- Maintains cached `ModSnap` (ModTopMemo) and `FnCacheEntry` (FnObsMemo) tables on HEAP,
+-- automatic read-barrier dependencies (`DEP_GLOBAL`, `DEP_FIELD`, `DEP_BODY`), `(owner, sym)`
+-- provenance (`OriginMap` propagated across `..` spreads), and pure-Quartz `@.obs.*` queries.
+
+import lib.c
+import vm.spec.abi
+import vm.kit.c_kit
+
+fun emit_obs_types () = c.within do
+  enum ObsRefKind  = [ OK_VAR = 0, OK_FIELD = 1, OK_DEF = 2, OK_CALL = 3 ]
+  enum ObsSymKind  = [ OSK_FN = 1, OSK_LET = 2, OSK_VAR = 3, OSK_PARAM = 4, OSK_TYPE = 5, OSK_META = 6 ]
+  enum ObsDepKind  = [ DEP_GLOBAL = 1, DEP_FIELD = 2, DEP_BODY = 3 ]
+
+  stable_bytes ObsBytes = 65536
+
+  struct ObsDiag = [
+    sev = u8, kind = u8, line_hint = u32,
+    span = u64, gen_span = u64, note_span = u64,
+    msg = cstr, note_msg = cstr
+  ]
+  struct ObsRef = [
+    use_span = u64, def_span = u64, sym = u32, kind = u8
+  ]
+  struct ObsSpanFact = [
+    span = u64, sa_k = u8, tag = u8, is_str = u8,
+    shape = u32, val_str = cstr, type_str = cstr
+  ]
+  struct ObsHoleItem = [
+    hole_span = u64, hole_kind = u8, kind = u8,
+    label = cstr, detail = cstr, def_span = u64
+  ]
+  struct ObsSymbol = [
+    name = cstr, span = u64, body_span = u64, parent_span = u64, kind = u8, sig = cstr
+  ]
+  struct ObsDep = [
+    kind = u8, id = u64, sym = u32, fp = u64
+  ]
+
+  grow_vec ObsDiagVec = ObsDiag
+  grow_vec ObsRefVec  = ObsRef
+  grow_vec ObsFactVec = ObsSpanFact
+  grow_vec ObsHoleVec = ObsHoleItem
+  grow_vec ObsSymVec  = ObsSymbol
+  grow_vec ObsDepVec  = ObsDep
+
+  struct OriginKey = [ owner = uintptr, sym = u32 ]
+  fun ok_hash k = u32 (uintptr (k.owner)) ^ (u32 (uintptr (k.owner) >> 32)) ^ (k.sym * lit(u32, "2654435761u"))
+  fun ok_eq a b = int (a.owner == b.owner and a.sym == b.sym)
+  hash_map OriginMap = [
+    key  = OriginKey,
+    val  = u64,
+    hash = ok_hash,
+    eq   = ok_eq
+  ]
+  hash_map FieldFpMap = [
+    key  = OriginKey,
+    val  = u64,
+    hash = ok_hash,
+    eq   = ok_eq
+  ]
+  hash_map U32U64Map = [
+    key  = u32,
+    val  = u64,
+    hash = fun k do u64 k * lit(u64, "11400714819323198485ull") end,
+    eq   = fun a b do a == b end
+  ]
+  hash_map U64U64Map = [
+    key  = u64,
+    val  = u64,
+    hash = fun k do k * lit(u64, "11400714819323198485ull") end,
+    eq   = fun a b do a == b end
+  ]
+
+  struct FnCacheKey = [ name_hash = u64, code_hash = u64 ]
+  hash_map FnCacheMap = [
+    key  = FnCacheKey,
+    val  = i32,
+    hash = fun k do k.name_hash ^ (k.code_hash * lit(u64, "11400714819323198485ull")) end,
+    eq   = fun a b do a.name_hash == b.name_hash and a.code_hash == b.code_hash end
+  ]
+  struct FnCacheEntry = [
+    key = FnCacheKey, anchor = u32, file_id = u16,
+    deps = ObsDepVec, diags = ObsDiagVec,
+    refs = ObsRefVec, facts = ObsFactVec, holes = ObsHoleVec
+  ]
+  grow_vec FnCacheVec = FnCacheEntry
+
+  struct ModSnap = [
+    file_id = u16, valid = u8,
+    file_rev = u32, cursor_off = u32,
+    src_epoch = u64,
+    imports_hash = u64, top_code_hash = u64,
+    diags = ObsDiagVec, refs = ObsRefVec,
+    facts = ObsFactVec, holes = ObsHoleVec, symbols = ObsSymVec
+  ]
+  grow_vec ModSnapVec = ModSnap
+  hash_map ModMap = [
+    key  = u16,
+    val  = i32,
+    hash = fun k do u64 k * lit(u64, "11400714819323198485ull") end,
+    eq   = fun a b do a == b end
+  ]
+
+  struct ObsState = [
+    inited = int, active = int,
+    cursor_fid = u16, cursor_off = u32,
+    bytes = ObsBytes,
+    origins = OriginMap,
+    env_fps = U32U64Map,
+    fld_fps = FieldFpMap,
+    body_hashes = U64U64Map,
+    mods = ModSnapVec, mod_idx = ModMap,
+    fn_entries = FnCacheVec, fn_idx = FnCacheMap,
+    cur_refs = ObsRefVec, cur_facts = ObsFactVec,
+    cur_holes = ObsHoleVec, cur_syms = ObsSymVec,
+    fn_rec = int, fn_anchor = u32, fn_fid = u16,
+    fn_name_hash = u64, fn_code_hash = u64, fn_diag_base = int,
+    fn_deps = ObsDepVec, fn_refs = ObsRefVec,
+    fn_facts = ObsFactVec, fn_holes = ObsHoleVec,
+    top_hits = u64, top_misses = u64,
+    fn_hits = u64, fn_misses = u64
+  ]
+
+  var ObsState g_obs = zero
+  var (ptr (fun (cstr, ptr u64, ptr u32): ptr Program)) g_obs_compile = null
+  var pthread_mutex_t g_obs_mu = PTHREAD_MUTEX_INITIALIZER
+
+  fun ensure_obs () = c.within do
+    if g_obs.inited == 0 then
+      g_obs.inited      = 1
+      g_obs.bytes       = sbytes_on HEAP ObsBytes
+      g_obs.origins     = map_on HEAP OriginMap 256
+      g_obs.env_fps     = map_on HEAP U32U64Map 128
+      g_obs.fld_fps     = map_on HEAP FieldFpMap 256
+      g_obs.body_hashes = map_on HEAP U64U64Map 128
+      g_obs.mods        = grow_on HEAP ModSnapVec 16
+      g_obs.mod_idx     = map_on HEAP ModMap 16
+      g_obs.fn_entries  = grow_on HEAP FnCacheVec 64
+      g_obs.fn_idx      = map_on HEAP FnCacheMap 64
+      g_obs.cur_refs    = grow_on HEAP ObsRefVec 256
+      g_obs.cur_facts   = grow_on HEAP ObsFactVec 256
+      g_obs.cur_holes   = grow_on HEAP ObsHoleVec 64
+      g_obs.cur_syms    = grow_on HEAP ObsSymVec 64
+      g_obs.fn_deps     = grow_on HEAP ObsDepVec 32
+      g_obs.fn_refs     = grow_on HEAP ObsRefVec 64
+      g_obs.fn_facts    = grow_on HEAP ObsFactVec 64
+      g_obs.fn_holes    = grow_on HEAP ObsHoleVec 32
+    end
+    nil
+  end
+
+  [ ensure_obs = ensure_obs ]
+end
+
+fun emit_obs_core ot = c.within do
+  let ensure_obs = ot.ensure_obs
+
+  fun obs_intern s = c.within do
+    let sv = s
+    var cstr res = ""
+    if sv != null and sv[0] != char 0 then
+      ensure_obs ()
+      res = g_obs.bytes:intern(sv, strlen sv)
+    end
+    res
+  end
+
+  fun obs_shift_span(sp, fid, delta) = c.within do
+    let spv = u64 sp; let fv = u16 fid; let dv = i64 delta
+    var u64 res = spv
+    if dv != i64 0 and spv != u64 0 and span_file spv == fv then
+      let noff = i64 (span_off spv) + dv
+      if noff >= i64 0 then res = mk_span(fv, u32 noff, span_len spv) end
+    end
+    res
+  end
+
+  fun obs_fn_hash_name q = c.within do
+    let qp = q
+    select(qp != null, fnv1a_cstr (qp.name), u64 0)
+  end
+
+  export fun obs_set_compiler(fn_p: ptr (fun (cstr, ptr u64, ptr u32): ptr Program)): void =
+    g_obs_compile = fn_p
+  end
+
+  export fun obs_active(): int      = g_obs.active
+  export fun obs_cursor_fid(): u16  = g_obs.cursor_fid
+  export fun obs_cursor_off(): u32  = g_obs.cursor_off
+
+  export fun obs_add_ref(use_span: u64, def_span: u64, sym: u32, kind: u8): void =
+    if g_obs.active == 0 or use_span == u64 0 then return end
+    ensure_obs ()
+    let r = ObsRef [ use_span = use_span, def_span = def_span, sym = sym, kind = kind ]
+    var int merged = 0
+    for i in down(i32 (g_obs.cur_refs.len), select(g_obs.cur_refs.len > i32 8, i32 (g_obs.cur_refs.len) - i32 8, i32 0)) do
+      let x = ref (g_obs.cur_refs.data[i])
+      if x.use_span == use_span and x.kind == kind then
+        if def_span != u64 0 then x.def_span = def_span end
+        merged = 1; break ()
+      end
+    end
+    if merged == 0 then g_obs.cur_refs:push r end
+    if g_obs.fn_rec != 0 then g_obs.fn_refs:push r end
+  end
+
+  export fun obs_add_sa(span: u64, sa_k: u8): void =
+    if g_obs.active == 0 or span == u64 0 or sa_k == u8 0 then return end
+    ensure_obs ()
+    for i in range(i32 0, g_obs.cur_facts.len) do
+      if g_obs.cur_facts.data[i].span == span then
+        g_obs.cur_facts.data[i].sa_k = sa_k
+        return
+      end
+    end
+    let f = ObsSpanFact [ span = span, sa_k = sa_k, tag = u8 0, is_str = u8 0, shape = u32 0, val_str = null, type_str = null ]
+    g_obs.cur_facts:push f
+  end
+
+  export fun obs_add_fact(span: u64, tag: u8, is_str: u8, shape: u32, val_str: cstr, type_str: cstr): void =
+    if g_obs.active == 0 or span == u64 0 then return end
+    ensure_obs ()
+    let vs = select(val_str != null and val_str[0] != char 0, obs_intern val_str, null)
+    let ts = select(type_str != null and type_str[0] != char 0, obs_intern type_str, null)
+    var int merged = 0
+    for i in down(i32 (g_obs.cur_facts.len), i32 0) do
+      let f = ref (g_obs.cur_facts.data[i])
+      if f.span == span then
+        if tag != u8 0 then f.tag = tag end
+        if is_str != u8 0 then f.is_str = is_str end
+        if shape != u32 0 then f.shape = shape end
+        if vs != null then f.val_str = vs end
+        if ts != null then f.type_str = ts end
+        merged = 1; break ()
+      end
+    end
+    let nf = ObsSpanFact [ span = span, sa_k = u8 0, tag = tag, is_str = is_str, shape = shape, val_str = vs, type_str = ts ]
+    if merged == 0 then g_obs.cur_facts:push nf end
+    if g_obs.fn_rec != 0 then g_obs.fn_facts:push nf end
+  end
+
+  export fun obs_add_symbol(name: cstr, span: u64, body_span: u64, parent_span: u64, kind: u8, sig_in: cstr): void =
+    if g_obs.active == 0 or span == u64 0 or name == null or name[0] == char 0 then return end
+    ensure_obs ()
+    let nm = obs_intern name
+    let sg = select(sig_in != null and sig_in[0] != char 0, obs_intern sig_in, null)
+    for i in range(i32 0, g_obs.cur_syms.len) do
+      let cs = ref (g_obs.cur_syms.data[i])
+      if cs.span == span and strcmp(cs.name, nm) == 0 then
+        if body_span != u64 0 and cs.body_span == u64 0 then cs.body_span = body_span end
+        if sg != null and cs.sig == null then cs.sig = sg end
+        return
+      end
+    end
+    g_obs.cur_syms:push (ObsSymbol [ name = nm, span = span, body_span = body_span, parent_span = parent_span, kind = kind, sig = sg ])
+  end
+
+  export fun obs_add_hole_item(hole_span: u64, hole_kind: u8, label: cstr, kind: u8, detail: cstr, def_span: u64): void =
+    if g_obs.active == 0 or hole_span == u64 0 or label == null or label[0] == char 0 then return end
+    ensure_obs ()
+    let lb = obs_intern label
+    let dt = select(detail != null and detail[0] != char 0, obs_intern detail, cstr "")
+    for i in range(i32 0, g_obs.cur_holes.len) do
+      let x = ref (g_obs.cur_holes.data[i])
+      if x.hole_span == hole_span and strcmp(x.label, lb) == 0 then return end
+    end
+    let h = ObsHoleItem [ hole_span = hole_span, hole_kind = hole_kind, kind = kind, label = lb, detail = dt, def_span = def_span ]
+    g_obs.cur_holes:push h
+    if g_obs.fn_rec != 0 then g_obs.fn_holes:push h end
+  end
+
+  export fun obs_set_origin(owner: uintptr, sym: u32, span: u64): void =
+    if g_obs.active == 0 or span == u64 0 then return end
+    ensure_obs ()
+    g_obs.origins:put(OriginKey [ owner = owner, sym = sym ], span)
+  end
+
+  export fun obs_get_origin(owner: uintptr, sym: u32): u64 =
+    if g_obs.active == 0 or g_obs.inited == 0 then return u64 0 end
+    let p = g_obs.origins:get_ptr (OriginKey [ owner = owner, sym = sym ])
+    select(p != null, p[0], u64 0)
+  end
+
+  export fun obs_copy_origins(dst_owner: uintptr, src_owner: uintptr): void =
+    if g_obs.active == 0 or g_obs.inited == 0 or dst_owner == src_owner then return end
+    scoped S0:
+      var ks = grow_on S0 ObsDepVec 16
+      for i in range(i32 0, g_obs.origins.entries.len) do
+        let e = ref (g_obs.origins.entries.data[i])
+        if e.state == u8 1 and e.key.owner == src_owner then
+          ks:push (ObsDep [ kind = u8 0, id = u64 (e.val), sym = e.key.sym, fp = u64 0 ])
+        end
+      end
+      for j in range(i32 0, ks.len) do
+        g_obs.origins:put(OriginKey [ owner = dst_owner, sym = ks.data[j].sym ], ks.data[j].id)
+      end
+    end
+  end
+
+  export fun obs_set_mod_env_fp(sym: u32, fp: u64): void =
+    ensure_obs ()
+    g_obs.env_fps:put(sym, fp)
+  end
+
+  export fun obs_get_mod_env_fp(sym: u32): u64 =
+    if g_obs.inited == 0 then return u64 0 end
+    let p = g_obs.env_fps:get_ptr sym
+    select(p != null, p[0], u64 0)
+  end
+
+  export fun obs_set_field_fp(owner: uintptr, sym: u32, fp: u64): void =
+    if g_obs.active == 0 then return end
+    ensure_obs ()
+    g_obs.fld_fps:put(OriginKey [ owner = owner, sym = sym ], fp)
+  end
+
+  export fun obs_add_dep(kind: u8, id: u64, sym: u32, fp: u64): void =
+    if g_obs.active == 0 or g_obs.fn_rec == 0 then return end
+    ensure_obs ()
+    for i in range(i32 0, g_obs.fn_deps.len) do
+      let d = ref (g_obs.fn_deps.data[i])
+      if d.kind == kind and d.id == id and d.sym == sym then return end
+    end
+    g_obs.fn_deps:push (ObsDep [ kind = kind, id = id, sym = sym, fp = fp ])
+  end
+
+  fun dep_matches d = c.within do
+    let dp = d
+    var int ok = 1
+    switch (int (dp.kind)):
+      case(DEP_GLOBAL) do ok = int (obs_get_mod_env_fp (dp.sym) == dp.fp) end
+      case(DEP_BODY) do
+        let bp = g_obs.body_hashes:get_ptr (dp.id)
+        ok = int (bp != null and bp[0] == dp.fp)
+      end
+      case(DEP_FIELD) do
+        let fp = g_obs.fld_fps:get_ptr (OriginKey [ owner = uintptr (dp.id), sym = dp.sym ])
+        ok = int (fp == null or fp[0] == dp.fp)
+      end
+    end
+    ok
+  end
+
+  export fun obs_fn_begin(q: ptr (const Proto), out_hit: ptr int): void =
+    if out_hit != null then out_hit[0] = 0 end
+    if g_obs.active == 0 or q == null or q.dbg == null or q.dbg.code_hash == u64 0 then return end
+    ensure_obs ()
+    let key = FnCacheKey [ name_hash = obs_fn_hash_name q, code_hash = q.dbg.code_hash ]
+    let fid = q.dbg.file_id
+    let anchor = q.dbg.anchor
+    var int has_cursor = 0
+    if g_obs.cursor_fid == fid and g_obs.cursor_off != lit(u32, "~0u") and q.dbg.body_len > u32 0 then
+      if g_obs.cursor_off >= anchor and g_obs.cursor_off <= anchor + q.dbg.body_len then has_cursor = 1 end
+    end
+    let found = g_obs.fn_idx:get_ptr key
+    if found != null and has_cursor == 0 then
+      let ent = ref (g_obs.fn_entries.data[found[0]])
+      var int ok = 1
+      for i in range(i32 0, ent.deps.len) do
+        if dep_matches (ref (ent.deps.data[i])) == 0 then ok = 0; break () end
+      end
+      if ok != 0 then
+        g_obs.fn_hits = g_obs.fn_hits + u64 1
+        let delta = i64 anchor - i64 (ent.anchor)
+        for i in range(i32 0, ent.diags.len) do
+          let cd = ref (ent.diags.data[i])
+          diag_emit(cd.sev, cd.kind,
+                    obs_shift_span(cd.span, fid, delta),
+                    obs_shift_span(cd.gen_span, fid, delta),
+                    obs_shift_span(cd.note_span, fid, delta),
+                    cd.msg, cd.note_msg)
+        end
+        for i in range(i32 0, ent.refs.len) do
+          let cr = ref (ent.refs.data[i])
+          obs_add_ref(obs_shift_span(cr.use_span, fid, delta),
+                      obs_shift_span(cr.def_span, fid, delta), cr.sym, cr.kind)
+        end
+        for i in range(i32 0, ent.facts.len) do
+          let cf = ref (ent.facts.data[i])
+          obs_add_fact(obs_shift_span(cf.span, fid, delta),
+                       cf.tag, cf.is_str, cf.shape, cf.val_str, cf.type_str)
+        end
+        for i in range(i32 0, ent.holes.len) do
+          let ch = ref (ent.holes.data[i])
+          obs_add_hole_item(obs_shift_span(ch.hole_span, fid, delta),
+                            ch.hole_kind, ch.label, ch.kind, ch.detail,
+                            obs_shift_span(ch.def_span, fid, delta))
+        end
+        if out_hit != null then out_hit[0] = 1 end
+        return
+      end
+    end
+    g_obs.fn_misses = g_obs.fn_misses + u64 1
+    g_obs.fn_rec = 1
+    g_obs.fn_anchor = anchor; g_obs.fn_fid = fid
+    g_obs.fn_name_hash = key.name_hash; g_obs.fn_code_hash = key.code_hash
+    g_obs.fn_diag_base = diag_count ()
+    g_obs.fn_deps:clear (); g_obs.fn_refs:clear (); g_obs.fn_facts:clear (); g_obs.fn_holes:clear ()
+  end
+
+  export fun obs_fn_end(q: ptr (const Proto)): void =
+    if g_obs.fn_rec == 0 or q == null or q.dbg == null then g_obs.fn_rec = 0; return end
+    let key = FnCacheKey [ name_hash = g_obs.fn_name_hash, code_hash = g_obs.fn_code_hash ]
+    var i32 idx = -1
+    let found = g_obs.fn_idx:get_ptr key
+    if found != null then
+      idx = found[0]
+      let ent = ref (g_obs.fn_entries.data[idx])
+      ent.deps:clear (); ent.diags:clear (); ent.refs:clear (); ent.facts:clear (); ent.holes:clear ()
+    else
+      var FnCacheEntry ent = zero
+      ent.deps  = grow_on HEAP ObsDepVec 16
+      ent.diags = grow_on HEAP ObsDiagVec 4
+      ent.refs  = grow_on HEAP ObsRefVec 16
+      ent.facts = grow_on HEAP ObsFactVec 16
+      ent.holes = grow_on HEAP ObsHoleVec 8
+      idx = g_obs.fn_entries.len
+      g_obs.fn_entries:push ent
+      g_obs.fn_idx:put(key, idx)
+    end
+    let ent = ref (g_obs.fn_entries.data[idx])
+    ent.key = key; ent.anchor = g_obs.fn_anchor; ent.file_id = g_obs.fn_fid
+    for i in range(i32 0, g_obs.fn_deps.len)  do ent.deps:push (g_obs.fn_deps.data[i]) end
+    for i in range(i32 0, g_obs.fn_refs.len)  do ent.refs:push (g_obs.fn_refs.data[i]) end
+    for i in range(i32 0, g_obs.fn_facts.len) do ent.facts:push (g_obs.fn_facts.data[i]) end
+    for i in range(i32 0, g_obs.fn_holes.len) do ent.holes:push (g_obs.fn_holes.data[i]) end
+    let n_now = diag_count ()
+    for i in range(g_obs.fn_diag_base, n_now) do
+      let d = diag_at i
+      if d != null then
+        ent.diags:push (ObsDiag [
+          sev = d.sev, kind = d.kind, line_hint = d.line_hint,
+          span = d.span, gen_span = d.gen_span, note_span = d.note_span,
+          msg = d.msg, note_msg = d.note_msg
+        ])
+      end
+    end
+    g_obs.fn_rec = 0
+  end
+end
+
+fun emit_obs_builtins ot = c.within do
+  let ensure_obs = ot.ensure_obs
+  fun save_snap(fid, rev, coff, imp_hash, top_hash) = c.within do
+    let fdv = fid; let rvv = rev; let cfv = coff; let ihv = imp_hash; let thv = top_hash
+    var i32 idx = -1
+    let found = g_obs.mod_idx:get_ptr fdv
+    if found != null then
+      idx = found[0]
+      let m = ref (g_obs.mods.data[idx])
+      m.diags:clear (); m.refs:clear (); m.facts:clear (); m.holes:clear (); m.symbols:clear ()
+    else
+      var ModSnap m = zero
+      m.diags   = grow_on HEAP ObsDiagVec 16
+      m.refs    = grow_on HEAP ObsRefVec 64
+      m.facts   = grow_on HEAP ObsFactVec 64
+      m.holes   = grow_on HEAP ObsHoleVec 32
+      m.symbols = grow_on HEAP ObsSymVec 32
+      idx = g_obs.mods.len
+      g_obs.mods:push m
+      g_obs.mod_idx:put(fdv, idx)
+    end
+    let m = ref (g_obs.mods.data[idx])
+    m.file_id = fdv; m.valid = u8 1
+    m.file_rev = rvv; m.cursor_off = cfv
+    m.src_epoch = src_epoch ()
+    m.imports_hash = ihv; m.top_code_hash = thv
+    for i in range(0, diag_count ()) do
+      let d = diag_at i
+      if d != null then
+        m.diags:push (ObsDiag [
+          sev = d.sev, kind = d.kind, line_hint = d.line_hint,
+          span = d.span, gen_span = d.gen_span, note_span = d.note_span,
+          msg = d.msg, note_msg = d.note_msg
+        ])
+      end
+    end
+    for i in range(i32 0, g_obs.cur_refs.len)  do m.refs:push (g_obs.cur_refs.data[i]) end
+    for i in range(i32 0, g_obs.cur_facts.len) do m.facts:push (g_obs.cur_facts.data[i]) end
+    for i in range(i32 0, g_obs.cur_holes.len) do m.holes:push (g_obs.cur_holes.data[i]) end
+    for i in range(i32 0, g_obs.cur_syms.len)  do m.symbols:push (g_obs.cur_syms.data[i]) end
+    m
+  end
+
+  fun ensure_mod(path, need_cursor, coff) = c.within do
+    let pv = path; let nc = need_cursor; let cfv = u32 coff
+    ensure_obs ()
+    var (ptr ModSnap) res = null
+    var u16 fid = src_intern_path pv
+    var (ptr (const SrcFile)) sf = select(fid != u16 0, src_get fid, null)
+    if sf == null or sf.data == null then
+      let dfid = src_load_disk pv
+      if dfid != u16 0 then fid = dfid; sf = src_get fid end
+    end
+    if fid != u16 0 and sf != null and sf.data != null then
+      let rev = sf.rev
+      let ep  = src_epoch ()
+      let found = g_obs.mod_idx:get_ptr fid
+      var int hit = 0
+      if found != null then
+        let ms = ref (g_obs.mods.data[found[0]])
+        if ms.valid != u8 0 and ms.file_rev == rev and ms.src_epoch == ep and (nc == 0 or ms.cursor_off == cfv) then
+          g_obs.top_hits = g_obs.top_hits + u64 1
+          res = ms
+          hit = 1
+        end
+      end
+      if hit == 0 and g_obs_compile != null then
+        g_obs.top_misses = g_obs.top_misses + u64 1
+        var u64 imp_hash = u64 0; var u64 top_hash = u64 0
+        var u32 nimp = u32 0
+        g_obs.cur_refs:clear (); g_obs.cur_facts:clear (); g_obs.cur_holes:clear (); g_obs.cur_syms:clear ()
+        g_obs.origins:clear (); g_obs.env_fps:clear (); g_obs.fld_fps:clear (); g_obs.body_hashes:clear ()
+        g_obs.fn_rec = 0
+        asm_push_unit ()
+        frame:
+          with_unwind UNW_FREE null (fun () do g_obs.active = 0; g_obs.fn_rec = 0; diag_end_collect (); asm_pop_unit () end) (fun _ do
+            g_obs.active = 1; g_obs.cursor_fid = fid; g_obs.cursor_off = cfv
+            diag_begin_collect ()
+            let prog = g_obs_compile(sf.path, ref imp_hash, ref nimp)
+            if prog != null then
+              for pi in range(0, prog.nprotos) do
+                let pq = prog.protos[pi]
+                if pq != null and pq.dbg != null and pq.dbg.code_hash != u64 0 then
+                  g_obs.body_hashes:put(fnv1a_cstr (pq.name), pq.dbg.code_hash)
+                end
+              end
+              if prog.entry != null and prog.entry.dbg != null then top_hash = prog.entry.dbg.code_hash end
+              let _ = sym_check_obs(prog, fid)
+              raw.stmt ("(void)" .. _._c .. ";")
+            end
+          end)
+        end
+        res = save_snap(fid, rev, cfv, imp_hash, top_hash)
+      end
+    end
+    res
+  end
+
+  fun obs_str(s, r) = c.within do
+    let sv = cstr s; let rv = r
+    var cstr p = select(sv != null, sv, cstr "")
+    mk_ptr (grow_from_str(p, u32 (strlen p), rv))
+  end
+
+  fun span_pos_fields(tbl, sp, prefix, r) = c.within do
+    let tv = tbl; let spv = sp; let pfx = prefix; let rv = r
+    var u32 ln = u32 0; var u32 cl = u32 0; var u32 ecl = u32 0
+    let fpath = span_resolve(spv, ref ln, ref cl, ref ecl)
+    if pfx == 0 then
+      vm_set_field(tv, "file",     obs_str(fpath, rv))
+      vm_set_field(tv, "line",     mk_int (i32 ln))
+      vm_set_field(tv, "col",      mk_int (i32 cl))
+      vm_set_field(tv, "end_line", mk_int (i32 ln))
+      vm_set_field(tv, "end_col",  mk_int (i32 ecl))
+    else
+      vm_set_field(tv, "note_file", obs_str(fpath, rv))
+      vm_set_field(tv, "note_line", mk_int (i32 ln))
+      vm_set_field(tv, "note_col",  mk_int (i32 cl))
+    end
+    nil
+  end
+
+  fun sym_kind_name k = c.within do
+    var cstr res = "var"
+    switch (int k):
+      case(OSK_FN)    do res = "fn" end
+      case(OSK_LET)   do res = "let" end
+      case(OSK_VAR)   do res = "var" end
+      case(OSK_PARAM) do res = "param" end
+      case(OSK_TYPE)  do res = "type" end
+      case(OSK_META)  do res = "meta" end
+    end
+    res
+  end
+
+  fun hole_kind_name k = c.within do
+    var cstr res = "value"
+    switch (int k):
+      case(1) do res = "field" end
+      case(2) do res = "method" end
+      case(3) do res = "fn" end
+      case(4) do res = "type" end
+    end
+    res
+  end
+
+  fun span_contains(sp, fid, off) = c.within do
+    let spv = u64 sp; let fv = u16 fid; let ov = u32 off
+    var int ok = 0
+    if spv != u64 0 and span_file spv == fv then
+      let so = span_off spv; let sl = u32 (span_len spv)
+      let hi = so + select(sl > u32 0, sl, u32 1)
+      ok = int (ov >= so and ov <= hi)
+    end
+    ok
+  end
+
+  fun obs_resolve_off(path, line, col, out_fid) = c.within do
+    let pv = path; let ln = line; let cl = col; let ofp = out_fid
+    var u16 fid = src_intern_path pv
+    var (ptr (const SrcFile)) sf = select(fid != u16 0, src_get fid, null)
+    if sf == null or sf.data == null then
+      let dfid = src_load_disk pv
+      if dfid != u16 0 then fid = dfid end
+    end
+    if ofp != null then ofp[0] = fid end
+    src_pos_to_off(fid, u32 ln, u32 cl)
+  end
+
+  fun obs_find_sym(ms, def_sp) = c.within do
+    let msp = (ptr ModSnap) ms; let dsp = u64 def_sp
+    var (ptr ObsSymbol) res = null
+    if dsp != u64 0 then
+      if msp != null then
+        for i in range(i32 0, msp.symbols.len) do
+          if msp.symbols.data[i].span == dsp then res = ref (msp.symbols.data[i]); break () end
+        end
+      end
+      if res == null then
+        for mi in range(i32 0, g_obs.mods.len) do
+          let m = ref (g_obs.mods.data[mi])
+          if m.valid == u8 0 then continue () end
+          for j in range(i32 0, m.symbols.len) do
+            if m.symbols.data[j].span == dsp then res = ref (m.symbols.data[j]); break () end
+          end
+          if res != null then break () end
+        end
+      end
+    end
+    res
+  end
+
+  fun obs_extract_doc(sp, out_buf, bsz) = c.within do
+    let spv = u64 sp; let ob = (ptr char) out_buf; let bz = int bsz
+    ob[0] = char 0
+    if spv != u64 0 then
+      var u32 ln = u32 0
+      let _p = span_resolve(spv, ref ln, null, null)
+      raw.stmt ("(void)" .. _p._c .. ";")
+      let sf = src_get (span_file spv)
+      if sf != null and sf.data != null and sf.line_offs != null and ln > u32 1 then
+        var (arr u32 12) dlines = zero
+        var int ndl = 0
+        var u32 cur = ln - u32 1
+        for cur >= u32 1 and ndl < 12 do
+          let ls = sf.line_offs[cur - u32 1]
+          var u32 le = select(cur < sf.nlines, sf.line_offs[cur] - u32 1, sf.len)
+          if le > ls and sf.data[le - u32 1] == char 13 then le = le - u32 1 end
+          var u32 p = ls
+          for p < le and (sf.data[p] == char 32 or sf.data[p] == char 9) do p = p + u32 1 end
+          if p + u32 1 < le and sf.data[p] == char 45 and sf.data[p + u32 1] == char 45 then
+            dlines[ndl] = cur; ndl = ndl + 1; cur = cur - u32 1
+          else
+            break ()
+          end
+        end
+        var int w = 0
+        for idx in down(ndl, 0) do
+          let dln = dlines[idx]
+          let ls = sf.line_offs[dln - u32 1]
+          var u32 le = select(dln < sf.nlines, sf.line_offs[dln] - u32 1, sf.len)
+          if le > ls and sf.data[le - u32 1] == char 13 then le = le - u32 1 end
+          var u32 p = ls
+          for p < le and (sf.data[p] == char 32 or sf.data[p] == char 9) do p = p + u32 1 end
+          p = p + u32 2
+          if p < le and sf.data[p] == char 32 then p = p + u32 1 end
+          let clen = int (le - p)
+          if w > 0 and w + 1 < bz then ob[w] = char 10; w = w + 1 end
+          let avail = bz - 1 - w
+          let take = select(clen < avail, clen, avail)
+          if take > 0 then memcpy(ob + w, sf.data + p, usize take); w = w + take end
+        end
+        ob[w] = char 0
+      end
+    end
+    nil
+  end
+
+  fun obs_icontains(hay, ndl) = c.within do
+    let hp = cstr hay; let np = cstr ndl
+    var int hit = 0
+    if np == null or np[0] == char 0 then
+      hit = 1
+    else if hp != null then
+      let nl = strlen np; let hl = strlen hp
+      if nl <= hl then
+        for i in range(usize 0, hl - nl + usize 1) do
+          var int ok = 1
+          for j in range(usize 0, nl) do
+            let c1 = int (u8 (hp[i + j])); let c2 = int (u8 (np[j]))
+            let l1 = select(c1 >= 65 and c1 <= 90, c1 + 32, c1)
+            let l2 = select(c2 >= 65 and c2 <= 90, c2 + 32, c2)
+            if l1 != l2 then ok = 0; break () end
+          end
+          if ok != 0 then hit = 1; break () end
+        end
+      end
+    end end
+    hit
+  end
+
+  static fun obs_check_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n < 1 or not (is_str (a[0])) then vm_error "@.obs.check expects (path: str)" end
+    let path = cstr ((as_ptr ObjGrow (a[0])).data)
+    let g = grow_new(u8 GK_VAL, 8, null, r)
+    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
+    with_lock (ref g_obs_mu):
+      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+      if ms != null then
+        for i in range(i32 0, ms.diags.len) do
+          let d = ref (ms.diags.data[i])
+          let t = table_new_unrooted ()
+          pins[1] = mk_ptr t
+          vm_set_field(t, "sev",  mk_int (i32 (d.sev)))
+          vm_set_field(t, "kind", mk_int (i32 (d.kind)))
+          vm_set_field(t, "msg",  obs_str(d.msg, ref gr))
+          if d.span != u64 0 then
+            span_pos_fields(t, d.span, 0, ref gr)
+          else
+            vm_set_field(t, "file", obs_str(path, ref gr))
+            vm_set_field(t, "line", mk_int (i32 (d.line_hint)))
+            vm_set_field(t, "col",  mk_int 1)
+            vm_set_field(t, "end_line", mk_int (i32 (d.line_hint)))
+            vm_set_field(t, "end_col",  mk_int 2)
+          end
+          if d.note_msg != null then
+            vm_set_field(t, "note_msg", obs_str(d.note_msg, ref gr))
+            if d.note_span != u64 0 then span_pos_fields(t, d.note_span, 1, ref gr) end
+          end
+          grow_push_raw(pins[0], pins[1], ref gr)
+          pins[1] = V_NIL
+        end
+      end
+    end
+    pins[0]
+  end
+
+  static fun obs_complete_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
+      vm_error "@.obs.complete expects (path: str, line: int, col: int)"
+    end
+    let path = cstr ((as_ptr ObjGrow (a[0])).data)
+    var u16 fid = u16 0
+    let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
+    let g = grow_new(u8 GK_VAL, 8, null, r)
+    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
+    with_lock (ref g_obs_mu):
+      let ms = ensure_mod(path, 1, off)
+      if ms != null then
+        var u32 best_dist = lit(u32, "~0u")
+        var u64 best_hsp  = u64 0
+        for i in range(i32 0, ms.holes.len) do
+          let h = ref (ms.holes.data[i])
+          if span_file (h.hole_span) == fid then
+            let ho = span_off (h.hole_span)
+            let hl = u32 (span_len (h.hole_span))
+            let dist = select(off >= ho and off <= ho + hl + u32 2, u32 0,
+                       select(off > ho, off - ho, ho - off))
+            if dist <= u32 4 and dist < best_dist then best_dist = dist; best_hsp = h.hole_span end
+          end
+        end
+        if best_hsp != u64 0 then
+          for i in range(i32 0, ms.holes.len) do
+            let h = ref (ms.holes.data[i])
+            if h.hole_span == best_hsp then
+              let t = table_new_unrooted (); pins[1] = mk_ptr t
+              vm_set_field(t, "label",  obs_str(h.label, ref gr))
+              vm_set_field(t, "kind",   obs_str(hole_kind_name (h.kind), ref gr))
+              vm_set_field(t, "detail", obs_str(h.detail, ref gr))
+              grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+            end
+          end
+        else
+          var u64 cur_fn = u64 0; var u32 best_fl = lit(u32, "~0u")
+          for i in range(i32 0, ms.symbols.len) do
+            let s = ref (ms.symbols.data[i])
+            if s.kind == u8 OSK_FN and s.body_span != u64 0 and span_file (s.body_span) == fid then
+              let b0 = span_off (s.body_span); let bl = u32 (span_len (s.body_span))
+              if off >= b0 and off <= b0 + bl and bl <= best_fl then best_fl = bl; cur_fn = s.span end
+            end
+          end
+          for i in range(i32 0, ms.symbols.len) do
+            let s = ref (ms.symbols.data[i])
+            if span_file (s.span) != fid then continue () end
+            if s.parent_span != u64 0 and s.parent_span != cur_fn then continue () end
+            var int dup = 0
+            for j in range(i32 0, i) do
+              let p = ref (ms.symbols.data[j])
+              if span_file (p.span) == fid and (p.parent_span == u64 0 or p.parent_span == cur_fn) and strcmp(p.name, s.name) == 0 then
+                dup = 1; break ()
+              end
+            end
+            if dup != 0 then continue () end
+            let t = table_new_unrooted (); pins[1] = mk_ptr t
+            vm_set_field(t, "label",  obs_str(s.name, ref gr))
+            vm_set_field(t, "kind",   obs_str(sym_kind_name (s.kind), ref gr))
+            vm_set_field(t, "detail", obs_str(s.sig, ref gr))
+            grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+          end
+        end
+      end
+    end
+    pins[0]
+  end
+
+  static fun obs_hover_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
+      vm_error "@.obs.hover expects (path: str, line: int, col: int)"
+    end
+    let path = cstr ((as_ptr ObjGrow (a[0])).data)
+    var u16 fid = u16 0
+    let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
+    var (arr Val 1) pins = [ V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
+    with_lock (ref g_obs_mu):
+      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+      if ms != null then
+        var i32 best_fi = -1; var u32 best_len = lit(u32, "~0u"); var int best_htv = -1
+        for i in range(i32 0, ms.facts.len) do
+          let f = ref (ms.facts.data[i])
+          let sp = f.span
+          if span_contains(sp, fid, off) != 0 and (f.val_str != null or f.type_str != null or f.sa_k != u8 0) then
+            let ln = u32 (span_len sp)
+            let htv = int (f.val_str != null or f.type_str != null)
+            if ln < best_len or (ln == best_len and htv > best_htv) then best_len = ln; best_fi = i; best_htv = htv end
+          end
+        end
+        var i32 best_ri = -1; var u32 best_rlen = lit(u32, "~0u")
+        for i in range(i32 0, ms.refs.len) do
+          let rf = ref (ms.refs.data[i])
+          if rf.def_span != u64 0 and span_contains(rf.use_span, fid, off) != 0 then
+            let ln = u32 (span_len (rf.use_span))
+            if ln <= best_rlen then best_rlen = ln; best_ri = i end
+          end
+        end
+        let def_sp = select(best_ri >= 0, ms.refs.data[best_ri].def_span, u64 0)
+        var (ptr ObsSymbol) sym_ent = obs_find_sym(ms, def_sp)
+        if sym_ent == null then
+          for i in range(i32 0, ms.symbols.len) do
+            if span_contains(ms.symbols.data[i].span, fid, off) != 0 then sym_ent = ref (ms.symbols.data[i]); break () end
+          end
+        end
+        if best_fi >= 0 or sym_ent != null then
+          var (arr char 256) buf = zero
+          var u64 hsp = u64 0
+          if best_fi >= 0 then
+            let f = ref (ms.facts.data[best_fi])
+            hsp = f.span
+            let ty = select(f.type_str != null, f.type_str, cstr "")
+            let vl = select(f.val_str != null, f.val_str, cstr "")
+            let sa = select(f.sa_k == u8 1, cstr "S0 scope", select(f.sa_k == u8 2, cstr "S1 caller", select(f.sa_k == u8 3, cstr "GC heap", cstr "")))
+            if ty[0] != char 0 and vl[0] != char 0 and sa[0] != char 0 then snprintf(buf, sizeof buf, "%s = %s [%s]", ty, vl, sa)
+            else if ty[0] != char 0 and vl[0] != char 0 then snprintf(buf, sizeof buf, "%s = %s", ty, vl)
+            else if ty[0] != char 0 and sa[0] != char 0 then snprintf(buf, sizeof buf, "%s [%s]", ty, sa)
+            else if vl[0] != char 0 and sa[0] != char 0 then snprintf(buf, sizeof buf, "%s [%s]", vl, sa)
+            else if ty[0] != char 0 then snprintf(buf, sizeof buf, "%s", ty)
+            else if vl[0] != char 0 then snprintf(buf, sizeof buf, "%s", vl)
+            else snprintf(buf, sizeof buf, "alloc: %s", sa) end end end end end end
+          else
+            hsp = select(best_ri >= 0, ms.refs.data[best_ri].use_span, sym_ent.span)
+            if sym_ent.sig != null and sym_ent.sig[0] != char 0 then snprintf(buf, sizeof buf, "%s", sym_ent.sig)
+            else snprintf(buf, sizeof buf, "%s %s", sym_kind_name (sym_ent.kind), sym_ent.name) end
+          end
+          let t = table_new_unrooted (); pins[0] = mk_ptr t
+          vm_set_field(t, "text", obs_str(buf, ref gr))
+          if sym_ent != null and sym_ent.sig != null then vm_set_field(t, "sig", obs_str(sym_ent.sig, ref gr)) end
+          let doc_sp = select(sym_ent != null, sym_ent.span, def_sp)
+          var (arr char 512) doc = zero
+          obs_extract_doc(doc_sp, doc, sizeof doc)
+          if doc[0] != char 0 then vm_set_field(t, "doc", obs_str(doc, ref gr)) end
+          if def_sp != u64 0 then
+            var u32 hln = u32 0; var u32 dln = u32 0
+            let _hf = span_resolve(hsp, ref hln, null, null)
+            let df = span_resolve(def_sp, ref dln, null, null)
+            raw.stmt ("(void)" .. _hf._c .. ";")
+            if span_file def_sp != fid or dln != hln then
+              vm_set_field(t, "def_file", obs_str(df, ref gr))
+              vm_set_field(t, "def_line", mk_int (i32 dln))
+            end
+          end
+          span_pos_fields(t, hsp, 0, ref gr)
+        end
+      end
+    end
+    pins[0]
+  end
+
+  static fun obs_goto_def_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
+      vm_error "@.obs.goto_def expects (path: str, line: int, col: int)"
+    end
+    let path = cstr ((as_ptr ObjGrow (a[0])).data)
+    var u16 fid = u16 0
+    let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
+    var (arr Val 1) pins = [ V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
+    with_lock (ref g_obs_mu):
+      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+      if ms != null then
+        var i32 best = -1; var u32 best_len = lit(u32, "~0u")
+        for i in range(i32 0, ms.refs.len) do
+          let rf = ref (ms.refs.data[i])
+          if rf.def_span != u64 0 and span_contains(rf.use_span, fid, off) != 0 then
+            let ln = u32 (span_len (rf.use_span))
+            if ln <= best_len then best_len = ln; best = i end
+          end
+        end
+        if best >= 0 then
+          let t = table_new_unrooted (); pins[0] = mk_ptr t
+          span_pos_fields(t, ms.refs.data[best].def_span, 0, ref gr)
+        end
+      end
+    end
+    pins[0]
+  end
+
+  static fun obs_references_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
+      vm_error "@.obs.references expects (path: str, line: int, col: int)"
+    end
+    let path = cstr ((as_ptr ObjGrow (a[0])).data)
+    var u16 fid = u16 0
+    let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
+    let g = grow_new(u8 GK_VAL, 8, null, r)
+    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
+    with_lock (ref g_obs_mu):
+      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+      if ms != null then
+        var u64 target = u64 0; var u32 best_len = lit(u32, "~0u")
+        for i in range(i32 0, ms.refs.len) do
+          let rf = ref (ms.refs.data[i])
+          if rf.def_span != u64 0 and span_contains(rf.use_span, fid, off) != 0 then
+            let ln = u32 (span_len (rf.use_span))
+            if ln <= best_len then best_len = ln; target = rf.def_span end
+          end
+        end
+        if target == u64 0 then
+          for i in range(i32 0, ms.symbols.len) do
+            if span_contains(ms.symbols.data[i].span, fid, off) != 0 then target = ms.symbols.data[i].span; break () end
+          end
+        end
+        if target != u64 0 then
+          for mi in range(i32 0, g_obs.mods.len) do
+            let m = ref (g_obs.mods.data[mi])
+            if m.valid == u8 0 then continue () end
+            for j in range(i32 0, m.refs.len) do
+              let rf = ref (m.refs.data[j])
+              if rf.def_span == target then
+                let t = table_new_unrooted (); pins[1] = mk_ptr t
+                span_pos_fields(t, rf.use_span, 0, ref gr)
+                grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+              end
+            end
+          end
+        end
+      end
+    end
+    pins[0]
+  end
+
+  static fun obs_symbols_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n < 1 or not (is_str (a[0])) then vm_error "@.obs.symbols expects (path: str)" end
+    let path = cstr ((as_ptr ObjGrow (a[0])).data)
+    let g = grow_new(u8 GK_VAL, 8, null, r)
+    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
+    with_lock (ref g_obs_mu):
+      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+      if ms != null then
+        for i in range(i32 0, ms.symbols.len) do
+          let s = ref (ms.symbols.data[i])
+          if span_file (s.span) != ms.file_id then continue () end
+          let t = table_new_unrooted (); pins[1] = mk_ptr t
+          vm_set_field(t, "name", obs_str(s.name, ref gr))
+          vm_set_field(t, "kind", obs_str(sym_kind_name (s.kind), ref gr))
+          if s.sig != null then vm_set_field(t, "sig", obs_str(s.sig, ref gr)) end
+          span_pos_fields(t, s.span, 0, ref gr)
+          if s.body_span != u64 0 then
+            var u32 beln = u32 0; var u32 becl = u32 0
+            let eoff = span_off (s.body_span) + u32 (span_len (s.body_span))
+            let _bf = span_resolve(mk_span(span_file (s.body_span), eoff, u16 0), ref beln, ref becl, null)
+            raw.stmt ("(void)" .. _bf._c .. ";")
+            vm_set_field(t, "body_end_line", mk_int (i32 beln))
+            vm_set_field(t, "body_end_col",  mk_int (i32 becl))
+          end
+          if s.parent_span != u64 0 then
+            var u32 pln = u32 0; var u32 pcl = u32 0
+            let _pf = span_resolve(s.parent_span, ref pln, ref pcl, null)
+            raw.stmt ("(void)" .. _pf._c .. ";")
+            vm_set_field(t, "parent_line", mk_int (i32 pln))
+            vm_set_field(t, "parent_col",  mk_int (i32 pcl))
+          end
+          grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+        end
+      end
+    end
+    pins[0]
+  end
+
+  static fun obs_inlay_hints_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
+      vm_error "@.obs.inlay_hints expects (path: str, lo_line: int, hi_line: int)"
+    end
+    let path = cstr ((as_ptr ObjGrow (a[0])).data)
+    let lo_ln = u32 (select(as_int (a[1]) > 0, as_int (a[1]), 1))
+    let hi_ln = u32 (select(as_int (a[2]) > 0, as_int (a[2]), 1000000))
+    var u16 fid = src_intern_path path
+    let g = grow_new(u8 GK_VAL, 8, null, r)
+    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
+    with_lock (ref g_obs_mu):
+      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+      if fid == u16 0 then fid = src_intern_path path end
+      if ms != null then
+        for i in range(i32 0, ms.facts.len) do
+          let f = ref (ms.facts.data[i])
+          if f.span == u64 0 or span_file (f.span) != fid then continue () end
+          var u32 ln = u32 0; var u32 cl = u32 0; var u32 ecl = u32 0
+          let _fp = span_resolve(f.span, ref ln, ref cl, ref ecl)
+          raw.stmt ("(void)" .. _fp._c .. ";")
+          if ln < lo_ln or ln > hi_ln then continue () end
+          let has_ty = int (f.type_str != null and f.type_str[0] != char 0 and strcmp(f.type_str, "any") != 0 and strcmp(f.type_str, "table") != 0 and strcmp(f.type_str, "array") != 0)
+          let sa = select(f.sa_k == u8 1, cstr "[S0]", select(f.sa_k == u8 2, cstr "[S1]", select(f.sa_k == u8 3, cstr "[heap]", cstr "")))
+          if has_ty == 0 and sa[0] == char 0 then continue () end
+          var (arr char 128) lbuf = zero
+          if has_ty != 0 and sa[0] != char 0 then snprintf(lbuf, sizeof lbuf, ": %s %s", f.type_str, sa)
+          else if has_ty != 0 then snprintf(lbuf, sizeof lbuf, ": %s", f.type_str)
+          else snprintf(lbuf, sizeof lbuf, " %s", sa) end end
+          let t = table_new_unrooted (); pins[1] = mk_ptr t
+          vm_set_field(t, "line",     mk_int (i32 ln))
+          vm_set_field(t, "col",      mk_int (i32 ecl))
+          vm_set_field(t, "label",    obs_str(lbuf, ref gr))
+          vm_set_field(t, "kind",     mk_int (select(has_ty != 0, 1, 2)))
+          grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+        end
+      end
+    end
+    pins[0]
+  end
+
+  static fun obs_workspace_symbols_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let q = select(n >= 1 and is_str (a[0]), cstr ((as_ptr ObjGrow (a[0])).data), cstr "")
+    let g = grow_new(u8 GK_VAL, 8, null, r)
+    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
+    with_lock (ref g_obs_mu):
+      for mi in range(i32 0, g_obs.mods.len) do
+        let m = ref (g_obs.mods.data[mi])
+        if m.valid == u8 0 then continue () end
+        for si in range(i32 0, m.symbols.len) do
+          if (as_ptr ObjGrow (pins[0])).len >= u32 200 then break () end
+          let s = ref (m.symbols.data[si])
+          if span_file (s.span) != m.file_id or s.parent_span != u64 0 then continue () end
+          if obs_icontains(s.name, q) == 0 then continue () end
+          let t = table_new_unrooted (); pins[1] = mk_ptr t
+          vm_set_field(t, "name", obs_str(s.name, ref gr))
+          vm_set_field(t, "kind", obs_str(sym_kind_name (s.kind), ref gr))
+          span_pos_fields(t, s.span, 0, ref gr)
+          grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+        end
+      end
+    end
+    pins[0]
+  end
+
+  static fun obs_stats_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n; (void)r;"
+    let t = table_new_unrooted ()
+    vm_set_field(t, "top_hits",   mk_int (i32 (g_obs.top_hits)))
+    vm_set_field(t, "top_misses", mk_int (i32 (g_obs.top_misses)))
+    vm_set_field(t, "fn_hits",    mk_int (i32 (g_obs.fn_hits)))
+    vm_set_field(t, "fn_misses",  mk_int (i32 (g_obs.fn_misses)))
+    mk_ptr t
+  end
+
+  static fun obs_jit_shapes_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n;"
+    let g = grow_new(u8 GK_VAL, 8, null, r)
+    let gv = mk_ptr g
+    jit_dump_shapes(gv, r)
+    gv
+  end
+
+  fun reg_builtins tbl prefix specs =
+    for s in specs do
+      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), if s.world == true then 0 else 1 end)))
+    end
+  end
+
+  export fun obs_init(root: ptr ObjTable): void =
+    ensure_obs ()
+    let ov = table_get(root, sym_intern "obs")
+    if is_obj ov OBJ_TABLE then
+      let obs = as_ptr ObjTable ov
+      reg_builtins obs "@obs." [
+        [ name = "check",             nargs = 1, fn = obs_check_fn,             world = true ],
+        [ name = "complete",          nargs = 3, fn = obs_complete_fn,          world = true ],
+        [ name = "hover",             nargs = 3, fn = obs_hover_fn,             world = true ],
+        [ name = "goto_def",          nargs = 3, fn = obs_goto_def_fn,          world = true ],
+        [ name = "references",        nargs = 3, fn = obs_references_fn,        world = true ],
+        [ name = "symbols",           nargs = 1, fn = obs_symbols_fn,           world = true ],
+        [ name = "inlay_hints",       nargs = 3, fn = obs_inlay_hints_fn,       world = true ],
+        [ name = "workspace_symbols", nargs = 1, fn = obs_workspace_symbols_fn, world = true ],
+        [ name = "stats",             nargs = 0, fn = obs_stats_fn ],
+        [ name = "jit_shapes",        nargs = 0, fn = obs_jit_shapes_fn,        world = true ]
+      ]
+    end
+  end
+end
+
+c.unit obs = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdlib
+  include std.string
+  include std.ctype
+  include std.pthread
+
+  let ot = emit_obs_types ()
+  emit_obs_core ot
+  emit_obs_builtins ot
+end
+
+write_cli_unit obs

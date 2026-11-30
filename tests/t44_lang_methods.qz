@@ -83,3 +83,22 @@ for i < 200 do
     i = i + 1
 end
 print acc
+
+-- 6. Multi-line `:` method chains & chaining after juxtaposed calls (`f ():m`, `f arg:m`)
+print (v1
+  :neg
+  :scale 3.0)
+
+print (v1
+  -- comment before continuation method
+  :add v2
+
+  :scale 2.0
+  :len2 ())
+
+fun wrap_vec () = v1
+print (wrap_vec ():neg:scale 2.0)
+print (vec2(1.0, 2.0):add (vec2(3.0, 4.0)):dot v2)
+print (wrap_vec ()
+  :add v2
+  :len2)

@@ -83,6 +83,8 @@ static Val curry_at_call(Val *a, int n, GcRoots *r);
 static Val mk_curry(ObjClosure *fn_clo, Val *args, int nargs, GcRoots *r);
 static Val vm_iter_fn(Val *a, int n, GcRoots *r);
 static Val vm_iter_next_fn(Val *a, int n, GcRoots *r);
+static Val fallback_str_method(const char *mname, Val *a, int n, GcRoots *r);
+static Val string_new_on(int dst, Val *a, int n, GcRoots *r);
 static Val string_new_fn(Val *a, int n, GcRoots *r);
 Val io_append_fn(Val *a, int n, GcRoots *r);
 Val io_append_byte_fn(Val *a, int n, GcRoots *r);
@@ -91,11 +93,25 @@ static Val string_clear_fn(Val *a, int n, GcRoots *r);
 static Val str_find_impl(ObjGrow *hay, ObjGrow *ndl, int32_t st_in);
 static Val string_find_fn(Val *a, int n, GcRoots *r);
 static Val string_find_from_fn(Val *a, int n, GcRoots *r);
+static Val string_sub_on(int dst, Val *a, int n, GcRoots *r);
 static Val string_sub_fn(Val *a, int n, GcRoots *r);
+static Val string_tail_on(int dst, Val *a, int n, GcRoots *r);
 static Val string_tail_fn(Val *a, int n, GcRoots *r);
 static Val string_replace_fn(Val *a, int n, GcRoots *r);
+static Val string_upper_on(int dst, Val *a, int n, GcRoots *r);
 static Val string_upper_fn(Val *a, int n, GcRoots *r);
+static Val string_lower_on(int dst, Val *a, int n, GcRoots *r);
 static Val string_lower_fn(Val *a, int n, GcRoots *r);
+static Val str_s0_snew(Val *a, int n, GcRoots *r);
+static Val str_s0_sub(Val *a, int n, GcRoots *r);
+static Val str_s0_tail(Val *a, int n, GcRoots *r);
+static Val str_s0_lower(Val *a, int n, GcRoots *r);
+static Val str_s0_upper(Val *a, int n, GcRoots *r);
+static Val str_s1_snew(Val *a, int n, GcRoots *r);
+static Val str_s1_sub(Val *a, int n, GcRoots *r);
+static Val str_s1_tail(Val *a, int n, GcRoots *r);
+static Val str_s1_lower(Val *a, int n, GcRoots *r);
+static Val str_s1_upper(Val *a, int n, GcRoots *r);
 static Val string_starts_with_fn(Val *a, int n, GcRoots *r);
 static Val string_ends_with_fn(Val *a, int n, GcRoots *r);
 static Val string_to_int_fn(Val *a, int n, GcRoots *r);
@@ -675,7 +691,28 @@ static Val vm_iter_next_fn(Val *a, int n, GcRoots *r) {
   return V_TRUE;
 }
 
-static Val string_new_fn(Val *a, int n, GcRoots *r) {
+static Val fallback_str_method(const char *mname, Val *a, int n, GcRoots *r) {
+  Val out = V_NIL;
+  Val fv = vm_getf(sym_intern(mname), a[0]);
+  if (IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_CLOSURE)) {
+    if (r != NULL) {
+      GcRoots *rp = r;
+      gc_push_roots(rp);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+      t_unwind = &unw;
+      out = vm_call_closure((ObjClosure *)AS_PTR(fv), a, n, r);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      out = vm_call_closure((ObjClosure *)AS_PTR(fv), a, n, r);
+    }
+  } else {
+    vm_error("attempt to call method '%s' on non-string", mname);
+  }
+  return out;
+}
+
+static Val string_new_on(int dst, Val *a, int n, GcRoots *r) {
   int32_t cap = 256;
   if (n > 0) {
     if (IS_INT(a[0])) {
@@ -695,7 +732,11 @@ static Val string_new_fn(Val *a, int n, GcRoots *r) {
   if (cap < 16) {
     cap = 16;
   }
-  return MKPTR(grow_new((uint8_t)GK_U8, (uint32_t)cap, g_string_meta, r));
+  return MKPTR(grow_new_on(dst, (uint8_t)GK_U8, (uint32_t)cap, g_string_meta, r));
+}
+
+static Val string_new_fn(Val *a, int n, GcRoots *r) {
+  return string_new_on(0, a, n, r);
 }
 
 Val io_append_fn(Val *a, int n, GcRoots *r) {
@@ -915,7 +956,10 @@ static Val string_find_from_fn(Val *a, int n, GcRoots *r) {
   return str_find_impl(g, g_1, st);
 }
 
-static Val string_sub_fn(Val *a, int n, GcRoots *r) {
+static Val string_sub_on(int dst, Val *a, int n, GcRoots *r) {
+  if ((dst > 0) && !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
+    return fallback_str_method("sub", a, n, r);
+  }
   if (n == 2) {
     return mk_curry(g_str_sub_clo, a, 2, r);
   }
@@ -939,20 +983,27 @@ static Val string_sub_fn(Val *a, int n, GcRoots *r) {
     st = 0;
   }
   if ((uint64_t)st >= (uint64_t)g->len) {
-    return MKPTR(grow_from_str("", 0, r));
+    return MKPTR(grow_from_str_on(dst, "", 0, r));
   }
   int64_t ln = IS_INT(a[2]) ? (int64_t)AS_INT(a[2]) : (int64_t)val_todbl(a[2]);
   if (ln <= 0) {
-    return MKPTR(grow_from_str("", 0, r));
+    return MKPTR(grow_from_str_on(dst, "", 0, r));
   }
   if ((uint64_t)(st + ln) > (uint64_t)g->len) {
     ln = (int64_t)g->len - st;
   }
-  return MKPTR(grow_from_str((const char *)g->data + st, (uint32_t)ln, r));
+  return MKPTR(grow_from_str_on(dst, (const char *)g->data + st, (uint32_t)ln, r));
 }
 
-static Val string_tail_fn(Val *a, int n, GcRoots *r) {
+static Val string_sub_fn(Val *a, int n, GcRoots *r) {
+  return string_sub_on(0, a, n, r);
+}
+
+static Val string_tail_on(int dst, Val *a, int n, GcRoots *r) {
   (void)n;
+  if ((dst > 0) && !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
+    return fallback_str_method("tail", a, n, r);
+  }
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -970,9 +1021,13 @@ static Val string_tail_fn(Val *a, int n, GcRoots *r) {
     st = 0;
   }
   if ((uint64_t)st >= (uint64_t)g->len) {
-    return MKPTR(grow_from_str("", 0, r));
+    return MKPTR(grow_from_str_on(dst, "", 0, r));
   }
-  return MKPTR(grow_from_str((const char *)g->data + st, (uint32_t)((int64_t)g->len - st), r));
+  return MKPTR(grow_from_str_on(dst, (const char *)g->data + st, (uint32_t)((int64_t)g->len - st), r));
+}
+
+static Val string_tail_fn(Val *a, int n, GcRoots *r) {
+  return string_tail_on(0, a, n, r);
 }
 
 static Val string_replace_fn(Val *a, int n, GcRoots *r) {
@@ -1079,8 +1134,11 @@ static Val string_replace_fn(Val *a, int n, GcRoots *r) {
   return res;
 }
 
-static Val string_upper_fn(Val *a, int n, GcRoots *r) {
+static Val string_upper_on(int dst, Val *a, int n, GcRoots *r) {
   (void)n;
+  if ((dst > 0) && !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
+    return fallback_str_method("upper", a, n, r);
+  }
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -1093,18 +1151,25 @@ static Val string_upper_fn(Val *a, int n, GcRoots *r) {
   if ((g->h.aux & 255) != GK_U8) {
     vm_error("%s: expected u8 buffer / string", "string:upper");
   }
-  ObjGrow *o = grow_new((uint8_t)GK_U8, g->len + 1, g_string_meta, r);
+  ObjGrow *o = grow_new_on(dst, (uint8_t)GK_U8, g->len + 1, g_string_meta, r);
   for (uint32_t i = (uint32_t)0; i < g->len; i++) {
     uint8_t ch = ((uint8_t *)g->data)[i];
-    ((uint8_t *)o->data)[i] = ((ch >= 97) && (ch <= 122)) ? (uint8_t)(ch - 32) : ch;
+    ((uint8_t *)o->data)[i] = ((ch >= 97) && (ch <= 122)) ? (uint8_t)(ch + -32) : ch;
   }
   o->len = g->len;
   ((uint8_t *)o->data)[o->len] = 0;
   return MKPTR(o);
 }
 
-static Val string_lower_fn(Val *a, int n, GcRoots *r) {
+static Val string_upper_fn(Val *a, int n, GcRoots *r) {
+  return string_upper_on(0, a, n, r);
+}
+
+static Val string_lower_on(int dst, Val *a, int n, GcRoots *r) {
   (void)n;
+  if ((dst > 0) && !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
+    return fallback_str_method("lower", a, n, r);
+  }
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -1117,7 +1182,7 @@ static Val string_lower_fn(Val *a, int n, GcRoots *r) {
   if ((g->h.aux & 255) != GK_U8) {
     vm_error("%s: expected u8 buffer / string", "string:lower");
   }
-  ObjGrow *o = grow_new((uint8_t)GK_U8, g->len + 1, g_string_meta, r);
+  ObjGrow *o = grow_new_on(dst, (uint8_t)GK_U8, g->len + 1, g_string_meta, r);
   for (uint32_t i = (uint32_t)0; i < g->len; i++) {
     uint8_t ch = ((uint8_t *)g->data)[i];
     ((uint8_t *)o->data)[i] = ((ch >= 65) && (ch <= 90)) ? (uint8_t)(ch + 32) : ch;
@@ -1125,6 +1190,60 @@ static Val string_lower_fn(Val *a, int n, GcRoots *r) {
   o->len = g->len;
   ((uint8_t *)o->data)[o->len] = 0;
   return MKPTR(o);
+}
+
+static Val string_lower_fn(Val *a, int n, GcRoots *r) {
+  return string_lower_on(0, a, n, r);
+}
+
+static Val str_s0_snew(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_new_on(1, a, n, r);
+}
+
+static Val str_s0_sub(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_sub_on(1, a, n, r);
+}
+
+static Val str_s0_tail(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_tail_on(1, a, n, r);
+}
+
+static Val str_s0_lower(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_lower_on(1, a, n, r);
+}
+
+static Val str_s0_upper(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_upper_on(1, a, n, r);
+}
+
+static Val str_s1_snew(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_new_on(2, a, n, r);
+}
+
+static Val str_s1_sub(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_sub_on(2, a, n, r);
+}
+
+static Val str_s1_tail(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_tail_on(2, a, n, r);
+}
+
+static Val str_s1_lower(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_lower_on(2, a, n, r);
+}
+
+static Val str_s1_upper(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  return string_upper_on(2, a, n, r);
 }
 
 static Val string_starts_with_fn(Val *a, int n, GcRoots *r) {
@@ -2691,6 +2810,16 @@ void io_init(ObjTable *dot) {
     vm_set_field(g_string_meta, "i32", MKPTR(vm_mk_builtin("@string.i32", 2, (BuiltinFn)str_le_i32_fn, 1)));
     vm_set_field(g_string_meta, "u64", MKPTR(vm_mk_builtin("@string.u64", 2, (BuiltinFn)str_le_u64_fn, 1)));
     vm_set_field(g_string_meta, "i64", MKPTR(vm_mk_builtin("@string.i64", 2, (BuiltinFn)str_le_i64_fn, 1)));
+    vm_set_field(dot, "_s0_snew", MKPTR(vm_mk_builtin("@_s0_snew", 255, (BuiltinFn)str_s0_snew, 0)));
+    vm_set_field(dot, "_s0_sub", MKPTR(vm_mk_builtin("@_s0_sub", 255, (BuiltinFn)str_s0_sub, 1)));
+    vm_set_field(dot, "_s0_tail", MKPTR(vm_mk_builtin("@_s0_tail", 2, (BuiltinFn)str_s0_tail, 1)));
+    vm_set_field(dot, "_s0_lower", MKPTR(vm_mk_builtin("@_s0_lower", 1, (BuiltinFn)str_s0_lower, 1)));
+    vm_set_field(dot, "_s0_upper", MKPTR(vm_mk_builtin("@_s0_upper", 1, (BuiltinFn)str_s0_upper, 1)));
+    vm_set_field(dot, "_s1_snew", MKPTR(vm_mk_builtin("@_s1_snew", 255, (BuiltinFn)str_s1_snew, 0)));
+    vm_set_field(dot, "_s1_sub", MKPTR(vm_mk_builtin("@_s1_sub", 255, (BuiltinFn)str_s1_sub, 1)));
+    vm_set_field(dot, "_s1_tail", MKPTR(vm_mk_builtin("@_s1_tail", 2, (BuiltinFn)str_s1_tail, 1)));
+    vm_set_field(dot, "_s1_lower", MKPTR(vm_mk_builtin("@_s1_lower", 1, (BuiltinFn)str_s1_lower, 1)));
+    vm_set_field(dot, "_s1_upper", MKPTR(vm_mk_builtin("@_s1_upper", 1, (BuiltinFn)str_s1_upper, 1)));
   }
   ObjGrow *stdin_g = NULL;
   ObjGrow *stdout_g = NULL;

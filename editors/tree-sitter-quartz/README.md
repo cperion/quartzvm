@@ -1,6 +1,6 @@
 # tree-sitter-quartz
 
-Tree-sitter grammar and queries for Quartz (`.qz`): highlighting, folds, indentation, C injections.
+Tree-sitter grammar and queries for Quartz (`.qz`): highlighting, folds, indentation, locals, C injections.
 
 ```sh
 editors/tree-sitter-quartz/install-nvim.sh     # Neovim ≥ 0.11: parser + queries + ftdetect/ftplugin into ~/.local/share/nvim/site
@@ -14,7 +14,7 @@ calls `vim.treesitter.start()` and sets tree-sitter folding, `commentstring`, an
 
 ## How the tree reads Quartz
 
-The grammar follows the compiler's own reading, so it stays almost unambiguous. It declares six small
+The grammar follows the compiler's own reading, so it stays almost unambiguous. It declares seven small
 GLR conflicts and parses every file in the repo except the intentional compile-error tests:
 
 - **Statements with `=` are assignments.** The left side parses as an expression. A word declaration
@@ -34,7 +34,7 @@ The external scanner (`src/scanner.c`) handles the whitespace-sensitive tokens:
 
 - statement-separating line ends
 - a `:` that ends its line (block colon)
-- `f -1` (a negative argument)
+- `f -1` / `f ~1` (a unary negative / bitwise-NOT argument)
 - `endall`: zero-width `end`s for every block it closes; the word itself is an extra
 
 ## Highlighting
@@ -52,8 +52,8 @@ The external scanner (`src/scanner.c`) handles the whitespace-sensitive tokens:
 | types after `:`, in signatures, Capitalized names | `@type`; the C DSL's types (`i64`, `ptr`, `cstr` …) `@type.builtin` |
 | `o:m`, `f(x)`, `f x` | `@function.method.call`, `@function.call` |
 
-`injections.scm` highlights the strings in `raw.stmt "…"`, `raw.decl`, `raw.type`, `raw.expr(t, "…")`
-and `lit(t, "…")` as C, and the string in `asm "…"` as assembly.
+`injections.scm` highlights the strings in `raw.stmt "…"`, `raw.decl`, `raw.type`, `raw.<fn>(…, "…")`, `raw.expr(t, "…")`
+and `lit(t, "…")` as C, the string in `asm "…"` as assembly, and `(comment)` nodes as `comment`.
 
 `indents.scm` indents `body` nodes, not their containers. Neovim counts one indent per row, so the
 two bodies opened by `else if c then` count once and the chain stays flat.
@@ -62,5 +62,5 @@ two bodies opened by `else if c then` count once and the chain stays flat.
 
 ```sh
 cd editors/tree-sitter-quartz && tree-sitter generate && tree-sitter test
-for f in lib/*.qz examples/*.qz tests/*.qz; do tree-sitter parse -q -p editors/tree-sitter-quartz "$f"; done   # from the repo root
+for f in lib/*.qz examples/*.qz vm/*/*.qz tests/*.qz; do tree-sitter parse -q -p editors/tree-sitter-quartz "$f"; done   # from the repo root
 ```

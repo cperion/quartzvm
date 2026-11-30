@@ -44,7 +44,6 @@ c.unit svm = do
     a1     = do(a) int (a & i32 1),
     audit  = do(a) int (a & i32 1) + select(gc_audit != 0, 2, 0),
     gconst = do(a) select(g_prog.gconst[a] != u8 0 or g_prog.gonce[a] != u8 0, 0, 1),
-    vararg = do(a) select(g_prog.has_vararg != u8 0, 1, 0),
     a0     = do(a) select(a == i32 0, 0, 1)
   ]
   let OPERAND = [

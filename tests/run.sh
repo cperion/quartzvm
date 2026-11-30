@@ -8,9 +8,13 @@
 # Every (file, mode) pair is a parallel job (JOBS, default: all cores); pass file names to run a subset.
 cd "$(dirname "$0")/.."
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
-MODES=("" "--no-facts" "--gc-stress" "--no-facts --gc-stress" "--gc-audit" "--gc-audit --gc-stress"
-       "--interp" "--interp --no-facts" "--interp --gc-stress" "--interp --gc-audit"
-       "--tier=stack" "--tier=stack --gc-stress" "--tier=stack --gc-audit" "--tier=stack --gc-audit --gc-stress")
+MODES=("" "--no-facts" "--gc-audit" "--interp" "--interp --no-facts" "--interp --gc-audit"
+       "--tier=stack" "--tier=stack --gc-audit")
+# collecting at every allocation is slow: opt in with GC_STRESS=1 (`make test-gc`)
+if [ -n "$GC_STRESS" ]; then
+  MODES+=("--gc-stress" "--no-facts --gc-stress" "--gc-audit --gc-stress" "--interp --gc-stress"
+          "--tier=stack --gc-stress" "--tier=stack --gc-audit --gc-stress")
+fi
 mode() {                         # one mode of one file against its .expect
   t=$1; k=$2; m=$3; bin=./quartz; [[ "$t" == *.qasm ]] && bin=./qvm
   b=${t%.*}
@@ -89,5 +93,13 @@ for i in "${!chk_files[@]}"; do
   [ -f "$f" ] || continue
   if [ "$(cat "$f")" == pass ]; then pass=$((pass+1)); else cat "$f"; fail=$((fail+1)); fi
 done
+if [ $# -eq 0 ] && [ -f tests/lsp/test_lsp.sh ]; then
+  if lsp_out=$(bash tests/lsp/test_lsp.sh 2>&1); then
+    pass=$((pass+1))
+  else
+    echo "$lsp_out"
+    fail=$((fail+1))
+  fi
+fi
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

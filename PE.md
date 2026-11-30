@@ -1,7 +1,6 @@
 # Partial evaluation: the symbolic sibling of each VM
 
-Status: design. It replaces the old partial evaluation: the fact lattice, `attempt` and `run_thunk` in
-the early frontend (`boot/lang.qz`), the LBBV and `jit_comptime` with its sandbox in the early JIT, and the old oracle (`boot/oracle.qz`).
+Status: implemented (Transition 1 Symbolic Stack VM in [`vm/sym/`](vm/sym/unit.qz), [`vm/exec/svm.qz`](vm/exec/svm.qz), and [`vm/gen/semantics.qz`](vm/gen/semantics.qz); companion to [SPEC.md §7](SPEC.md#7-transition-1-scope-allocation--symbolic-stack-vm-partial-evaluation)). The old AST partial evaluator (`boot/lang.qz`), JIT comptime sandbox, and oracle (`boot/oracle.qz`) have been removed.
 
 ## 1. The principle
 
@@ -69,17 +68,17 @@ CALL f: f known: enter f and keep evaluating, with whatever is known
 `residue(v)` materializes what the evaluator knows. If `v` is known, it emits `v` as a constant into its slot. If
 `v` is unknown, it is already in its slot.
 
-**Known inputs are not enough to run.** Each op in `vm/gen/semantics.qz` carries its effect class as data:
+**Known inputs are not enough to run.** Each op in [`vm/spec/bc_spec.qz`](vm/spec/bc_spec.qz) / [`vm/gen/semantics.qz`](vm/gen/semantics.qz) carries its effect class (`eff`: `""`, `r`, `w`, `a`, `c`, `e`, `W`) as data:
 
 | effect | runs at compile time when its inputs are known and… |
 |---|---|
-| pure | always |
-| reads the heap | the object's field is known (7.2) |
-| writes the heap | the path runs once (7.3) and the object's identity has not escaped (7.2) |
-| allocates | always: a real object on a path that runs once, a virtual object otherwise (7.2) |
-| calls | the callee is known: the evaluator enters it |
-| may error | the error happens on a path that runs once; then it is a compile error. Otherwise the op is emitted |
-| world | never (§12) |
+| pure (`""`) | always |
+| reads the heap (`r`) | the object's field is known (7.2) |
+| writes the heap (`w`) | the path runs once (7.3) and the object's identity has not escaped (7.2) |
+| allocates (`a`) | always: a real object on a path that runs once, a virtual object otherwise (7.2) |
+| calls (`c`) | the callee is known: the evaluator enters it (or evaluates `pure` builtins via `try_builtin` on `once && RF_MAIN` paths) |
+| may error (`e`) | wrapped in `Catch` (`vm_catch_enter`/`vm_catch_restore`): errors on a path that runs once halt compilation (or emit diagnostics in `check_mode`); otherwise the op is emitted |
+| world (`W`) | never (§12) |
 
 An op runs when its inputs are known and its effect is allowed on the current path. Otherwise it is emitted.
 
@@ -240,11 +239,11 @@ condition goes, which is a runtime fact.
 - **Termination**: generalization only turns known into unknown, and the state compared at a header is finite
   (6.1). So the evaluation of a loop restarts a finite number of times.
 
-**Level 2: versions, at most 64 per block.** Level 2 runs lazily with runtime facts. Code at a join point is
+**Level 2: versions, at most 255 per block.** Level 2 runs lazily with runtime facts. Code at a join point is
 emitted once per state that execution actually reaches, as a version, and is never regenerated. A state that
 matches an existing version jumps to it. A state that does not match makes a new version. Each block gets at most
-64 versions. Past that, the state is widened to generic and the generic version is used, as the LBBV does today
-(`CAP = 64`, `widen_generic` in `vm/jit/`).
+255 versions. Past that, the state is widened to generic and the generic version is used, as the LBBV does today
+(`CAP = 255`, `widen_generic` in `vm/jit/`).
 
 ### 6.1 The state compared at a header is finite
 
@@ -264,6 +263,8 @@ tests show it costs something.
 Three pieces of state say what the evaluator knows: `known` on each value, the fields of each object, and
 `once` on the path. Every handler tests them, and they change in exactly the places listed here. All three are
 evaluator state, so they are forked and joined with the path.
+
+> **Implementation note (`vm/sym/{ctx,state,ops,merge,emit,unit}.qz`):** The C-like sketches in §7.2–§7.3 are conceptual pseudocode. In the actual implementation, symbolic words live in `Val` via `SYM_TAG_U` (`0x7FFC`, including `SYM_U_FAC(loc, fac)` for `UF_POISON`/`UFact` propagation in `quartz check` and `obs.qz`) and `SYM_TAG_V` (`0x7FFD`), path state lives in `St` (`regs[11]`, `slots`, `once`, `oid`/`OidEntry`, `epoch`, `recs`), objects use `Rec` (`RK_TABLE`, `RK_GROW`, `RK_CLO`), materialization/escaping uses `mat_rec` and `escape_real`, loop headers use `Hdr`, and residual entries use `RF_MAIN`, `RF_SPEC`, and `RF_GENERIC`.
 
 ### 7.1 `known`, on each value
 
@@ -353,12 +354,7 @@ from an escaped one is reachable by unknown code, so it escapes too.
 After the escape, every operation on the object is emitted, in program order, because unknown code can read and
 write it.
 
-**Scope allocation keeps the region proof's decision.** The region proof (`GC.md`) runs before wordcode and marks
-some allocations `NEWOBJ_S`/`NEWGROW_S`, on a scope stack between `SCOPE_ENTER` and `SCOPE_EXIT`. The evaluator
-treats an `_S` allocation like `NEWOBJ`: a real object on a path that runs once, a virtual object otherwise. When
-its identity escapes into the residue, the residue allocates it with the same `_S` op and stack operand, and
-`SCOPE_ENTER`/`SCOPE_EXIT` pass through unchanged. The proof stays valid: partial evaluation only removes
-allocations or moves their fields into slots, it never makes an object outlive its scope.
+**Scope allocation keeps the region proof's decision.** The region proof ([`GC.md`](GC.md)) runs before wordcode emission (`sa_pass` in [`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz)) and marks non-escaping allocations `NEWOBJ_S`, `NEWGROW_S`, and `NEWCLO_S0`/`NEWCLO_S1` on a scope stack (`S0`/`S1`) between `SCOPE_ENTER` and `SCOPE_EXIT`. The symbolic evaluator treats an `_S` allocation like `NEWOBJ`: a real GC object on a `once && RF_MAIN` path, or a virtual `Rec` recording `sop` and `scid` otherwise. On `CLS_SCOPE_EXIT`, virtual `Rec`s with `scid == closed` are cleared; if an object's identity escapes earlier, `mat_rec` emits the corresponding `_S`/`_S0`/`_S1` op, and `SCOPE_ENTER`/`SCOPE_EXIT` pass through unchanged. The proof stays valid: partial evaluation only removes allocations or moves their fields into slots, it never makes an object outlive its scope.
 
 **Aliases survive forks and joins.** Values refer to the evaluator's object records, not to copies. A fork
 copies the records together, so two values pointing to the same object still point to the same record on each
@@ -411,18 +407,8 @@ static void join(SymVM* s, SymVM* other) {
 The levels share one semantics and differ in where their knowledge comes from, and therefore in their policy at
 joins (§6).
 
-1. **AST to wordcode: what holds for every run.** The front end lowers the AST to wordcode plainly. The symbolic
-   stack VM runs that wordcode with compile-time knowledge: literals, results of known code, known callees and
-   arguments. All of it is the same on every execution, so specializing on it is safe (`pow(x, 3)`: 3 is 3 on
-   every run). Level 1 makes no versions (§6). Its residue is portable, generic wordcode. The front end does no
-   partial evaluation of its own.
-2. **Wordcode to micro-ops (lazy, at runtime): what holds for this run.** The same symbolic stack VM runs
-   lazily, when execution reaches code, with runtime knowledge (8.1). It makes versions, only for the states
-   execution reaches (§6), and emits register micro-ops for what is still unknown. This is the LBBV's job, stated
-   simply. Below, "the LBBV" means level 2, whatever implements it: today's hand-written LBBV until it is
-   replaced.
-3. **Micro-ops to residual micro-ops.** The symbolic register VM runs micro-ops in its head and emits residual
-   micro-ops for what is unknown. They run on Tier 1, or on Tier 0 as stencils where the platform allows.
+1. **AST to wordcode (`vm/sym/`, default for `quartz emit`, opt-in `--pe` for `quartz run`, `sym_check` in `quartz check`):** The front end lowers the AST to wordcode plainly (with `sa_pass` scope proof). The symbolic stack VM (`vm/sym/` + generated `ss_*` handlers) runs that wordcode with compile-time knowledge: literals, results of known code, known callees and arguments. All of it is the same on every execution, so specializing on it is safe (`pow(x, 3)`: 3 is 3 on every run). Level 1 makes no basic-block versions (§6). Its residue is portable, generic wordcode.
+2. **Wordcode to micro-ops (`vm/jit/`, lazy at runtime):** The single-pass LBBV compiler in [`vm/jit/`](vm/jit/unit.qz) (including AVX2+FMA loop vectorization in [`vm/jit/vec.qz`](vm/jit/vec.qz)) lazily specializes wordcode using runtime tags, shapes (`shape_epoch`), representations, and virtual closures/lists (`VK_CLO`, `VK_LIST`, `K_VVIEW`), emitting residual micro-ops directly to Tier 0 stencils or Tier 1 threaded handlers (there is no separate Level-3 symbolic register VM).
 
 Consequences:
 - **Wordcode stays the generic ISA.** It never expresses fast paths or variants. The stack VM's handlers are
@@ -446,20 +432,14 @@ The design of level 2 (which facts to peek, guard placement, versions) is done w
 
 ## 9. Generated, not written
 
-`vm/gen/semantics.qz` is the single source of truth. The micro-op templates are the only primitive semantics, and
-each wordcode op is a composition of micro-ops. From that one source the generator produces, for each level, the
-real handler (execution) and its symbolic sibling (partial execution):
+[`vm/gen/semantics.qz`](vm/gen/semantics.qz) and [`vm/spec/bc_spec.qz`](vm/spec/bc_spec.qz) are the single source of truth. The micro-op templates are the primitive semantics, and each wordcode op is a composition of micro-ops. From that one source the generator produces:
 
-| | real handler | symbolic sibling |
+| Level | Real handler | Symbolic sibling |
 |---|---|---|
-| stack VM | the op's micro-op bodies assembled into one handler | the same composition wrapped in known checks: run it when its inputs are known, emit the wordcode op otherwise |
-| register VM | the micro-op handler (Tier 1); its stencil, with holes (Tier 0) | the micro-op wrapped in known checks: run it when its inputs are known, emit it otherwise |
+| Stack VM | `491` concrete `sv_*` direct-threaded handlers (`svm_gen.c`) + extracted stencils (`st_svm.c` / `svm_stencils_gen.h`) | `491` `ss_*` siblings + `ss_LEADER` + `ss_EXIT` (`984` total functions/stencils), compiled from the same micro-op compositions |
+| Register VM | `484` templates → `117,304` Tier-0 stencils (`stencils.bin`) and Tier-1 threaded handlers (`st_int_*.c`, `st_vec_int.c`) | *(Transition 2 is implemented by the LBBV compiler in `vm/jit/` rather than a symbolic register VM)* |
 
-Execution and partial execution cannot drift apart, because they are the same definition.
-
-Today only the register VM is generated. The stack VM has no handlers: its semantics are spread across the
-runtime functions (`vm_prim2`, `vm_getf_m`, …), the LBBV's `compile` cases and the hand-written oracle. Making
-the wordcode ops compositions of micro-ops in `semantics.qz` is the first piece of work.
+Stack VM execution and Transition-1 partial evaluation cannot drift apart, because both are generated from the same definitions.
 
 ### 9.1 The symbolic VM is micro-ops too
 
@@ -491,13 +471,11 @@ ordinary pointer, and its record is found by lookup. Neither reserved tag reache
 
 ### 9.2 Futamura all the way down
 
-From the start, the tower uses micro-ops to partially evaluate interpreters:
-- Tier 0 (copy-and-patch) is the register interpreter partially evaluated on a micro-op program (§2), Futamura's
-  first projection;
+Conceptually, the tower uses micro-ops to partially evaluate interpreters:
+- Tier 0 (copy-and-patch) is the register interpreter partially evaluated on a micro-op program (§2), Futamura's first projection;
 - the LBBV partially evaluates programs over the register VM with runtime facts.
 
-The symbolic VM is one more micro-op program, so the tower runs it, and partially evaluates it, like any other.
-The projections stack by design:
+In the current codebase, `svm_thread_sym` ([`vm/exec/svm.qz`](vm/exec/svm.qz)) threads wordcode into `SymCode` (`svm_sym_fn[491]` + `svm_sym_leader` + `svm_sym_exit`), which [`vm/sym/`](vm/sym/unit.qz) executes directly on Tier 1 `vm_dispatch` (the symbolic VM itself is not currently run through LBBV versioning):
 - **Threading is the specialization key.** Before *P*'s wordcode is evaluated, it is threaded, as the real stack
   VM's loader does it: each instruction becomes its symbolic handler with its operands. The wordcode location is
   then a code position, not a value in a register. Copy-and-patch on that threaded sequence removes the symbolic
@@ -533,21 +511,15 @@ same tiers as any program, without a sandbox, because what the real VM runs is t
 
 ## 10. Correctness
 
-Correctness comes from the design and from expected results, not from comparing implementations. There is one
-compiler and one semantics, so the hand-written oracle (`boot/oracle.qz`) and the differential harness that
-compares every mode against it go away. Every test states what it expects:
+Correctness comes from the design and from expected results, not from comparing against an oracle. There is one compiler and one semantics (`boot/oracle.qz` was removed). Every test in [`tests/`](tests/run.sh) (`26` `.qasm`, `87` `.qz`, `3` `tests/check/*.qz`) and [`tests/pe/`](tests/pe/run.sh) (`9` `.qz`) states what it expects:
 
 - `.expect`: the program's output;
 - `.emit`: substrings the residue must contain, and `!`-prefixed ones it must not;
 - `.roundtrip`: `qvm` on the emitted `.qasm` must print the `.expect` too.
 
-Tests that have no `.expect` today, because they rely on the oracle's output, get one.
-
 ## 11. Consequences
 
-- Known code runs in the symbolic VM, which itself runs on the VM tower and is residualized by it (9.2): close to
-  the speed of the residue the tower produces for real programs, with no cap and no sandbox. If known code
-  diverges, compilation diverges.
+- Known code runs in the symbolic VM on Tier 1 `vm_dispatch`, bounded optionally by `--pe-budget=N` (default `-1`, unlimited for `emit`/`run --pe`, and `8192` default in `quartz check`) and `--pe-rec=N` (default `8`, `-1` unlimited). When a cap is hit, the evaluator freezes/widens loops and recursions cleanly (`budget_trip`) rather than hanging.
 - Objects built on a run-once path are real objects in the VM heap. Those whose identity escapes into the residue
   are part of the program's initial heap. Nothing is rolled back.
 - Objects are virtual, field by field (7.2). A field the residue needs lives in a slot. The box is built, or the
@@ -561,34 +533,20 @@ Tests that have no `.expect` today, because they rely on the oracle's output, ge
   never perform the program's output. Input from the world (`@.args`, files, time) is unknown at compile time and
   read when the program runs.
 - **Known objects are written into `.qasm`.** Level 1's residue refers to objects in the compile-time heap
-  (tables, grows, strings, closures, and the graph they form). `quartz emit` writes those objects into the `.qasm`
-  file as data, and loading the file rebuilds them, so a program written by `quartz emit` and run by `qvm`
-  behaves exactly like the same program compiled and run in one process. Today's
-  `nil -- [[comptime: <table>]]` in `dump_const` goes away.
+  (tables, grows, strings, closures, and the graph they form). `asm_dump` (`quartz emit`) serializes those objects into the `.qasm` file via `data <name> = table ()` / `grow` / `clo` / `path` and `set.field` / `set.meta` / `set.grow` / `set.upv`, and `qvm` rebuilds them inside `with_immortal`, so a program written by `quartz emit` and run by `qvm` behaves identically to the same program compiled and run in one process.
 
 ## 13. Acceptance tests
 
-In `tests/pe/`, run by `tests/pe/run.sh` (no oracle, §10). Each test has a `.expect` (output). A `.emit` lists
-substrings the residue must contain, and `!`-prefixed ones it must not. A `.roundtrip` marker means `qvm` on the
-emitted `.qasm` must print the `.expect` too. Unknown values come from the world (`@.args`), the only source of
-unknowns in a closed program (§12).
-
-These fail with today's compiler, for the reason given:
-
-| test | checks | today |
-|---|---|---|
-| `p01_alloc_loop_runs` | `run 1000`, which builds tables, leaves only `499500` | `run` is called and allocates |
-| `p02_specialize_pow` | `pow(x, 3)` leaves the multiplications, no call (4.1) | `pow` is called |
-| `p03_known_writes_in_order` | `Dog@get = Dog` runs before the method calls, which run too | runtime method lookups |
-| `p04_write_then_world` | 4.2: the first write happens at compile time; after the world-dependent branch `t.n` lives in a slot, and no table is built or used | the table is built and used at runtime |
-| `p05_read_after_world_write` | after a world-dependent write, `x.a` lives in a slot; `x` is never built (7.2) | `x` is built, written and read as a table |
-| `p08_world_input_unknown` | `@.args.len` is read when the program runs | folded to the compile run's arguments |
-| `p09_known_objects_in_qasm` | known objects (`string`, the type `dbl`) are written into `.qasm` | written as `nil`; `qvm` fails |
-
-These pass today, because today's compiler emits every write and every `print`. They keep the new evaluator from
-breaking order and I/O once known code runs:
+In [`tests/pe/`](tests/pe/run.sh), run by `./tests/pe/run.sh` (9 passed, 0 failed checks). Each test has a `.expect` (output); `.emit` lists required and `!`-forbidden substrings in `quartz emit`; `.roundtrip` checks that `qvm` on the emitted `.qasm` prints `.expect`. Unknown values come from the world (`@.args`), the source of unknowns in a closed program (§12). (Static symbolic checking via `sym_check` / `SYM_U_FAC` / `UF_POISON` is additionally covered in [`tests/check/`](tests/run.sh) `c01`..`c03`.)
 
 | test | checks |
 |---|---|
+| `p01_alloc_loop_runs` | `run 1000`, which builds tables, runs at compile time and leaves only `499500` |
+| `p02_specialize_pow` | `pow(x, 3)` specializes and unrolls to multiplications with no `pow` call (4.1) |
+| `p03_known_writes_in_order` | `Dog@get = Dog` runs in order before the method calls, which fold away |
+| `p04_write_then_world` | 4.2: the first write happens at compile time; after the world-dependent branch `t.n` lives in a slot with no table allocated |
+| `p05_read_after_world_write` | after a world-dependent write, `x.a` lives in a slot; `x` is never built (7.2) |
 | `p06_write_after_escape` | once `x`'s identity escapes (into the world), a later known write and read on it are emitted, in order (7.2) |
 | `p07_print_known` | `print` with a known argument stays in the residue |
+| `p08_world_input_unknown` | `@.args.len` is read when the program runs (`LOC_HEAP`), not folded to the compile run's arguments |
+| `p09_known_objects_in_qasm` | known objects (`string`, the type `dbl`) serialize as `data` / `set.*` in `.qasm` and roundtrip through `qvm` |

@@ -1,0 +1,10 @@
+diags1=0
+syms=true,true,true
+goto_def_ok=true
+hover_ok=true
+refs_ok=true
+comp=true,true
+salsa_hit=true
+top_hit=true
+err_diag=true
+shapes_is_grow=true

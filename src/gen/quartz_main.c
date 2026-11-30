@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static double now_s(void);
 static void show_usage(FILE *f);
@@ -18,7 +19,7 @@ static double now_s(void) {
 }
 
 static void show_usage(FILE *f) {
-  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|check] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (lowering + partial evaluation) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  check                      Parse, partially evaluate, and verify bytecode without running\n\nExecution tier (for `run`):\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted residual wordcode to FILE\n  --pe                       Run Transition 1 symbolic PE (default for `emit`; implied by --pe-budget/--pe-rec)\n  --no-pe                    Emit/run the plain lowering without Transition 1 PE (default for `run`/`check`)\n  --pe-budget=N              Max PE loop/rec unroll steps per function (implies --pe; default: -1, unlimited)\n  --pe-rec=N                 Max PE recursive inline depth (implies --pe; -1 = unlimited, default: 8)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
+  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|check|lsp] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (lowering + partial evaluation) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  check                      Parse, partially evaluate, and verify bytecode without running\n  lsp                        Start the Language Server Protocol (LSP) stdio server\n\nExecution tier (for `run`):\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted residual wordcode to FILE\n  --pe                       Run Transition 1 symbolic PE (default for `emit`; implied by --pe-budget/--pe-rec)\n  --no-pe                    Emit/run the plain lowering without Transition 1 PE (default for `run`/`check`)\n  --pe-budget=N              Max PE loop/rec unroll steps per function (implies --pe; default: -1, unlimited)\n  --pe-rec=N                 Max PE recursive inline depth (implies --pe; -1 = unlimited, default: 8)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --no-vec                   Disable LBBV vectorization\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress                Force GC collection at every allocation\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
 }
 
 int main(int argc, char **argv) {
@@ -28,6 +29,8 @@ int main(int argc, char **argv) {
   const char *path = NULL;
   const char *dump_path = NULL;
   int first_arg = 1;
+  char lsp_buf[1024] = {0};
+  (void)lsp_buf;
   int mode = 0;
   int pe_override = -1;
   const char *out_path = NULL;
@@ -45,6 +48,44 @@ int main(int argc, char **argv) {
         if (strcmp(argv[first_arg], "check") == 0) {
           mode = 2;
           first_arg = first_arg + 1;
+        } else {
+          if (strcmp(argv[first_arg], "lsp") == 0) {
+            mode = 0;
+            first_arg = first_arg + 1;
+            char *bp = lsp_buf;
+            size_t bz = sizeof(lsp_buf);
+            const char *out = "lib/lsp.qz";
+            FILE *probe = fopen(out, "rb");
+            if (probe != NULL) {
+              fclose(probe);
+            } else {
+              ptrdiff_t n = readlink("/proc/self/exe", bp, (size_t)(bz - 64));
+              if (n > (ptrdiff_t)0) {
+                bp[n] = (char)0;
+                char *slash = strrchr(bp, (int)'/');
+                if (slash != NULL) {
+                  slash[0] = (char)0;
+                  char tmp[1024] = {0};
+                  snprintf(tmp, sizeof(tmp), "%s/lib/lsp.qz", bp);
+                  FILE *p1 = fopen(tmp, "rb");
+                  if (p1 != NULL) {
+                    fclose(p1);
+                    snprintf(bp, (size_t)bz, "%s", tmp);
+                    out = bp;
+                  } else {
+                    snprintf(tmp, sizeof(tmp), "%s/../lib/lsp.qz", bp);
+                    FILE *p2 = fopen(tmp, "rb");
+                    if (p2 != NULL) {
+                      fclose(p2);
+                      snprintf(bp, (size_t)bz, "%s", tmp);
+                      out = bp;
+                    }
+                  }
+                }
+              }
+            }
+            path = out;
+          }
         }
       }
     }
@@ -137,55 +178,60 @@ int main(int argc, char **argv) {
       jit_nosuper = 1;
       continue;
     }
+    bool cond_9 = strcmp(a, "--no-vec") == 0;
+    if (cond_9) {
+      jit_novec = 1;
+      continue;
+    }
     if (strncmp(a, "--self-inline=", (size_t)14) == 0) {
       jit_self_inline = atoi(a + 14);
       continue;
     }
-    bool cond_9 = strcmp(a, "--gc-stress") == 0;
-    if (cond_9) {
+    bool cond_10 = strcmp(a, "--gc-stress") == 0;
+    if (cond_10) {
       gc_stress = 1;
       continue;
     }
-    bool cond_10 = strcmp(a, "--gc-audit") == 0;
-    if (cond_10) {
+    bool cond_11 = strcmp(a, "--gc-audit") == 0;
+    if (cond_11) {
       gc_audit = 1;
       continue;
     }
-    bool cond_11 = strcmp(a, "--uops") == 0;
-    if (cond_11) {
+    bool cond_12 = strcmp(a, "--uops") == 0;
+    if (cond_12) {
       jit_trace = 1;
       continue;
     }
-    bool cond_12 = strcmp(a, "--profile-uops") == 0;
-    if (cond_12) {
+    bool cond_13 = strcmp(a, "--profile-uops") == 0;
+    if (cond_13) {
       jit_profile = 1;
       jit_tier = 1;
       use_stack = 0;
       continue;
     }
-    bool cond_13 = strcmp(a, "--stats") == 0;
-    if (cond_13) {
+    bool cond_14 = strcmp(a, "--stats") == 0;
+    if (cond_14) {
       show_stats = 1;
       continue;
     }
-    bool cond_14 = strcmp(a, "--time") == 0;
-    if (cond_14) {
+    bool cond_15 = strcmp(a, "--time") == 0;
+    if (cond_15) {
       show_time = 1;
       continue;
     }
-    bool cond_15 = strcmp(a, "--dump") == 0;
-    if (cond_15 && ((i + 1) < argc)) {
+    bool cond_16 = strcmp(a, "--dump") == 0;
+    if (cond_16 && ((i + 1) < argc)) {
       i = i + 1;
       dump_path = (const char *)argv[i];
       continue;
     }
-    bool cond_16 = strcmp(a, "--pretty-errors") == 0;
-    if (cond_16) {
+    bool cond_17 = strcmp(a, "--pretty-errors") == 0;
+    if (cond_17) {
       diag_pretty = 1;
       continue;
     }
-    bool cond_17 = strcmp(a, "--no-pretty-errors") == 0;
-    if (cond_17) {
+    bool cond_18 = strcmp(a, "--no-pretty-errors") == 0;
+    if (cond_18) {
       diag_pretty = 0;
       continue;
     }

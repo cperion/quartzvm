@@ -42197,7 +42197,7 @@ P0:; { /* SYM_RT */
 #undef BAIL
 #undef BAIL2
 }
-Val VM_CC st_sv_CALL_S_d1_v0(VM_ARGS) {
+Val VM_CC st_sv_CALL_S_d1(VM_ARGS) {
 P0:; { /* STORE_FP */
 #define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 0))))
 #define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
@@ -42495,7 +42495,8 @@ P8:; { /* GUARD_ARITY */
 #define BAIL() goto P17
 #define BAIL2() __svm_no_bail2()
 #define NEXT() goto P9
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -43114,572 +43115,7 @@ P25:; { /* ERROR_STACK */
 #undef BAIL
 #undef BAIL2
 }
-Val VM_CC st_ss_CALL_S_d1_v0(VM_ARGS) {
-P0:; { /* SYM_RT */
-#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)__svm_unbound_A)
-#define AU ((uint32_t)__svm_unbound_A)
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
-  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-}
-Val VM_CC st_sv_CALL_S_d1_v1(VM_ARGS) {
-P0:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 0))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 0))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 0))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P1
-  FPSLOT(HOLE_A) = r1; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P1:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 1))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 1))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 1))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P2
-  FPSLOT(HOLE_A) = r2; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P2:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 2))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 2))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 2))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P3
-  FPSLOT(HOLE_A) = r3; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P3:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 3))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 3))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 3))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P4
-  FPSLOT(HOLE_A) = r4; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P4:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 4))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 4))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 4))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P5
-  FPSLOT(HOLE_A) = r5; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P5:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 5))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 5))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 5))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P6
-  FPSLOT(HOLE_A) = r6; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P6:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 6))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 6))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 6))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P7
-  FPSLOT(HOLE_A) = r7; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P7:; { /* CALL_META */
-#define HOLE_A ((char*)(uintptr_t)(((uint64_t)(uintptr_t)SVM_HB)))
-#define HOLE_B ((char*)(uintptr_t)((((uint64_t)(uintptr_t)SVM_HA) + 7)))
-#define HOLE_C ((char*)(uintptr_t)(511))
-#define A32 ((int32_t)(((uint64_t)(uintptr_t)SVM_HB)))
-#define AU ((uint32_t)(((uint64_t)(uintptr_t)SVM_HB)))
-#define B32 ((int32_t)((((uint64_t)(uintptr_t)SVM_HA) + 7)))
-#define BU ((uint32_t)((((uint64_t)(uintptr_t)SVM_HA) + 7)))
-#define C32 ((int32_t)(511))
-#define CU ((uint32_t)(511))
-#define K64() ((uint64_t)(0))
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P8
-  SPILL; r0 = vm_call_meta(AU, t0, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P8:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 0))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 0))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 0))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P9
-  r1 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P9:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 1))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 1))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 1))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P10
-  r2 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P10:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 2))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 2))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 2))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P11
-  r3 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P11:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 3))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 3))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 3))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P12
-  r4 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P12:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 4))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 4))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 4))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P13
-  r5 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P13:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 5))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 5))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 5))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P14
-  r6 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P14:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 6))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 6))))
-#define AU ((uint32_t)((8 * (((uint64_t)(uintptr_t)SVM_HA) + 6))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  r7 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-}
-Val VM_CC st_ss_CALL_S_d1_v1(VM_ARGS) {
+Val VM_CC st_ss_CALL_S_d1(VM_ARGS) {
 P0:; { /* SYM_RT */
 #define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
 #define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
@@ -43830,7 +43266,7 @@ P0:; { /* SYM_RT */
 #undef BAIL
 #undef BAIL2
 }
-Val VM_CC st_sv_TAILCALL_S_d1_v0(VM_ARGS) {
+Val VM_CC st_sv_TAILCALL_S_d1(VM_ARGS) {
 P0:; { /* GUARD_CLOSURE */
 #define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
 #define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
@@ -43883,7 +43319,8 @@ P1:; { /* GUARD_ARITY */
 #define BAIL() goto P3
 #define BAIL2() __svm_no_bail2()
 #define NEXT() goto P2
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -44010,117 +43447,7 @@ P4:; { /* RET_PASS */
 #undef BAIL
 #undef BAIL2
 }
-Val VM_CC st_ss_TAILCALL_S_d1_v0(VM_ARGS) {
-P0:; { /* SYM_RT */
-#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)__svm_unbound_A)
-#define AU ((uint32_t)__svm_unbound_A)
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
-  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-}
-Val VM_CC st_sv_TAILCALL_S_d1_v1(VM_ARGS) {
-P0:; { /* CALL_META */
-#define HOLE_A ((char*)(uintptr_t)(((uint64_t)(uintptr_t)SVM_HA)))
-#define HOLE_B ((char*)(uintptr_t)((((uint64_t)(uintptr_t)SVM_HB) + 7)))
-#define HOLE_C ((char*)(uintptr_t)(511))
-#define A32 ((int32_t)(((uint64_t)(uintptr_t)SVM_HA)))
-#define AU ((uint32_t)(((uint64_t)(uintptr_t)SVM_HA)))
-#define B32 ((int32_t)((((uint64_t)(uintptr_t)SVM_HB) + 7)))
-#define BU ((uint32_t)((((uint64_t)(uintptr_t)SVM_HB) + 7)))
-#define C32 ((int32_t)(511))
-#define CU ((uint32_t)(511))
-#define K64() ((uint64_t)(0))
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P1
-  SPILL; r0 = vm_call_meta(AU, t0, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P1:; { /* RET_PASS */
-#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)__svm_unbound_A)
-#define AU ((uint32_t)__svm_unbound_A)
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
-#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  g_vm.cf = g_vm.cf - 1; return r0;
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-}
-Val VM_CC st_ss_TAILCALL_S_d1_v1(VM_ARGS) {
+Val VM_CC st_ss_TAILCALL_S_d1(VM_ARGS) {
 P0:; { /* SYM_RT */
 #define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
 #define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
@@ -49390,7 +48717,7 @@ P0:; { /* SCOPE_ENTER_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; g_sdepth[0]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49465,7 +48792,7 @@ P0:; { /* SCOPE_ENTER_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; g_sdepth[1]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49540,7 +48867,7 @@ P0:; { /* SCOPE_ENTER_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; g_sdepth[0]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49615,7 +48942,7 @@ P0:; { /* SCOPE_ENTER_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; g_sdepth[1]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49690,7 +49017,7 @@ P0:; { /* SCOPE_ENTER_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; g_sdepth[0]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49765,7 +49092,7 @@ P0:; { /* SCOPE_ENTER_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; g_sdepth[1]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49840,7 +49167,7 @@ P0:; { /* SCOPE_ENTER_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; g_sdepth[0]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49915,7 +49242,7 @@ P0:; { /* SCOPE_ENTER_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; g_sdepth[1]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49990,6 +49317,7 @@ P0:; { /* SCOPE_EXIT_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  g_sdepth[0]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[0].cur = _p;
   g_sstk[0].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50066,6 +49394,7 @@ P0:; { /* SCOPE_EXIT_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  g_sdepth[1]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[1].cur = _p;
   g_sstk[1].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50142,7 +49471,7 @@ P0:; { /* SCOPE_EXIT_AUD_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[0]--; vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50217,7 +49546,7 @@ P0:; { /* SCOPE_EXIT_AUD_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[1]--; vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50292,6 +49621,7 @@ P0:; { /* SCOPE_EXIT_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  g_sdepth[0]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[0].cur = _p;
   g_sstk[0].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50368,6 +49698,7 @@ P0:; { /* SCOPE_EXIT_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  g_sdepth[1]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[1].cur = _p;
   g_sstk[1].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50444,7 +49775,7 @@ P0:; { /* SCOPE_EXIT_AUD_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[0]--; vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50519,7 +49850,7 @@ P0:; { /* SCOPE_EXIT_AUD_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[1]--; vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50594,6 +49925,7 @@ P0:; { /* SCOPE_EXIT_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  g_sdepth[0]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[0].cur = _p;
   g_sstk[0].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50670,6 +50002,7 @@ P0:; { /* SCOPE_EXIT_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  g_sdepth[1]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[1].cur = _p;
   g_sstk[1].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50746,7 +50079,7 @@ P0:; { /* SCOPE_EXIT_AUD_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[0]--; vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50821,7 +50154,7 @@ P0:; { /* SCOPE_EXIT_AUD_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[1]--; vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50896,6 +50229,7 @@ P0:; { /* SCOPE_EXIT_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  g_sdepth[0]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[0].cur = _p;
   g_sstk[0].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50972,6 +50306,7 @@ P0:; { /* SCOPE_EXIT_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  g_sdepth[1]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[1].cur = _p;
   g_sstk[1].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -51048,7 +50383,7 @@ P0:; { /* SCOPE_EXIT_AUD_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[0]--; vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -51123,7 +50458,7 @@ P0:; { /* SCOPE_EXIT_AUD_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
-  vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[1]--; vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -51202,7 +50537,9 @@ P0:; { /* ALLOC_TABLE_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
   else g_sstk[0].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t0 = (Val)(uintptr_t)o; NEXT();
@@ -51319,7 +50656,9 @@ P0:; { /* ALLOC_TABLE_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
   else g_sstk[1].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t0 = (Val)(uintptr_t)o; NEXT();
@@ -51436,7 +50775,9 @@ P0:; { /* ALLOC_TABLE_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
   else g_sstk[0].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t1 = (Val)(uintptr_t)o; NEXT();
@@ -51553,7 +50894,9 @@ P0:; { /* ALLOC_TABLE_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
   else g_sstk[1].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t1 = (Val)(uintptr_t)o; NEXT();
@@ -51670,7 +51013,9 @@ P0:; { /* ALLOC_TABLE_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
   else g_sstk[0].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t2 = (Val)(uintptr_t)o; NEXT();
@@ -51787,7 +51132,9 @@ P0:; { /* ALLOC_TABLE_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
   else g_sstk[1].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t2 = (Val)(uintptr_t)o; NEXT();
@@ -51904,7 +51251,9 @@ P0:; { /* ALLOC_GROW_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
   else g_sstk[0].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t0 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52020,7 +51369,9 @@ P0:; { /* ALLOC_GROW_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
   else g_sstk[1].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t0 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52136,7 +51487,9 @@ P0:; { /* ALLOC_GROW_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
   else g_sstk[0].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t1 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52252,7 +51605,9 @@ P0:; { /* ALLOC_GROW_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
   else g_sstk[1].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t1 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52368,7 +51723,9 @@ P0:; { /* ALLOC_GROW_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
   else g_sstk[0].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t2 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52484,7 +51841,9 @@ P0:; { /* ALLOC_GROW_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
   else g_sstk[1].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t2 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52766,6 +52125,720 @@ P0:; { /* ERROR_HOLE */
 #undef BAIL2
 }
 Val VM_CC st_ss_HOLE_d3(VM_ARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
+  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_sv_NEWCLO_S0_d0(VM_ARGS) {
+P0:; { /* ALLOC_CLOSURE_S0 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(SVM_K()))
+#define K64B() ((uint64_t)(((uint64_t)(uintptr_t)SVM_HA)))
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[0].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, sz);
+  else g_sstk[0].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t0 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  t0 = V_PTRBASE | t0; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_ss_NEWCLO_S0_d0(VM_ARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
+  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_sv_NEWCLO_S0_d1(VM_ARGS) {
+P0:; { /* ALLOC_CLOSURE_S0 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(SVM_K()))
+#define K64B() ((uint64_t)(((uint64_t)(uintptr_t)SVM_HA)))
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[0].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, sz);
+  else g_sstk[0].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t1 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  t1 = V_PTRBASE | t1; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_ss_NEWCLO_S0_d1(VM_ARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
+  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_sv_NEWCLO_S0_d2(VM_ARGS) {
+P0:; { /* ALLOC_CLOSURE_S0 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(SVM_K()))
+#define K64B() ((uint64_t)(((uint64_t)(uintptr_t)SVM_HA)))
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[0].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, sz);
+  else g_sstk[0].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t2 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  t2 = V_PTRBASE | t2; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_ss_NEWCLO_S0_d2(VM_ARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
+  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_sv_NEWCLO_S1_d0(VM_ARGS) {
+P0:; { /* ALLOC_CLOSURE_S1 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(SVM_K()))
+#define K64B() ((uint64_t)(((uint64_t)(uintptr_t)SVM_HA)))
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[1].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, sz);
+  else g_sstk[1].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t0 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  t0 = V_PTRBASE | t0; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_ss_NEWCLO_S1_d0(VM_ARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
+  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_sv_NEWCLO_S1_d1(VM_ARGS) {
+P0:; { /* ALLOC_CLOSURE_S1 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(SVM_K()))
+#define K64B() ((uint64_t)(((uint64_t)(uintptr_t)SVM_HA)))
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[1].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, sz);
+  else g_sstk[1].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t1 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  t1 = V_PTRBASE | t1; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_ss_NEWCLO_S1_d1(VM_ARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  SPILL; uintptr_t _here; __asm__("lea (%%rip), %0" : "=r"(_here)); g_vm.jmp = sym_rt_k(regs, fp, _here); RELOAD;
+  VM_MUSTTAIL return vm_sym_jmp(VM_PASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_sv_NEWCLO_S1_d2(VM_ARGS) {
+P0:; { /* ALLOC_CLOSURE_S1 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(SVM_K()))
+#define K64B() ((uint64_t)(((uint64_t)(uintptr_t)SVM_HA)))
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[1].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, sz);
+  else g_sstk[1].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t2 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)
+#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() VM_MUSTTAIL return HOLE_NEXT(VM_PASS)
+  t2 = V_PTRBASE | t2; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+Val VM_CC st_ss_NEWCLO_S1_d2(VM_ARGS) {
 P0:; { /* SYM_RT */
 #define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
 #define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)

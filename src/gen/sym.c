@@ -383,6 +383,8 @@ typedef struct SymCtx {
   int abort_pe;
   int trapped;
   int check_mode;
+  int obs_on;
+  CallFrame *cf_base;
   int hook_need_val;
   Val *base;
   int rd;
@@ -440,6 +442,7 @@ static void catch_fail(Catch *cx);
 static Val sym_hook(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32_t ext);
 static const uint64_t *frame_done(void);
 static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t static_k, const uint64_t *nxt);
+static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64_t *nxt);
 static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *nxt);
 static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *nxt);
 int sym_active_trace(FrameLoc *out, int cap);
@@ -448,7 +451,9 @@ static void eval_rf(RFn *r);
 static void walk(Val v);
 void sym_run(Program *prog);
 void sym_run_chunk(Proto *entry);
+static int sym_run_check(Program *prog, int is_obs, uint16_t target_fid);
 int sym_check(Program *prog);
+int sym_check_obs(Program *prog, uint16_t target_fid);
 static inline void FldVec_free(FldVec *g);
 static inline void RecVec_free(RecVec *g);
 static inline void GwVec_free(GwVec *g);
@@ -2182,7 +2187,7 @@ static int mat_rec(uint32_t id) {
         g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
       }
     } else {
-      int opp = BC_NEWCLO;
+      int cbc = (sop == 0) ? BC_NEWCLO_S0 : (sop == 1) ? BC_NEWCLO_S1 : BC_NEWCLO;
       if (g_sym.fr != NULL) {
         uint64_t sp_6 = (uint64_t)0;
         if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
@@ -2208,8 +2213,8 @@ static int mat_rec(uint32_t id) {
         }
         asm_set_gen_span(gsp);
       }
-      asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)(int32_t)asm_fn_const_val(g_sym.fr->rf->fid, MKPTR(qp->closure)));
-      g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+      asm_fn_op(g_sym.fr->rf->fid, cbc, (int32_t)(int32_t)asm_fn_const_val(g_sym.fr->rf->fid, MKPTR(qp->closure)));
+      g_sym.rd = g_sym.rd - (int)bc_info[cbc].pop + (int)bc_info[cbc].push;
     }
   }
   int opp = BC_POP_L;
@@ -10681,6 +10686,15 @@ static Val call_emit(Val cw, int32_t k, Val *args, int n, int tail, int hook) {
 static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
   Frame *caller = g_sym.fr;
   Val *regs = g_sym.regs;
+  if ((g_sym.obs_on != 0) && (q->dbg != NULL) && (q->dbg->code_hash != (uint64_t)0)) {
+    uint32_t h = (uint32_t)2166136261.0;
+    const char *p = q->name;
+    while (*p != 0) {
+      h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+      p = p + 1;
+    }
+    obs_add_dep((uint8_t)3, h, (uint32_t)0, q->dbg->code_hash);
+  }
   g_sym.noreturn = 0;
   Proto *qp = q;
   Val cwv = cw;
@@ -16322,6 +16336,59 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
             }
           }
         }
+        if ((ok != 0) && (g_sym.obs_on != 0)) {
+          Val ov = (Val)dw;
+          uintptr_t res = (uintptr_t)0;
+          if (IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_TABLE)) {
+            res = (uintptr_t)(ObjHeader *)AS_PTR(ov);
+          } else {
+            if (SYM_IS_V(ov)) {
+              St *sp = &g_sym.L;
+              int tid = (int)SYM_PAYLOAD(ov);
+              int res_1 = -1;
+              for (int i = (int)sp->recs.len; i-- > 0; ) {
+                if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].id == tid)) {
+                  res_1 = i;
+                  break;
+                }
+              }
+              int i = res_1;
+              if (i < 0) {
+                vm_error("internal: symbolic object without a record");
+              }
+              Rec *r_1 = &g_sym.L.recs.data[i];
+              res = (r_1->real != NULL) ? (uintptr_t)r_1->real : ((uintptr_t)((uint64_t)r_1->id + (uint64_t)1) | (uintptr_t)(1ull << 48));
+            }
+          }
+          uintptr_t dow = res;
+          Val ov_1 = (Val)sw;
+          uintptr_t res_1 = (uintptr_t)0;
+          if (IS_PTR(ov_1) && (((ObjHeader *)AS_PTR(ov_1))->type == OBJ_TABLE)) {
+            res_1 = (uintptr_t)(ObjHeader *)AS_PTR(ov_1);
+          } else {
+            if (SYM_IS_V(ov_1)) {
+              St *sp = &g_sym.L;
+              int tid = (int)SYM_PAYLOAD(ov_1);
+              int res_2 = -1;
+              for (int i = (int)sp->recs.len; i-- > 0; ) {
+                if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].id == tid)) {
+                  res_2 = i;
+                  break;
+                }
+              }
+              int i = res_2;
+              if (i < 0) {
+                vm_error("internal: symbolic object without a record");
+              }
+              Rec *r_1 = &g_sym.L.recs.data[i];
+              res_1 = (r_1->real != NULL) ? (uintptr_t)r_1->real : ((uintptr_t)((uint64_t)r_1->id + (uint64_t)1) | (uintptr_t)(1ull << 48));
+            }
+          }
+          uintptr_t sow = res_1;
+          if ((dow != (uintptr_t)0) && (sow != (uintptr_t)0)) {
+            obs_copy_origins(dow, sow);
+          }
+        }
         if (ok != 0) {
           r = V_NIL;
           done = 1;
@@ -21415,7 +21482,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
   return nxt;
 }
 
-static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *nxt) {
+static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64_t *nxt) {
   Val o = regs[REG_T0 + d - 1];
   if ((g_sym.check_mode != 0) && ((int)(SYM_IS_U(o) && (SYM_UFAC(o) == (uint16_t)UF_POISON)) != 0)) {
     Val *rp = regs;
@@ -26647,9 +26714,2408 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
   return nxt;
 }
 
+static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *nxt) {
+  Val orig_o = regs[REG_T0 + d - 1];
+  const uint64_t *res = op_getf_core(regs, d, sym, nxt);
+  if ((g_sym.obs_on != 0) && (res == nxt)) {
+    Frame *fp = g_sym.fr;
+    uint64_t sp = ((fp != NULL) && (fp->proto != NULL)) ? proto_pc_span(fp->proto, fp->cur_pc) : (uint64_t)0;
+    if (sp != (uint64_t)0) {
+      Val ov = (Val)orig_o;
+      uint32_t sv = (uint32_t)sym;
+      Val ov_1 = (Val)ov;
+      uintptr_t res_1 = (uintptr_t)0;
+      if (IS_PTR(ov_1) && (((ObjHeader *)AS_PTR(ov_1))->type == OBJ_TABLE)) {
+        res_1 = (uintptr_t)(ObjHeader *)AS_PTR(ov_1);
+      } else {
+        if (SYM_IS_V(ov_1)) {
+          St *sp_1 = &g_sym.L;
+          int tid = (int)SYM_PAYLOAD(ov_1);
+          int res_2 = -1;
+          for (int i = (int)sp_1->recs.len; i-- > 0; ) {
+            if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].id == tid)) {
+              res_2 = i;
+              break;
+            }
+          }
+          int i = res_2;
+          if (i < 0) {
+            vm_error("internal: symbolic object without a record");
+          }
+          Rec *r = &g_sym.L.recs.data[i];
+          res_1 = (r->real != NULL) ? (uintptr_t)r->real : ((uintptr_t)((uint64_t)r->id + (uint64_t)1) | (uintptr_t)(1ull << 48));
+        }
+      }
+      uintptr_t ow0 = res_1;
+      uint64_t res_2 = (ow0 != (uintptr_t)0) ? obs_get_origin(ow0, sv) : (uint64_t)0;
+      if (res_2 == (uint64_t)0) {
+        if (IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_TABLE)) {
+          ObjTable *mt = shape_meta(((ObjTable *)AS_PTR(ov))->h.aux);
+          int hop = 0;
+          while ((hop < 4) && (mt != NULL) && (res_2 == (uint64_t)0)) {
+            res_2 = obs_get_origin((uintptr_t)mt, sv);
+            mt = shape_meta(mt->h.aux);
+            hop = hop + 1;
+          }
+        } else {
+          if (SYM_IS_V(ov)) {
+            St *sp_1 = &g_sym.L;
+            int tid = (int)SYM_PAYLOAD(ov);
+            int res_3 = -1;
+            for (int i = (int)sp_1->recs.len; i-- > 0; ) {
+              if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].id == tid)) {
+                res_3 = i;
+                break;
+              }
+            }
+            int i = res_3;
+            if (i < 0) {
+              vm_error("internal: symbolic object without a record");
+            }
+            Rec *r = &g_sym.L.recs.data[i];
+            if ((r->escaped == 0) && (r->kind == RK_TABLE)) {
+              uint32_t k = SYM_META;
+              int res_4 = -1;
+              for (int i_1 = 0; i_1 < (int)r->f.len; i_1++) {
+                if (r->f.data[i_1].key == k) {
+                  res_4 = i_1;
+                  break;
+                }
+              }
+              int mi = res_4;
+              if (mi >= 0) {
+                Val mw = r->f.data[mi].w;
+                int hop = 0;
+                while ((hop < 4) && IS_PTR(mw) && (((ObjHeader *)AS_PTR(mw))->type == OBJ_TABLE) && (res_2 == (uint64_t)0)) {
+                  ObjTable *mt = (ObjTable *)AS_PTR(mw);
+                  res_2 = obs_get_origin((uintptr_t)mt, sv);
+                  ObjTable *nx = shape_meta(mt->h.aux);
+                  mw = (nx != NULL) ? MKPTR(nx) : V_NIL;
+                  hop = hop + 1;
+                }
+              }
+            }
+          }
+        }
+      }
+      uint64_t def_sp = res_2;
+      if (def_sp != (uint64_t)0) {
+        obs_add_ref(sp, def_sp, sym, (uint8_t)1);
+      }
+      Val res_v = regs[REG_T0 + d - 1];
+      Val fv = res_v;
+      if (IS_PTR(orig_o) && (((ObjHeader *)AS_PTR(orig_o))->type == OBJ_TABLE) && SYM_IS_U(res_v)) {
+        Val kv = table_get((ObjTable *)AS_PTR(orig_o), sym);
+        if (kv != V_NIL) {
+          fv = kv;
+        }
+      }
+      uint64_t spv = (uint64_t)sp;
+      Val vv = (Val)fv;
+      if (spv != (uint64_t)0) {
+        char vb[96] = {0};
+        char tb[64] = {0};
+        uint8_t tg = (uint8_t)0;
+        uint8_t is_s = (uint8_t)0;
+        uint32_t sh = (uint32_t)0;
+        Val vv_1 = (Val)vv;
+        char *vb_1 = (char *)vb;
+        size_t vs = (size_t)sizeof(vb);
+        char *tb_1 = (char *)tb;
+        size_t ts = (size_t)sizeof(tb);
+        uint8_t *ot = (uint8_t *)&tg;
+        uint8_t *ois = (uint8_t *)&is_s;
+        uint32_t *osh = (uint32_t *)&sh;
+        vb_1[0] = (char)0;
+        tb_1[0] = (char)0;
+        if (ot != NULL) {
+          ot[0] = (uint8_t)val_tag(vv_1);
+        }
+        if (ois != NULL) {
+          ois[0] = (uint8_t)0;
+        }
+        if (osh != NULL) {
+          osh[0] = (uint32_t)0;
+        }
+        if (SYM_IS_U(vv_1)) {
+          uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+          if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+            UFact *uf = &g_sym.ufacts.data[fid];
+            if (uf->is_str_ty != (uint8_t)0) {
+              snprintf(tb_1, ts, "str");
+            } else {
+              if (uf->has_sample != (uint8_t)0) {
+                snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+              } else {
+                if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                  Val nm = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                  if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8)) {
+                    snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm))->data);
+                  } else {
+                    snprintf(tb_1, ts, "table");
+                  }
+                } else {
+                  snprintf(tb_1, ts, "any");
+                }
+              }
+            }
+          } else {
+            snprintf(tb_1, ts, "any");
+          }
+        } else {
+          if (SYM_IS_V(vv_1)) {
+            St *sp_1 = &g_sym.L;
+            int tid = (int)SYM_PAYLOAD(vv_1);
+            int res_3 = -1;
+            for (int i = (int)sp_1->recs.len; i-- > 0; ) {
+              if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].id == tid)) {
+                res_3 = i;
+                break;
+              }
+            }
+            int i = res_3;
+            if (i < 0) {
+              vm_error("internal: symbolic object without a record");
+            }
+            Rec *r = &g_sym.L.recs.data[i];
+            if (r->kind == RK_TABLE) {
+              snprintf(tb_1, ts, "table");
+            } else {
+              if (r->kind == RK_GROW) {
+                snprintf(tb_1, ts, "array");
+              } else {
+                snprintf(tb_1, ts, "fn");
+              }
+            }
+          } else {
+            if (IS_INT(vv_1)) {
+              snprintf(tb_1, ts, "int");
+              snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+            } else {
+              if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                snprintf(tb_1, ts, "bool");
+                snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+              } else {
+                if (vv_1 == V_NIL) {
+                  snprintf(tb_1, ts, "nil");
+                } else {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                    ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                    if (ois != NULL) {
+                      ois[0] = (uint8_t)1;
+                    }
+                    snprintf(tb_1, ts, "str");
+                    int n = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                    snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                  } else {
+                    if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                      ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                      if (osh != NULL) {
+                        osh[0] = t->h.aux;
+                      }
+                      Val nm = table_get(t, FSYM_NAME);
+                      if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8)) {
+                        snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm))->data);
+                      } else {
+                        snprintf(tb_1, ts, "table");
+                      }
+                    } else {
+                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                        snprintf(tb_1, ts, "array");
+                      } else {
+                        if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                          ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                          const char *nm = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                          snprintf(tb_1, ts, "fn %s", nm);
+                        } else {
+                          if (IS_DBL(vv_1)) {
+                            double dv = 0.0;
+                            Val tmpv = vv_1;
+                            memcpy(&dv, &tmpv, (size_t)8);
+                            snprintf(tb_1, ts, "float");
+                            snprintf(vb_1, vs, "%g", dv);
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        obs_add_fact(spv, tg, is_s, sh, (vb[0] != (char)0) ? vb : NULL, (tb[0] != (char)0) ? tb : NULL);
+      }
+      Val ov_2 = (Val)orig_o;
+      uintptr_t res_3 = (uintptr_t)0;
+      if (IS_PTR(ov_2) && (((ObjHeader *)AS_PTR(ov_2))->type == OBJ_TABLE)) {
+        res_3 = (uintptr_t)(ObjHeader *)AS_PTR(ov_2);
+      } else {
+        if (SYM_IS_V(ov_2)) {
+          St *sp_1 = &g_sym.L;
+          int tid = (int)SYM_PAYLOAD(ov_2);
+          int res_4 = -1;
+          for (int i = (int)sp_1->recs.len; i-- > 0; ) {
+            if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].id == tid)) {
+              res_4 = i;
+              break;
+            }
+          }
+          int i = res_4;
+          if (i < 0) {
+            vm_error("internal: symbolic object without a record");
+          }
+          Rec *r = &g_sym.L.recs.data[i];
+          res_3 = (r->real != NULL) ? (uintptr_t)r->real : ((uintptr_t)((uint64_t)r->id + (uint64_t)1) | (uintptr_t)(1ull << 48));
+        }
+      }
+      uintptr_t ow = res_3;
+      if (ow != (uintptr_t)0) {
+        Val vv_1 = (Val)fv;
+        uint64_t h = 14695981039346656037ull;
+        h = (h ^ (uint64_t)val_tag(vv_1)) * 1099511628211ull;
+        if (SYM_IS_U(vv_1)) {
+          uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+          h = (h ^ ((uint64_t)fid << 16)) * 1099511628211ull;
+          if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+            UFact *uf = &g_sym.ufacts.data[fid];
+            if (uf->has_sample != (uint8_t)0) {
+              h = (h ^ (uint64_t)val_tag(uf->sample)) * 1099511628211ull;
+            }
+            if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+              h = (h ^ (uint64_t)((ObjTable *)AS_PTR(uf->ty))->h.aux) * 1099511628211ull;
+            }
+          }
+        } else {
+          if (SYM_IS_V(vv_1)) {
+            St *sp_1 = &g_sym.L;
+            int tid = (int)SYM_PAYLOAD(vv_1);
+            int res_4 = -1;
+            for (int i = (int)sp_1->recs.len; i-- > 0; ) {
+              if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].id == tid)) {
+                res_4 = i;
+                break;
+              }
+            }
+            int i = res_4;
+            if (i < 0) {
+              vm_error("internal: symbolic object without a record");
+            }
+            Rec *r = &g_sym.L.recs.data[i];
+            h = (h ^ (uint64_t)r->kind) * 1099511628211ull;
+            for (int i_1 = 0; i_1 < (int)r->f.len; i_1++) {
+              h = (h ^ (uint64_t)r->f.data[i_1].key) * 1099511628211ull;
+            }
+          } else {
+            if (IS_INT(vv_1)) {
+              h = (h ^ (uint64_t)AS_INT(vv_1)) * 1099511628211ull;
+            } else {
+              if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE) || (vv_1 == V_NIL)) {
+              } else {
+                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                  ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                  h = (h ^ (uint64_t)g->len) * 1099511628211ull;
+                  uint8_t *gd = (uint8_t *)g->data;
+                  uint32_t n = (g->len < (uint32_t)64) ? g->len : (uint32_t)64;
+                  for (uint32_t i = (uint32_t)0; i < n; i++) {
+                    h = (h ^ (uint64_t)gd[i]) * 1099511628211ull;
+                  }
+                } else {
+                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                    ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                    h = (h ^ (uint64_t)t->h.aux) * 1099511628211ull;
+                  } else {
+                    if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                      ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                      if (cl->proto != NULL) {
+                        uint32_t h_1 = (uint32_t)2166136261.0;
+                        const char *p = cl->proto->name;
+                        while (*p != 0) {
+                          h_1 = (h_1 ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                          p = p + 1;
+                        }
+                        h = (h ^ h_1) * 1099511628211ull;
+                        if (cl->proto->dbg != NULL) {
+                          h = (h ^ cl->proto->dbg->code_hash) * 1099511628211ull;
+                        }
+                      }
+                    } else {
+                      if (IS_DBL(vv_1)) {
+                        h = (h ^ (uint64_t)vv_1) * 1099511628211ull;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        obs_add_dep((uint8_t)2, (uint64_t)ow, sym, h);
+      }
+      uint64_t spv_1 = (uint64_t)sp;
+      uint16_t cfid = obs_cursor_fid();
+      int ok = 0;
+      if ((cfid != (uint16_t)0) && (spv_1 != (uint64_t)0) && (SPAN_FILE((uint64_t)spv_1) == cfid)) {
+        uint32_t coff = obs_cursor_off();
+        uint32_t so = SPAN_OFF((uint64_t)spv_1);
+        uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv_1);
+        ok = (int)((coff >= so) && (coff <= (so + sl + (uint32_t)2)));
+      }
+      if (ok != 0) {
+        uint64_t hpv = (uint64_t)sp;
+        uint8_t hkv = (uint8_t)(uint8_t)1;
+        Val ov_3 = (Val)orig_o;
+        if (hpv != (uint64_t)0) {
+          if (IS_PTR(ov_3) && (((ObjHeader *)AS_PTR(ov_3))->type == OBJ_TABLE)) {
+            ObjTable *t = (ObjTable *)AS_PTR(ov_3);
+            uint64_t hpv_1 = (uint64_t)hpv;
+            uint8_t hkv_1 = (uint8_t)hkv;
+            ObjTable *cur = t;
+            int hop = 0;
+            while ((hop < 4) && (cur != NULL)) {
+              Val vv_1 = MKPTR(cur);
+              int res_4 = 1;
+              int res_5 = 0;
+              if (IS_PTR(vv_1)) {
+                ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
+                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                  res_5 = 0;
+                } else {
+                  if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
+                    res_5 = 0;
+                  } else {
+                    if (h->type == OBJ_CLOSURE) {
+                      res_5 = (int)(h->aux != 0);
+                    } else {
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_5 = 0;
+                      } else {
+                        res_5 = 1;
+                      }
+                    }
+                  }
+                }
+              }
+              if (res_5 != 0) {
+                if (g_sym.fr->rf->kind != RF_MAIN) {
+                  res_4 = 0;
+                } else {
+                  St *sp_1 = &g_sym.L;
+                  ObjHeader *hh = (ObjHeader *)AS_PTR(vv_1);
+                  int res_6 = -1;
+                  for (int i = 0; i < (int)sp_1->recs.len; i++) {
+                    if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].real == hh)) {
+                      res_6 = i;
+                      break;
+                    }
+                  }
+                  int ri = res_6;
+                  res_4 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                }
+              }
+              if ((g_sym.obs_on != 0) || (res_4 != 0)) {
+                uint32_t sh = cur->h.aux;
+                for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                  uint32_t fsym = shape_field_sym(sh, (int)i);
+                  if (fsym != (uint32_t)SYM_META) {
+                    const char *nm = sym_name(fsym);
+                    if ((nm != NULL) && (nm[0] != (char)0)) {
+                      ObjTable *tv = cur;
+                      uint32_t iv = i;
+                      Val fv_1 = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                      uint8_t k = (uint8_t)((IS_PTR(fv_1) && (((ObjHeader *)AS_PTR(fv_1))->type == OBJ_CLOSURE)) ? 2 : 1);
+                      char vb[96] = {0};
+                      char tb[64] = {0};
+                      Val vv_2 = (Val)fv_1;
+                      char *vb_1 = (char *)vb;
+                      size_t vs = (size_t)sizeof(vb);
+                      char *tb_1 = (char *)tb;
+                      size_t ts = (size_t)sizeof(tb);
+                      uint8_t *ot = (uint8_t *)NULL;
+                      uint8_t *ois = (uint8_t *)NULL;
+                      uint32_t *osh = (uint32_t *)NULL;
+                      vb_1[0] = (char)0;
+                      tb_1[0] = (char)0;
+                      if (ot != NULL) {
+                        ot[0] = (uint8_t)val_tag(vv_2);
+                      }
+                      if (ois != NULL) {
+                        ois[0] = (uint8_t)0;
+                      }
+                      if (osh != NULL) {
+                        osh[0] = (uint32_t)0;
+                      }
+                      if (SYM_IS_U(vv_2)) {
+                        uint16_t fid = SYM_IS_U(vv_2) ? SYM_UFAC(vv_2) : (uint16_t)0;
+                        if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                          UFact *uf = &g_sym.ufacts.data[fid];
+                          if (uf->is_str_ty != (uint8_t)0) {
+                            snprintf(tb_1, ts, "str");
+                          } else {
+                            if (uf->has_sample != (uint8_t)0) {
+                              snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                            } else {
+                              if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                  snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                } else {
+                                  snprintf(tb_1, ts, "table");
+                                }
+                              } else {
+                                snprintf(tb_1, ts, "any");
+                              }
+                            }
+                          }
+                        } else {
+                          snprintf(tb_1, ts, "any");
+                        }
+                      } else {
+                        if (SYM_IS_V(vv_2)) {
+                          St *sp_1 = &g_sym.L;
+                          int tid = (int)SYM_PAYLOAD(vv_2);
+                          int res_6 = -1;
+                          for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+                            if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid)) {
+                              res_6 = i_1;
+                              break;
+                            }
+                          }
+                          int i_1 = res_6;
+                          if (i_1 < 0) {
+                            vm_error("internal: symbolic object without a record");
+                          }
+                          Rec *r = &g_sym.L.recs.data[i_1];
+                          if (r->kind == RK_TABLE) {
+                            snprintf(tb_1, ts, "table");
+                          } else {
+                            if (r->kind == RK_GROW) {
+                              snprintf(tb_1, ts, "array");
+                            } else {
+                              snprintf(tb_1, ts, "fn");
+                            }
+                          }
+                        } else {
+                          if (IS_INT(vv_2)) {
+                            snprintf(tb_1, ts, "int");
+                            snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_2));
+                          } else {
+                            if ((vv_2 == V_TRUE) || (vv_2 == V_FALSE)) {
+                              snprintf(tb_1, ts, "bool");
+                              snprintf(vb_1, vs, "%s", (vv_2 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                            } else {
+                              if (vv_2 == V_NIL) {
+                                snprintf(tb_1, ts, "nil");
+                              } else {
+                                if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
+                                  ObjGrow *g = (ObjGrow *)AS_PTR(vv_2);
+                                  if (ois != NULL) {
+                                    ois[0] = (uint8_t)1;
+                                  }
+                                  snprintf(tb_1, ts, "str");
+                                  int n = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                  snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                } else {
+                                  if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_TABLE)) {
+                                    ObjTable *t_1 = (ObjTable *)AS_PTR(vv_2);
+                                    if (osh != NULL) {
+                                      osh[0] = t_1->h.aux;
+                                    }
+                                    Val nm_1 = table_get(t_1, FSYM_NAME);
+                                    if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                      snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                    } else {
+                                      snprintf(tb_1, ts, "table");
+                                    }
+                                  } else {
+                                    if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW)) {
+                                      snprintf(tb_1, ts, "array");
+                                    } else {
+                                      if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_CLOSURE)) {
+                                        ObjClosure *cl = (ObjClosure *)AS_PTR(vv_2);
+                                        const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                        snprintf(tb_1, ts, "fn %s", nm_1);
+                                      } else {
+                                        if (IS_DBL(vv_2)) {
+                                          double dv = 0.0;
+                                          Val tmpv = vv_2;
+                                          memcpy(&dv, &tmpv, (size_t)8);
+                                          snprintf(tb_1, ts, "float");
+                                          snprintf(vb_1, vs, "%g", dv);
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                      char *det = (vb[0] != (char)0) ? vb : tb;
+                      uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                      obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                    }
+                  }
+                }
+              }
+              cur = shape_meta(cur->h.aux);
+              hop = hop + 1;
+            }
+            St *sp_1 = &g_sym.L;
+            ObjHeader *hh = (ObjHeader *)AS_PTR(ov_3);
+            int res_4 = -1;
+            for (int i = 0; i < (int)sp_1->recs.len; i++) {
+              if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].real == hh)) {
+                res_4 = i;
+                break;
+              }
+            }
+            int ri = res_4;
+            if (ri >= 0) {
+              Rec *rr = &g_sym.L.recs.data[ri];
+              for (int i = 0; i < (int)rr->f.len; i++) {
+                uint32_t fsym = rr->f.data[i].key;
+                if (fsym != (uint32_t)SYM_META) {
+                  const char *nm = sym_name(fsym);
+                  if ((nm != NULL) && (nm[0] != (char)0)) {
+                    char vb[96] = {0};
+                    char tb[64] = {0};
+                    Val vv_1 = (Val)rr->f.data[i].w;
+                    char *vb_1 = (char *)vb;
+                    size_t vs = (size_t)sizeof(vb);
+                    char *tb_1 = (char *)tb;
+                    size_t ts = (size_t)sizeof(tb);
+                    uint8_t *ot = (uint8_t *)NULL;
+                    uint8_t *ois = (uint8_t *)NULL;
+                    uint32_t *osh = (uint32_t *)NULL;
+                    vb_1[0] = (char)0;
+                    tb_1[0] = (char)0;
+                    if (ot != NULL) {
+                      ot[0] = (uint8_t)val_tag(vv_1);
+                    }
+                    if (ois != NULL) {
+                      ois[0] = (uint8_t)0;
+                    }
+                    if (osh != NULL) {
+                      osh[0] = (uint32_t)0;
+                    }
+                    if (SYM_IS_U(vv_1)) {
+                      uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                      if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                        UFact *uf = &g_sym.ufacts.data[fid];
+                        if (uf->is_str_ty != (uint8_t)0) {
+                          snprintf(tb_1, ts, "str");
+                        } else {
+                          if (uf->has_sample != (uint8_t)0) {
+                            snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                          } else {
+                            if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                              Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                              if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                              } else {
+                                snprintf(tb_1, ts, "table");
+                              }
+                            } else {
+                              snprintf(tb_1, ts, "any");
+                            }
+                          }
+                        }
+                      } else {
+                        snprintf(tb_1, ts, "any");
+                      }
+                    } else {
+                      if (SYM_IS_V(vv_1)) {
+                        St *sp_2 = &g_sym.L;
+                        int tid = (int)SYM_PAYLOAD(vv_1);
+                        int res_5 = -1;
+                        for (int i_1 = (int)sp_2->recs.len; i_1-- > 0; ) {
+                          if ((sp_2->recs.data[i_1].kind != 0) && (sp_2->recs.data[i_1].id == tid)) {
+                            res_5 = i_1;
+                            break;
+                          }
+                        }
+                        int i_1 = res_5;
+                        if (i_1 < 0) {
+                          vm_error("internal: symbolic object without a record");
+                        }
+                        Rec *r = &g_sym.L.recs.data[i_1];
+                        if (r->kind == RK_TABLE) {
+                          snprintf(tb_1, ts, "table");
+                        } else {
+                          if (r->kind == RK_GROW) {
+                            snprintf(tb_1, ts, "array");
+                          } else {
+                            snprintf(tb_1, ts, "fn");
+                          }
+                        }
+                      } else {
+                        if (IS_INT(vv_1)) {
+                          snprintf(tb_1, ts, "int");
+                          snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                        } else {
+                          if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                            snprintf(tb_1, ts, "bool");
+                            snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                          } else {
+                            if (vv_1 == V_NIL) {
+                              snprintf(tb_1, ts, "nil");
+                            } else {
+                              if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                                if (ois != NULL) {
+                                  ois[0] = (uint8_t)1;
+                                }
+                                snprintf(tb_1, ts, "str");
+                                int n = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                              } else {
+                                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                  ObjTable *t_1 = (ObjTable *)AS_PTR(vv_1);
+                                  if (osh != NULL) {
+                                    osh[0] = t_1->h.aux;
+                                  }
+                                  Val nm_1 = table_get(t_1, FSYM_NAME);
+                                  if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                    snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                  } else {
+                                    snprintf(tb_1, ts, "table");
+                                  }
+                                } else {
+                                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                    snprintf(tb_1, ts, "array");
+                                  } else {
+                                    if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                      ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                      const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                      snprintf(tb_1, ts, "fn %s", nm_1);
+                                    } else {
+                                      if (IS_DBL(vv_1)) {
+                                        double dv = 0.0;
+                                        Val tmpv = vv_1;
+                                        memcpy(&dv, &tmpv, (size_t)8);
+                                        snprintf(tb_1, ts, "float");
+                                        snprintf(vb_1, vs, "%g", dv);
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                    obs_add_hole_item(hpv, hkv, nm, (uint8_t)((IS_PTR(rr->f.data[i].w) && (((ObjHeader *)AS_PTR(rr->f.data[i].w))->type == OBJ_CLOSURE)) ? 2 : 1), (vb[0] != (char)0) ? vb : tb, obs_get_origin((uintptr_t)t, fsym));
+                  }
+                }
+              }
+            }
+          } else {
+            if (IS_PTR(ov_3) && (((ObjHeader *)AS_PTR(ov_3))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ov_3))->h.aux & 255u) == GK_U8)) {
+              if (g_string_meta != NULL) {
+                uint64_t hpv_1 = (uint64_t)hpv;
+                uint8_t hkv_1 = (uint8_t)hkv;
+                ObjTable *cur = g_string_meta;
+                int hop = 0;
+                while ((hop < 2) && (cur != NULL)) {
+                  Val vv_1 = MKPTR(cur);
+                  int res_4 = 1;
+                  int res_5 = 0;
+                  if (IS_PTR(vv_1)) {
+                    ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
+                    if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                      res_5 = 0;
+                    } else {
+                      if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
+                        res_5 = 0;
+                      } else {
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
+                        } else {
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
+                        }
+                      }
+                    }
+                  }
+                  if (res_5 != 0) {
+                    if (g_sym.fr->rf->kind != RF_MAIN) {
+                      res_4 = 0;
+                    } else {
+                      St *sp_1 = &g_sym.L;
+                      ObjHeader *hh = (ObjHeader *)AS_PTR(vv_1);
+                      int res_6 = -1;
+                      for (int i = 0; i < (int)sp_1->recs.len; i++) {
+                        if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].real == hh)) {
+                          res_6 = i;
+                          break;
+                        }
+                      }
+                      int ri = res_6;
+                      res_4 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                    }
+                  }
+                  if ((g_sym.obs_on != 0) || (res_4 != 0)) {
+                    uint32_t sh = cur->h.aux;
+                    for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                      uint32_t fsym = shape_field_sym(sh, (int)i);
+                      if (fsym != (uint32_t)SYM_META) {
+                        const char *nm = sym_name(fsym);
+                        if ((nm != NULL) && (nm[0] != (char)0)) {
+                          ObjTable *tv = cur;
+                          uint32_t iv = i;
+                          Val fv_1 = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                          uint8_t k = (uint8_t)((IS_PTR(fv_1) && (((ObjHeader *)AS_PTR(fv_1))->type == OBJ_CLOSURE)) ? 2 : 1);
+                          char vb[96] = {0};
+                          char tb[64] = {0};
+                          Val vv_2 = (Val)fv_1;
+                          char *vb_1 = (char *)vb;
+                          size_t vs = (size_t)sizeof(vb);
+                          char *tb_1 = (char *)tb;
+                          size_t ts = (size_t)sizeof(tb);
+                          uint8_t *ot = (uint8_t *)NULL;
+                          uint8_t *ois = (uint8_t *)NULL;
+                          uint32_t *osh = (uint32_t *)NULL;
+                          vb_1[0] = (char)0;
+                          tb_1[0] = (char)0;
+                          if (ot != NULL) {
+                            ot[0] = (uint8_t)val_tag(vv_2);
+                          }
+                          if (ois != NULL) {
+                            ois[0] = (uint8_t)0;
+                          }
+                          if (osh != NULL) {
+                            osh[0] = (uint32_t)0;
+                          }
+                          if (SYM_IS_U(vv_2)) {
+                            uint16_t fid = SYM_IS_U(vv_2) ? SYM_UFAC(vv_2) : (uint16_t)0;
+                            if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                              UFact *uf = &g_sym.ufacts.data[fid];
+                              if (uf->is_str_ty != (uint8_t)0) {
+                                snprintf(tb_1, ts, "str");
+                              } else {
+                                if (uf->has_sample != (uint8_t)0) {
+                                  snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                } else {
+                                  if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                    Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                    if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                      snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                    } else {
+                                      snprintf(tb_1, ts, "table");
+                                    }
+                                  } else {
+                                    snprintf(tb_1, ts, "any");
+                                  }
+                                }
+                              }
+                            } else {
+                              snprintf(tb_1, ts, "any");
+                            }
+                          } else {
+                            if (SYM_IS_V(vv_2)) {
+                              St *sp_1 = &g_sym.L;
+                              int tid = (int)SYM_PAYLOAD(vv_2);
+                              int res_6 = -1;
+                              for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+                                if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid)) {
+                                  res_6 = i_1;
+                                  break;
+                                }
+                              }
+                              int i_1 = res_6;
+                              if (i_1 < 0) {
+                                vm_error("internal: symbolic object without a record");
+                              }
+                              Rec *r = &g_sym.L.recs.data[i_1];
+                              if (r->kind == RK_TABLE) {
+                                snprintf(tb_1, ts, "table");
+                              } else {
+                                if (r->kind == RK_GROW) {
+                                  snprintf(tb_1, ts, "array");
+                                } else {
+                                  snprintf(tb_1, ts, "fn");
+                                }
+                              }
+                            } else {
+                              if (IS_INT(vv_2)) {
+                                snprintf(tb_1, ts, "int");
+                                snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_2));
+                              } else {
+                                if ((vv_2 == V_TRUE) || (vv_2 == V_FALSE)) {
+                                  snprintf(tb_1, ts, "bool");
+                                  snprintf(vb_1, vs, "%s", (vv_2 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                } else {
+                                  if (vv_2 == V_NIL) {
+                                    snprintf(tb_1, ts, "nil");
+                                  } else {
+                                    if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
+                                      ObjGrow *g = (ObjGrow *)AS_PTR(vv_2);
+                                      if (ois != NULL) {
+                                        ois[0] = (uint8_t)1;
+                                      }
+                                      snprintf(tb_1, ts, "str");
+                                      int n = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                      snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                    } else {
+                                      if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_TABLE)) {
+                                        ObjTable *t = (ObjTable *)AS_PTR(vv_2);
+                                        if (osh != NULL) {
+                                          osh[0] = t->h.aux;
+                                        }
+                                        Val nm_1 = table_get(t, FSYM_NAME);
+                                        if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                          snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                        } else {
+                                          snprintf(tb_1, ts, "table");
+                                        }
+                                      } else {
+                                        if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW)) {
+                                          snprintf(tb_1, ts, "array");
+                                        } else {
+                                          if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_CLOSURE)) {
+                                            ObjClosure *cl = (ObjClosure *)AS_PTR(vv_2);
+                                            const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                            snprintf(tb_1, ts, "fn %s", nm_1);
+                                          } else {
+                                            if (IS_DBL(vv_2)) {
+                                              double dv = 0.0;
+                                              Val tmpv = vv_2;
+                                              memcpy(&dv, &tmpv, (size_t)8);
+                                              snprintf(tb_1, ts, "float");
+                                              snprintf(vb_1, vs, "%g", dv);
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                          char *det = (vb[0] != (char)0) ? vb : tb;
+                          uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                          obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                        }
+                      }
+                    }
+                  }
+                  cur = shape_meta(cur->h.aux);
+                  hop = hop + 1;
+                }
+              }
+            } else {
+              if (IS_PTR(ov_3) && (((ObjHeader *)AS_PTR(ov_3))->type == OBJ_GROW)) {
+                ObjGrow *g = (ObjGrow *)AS_PTR(ov_3);
+                if (g->meta != NULL) {
+                  uint64_t hpv_1 = (uint64_t)hpv;
+                  uint8_t hkv_1 = (uint8_t)hkv;
+                  ObjTable *cur = g->meta;
+                  int hop = 0;
+                  while ((hop < 4) && (cur != NULL)) {
+                    Val vv_1 = MKPTR(cur);
+                    int res_4 = 1;
+                    int res_5 = 0;
+                    if (IS_PTR(vv_1)) {
+                      ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
+                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                        res_5 = 0;
+                      } else {
+                        if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
+                          res_5 = 0;
+                        } else {
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
+                          } else {
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
+                          }
+                        }
+                      }
+                    }
+                    if (res_5 != 0) {
+                      if (g_sym.fr->rf->kind != RF_MAIN) {
+                        res_4 = 0;
+                      } else {
+                        St *sp_1 = &g_sym.L;
+                        ObjHeader *hh = (ObjHeader *)AS_PTR(vv_1);
+                        int res_6 = -1;
+                        for (int i = 0; i < (int)sp_1->recs.len; i++) {
+                          if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].real == hh)) {
+                            res_6 = i;
+                            break;
+                          }
+                        }
+                        int ri = res_6;
+                        res_4 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                      }
+                    }
+                    if ((g_sym.obs_on != 0) || (res_4 != 0)) {
+                      uint32_t sh = cur->h.aux;
+                      for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                        uint32_t fsym = shape_field_sym(sh, (int)i);
+                        if (fsym != (uint32_t)SYM_META) {
+                          const char *nm = sym_name(fsym);
+                          if ((nm != NULL) && (nm[0] != (char)0)) {
+                            ObjTable *tv = cur;
+                            uint32_t iv = i;
+                            Val fv_1 = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                            uint8_t k = (uint8_t)((IS_PTR(fv_1) && (((ObjHeader *)AS_PTR(fv_1))->type == OBJ_CLOSURE)) ? 2 : 1);
+                            char vb[96] = {0};
+                            char tb[64] = {0};
+                            Val vv_2 = (Val)fv_1;
+                            char *vb_1 = (char *)vb;
+                            size_t vs = (size_t)sizeof(vb);
+                            char *tb_1 = (char *)tb;
+                            size_t ts = (size_t)sizeof(tb);
+                            uint8_t *ot = (uint8_t *)NULL;
+                            uint8_t *ois = (uint8_t *)NULL;
+                            uint32_t *osh = (uint32_t *)NULL;
+                            vb_1[0] = (char)0;
+                            tb_1[0] = (char)0;
+                            if (ot != NULL) {
+                              ot[0] = (uint8_t)val_tag(vv_2);
+                            }
+                            if (ois != NULL) {
+                              ois[0] = (uint8_t)0;
+                            }
+                            if (osh != NULL) {
+                              osh[0] = (uint32_t)0;
+                            }
+                            if (SYM_IS_U(vv_2)) {
+                              uint16_t fid = SYM_IS_U(vv_2) ? SYM_UFAC(vv_2) : (uint16_t)0;
+                              if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                UFact *uf = &g_sym.ufacts.data[fid];
+                                if (uf->is_str_ty != (uint8_t)0) {
+                                  snprintf(tb_1, ts, "str");
+                                } else {
+                                  if (uf->has_sample != (uint8_t)0) {
+                                    snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                  } else {
+                                    if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                      Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                      if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                        snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                      } else {
+                                        snprintf(tb_1, ts, "table");
+                                      }
+                                    } else {
+                                      snprintf(tb_1, ts, "any");
+                                    }
+                                  }
+                                }
+                              } else {
+                                snprintf(tb_1, ts, "any");
+                              }
+                            } else {
+                              if (SYM_IS_V(vv_2)) {
+                                St *sp_1 = &g_sym.L;
+                                int tid = (int)SYM_PAYLOAD(vv_2);
+                                int res_6 = -1;
+                                for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+                                  if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid)) {
+                                    res_6 = i_1;
+                                    break;
+                                  }
+                                }
+                                int i_1 = res_6;
+                                if (i_1 < 0) {
+                                  vm_error("internal: symbolic object without a record");
+                                }
+                                Rec *r = &g_sym.L.recs.data[i_1];
+                                if (r->kind == RK_TABLE) {
+                                  snprintf(tb_1, ts, "table");
+                                } else {
+                                  if (r->kind == RK_GROW) {
+                                    snprintf(tb_1, ts, "array");
+                                  } else {
+                                    snprintf(tb_1, ts, "fn");
+                                  }
+                                }
+                              } else {
+                                if (IS_INT(vv_2)) {
+                                  snprintf(tb_1, ts, "int");
+                                  snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_2));
+                                } else {
+                                  if ((vv_2 == V_TRUE) || (vv_2 == V_FALSE)) {
+                                    snprintf(tb_1, ts, "bool");
+                                    snprintf(vb_1, vs, "%s", (vv_2 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                  } else {
+                                    if (vv_2 == V_NIL) {
+                                      snprintf(tb_1, ts, "nil");
+                                    } else {
+                                      if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
+                                        ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_2);
+                                        if (ois != NULL) {
+                                          ois[0] = (uint8_t)1;
+                                        }
+                                        snprintf(tb_1, ts, "str");
+                                        int n = (g_1->len < (uint32_t)40) ? (int)g_1->len : 40;
+                                        snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g_1->data, (g_1->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                      } else {
+                                        if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_TABLE)) {
+                                          ObjTable *t = (ObjTable *)AS_PTR(vv_2);
+                                          if (osh != NULL) {
+                                            osh[0] = t->h.aux;
+                                          }
+                                          Val nm_1 = table_get(t, FSYM_NAME);
+                                          if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                            snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                          } else {
+                                            snprintf(tb_1, ts, "table");
+                                          }
+                                        } else {
+                                          if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW)) {
+                                            snprintf(tb_1, ts, "array");
+                                          } else {
+                                            if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_CLOSURE)) {
+                                              ObjClosure *cl = (ObjClosure *)AS_PTR(vv_2);
+                                              const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                              snprintf(tb_1, ts, "fn %s", nm_1);
+                                            } else {
+                                              if (IS_DBL(vv_2)) {
+                                                double dv = 0.0;
+                                                Val tmpv = vv_2;
+                                                memcpy(&dv, &tmpv, (size_t)8);
+                                                snprintf(tb_1, ts, "float");
+                                                snprintf(vb_1, vs, "%g", dv);
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                            char *det = (vb[0] != (char)0) ? vb : tb;
+                            uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                            obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                          }
+                        }
+                      }
+                    }
+                    cur = shape_meta(cur->h.aux);
+                    hop = hop + 1;
+                  }
+                }
+                if (g_grow_ns != NULL) {
+                  uint64_t hpv_1 = (uint64_t)hpv;
+                  uint8_t hkv_1 = (uint8_t)hkv;
+                  ObjTable *cur = g_grow_ns;
+                  int hop = 0;
+                  while ((hop < 2) && (cur != NULL)) {
+                    Val vv_1 = MKPTR(cur);
+                    int res_4 = 1;
+                    int res_5 = 0;
+                    if (IS_PTR(vv_1)) {
+                      ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
+                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                        res_5 = 0;
+                      } else {
+                        if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
+                          res_5 = 0;
+                        } else {
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
+                          } else {
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
+                          }
+                        }
+                      }
+                    }
+                    if (res_5 != 0) {
+                      if (g_sym.fr->rf->kind != RF_MAIN) {
+                        res_4 = 0;
+                      } else {
+                        St *sp_1 = &g_sym.L;
+                        ObjHeader *hh = (ObjHeader *)AS_PTR(vv_1);
+                        int res_6 = -1;
+                        for (int i = 0; i < (int)sp_1->recs.len; i++) {
+                          if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].real == hh)) {
+                            res_6 = i;
+                            break;
+                          }
+                        }
+                        int ri = res_6;
+                        res_4 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                      }
+                    }
+                    if ((g_sym.obs_on != 0) || (res_4 != 0)) {
+                      uint32_t sh = cur->h.aux;
+                      for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                        uint32_t fsym = shape_field_sym(sh, (int)i);
+                        if (fsym != (uint32_t)SYM_META) {
+                          const char *nm = sym_name(fsym);
+                          if ((nm != NULL) && (nm[0] != (char)0)) {
+                            ObjTable *tv = cur;
+                            uint32_t iv = i;
+                            Val fv_1 = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                            uint8_t k = (uint8_t)((IS_PTR(fv_1) && (((ObjHeader *)AS_PTR(fv_1))->type == OBJ_CLOSURE)) ? 2 : 1);
+                            char vb[96] = {0};
+                            char tb[64] = {0};
+                            Val vv_2 = (Val)fv_1;
+                            char *vb_1 = (char *)vb;
+                            size_t vs = (size_t)sizeof(vb);
+                            char *tb_1 = (char *)tb;
+                            size_t ts = (size_t)sizeof(tb);
+                            uint8_t *ot = (uint8_t *)NULL;
+                            uint8_t *ois = (uint8_t *)NULL;
+                            uint32_t *osh = (uint32_t *)NULL;
+                            vb_1[0] = (char)0;
+                            tb_1[0] = (char)0;
+                            if (ot != NULL) {
+                              ot[0] = (uint8_t)val_tag(vv_2);
+                            }
+                            if (ois != NULL) {
+                              ois[0] = (uint8_t)0;
+                            }
+                            if (osh != NULL) {
+                              osh[0] = (uint32_t)0;
+                            }
+                            if (SYM_IS_U(vv_2)) {
+                              uint16_t fid = SYM_IS_U(vv_2) ? SYM_UFAC(vv_2) : (uint16_t)0;
+                              if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                UFact *uf = &g_sym.ufacts.data[fid];
+                                if (uf->is_str_ty != (uint8_t)0) {
+                                  snprintf(tb_1, ts, "str");
+                                } else {
+                                  if (uf->has_sample != (uint8_t)0) {
+                                    snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                  } else {
+                                    if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                      Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                      if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                        snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                      } else {
+                                        snprintf(tb_1, ts, "table");
+                                      }
+                                    } else {
+                                      snprintf(tb_1, ts, "any");
+                                    }
+                                  }
+                                }
+                              } else {
+                                snprintf(tb_1, ts, "any");
+                              }
+                            } else {
+                              if (SYM_IS_V(vv_2)) {
+                                St *sp_1 = &g_sym.L;
+                                int tid = (int)SYM_PAYLOAD(vv_2);
+                                int res_6 = -1;
+                                for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+                                  if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid)) {
+                                    res_6 = i_1;
+                                    break;
+                                  }
+                                }
+                                int i_1 = res_6;
+                                if (i_1 < 0) {
+                                  vm_error("internal: symbolic object without a record");
+                                }
+                                Rec *r = &g_sym.L.recs.data[i_1];
+                                if (r->kind == RK_TABLE) {
+                                  snprintf(tb_1, ts, "table");
+                                } else {
+                                  if (r->kind == RK_GROW) {
+                                    snprintf(tb_1, ts, "array");
+                                  } else {
+                                    snprintf(tb_1, ts, "fn");
+                                  }
+                                }
+                              } else {
+                                if (IS_INT(vv_2)) {
+                                  snprintf(tb_1, ts, "int");
+                                  snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_2));
+                                } else {
+                                  if ((vv_2 == V_TRUE) || (vv_2 == V_FALSE)) {
+                                    snprintf(tb_1, ts, "bool");
+                                    snprintf(vb_1, vs, "%s", (vv_2 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                  } else {
+                                    if (vv_2 == V_NIL) {
+                                      snprintf(tb_1, ts, "nil");
+                                    } else {
+                                      if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
+                                        ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_2);
+                                        if (ois != NULL) {
+                                          ois[0] = (uint8_t)1;
+                                        }
+                                        snprintf(tb_1, ts, "str");
+                                        int n = (g_1->len < (uint32_t)40) ? (int)g_1->len : 40;
+                                        snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g_1->data, (g_1->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                      } else {
+                                        if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_TABLE)) {
+                                          ObjTable *t = (ObjTable *)AS_PTR(vv_2);
+                                          if (osh != NULL) {
+                                            osh[0] = t->h.aux;
+                                          }
+                                          Val nm_1 = table_get(t, FSYM_NAME);
+                                          if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                            snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                          } else {
+                                            snprintf(tb_1, ts, "table");
+                                          }
+                                        } else {
+                                          if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW)) {
+                                            snprintf(tb_1, ts, "array");
+                                          } else {
+                                            if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_CLOSURE)) {
+                                              ObjClosure *cl = (ObjClosure *)AS_PTR(vv_2);
+                                              const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                              snprintf(tb_1, ts, "fn %s", nm_1);
+                                            } else {
+                                              if (IS_DBL(vv_2)) {
+                                                double dv = 0.0;
+                                                Val tmpv = vv_2;
+                                                memcpy(&dv, &tmpv, (size_t)8);
+                                                snprintf(tb_1, ts, "float");
+                                                snprintf(vb_1, vs, "%g", dv);
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                            char *det = (vb[0] != (char)0) ? vb : tb;
+                            uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                            obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                          }
+                        }
+                      }
+                    }
+                    cur = shape_meta(cur->h.aux);
+                    hop = hop + 1;
+                  }
+                }
+              } else {
+                if (SYM_IS_V(ov_3)) {
+                  St *sp_1 = &g_sym.L;
+                  int tid = (int)SYM_PAYLOAD(ov_3);
+                  int res_4 = -1;
+                  for (int i = (int)sp_1->recs.len; i-- > 0; ) {
+                    if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].id == tid)) {
+                      res_4 = i;
+                      break;
+                    }
+                  }
+                  int i = res_4;
+                  if (i < 0) {
+                    vm_error("internal: symbolic object without a record");
+                  }
+                  Rec *r = &g_sym.L.recs.data[i];
+                  Val ov_4 = (Val)ov_3;
+                  uintptr_t res_5 = (uintptr_t)0;
+                  if (IS_PTR(ov_4) && (((ObjHeader *)AS_PTR(ov_4))->type == OBJ_TABLE)) {
+                    res_5 = (uintptr_t)(ObjHeader *)AS_PTR(ov_4);
+                  } else {
+                    if (SYM_IS_V(ov_4)) {
+                      St *sp_2 = &g_sym.L;
+                      int tid_1 = (int)SYM_PAYLOAD(ov_4);
+                      int res_6 = -1;
+                      for (int i_1 = (int)sp_2->recs.len; i_1-- > 0; ) {
+                        if ((sp_2->recs.data[i_1].kind != 0) && (sp_2->recs.data[i_1].id == tid_1)) {
+                          res_6 = i_1;
+                          break;
+                        }
+                      }
+                      int i_1 = res_6;
+                      if (i_1 < 0) {
+                        vm_error("internal: symbolic object without a record");
+                      }
+                      Rec *r_1 = &g_sym.L.recs.data[i_1];
+                      res_5 = (r_1->real != NULL) ? (uintptr_t)r_1->real : ((uintptr_t)((uint64_t)r_1->id + (uint64_t)1) | (uintptr_t)(1ull << 48));
+                    }
+                  }
+                  uintptr_t ow_1 = res_5;
+                  if (r->escaped == 0) {
+                    if (r->kind == RK_TABLE) {
+                      for (int i_1 = 0; i_1 < (int)r->f.len; i_1++) {
+                        uint32_t fsym = r->f.data[i_1].key;
+                        if (fsym != (uint32_t)SYM_META) {
+                          const char *nm = sym_name(fsym);
+                          if ((nm != NULL) && (nm[0] != (char)0)) {
+                            char vb[96] = {0};
+                            char tb[64] = {0};
+                            Val vv_1 = (Val)r->f.data[i_1].w;
+                            char *vb_1 = (char *)vb;
+                            size_t vs = (size_t)sizeof(vb);
+                            char *tb_1 = (char *)tb;
+                            size_t ts = (size_t)sizeof(tb);
+                            uint8_t *ot = (uint8_t *)NULL;
+                            uint8_t *ois = (uint8_t *)NULL;
+                            uint32_t *osh = (uint32_t *)NULL;
+                            vb_1[0] = (char)0;
+                            tb_1[0] = (char)0;
+                            if (ot != NULL) {
+                              ot[0] = (uint8_t)val_tag(vv_1);
+                            }
+                            if (ois != NULL) {
+                              ois[0] = (uint8_t)0;
+                            }
+                            if (osh != NULL) {
+                              osh[0] = (uint32_t)0;
+                            }
+                            if (SYM_IS_U(vv_1)) {
+                              uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                              if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                UFact *uf = &g_sym.ufacts.data[fid];
+                                if (uf->is_str_ty != (uint8_t)0) {
+                                  snprintf(tb_1, ts, "str");
+                                } else {
+                                  if (uf->has_sample != (uint8_t)0) {
+                                    snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                  } else {
+                                    if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                      Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                      if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                        snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                      } else {
+                                        snprintf(tb_1, ts, "table");
+                                      }
+                                    } else {
+                                      snprintf(tb_1, ts, "any");
+                                    }
+                                  }
+                                }
+                              } else {
+                                snprintf(tb_1, ts, "any");
+                              }
+                            } else {
+                              if (SYM_IS_V(vv_1)) {
+                                St *sp_2 = &g_sym.L;
+                                int tid_1 = (int)SYM_PAYLOAD(vv_1);
+                                int res_6 = -1;
+                                for (int i_2 = (int)sp_2->recs.len; i_2-- > 0; ) {
+                                  if ((sp_2->recs.data[i_2].kind != 0) && (sp_2->recs.data[i_2].id == tid_1)) {
+                                    res_6 = i_2;
+                                    break;
+                                  }
+                                }
+                                int i_2 = res_6;
+                                if (i_2 < 0) {
+                                  vm_error("internal: symbolic object without a record");
+                                }
+                                Rec *r_1 = &g_sym.L.recs.data[i_2];
+                                if (r_1->kind == RK_TABLE) {
+                                  snprintf(tb_1, ts, "table");
+                                } else {
+                                  if (r_1->kind == RK_GROW) {
+                                    snprintf(tb_1, ts, "array");
+                                  } else {
+                                    snprintf(tb_1, ts, "fn");
+                                  }
+                                }
+                              } else {
+                                if (IS_INT(vv_1)) {
+                                  snprintf(tb_1, ts, "int");
+                                  snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                                } else {
+                                  if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                                    snprintf(tb_1, ts, "bool");
+                                    snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                  } else {
+                                    if (vv_1 == V_NIL) {
+                                      snprintf(tb_1, ts, "nil");
+                                    } else {
+                                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                        ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                                        if (ois != NULL) {
+                                          ois[0] = (uint8_t)1;
+                                        }
+                                        snprintf(tb_1, ts, "str");
+                                        int n = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                        snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                      } else {
+                                        if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                          ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                                          if (osh != NULL) {
+                                            osh[0] = t->h.aux;
+                                          }
+                                          Val nm_1 = table_get(t, FSYM_NAME);
+                                          if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                            snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                          } else {
+                                            snprintf(tb_1, ts, "table");
+                                          }
+                                        } else {
+                                          if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                            snprintf(tb_1, ts, "array");
+                                          } else {
+                                            if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                              ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                              const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                              snprintf(tb_1, ts, "fn %s", nm_1);
+                                            } else {
+                                              if (IS_DBL(vv_1)) {
+                                                double dv = 0.0;
+                                                Val tmpv = vv_1;
+                                                memcpy(&dv, &tmpv, (size_t)8);
+                                                snprintf(tb_1, ts, "float");
+                                                snprintf(vb_1, vs, "%g", dv);
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                            obs_add_hole_item(hpv, hkv, nm, (uint8_t)((IS_PTR(r->f.data[i_1].w) && (((ObjHeader *)AS_PTR(r->f.data[i_1].w))->type == OBJ_CLOSURE)) ? 2 : 1), (vb[0] != (char)0) ? vb : tb, obs_get_origin(ow_1, fsym));
+                          }
+                        }
+                      }
+                      uint32_t k = SYM_META;
+                      int res_6 = -1;
+                      for (int i_1 = 0; i_1 < (int)r->f.len; i_1++) {
+                        if (r->f.data[i_1].key == k) {
+                          res_6 = i_1;
+                          break;
+                        }
+                      }
+                      int mi = res_6;
+                      if ((mi >= 0) && IS_PTR(r->f.data[mi].w) && (((ObjHeader *)AS_PTR(r->f.data[mi].w))->type == OBJ_TABLE)) {
+                        uint64_t hpv_1 = (uint64_t)hpv;
+                        uint8_t hkv_1 = (uint8_t)hkv;
+                        ObjTable *cur = (ObjTable *)AS_PTR(r->f.data[mi].w);
+                        int hop = 0;
+                        while ((hop < 4) && (cur != NULL)) {
+                          Val vv_1 = MKPTR(cur);
+                          int res_7 = 1;
+                          int res_8 = 0;
+                          if (IS_PTR(vv_1)) {
+                            ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
+                            if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                              res_8 = 0;
+                            } else {
+                              if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
+                                res_8 = 0;
+                              } else {
+                                if (h->type == OBJ_CLOSURE) {
+                                  res_8 = (int)(h->aux != 0);
+                                } else {
+                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                    res_8 = 0;
+                                  } else {
+                                    res_8 = 1;
+                                  }
+                                }
+                              }
+                            }
+                          }
+                          if (res_8 != 0) {
+                            if (g_sym.fr->rf->kind != RF_MAIN) {
+                              res_7 = 0;
+                            } else {
+                              St *sp_2 = &g_sym.L;
+                              ObjHeader *hh = (ObjHeader *)AS_PTR(vv_1);
+                              int res_9 = -1;
+                              for (int i_1 = 0; i_1 < (int)sp_2->recs.len; i_1++) {
+                                if ((sp_2->recs.data[i_1].kind != 0) && (sp_2->recs.data[i_1].real == hh)) {
+                                  res_9 = i_1;
+                                  break;
+                                }
+                              }
+                              int ri = res_9;
+                              res_7 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                            }
+                          }
+                          if ((g_sym.obs_on != 0) || (res_7 != 0)) {
+                            uint32_t sh = cur->h.aux;
+                            for (uint32_t i_1 = (uint32_t)0; i_1 < shape_nfields(sh); i_1++) {
+                              uint32_t fsym = shape_field_sym(sh, (int)i_1);
+                              if (fsym != (uint32_t)SYM_META) {
+                                const char *nm = sym_name(fsym);
+                                if ((nm != NULL) && (nm[0] != (char)0)) {
+                                  ObjTable *tv = cur;
+                                  uint32_t iv = i_1;
+                                  Val fv_1 = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                                  uint8_t k_1 = (uint8_t)((IS_PTR(fv_1) && (((ObjHeader *)AS_PTR(fv_1))->type == OBJ_CLOSURE)) ? 2 : 1);
+                                  char vb[96] = {0};
+                                  char tb[64] = {0};
+                                  Val vv_2 = (Val)fv_1;
+                                  char *vb_1 = (char *)vb;
+                                  size_t vs = (size_t)sizeof(vb);
+                                  char *tb_1 = (char *)tb;
+                                  size_t ts = (size_t)sizeof(tb);
+                                  uint8_t *ot = (uint8_t *)NULL;
+                                  uint8_t *ois = (uint8_t *)NULL;
+                                  uint32_t *osh = (uint32_t *)NULL;
+                                  vb_1[0] = (char)0;
+                                  tb_1[0] = (char)0;
+                                  if (ot != NULL) {
+                                    ot[0] = (uint8_t)val_tag(vv_2);
+                                  }
+                                  if (ois != NULL) {
+                                    ois[0] = (uint8_t)0;
+                                  }
+                                  if (osh != NULL) {
+                                    osh[0] = (uint32_t)0;
+                                  }
+                                  if (SYM_IS_U(vv_2)) {
+                                    uint16_t fid = SYM_IS_U(vv_2) ? SYM_UFAC(vv_2) : (uint16_t)0;
+                                    if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                      UFact *uf = &g_sym.ufacts.data[fid];
+                                      if (uf->is_str_ty != (uint8_t)0) {
+                                        snprintf(tb_1, ts, "str");
+                                      } else {
+                                        if (uf->has_sample != (uint8_t)0) {
+                                          snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                        } else {
+                                          if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                            Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                            if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                              snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                            } else {
+                                              snprintf(tb_1, ts, "table");
+                                            }
+                                          } else {
+                                            snprintf(tb_1, ts, "any");
+                                          }
+                                        }
+                                      }
+                                    } else {
+                                      snprintf(tb_1, ts, "any");
+                                    }
+                                  } else {
+                                    if (SYM_IS_V(vv_2)) {
+                                      St *sp_2 = &g_sym.L;
+                                      int tid_1 = (int)SYM_PAYLOAD(vv_2);
+                                      int res_9 = -1;
+                                      for (int i_2 = (int)sp_2->recs.len; i_2-- > 0; ) {
+                                        if ((sp_2->recs.data[i_2].kind != 0) && (sp_2->recs.data[i_2].id == tid_1)) {
+                                          res_9 = i_2;
+                                          break;
+                                        }
+                                      }
+                                      int i_2 = res_9;
+                                      if (i_2 < 0) {
+                                        vm_error("internal: symbolic object without a record");
+                                      }
+                                      Rec *r_1 = &g_sym.L.recs.data[i_2];
+                                      if (r_1->kind == RK_TABLE) {
+                                        snprintf(tb_1, ts, "table");
+                                      } else {
+                                        if (r_1->kind == RK_GROW) {
+                                          snprintf(tb_1, ts, "array");
+                                        } else {
+                                          snprintf(tb_1, ts, "fn");
+                                        }
+                                      }
+                                    } else {
+                                      if (IS_INT(vv_2)) {
+                                        snprintf(tb_1, ts, "int");
+                                        snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_2));
+                                      } else {
+                                        if ((vv_2 == V_TRUE) || (vv_2 == V_FALSE)) {
+                                          snprintf(tb_1, ts, "bool");
+                                          snprintf(vb_1, vs, "%s", (vv_2 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                        } else {
+                                          if (vv_2 == V_NIL) {
+                                            snprintf(tb_1, ts, "nil");
+                                          } else {
+                                            if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
+                                              ObjGrow *g = (ObjGrow *)AS_PTR(vv_2);
+                                              if (ois != NULL) {
+                                                ois[0] = (uint8_t)1;
+                                              }
+                                              snprintf(tb_1, ts, "str");
+                                              int n = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                              snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                            } else {
+                                              if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_TABLE)) {
+                                                ObjTable *t = (ObjTable *)AS_PTR(vv_2);
+                                                if (osh != NULL) {
+                                                  osh[0] = t->h.aux;
+                                                }
+                                                Val nm_1 = table_get(t, FSYM_NAME);
+                                                if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                  snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                } else {
+                                                  snprintf(tb_1, ts, "table");
+                                                }
+                                              } else {
+                                                if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW)) {
+                                                  snprintf(tb_1, ts, "array");
+                                                } else {
+                                                  if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_CLOSURE)) {
+                                                    ObjClosure *cl = (ObjClosure *)AS_PTR(vv_2);
+                                                    const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                    snprintf(tb_1, ts, "fn %s", nm_1);
+                                                  } else {
+                                                    if (IS_DBL(vv_2)) {
+                                                      double dv = 0.0;
+                                                      Val tmpv = vv_2;
+                                                      memcpy(&dv, &tmpv, (size_t)8);
+                                                      snprintf(tb_1, ts, "float");
+                                                      snprintf(vb_1, vs, "%g", dv);
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                  char *det = (vb[0] != (char)0) ? vb : tb;
+                                  uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                                  obs_add_hole_item(hpv_1, hkv_1, nm, k_1, det, dsp);
+                                }
+                              }
+                            }
+                          }
+                          cur = shape_meta(cur->h.aux);
+                          hop = hop + 1;
+                        }
+                      }
+                    } else {
+                      if (r->kind == RK_GROW) {
+                        if (g_grow_ns != NULL) {
+                          uint64_t hpv_1 = (uint64_t)hpv;
+                          uint8_t hkv_1 = (uint8_t)hkv;
+                          ObjTable *cur = g_grow_ns;
+                          int hop = 0;
+                          while ((hop < 2) && (cur != NULL)) {
+                            Val vv_1 = MKPTR(cur);
+                            int res_6 = 1;
+                            int res_7 = 0;
+                            if (IS_PTR(vv_1)) {
+                              ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
+                              if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                res_7 = 0;
+                              } else {
+                                if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
+                                  res_7 = 0;
+                                } else {
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_7 = (int)(h->aux != 0);
+                                  } else {
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_7 = 0;
+                                    } else {
+                                      res_7 = 1;
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                            if (res_7 != 0) {
+                              if (g_sym.fr->rf->kind != RF_MAIN) {
+                                res_6 = 0;
+                              } else {
+                                St *sp_2 = &g_sym.L;
+                                ObjHeader *hh = (ObjHeader *)AS_PTR(vv_1);
+                                int res_8 = -1;
+                                for (int i_1 = 0; i_1 < (int)sp_2->recs.len; i_1++) {
+                                  if ((sp_2->recs.data[i_1].kind != 0) && (sp_2->recs.data[i_1].real == hh)) {
+                                    res_8 = i_1;
+                                    break;
+                                  }
+                                }
+                                int ri = res_8;
+                                res_6 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                              }
+                            }
+                            if ((g_sym.obs_on != 0) || (res_6 != 0)) {
+                              uint32_t sh = cur->h.aux;
+                              for (uint32_t i_1 = (uint32_t)0; i_1 < shape_nfields(sh); i_1++) {
+                                uint32_t fsym = shape_field_sym(sh, (int)i_1);
+                                if (fsym != (uint32_t)SYM_META) {
+                                  const char *nm = sym_name(fsym);
+                                  if ((nm != NULL) && (nm[0] != (char)0)) {
+                                    ObjTable *tv = cur;
+                                    uint32_t iv = i_1;
+                                    Val fv_1 = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                                    uint8_t k = (uint8_t)((IS_PTR(fv_1) && (((ObjHeader *)AS_PTR(fv_1))->type == OBJ_CLOSURE)) ? 2 : 1);
+                                    char vb[96] = {0};
+                                    char tb[64] = {0};
+                                    Val vv_2 = (Val)fv_1;
+                                    char *vb_1 = (char *)vb;
+                                    size_t vs = (size_t)sizeof(vb);
+                                    char *tb_1 = (char *)tb;
+                                    size_t ts = (size_t)sizeof(tb);
+                                    uint8_t *ot = (uint8_t *)NULL;
+                                    uint8_t *ois = (uint8_t *)NULL;
+                                    uint32_t *osh = (uint32_t *)NULL;
+                                    vb_1[0] = (char)0;
+                                    tb_1[0] = (char)0;
+                                    if (ot != NULL) {
+                                      ot[0] = (uint8_t)val_tag(vv_2);
+                                    }
+                                    if (ois != NULL) {
+                                      ois[0] = (uint8_t)0;
+                                    }
+                                    if (osh != NULL) {
+                                      osh[0] = (uint32_t)0;
+                                    }
+                                    if (SYM_IS_U(vv_2)) {
+                                      uint16_t fid = SYM_IS_U(vv_2) ? SYM_UFAC(vv_2) : (uint16_t)0;
+                                      if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                        UFact *uf = &g_sym.ufacts.data[fid];
+                                        if (uf->is_str_ty != (uint8_t)0) {
+                                          snprintf(tb_1, ts, "str");
+                                        } else {
+                                          if (uf->has_sample != (uint8_t)0) {
+                                            snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                          } else {
+                                            if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                              Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                              if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                              } else {
+                                                snprintf(tb_1, ts, "table");
+                                              }
+                                            } else {
+                                              snprintf(tb_1, ts, "any");
+                                            }
+                                          }
+                                        }
+                                      } else {
+                                        snprintf(tb_1, ts, "any");
+                                      }
+                                    } else {
+                                      if (SYM_IS_V(vv_2)) {
+                                        St *sp_2 = &g_sym.L;
+                                        int tid_1 = (int)SYM_PAYLOAD(vv_2);
+                                        int res_8 = -1;
+                                        for (int i_2 = (int)sp_2->recs.len; i_2-- > 0; ) {
+                                          if ((sp_2->recs.data[i_2].kind != 0) && (sp_2->recs.data[i_2].id == tid_1)) {
+                                            res_8 = i_2;
+                                            break;
+                                          }
+                                        }
+                                        int i_2 = res_8;
+                                        if (i_2 < 0) {
+                                          vm_error("internal: symbolic object without a record");
+                                        }
+                                        Rec *r_1 = &g_sym.L.recs.data[i_2];
+                                        if (r_1->kind == RK_TABLE) {
+                                          snprintf(tb_1, ts, "table");
+                                        } else {
+                                          if (r_1->kind == RK_GROW) {
+                                            snprintf(tb_1, ts, "array");
+                                          } else {
+                                            snprintf(tb_1, ts, "fn");
+                                          }
+                                        }
+                                      } else {
+                                        if (IS_INT(vv_2)) {
+                                          snprintf(tb_1, ts, "int");
+                                          snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_2));
+                                        } else {
+                                          if ((vv_2 == V_TRUE) || (vv_2 == V_FALSE)) {
+                                            snprintf(tb_1, ts, "bool");
+                                            snprintf(vb_1, vs, "%s", (vv_2 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                          } else {
+                                            if (vv_2 == V_NIL) {
+                                              snprintf(tb_1, ts, "nil");
+                                            } else {
+                                              if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
+                                                ObjGrow *g = (ObjGrow *)AS_PTR(vv_2);
+                                                if (ois != NULL) {
+                                                  ois[0] = (uint8_t)1;
+                                                }
+                                                snprintf(tb_1, ts, "str");
+                                                int n = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                                snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                              } else {
+                                                if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_TABLE)) {
+                                                  ObjTable *t = (ObjTable *)AS_PTR(vv_2);
+                                                  if (osh != NULL) {
+                                                    osh[0] = t->h.aux;
+                                                  }
+                                                  Val nm_1 = table_get(t, FSYM_NAME);
+                                                  if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                    snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                  } else {
+                                                    snprintf(tb_1, ts, "table");
+                                                  }
+                                                } else {
+                                                  if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW)) {
+                                                    snprintf(tb_1, ts, "array");
+                                                  } else {
+                                                    if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_CLOSURE)) {
+                                                      ObjClosure *cl = (ObjClosure *)AS_PTR(vv_2);
+                                                      const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                      snprintf(tb_1, ts, "fn %s", nm_1);
+                                                    } else {
+                                                      if (IS_DBL(vv_2)) {
+                                                        double dv = 0.0;
+                                                        Val tmpv = vv_2;
+                                                        memcpy(&dv, &tmpv, (size_t)8);
+                                                        snprintf(tb_1, ts, "float");
+                                                        snprintf(vb_1, vs, "%g", dv);
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    char *det = (vb[0] != (char)0) ? vb : tb;
+                                    uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                                    obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                                  }
+                                }
+                              }
+                            }
+                            cur = shape_meta(cur->h.aux);
+                            hop = hop + 1;
+                          }
+                        }
+                      }
+                    }
+                  }
+                } else {
+                  if (SYM_IS_U(ov_3) && ((SYM_IS_U(ov_3) ? SYM_UFAC(ov_3) : (uint16_t)0) >= (uint16_t)2)) {
+                    uint16_t fid = SYM_IS_U(ov_3) ? SYM_UFAC(ov_3) : (uint16_t)0;
+                    if ((size_t)fid < (size_t)g_sym.ufacts.len) {
+                      UFact *uf = &g_sym.ufacts.data[fid];
+                      if ((uf->is_str_ty != (uint8_t)0) && (g_string_meta != NULL)) {
+                        uint64_t hpv_1 = (uint64_t)hpv;
+                        uint8_t hkv_1 = (uint8_t)hkv;
+                        ObjTable *cur = g_string_meta;
+                        int hop = 0;
+                        while ((hop < 2) && (cur != NULL)) {
+                          Val vv_1 = MKPTR(cur);
+                          int res_4 = 1;
+                          int res_5 = 0;
+                          if (IS_PTR(vv_1)) {
+                            ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
+                            if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                              res_5 = 0;
+                            } else {
+                              if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
+                                res_5 = 0;
+                              } else {
+                                if (h->type == OBJ_CLOSURE) {
+                                  res_5 = (int)(h->aux != 0);
+                                } else {
+                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                    res_5 = 0;
+                                  } else {
+                                    res_5 = 1;
+                                  }
+                                }
+                              }
+                            }
+                          }
+                          if (res_5 != 0) {
+                            if (g_sym.fr->rf->kind != RF_MAIN) {
+                              res_4 = 0;
+                            } else {
+                              St *sp_1 = &g_sym.L;
+                              ObjHeader *hh = (ObjHeader *)AS_PTR(vv_1);
+                              int res_6 = -1;
+                              for (int i = 0; i < (int)sp_1->recs.len; i++) {
+                                if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].real == hh)) {
+                                  res_6 = i;
+                                  break;
+                                }
+                              }
+                              int ri = res_6;
+                              res_4 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                            }
+                          }
+                          if ((g_sym.obs_on != 0) || (res_4 != 0)) {
+                            uint32_t sh = cur->h.aux;
+                            for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                              uint32_t fsym = shape_field_sym(sh, (int)i);
+                              if (fsym != (uint32_t)SYM_META) {
+                                const char *nm = sym_name(fsym);
+                                if ((nm != NULL) && (nm[0] != (char)0)) {
+                                  ObjTable *tv = cur;
+                                  uint32_t iv = i;
+                                  Val fv_1 = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                                  uint8_t k = (uint8_t)((IS_PTR(fv_1) && (((ObjHeader *)AS_PTR(fv_1))->type == OBJ_CLOSURE)) ? 2 : 1);
+                                  char vb[96] = {0};
+                                  char tb[64] = {0};
+                                  Val vv_2 = (Val)fv_1;
+                                  char *vb_1 = (char *)vb;
+                                  size_t vs = (size_t)sizeof(vb);
+                                  char *tb_1 = (char *)tb;
+                                  size_t ts = (size_t)sizeof(tb);
+                                  uint8_t *ot = (uint8_t *)NULL;
+                                  uint8_t *ois = (uint8_t *)NULL;
+                                  uint32_t *osh = (uint32_t *)NULL;
+                                  vb_1[0] = (char)0;
+                                  tb_1[0] = (char)0;
+                                  if (ot != NULL) {
+                                    ot[0] = (uint8_t)val_tag(vv_2);
+                                  }
+                                  if (ois != NULL) {
+                                    ois[0] = (uint8_t)0;
+                                  }
+                                  if (osh != NULL) {
+                                    osh[0] = (uint32_t)0;
+                                  }
+                                  if (SYM_IS_U(vv_2)) {
+                                    uint16_t fid_1 = SYM_IS_U(vv_2) ? SYM_UFAC(vv_2) : (uint16_t)0;
+                                    if ((fid_1 >= (uint16_t)2) && ((size_t)fid_1 < (size_t)g_sym.ufacts.len)) {
+                                      UFact *uf_1 = &g_sym.ufacts.data[fid_1];
+                                      if (uf_1->is_str_ty != (uint8_t)0) {
+                                        snprintf(tb_1, ts, "str");
+                                      } else {
+                                        if (uf_1->has_sample != (uint8_t)0) {
+                                          snprintf(tb_1, ts, "%s", val_type_name(uf_1->sample));
+                                        } else {
+                                          if (IS_PTR(uf_1->ty) && (((ObjHeader *)AS_PTR(uf_1->ty))->type == OBJ_TABLE)) {
+                                            Val nm_1 = table_get((ObjTable *)AS_PTR(uf_1->ty), FSYM_NAME);
+                                            if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                              snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                            } else {
+                                              snprintf(tb_1, ts, "table");
+                                            }
+                                          } else {
+                                            snprintf(tb_1, ts, "any");
+                                          }
+                                        }
+                                      }
+                                    } else {
+                                      snprintf(tb_1, ts, "any");
+                                    }
+                                  } else {
+                                    if (SYM_IS_V(vv_2)) {
+                                      St *sp_1 = &g_sym.L;
+                                      int tid = (int)SYM_PAYLOAD(vv_2);
+                                      int res_6 = -1;
+                                      for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+                                        if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid)) {
+                                          res_6 = i_1;
+                                          break;
+                                        }
+                                      }
+                                      int i_1 = res_6;
+                                      if (i_1 < 0) {
+                                        vm_error("internal: symbolic object without a record");
+                                      }
+                                      Rec *r = &g_sym.L.recs.data[i_1];
+                                      if (r->kind == RK_TABLE) {
+                                        snprintf(tb_1, ts, "table");
+                                      } else {
+                                        if (r->kind == RK_GROW) {
+                                          snprintf(tb_1, ts, "array");
+                                        } else {
+                                          snprintf(tb_1, ts, "fn");
+                                        }
+                                      }
+                                    } else {
+                                      if (IS_INT(vv_2)) {
+                                        snprintf(tb_1, ts, "int");
+                                        snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_2));
+                                      } else {
+                                        if ((vv_2 == V_TRUE) || (vv_2 == V_FALSE)) {
+                                          snprintf(tb_1, ts, "bool");
+                                          snprintf(vb_1, vs, "%s", (vv_2 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                        } else {
+                                          if (vv_2 == V_NIL) {
+                                            snprintf(tb_1, ts, "nil");
+                                          } else {
+                                            if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
+                                              ObjGrow *g = (ObjGrow *)AS_PTR(vv_2);
+                                              if (ois != NULL) {
+                                                ois[0] = (uint8_t)1;
+                                              }
+                                              snprintf(tb_1, ts, "str");
+                                              int n = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                              snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                            } else {
+                                              if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_TABLE)) {
+                                                ObjTable *t = (ObjTable *)AS_PTR(vv_2);
+                                                if (osh != NULL) {
+                                                  osh[0] = t->h.aux;
+                                                }
+                                                Val nm_1 = table_get(t, FSYM_NAME);
+                                                if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                  snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                } else {
+                                                  snprintf(tb_1, ts, "table");
+                                                }
+                                              } else {
+                                                if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW)) {
+                                                  snprintf(tb_1, ts, "array");
+                                                } else {
+                                                  if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_CLOSURE)) {
+                                                    ObjClosure *cl = (ObjClosure *)AS_PTR(vv_2);
+                                                    const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                    snprintf(tb_1, ts, "fn %s", nm_1);
+                                                  } else {
+                                                    if (IS_DBL(vv_2)) {
+                                                      double dv = 0.0;
+                                                      Val tmpv = vv_2;
+                                                      memcpy(&dv, &tmpv, (size_t)8);
+                                                      snprintf(tb_1, ts, "float");
+                                                      snprintf(vb_1, vs, "%g", dv);
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                  char *det = (vb[0] != (char)0) ? vb : tb;
+                                  uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                                  obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                                }
+                              }
+                            }
+                          }
+                          cur = shape_meta(cur->h.aux);
+                          hop = hop + 1;
+                        }
+                      } else {
+                        if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                          uint64_t hpv_1 = (uint64_t)hpv;
+                          uint8_t hkv_1 = (uint8_t)hkv;
+                          ObjTable *cur = (ObjTable *)AS_PTR(uf->ty);
+                          int hop = 0;
+                          while ((hop < 2) && (cur != NULL)) {
+                            Val vv_1 = MKPTR(cur);
+                            int res_4 = 1;
+                            int res_5 = 0;
+                            if (IS_PTR(vv_1)) {
+                              ObjHeader *h = (ObjHeader *)AS_PTR(vv_1);
+                              if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                res_5 = 0;
+                              } else {
+                                if ((h->type == OBJ_TABLE) && (type_prim_id(vv_1) >= 0)) {
+                                  res_5 = 0;
+                                } else {
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_5 = (int)(h->aux != 0);
+                                  } else {
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_5 = 0;
+                                    } else {
+                                      res_5 = 1;
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                            if (res_5 != 0) {
+                              if (g_sym.fr->rf->kind != RF_MAIN) {
+                                res_4 = 0;
+                              } else {
+                                St *sp_1 = &g_sym.L;
+                                ObjHeader *hh = (ObjHeader *)AS_PTR(vv_1);
+                                int res_6 = -1;
+                                for (int i = 0; i < (int)sp_1->recs.len; i++) {
+                                  if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].real == hh)) {
+                                    res_6 = i;
+                                    break;
+                                  }
+                                }
+                                int ri = res_6;
+                                res_4 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                              }
+                            }
+                            if ((g_sym.obs_on != 0) || (res_4 != 0)) {
+                              uint32_t sh = cur->h.aux;
+                              for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                                uint32_t fsym = shape_field_sym(sh, (int)i);
+                                if (fsym != (uint32_t)SYM_META) {
+                                  const char *nm = sym_name(fsym);
+                                  if ((nm != NULL) && (nm[0] != (char)0)) {
+                                    ObjTable *tv = cur;
+                                    uint32_t iv = i;
+                                    Val fv_1 = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                                    uint8_t k = (uint8_t)((IS_PTR(fv_1) && (((ObjHeader *)AS_PTR(fv_1))->type == OBJ_CLOSURE)) ? 2 : 1);
+                                    char vb[96] = {0};
+                                    char tb[64] = {0};
+                                    Val vv_2 = (Val)fv_1;
+                                    char *vb_1 = (char *)vb;
+                                    size_t vs = (size_t)sizeof(vb);
+                                    char *tb_1 = (char *)tb;
+                                    size_t ts = (size_t)sizeof(tb);
+                                    uint8_t *ot = (uint8_t *)NULL;
+                                    uint8_t *ois = (uint8_t *)NULL;
+                                    uint32_t *osh = (uint32_t *)NULL;
+                                    vb_1[0] = (char)0;
+                                    tb_1[0] = (char)0;
+                                    if (ot != NULL) {
+                                      ot[0] = (uint8_t)val_tag(vv_2);
+                                    }
+                                    if (ois != NULL) {
+                                      ois[0] = (uint8_t)0;
+                                    }
+                                    if (osh != NULL) {
+                                      osh[0] = (uint32_t)0;
+                                    }
+                                    if (SYM_IS_U(vv_2)) {
+                                      uint16_t fid_1 = SYM_IS_U(vv_2) ? SYM_UFAC(vv_2) : (uint16_t)0;
+                                      if ((fid_1 >= (uint16_t)2) && ((size_t)fid_1 < (size_t)g_sym.ufacts.len)) {
+                                        UFact *uf_1 = &g_sym.ufacts.data[fid_1];
+                                        if (uf_1->is_str_ty != (uint8_t)0) {
+                                          snprintf(tb_1, ts, "str");
+                                        } else {
+                                          if (uf_1->has_sample != (uint8_t)0) {
+                                            snprintf(tb_1, ts, "%s", val_type_name(uf_1->sample));
+                                          } else {
+                                            if (IS_PTR(uf_1->ty) && (((ObjHeader *)AS_PTR(uf_1->ty))->type == OBJ_TABLE)) {
+                                              Val nm_1 = table_get((ObjTable *)AS_PTR(uf_1->ty), FSYM_NAME);
+                                              if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                              } else {
+                                                snprintf(tb_1, ts, "table");
+                                              }
+                                            } else {
+                                              snprintf(tb_1, ts, "any");
+                                            }
+                                          }
+                                        }
+                                      } else {
+                                        snprintf(tb_1, ts, "any");
+                                      }
+                                    } else {
+                                      if (SYM_IS_V(vv_2)) {
+                                        St *sp_1 = &g_sym.L;
+                                        int tid = (int)SYM_PAYLOAD(vv_2);
+                                        int res_6 = -1;
+                                        for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+                                          if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid)) {
+                                            res_6 = i_1;
+                                            break;
+                                          }
+                                        }
+                                        int i_1 = res_6;
+                                        if (i_1 < 0) {
+                                          vm_error("internal: symbolic object without a record");
+                                        }
+                                        Rec *r = &g_sym.L.recs.data[i_1];
+                                        if (r->kind == RK_TABLE) {
+                                          snprintf(tb_1, ts, "table");
+                                        } else {
+                                          if (r->kind == RK_GROW) {
+                                            snprintf(tb_1, ts, "array");
+                                          } else {
+                                            snprintf(tb_1, ts, "fn");
+                                          }
+                                        }
+                                      } else {
+                                        if (IS_INT(vv_2)) {
+                                          snprintf(tb_1, ts, "int");
+                                          snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_2));
+                                        } else {
+                                          if ((vv_2 == V_TRUE) || (vv_2 == V_FALSE)) {
+                                            snprintf(tb_1, ts, "bool");
+                                            snprintf(vb_1, vs, "%s", (vv_2 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                          } else {
+                                            if (vv_2 == V_NIL) {
+                                              snprintf(tb_1, ts, "nil");
+                                            } else {
+                                              if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_2))->h.aux & 255u) == GK_U8)) {
+                                                ObjGrow *g = (ObjGrow *)AS_PTR(vv_2);
+                                                if (ois != NULL) {
+                                                  ois[0] = (uint8_t)1;
+                                                }
+                                                snprintf(tb_1, ts, "str");
+                                                int n = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                                snprintf(vb_1, vs, "\"%.*s%s\"", n, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                              } else {
+                                                if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_TABLE)) {
+                                                  ObjTable *t = (ObjTable *)AS_PTR(vv_2);
+                                                  if (osh != NULL) {
+                                                    osh[0] = t->h.aux;
+                                                  }
+                                                  Val nm_1 = table_get(t, FSYM_NAME);
+                                                  if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                    snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                  } else {
+                                                    snprintf(tb_1, ts, "table");
+                                                  }
+                                                } else {
+                                                  if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_GROW)) {
+                                                    snprintf(tb_1, ts, "array");
+                                                  } else {
+                                                    if (IS_PTR(vv_2) && (((ObjHeader *)AS_PTR(vv_2))->type == OBJ_CLOSURE)) {
+                                                      ObjClosure *cl = (ObjClosure *)AS_PTR(vv_2);
+                                                      const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                      snprintf(tb_1, ts, "fn %s", nm_1);
+                                                    } else {
+                                                      if (IS_DBL(vv_2)) {
+                                                        double dv = 0.0;
+                                                        Val tmpv = vv_2;
+                                                        memcpy(&dv, &tmpv, (size_t)8);
+                                                        snprintf(tb_1, ts, "float");
+                                                        snprintf(vb_1, vs, "%g", dv);
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    char *det = (vb[0] != (char)0) ? vb : tb;
+                                    uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                                    obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                                  }
+                                }
+                              }
+                            }
+                            cur = shape_meta(cur->h.aux);
+                            hop = hop + 1;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return res;
+}
+
 static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *nxt) {
   Val o = regs[REG_T0 + d - 2];
   Val v = regs[REG_T0 + d - 1];
+  if ((g_sym.obs_on != 0) && (sym != (uint32_t)SYM_META)) {
+    Frame *fp = g_sym.fr;
+    uint64_t sp = ((fp != NULL) && (fp->proto != NULL)) ? proto_pc_span(fp->proto, fp->cur_pc) : (uint64_t)0;
+    Val ov = (Val)o;
+    uintptr_t res = (uintptr_t)0;
+    if (IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_TABLE)) {
+      res = (uintptr_t)(ObjHeader *)AS_PTR(ov);
+    } else {
+      if (SYM_IS_V(ov)) {
+        St *sp_1 = &g_sym.L;
+        int tid = (int)SYM_PAYLOAD(ov);
+        int res_1 = -1;
+        for (int i = (int)sp_1->recs.len; i-- > 0; ) {
+          if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].id == tid)) {
+            res_1 = i;
+            break;
+          }
+        }
+        int i = res_1;
+        if (i < 0) {
+          vm_error("internal: symbolic object without a record");
+        }
+        Rec *r = &g_sym.L.recs.data[i];
+        res = (r->real != NULL) ? (uintptr_t)r->real : ((uintptr_t)((uint64_t)r->id + (uint64_t)1) | (uintptr_t)(1ull << 48));
+      }
+    }
+    uintptr_t ow = res;
+    if ((ow != (uintptr_t)0) && (sp != (uint64_t)0)) {
+      obs_set_origin(ow, sym, sp);
+      Val vv = (Val)v;
+      uint64_t h = 14695981039346656037ull;
+      h = (h ^ (uint64_t)val_tag(vv)) * 1099511628211ull;
+      if (SYM_IS_U(vv)) {
+        uint16_t fid = SYM_IS_U(vv) ? SYM_UFAC(vv) : (uint16_t)0;
+        h = (h ^ ((uint64_t)fid << 16)) * 1099511628211ull;
+        if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+          UFact *uf = &g_sym.ufacts.data[fid];
+          if (uf->has_sample != (uint8_t)0) {
+            h = (h ^ (uint64_t)val_tag(uf->sample)) * 1099511628211ull;
+          }
+          if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+            h = (h ^ (uint64_t)((ObjTable *)AS_PTR(uf->ty))->h.aux) * 1099511628211ull;
+          }
+        }
+      } else {
+        if (SYM_IS_V(vv)) {
+          St *sp_1 = &g_sym.L;
+          int tid = (int)SYM_PAYLOAD(vv);
+          int res_1 = -1;
+          for (int i = (int)sp_1->recs.len; i-- > 0; ) {
+            if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].id == tid)) {
+              res_1 = i;
+              break;
+            }
+          }
+          int i = res_1;
+          if (i < 0) {
+            vm_error("internal: symbolic object without a record");
+          }
+          Rec *r = &g_sym.L.recs.data[i];
+          h = (h ^ (uint64_t)r->kind) * 1099511628211ull;
+          for (int i_1 = 0; i_1 < (int)r->f.len; i_1++) {
+            h = (h ^ (uint64_t)r->f.data[i_1].key) * 1099511628211ull;
+          }
+        } else {
+          if (IS_INT(vv)) {
+            h = (h ^ (uint64_t)AS_INT(vv)) * 1099511628211ull;
+          } else {
+            if ((vv == V_TRUE) || (vv == V_FALSE) || (vv == V_NIL)) {
+            } else {
+              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+                h = (h ^ (uint64_t)g->len) * 1099511628211ull;
+                uint8_t *gd = (uint8_t *)g->data;
+                uint32_t n = (g->len < (uint32_t)64) ? g->len : (uint32_t)64;
+                for (uint32_t i = (uint32_t)0; i < n; i++) {
+                  h = (h ^ (uint64_t)gd[i]) * 1099511628211ull;
+                }
+              } else {
+                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_TABLE)) {
+                  ObjTable *t = (ObjTable *)AS_PTR(vv);
+                  h = (h ^ (uint64_t)t->h.aux) * 1099511628211ull;
+                } else {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_CLOSURE)) {
+                    ObjClosure *cl = (ObjClosure *)AS_PTR(vv);
+                    if (cl->proto != NULL) {
+                      uint32_t h_1 = (uint32_t)2166136261.0;
+                      const char *p = cl->proto->name;
+                      while (*p != 0) {
+                        h_1 = (h_1 ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                        p = p + 1;
+                      }
+                      h = (h ^ h_1) * 1099511628211ull;
+                      if (cl->proto->dbg != NULL) {
+                        h = (h ^ cl->proto->dbg->code_hash) * 1099511628211ull;
+                      }
+                    }
+                  } else {
+                    if (IS_DBL(vv)) {
+                      h = (h ^ (uint64_t)vv) * 1099511628211ull;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      obs_set_field_fp(ow, sym, h);
+      obs_add_ref(sp, sp, sym, (uint8_t)1);
+    }
+  }
   if ((g_sym.check_mode != 0) && ((int)(SYM_IS_U(o) && (SYM_UFAC(o) == (uint16_t)UF_POISON)) != 0)) {
     Val *rp = regs;
     int dd = d;
@@ -42700,6 +45166,145 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
           res_1 = (g_sym.fr->rf->kind == RF_MAIN) ? g_globals[ka] : SYM_U((uint32_t)LOC_HEAP);
         }
         Val w_1 = res_1;
+        if (g_sym.obs_on != 0) {
+          obs_add_dep((uint8_t)1, (uint64_t)0, (uint32_t)a, obs_get_mod_env_fp((uint32_t)a));
+          uint64_t spv = (uint64_t)(((fr_1 != NULL) && (fr_1->proto != NULL)) ? proto_pc_span(fr_1->proto, fr_1->cur_pc) : (uint64_t)0);
+          Val vv = (Val)w_1;
+          if (spv != (uint64_t)0) {
+            char vb[96] = {0};
+            char tb[64] = {0};
+            uint8_t tg = (uint8_t)0;
+            uint8_t is_s = (uint8_t)0;
+            uint32_t sh = (uint32_t)0;
+            Val vv_1 = (Val)vv;
+            char *vb_1 = (char *)vb;
+            size_t vs = (size_t)sizeof(vb);
+            char *tb_1 = (char *)tb;
+            size_t ts = (size_t)sizeof(tb);
+            uint8_t *ot = (uint8_t *)&tg;
+            uint8_t *ois = (uint8_t *)&is_s;
+            uint32_t *osh = (uint32_t *)&sh;
+            vb_1[0] = (char)0;
+            tb_1[0] = (char)0;
+            if (ot != NULL) {
+              ot[0] = (uint8_t)val_tag(vv_1);
+            }
+            if (ois != NULL) {
+              ois[0] = (uint8_t)0;
+            }
+            if (osh != NULL) {
+              osh[0] = (uint32_t)0;
+            }
+            if (SYM_IS_U(vv_1)) {
+              uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+              if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                UFact *uf = &g_sym.ufacts.data[fid];
+                if (uf->is_str_ty != (uint8_t)0) {
+                  snprintf(tb_1, ts, "str");
+                } else {
+                  if (uf->has_sample != (uint8_t)0) {
+                    snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                  } else {
+                    if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                      Val nm = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                      if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8)) {
+                        snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm))->data);
+                      } else {
+                        snprintf(tb_1, ts, "table");
+                      }
+                    } else {
+                      snprintf(tb_1, ts, "any");
+                    }
+                  }
+                }
+              } else {
+                snprintf(tb_1, ts, "any");
+              }
+            } else {
+              if (SYM_IS_V(vv_1)) {
+                St *sp_1 = &g_sym.L;
+                int tid = (int)SYM_PAYLOAD(vv_1);
+                int res_2 = -1;
+                for (int i = (int)sp_1->recs.len; i-- > 0; ) {
+                  if ((sp_1->recs.data[i].kind != 0) && (sp_1->recs.data[i].id == tid)) {
+                    res_2 = i;
+                    break;
+                  }
+                }
+                int i = res_2;
+                if (i < 0) {
+                  vm_error("internal: symbolic object without a record");
+                }
+                Rec *r_1 = &g_sym.L.recs.data[i];
+                if (r_1->kind == RK_TABLE) {
+                  snprintf(tb_1, ts, "table");
+                } else {
+                  if (r_1->kind == RK_GROW) {
+                    snprintf(tb_1, ts, "array");
+                  } else {
+                    snprintf(tb_1, ts, "fn");
+                  }
+                }
+              } else {
+                if (IS_INT(vv_1)) {
+                  snprintf(tb_1, ts, "int");
+                  snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                } else {
+                  if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                    snprintf(tb_1, ts, "bool");
+                    snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                  } else {
+                    if (vv_1 == V_NIL) {
+                      snprintf(tb_1, ts, "nil");
+                    } else {
+                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                        ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                        if (ois != NULL) {
+                          ois[0] = (uint8_t)1;
+                        }
+                        snprintf(tb_1, ts, "str");
+                        int n_1 = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                        snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                      } else {
+                        if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                          ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                          if (osh != NULL) {
+                            osh[0] = t->h.aux;
+                          }
+                          Val nm = table_get(t, FSYM_NAME);
+                          if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8)) {
+                            snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm))->data);
+                          } else {
+                            snprintf(tb_1, ts, "table");
+                          }
+                        } else {
+                          if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                            snprintf(tb_1, ts, "array");
+                          } else {
+                            if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                              ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                              const char *nm = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                              snprintf(tb_1, ts, "fn %s", nm);
+                            } else {
+                              if (IS_DBL(vv_1)) {
+                                double dv = 0.0;
+                                Val tmpv = vv_1;
+                                memcpy(&dv, &tmpv, (size_t)8);
+                                snprintf(tb_1, ts, "float");
+                                snprintf(vb_1, vs, "%g", dv);
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            obs_add_fact(spv, tg, is_s, sh, (vb[0] != (char)0) ? vb : NULL, (tb[0] != (char)0) ? tb : NULL);
+          }
+        }
         if (SYM_IS_U(w_1) && (SYM_PAYLOAD(w_1) == LOC_HEAP)) {
           int cls_1 = (int)bc_info[op].cls;
           if ((int)((cls_1 != CLS_GETF) && (cls_1 != CLS_GETI)) != 0) {
@@ -43536,6 +46141,88 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
       }
       case CLS_SETG: {
         Val v = regs_1[REG_T0 + d - 1];
+        if ((g_sym.obs_on != 0) && (g_sym.fr->rf->kind == RF_MAIN)) {
+          Val vv = (Val)v;
+          uint64_t h = 14695981039346656037ull;
+          h = (h ^ (uint64_t)val_tag(vv)) * 1099511628211ull;
+          if (SYM_IS_U(vv)) {
+            uint16_t fid = SYM_IS_U(vv) ? SYM_UFAC(vv) : (uint16_t)0;
+            h = (h ^ ((uint64_t)fid << 16)) * 1099511628211ull;
+            if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+              UFact *uf = &g_sym.ufacts.data[fid];
+              if (uf->has_sample != (uint8_t)0) {
+                h = (h ^ (uint64_t)val_tag(uf->sample)) * 1099511628211ull;
+              }
+              if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                h = (h ^ (uint64_t)((ObjTable *)AS_PTR(uf->ty))->h.aux) * 1099511628211ull;
+              }
+            }
+          } else {
+            if (SYM_IS_V(vv)) {
+              St *sp = &g_sym.L;
+              int tid = (int)SYM_PAYLOAD(vv);
+              int res_1 = -1;
+              for (int i = (int)sp->recs.len; i-- > 0; ) {
+                if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].id == tid)) {
+                  res_1 = i;
+                  break;
+                }
+              }
+              int i = res_1;
+              if (i < 0) {
+                vm_error("internal: symbolic object without a record");
+              }
+              Rec *r_1 = &g_sym.L.recs.data[i];
+              h = (h ^ (uint64_t)r_1->kind) * 1099511628211ull;
+              for (int i_1 = 0; i_1 < (int)r_1->f.len; i_1++) {
+                h = (h ^ (uint64_t)r_1->f.data[i_1].key) * 1099511628211ull;
+              }
+            } else {
+              if (IS_INT(vv)) {
+                h = (h ^ (uint64_t)AS_INT(vv)) * 1099511628211ull;
+              } else {
+                if ((vv == V_TRUE) || (vv == V_FALSE) || (vv == V_NIL)) {
+                } else {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                    ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+                    h = (h ^ (uint64_t)g->len) * 1099511628211ull;
+                    uint8_t *gd = (uint8_t *)g->data;
+                    uint32_t n_1 = (g->len < (uint32_t)64) ? g->len : (uint32_t)64;
+                    for (uint32_t i = (uint32_t)0; i < n_1; i++) {
+                      h = (h ^ (uint64_t)gd[i]) * 1099511628211ull;
+                    }
+                  } else {
+                    if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_TABLE)) {
+                      ObjTable *t = (ObjTable *)AS_PTR(vv);
+                      h = (h ^ (uint64_t)t->h.aux) * 1099511628211ull;
+                    } else {
+                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_CLOSURE)) {
+                        ObjClosure *cl = (ObjClosure *)AS_PTR(vv);
+                        if (cl->proto != NULL) {
+                          uint32_t h_1 = (uint32_t)2166136261.0;
+                          const char *p = cl->proto->name;
+                          while (*p != 0) {
+                            h_1 = (h_1 ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                            p = p + 1;
+                          }
+                          h = (h ^ h_1) * 1099511628211ull;
+                          if (cl->proto->dbg != NULL) {
+                            h = (h ^ cl->proto->dbg->code_hash) * 1099511628211ull;
+                          }
+                        }
+                      } else {
+                        if (IS_DBL(vv)) {
+                          h = (h ^ (uint64_t)vv) * 1099511628211ull;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          obs_set_mod_env_fp((uint32_t)a, h);
+        }
         if (g_sym.fr->rf->kind != RF_MAIN) {
           int cls_1 = (int)bc_info[op].cls;
           if ((int)((cls_1 != CLS_GETF) && (cls_1 != CLS_GETI)) != 0) {
@@ -45480,6 +48167,656 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             int i_3 = res_3;
             if (i_3 >= 0) {
               rp->f.data[i_3].w = wv;
+            } else {
+              FldVec_push(&rp->f, (Fld){ .key = k, .w = wv });
+            }
+          }
+          regs_1[REG_T0 + d] = SYM_V((uint32_t)(uint32_t)id_1);
+        }
+        break;
+      }
+      case CLS_NEWCLO_S0: {
+        Proto *p = ((ObjClosure *)AS_PTR(q->consts[a]))->proto;
+        if ((g_sym.L.once != 0) && (g_sym.fr->rf->kind == RF_MAIN)) {
+          regs_1[REG_T0 + d] = MKPTR(closure_new_upv(p));
+        } else {
+          RecKind rk = RK_CLO;
+          ObjHeader *rl = (ObjHeader *)NULL;
+          if ((rl == NULL) && ((int)g_sym.L.recs.len >= g_sym.gc_at)) {
+            int n_1 = (int)g_sym.L.recs.len;
+            if (n_1 > 0) {
+              CStackMark mark = cstk_mark(0);
+              U8Vec mark_1 = U8Vec_new(0, n_1);
+              U8Vec_resize_zero(&mark_1, (int32_t)(int32_t)n_1);
+              IntVec stk = IntVec_new(0, 32);
+              for (int i = 0; i < n_1; i++) {
+                if (g_sym.L.recs.data[i].real != NULL) {
+                  mark_1.data[i] = (uint8_t)1;
+                  IntVec_push(&stk, i);
+                }
+              }
+              if (g_sym.regs != NULL) {
+                for (int i = 0; i < NREGS_SYM; i++) {
+                  if (SYM_IS_V(g_sym.regs[i])) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(g_sym.regs[i]);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri = res_1;
+                    if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                      mark_1.data[ri] = (uint8_t)1;
+                      IntVec_push(&stk, ri);
+                    }
+                  }
+                }
+              }
+              for (int i = 1; i < 8; i++) {
+                if (SYM_IS_V(g_sym.L.srets[i])) {
+                  St *sp = &g_sym.L;
+                  int tid = (int)SYM_PAYLOAD(g_sym.L.srets[i]);
+                  int res_1 = -1;
+                  for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                    if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                      res_1 = i_1;
+                      break;
+                    }
+                  }
+                  int ri = res_1;
+                  if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                    mark_1.data[ri] = (uint8_t)1;
+                    IntVec_push(&stk, ri);
+                  }
+                }
+              }
+              for (int i = 0; i < (int)g_sym.L.gw.len; i++) {
+                if (SYM_IS_V(g_sym.L.gw.data[i].w)) {
+                  St *sp = &g_sym.L;
+                  int tid = (int)SYM_PAYLOAD(g_sym.L.gw.data[i].w);
+                  int res_1 = -1;
+                  for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                    if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                      res_1 = i_1;
+                      break;
+                    }
+                  }
+                  int ri = res_1;
+                  if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                    mark_1.data[ri] = (uint8_t)1;
+                    IntVec_push(&stk, ri);
+                  }
+                }
+              }
+              Frame *f = g_sym.fr;
+              while (f != NULL) {
+                for (int i = 0; i < f->nslot; i++) {
+                  if (SYM_IS_V(f->fp[i])) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(f->fp[i]);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri = res_1;
+                    if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                      mark_1.data[ri] = (uint8_t)1;
+                      IntVec_push(&stk, ri);
+                    }
+                  }
+                }
+                for (int i = 0; i < NREGS_SYM; i++) {
+                  if (SYM_IS_V(f->entry.regs[i])) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(f->entry.regs[i]);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri = res_1;
+                    if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                      mark_1.data[ri] = (uint8_t)1;
+                      IntVec_push(&stk, ri);
+                    }
+                  }
+                }
+                for (int i = 0; i < 8; i++) {
+                  if (SYM_IS_V(f->args[i])) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(f->args[i]);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri = res_1;
+                    if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                      mark_1.data[ri] = (uint8_t)1;
+                      IntVec_push(&stk, ri);
+                    }
+                  }
+                }
+                if (SYM_IS_V(f->clo)) {
+                  St *sp = &g_sym.L;
+                  int tid = (int)SYM_PAYLOAD(f->clo);
+                  int res_1 = -1;
+                  for (int i = (int)sp->recs.len; i-- > 0; ) {
+                    if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].id == tid)) {
+                      res_1 = i;
+                      break;
+                    }
+                  }
+                  int ri = res_1;
+                  if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                    mark_1.data[ri] = (uint8_t)1;
+                    IntVec_push(&stk, ri);
+                  }
+                }
+                f = f->parent;
+              }
+              while (stk.len > (int32_t)0) {
+                int ri = IntVec_pop(&stk);
+                Rec *rc = &g_sym.L.recs.data[ri];
+                for (int i = 0; i < (int)rc->f.len; i++) {
+                  if (SYM_IS_V(rc->f.data[i].w)) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(rc->f.data[i].w);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri_1 = res_1;
+                    if ((ri_1 >= 0) && (mark_1.data[ri_1] == (uint8_t)0)) {
+                      mark_1.data[ri_1] = (uint8_t)1;
+                      IntVec_push(&stk, ri_1);
+                    }
+                  }
+                }
+              }
+              int kept = 0;
+              for (int i = 0; i < n_1; i++) {
+                if (mark_1.data[i] != (uint8_t)0) {
+                  if (kept != i) {
+                    g_sym.L.recs.data[kept] = g_sym.L.recs.data[i];
+                  }
+                  kept = kept + 1;
+                } else {
+                  FldVec_free(&g_sym.L.recs.data[i].f);
+                }
+              }
+              g_sym.L.recs.len = (int32_t)kept;
+              cstk_rewind(0, mark);
+            }
+            if ((int)g_sym.L.recs.len * 2 >= g_sym.gc_at) {
+              g_sym.gc_at = g_sym.gc_at * 2;
+            }
+          }
+          int id = 0;
+          if (rl != NULL) {
+            if (g_sym.inited == 0) {
+              g_sym.inited = 1;
+              g_sym.L.slots = ValVec_new(-1, 0);
+              g_sym.L.recs = RecVec_new(-1, 0);
+              g_sym.L.gw = GwVec_new(-1, 0);
+              g_sym.rfns = RFnPool_new(-1);
+              g_sym.frames = FramePool_new(-1);
+              g_sym.free_fr = NULL;
+              g_sym.oids = OidVec_new(-1, 64);
+              g_sym.ufacts = UFactVec_new(-1, 16);
+              UFact zf = {0};
+              UFactVec_push(&g_sym.ufacts, zf);
+              UFactVec_push(&g_sym.ufacts, zf);
+              g_sym.real_ids = RealIdMap_new(-1, (int32_t)64);
+              g_sym.seen = SeenMap_new(-1, (int32_t)64);
+              g_sym.rlive = 255;
+              g_sym.klive = 255;
+              g_sym.llive = ~0ULL;
+              g_sym.after_live = 255;
+              g_sym.after_reg_live = 255;
+              g_sym.gc_at = 64;
+              for (int i = 0; i < 3; i++) {
+                g_sym.tmp[i] = -1;
+                g_sym.stub_tmp[i] = -1;
+              }
+              for (int i = 0; i < 8; i++) {
+                g_sym.call_sv[i] = -1;
+                g_sym.atmp[i] = -1;
+              }
+            }
+            bool added = false;
+            int *vp = RealIdMap_get_or_put(&g_sym.real_ids, rl, g_sym.nrecid, &added);
+            if (added) {
+              g_sym.nrecid = g_sym.nrecid + 1;
+            }
+            id = vp[0];
+          } else {
+            id = g_sym.nrecid;
+            g_sym.nrecid = g_sym.nrecid + 1;
+          }
+          Rec r_1 = {0};
+          r_1.id = id;
+          r_1.kind = rk;
+          r_1.real = rl;
+          r_1.res = -1;
+          r_1.sop = -1;
+          r_1.f = FldVec_new(-1, 8);
+          RecVec_push(&g_sym.L.recs, r_1);
+          int id_1 = id;
+          St *sp = &g_sym.L;
+          int tid = (int)(uint32_t)id_1;
+          int res_1 = -1;
+          for (int i = (int)sp->recs.len; i-- > 0; ) {
+            if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].id == tid)) {
+              res_1 = i;
+              break;
+            }
+          }
+          int i = res_1;
+          if (i < 0) {
+            vm_error("internal: symbolic object without a record");
+          }
+          (&g_sym.L.recs.data[i])->proto = p;
+          St *sp_1 = &g_sym.L;
+          int tid_1 = (int)(uint32_t)id_1;
+          int res_2 = -1;
+          for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+            if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid_1)) {
+              res_2 = i_1;
+              break;
+            }
+          }
+          int i_1 = res_2;
+          if (i_1 < 0) {
+            vm_error("internal: symbolic object without a record");
+          }
+          (&g_sym.L.recs.data[i_1])->sop = 0;
+          St *sp_2 = &g_sym.L;
+          int tid_2 = (int)(uint32_t)id_1;
+          int res_3 = -1;
+          for (int i_2 = (int)sp_2->recs.len; i_2-- > 0; ) {
+            if ((sp_2->recs.data[i_2].kind != 0) && (sp_2->recs.data[i_2].id == tid_2)) {
+              res_3 = i_2;
+              break;
+            }
+          }
+          int i_2 = res_3;
+          if (i_2 < 0) {
+            vm_error("internal: symbolic object without a record");
+          }
+          int res_4 = 0;
+          for (int i_3 = g_sym.L.nsc; i_3-- > 0; ) {
+            if ((int)g_sym.L.sc_sk[i_3] == 0) {
+              res_4 = g_sym.L.sc_id[i_3];
+              break;
+            }
+          }
+          (&g_sym.L.recs.data[i_2])->scid = res_4;
+          for (uint32_t i_3 = (uint32_t)0; i_3 < (uint32_t)p->nupv; i_3++) {
+            St *sp_3 = &g_sym.L;
+            int tid_3 = (int)(uint32_t)id_1;
+            int res_5 = -1;
+            for (int i_4 = (int)sp_3->recs.len; i_4-- > 0; ) {
+              if ((sp_3->recs.data[i_4].kind != 0) && (sp_3->recs.data[i_4].id == tid_3)) {
+                res_5 = i_4;
+                break;
+              }
+            }
+            int i_4 = res_5;
+            if (i_4 < 0) {
+              vm_error("internal: symbolic object without a record");
+            }
+            Rec *rp = &g_sym.L.recs.data[i_4];
+            uint32_t k = i_3;
+            Val wv = V_NIL;
+            int res_6 = -1;
+            for (int i_5 = 0; i_5 < (int)rp->f.len; i_5++) {
+              if (rp->f.data[i_5].key == k) {
+                res_6 = i_5;
+                break;
+              }
+            }
+            int i_5 = res_6;
+            if (i_5 >= 0) {
+              rp->f.data[i_5].w = wv;
+            } else {
+              FldVec_push(&rp->f, (Fld){ .key = k, .w = wv });
+            }
+          }
+          regs_1[REG_T0 + d] = SYM_V((uint32_t)(uint32_t)id_1);
+        }
+        break;
+      }
+      case CLS_NEWCLO_S1: {
+        Proto *p = ((ObjClosure *)AS_PTR(q->consts[a]))->proto;
+        if ((g_sym.L.once != 0) && (g_sym.fr->rf->kind == RF_MAIN)) {
+          regs_1[REG_T0 + d] = MKPTR(closure_new_upv(p));
+        } else {
+          RecKind rk = RK_CLO;
+          ObjHeader *rl = (ObjHeader *)NULL;
+          if ((rl == NULL) && ((int)g_sym.L.recs.len >= g_sym.gc_at)) {
+            int n_1 = (int)g_sym.L.recs.len;
+            if (n_1 > 0) {
+              CStackMark mark = cstk_mark(0);
+              U8Vec mark_1 = U8Vec_new(0, n_1);
+              U8Vec_resize_zero(&mark_1, (int32_t)(int32_t)n_1);
+              IntVec stk = IntVec_new(0, 32);
+              for (int i = 0; i < n_1; i++) {
+                if (g_sym.L.recs.data[i].real != NULL) {
+                  mark_1.data[i] = (uint8_t)1;
+                  IntVec_push(&stk, i);
+                }
+              }
+              if (g_sym.regs != NULL) {
+                for (int i = 0; i < NREGS_SYM; i++) {
+                  if (SYM_IS_V(g_sym.regs[i])) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(g_sym.regs[i]);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri = res_1;
+                    if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                      mark_1.data[ri] = (uint8_t)1;
+                      IntVec_push(&stk, ri);
+                    }
+                  }
+                }
+              }
+              for (int i = 1; i < 8; i++) {
+                if (SYM_IS_V(g_sym.L.srets[i])) {
+                  St *sp = &g_sym.L;
+                  int tid = (int)SYM_PAYLOAD(g_sym.L.srets[i]);
+                  int res_1 = -1;
+                  for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                    if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                      res_1 = i_1;
+                      break;
+                    }
+                  }
+                  int ri = res_1;
+                  if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                    mark_1.data[ri] = (uint8_t)1;
+                    IntVec_push(&stk, ri);
+                  }
+                }
+              }
+              for (int i = 0; i < (int)g_sym.L.gw.len; i++) {
+                if (SYM_IS_V(g_sym.L.gw.data[i].w)) {
+                  St *sp = &g_sym.L;
+                  int tid = (int)SYM_PAYLOAD(g_sym.L.gw.data[i].w);
+                  int res_1 = -1;
+                  for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                    if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                      res_1 = i_1;
+                      break;
+                    }
+                  }
+                  int ri = res_1;
+                  if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                    mark_1.data[ri] = (uint8_t)1;
+                    IntVec_push(&stk, ri);
+                  }
+                }
+              }
+              Frame *f = g_sym.fr;
+              while (f != NULL) {
+                for (int i = 0; i < f->nslot; i++) {
+                  if (SYM_IS_V(f->fp[i])) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(f->fp[i]);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri = res_1;
+                    if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                      mark_1.data[ri] = (uint8_t)1;
+                      IntVec_push(&stk, ri);
+                    }
+                  }
+                }
+                for (int i = 0; i < NREGS_SYM; i++) {
+                  if (SYM_IS_V(f->entry.regs[i])) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(f->entry.regs[i]);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri = res_1;
+                    if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                      mark_1.data[ri] = (uint8_t)1;
+                      IntVec_push(&stk, ri);
+                    }
+                  }
+                }
+                for (int i = 0; i < 8; i++) {
+                  if (SYM_IS_V(f->args[i])) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(f->args[i]);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri = res_1;
+                    if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                      mark_1.data[ri] = (uint8_t)1;
+                      IntVec_push(&stk, ri);
+                    }
+                  }
+                }
+                if (SYM_IS_V(f->clo)) {
+                  St *sp = &g_sym.L;
+                  int tid = (int)SYM_PAYLOAD(f->clo);
+                  int res_1 = -1;
+                  for (int i = (int)sp->recs.len; i-- > 0; ) {
+                    if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].id == tid)) {
+                      res_1 = i;
+                      break;
+                    }
+                  }
+                  int ri = res_1;
+                  if ((ri >= 0) && (mark_1.data[ri] == (uint8_t)0)) {
+                    mark_1.data[ri] = (uint8_t)1;
+                    IntVec_push(&stk, ri);
+                  }
+                }
+                f = f->parent;
+              }
+              while (stk.len > (int32_t)0) {
+                int ri = IntVec_pop(&stk);
+                Rec *rc = &g_sym.L.recs.data[ri];
+                for (int i = 0; i < (int)rc->f.len; i++) {
+                  if (SYM_IS_V(rc->f.data[i].w)) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(rc->f.data[i].w);
+                    int res_1 = -1;
+                    for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                      if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                        res_1 = i_1;
+                        break;
+                      }
+                    }
+                    int ri_1 = res_1;
+                    if ((ri_1 >= 0) && (mark_1.data[ri_1] == (uint8_t)0)) {
+                      mark_1.data[ri_1] = (uint8_t)1;
+                      IntVec_push(&stk, ri_1);
+                    }
+                  }
+                }
+              }
+              int kept = 0;
+              for (int i = 0; i < n_1; i++) {
+                if (mark_1.data[i] != (uint8_t)0) {
+                  if (kept != i) {
+                    g_sym.L.recs.data[kept] = g_sym.L.recs.data[i];
+                  }
+                  kept = kept + 1;
+                } else {
+                  FldVec_free(&g_sym.L.recs.data[i].f);
+                }
+              }
+              g_sym.L.recs.len = (int32_t)kept;
+              cstk_rewind(0, mark);
+            }
+            if ((int)g_sym.L.recs.len * 2 >= g_sym.gc_at) {
+              g_sym.gc_at = g_sym.gc_at * 2;
+            }
+          }
+          int id = 0;
+          if (rl != NULL) {
+            if (g_sym.inited == 0) {
+              g_sym.inited = 1;
+              g_sym.L.slots = ValVec_new(-1, 0);
+              g_sym.L.recs = RecVec_new(-1, 0);
+              g_sym.L.gw = GwVec_new(-1, 0);
+              g_sym.rfns = RFnPool_new(-1);
+              g_sym.frames = FramePool_new(-1);
+              g_sym.free_fr = NULL;
+              g_sym.oids = OidVec_new(-1, 64);
+              g_sym.ufacts = UFactVec_new(-1, 16);
+              UFact zf = {0};
+              UFactVec_push(&g_sym.ufacts, zf);
+              UFactVec_push(&g_sym.ufacts, zf);
+              g_sym.real_ids = RealIdMap_new(-1, (int32_t)64);
+              g_sym.seen = SeenMap_new(-1, (int32_t)64);
+              g_sym.rlive = 255;
+              g_sym.klive = 255;
+              g_sym.llive = ~0ULL;
+              g_sym.after_live = 255;
+              g_sym.after_reg_live = 255;
+              g_sym.gc_at = 64;
+              for (int i = 0; i < 3; i++) {
+                g_sym.tmp[i] = -1;
+                g_sym.stub_tmp[i] = -1;
+              }
+              for (int i = 0; i < 8; i++) {
+                g_sym.call_sv[i] = -1;
+                g_sym.atmp[i] = -1;
+              }
+            }
+            bool added = false;
+            int *vp = RealIdMap_get_or_put(&g_sym.real_ids, rl, g_sym.nrecid, &added);
+            if (added) {
+              g_sym.nrecid = g_sym.nrecid + 1;
+            }
+            id = vp[0];
+          } else {
+            id = g_sym.nrecid;
+            g_sym.nrecid = g_sym.nrecid + 1;
+          }
+          Rec r_1 = {0};
+          r_1.id = id;
+          r_1.kind = rk;
+          r_1.real = rl;
+          r_1.res = -1;
+          r_1.sop = -1;
+          r_1.f = FldVec_new(-1, 8);
+          RecVec_push(&g_sym.L.recs, r_1);
+          int id_1 = id;
+          St *sp = &g_sym.L;
+          int tid = (int)(uint32_t)id_1;
+          int res_1 = -1;
+          for (int i = (int)sp->recs.len; i-- > 0; ) {
+            if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].id == tid)) {
+              res_1 = i;
+              break;
+            }
+          }
+          int i = res_1;
+          if (i < 0) {
+            vm_error("internal: symbolic object without a record");
+          }
+          (&g_sym.L.recs.data[i])->proto = p;
+          St *sp_1 = &g_sym.L;
+          int tid_1 = (int)(uint32_t)id_1;
+          int res_2 = -1;
+          for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+            if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid_1)) {
+              res_2 = i_1;
+              break;
+            }
+          }
+          int i_1 = res_2;
+          if (i_1 < 0) {
+            vm_error("internal: symbolic object without a record");
+          }
+          (&g_sym.L.recs.data[i_1])->sop = 1;
+          St *sp_2 = &g_sym.L;
+          int tid_2 = (int)(uint32_t)id_1;
+          int res_3 = -1;
+          for (int i_2 = (int)sp_2->recs.len; i_2-- > 0; ) {
+            if ((sp_2->recs.data[i_2].kind != 0) && (sp_2->recs.data[i_2].id == tid_2)) {
+              res_3 = i_2;
+              break;
+            }
+          }
+          int i_2 = res_3;
+          if (i_2 < 0) {
+            vm_error("internal: symbolic object without a record");
+          }
+          int res_4 = 0;
+          for (int i_3 = g_sym.L.nsc; i_3-- > 0; ) {
+            if ((int)g_sym.L.sc_sk[i_3] == 1) {
+              res_4 = g_sym.L.sc_id[i_3];
+              break;
+            }
+          }
+          (&g_sym.L.recs.data[i_2])->scid = res_4;
+          for (uint32_t i_3 = (uint32_t)0; i_3 < (uint32_t)p->nupv; i_3++) {
+            St *sp_3 = &g_sym.L;
+            int tid_3 = (int)(uint32_t)id_1;
+            int res_5 = -1;
+            for (int i_4 = (int)sp_3->recs.len; i_4-- > 0; ) {
+              if ((sp_3->recs.data[i_4].kind != 0) && (sp_3->recs.data[i_4].id == tid_3)) {
+                res_5 = i_4;
+                break;
+              }
+            }
+            int i_4 = res_5;
+            if (i_4 < 0) {
+              vm_error("internal: symbolic object without a record");
+            }
+            Rec *rp = &g_sym.L.recs.data[i_4];
+            uint32_t k = i_3;
+            Val wv = V_NIL;
+            int res_6 = -1;
+            for (int i_5 = 0; i_5 < (int)rp->f.len; i_5++) {
+              if (rp->f.data[i_5].key == k) {
+                res_6 = i_5;
+                break;
+              }
+            }
+            int i_5 = res_6;
+            if (i_5 >= 0) {
+              rp->f.data[i_5].w = wv;
             } else {
               FldVec_push(&rp->f, (Fld){ .key = k, .w = wv });
             }
@@ -50940,6 +54277,13 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
       case CLS_CHECK: {
         Val v = regs_1[REG_T0 + d - 2];
         Val ty = regs_1[REG_T0 + d - 1];
+        if ((g_sym.obs_on != 0) && IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE)) {
+          Val exp_nm = table_get((ObjTable *)AS_PTR(ty), FSYM_NAME);
+          if (IS_PTR(exp_nm) && (((ObjHeader *)AS_PTR(exp_nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(exp_nm))->h.aux & 255u) == GK_U8)) {
+            Frame *fp_1 = g_sym.fr;
+            obs_add_fact(((fp_1 != NULL) && (fp_1->proto != NULL)) ? proto_pc_span(fp_1->proto, fp_1->cur_pc) : (uint64_t)0, (uint8_t)0, (uint8_t)0, (uint32_t)0, NULL, (const char *)((ObjGrow *)AS_PTR(exp_nm))->data);
+          }
+        }
         int done = 0;
         if ((g_sym.check_mode != 0) && (((int)(SYM_IS_U(v) && (SYM_UFAC(v) == (uint16_t)UF_POISON)) != 0) || ((int)(SYM_IS_U(ty) && (SYM_UFAC(ty) == (uint16_t)UF_POISON)) != 0))) {
           for (int i = d; i-- > (d - 2); ) {
@@ -53619,6 +56963,13 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
       case CLS_IS: {
         Val v = regs_1[REG_T0 + d - 2];
         Val ty = regs_1[REG_T0 + d - 1];
+        if ((g_sym.obs_on != 0) && IS_PTR(ty) && (((ObjHeader *)AS_PTR(ty))->type == OBJ_TABLE)) {
+          Val exp_nm = table_get((ObjTable *)AS_PTR(ty), FSYM_NAME);
+          if (IS_PTR(exp_nm) && (((ObjHeader *)AS_PTR(exp_nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(exp_nm))->h.aux & 255u) == GK_U8)) {
+            Frame *fp_1 = g_sym.fr;
+            obs_add_fact(((fp_1 != NULL) && (fp_1->proto != NULL)) ? proto_pc_span(fp_1->proto, fp_1->cur_pc) : (uint64_t)0, (uint8_t)0, (uint8_t)0, (uint32_t)0, NULL, (const char *)((ObjGrow *)AS_PTR(exp_nm))->data);
+          }
+        }
         int done = 0;
         if ((g_sym.check_mode != 0) && (((int)(SYM_IS_U(v) && (SYM_UFAC(v) == (uint16_t)UF_POISON)) != 0) || ((int)(SYM_IS_U(ty) && (SYM_UFAC(ty) == (uint16_t)UF_POISON)) != 0))) {
           for (int i = d; i-- > (d - 2); ) {
@@ -58500,6 +61851,1941 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
         break;
       }
       case CLS_HOLE: {
+        if (g_sym.obs_on != 0) {
+          uint64_t hpv = (uint64_t)(((fr_1 != NULL) && (fr_1->proto != NULL)) ? proto_pc_span(fr_1->proto, fr_1->cur_pc) : (uint64_t)0);
+          uint8_t hkv = (uint8_t)(uint8_t)a;
+          Val ov = (Val)regs_1[REG_T0 + d - 1];
+          if (hpv != (uint64_t)0) {
+            if (IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_TABLE)) {
+              ObjTable *t = (ObjTable *)AS_PTR(ov);
+              uint64_t hpv_1 = (uint64_t)hpv;
+              uint8_t hkv_1 = (uint8_t)hkv;
+              ObjTable *cur = t;
+              int hop = 0;
+              while ((hop < 4) && (cur != NULL)) {
+                Val vv = MKPTR(cur);
+                int res_1 = 1;
+                int res_2 = 0;
+                if (IS_PTR(vv)) {
+                  ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                    res_2 = 0;
+                  } else {
+                    if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
+                      res_2 = 0;
+                    } else {
+                      if (h->type == OBJ_CLOSURE) {
+                        res_2 = (int)(h->aux != 0);
+                      } else {
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_2 = 0;
+                        } else {
+                          res_2 = 1;
+                        }
+                      }
+                    }
+                  }
+                }
+                if (res_2 != 0) {
+                  if (g_sym.fr->rf->kind != RF_MAIN) {
+                    res_1 = 0;
+                  } else {
+                    St *sp = &g_sym.L;
+                    ObjHeader *hh = (ObjHeader *)AS_PTR(vv);
+                    int res_3 = -1;
+                    for (int i = 0; i < (int)sp->recs.len; i++) {
+                      if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].real == hh)) {
+                        res_3 = i;
+                        break;
+                      }
+                    }
+                    int ri = res_3;
+                    res_1 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                  }
+                }
+                if ((g_sym.obs_on != 0) || (res_1 != 0)) {
+                  uint32_t sh = cur->h.aux;
+                  for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                    uint32_t fsym = shape_field_sym(sh, (int)i);
+                    if (fsym != (uint32_t)SYM_META) {
+                      const char *nm = sym_name(fsym);
+                      if ((nm != NULL) && (nm[0] != (char)0)) {
+                        ObjTable *tv = cur;
+                        uint32_t iv = i;
+                        Val fv = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                        uint8_t k = (uint8_t)((IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_CLOSURE)) ? 2 : 1);
+                        char vb[96] = {0};
+                        char tb[64] = {0};
+                        Val vv_1 = (Val)fv;
+                        char *vb_1 = (char *)vb;
+                        size_t vs = (size_t)sizeof(vb);
+                        char *tb_1 = (char *)tb;
+                        size_t ts = (size_t)sizeof(tb);
+                        uint8_t *ot = (uint8_t *)NULL;
+                        uint8_t *ois = (uint8_t *)NULL;
+                        uint32_t *osh = (uint32_t *)NULL;
+                        vb_1[0] = (char)0;
+                        tb_1[0] = (char)0;
+                        if (ot != NULL) {
+                          ot[0] = (uint8_t)val_tag(vv_1);
+                        }
+                        if (ois != NULL) {
+                          ois[0] = (uint8_t)0;
+                        }
+                        if (osh != NULL) {
+                          osh[0] = (uint32_t)0;
+                        }
+                        if (SYM_IS_U(vv_1)) {
+                          uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                          if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                            UFact *uf = &g_sym.ufacts.data[fid];
+                            if (uf->is_str_ty != (uint8_t)0) {
+                              snprintf(tb_1, ts, "str");
+                            } else {
+                              if (uf->has_sample != (uint8_t)0) {
+                                snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                              } else {
+                                if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                  Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                  if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                    snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                  } else {
+                                    snprintf(tb_1, ts, "table");
+                                  }
+                                } else {
+                                  snprintf(tb_1, ts, "any");
+                                }
+                              }
+                            }
+                          } else {
+                            snprintf(tb_1, ts, "any");
+                          }
+                        } else {
+                          if (SYM_IS_V(vv_1)) {
+                            St *sp = &g_sym.L;
+                            int tid = (int)SYM_PAYLOAD(vv_1);
+                            int res_3 = -1;
+                            for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                              if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                                res_3 = i_1;
+                                break;
+                              }
+                            }
+                            int i_1 = res_3;
+                            if (i_1 < 0) {
+                              vm_error("internal: symbolic object without a record");
+                            }
+                            Rec *r_1 = &g_sym.L.recs.data[i_1];
+                            if (r_1->kind == RK_TABLE) {
+                              snprintf(tb_1, ts, "table");
+                            } else {
+                              if (r_1->kind == RK_GROW) {
+                                snprintf(tb_1, ts, "array");
+                              } else {
+                                snprintf(tb_1, ts, "fn");
+                              }
+                            }
+                          } else {
+                            if (IS_INT(vv_1)) {
+                              snprintf(tb_1, ts, "int");
+                              snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                            } else {
+                              if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                                snprintf(tb_1, ts, "bool");
+                                snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                              } else {
+                                if (vv_1 == V_NIL) {
+                                  snprintf(tb_1, ts, "nil");
+                                } else {
+                                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                    ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                                    if (ois != NULL) {
+                                      ois[0] = (uint8_t)1;
+                                    }
+                                    snprintf(tb_1, ts, "str");
+                                    int n_1 = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                    snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                  } else {
+                                    if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                      ObjTable *t_1 = (ObjTable *)AS_PTR(vv_1);
+                                      if (osh != NULL) {
+                                        osh[0] = t_1->h.aux;
+                                      }
+                                      Val nm_1 = table_get(t_1, FSYM_NAME);
+                                      if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                        snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                      } else {
+                                        snprintf(tb_1, ts, "table");
+                                      }
+                                    } else {
+                                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                        snprintf(tb_1, ts, "array");
+                                      } else {
+                                        if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                          ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                          const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                          snprintf(tb_1, ts, "fn %s", nm_1);
+                                        } else {
+                                          if (IS_DBL(vv_1)) {
+                                            double dv = 0.0;
+                                            Val tmpv = vv_1;
+                                            memcpy(&dv, &tmpv, (size_t)8);
+                                            snprintf(tb_1, ts, "float");
+                                            snprintf(vb_1, vs, "%g", dv);
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                        char *det = (vb[0] != (char)0) ? vb : tb;
+                        uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                        obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                      }
+                    }
+                  }
+                }
+                cur = shape_meta(cur->h.aux);
+                hop = hop + 1;
+              }
+              St *sp = &g_sym.L;
+              ObjHeader *hh = (ObjHeader *)AS_PTR(ov);
+              int res_1 = -1;
+              for (int i = 0; i < (int)sp->recs.len; i++) {
+                if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].real == hh)) {
+                  res_1 = i;
+                  break;
+                }
+              }
+              int ri = res_1;
+              if (ri >= 0) {
+                Rec *rr = &g_sym.L.recs.data[ri];
+                for (int i = 0; i < (int)rr->f.len; i++) {
+                  uint32_t fsym = rr->f.data[i].key;
+                  if (fsym != (uint32_t)SYM_META) {
+                    const char *nm = sym_name(fsym);
+                    if ((nm != NULL) && (nm[0] != (char)0)) {
+                      char vb[96] = {0};
+                      char tb[64] = {0};
+                      Val vv = (Val)rr->f.data[i].w;
+                      char *vb_1 = (char *)vb;
+                      size_t vs = (size_t)sizeof(vb);
+                      char *tb_1 = (char *)tb;
+                      size_t ts = (size_t)sizeof(tb);
+                      uint8_t *ot = (uint8_t *)NULL;
+                      uint8_t *ois = (uint8_t *)NULL;
+                      uint32_t *osh = (uint32_t *)NULL;
+                      vb_1[0] = (char)0;
+                      tb_1[0] = (char)0;
+                      if (ot != NULL) {
+                        ot[0] = (uint8_t)val_tag(vv);
+                      }
+                      if (ois != NULL) {
+                        ois[0] = (uint8_t)0;
+                      }
+                      if (osh != NULL) {
+                        osh[0] = (uint32_t)0;
+                      }
+                      if (SYM_IS_U(vv)) {
+                        uint16_t fid = SYM_IS_U(vv) ? SYM_UFAC(vv) : (uint16_t)0;
+                        if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                          UFact *uf = &g_sym.ufacts.data[fid];
+                          if (uf->is_str_ty != (uint8_t)0) {
+                            snprintf(tb_1, ts, "str");
+                          } else {
+                            if (uf->has_sample != (uint8_t)0) {
+                              snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                            } else {
+                              if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                  snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                } else {
+                                  snprintf(tb_1, ts, "table");
+                                }
+                              } else {
+                                snprintf(tb_1, ts, "any");
+                              }
+                            }
+                          }
+                        } else {
+                          snprintf(tb_1, ts, "any");
+                        }
+                      } else {
+                        if (SYM_IS_V(vv)) {
+                          St *sp_1 = &g_sym.L;
+                          int tid = (int)SYM_PAYLOAD(vv);
+                          int res_2 = -1;
+                          for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+                            if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid)) {
+                              res_2 = i_1;
+                              break;
+                            }
+                          }
+                          int i_1 = res_2;
+                          if (i_1 < 0) {
+                            vm_error("internal: symbolic object without a record");
+                          }
+                          Rec *r_1 = &g_sym.L.recs.data[i_1];
+                          if (r_1->kind == RK_TABLE) {
+                            snprintf(tb_1, ts, "table");
+                          } else {
+                            if (r_1->kind == RK_GROW) {
+                              snprintf(tb_1, ts, "array");
+                            } else {
+                              snprintf(tb_1, ts, "fn");
+                            }
+                          }
+                        } else {
+                          if (IS_INT(vv)) {
+                            snprintf(tb_1, ts, "int");
+                            snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv));
+                          } else {
+                            if ((vv == V_TRUE) || (vv == V_FALSE)) {
+                              snprintf(tb_1, ts, "bool");
+                              snprintf(vb_1, vs, "%s", (vv == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                            } else {
+                              if (vv == V_NIL) {
+                                snprintf(tb_1, ts, "nil");
+                              } else {
+                                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                                  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+                                  if (ois != NULL) {
+                                    ois[0] = (uint8_t)1;
+                                  }
+                                  snprintf(tb_1, ts, "str");
+                                  int n_1 = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                  snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                } else {
+                                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_TABLE)) {
+                                    ObjTable *t_1 = (ObjTable *)AS_PTR(vv);
+                                    if (osh != NULL) {
+                                      osh[0] = t_1->h.aux;
+                                    }
+                                    Val nm_1 = table_get(t_1, FSYM_NAME);
+                                    if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                      snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                    } else {
+                                      snprintf(tb_1, ts, "table");
+                                    }
+                                  } else {
+                                    if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW)) {
+                                      snprintf(tb_1, ts, "array");
+                                    } else {
+                                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_CLOSURE)) {
+                                        ObjClosure *cl = (ObjClosure *)AS_PTR(vv);
+                                        const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                        snprintf(tb_1, ts, "fn %s", nm_1);
+                                      } else {
+                                        if (IS_DBL(vv)) {
+                                          double dv = 0.0;
+                                          Val tmpv = vv;
+                                          memcpy(&dv, &tmpv, (size_t)8);
+                                          snprintf(tb_1, ts, "float");
+                                          snprintf(vb_1, vs, "%g", dv);
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                      obs_add_hole_item(hpv, hkv, nm, (uint8_t)((IS_PTR(rr->f.data[i].w) && (((ObjHeader *)AS_PTR(rr->f.data[i].w))->type == OBJ_CLOSURE)) ? 2 : 1), (vb[0] != (char)0) ? vb : tb, obs_get_origin((uintptr_t)t, fsym));
+                    }
+                  }
+                }
+              }
+            } else {
+              if (IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ov))->h.aux & 255u) == GK_U8)) {
+                if (g_string_meta != NULL) {
+                  uint64_t hpv_1 = (uint64_t)hpv;
+                  uint8_t hkv_1 = (uint8_t)hkv;
+                  ObjTable *cur = g_string_meta;
+                  int hop = 0;
+                  while ((hop < 2) && (cur != NULL)) {
+                    Val vv = MKPTR(cur);
+                    int res_1 = 1;
+                    int res_2 = 0;
+                    if (IS_PTR(vv)) {
+                      ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+                      if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                        res_2 = 0;
+                      } else {
+                        if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
+                          res_2 = 0;
+                        } else {
+                          if (h->type == OBJ_CLOSURE) {
+                            res_2 = (int)(h->aux != 0);
+                          } else {
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_2 = 0;
+                            } else {
+                              res_2 = 1;
+                            }
+                          }
+                        }
+                      }
+                    }
+                    if (res_2 != 0) {
+                      if (g_sym.fr->rf->kind != RF_MAIN) {
+                        res_1 = 0;
+                      } else {
+                        St *sp = &g_sym.L;
+                        ObjHeader *hh = (ObjHeader *)AS_PTR(vv);
+                        int res_3 = -1;
+                        for (int i = 0; i < (int)sp->recs.len; i++) {
+                          if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].real == hh)) {
+                            res_3 = i;
+                            break;
+                          }
+                        }
+                        int ri = res_3;
+                        res_1 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                      }
+                    }
+                    if ((g_sym.obs_on != 0) || (res_1 != 0)) {
+                      uint32_t sh = cur->h.aux;
+                      for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                        uint32_t fsym = shape_field_sym(sh, (int)i);
+                        if (fsym != (uint32_t)SYM_META) {
+                          const char *nm = sym_name(fsym);
+                          if ((nm != NULL) && (nm[0] != (char)0)) {
+                            ObjTable *tv = cur;
+                            uint32_t iv = i;
+                            Val fv = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                            uint8_t k = (uint8_t)((IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_CLOSURE)) ? 2 : 1);
+                            char vb[96] = {0};
+                            char tb[64] = {0};
+                            Val vv_1 = (Val)fv;
+                            char *vb_1 = (char *)vb;
+                            size_t vs = (size_t)sizeof(vb);
+                            char *tb_1 = (char *)tb;
+                            size_t ts = (size_t)sizeof(tb);
+                            uint8_t *ot = (uint8_t *)NULL;
+                            uint8_t *ois = (uint8_t *)NULL;
+                            uint32_t *osh = (uint32_t *)NULL;
+                            vb_1[0] = (char)0;
+                            tb_1[0] = (char)0;
+                            if (ot != NULL) {
+                              ot[0] = (uint8_t)val_tag(vv_1);
+                            }
+                            if (ois != NULL) {
+                              ois[0] = (uint8_t)0;
+                            }
+                            if (osh != NULL) {
+                              osh[0] = (uint32_t)0;
+                            }
+                            if (SYM_IS_U(vv_1)) {
+                              uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                              if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                UFact *uf = &g_sym.ufacts.data[fid];
+                                if (uf->is_str_ty != (uint8_t)0) {
+                                  snprintf(tb_1, ts, "str");
+                                } else {
+                                  if (uf->has_sample != (uint8_t)0) {
+                                    snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                  } else {
+                                    if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                      Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                      if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                        snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                      } else {
+                                        snprintf(tb_1, ts, "table");
+                                      }
+                                    } else {
+                                      snprintf(tb_1, ts, "any");
+                                    }
+                                  }
+                                }
+                              } else {
+                                snprintf(tb_1, ts, "any");
+                              }
+                            } else {
+                              if (SYM_IS_V(vv_1)) {
+                                St *sp = &g_sym.L;
+                                int tid = (int)SYM_PAYLOAD(vv_1);
+                                int res_3 = -1;
+                                for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                                  if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                                    res_3 = i_1;
+                                    break;
+                                  }
+                                }
+                                int i_1 = res_3;
+                                if (i_1 < 0) {
+                                  vm_error("internal: symbolic object without a record");
+                                }
+                                Rec *r_1 = &g_sym.L.recs.data[i_1];
+                                if (r_1->kind == RK_TABLE) {
+                                  snprintf(tb_1, ts, "table");
+                                } else {
+                                  if (r_1->kind == RK_GROW) {
+                                    snprintf(tb_1, ts, "array");
+                                  } else {
+                                    snprintf(tb_1, ts, "fn");
+                                  }
+                                }
+                              } else {
+                                if (IS_INT(vv_1)) {
+                                  snprintf(tb_1, ts, "int");
+                                  snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                                } else {
+                                  if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                                    snprintf(tb_1, ts, "bool");
+                                    snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                  } else {
+                                    if (vv_1 == V_NIL) {
+                                      snprintf(tb_1, ts, "nil");
+                                    } else {
+                                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                        ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                                        if (ois != NULL) {
+                                          ois[0] = (uint8_t)1;
+                                        }
+                                        snprintf(tb_1, ts, "str");
+                                        int n_1 = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                        snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                      } else {
+                                        if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                          ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                                          if (osh != NULL) {
+                                            osh[0] = t->h.aux;
+                                          }
+                                          Val nm_1 = table_get(t, FSYM_NAME);
+                                          if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                            snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                          } else {
+                                            snprintf(tb_1, ts, "table");
+                                          }
+                                        } else {
+                                          if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                            snprintf(tb_1, ts, "array");
+                                          } else {
+                                            if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                              ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                              const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                              snprintf(tb_1, ts, "fn %s", nm_1);
+                                            } else {
+                                              if (IS_DBL(vv_1)) {
+                                                double dv = 0.0;
+                                                Val tmpv = vv_1;
+                                                memcpy(&dv, &tmpv, (size_t)8);
+                                                snprintf(tb_1, ts, "float");
+                                                snprintf(vb_1, vs, "%g", dv);
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                            char *det = (vb[0] != (char)0) ? vb : tb;
+                            uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                            obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                          }
+                        }
+                      }
+                    }
+                    cur = shape_meta(cur->h.aux);
+                    hop = hop + 1;
+                  }
+                }
+              } else {
+                if (IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_GROW)) {
+                  ObjGrow *g = (ObjGrow *)AS_PTR(ov);
+                  if (g->meta != NULL) {
+                    uint64_t hpv_1 = (uint64_t)hpv;
+                    uint8_t hkv_1 = (uint8_t)hkv;
+                    ObjTable *cur = g->meta;
+                    int hop = 0;
+                    while ((hop < 4) && (cur != NULL)) {
+                      Val vv = MKPTR(cur);
+                      int res_1 = 1;
+                      int res_2 = 0;
+                      if (IS_PTR(vv)) {
+                        ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+                        if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                          res_2 = 0;
+                        } else {
+                          if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
+                            res_2 = 0;
+                          } else {
+                            if (h->type == OBJ_CLOSURE) {
+                              res_2 = (int)(h->aux != 0);
+                            } else {
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_2 = 0;
+                              } else {
+                                res_2 = 1;
+                              }
+                            }
+                          }
+                        }
+                      }
+                      if (res_2 != 0) {
+                        if (g_sym.fr->rf->kind != RF_MAIN) {
+                          res_1 = 0;
+                        } else {
+                          St *sp = &g_sym.L;
+                          ObjHeader *hh = (ObjHeader *)AS_PTR(vv);
+                          int res_3 = -1;
+                          for (int i = 0; i < (int)sp->recs.len; i++) {
+                            if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].real == hh)) {
+                              res_3 = i;
+                              break;
+                            }
+                          }
+                          int ri = res_3;
+                          res_1 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                        }
+                      }
+                      if ((g_sym.obs_on != 0) || (res_1 != 0)) {
+                        uint32_t sh = cur->h.aux;
+                        for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                          uint32_t fsym = shape_field_sym(sh, (int)i);
+                          if (fsym != (uint32_t)SYM_META) {
+                            const char *nm = sym_name(fsym);
+                            if ((nm != NULL) && (nm[0] != (char)0)) {
+                              ObjTable *tv = cur;
+                              uint32_t iv = i;
+                              Val fv = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                              uint8_t k = (uint8_t)((IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_CLOSURE)) ? 2 : 1);
+                              char vb[96] = {0};
+                              char tb[64] = {0};
+                              Val vv_1 = (Val)fv;
+                              char *vb_1 = (char *)vb;
+                              size_t vs = (size_t)sizeof(vb);
+                              char *tb_1 = (char *)tb;
+                              size_t ts = (size_t)sizeof(tb);
+                              uint8_t *ot = (uint8_t *)NULL;
+                              uint8_t *ois = (uint8_t *)NULL;
+                              uint32_t *osh = (uint32_t *)NULL;
+                              vb_1[0] = (char)0;
+                              tb_1[0] = (char)0;
+                              if (ot != NULL) {
+                                ot[0] = (uint8_t)val_tag(vv_1);
+                              }
+                              if (ois != NULL) {
+                                ois[0] = (uint8_t)0;
+                              }
+                              if (osh != NULL) {
+                                osh[0] = (uint32_t)0;
+                              }
+                              if (SYM_IS_U(vv_1)) {
+                                uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                                if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                  UFact *uf = &g_sym.ufacts.data[fid];
+                                  if (uf->is_str_ty != (uint8_t)0) {
+                                    snprintf(tb_1, ts, "str");
+                                  } else {
+                                    if (uf->has_sample != (uint8_t)0) {
+                                      snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                    } else {
+                                      if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                        Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                        if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                          snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                        } else {
+                                          snprintf(tb_1, ts, "table");
+                                        }
+                                      } else {
+                                        snprintf(tb_1, ts, "any");
+                                      }
+                                    }
+                                  }
+                                } else {
+                                  snprintf(tb_1, ts, "any");
+                                }
+                              } else {
+                                if (SYM_IS_V(vv_1)) {
+                                  St *sp = &g_sym.L;
+                                  int tid = (int)SYM_PAYLOAD(vv_1);
+                                  int res_3 = -1;
+                                  for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                                    if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                                      res_3 = i_1;
+                                      break;
+                                    }
+                                  }
+                                  int i_1 = res_3;
+                                  if (i_1 < 0) {
+                                    vm_error("internal: symbolic object without a record");
+                                  }
+                                  Rec *r_1 = &g_sym.L.recs.data[i_1];
+                                  if (r_1->kind == RK_TABLE) {
+                                    snprintf(tb_1, ts, "table");
+                                  } else {
+                                    if (r_1->kind == RK_GROW) {
+                                      snprintf(tb_1, ts, "array");
+                                    } else {
+                                      snprintf(tb_1, ts, "fn");
+                                    }
+                                  }
+                                } else {
+                                  if (IS_INT(vv_1)) {
+                                    snprintf(tb_1, ts, "int");
+                                    snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                                  } else {
+                                    if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                                      snprintf(tb_1, ts, "bool");
+                                      snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                    } else {
+                                      if (vv_1 == V_NIL) {
+                                        snprintf(tb_1, ts, "nil");
+                                      } else {
+                                        if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                          ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
+                                          if (ois != NULL) {
+                                            ois[0] = (uint8_t)1;
+                                          }
+                                          snprintf(tb_1, ts, "str");
+                                          int n_1 = (g_1->len < (uint32_t)40) ? (int)g_1->len : 40;
+                                          snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g_1->data, (g_1->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                        } else {
+                                          if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                            ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                                            if (osh != NULL) {
+                                              osh[0] = t->h.aux;
+                                            }
+                                            Val nm_1 = table_get(t, FSYM_NAME);
+                                            if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                              snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                            } else {
+                                              snprintf(tb_1, ts, "table");
+                                            }
+                                          } else {
+                                            if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                              snprintf(tb_1, ts, "array");
+                                            } else {
+                                              if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                                ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                                const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                snprintf(tb_1, ts, "fn %s", nm_1);
+                                              } else {
+                                                if (IS_DBL(vv_1)) {
+                                                  double dv = 0.0;
+                                                  Val tmpv = vv_1;
+                                                  memcpy(&dv, &tmpv, (size_t)8);
+                                                  snprintf(tb_1, ts, "float");
+                                                  snprintf(vb_1, vs, "%g", dv);
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                              char *det = (vb[0] != (char)0) ? vb : tb;
+                              uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                              obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                            }
+                          }
+                        }
+                      }
+                      cur = shape_meta(cur->h.aux);
+                      hop = hop + 1;
+                    }
+                  }
+                  if (g_grow_ns != NULL) {
+                    uint64_t hpv_1 = (uint64_t)hpv;
+                    uint8_t hkv_1 = (uint8_t)hkv;
+                    ObjTable *cur = g_grow_ns;
+                    int hop = 0;
+                    while ((hop < 2) && (cur != NULL)) {
+                      Val vv = MKPTR(cur);
+                      int res_1 = 1;
+                      int res_2 = 0;
+                      if (IS_PTR(vv)) {
+                        ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+                        if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                          res_2 = 0;
+                        } else {
+                          if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
+                            res_2 = 0;
+                          } else {
+                            if (h->type == OBJ_CLOSURE) {
+                              res_2 = (int)(h->aux != 0);
+                            } else {
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_2 = 0;
+                              } else {
+                                res_2 = 1;
+                              }
+                            }
+                          }
+                        }
+                      }
+                      if (res_2 != 0) {
+                        if (g_sym.fr->rf->kind != RF_MAIN) {
+                          res_1 = 0;
+                        } else {
+                          St *sp = &g_sym.L;
+                          ObjHeader *hh = (ObjHeader *)AS_PTR(vv);
+                          int res_3 = -1;
+                          for (int i = 0; i < (int)sp->recs.len; i++) {
+                            if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].real == hh)) {
+                              res_3 = i;
+                              break;
+                            }
+                          }
+                          int ri = res_3;
+                          res_1 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                        }
+                      }
+                      if ((g_sym.obs_on != 0) || (res_1 != 0)) {
+                        uint32_t sh = cur->h.aux;
+                        for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                          uint32_t fsym = shape_field_sym(sh, (int)i);
+                          if (fsym != (uint32_t)SYM_META) {
+                            const char *nm = sym_name(fsym);
+                            if ((nm != NULL) && (nm[0] != (char)0)) {
+                              ObjTable *tv = cur;
+                              uint32_t iv = i;
+                              Val fv = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                              uint8_t k = (uint8_t)((IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_CLOSURE)) ? 2 : 1);
+                              char vb[96] = {0};
+                              char tb[64] = {0};
+                              Val vv_1 = (Val)fv;
+                              char *vb_1 = (char *)vb;
+                              size_t vs = (size_t)sizeof(vb);
+                              char *tb_1 = (char *)tb;
+                              size_t ts = (size_t)sizeof(tb);
+                              uint8_t *ot = (uint8_t *)NULL;
+                              uint8_t *ois = (uint8_t *)NULL;
+                              uint32_t *osh = (uint32_t *)NULL;
+                              vb_1[0] = (char)0;
+                              tb_1[0] = (char)0;
+                              if (ot != NULL) {
+                                ot[0] = (uint8_t)val_tag(vv_1);
+                              }
+                              if (ois != NULL) {
+                                ois[0] = (uint8_t)0;
+                              }
+                              if (osh != NULL) {
+                                osh[0] = (uint32_t)0;
+                              }
+                              if (SYM_IS_U(vv_1)) {
+                                uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                                if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                  UFact *uf = &g_sym.ufacts.data[fid];
+                                  if (uf->is_str_ty != (uint8_t)0) {
+                                    snprintf(tb_1, ts, "str");
+                                  } else {
+                                    if (uf->has_sample != (uint8_t)0) {
+                                      snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                    } else {
+                                      if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                        Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                        if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                          snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                        } else {
+                                          snprintf(tb_1, ts, "table");
+                                        }
+                                      } else {
+                                        snprintf(tb_1, ts, "any");
+                                      }
+                                    }
+                                  }
+                                } else {
+                                  snprintf(tb_1, ts, "any");
+                                }
+                              } else {
+                                if (SYM_IS_V(vv_1)) {
+                                  St *sp = &g_sym.L;
+                                  int tid = (int)SYM_PAYLOAD(vv_1);
+                                  int res_3 = -1;
+                                  for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                                    if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                                      res_3 = i_1;
+                                      break;
+                                    }
+                                  }
+                                  int i_1 = res_3;
+                                  if (i_1 < 0) {
+                                    vm_error("internal: symbolic object without a record");
+                                  }
+                                  Rec *r_1 = &g_sym.L.recs.data[i_1];
+                                  if (r_1->kind == RK_TABLE) {
+                                    snprintf(tb_1, ts, "table");
+                                  } else {
+                                    if (r_1->kind == RK_GROW) {
+                                      snprintf(tb_1, ts, "array");
+                                    } else {
+                                      snprintf(tb_1, ts, "fn");
+                                    }
+                                  }
+                                } else {
+                                  if (IS_INT(vv_1)) {
+                                    snprintf(tb_1, ts, "int");
+                                    snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                                  } else {
+                                    if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                                      snprintf(tb_1, ts, "bool");
+                                      snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                    } else {
+                                      if (vv_1 == V_NIL) {
+                                        snprintf(tb_1, ts, "nil");
+                                      } else {
+                                        if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                          ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
+                                          if (ois != NULL) {
+                                            ois[0] = (uint8_t)1;
+                                          }
+                                          snprintf(tb_1, ts, "str");
+                                          int n_1 = (g_1->len < (uint32_t)40) ? (int)g_1->len : 40;
+                                          snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g_1->data, (g_1->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                        } else {
+                                          if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                            ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                                            if (osh != NULL) {
+                                              osh[0] = t->h.aux;
+                                            }
+                                            Val nm_1 = table_get(t, FSYM_NAME);
+                                            if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                              snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                            } else {
+                                              snprintf(tb_1, ts, "table");
+                                            }
+                                          } else {
+                                            if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                              snprintf(tb_1, ts, "array");
+                                            } else {
+                                              if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                                ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                                const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                snprintf(tb_1, ts, "fn %s", nm_1);
+                                              } else {
+                                                if (IS_DBL(vv_1)) {
+                                                  double dv = 0.0;
+                                                  Val tmpv = vv_1;
+                                                  memcpy(&dv, &tmpv, (size_t)8);
+                                                  snprintf(tb_1, ts, "float");
+                                                  snprintf(vb_1, vs, "%g", dv);
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                              char *det = (vb[0] != (char)0) ? vb : tb;
+                              uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                              obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                            }
+                          }
+                        }
+                      }
+                      cur = shape_meta(cur->h.aux);
+                      hop = hop + 1;
+                    }
+                  }
+                } else {
+                  if (SYM_IS_V(ov)) {
+                    St *sp = &g_sym.L;
+                    int tid = (int)SYM_PAYLOAD(ov);
+                    int res_1 = -1;
+                    for (int i = (int)sp->recs.len; i-- > 0; ) {
+                      if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].id == tid)) {
+                        res_1 = i;
+                        break;
+                      }
+                    }
+                    int i = res_1;
+                    if (i < 0) {
+                      vm_error("internal: symbolic object without a record");
+                    }
+                    Rec *r_1 = &g_sym.L.recs.data[i];
+                    Val ov_1 = (Val)ov;
+                    uintptr_t res_2 = (uintptr_t)0;
+                    if (IS_PTR(ov_1) && (((ObjHeader *)AS_PTR(ov_1))->type == OBJ_TABLE)) {
+                      res_2 = (uintptr_t)(ObjHeader *)AS_PTR(ov_1);
+                    } else {
+                      if (SYM_IS_V(ov_1)) {
+                        St *sp_1 = &g_sym.L;
+                        int tid_1 = (int)SYM_PAYLOAD(ov_1);
+                        int res_3 = -1;
+                        for (int i_1 = (int)sp_1->recs.len; i_1-- > 0; ) {
+                          if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].id == tid_1)) {
+                            res_3 = i_1;
+                            break;
+                          }
+                        }
+                        int i_1 = res_3;
+                        if (i_1 < 0) {
+                          vm_error("internal: symbolic object without a record");
+                        }
+                        Rec *r_2 = &g_sym.L.recs.data[i_1];
+                        res_2 = (r_2->real != NULL) ? (uintptr_t)r_2->real : ((uintptr_t)((uint64_t)r_2->id + (uint64_t)1) | (uintptr_t)(1ull << 48));
+                      }
+                    }
+                    uintptr_t ow = res_2;
+                    if (r_1->escaped == 0) {
+                      if (r_1->kind == RK_TABLE) {
+                        for (int i_1 = 0; i_1 < (int)r_1->f.len; i_1++) {
+                          uint32_t fsym = r_1->f.data[i_1].key;
+                          if (fsym != (uint32_t)SYM_META) {
+                            const char *nm = sym_name(fsym);
+                            if ((nm != NULL) && (nm[0] != (char)0)) {
+                              char vb[96] = {0};
+                              char tb[64] = {0};
+                              Val vv = (Val)r_1->f.data[i_1].w;
+                              char *vb_1 = (char *)vb;
+                              size_t vs = (size_t)sizeof(vb);
+                              char *tb_1 = (char *)tb;
+                              size_t ts = (size_t)sizeof(tb);
+                              uint8_t *ot = (uint8_t *)NULL;
+                              uint8_t *ois = (uint8_t *)NULL;
+                              uint32_t *osh = (uint32_t *)NULL;
+                              vb_1[0] = (char)0;
+                              tb_1[0] = (char)0;
+                              if (ot != NULL) {
+                                ot[0] = (uint8_t)val_tag(vv);
+                              }
+                              if (ois != NULL) {
+                                ois[0] = (uint8_t)0;
+                              }
+                              if (osh != NULL) {
+                                osh[0] = (uint32_t)0;
+                              }
+                              if (SYM_IS_U(vv)) {
+                                uint16_t fid = SYM_IS_U(vv) ? SYM_UFAC(vv) : (uint16_t)0;
+                                if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                  UFact *uf = &g_sym.ufacts.data[fid];
+                                  if (uf->is_str_ty != (uint8_t)0) {
+                                    snprintf(tb_1, ts, "str");
+                                  } else {
+                                    if (uf->has_sample != (uint8_t)0) {
+                                      snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                    } else {
+                                      if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                        Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                        if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                          snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                        } else {
+                                          snprintf(tb_1, ts, "table");
+                                        }
+                                      } else {
+                                        snprintf(tb_1, ts, "any");
+                                      }
+                                    }
+                                  }
+                                } else {
+                                  snprintf(tb_1, ts, "any");
+                                }
+                              } else {
+                                if (SYM_IS_V(vv)) {
+                                  St *sp_1 = &g_sym.L;
+                                  int tid_1 = (int)SYM_PAYLOAD(vv);
+                                  int res_3 = -1;
+                                  for (int i_2 = (int)sp_1->recs.len; i_2-- > 0; ) {
+                                    if ((sp_1->recs.data[i_2].kind != 0) && (sp_1->recs.data[i_2].id == tid_1)) {
+                                      res_3 = i_2;
+                                      break;
+                                    }
+                                  }
+                                  int i_2 = res_3;
+                                  if (i_2 < 0) {
+                                    vm_error("internal: symbolic object without a record");
+                                  }
+                                  Rec *r_2 = &g_sym.L.recs.data[i_2];
+                                  if (r_2->kind == RK_TABLE) {
+                                    snprintf(tb_1, ts, "table");
+                                  } else {
+                                    if (r_2->kind == RK_GROW) {
+                                      snprintf(tb_1, ts, "array");
+                                    } else {
+                                      snprintf(tb_1, ts, "fn");
+                                    }
+                                  }
+                                } else {
+                                  if (IS_INT(vv)) {
+                                    snprintf(tb_1, ts, "int");
+                                    snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv));
+                                  } else {
+                                    if ((vv == V_TRUE) || (vv == V_FALSE)) {
+                                      snprintf(tb_1, ts, "bool");
+                                      snprintf(vb_1, vs, "%s", (vv == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                    } else {
+                                      if (vv == V_NIL) {
+                                        snprintf(tb_1, ts, "nil");
+                                      } else {
+                                        if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                                          ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+                                          if (ois != NULL) {
+                                            ois[0] = (uint8_t)1;
+                                          }
+                                          snprintf(tb_1, ts, "str");
+                                          int n_1 = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                          snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                        } else {
+                                          if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_TABLE)) {
+                                            ObjTable *t = (ObjTable *)AS_PTR(vv);
+                                            if (osh != NULL) {
+                                              osh[0] = t->h.aux;
+                                            }
+                                            Val nm_1 = table_get(t, FSYM_NAME);
+                                            if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                              snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                            } else {
+                                              snprintf(tb_1, ts, "table");
+                                            }
+                                          } else {
+                                            if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW)) {
+                                              snprintf(tb_1, ts, "array");
+                                            } else {
+                                              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_CLOSURE)) {
+                                                ObjClosure *cl = (ObjClosure *)AS_PTR(vv);
+                                                const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                snprintf(tb_1, ts, "fn %s", nm_1);
+                                              } else {
+                                                if (IS_DBL(vv)) {
+                                                  double dv = 0.0;
+                                                  Val tmpv = vv;
+                                                  memcpy(&dv, &tmpv, (size_t)8);
+                                                  snprintf(tb_1, ts, "float");
+                                                  snprintf(vb_1, vs, "%g", dv);
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                              obs_add_hole_item(hpv, hkv, nm, (uint8_t)((IS_PTR(r_1->f.data[i_1].w) && (((ObjHeader *)AS_PTR(r_1->f.data[i_1].w))->type == OBJ_CLOSURE)) ? 2 : 1), (vb[0] != (char)0) ? vb : tb, obs_get_origin(ow, fsym));
+                            }
+                          }
+                        }
+                        uint32_t k = SYM_META;
+                        int res_3 = -1;
+                        for (int i_1 = 0; i_1 < (int)r_1->f.len; i_1++) {
+                          if (r_1->f.data[i_1].key == k) {
+                            res_3 = i_1;
+                            break;
+                          }
+                        }
+                        int mi = res_3;
+                        if ((mi >= 0) && IS_PTR(r_1->f.data[mi].w) && (((ObjHeader *)AS_PTR(r_1->f.data[mi].w))->type == OBJ_TABLE)) {
+                          uint64_t hpv_1 = (uint64_t)hpv;
+                          uint8_t hkv_1 = (uint8_t)hkv;
+                          ObjTable *cur = (ObjTable *)AS_PTR(r_1->f.data[mi].w);
+                          int hop = 0;
+                          while ((hop < 4) && (cur != NULL)) {
+                            Val vv = MKPTR(cur);
+                            int res_4 = 1;
+                            int res_5 = 0;
+                            if (IS_PTR(vv)) {
+                              ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+                              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                                res_5 = 0;
+                              } else {
+                                if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
+                                  res_5 = 0;
+                                } else {
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_5 = (int)(h->aux != 0);
+                                  } else {
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_5 = 0;
+                                    } else {
+                                      res_5 = 1;
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                            if (res_5 != 0) {
+                              if (g_sym.fr->rf->kind != RF_MAIN) {
+                                res_4 = 0;
+                              } else {
+                                St *sp_1 = &g_sym.L;
+                                ObjHeader *hh = (ObjHeader *)AS_PTR(vv);
+                                int res_6 = -1;
+                                for (int i_1 = 0; i_1 < (int)sp_1->recs.len; i_1++) {
+                                  if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].real == hh)) {
+                                    res_6 = i_1;
+                                    break;
+                                  }
+                                }
+                                int ri = res_6;
+                                res_4 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                              }
+                            }
+                            if ((g_sym.obs_on != 0) || (res_4 != 0)) {
+                              uint32_t sh = cur->h.aux;
+                              for (uint32_t i_1 = (uint32_t)0; i_1 < shape_nfields(sh); i_1++) {
+                                uint32_t fsym = shape_field_sym(sh, (int)i_1);
+                                if (fsym != (uint32_t)SYM_META) {
+                                  const char *nm = sym_name(fsym);
+                                  if ((nm != NULL) && (nm[0] != (char)0)) {
+                                    ObjTable *tv = cur;
+                                    uint32_t iv = i_1;
+                                    Val fv = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                                    uint8_t k_1 = (uint8_t)((IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_CLOSURE)) ? 2 : 1);
+                                    char vb[96] = {0};
+                                    char tb[64] = {0};
+                                    Val vv_1 = (Val)fv;
+                                    char *vb_1 = (char *)vb;
+                                    size_t vs = (size_t)sizeof(vb);
+                                    char *tb_1 = (char *)tb;
+                                    size_t ts = (size_t)sizeof(tb);
+                                    uint8_t *ot = (uint8_t *)NULL;
+                                    uint8_t *ois = (uint8_t *)NULL;
+                                    uint32_t *osh = (uint32_t *)NULL;
+                                    vb_1[0] = (char)0;
+                                    tb_1[0] = (char)0;
+                                    if (ot != NULL) {
+                                      ot[0] = (uint8_t)val_tag(vv_1);
+                                    }
+                                    if (ois != NULL) {
+                                      ois[0] = (uint8_t)0;
+                                    }
+                                    if (osh != NULL) {
+                                      osh[0] = (uint32_t)0;
+                                    }
+                                    if (SYM_IS_U(vv_1)) {
+                                      uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                                      if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                        UFact *uf = &g_sym.ufacts.data[fid];
+                                        if (uf->is_str_ty != (uint8_t)0) {
+                                          snprintf(tb_1, ts, "str");
+                                        } else {
+                                          if (uf->has_sample != (uint8_t)0) {
+                                            snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                          } else {
+                                            if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                              Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                              if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                              } else {
+                                                snprintf(tb_1, ts, "table");
+                                              }
+                                            } else {
+                                              snprintf(tb_1, ts, "any");
+                                            }
+                                          }
+                                        }
+                                      } else {
+                                        snprintf(tb_1, ts, "any");
+                                      }
+                                    } else {
+                                      if (SYM_IS_V(vv_1)) {
+                                        St *sp_1 = &g_sym.L;
+                                        int tid_1 = (int)SYM_PAYLOAD(vv_1);
+                                        int res_6 = -1;
+                                        for (int i_2 = (int)sp_1->recs.len; i_2-- > 0; ) {
+                                          if ((sp_1->recs.data[i_2].kind != 0) && (sp_1->recs.data[i_2].id == tid_1)) {
+                                            res_6 = i_2;
+                                            break;
+                                          }
+                                        }
+                                        int i_2 = res_6;
+                                        if (i_2 < 0) {
+                                          vm_error("internal: symbolic object without a record");
+                                        }
+                                        Rec *r_2 = &g_sym.L.recs.data[i_2];
+                                        if (r_2->kind == RK_TABLE) {
+                                          snprintf(tb_1, ts, "table");
+                                        } else {
+                                          if (r_2->kind == RK_GROW) {
+                                            snprintf(tb_1, ts, "array");
+                                          } else {
+                                            snprintf(tb_1, ts, "fn");
+                                          }
+                                        }
+                                      } else {
+                                        if (IS_INT(vv_1)) {
+                                          snprintf(tb_1, ts, "int");
+                                          snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                                        } else {
+                                          if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                                            snprintf(tb_1, ts, "bool");
+                                            snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                          } else {
+                                            if (vv_1 == V_NIL) {
+                                              snprintf(tb_1, ts, "nil");
+                                            } else {
+                                              if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                                ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                                                if (ois != NULL) {
+                                                  ois[0] = (uint8_t)1;
+                                                }
+                                                snprintf(tb_1, ts, "str");
+                                                int n_1 = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                                snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                              } else {
+                                                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                                  ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                                                  if (osh != NULL) {
+                                                    osh[0] = t->h.aux;
+                                                  }
+                                                  Val nm_1 = table_get(t, FSYM_NAME);
+                                                  if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                    snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                  } else {
+                                                    snprintf(tb_1, ts, "table");
+                                                  }
+                                                } else {
+                                                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                                    snprintf(tb_1, ts, "array");
+                                                  } else {
+                                                    if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                                      ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                                      const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                      snprintf(tb_1, ts, "fn %s", nm_1);
+                                                    } else {
+                                                      if (IS_DBL(vv_1)) {
+                                                        double dv = 0.0;
+                                                        Val tmpv = vv_1;
+                                                        memcpy(&dv, &tmpv, (size_t)8);
+                                                        snprintf(tb_1, ts, "float");
+                                                        snprintf(vb_1, vs, "%g", dv);
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    char *det = (vb[0] != (char)0) ? vb : tb;
+                                    uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                                    obs_add_hole_item(hpv_1, hkv_1, nm, k_1, det, dsp);
+                                  }
+                                }
+                              }
+                            }
+                            cur = shape_meta(cur->h.aux);
+                            hop = hop + 1;
+                          }
+                        }
+                      } else {
+                        if (r_1->kind == RK_GROW) {
+                          if (g_grow_ns != NULL) {
+                            uint64_t hpv_1 = (uint64_t)hpv;
+                            uint8_t hkv_1 = (uint8_t)hkv;
+                            ObjTable *cur = g_grow_ns;
+                            int hop = 0;
+                            while ((hop < 2) && (cur != NULL)) {
+                              Val vv = MKPTR(cur);
+                              int res_3 = 1;
+                              int res_4 = 0;
+                              if (IS_PTR(vv)) {
+                                ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+                                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                                  res_4 = 0;
+                                } else {
+                                  if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
+                                    res_4 = 0;
+                                  } else {
+                                    if (h->type == OBJ_CLOSURE) {
+                                      res_4 = (int)(h->aux != 0);
+                                    } else {
+                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                        res_4 = 0;
+                                      } else {
+                                        res_4 = 1;
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                              if (res_4 != 0) {
+                                if (g_sym.fr->rf->kind != RF_MAIN) {
+                                  res_3 = 0;
+                                } else {
+                                  St *sp_1 = &g_sym.L;
+                                  ObjHeader *hh = (ObjHeader *)AS_PTR(vv);
+                                  int res_5 = -1;
+                                  for (int i_1 = 0; i_1 < (int)sp_1->recs.len; i_1++) {
+                                    if ((sp_1->recs.data[i_1].kind != 0) && (sp_1->recs.data[i_1].real == hh)) {
+                                      res_5 = i_1;
+                                      break;
+                                    }
+                                  }
+                                  int ri = res_5;
+                                  res_3 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                                }
+                              }
+                              if ((g_sym.obs_on != 0) || (res_3 != 0)) {
+                                uint32_t sh = cur->h.aux;
+                                for (uint32_t i_1 = (uint32_t)0; i_1 < shape_nfields(sh); i_1++) {
+                                  uint32_t fsym = shape_field_sym(sh, (int)i_1);
+                                  if (fsym != (uint32_t)SYM_META) {
+                                    const char *nm = sym_name(fsym);
+                                    if ((nm != NULL) && (nm[0] != (char)0)) {
+                                      ObjTable *tv = cur;
+                                      uint32_t iv = i_1;
+                                      Val fv = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                                      uint8_t k = (uint8_t)((IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_CLOSURE)) ? 2 : 1);
+                                      char vb[96] = {0};
+                                      char tb[64] = {0};
+                                      Val vv_1 = (Val)fv;
+                                      char *vb_1 = (char *)vb;
+                                      size_t vs = (size_t)sizeof(vb);
+                                      char *tb_1 = (char *)tb;
+                                      size_t ts = (size_t)sizeof(tb);
+                                      uint8_t *ot = (uint8_t *)NULL;
+                                      uint8_t *ois = (uint8_t *)NULL;
+                                      uint32_t *osh = (uint32_t *)NULL;
+                                      vb_1[0] = (char)0;
+                                      tb_1[0] = (char)0;
+                                      if (ot != NULL) {
+                                        ot[0] = (uint8_t)val_tag(vv_1);
+                                      }
+                                      if (ois != NULL) {
+                                        ois[0] = (uint8_t)0;
+                                      }
+                                      if (osh != NULL) {
+                                        osh[0] = (uint32_t)0;
+                                      }
+                                      if (SYM_IS_U(vv_1)) {
+                                        uint16_t fid = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                                        if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+                                          UFact *uf = &g_sym.ufacts.data[fid];
+                                          if (uf->is_str_ty != (uint8_t)0) {
+                                            snprintf(tb_1, ts, "str");
+                                          } else {
+                                            if (uf->has_sample != (uint8_t)0) {
+                                              snprintf(tb_1, ts, "%s", val_type_name(uf->sample));
+                                            } else {
+                                              if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                                                Val nm_1 = table_get((ObjTable *)AS_PTR(uf->ty), FSYM_NAME);
+                                                if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                  snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                } else {
+                                                  snprintf(tb_1, ts, "table");
+                                                }
+                                              } else {
+                                                snprintf(tb_1, ts, "any");
+                                              }
+                                            }
+                                          }
+                                        } else {
+                                          snprintf(tb_1, ts, "any");
+                                        }
+                                      } else {
+                                        if (SYM_IS_V(vv_1)) {
+                                          St *sp_1 = &g_sym.L;
+                                          int tid_1 = (int)SYM_PAYLOAD(vv_1);
+                                          int res_5 = -1;
+                                          for (int i_2 = (int)sp_1->recs.len; i_2-- > 0; ) {
+                                            if ((sp_1->recs.data[i_2].kind != 0) && (sp_1->recs.data[i_2].id == tid_1)) {
+                                              res_5 = i_2;
+                                              break;
+                                            }
+                                          }
+                                          int i_2 = res_5;
+                                          if (i_2 < 0) {
+                                            vm_error("internal: symbolic object without a record");
+                                          }
+                                          Rec *r_2 = &g_sym.L.recs.data[i_2];
+                                          if (r_2->kind == RK_TABLE) {
+                                            snprintf(tb_1, ts, "table");
+                                          } else {
+                                            if (r_2->kind == RK_GROW) {
+                                              snprintf(tb_1, ts, "array");
+                                            } else {
+                                              snprintf(tb_1, ts, "fn");
+                                            }
+                                          }
+                                        } else {
+                                          if (IS_INT(vv_1)) {
+                                            snprintf(tb_1, ts, "int");
+                                            snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                                          } else {
+                                            if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                                              snprintf(tb_1, ts, "bool");
+                                              snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                            } else {
+                                              if (vv_1 == V_NIL) {
+                                                snprintf(tb_1, ts, "nil");
+                                              } else {
+                                                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                                  ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                                                  if (ois != NULL) {
+                                                    ois[0] = (uint8_t)1;
+                                                  }
+                                                  snprintf(tb_1, ts, "str");
+                                                  int n_1 = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                                  snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                                } else {
+                                                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                                    ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                                                    if (osh != NULL) {
+                                                      osh[0] = t->h.aux;
+                                                    }
+                                                    Val nm_1 = table_get(t, FSYM_NAME);
+                                                    if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                      snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                    } else {
+                                                      snprintf(tb_1, ts, "table");
+                                                    }
+                                                  } else {
+                                                    if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                                      snprintf(tb_1, ts, "array");
+                                                    } else {
+                                                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                                        ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                                        const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                        snprintf(tb_1, ts, "fn %s", nm_1);
+                                                      } else {
+                                                        if (IS_DBL(vv_1)) {
+                                                          double dv = 0.0;
+                                                          Val tmpv = vv_1;
+                                                          memcpy(&dv, &tmpv, (size_t)8);
+                                                          snprintf(tb_1, ts, "float");
+                                                          snprintf(vb_1, vs, "%g", dv);
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                      char *det = (vb[0] != (char)0) ? vb : tb;
+                                      uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                                      obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                                    }
+                                  }
+                                }
+                              }
+                              cur = shape_meta(cur->h.aux);
+                              hop = hop + 1;
+                            }
+                          }
+                        }
+                      }
+                    }
+                  } else {
+                    if (SYM_IS_U(ov) && ((SYM_IS_U(ov) ? SYM_UFAC(ov) : (uint16_t)0) >= (uint16_t)2)) {
+                      uint16_t fid = SYM_IS_U(ov) ? SYM_UFAC(ov) : (uint16_t)0;
+                      if ((size_t)fid < (size_t)g_sym.ufacts.len) {
+                        UFact *uf = &g_sym.ufacts.data[fid];
+                        if ((uf->is_str_ty != (uint8_t)0) && (g_string_meta != NULL)) {
+                          uint64_t hpv_1 = (uint64_t)hpv;
+                          uint8_t hkv_1 = (uint8_t)hkv;
+                          ObjTable *cur = g_string_meta;
+                          int hop = 0;
+                          while ((hop < 2) && (cur != NULL)) {
+                            Val vv = MKPTR(cur);
+                            int res_1 = 1;
+                            int res_2 = 0;
+                            if (IS_PTR(vv)) {
+                              ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+                              if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                                res_2 = 0;
+                              } else {
+                                if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
+                                  res_2 = 0;
+                                } else {
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_2 = (int)(h->aux != 0);
+                                  } else {
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_2 = 0;
+                                    } else {
+                                      res_2 = 1;
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                            if (res_2 != 0) {
+                              if (g_sym.fr->rf->kind != RF_MAIN) {
+                                res_1 = 0;
+                              } else {
+                                St *sp = &g_sym.L;
+                                ObjHeader *hh = (ObjHeader *)AS_PTR(vv);
+                                int res_3 = -1;
+                                for (int i = 0; i < (int)sp->recs.len; i++) {
+                                  if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].real == hh)) {
+                                    res_3 = i;
+                                    break;
+                                  }
+                                }
+                                int ri = res_3;
+                                res_1 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                              }
+                            }
+                            if ((g_sym.obs_on != 0) || (res_1 != 0)) {
+                              uint32_t sh = cur->h.aux;
+                              for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                                uint32_t fsym = shape_field_sym(sh, (int)i);
+                                if (fsym != (uint32_t)SYM_META) {
+                                  const char *nm = sym_name(fsym);
+                                  if ((nm != NULL) && (nm[0] != (char)0)) {
+                                    ObjTable *tv = cur;
+                                    uint32_t iv = i;
+                                    Val fv = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                                    uint8_t k = (uint8_t)((IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_CLOSURE)) ? 2 : 1);
+                                    char vb[96] = {0};
+                                    char tb[64] = {0};
+                                    Val vv_1 = (Val)fv;
+                                    char *vb_1 = (char *)vb;
+                                    size_t vs = (size_t)sizeof(vb);
+                                    char *tb_1 = (char *)tb;
+                                    size_t ts = (size_t)sizeof(tb);
+                                    uint8_t *ot = (uint8_t *)NULL;
+                                    uint8_t *ois = (uint8_t *)NULL;
+                                    uint32_t *osh = (uint32_t *)NULL;
+                                    vb_1[0] = (char)0;
+                                    tb_1[0] = (char)0;
+                                    if (ot != NULL) {
+                                      ot[0] = (uint8_t)val_tag(vv_1);
+                                    }
+                                    if (ois != NULL) {
+                                      ois[0] = (uint8_t)0;
+                                    }
+                                    if (osh != NULL) {
+                                      osh[0] = (uint32_t)0;
+                                    }
+                                    if (SYM_IS_U(vv_1)) {
+                                      uint16_t fid_1 = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                                      if ((fid_1 >= (uint16_t)2) && ((size_t)fid_1 < (size_t)g_sym.ufacts.len)) {
+                                        UFact *uf_1 = &g_sym.ufacts.data[fid_1];
+                                        if (uf_1->is_str_ty != (uint8_t)0) {
+                                          snprintf(tb_1, ts, "str");
+                                        } else {
+                                          if (uf_1->has_sample != (uint8_t)0) {
+                                            snprintf(tb_1, ts, "%s", val_type_name(uf_1->sample));
+                                          } else {
+                                            if (IS_PTR(uf_1->ty) && (((ObjHeader *)AS_PTR(uf_1->ty))->type == OBJ_TABLE)) {
+                                              Val nm_1 = table_get((ObjTable *)AS_PTR(uf_1->ty), FSYM_NAME);
+                                              if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                              } else {
+                                                snprintf(tb_1, ts, "table");
+                                              }
+                                            } else {
+                                              snprintf(tb_1, ts, "any");
+                                            }
+                                          }
+                                        }
+                                      } else {
+                                        snprintf(tb_1, ts, "any");
+                                      }
+                                    } else {
+                                      if (SYM_IS_V(vv_1)) {
+                                        St *sp = &g_sym.L;
+                                        int tid = (int)SYM_PAYLOAD(vv_1);
+                                        int res_3 = -1;
+                                        for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                                          if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                                            res_3 = i_1;
+                                            break;
+                                          }
+                                        }
+                                        int i_1 = res_3;
+                                        if (i_1 < 0) {
+                                          vm_error("internal: symbolic object without a record");
+                                        }
+                                        Rec *r_1 = &g_sym.L.recs.data[i_1];
+                                        if (r_1->kind == RK_TABLE) {
+                                          snprintf(tb_1, ts, "table");
+                                        } else {
+                                          if (r_1->kind == RK_GROW) {
+                                            snprintf(tb_1, ts, "array");
+                                          } else {
+                                            snprintf(tb_1, ts, "fn");
+                                          }
+                                        }
+                                      } else {
+                                        if (IS_INT(vv_1)) {
+                                          snprintf(tb_1, ts, "int");
+                                          snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                                        } else {
+                                          if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                                            snprintf(tb_1, ts, "bool");
+                                            snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                          } else {
+                                            if (vv_1 == V_NIL) {
+                                              snprintf(tb_1, ts, "nil");
+                                            } else {
+                                              if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                                ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                                                if (ois != NULL) {
+                                                  ois[0] = (uint8_t)1;
+                                                }
+                                                snprintf(tb_1, ts, "str");
+                                                int n_1 = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                                snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                              } else {
+                                                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                                  ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                                                  if (osh != NULL) {
+                                                    osh[0] = t->h.aux;
+                                                  }
+                                                  Val nm_1 = table_get(t, FSYM_NAME);
+                                                  if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                    snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                  } else {
+                                                    snprintf(tb_1, ts, "table");
+                                                  }
+                                                } else {
+                                                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                                    snprintf(tb_1, ts, "array");
+                                                  } else {
+                                                    if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                                      ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                                      const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                      snprintf(tb_1, ts, "fn %s", nm_1);
+                                                    } else {
+                                                      if (IS_DBL(vv_1)) {
+                                                        double dv = 0.0;
+                                                        Val tmpv = vv_1;
+                                                        memcpy(&dv, &tmpv, (size_t)8);
+                                                        snprintf(tb_1, ts, "float");
+                                                        snprintf(vb_1, vs, "%g", dv);
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    char *det = (vb[0] != (char)0) ? vb : tb;
+                                    uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                                    obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                                  }
+                                }
+                              }
+                            }
+                            cur = shape_meta(cur->h.aux);
+                            hop = hop + 1;
+                          }
+                        } else {
+                          if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+                            uint64_t hpv_1 = (uint64_t)hpv;
+                            uint8_t hkv_1 = (uint8_t)hkv;
+                            ObjTable *cur = (ObjTable *)AS_PTR(uf->ty);
+                            int hop = 0;
+                            while ((hop < 2) && (cur != NULL)) {
+                              Val vv = MKPTR(cur);
+                              int res_1 = 1;
+                              int res_2 = 0;
+                              if (IS_PTR(vv)) {
+                                ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+                                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                                  res_2 = 0;
+                                } else {
+                                  if ((h->type == OBJ_TABLE) && (type_prim_id(vv) >= 0)) {
+                                    res_2 = 0;
+                                  } else {
+                                    if (h->type == OBJ_CLOSURE) {
+                                      res_2 = (int)(h->aux != 0);
+                                    } else {
+                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                        res_2 = 0;
+                                      } else {
+                                        res_2 = 1;
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                              if (res_2 != 0) {
+                                if (g_sym.fr->rf->kind != RF_MAIN) {
+                                  res_1 = 0;
+                                } else {
+                                  St *sp = &g_sym.L;
+                                  ObjHeader *hh = (ObjHeader *)AS_PTR(vv);
+                                  int res_3 = -1;
+                                  for (int i = 0; i < (int)sp->recs.len; i++) {
+                                    if ((sp->recs.data[i].kind != 0) && (sp->recs.data[i].real == hh)) {
+                                      res_3 = i;
+                                      break;
+                                    }
+                                  }
+                                  int ri = res_3;
+                                  res_1 = (int)((ri < 0) || (g_sym.L.recs.data[ri].escaped == 0));
+                                }
+                              }
+                              if ((g_sym.obs_on != 0) || (res_1 != 0)) {
+                                uint32_t sh = cur->h.aux;
+                                for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+                                  uint32_t fsym = shape_field_sym(sh, (int)i);
+                                  if (fsym != (uint32_t)SYM_META) {
+                                    const char *nm = sym_name(fsym);
+                                    if ((nm != NULL) && (nm[0] != (char)0)) {
+                                      ObjTable *tv = cur;
+                                      uint32_t iv = i;
+                                      Val fv = (iv < TABLE_INLINE) ? tv->slot[iv] : tv->ext->v[iv - TABLE_INLINE];
+                                      uint8_t k = (uint8_t)((IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_CLOSURE)) ? 2 : 1);
+                                      char vb[96] = {0};
+                                      char tb[64] = {0};
+                                      Val vv_1 = (Val)fv;
+                                      char *vb_1 = (char *)vb;
+                                      size_t vs = (size_t)sizeof(vb);
+                                      char *tb_1 = (char *)tb;
+                                      size_t ts = (size_t)sizeof(tb);
+                                      uint8_t *ot = (uint8_t *)NULL;
+                                      uint8_t *ois = (uint8_t *)NULL;
+                                      uint32_t *osh = (uint32_t *)NULL;
+                                      vb_1[0] = (char)0;
+                                      tb_1[0] = (char)0;
+                                      if (ot != NULL) {
+                                        ot[0] = (uint8_t)val_tag(vv_1);
+                                      }
+                                      if (ois != NULL) {
+                                        ois[0] = (uint8_t)0;
+                                      }
+                                      if (osh != NULL) {
+                                        osh[0] = (uint32_t)0;
+                                      }
+                                      if (SYM_IS_U(vv_1)) {
+                                        uint16_t fid_1 = SYM_IS_U(vv_1) ? SYM_UFAC(vv_1) : (uint16_t)0;
+                                        if ((fid_1 >= (uint16_t)2) && ((size_t)fid_1 < (size_t)g_sym.ufacts.len)) {
+                                          UFact *uf_1 = &g_sym.ufacts.data[fid_1];
+                                          if (uf_1->is_str_ty != (uint8_t)0) {
+                                            snprintf(tb_1, ts, "str");
+                                          } else {
+                                            if (uf_1->has_sample != (uint8_t)0) {
+                                              snprintf(tb_1, ts, "%s", val_type_name(uf_1->sample));
+                                            } else {
+                                              if (IS_PTR(uf_1->ty) && (((ObjHeader *)AS_PTR(uf_1->ty))->type == OBJ_TABLE)) {
+                                                Val nm_1 = table_get((ObjTable *)AS_PTR(uf_1->ty), FSYM_NAME);
+                                                if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                  snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                } else {
+                                                  snprintf(tb_1, ts, "table");
+                                                }
+                                              } else {
+                                                snprintf(tb_1, ts, "any");
+                                              }
+                                            }
+                                          }
+                                        } else {
+                                          snprintf(tb_1, ts, "any");
+                                        }
+                                      } else {
+                                        if (SYM_IS_V(vv_1)) {
+                                          St *sp = &g_sym.L;
+                                          int tid = (int)SYM_PAYLOAD(vv_1);
+                                          int res_3 = -1;
+                                          for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+                                            if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                                              res_3 = i_1;
+                                              break;
+                                            }
+                                          }
+                                          int i_1 = res_3;
+                                          if (i_1 < 0) {
+                                            vm_error("internal: symbolic object without a record");
+                                          }
+                                          Rec *r_1 = &g_sym.L.recs.data[i_1];
+                                          if (r_1->kind == RK_TABLE) {
+                                            snprintf(tb_1, ts, "table");
+                                          } else {
+                                            if (r_1->kind == RK_GROW) {
+                                              snprintf(tb_1, ts, "array");
+                                            } else {
+                                              snprintf(tb_1, ts, "fn");
+                                            }
+                                          }
+                                        } else {
+                                          if (IS_INT(vv_1)) {
+                                            snprintf(tb_1, ts, "int");
+                                            snprintf(vb_1, vs, "%lld", (long long)AS_INT(vv_1));
+                                          } else {
+                                            if ((vv_1 == V_TRUE) || (vv_1 == V_FALSE)) {
+                                              snprintf(tb_1, ts, "bool");
+                                              snprintf(vb_1, vs, "%s", (vv_1 == V_TRUE) ? (const char *)"true" : (const char *)"false");
+                                            } else {
+                                              if (vv_1 == V_NIL) {
+                                                snprintf(tb_1, ts, "nil");
+                                              } else {
+                                                if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv_1))->h.aux & 255u) == GK_U8)) {
+                                                  ObjGrow *g = (ObjGrow *)AS_PTR(vv_1);
+                                                  if (ois != NULL) {
+                                                    ois[0] = (uint8_t)1;
+                                                  }
+                                                  snprintf(tb_1, ts, "str");
+                                                  int n_1 = (g->len < (uint32_t)40) ? (int)g->len : 40;
+                                                  snprintf(vb_1, vs, "\"%.*s%s\"", n_1, (const char *)g->data, (g->len > (uint32_t)40) ? (const char *)"..." : (const char *)"");
+                                                } else {
+                                                  if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_TABLE)) {
+                                                    ObjTable *t = (ObjTable *)AS_PTR(vv_1);
+                                                    if (osh != NULL) {
+                                                      osh[0] = t->h.aux;
+                                                    }
+                                                    Val nm_1 = table_get(t, FSYM_NAME);
+                                                    if (IS_PTR(nm_1) && (((ObjHeader *)AS_PTR(nm_1))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm_1))->h.aux & 255u) == GK_U8)) {
+                                                      snprintf(tb_1, ts, "%s", (const char *)((ObjGrow *)AS_PTR(nm_1))->data);
+                                                    } else {
+                                                      snprintf(tb_1, ts, "table");
+                                                    }
+                                                  } else {
+                                                    if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW)) {
+                                                      snprintf(tb_1, ts, "array");
+                                                    } else {
+                                                      if (IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_CLOSURE)) {
+                                                        ObjClosure *cl = (ObjClosure *)AS_PTR(vv_1);
+                                                        const char *nm_1 = ((cl->proto != NULL) && (cl->proto->name[0] != (char)0)) ? (const char *)cl->proto->name : (const char *)"<fn>";
+                                                        snprintf(tb_1, ts, "fn %s", nm_1);
+                                                      } else {
+                                                        if (IS_DBL(vv_1)) {
+                                                          double dv = 0.0;
+                                                          Val tmpv = vv_1;
+                                                          memcpy(&dv, &tmpv, (size_t)8);
+                                                          snprintf(tb_1, ts, "float");
+                                                          snprintf(vb_1, vs, "%g", dv);
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                      char *det = (vb[0] != (char)0) ? vb : tb;
+                                      uint64_t dsp = obs_get_origin((uintptr_t)cur, fsym);
+                                      obs_add_hole_item(hpv_1, hkv_1, nm, k, det, dsp);
+                                    }
+                                  }
+                                }
+                              }
+                              cur = shape_meta(cur->h.aux);
+                              hop = hop + 1;
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
         if (g_sym.check_mode != 0) {
           for (int i = d; i-- > (d - 1); ) {
             if (SYM_IS_U(regs_1[REG_T0 + i]) && (SYM_PAYLOAD(regs_1[REG_T0 + i]) == U_HERE)) {
@@ -59479,9 +64765,10 @@ static void eval_rf(RFn *r) {
     g_sym.L.srets[i] = V_NIL;
   }
   g_sym.L.snrets = MKINT((int32_t)1);
-  g_vm.cf = &t_call_stack[1];
-  t_call_stack[1].fp = g_sym.base;
-  t_call_stack[1].closure = q->closure;
+  CallFrame *cfb = (g_sym.cf_base != NULL) ? g_sym.cf_base : &t_call_stack[1];
+  g_vm.cf = cfb;
+  cfb->fp = g_sym.base;
+  cfb->closure = q->closure;
   Frame *pr = (Frame *)NULL;
   Val *fpp = g_sym.base;
   Frame *fr = g_sym.free_fr;
@@ -60067,6 +65354,7 @@ void sym_run(Program *prog) {
   Val r70 = g_r7;
   g_vm.cf_limit = &t_call_stack[(int)CALL_STACK_DEPTH - 1];
   g_vm.stack_limit = t_data_stack + (int)DATA_STACK_SLOTS - 1024;
+  g_sym.cf_base = &t_call_stack[1];
   g_sym.base = t_data_stack;
   g_sym.exit[0] = (uint64_t)(uintptr_t)svm_sym_exit;
   g_gc_extra_roots = sym_gc_roots;
@@ -60308,6 +65596,7 @@ void sym_run_chunk(Proto *entry) {
   CallFrame *cf0 = g_vm.cf;
   g_vm.cf_limit = &t_call_stack[(int)CALL_STACK_DEPTH - 1];
   g_vm.stack_limit = t_data_stack + (int)DATA_STACK_SLOTS - 1024;
+  g_sym.cf_base = (cf0 != NULL) ? (cf0 + 1) : &t_call_stack[1];
   g_sym.base = t_data_stack + (int)DATA_STACK_SLOTS / 2;
   g_sym.exit[0] = (uint64_t)(uintptr_t)svm_sym_exit;
   g_hook_call = sym_hook;
@@ -60457,7 +65746,7 @@ void sym_run_chunk(Proto *entry) {
   }
 }
 
-int sym_check(Program *prog) {
+static int sym_run_check(Program *prog, int is_obs, uint16_t target_fid) {
   if ((prog == NULL) || (prog->entry == NULL)) {
     return 0;
   }
@@ -60530,21 +65819,26 @@ int sym_check(Program *prog) {
     }
   }
   g_sym.check_mode = 1;
+  g_sym.obs_on = is_obs;
   HookCallFn hook0 = g_hook_call;
   int quiet0 = g_err_quiet;
   Val r70 = g_r7;
+  CallFrame *cf0 = g_vm.cf;
+  void (*gc_extra0)(void (*)(Val)) = g_gc_extra_roots;
   int bud0 = sym_pe_budget;
   if (sym_pe_budget < 0) {
     sym_pe_budget = 8192;
   }
   g_vm.cf_limit = &t_call_stack[(int)CALL_STACK_DEPTH - 1];
   g_vm.stack_limit = t_data_stack + (int)DATA_STACK_SLOTS - 1024;
-  g_sym.base = t_data_stack;
+  g_sym.cf_base = ((is_obs != 0) && (cf0 != NULL)) ? (cf0 + 1) : &t_call_stack[1];
+  g_sym.base = (is_obs != 0) ? (t_data_stack + (int)DATA_STACK_SLOTS / 2) : t_data_stack;
   g_sym.exit[0] = (uint64_t)(uintptr_t)svm_sym_exit;
   g_gc_extra_roots = sym_gc_roots;
   g_hook_call = sym_hook;
   g_err_quiet = 0;
   uint16_t entry_fid = (prog->entry->dbg != NULL) ? prog->entry->dbg->file_id : (uint16_t)0;
+  uint16_t filter_fid = (target_fid != (uint16_t)0) ? target_fid : entry_fid;
   int orig_nprotos = prog->nprotos;
   CatchFrame cf;
   vm_catch_enter(&cf);
@@ -60640,6 +65934,92 @@ int sym_check(Program *prog) {
     }
   }
   vm_catch_leave(&cf);
+  if (is_obs != 0) {
+    for (uint32_t i = (uint32_t)1; i < prog->nglobals; i++) {
+      if ((obs_get_mod_env_fp(i) == (uint64_t)0) && (g_globals[i] != V_NIL)) {
+        Val vv = (Val)g_globals[i];
+        uint64_t h = 14695981039346656037ull;
+        h = (h ^ (uint64_t)val_tag(vv)) * 1099511628211ull;
+        if (SYM_IS_U(vv)) {
+          uint16_t fid = SYM_IS_U(vv) ? SYM_UFAC(vv) : (uint16_t)0;
+          h = (h ^ ((uint64_t)fid << 16)) * 1099511628211ull;
+          if ((fid >= (uint16_t)2) && ((size_t)fid < (size_t)g_sym.ufacts.len)) {
+            UFact *uf = &g_sym.ufacts.data[fid];
+            if (uf->has_sample != (uint8_t)0) {
+              h = (h ^ (uint64_t)val_tag(uf->sample)) * 1099511628211ull;
+            }
+            if (IS_PTR(uf->ty) && (((ObjHeader *)AS_PTR(uf->ty))->type == OBJ_TABLE)) {
+              h = (h ^ (uint64_t)((ObjTable *)AS_PTR(uf->ty))->h.aux) * 1099511628211ull;
+            }
+          }
+        } else {
+          if (SYM_IS_V(vv)) {
+            St *sp = &g_sym.L;
+            int tid = (int)SYM_PAYLOAD(vv);
+            int res = -1;
+            for (int i_1 = (int)sp->recs.len; i_1-- > 0; ) {
+              if ((sp->recs.data[i_1].kind != 0) && (sp->recs.data[i_1].id == tid)) {
+                res = i_1;
+                break;
+              }
+            }
+            int i_1 = res;
+            if (i_1 < 0) {
+              vm_error("internal: symbolic object without a record");
+            }
+            Rec *r = &g_sym.L.recs.data[i_1];
+            h = (h ^ (uint64_t)r->kind) * 1099511628211ull;
+            for (int i_2 = 0; i_2 < (int)r->f.len; i_2++) {
+              h = (h ^ (uint64_t)r->f.data[i_2].key) * 1099511628211ull;
+            }
+          } else {
+            if (IS_INT(vv)) {
+              h = (h ^ (uint64_t)AS_INT(vv)) * 1099511628211ull;
+            } else {
+              if ((vv == V_TRUE) || (vv == V_FALSE) || (vv == V_NIL)) {
+              } else {
+                if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8)) {
+                  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+                  h = (h ^ (uint64_t)g->len) * 1099511628211ull;
+                  uint8_t *gd = (uint8_t *)g->data;
+                  uint32_t n = (g->len < (uint32_t)64) ? g->len : (uint32_t)64;
+                  for (uint32_t i_1 = (uint32_t)0; i_1 < n; i_1++) {
+                    h = (h ^ (uint64_t)gd[i_1]) * 1099511628211ull;
+                  }
+                } else {
+                  if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_TABLE)) {
+                    ObjTable *t = (ObjTable *)AS_PTR(vv);
+                    h = (h ^ (uint64_t)t->h.aux) * 1099511628211ull;
+                  } else {
+                    if (IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_CLOSURE)) {
+                      ObjClosure *cl = (ObjClosure *)AS_PTR(vv);
+                      if (cl->proto != NULL) {
+                        uint32_t h_1 = (uint32_t)2166136261.0;
+                        const char *p = cl->proto->name;
+                        while (*p != 0) {
+                          h_1 = (h_1 ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                          p = p + 1;
+                        }
+                        h = (h ^ h_1) * 1099511628211ull;
+                        if (cl->proto->dbg != NULL) {
+                          h = (h ^ cl->proto->dbg->code_hash) * 1099511628211ull;
+                        }
+                      }
+                    } else {
+                      if (IS_DBL(vv)) {
+                        h = (h ^ (uint64_t)vv) * 1099511628211ull;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        obs_set_mod_env_fp(i, h);
+      }
+    }
+  }
   int added = 0;
   for (int i = 0; i < orig_nprotos; i++) {
     Proto *q = prog->protos[i];
@@ -60653,63 +66033,167 @@ int sym_check(Program *prog) {
       r = r->next;
     }
     if ((q != NULL) && (q != prog->entry) && (q->cfunc == NULL) && (q->ncode > (uint32_t)0) && (res == NULL)) {
-      if ((entry_fid == (uint16_t)0) || ((q->dbg != NULL) && (q->dbg->file_id == entry_fid))) {
-        int fid = -1;
-        if (g_sym.check_mode == 0) {
-          fid = asm_fn_reopen(q);
-        } else {
-          char nm[64] = {0};
-          g_sym.nspec = g_sym.nspec + 1;
-          snprintf(nm, 64, "__chk_%d", g_sym.nspec);
-          fid = asm_fn_open(nm, (int)q->nargs, (int)q->nupv, (int)q->vararg, (int)q->over);
-        }
-        int fid_1 = fid;
-        if (fid_1 >= 0) {
-          if (g_sym.inited == 0) {
-            g_sym.inited = 1;
-            g_sym.L.slots = ValVec_new(-1, 0);
-            g_sym.L.recs = RecVec_new(-1, 0);
-            g_sym.L.gw = GwVec_new(-1, 0);
-            g_sym.rfns = RFnPool_new(-1);
-            g_sym.frames = FramePool_new(-1);
-            g_sym.free_fr = NULL;
-            g_sym.oids = OidVec_new(-1, 64);
-            g_sym.ufacts = UFactVec_new(-1, 16);
-            UFact zf = {0};
-            UFactVec_push(&g_sym.ufacts, zf);
-            UFactVec_push(&g_sym.ufacts, zf);
-            g_sym.real_ids = RealIdMap_new(-1, (int32_t)64);
-            g_sym.seen = SeenMap_new(-1, (int32_t)64);
-            g_sym.rlive = 255;
-            g_sym.klive = 255;
-            g_sym.llive = ~0ULL;
-            g_sym.after_live = 255;
-            g_sym.after_reg_live = 255;
-            g_sym.gc_at = 64;
-            for (int i_1 = 0; i_1 < 3; i_1++) {
-              g_sym.tmp[i_1] = -1;
-              g_sym.stub_tmp[i_1] = -1;
+      if ((filter_fid == (uint16_t)0) || ((q->dbg != NULL) && (q->dbg->file_id == filter_fid))) {
+        if (is_obs != 0) {
+          int hit = 0;
+          obs_fn_begin(q, &hit);
+          if (hit == 0) {
+            int fid = -1;
+            if (g_sym.check_mode == 0) {
+              fid = asm_fn_reopen(q);
+            } else {
+              char nm[64] = {0};
+              g_sym.nspec = g_sym.nspec + 1;
+              snprintf(nm, 64, "__chk_%d", g_sym.nspec);
+              fid = asm_fn_open(nm, (int)q->nargs, (int)q->nupv, (int)q->vararg, (int)q->over);
             }
-            for (int i_1 = 0; i_1 < 8; i_1++) {
-              g_sym.call_sv[i_1] = -1;
-              g_sym.atmp[i_1] = -1;
+            int fid_1 = fid;
+            if (fid_1 >= 0) {
+              CatchFrame cf_1;
+              vm_catch_enter(&cf_1);
+              if (setjmp(cf_1.jb) != 0) {
+                vm_catch_restore(&cf_1);
+              } else {
+                if (g_sym.inited == 0) {
+                  g_sym.inited = 1;
+                  g_sym.L.slots = ValVec_new(-1, 0);
+                  g_sym.L.recs = RecVec_new(-1, 0);
+                  g_sym.L.gw = GwVec_new(-1, 0);
+                  g_sym.rfns = RFnPool_new(-1);
+                  g_sym.frames = FramePool_new(-1);
+                  g_sym.free_fr = NULL;
+                  g_sym.oids = OidVec_new(-1, 64);
+                  g_sym.ufacts = UFactVec_new(-1, 16);
+                  UFact zf = {0};
+                  UFactVec_push(&g_sym.ufacts, zf);
+                  UFactVec_push(&g_sym.ufacts, zf);
+                  g_sym.real_ids = RealIdMap_new(-1, (int32_t)64);
+                  g_sym.seen = SeenMap_new(-1, (int32_t)64);
+                  g_sym.rlive = 255;
+                  g_sym.klive = 255;
+                  g_sym.llive = ~0ULL;
+                  g_sym.after_live = 255;
+                  g_sym.after_reg_live = 255;
+                  g_sym.gc_at = 64;
+                  for (int i_1 = 0; i_1 < 3; i_1++) {
+                    g_sym.tmp[i_1] = -1;
+                    g_sym.stub_tmp[i_1] = -1;
+                  }
+                  for (int i_1 = 0; i_1 < 8; i_1++) {
+                    g_sym.call_sv[i_1] = -1;
+                    g_sym.atmp[i_1] = -1;
+                  }
+                }
+                RFn *r_1 = RFnPool_alloc(&g_sym.rfns);
+                r_1->kind = (int)RF_GENERIC;
+                r_1->orig = q;
+                r_1->fid = fid_1;
+                r_1->proto = q;
+                r_1->next = g_sym.rfn_head;
+                g_sym.rfn_head = r_1;
+                g_sym.nrfn = g_sym.nrfn + 1;
+                (void)r_1;
+                Program *pr = prog;
+                (void)pr;
+                int changed = 1;
+                int gwalked = (int)false;
+                while (changed != 0) {
+                  changed = 0;
+                  RFn *r_2 = g_sym.rfn_head;
+                  while (r_2 != NULL) {
+                    if (r_2->done == 0) {
+                      eval_rf(r_2);
+                      changed = 1;
+                    }
+                    r_2 = r_2->next;
+                  }
+                  int before = g_sym.nrfn;
+                  r_2 = g_sym.rfn_head;
+                  while (r_2 != NULL) {
+                    if ((r_2->walked == 0) && (r_2->done != 0)) {
+                      r_2->walked = 1;
+                      for (int i_1 = 0; i_1 < asm_fn_nconsts(r_2->fid); i_1++) {
+                        walk(asm_fn_const_at(r_2->fid, i_1));
+                      }
+                      for (uint32_t i_1 = (uint32_t)1; i_1 < pr->nglobals; i_1++) {
+                        if (asm_fn_uses_global(r_2->fid, i_1) != 0) {
+                          walk(g_globals[i_1]);
+                        }
+                      }
+                    }
+                    r_2 = r_2->next;
+                  }
+                  if (gwalked == 0) {
+                    gwalked = 1;
+                    walk(g_globals[0]);
+                  }
+                  if (g_sym.nrfn != before) {
+                    changed = 1;
+                  }
+                }
+              }
+              vm_catch_leave(&cf_1);
             }
+            obs_fn_end(q);
           }
-          RFn *r_1 = RFnPool_alloc(&g_sym.rfns);
-          r_1->kind = (int)RF_GENERIC;
-          r_1->orig = q;
-          r_1->fid = fid_1;
-          r_1->proto = q;
-          r_1->next = g_sym.rfn_head;
-          g_sym.rfn_head = r_1;
-          g_sym.nrfn = g_sym.nrfn + 1;
-          (void)r_1;
-          added = 1;
+        } else {
+          int fid = -1;
+          if (g_sym.check_mode == 0) {
+            fid = asm_fn_reopen(q);
+          } else {
+            char nm[64] = {0};
+            g_sym.nspec = g_sym.nspec + 1;
+            snprintf(nm, 64, "__chk_%d", g_sym.nspec);
+            fid = asm_fn_open(nm, (int)q->nargs, (int)q->nupv, (int)q->vararg, (int)q->over);
+          }
+          int fid_1 = fid;
+          if (fid_1 >= 0) {
+            if (g_sym.inited == 0) {
+              g_sym.inited = 1;
+              g_sym.L.slots = ValVec_new(-1, 0);
+              g_sym.L.recs = RecVec_new(-1, 0);
+              g_sym.L.gw = GwVec_new(-1, 0);
+              g_sym.rfns = RFnPool_new(-1);
+              g_sym.frames = FramePool_new(-1);
+              g_sym.free_fr = NULL;
+              g_sym.oids = OidVec_new(-1, 64);
+              g_sym.ufacts = UFactVec_new(-1, 16);
+              UFact zf = {0};
+              UFactVec_push(&g_sym.ufacts, zf);
+              UFactVec_push(&g_sym.ufacts, zf);
+              g_sym.real_ids = RealIdMap_new(-1, (int32_t)64);
+              g_sym.seen = SeenMap_new(-1, (int32_t)64);
+              g_sym.rlive = 255;
+              g_sym.klive = 255;
+              g_sym.llive = ~0ULL;
+              g_sym.after_live = 255;
+              g_sym.after_reg_live = 255;
+              g_sym.gc_at = 64;
+              for (int i_1 = 0; i_1 < 3; i_1++) {
+                g_sym.tmp[i_1] = -1;
+                g_sym.stub_tmp[i_1] = -1;
+              }
+              for (int i_1 = 0; i_1 < 8; i_1++) {
+                g_sym.call_sv[i_1] = -1;
+                g_sym.atmp[i_1] = -1;
+              }
+            }
+            RFn *r_1 = RFnPool_alloc(&g_sym.rfns);
+            r_1->kind = (int)RF_GENERIC;
+            r_1->orig = q;
+            r_1->fid = fid_1;
+            r_1->proto = q;
+            r_1->next = g_sym.rfn_head;
+            g_sym.rfn_head = r_1;
+            g_sym.nrfn = g_sym.nrfn + 1;
+            (void)r_1;
+            added = 1;
+          }
         }
       }
     }
   }
-  if (added != 0) {
+  if ((is_obs == 0) && (added != 0)) {
     CatchFrame cf_1;
     vm_catch_enter(&cf_1);
     if (setjmp(cf_1.jb) != 0) {
@@ -60756,11 +66240,12 @@ int sym_check(Program *prog) {
     }
     vm_catch_leave(&cf_1);
   }
-  g_gc_extra_roots = NULL;
+  g_gc_extra_roots = gc_extra0;
   g_hook_call = hook0;
   g_err_quiet = quiet0;
   g_r7 = r70;
   sym_pe_budget = bud0;
+  g_vm.cf = cf0;
   asm_set_span((uint64_t)0);
   asm_set_gen_span((uint64_t)0);
   if (g_sym.inited != 0) {
@@ -60802,6 +66287,14 @@ int sym_check(Program *prog) {
     memset(&g_sym, 0, sizeof(SymCtx));
   }
   return diag_err_count();
+}
+
+int sym_check(Program *prog) {
+  return sym_run_check(prog, 0, (uint16_t)0);
+}
+
+int sym_check_obs(Program *prog, uint16_t target_fid) {
+  return sym_run_check(prog, 1, target_fid);
 }
 
 static inline void FldVec_free(FldVec *g) {

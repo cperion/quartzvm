@@ -19236,3 +19236,4755 @@ Val VM_CC st_EQ_RR__t2__t2__t1(VM_ARGS) {
 Val VM_CC st_EQ_RR__t2__t2__t2(VM_ARGS) {
   t2 = MKBOOL(AS_INT(t2) == AS_INT(t2)); NEXT();
 }
+Val VM_CC st_EQ_RI__r0__r0(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__r1(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__r2(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__r3(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__r4(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__r5(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__r6(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__r7(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__t0(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__t1(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r0__t2(VM_ARGS) {
+  r0 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__r0(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__r1(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__r2(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__r3(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__r4(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__r5(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__r6(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__r7(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__t0(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__t1(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r1__t2(VM_ARGS) {
+  r1 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__r0(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__r1(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__r2(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__r3(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__r4(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__r5(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__r6(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__r7(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__t0(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__t1(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r2__t2(VM_ARGS) {
+  r2 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__r0(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__r1(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__r2(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__r3(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__r4(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__r5(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__r6(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__r7(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__t0(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__t1(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r3__t2(VM_ARGS) {
+  r3 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__r0(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__r1(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__r2(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__r3(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__r4(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__r5(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__r6(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__r7(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__t0(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__t1(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r4__t2(VM_ARGS) {
+  r4 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__r0(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__r1(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__r2(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__r3(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__r4(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__r5(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__r6(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__r7(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__t0(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__t1(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r5__t2(VM_ARGS) {
+  r5 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__r0(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__r1(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__r2(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__r3(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__r4(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__r5(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__r6(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__r7(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__t0(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__t1(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r6__t2(VM_ARGS) {
+  r6 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__r0(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__r1(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__r2(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__r3(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__r4(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__r5(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__r6(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__r7(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__t0(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__t1(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__r7__t2(VM_ARGS) {
+  r7 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__r0(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__r1(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__r2(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__r3(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__r4(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__r5(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__r6(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__r7(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__t0(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__t1(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t0__t2(VM_ARGS) {
+  t0 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__r0(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__r1(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__r2(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__r3(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__r4(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__r5(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__r6(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__r7(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__t0(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__t1(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t1__t2(VM_ARGS) {
+  t1 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__r0(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(r0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__r1(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(r1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__r2(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(r2) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__r3(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(r3) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__r4(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(r4) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__r5(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(r5) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__r6(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(r6) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__r7(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(r7) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__t0(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(t0) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__t1(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(t1) == A32); NEXT();
+}
+Val VM_CC st_EQ_RI__t2__t2(VM_ARGS) {
+  t2 = MKBOOL(AS_INT(t2) == A32); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__r0(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__r1(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__r2(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__r3(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__r4(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__r5(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__r6(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__r7(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__t0(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__t1(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r0__t2(VM_ARGS) {
+  if (AS_INT(r0) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__r0(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__r1(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__r2(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__r3(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__r4(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__r5(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__r6(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__r7(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__t0(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__t1(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r1__t2(VM_ARGS) {
+  if (AS_INT(r1) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__r0(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__r1(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__r2(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__r3(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__r4(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__r5(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__r6(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__r7(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__t0(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__t1(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r2__t2(VM_ARGS) {
+  if (AS_INT(r2) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__r0(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__r1(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__r2(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__r3(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__r4(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__r5(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__r6(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__r7(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__t0(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__t1(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r3__t2(VM_ARGS) {
+  if (AS_INT(r3) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__r0(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__r1(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__r2(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__r3(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__r4(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__r5(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__r6(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__r7(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__t0(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__t1(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r4__t2(VM_ARGS) {
+  if (AS_INT(r4) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__r0(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__r1(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__r2(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__r3(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__r4(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__r5(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__r6(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__r7(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__t0(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__t1(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r5__t2(VM_ARGS) {
+  if (AS_INT(r5) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__r0(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__r1(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__r2(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__r3(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__r4(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__r5(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__r6(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__r7(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__t0(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__t1(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r6__t2(VM_ARGS) {
+  if (AS_INT(r6) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__r0(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__r1(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__r2(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__r3(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__r4(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__r5(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__r6(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__r7(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__t0(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__t1(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__r7__t2(VM_ARGS) {
+  if (AS_INT(r7) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__r0(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__r1(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__r2(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__r3(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__r4(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__r5(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__r6(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__r7(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__t0(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__t1(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t0__t2(VM_ARGS) {
+  if (AS_INT(t0) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__r0(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__r1(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__r2(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__r3(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__r4(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__r5(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__r6(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__r7(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__t0(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__t1(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t1__t2(VM_ARGS) {
+  if (AS_INT(t1) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__r0(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(r0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__r1(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(r1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__r2(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(r2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__r3(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(r3)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__r4(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(r4)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__r5(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(r5)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__r6(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(r6)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__r7(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(r7)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__t0(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(t0)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__t1(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(t1)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RR__t2__t2(VM_ARGS) {
+  if (AS_INT(t2) == AS_INT(t2)) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__r0(VM_ARGS) {
+  if (AS_INT(r0) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__r1(VM_ARGS) {
+  if (AS_INT(r1) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__r2(VM_ARGS) {
+  if (AS_INT(r2) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__r3(VM_ARGS) {
+  if (AS_INT(r3) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__r4(VM_ARGS) {
+  if (AS_INT(r4) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__r5(VM_ARGS) {
+  if (AS_INT(r5) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__r6(VM_ARGS) {
+  if (AS_INT(r6) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__r7(VM_ARGS) {
+  if (AS_INT(r7) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__t0(VM_ARGS) {
+  if (AS_INT(t0) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__t1(VM_ARGS) {
+  if (AS_INT(t1) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_BEQ_RI__t2(VM_ARGS) {
+  if (AS_INT(t2) == A32) TARGET(); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r0__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r1__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r2__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r3__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r4__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r5__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r6__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__r7__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t0__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t1__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__r0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__r1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__r2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__r3(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__r4(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__r5(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__r6(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__r7(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__t0(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__t1(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r0__t2__t2(VM_ARGS) {
+  r0 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r0__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r1__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r2__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r3__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r4__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r5__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r6__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__r7__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t0__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t1__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__r0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__r1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__r2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__r3(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__r4(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__r5(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__r6(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__r7(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__t0(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__t1(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r1__t2__t2(VM_ARGS) {
+  r1 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r0__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r1__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r2__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r3__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r4__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r5__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r6__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__r7__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t0__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t1__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__r0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__r1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__r2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__r3(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__r4(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__r5(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__r6(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__r7(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__t0(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__t1(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r2__t2__t2(VM_ARGS) {
+  r2 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r0__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r1__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r2__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r3__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r4__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r5__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r6__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__r7__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t0__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t1__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__r0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__r1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__r2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__r3(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__r4(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__r5(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__r6(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__r7(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__t0(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__t1(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r3__t2__t2(VM_ARGS) {
+  r3 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r0__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r1__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r2__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r3__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r4__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r5__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r6__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__r7__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t0__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t1__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__r0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__r1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__r2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__r3(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__r4(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__r5(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__r6(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__r7(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__t0(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__t1(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r4__t2__t2(VM_ARGS) {
+  r4 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r0__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r1__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r2__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r3__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r4__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r5__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r6__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__r7__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t0__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t1__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__r0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__r1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__r2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__r3(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__r4(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__r5(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__r6(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__r7(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__t0(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__t1(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r5__t2__t2(VM_ARGS) {
+  r5 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r0__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r1__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r2__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r3__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r4__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r5__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r6__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__r7__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t0__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t1__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__r0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__r1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__r2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__r3(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__r4(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__r5(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__r6(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__r7(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__t0(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__t1(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r6__t2__t2(VM_ARGS) {
+  r6 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r0__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r1__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r2__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r3__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r4__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r5__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r6__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__r7__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t0__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t1__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__r0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__r1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__r2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__r3(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__r4(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__r5(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__r6(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__r7(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__t0(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__t1(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__r7__t2__t2(VM_ARGS) {
+  r7 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r0__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r1__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r2__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r3__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r4__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r5__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r6__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__r7__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t0__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t1__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__r0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__r1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__r2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__r3(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__r4(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__r5(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__r6(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__r7(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__t0(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__t1(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t0__t2__t2(VM_ARGS) {
+  t0 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r0__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r1__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r2__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r3__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r4__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r5__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r6__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__r7__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t0__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t1__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__r0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__r1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__r2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__r3(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__r4(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__r5(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__r6(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__r7(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__t0(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__t1(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t1__t2__t2(VM_ARGS) {
+  t1 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r0__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r1__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r2__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r2) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r3__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r3) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r4__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r4) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r5__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r5) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r6__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r6) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__r7__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(r7) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t0__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t0) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t1__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t1) == val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__r0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__r1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__r2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__r3(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__r4(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__r5(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__r6(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__r7(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__t0(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__t1(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FEQ_RR__t2__t2__t2(VM_ARGS) {
+  t2 = MKBOOL(val_todbl(t2) == val_todbl(t2)); NEXT();
+}

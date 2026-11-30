@@ -635,6 +635,32 @@ c.unit types_mod = do
     mk_ptr (grow_from_str("type", 4, r))
   end
 
+  fun str_on_impl dst a n roots = c.within do
+    let s = vm_to_str(a[0], roots)
+    var Val out = s
+    if is_str s then
+      if ((as_hdr s).flags & u8 (OF_S0 | OF_S1)) != u8 0 then
+        let g = as_ptr ObjGrow s
+        out = mk_ptr (grow_from_str_on(dst, cstr (g.data), g.len, roots))
+      end
+    else
+      var (arr char 64) buf = undef
+      vm_format(s, buf, sizeof buf)
+      out = mk_ptr (grow_from_str_on(dst, buf, u32 (strlen buf), roots))
+    end
+    out
+  end
+
+  static fun str_s0_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    str_on_impl 1 a n roots
+  end
+
+  static fun str_s1_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    str_on_impl 2 a n roots
+  end
+
   export fun types_init(dot: ptr ObjTable): ptr ObjTable =
     let root = select(dot != null, dot, table_new_unrooted ())
     let gr   = grow_init ()
@@ -725,6 +751,11 @@ c.unit types_mod = do
       end
     end
     vm_set_field(root, "ptr", mk_ptr (g_prim_types[TY_TABLE]))
+    grow_init_s root
+    reg_builtins root "@" [
+      [ name = "_s0_str", nargs = 1, fn = str_s0_fn ],
+      [ name = "_s1_str", nargs = 1, fn = str_s1_fn ]
+    ]
     root
   end
 end

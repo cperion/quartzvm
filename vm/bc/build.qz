@@ -67,6 +67,25 @@ c.unit bc_build = do
   var int  g_begun = 0
   var i32  g_base_nprotos = i32 0
 
+  struct SavedBcUnit = [
+    p = Program,
+    protos = ProtosP,
+    gnames = CStrs,
+    gconst = U8Vec,
+    gonce  = U8Vec,
+    fns    = FnSrcs,
+    path   = cstr,
+    file_id = u16,
+    line   = int,
+    span   = u64,
+    gen_span = u64,
+    begun  = int,
+    saved_globals = ptr Val,
+    saved_nglobals = u32
+  ]
+  var (arr SavedBcUnit 4) g_saved_units = zero
+  var int g_nsaved_units = 0
+
   fun sync_prog () = c.within do
     P.protos   = g_protos.data
     P.nprotos  = int (g_protos.len)
@@ -573,6 +592,24 @@ c.unit bc_build = do
     res
   end
 
+  -- Retarget each jump whose target is an unconditional `jmp` to the end of that chain (stack effect unchanged).
+  fun thread_jumps f = c.within do
+    let fv = f
+    for k in range(i32 0, fv.items.len) do
+      if fv.items.data[k].kind != ARG_J then continue () end
+      var int l = fv.items.data[k].lbl
+      var int hops = 0
+      for l >= 0 and hops < 16 do
+        let t = fv.lbl_item.data[l]
+        if t < 0 or t >= int (fv.items.len) or fv.items.data[t].op != BC_JMP or fv.items.data[t].lbl == l then break () end
+        l = fv.items.data[t].lbl
+        hops = hops + 1
+      end
+      fv.items.data[k].lbl = l
+    end
+    nil
+  end
+
   export fun asm_fn_link(i: int): void =
     let f = ref (g_fns.data[i])
     if f.linked != 0 then return end
@@ -589,6 +626,7 @@ c.unit bc_build = do
         die("undefined label '%s'", f.labels.data[j].name)
       end
     end
+    thread_jumps f
     pb_layout(f.items.data, int (f.items.len), f.lbl_item.data, int (f.lbl_item.len), ref (p.code), ref (p.ncode))
     if p.ncode == u32 0 then g_line = 0; die("function '%s' is empty", p.name) end
     p.nconsts = u32 (f.lits.len)
@@ -691,6 +729,7 @@ c.unit bc_build = do
     io_init root
     ffi_init root
     diag_init root
+    obs_init root
     vm_set_field(root, "micro", mk_ptr (micro_init ()))
     g_globals[gm] = mk_ptr root
     snapshot_meta_root root
@@ -699,6 +738,90 @@ c.unit bc_build = do
     P.nsyms = sym_count ()
     sync_prog ()
     g_prog = ref P
+  end
+
+  export fun asm_push_unit(): void =
+    if g_nsaved_units >= 4 then die "nested BcUnit stack overflow" end
+    if g_begun == 0 then asm_begin null end
+    let su = ref (g_saved_units[g_nsaved_units])
+    memset(su, 0, sizeof SavedBcUnit)
+    su.p = P; su.protos = g_protos; su.gnames = g_gnames
+    su.gconst = g_gconst; su.gonce = g_gonce; su.fns = g_fns
+    su.path = g_path; su.file_id = g_file_id; su.line = g_line
+    su.span = g_span; su.gen_span = g_gen_span; su.begun = g_begun
+    let ng = u32 (g_gnames.len)
+    su.saved_nglobals = ng
+    if ng > u32 1 then
+      let buf = (ptr Val) (malloc (usize (ng - u32 1) * sizeof Val))
+      oom_check buf
+      for i in range(u32 1, ng) do
+        buf[i - u32 1] = g_globals[i]
+        g_globals[i] = V_NIL
+      end
+      su.saved_globals = buf
+    end
+    g_nsaved_units = g_nsaved_units + 1
+
+    memset(ref P, 0, sizeof Program)
+    g_protos = grow_on HEAP ProtosP (select(g_base_nprotos > i32 0, g_base_nprotos, i32 32))
+    for i in range(i32 0, g_base_nprotos) do g_protos:push (su.protos.data[i]) end
+    g_gnames = grow_on HEAP CStrs 32; g_gnames:push (strdup "__meta")
+    g_gconst = grow_on HEAP U8Vec 32; g_gconst:push (u8 1)
+    g_gonce  = grow_on HEAP U8Vec 32; g_gonce:push (u8 0)
+    g_fns    = grow_on HEAP FnSrcs 32
+    g_path = null; g_file_id = u16 0; g_line = 0; g_span = u64 0; g_gen_span = u64 0
+    g_begun = 1
+    P.upv_immutable = u8 1
+    P.nsyms = sym_count ()
+    sync_prog ()
+    g_prog = ref P
+  end
+
+  export fun asm_pop_unit(): void =
+    if g_nsaved_units <= 0 then return end
+    for i in range(i32 0, g_fns.len) do
+      let f = ref (g_fns.data[i])
+      f.items:free (); f.labels:free (); f.lbl_item:free (); f.lits:free (); f.nmap:free ()
+      if f.loc_dbg != null then free (f.loc_dbg); f.loc_dbg = null end
+    end
+    g_fns:free (); g_protos:free ()
+    for g in range(i32 0, g_gnames.len) do
+      if g_gnames.data[g] != null then free (g_gnames.data[g]) end
+    end
+    for g in range(i32 1, g_gnames.len) do g_globals[g] = V_NIL end
+    g_gnames:free (); g_gconst:free (); g_gonce:free ()
+
+    g_nsaved_units = g_nsaved_units - 1
+    let su = ref (g_saved_units[g_nsaved_units])
+    P = su.p; g_protos = su.protos; g_gnames = su.gnames
+    g_gconst = su.gconst; g_gonce = su.gonce; g_fns = su.fns
+    g_path = su.path; g_file_id = su.file_id; g_line = su.line
+    g_span = su.span; g_gen_span = su.gen_span; g_begun = su.begun
+    if su.saved_globals != null then
+      for i in range(u32 1, su.saved_nglobals) do
+        g_globals[i] = su.saved_globals[i - u32 1]
+      end
+      free (su.saved_globals); su.saved_globals = null
+    end
+    memset(su, 0, sizeof SavedBcUnit)
+    sync_prog ()
+    g_prog = ref P
+  end
+
+  export fun asm_visit_saved_roots(visit: ptr (fun (Val): void)): void =
+    for si in range(0, g_nsaved_units) do
+      let su = ref (g_saved_units[si])
+      if su.saved_globals != null then
+        for gi in range(u32 1, su.saved_nglobals) do visit (su.saved_globals[gi - u32 1]) end
+      end
+      for k in range(i32 0, su.protos.len) do
+        let q = su.protos.data[k]
+        if q != null then
+          if q.closure != null then visit (mk_ptr (q.closure)) end
+          for ci in range(u32 0, q.nconsts) do visit (q.consts[ci]) end
+        end
+      end
+    end
   end
 
   export fun asm_shell(name: cstr, nargs: int, nupv: int): ptr Proto =

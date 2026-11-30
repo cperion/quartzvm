@@ -3,22 +3,22 @@ NCHUNK  = 16
 STFLAGS = -O3 -fno-pic -mcmodel=small -ffunction-sections -fno-asynchronous-unwind-tables \
           -fno-stack-protector -fcf-protection=none -fno-jump-tables -fomit-frame-pointer \
           -fno-vectorize -fno-slp-vectorize -Ibuild -Isrc
-# interpreter / stack VM handlers: each on its own 64-byte line, so their alignment does not depend on the code linked before them
-ITFLAGS = -O2 -fno-pic -fno-stack-protector -fcf-protection=none -fno-vectorize -fno-slp-vectorize -falign-functions=64 -Ibuild -Isrc
+# interpreter / stack VM handlers: compact 16-byte function alignment for dense I-cache packing
+ITFLAGS = -O2 -fno-pic -fno-stack-protector -fcf-protection=none -fno-vectorize -fno-slp-vectorize -falign-functions=16 -Ibuild -Isrc
 CFLAGS ?= -O2 -g
 RTFLAGS = $(CFLAGS) -fno-pic -fno-stack-protector -fcf-protection=none -Ibuild -Isrc -Wall -Wextra -Werror -Wno-unused-function
 LDFLAGS = -no-pie -rdynamic -lm -pthread -ldl
 # The VM and Quartz front end are generated from vm/*.qz (lib/c.qz + lib/c_arena.qz + vm/kit/c_kit.qz)
 # into src/gen/ for cold-start builds; run `make bootstrap` to regenerate src/gen/*.c from vm/.
-VM_MODS = gc shape symtab diag value grow types control io actor ffi bc_build bc_verify bc_qasm micro runtime svm sym jit
+VM_MODS = gc shape symtab diag obs value grow types control io actor ffi bc_build bc_verify bc_qasm micro runtime svm sym jit
 BOOT_MODS = $(VM_MODS) lang qvm_main quartz_main
 VM_OBJS = $(patsubst %,build/vm_%.o,$(VM_MODS)) build/sem_gen.o build/int_table.o build/svm_gen.o
 CHUNKS  = $(shell seq 0 $$(($(NCHUNK)-1)))
-JITO    = $(foreach i,$(CHUNKS),build/st_jit_$(i).o)
-INTO    = $(foreach i,$(CHUNKS),build/st_int_$(i).o)
+JITO    = $(foreach i,$(CHUNKS),build/st_jit_$(i).o) build/st_vec_jit.o
+INTO    = $(foreach i,$(CHUNKS),build/st_int_$(i).o) build/st_vec_int.o
 
 VM_SRCS = \
-	vm/rt/gc.qz vm/rt/shape.qz vm/rt/symtab.qz vm/rt/diag.qz vm/rt/value.qz vm/rt/grow.qz \
+	vm/rt/gc.qz vm/rt/shape.qz vm/rt/symtab.qz vm/rt/diag.qz vm/rt/obs.qz vm/rt/value.qz vm/rt/grow.qz \
 	vm/rt/types.qz vm/rt/control.qz vm/rt/io.qz vm/rt/actor.qz vm/rt/ffi.qz \
 	vm/bc/build.qz vm/bc/verify.qz vm/bc/qasm.qz vm/bc/micro.qz \
 	vm/exec/runtime.qz vm/exec/svm.qz vm/sym/unit.qz vm/jit/unit.qz \
@@ -43,15 +43,23 @@ build/.gen: vm/spec/gen_headers.qz vm/spec/abi.qz vm/gen/semantics.qz vm/spec/bc
 		$(QZGEN) vm/spec/gen_headers.qz build && \
 		$(QZGEN) vm/gen/semantics.qz gen build $(NCHUNK); \
 	else \
-		cp src/gen/seed/objs.h src/gen/seed/vm.h src/gen/seed/sem_gen.c src/gen/seed/sem_gen.h src/gen/seed/int_table.c src/gen/seed/svm_gen.c src/gen/seed/st_svm.c src/gen/seed/st_jit_*.c src/gen/seed/st_int_*.c build/; \
+		cp src/gen/seed/objs.h src/gen/seed/vm.h src/gen/seed/sem_gen.c src/gen/seed/sem_gen.h src/gen/seed/int_table.c src/gen/seed/svm_gen.c src/gen/seed/st_svm.c src/gen/seed/st_jit_*.c src/gen/seed/st_int_*.c src/gen/seed/st_vec_*.c build/; \
 	fi
 	@touch $@
 build/objs.h build/vm.h build/sem_gen.h build/sem_gen.c build/int_table.c build/svm_gen.c build/st_svm.c $(JITO:.o=.c) $(INTO:.o=.c): build/.gen ; @:
 
+define compile_threaded
+	$(CC) $(1) -S $< -o $@.s && sed -i 's/^\([[:space:]]*\)jmp[[:space:]]\+vm_dispatch\([[:space:]]*#.*\)\?$$/\1jmpq\t*(%r13)/' $@.s && $(CC) -c $@.s -o $@ && rm -f $@.s
+endef
+
 build/st_jit_%.o: build/st_jit_%.c build/objs.h
 	$(CC) $(STFLAGS) -c $< -o $@
 build/st_int_%.o: build/st_int_%.c build/objs.h
-	$(CC) $(ITFLAGS) -c $< -o $@
+	$(call compile_threaded,$(ITFLAGS))
+build/st_vec_jit.o: build/st_vec_jit.c build/objs.h
+	$(CC) $(STFLAGS) -mavx2 -mfma -c $< -o $@
+build/st_vec_int.o: build/st_vec_int.c build/objs.h
+	$(call compile_threaded,$(ITFLAGS) -mavx2 -mfma)
 
 build/stencils_gen.h: $(JITO) vm/gen/semantics.qz lib/c.qz
 	@if [ -n "$(QZGEN)" ]; then \
@@ -77,7 +85,7 @@ build/sem_gen.o: build/sem_gen.c build/objs.h build/vm.h build/sem_gen.h
 build/int_table.o: build/int_table.c build/objs.h build/sem_gen.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 build/svm_gen.o: build/svm_gen.c build/objs.h build/vm.h build/sem_gen.h
-	$(CC) $(ITFLAGS) -c $< -o $@
+	$(call compile_threaded,$(ITFLAGS))
 build/lang.o: src/gen/lang.c build/objs.h build/vm.h build/sem_gen.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 build/qvm_main.o: src/gen/qvm_main.c build/objs.h build/vm.h
@@ -95,7 +103,9 @@ qvm: quartzvm
 # Quartz language CLI (`quartz`): frontend + embedded QuartzVM (for Transition-1 comptime & execution)
 quartz: build/quartz_main.o build/lang.o $(VM_OBJS) $(INTO)
 	$(CC) $(RTFLAGS) build/quartz_main.o build/lang.o $(VM_OBJS) $(INTO) -o $@.tmp $(LDFLAGS)
-	@mv $@.tmp $@ && cp $@ build/quartz.gen
+	@mv $@.tmp $@
+	@mkdir -p build/gencheck; if timeout 30 ./$@ vm/rt/shape.qz build/gencheck >/dev/null 2>&1; then cp $@ build/quartz.gen; \
+	else echo "  WARNING: the new ./quartz cannot generate C (vm/rt/shape.qz): build/quartz.gen kept"; fi
 
 # Regenerate src/gen/ from vm/ with the generator (it need not build from the current src/gen/); then `make`
 bootstrap:
@@ -108,7 +118,7 @@ bootstrap-vm: bootstrap
 # Refresh the cold-start seeds (src/gen/seed/) from the headers, stencils, and tables in build/:
 seed: build/objs.h build/vm.h build/stencils_gen.h build/svm_stencils_gen.h build/sem_gen.c
 	cp build/objs.h build/vm.h build/sem_gen.c build/sem_gen.h build/int_table.c build/svm_gen.c build/st_svm.c \
-	   build/st_jit_*.c build/st_int_*.c build/stencils_gen.h build/stencils.bin \
+	   build/st_jit_*.c build/st_int_*.c build/st_vec_*.c build/stencils_gen.h build/stencils.bin \
 	   build/svm_stencils_gen.h build/svm_stencils.bin src/gen/seed/
 
 verify-fixpoint: quartz build/.gen build/stencils_gen.h build/svm_stencils_gen.h
@@ -122,7 +132,7 @@ verify-fixpoint: quartz build/.gen build/stencils_gen.h build/svm_stencils_gen.h
 	for m in $(BOOT_MODS); do \
 		cmp -s "src/gen/$$m.c" "build/fixpoint/$$m.c" || { echo "FIXPOINT DIFF: src/gen/$$m.c"; fail=1; }; \
 	done; \
-	for f in build/fixpoint/*.h build/fixpoint/*.bin build/fixpoint/sem_gen.c build/fixpoint/int_table.c build/fixpoint/svm_gen.c build/fixpoint/st_svm.c build/fixpoint/st_jit_*.c build/fixpoint/st_int_*.c; do \
+	for f in build/fixpoint/*.h build/fixpoint/*.bin build/fixpoint/sem_gen.c build/fixpoint/int_table.c build/fixpoint/svm_gen.c build/fixpoint/st_svm.c build/fixpoint/st_jit_*.c build/fixpoint/st_int_*.c build/fixpoint/st_vec_*.c; do \
 		b=$$(basename "$$f"); \
 		cmp -s "build/$$b" "$$f" || { echo "FIXPOINT DIFF: build/$$b"; fail=1; }; \
 	done; \
@@ -132,6 +142,9 @@ verify-fixpoint: quartz build/.gen build/stencils_gen.h build/svm_stencils_gen.h
 test: quartzvm qvm quartz build/c_actor_plugin.so
 	./tests/run.sh
 
+test-gc: quartzvm qvm quartz build/c_actor_plugin.so
+	GC_STRESS=1 ./tests/run.sh
+
 clean:
 	rm -rf build quartzvm qvm quartz tilevm
-.PHONY: all bootstrap bootstrap-vm seed verify-fixpoint test clean
+.PHONY: all bootstrap bootstrap-vm seed verify-fixpoint test test-gc clean

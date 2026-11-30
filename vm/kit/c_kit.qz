@@ -545,6 +545,7 @@ fun emit_unwind_impl is_export is_vm = c.within do
       cf.prev_cf   = g_vm.cf
       cf.prev_r7   = g_r7
       gc_sstack_mark (cf.sstk)
+      gc_sdepth_mark (cf.sdepth)
     end
     t_errjmp  = ref (cf.jb)
     t_err_unw = cf.entry_unw
@@ -562,6 +563,7 @@ fun emit_unwind_impl is_export is_vm = c.within do
       g_vm.cf = cf.prev_cf
       g_r7    = cf.prev_r7
       gc_sstack_reset (cf.sstk)
+      gc_sdepth_reset (cf.sdepth)
     end
     t_errjmp  = cf.prev_jmp
     t_err_unw = cf.prev_err_unw

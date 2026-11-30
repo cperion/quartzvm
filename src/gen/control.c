@@ -12,12 +12,10 @@
 
 typedef struct NlRec NlRec;
 struct NlRec {
-  Val token;
-  Val defers;
-  Val v;
-  Val target;
+  Val vals[4];
   int trap;
   uint8_t *sstk[2];
+  uint32_t sdepth[2];
   CStackMark cstk[2];
   UnwindNode *entry_unw;
   jmp_buf *prev_jmp;
@@ -47,7 +45,7 @@ __attribute__((noreturn)) static void nl_unwind(Val token, Val v);
 static Val vm_scope_builtin(Val *a, int n, GcRoots *r);
 static Val vm_return_to_builtin(Val *a, int n, GcRoots *r);
 static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r);
-static Val vm_apply_builtin(Val *a, int n, GcRoots *r);
+Val vm_apply_builtin(Val *a, int n, GcRoots *r);
 static Val vm_error_builtin(Val *a, int n, GcRoots *r);
 static Val vm_same_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_arity_fn(Val *args, int nargs, GcRoots *r);
@@ -119,20 +117,20 @@ void vm_nl_reset(void *p) {
 __attribute__((noreturn)) static void nl_unwind(Val token, Val v) {
   NlRec *r = nl_top;
   while (r != NULL) {
-    int stop = (int)((r->trap != 0) || (r->token == token));
+    int stop = (int)((r->trap != 0) || (r->vals[0] == token));
     if (stop == 0) {
       NlRec *rv = r;
       int p = 0;
-      if (IS_PTR(rv->defers) && (((ObjHeader *)AS_PTR(rv->defers))->type == OBJ_GROW)) {
-        if (((ObjGrow *)AS_PTR(rv->defers))->len > 0) {
+      if (IS_PTR(rv->vals[1]) && (((ObjHeader *)AS_PTR(rv->vals[1]))->type == OBJ_GROW)) {
+        if (((ObjGrow *)AS_PTR(rv->vals[1]))->len > 0) {
           p = 1;
         }
       }
       stop = p;
     }
     if (stop != 0) {
-      r->v = v;
-      r->target = token;
+      r->vals[2] = v;
+      r->vals[3] = token;
       vm_longjmp(&r->jb, r->entry_unw, 1);
     }
     r = r->prev;
@@ -142,13 +140,18 @@ __attribute__((noreturn)) static void nl_unwind(Val token, Val v) {
 
 static Val vm_scope_builtin(Val *a, int n, GcRoots *r) {
   (void)n;
-  NlRec rec;
+  NlRec rec = {0};
+  rec.vals[0] = a[0];
+  rec.vals[1] = a[1];
+  rec.vals[2] = V_NIL;
+  rec.vals[3] = V_NIL;
+  Val out = V_NIL;
+  GcRoots nr = { .regs = rec.vals, .mask = (uint32_t)15, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+  GcRoots *rp = &nr;
+  gc_push_roots(rp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+  t_unwind = &unw;
   NlRec *rv = &rec;
-  Val tv = a[0];
-  Val dv = a[1];
-  memset(rv, 0, sizeof(NlRec));
-  rv->token = tv;
-  rv->defers = dv;
   rv->trap = 0;
   rv->cf = g_vm.cf;
   rv->roots = gc_roots_mark();
@@ -159,84 +162,98 @@ static Val vm_scope_builtin(Val *a, int n, GcRoots *r) {
   rv->cstk[0] = cstk_mark(0);
   rv->cstk[1] = cstk_mark(1);
   gc_sstack_mark(rv->sstk);
+  gc_sdepth_mark(rv->sdepth);
   rv->sym = sym_nl_save();
   rv->prev = nl_top;
   nl_top = rv;
   if (setjmp(rec.jb) == 0) {
-    Val res = vm_call_closure((ObjClosure *)AS_PTR(a[2]), NULL, 0, r);
+    rec.vals[2] = vm_call_closure((ObjClosure *)AS_PTR(a[2]), NULL, 0, r);
     nl_top = rec.prev;
-    Val dv_1 = rec.defers;
-    Val k1 = V_NIL;
+    Val *ds = &rec.vals[1];
     GcRoots *rv_1 = r;
-    if (IS_PTR(dv_1) && (((ObjHeader *)AS_PTR(dv_1))->type == OBJ_GROW)) {
-      Val keep[3] = { res, k1, dv_1 };
-      GcRoots kr = { .regs = keep, .mask = 7, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-      GcRoots *rp = &kr;
-      gc_push_roots(rp);
-      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
-      t_unwind = &unw;
+    if (IS_PTR(ds[0]) && (((ObjHeader *)AS_PTR(ds[0]))->type == OBJ_GROW)) {
       uint32_t saved_n = g_vm.nrets;
-      Val saved_rets[8];
-      memcpy(saved_rets, g_vm.rets, sizeof(saved_rets));
-      ObjGrow *g = (ObjGrow *)AS_PTR(dv_1);
-      while (g->len > 0) {
-        Val f = grow_geti_raw(keep[2], MKINT((int32_t)(int32_t)(g->len - 1)), NULL);
-        g->len = g->len - 1;
+      uint32_t nkeep = (saved_n <= (uint32_t)8) ? saved_n : (uint32_t)8;
+      Val saved_rets[8] = {0};
+      if (nkeep > (uint32_t)0) {
+        memcpy(saved_rets, g_vm.rets, (size_t)nkeep * sizeof(Val));
+      }
+      GcRoots sr = { .regs = saved_rets, .mask = (uint32_t)255, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+      GcRoots *rp_1 = &sr;
+      gc_push_roots(rp_1);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp_1 };
+      t_unwind = &unw_1;
+      while (((ObjGrow *)AS_PTR(ds[0]))->len > (uint32_t)0) {
+        ObjGrow *g = (ObjGrow *)AS_PTR(ds[0]);
+        int32_t idx = (int32_t)(g->len - (uint32_t)1);
+        Val f = grow_geti_raw(ds[0], MKINT((int32_t)idx), NULL);
+        g->len = (uint32_t)idx;
         if (IS_PTR(f) && (((ObjHeader *)AS_PTR(f))->type == OBJ_CLOSURE)) {
           vm_call_closure((ObjClosure *)AS_PTR(f), NULL, 0, rv_1);
         }
       }
       g_vm.nrets = saved_n;
-      memcpy(g_vm.rets, saved_rets, sizeof(saved_rets));
-      t_unwind = unw.prev;
+      if (nkeep > (uint32_t)0) {
+        memcpy(g_vm.rets, saved_rets, (size_t)nkeep * sizeof(Val));
+      }
+      t_unwind = unw_1.prev;
       gc_pop_roots();
     }
-    return res;
-  }
-  NlRec *rv_1 = &rec;
-  cstk_rewind(0, rv_1->cstk[0]);
-  cstk_rewind(1, rv_1->cstk[1]);
-  g_vm.cf = rv_1->cf;
-  gc_roots_reset(rv_1->roots);
-  g_r7 = rv_1->r7;
-  t_errjmp = rv_1->prev_jmp;
-  t_err_unw = rv_1->prev_err_unw;
-  gc_sstack_reset(rv_1->sstk);
-  nl_top = rv_1->prev;
-  sym_nl_restore(rv_1->sym);
-  Val dv_1 = rec.defers;
-  Val k0 = rec.v;
-  Val k1 = rec.target;
-  GcRoots *rv_2 = r;
-  if (IS_PTR(dv_1) && (((ObjHeader *)AS_PTR(dv_1))->type == OBJ_GROW)) {
-    Val keep[3] = { k0, k1, dv_1 };
-    GcRoots kr = { .regs = keep, .mask = 7, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-    GcRoots *rp = &kr;
-    gc_push_roots(rp);
-    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
-    t_unwind = &unw;
-    uint32_t saved_n = g_vm.nrets;
-    Val saved_rets[8];
-    memcpy(saved_rets, g_vm.rets, sizeof(saved_rets));
-    ObjGrow *g = (ObjGrow *)AS_PTR(dv_1);
-    while (g->len > 0) {
-      Val f = grow_geti_raw(keep[2], MKINT((int32_t)(int32_t)(g->len - 1)), NULL);
-      g->len = g->len - 1;
-      if (IS_PTR(f) && (((ObjHeader *)AS_PTR(f))->type == OBJ_CLOSURE)) {
-        vm_call_closure((ObjClosure *)AS_PTR(f), NULL, 0, rv_2);
+    out = rec.vals[2];
+  } else {
+    NlRec *rv_1 = &rec;
+    cstk_rewind(0, rv_1->cstk[0]);
+    cstk_rewind(1, rv_1->cstk[1]);
+    g_vm.cf = rv_1->cf;
+    gc_roots_reset(rv_1->roots);
+    g_r7 = rv_1->r7;
+    t_errjmp = rv_1->prev_jmp;
+    t_err_unw = rv_1->prev_err_unw;
+    nl_top = rv_1->prev;
+    sym_nl_restore(rv_1->sym);
+    Val *ds = &rec.vals[1];
+    GcRoots *rv_2 = r;
+    if (IS_PTR(ds[0]) && (((ObjHeader *)AS_PTR(ds[0]))->type == OBJ_GROW)) {
+      uint32_t saved_n = g_vm.nrets;
+      uint32_t nkeep = (saved_n <= (uint32_t)8) ? saved_n : (uint32_t)8;
+      Val saved_rets[8] = {0};
+      if (nkeep > (uint32_t)0) {
+        memcpy(saved_rets, g_vm.rets, (size_t)nkeep * sizeof(Val));
       }
+      GcRoots sr = { .regs = saved_rets, .mask = (uint32_t)255, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+      GcRoots *rp_1 = &sr;
+      gc_push_roots(rp_1);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp_1 };
+      t_unwind = &unw_1;
+      while (((ObjGrow *)AS_PTR(ds[0]))->len > (uint32_t)0) {
+        ObjGrow *g = (ObjGrow *)AS_PTR(ds[0]);
+        int32_t idx = (int32_t)(g->len - (uint32_t)1);
+        Val f = grow_geti_raw(ds[0], MKINT((int32_t)idx), NULL);
+        g->len = (uint32_t)idx;
+        if (IS_PTR(f) && (((ObjHeader *)AS_PTR(f))->type == OBJ_CLOSURE)) {
+          vm_call_closure((ObjClosure *)AS_PTR(f), NULL, 0, rv_2);
+        }
+      }
+      g_vm.nrets = saved_n;
+      if (nkeep > (uint32_t)0) {
+        memcpy(g_vm.rets, saved_rets, (size_t)nkeep * sizeof(Val));
+      }
+      t_unwind = unw_1.prev;
+      gc_pop_roots();
     }
-    g_vm.nrets = saved_n;
-    memcpy(g_vm.rets, saved_rets, sizeof(saved_rets));
-    t_unwind = unw.prev;
-    gc_pop_roots();
+    NlRec *rv_3 = &rec;
+    gc_sstack_reset(rv_3->sstk);
+    gc_sdepth_reset(rv_3->sdepth);
+    if (rec.vals[3] == rec.vals[0]) {
+      g_vm.nrets = 1;
+      out = rec.vals[2];
+    } else {
+      nl_unwind(rec.vals[3], rec.vals[2]);
+    }
   }
-  if (rec.target == rec.token) {
-    g_vm.nrets = 1;
-    return rec.v;
-  }
-  nl_unwind(rec.target, rec.v);
-  return V_NIL;
+  t_unwind = unw.prev;
+  gc_pop_roots();
+  return out;
 }
 
 static Val vm_return_to_builtin(Val *a, int n, GcRoots *r) {
@@ -250,13 +267,19 @@ static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r) {
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_CLOSURE))) {
     vm_error("@.trap_return: expected closure, got %s", val_type_name(a[0]));
   }
-  NlRec rec;
+  NlRec rec = {0};
+  rec.vals[0] = V_NIL;
+  rec.vals[1] = V_NIL;
+  rec.vals[2] = a[1];
+  rec.vals[3] = V_NIL;
+  int returned = 0;
+  Val out = V_NIL;
+  GcRoots nr = { .regs = rec.vals, .mask = (uint32_t)15, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+  GcRoots *rp = &nr;
+  gc_push_roots(rp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+  t_unwind = &unw;
   NlRec *rv = &rec;
-  Val tv = V_NIL;
-  Val dv = V_NIL;
-  memset(rv, 0, sizeof(NlRec));
-  rv->token = tv;
-  rv->defers = dv;
   rv->trap = 1;
   rv->cf = g_vm.cf;
   rv->roots = gc_roots_mark();
@@ -267,14 +290,12 @@ static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r) {
   rv->cstk[0] = cstk_mark(0);
   rv->cstk[1] = cstk_mark(1);
   gc_sstack_mark(rv->sstk);
+  gc_sdepth_mark(rv->sdepth);
   rv->sym = sym_nl_save();
   rv->prev = nl_top;
   nl_top = rv;
-  Val res = V_NIL;
-  int returned = 0;
   if (setjmp(rec.jb) == 0) {
-    Val arg[1] = { a[1] };
-    res = vm_call_closure((ObjClosure *)AS_PTR(a[0]), arg, 1, r);
+    rec.vals[2] = vm_call_closure((ObjClosure *)AS_PTR(a[0]), &rec.vals[2], 1, r);
     nl_top = rec.prev;
   } else {
     NlRec *rv_1 = &rec;
@@ -285,20 +306,25 @@ static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r) {
     g_r7 = rv_1->r7;
     t_errjmp = rv_1->prev_jmp;
     t_err_unw = rv_1->prev_err_unw;
-    gc_sstack_reset(rv_1->sstk);
     nl_top = rv_1->prev;
     sym_nl_restore(rv_1->sym);
-    res = rec.v;
+    NlRec *rv_2 = &rec;
+    gc_sstack_reset(rv_2->sstk);
+    gc_sdepth_reset(rv_2->sdepth);
     returned = 1;
   }
   ObjTable *t = table_new_unrooted();
-  vm_set_field(t, "returned", (returned != 0) ? V_TRUE : V_FALSE);
-  vm_set_field(t, "value", res);
+  rec.vals[3] = MKPTR(t);
+  vm_set_field((ObjTable *)AS_PTR(rec.vals[3]), "returned", (returned != 0) ? V_TRUE : V_FALSE);
+  vm_set_field((ObjTable *)AS_PTR(rec.vals[3]), "value", rec.vals[2]);
   g_vm.nrets = 1;
-  return MKPTR(t);
+  out = rec.vals[3];
+  t_unwind = unw.prev;
+  gc_pop_roots();
+  return out;
 }
 
-static Val vm_apply_builtin(Val *a, int n, GcRoots *r) {
+Val vm_apply_builtin(Val *a, int n, GcRoots *r) {
   if (n < 2) {
     vm_error("@.apply: needs a function and a list");
   }
@@ -452,6 +478,9 @@ static Val vm_spread_fn(Val *args, int nargs, GcRoots *r) {
   uint32_t nf = shape_nfields(sh);
   for (uint32_t i = (uint32_t)0; i < nf; i++) {
     table_set_raw(&dstv, shape_field_sym(sh, (int)i), (i < TABLE_INLINE) ? src->slot[i] : src->ext->v[i - TABLE_INLINE], r);
+  }
+  if (obs_active() != 0) {
+    obs_copy_origins((uintptr_t)(ObjHeader *)AS_PTR(dstv), (uintptr_t)src);
   }
   ObjTable *smeta = shape_meta(sh);
   if (smeta != NULL) {

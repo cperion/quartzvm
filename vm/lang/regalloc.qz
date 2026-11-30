@@ -1,0 +1,868 @@
+-- vm/lang/regalloc.qz — Virtual Register Buffer, Option-A DCE & Backward Linear-Scan Allocator
+--
+-- Compiles one function (`VB` on `S0`, scratch arrays on `S1` inside `regalloc_finish`)
+-- into 8 caller-owned bank registers (`r0..r7`, preferring `r0..r4` for floats via `FHOME`)
+-- plus colored spill slots starting at `fp.scope_max`.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.lang_spec
+
+fun emit_lang_regalloc_ir () = c.within do
+  let i32 VK_OP    = i32 0   -- asm_fn_op(fid, op, a)
+  let i32 VK_PREG  = i32 1   -- asm_fn_opr(fid, op, v1=pr, a)
+  let i32 VK_VREG  = i32 2   -- virtual op on v1 (PUSH_R/POP_R/MOVI_R/MOVK_R/INC_R/DEC_R/ADD_RI)
+  let i32 VK_V2V   = i32 3   -- v1 <- v2
+  let i32 VK_V2P   = i32 4   -- r[a] <- v1
+  let i32 VK_P2V   = i32 5   -- v1 <- r[a]
+  let i32 VK_JMP   = i32 6   -- asm_fn_jmp(fid, op, a=lbl)
+  let i32 VK_LBL   = i32 7   -- asm_fn_bind(fid, a=lbl)
+  let i32 VK_ENTRY = i32 8   -- entry parallel move of VB.entry_v[0..VB.nentry-1] from r0..r(n-1)
+  let i32 VK_PINL  = i32 9   -- pinned local op (BC_SCOPE_ENTER / BC_SCOPE_EXIT), never DCE'd
+
+  struct VItem = [ kind = i32, op = i32, a = i32, v1 = i32, v2 = i32, span = u64, dead = u8 ]
+  grow_vec VItems = VItem
+
+  struct VReg = [ vid = i32, is_float = u8, is_param = u8, in_loop = u8, phys = i8, save_phys = i8, spill_slot = i16 ]
+  grow_vec VRegs = VReg
+
+  grow_vec U8s = u8
+  grow_vec I8s = i8
+
+  struct VBuf = [
+    fid = int,
+    items = VItems,
+    vregs = VRegs,
+    entry_v = arr i32 8,
+    nentry = int
+  ]
+
+  struct RaWork = [
+    depth = ptr int,
+    loop_s = ptr i32,
+    loop_e = ptr i32,
+    nloops = i32,
+    keep_all = int,
+    needed = ptr u8,
+    first = ptr i32,
+    first_def = ptr i32,
+    last = ptr i32,
+    weight = ptr int,
+    forbid = ptr u8,
+    hint = ptr i8,
+    hint_w = ptr int,
+    last_head = ptr i32,
+    last_next = ptr i32
+  ]
+
+  var VBuf VB = zero
+
+  static fun vbuf_begin(f: i32): void =
+    VB.fid = fn_of(f).fid
+    VB.items = grow_on S0 VItems (i32 64)
+    VB.vregs = grow_on S0 VRegs (i32 16)
+    VB.nentry = 0
+  end
+
+  static fun vnew(vid: i32, is_f: int, is_p: int): i32 =
+    let i32 id = VB.vregs.len
+    VB.vregs:push (VReg [ vid = vid, is_float = u8 is_f, is_param = u8 is_p, in_loop = u8 0, phys = i8 (-1), save_phys = i8 (-1), spill_slot = i16 (-1) ])
+    id
+  end
+
+  static fun var_vreg(vid: i32): i32 =
+    let vp = vr vid
+    if vp.vreg == NO_ID then
+      vp.vreg = vnew(vid, int (vp.is_float), 0)
+    end
+    vp.vreg
+  end
+
+  static fun vtemp(): i32 =
+    vnew(NO_ID, 0, 0)
+  end
+
+  static fun vtemp_f(is_f: int): i32 =
+    vnew(NO_ID, is_f, 0)
+  end
+
+  static fun vbuf_emit(kind: i32, op: i32, a: i32, v1: i32, v2: i32): void =
+    VB.items:push (VItem [ kind = kind, op = op, a = a, v1 = v1, v2 = v2, span = asm_get_span (), dead = u8 0 ])
+  end
+
+  static fun vbuf_op(op: int, a: i32): void =
+    vbuf_emit(VK_OP, i32 op, a, i32 (-1), i32 (-1))
+  end
+
+  static fun vbuf_pinl(op: int, a: i32): void =
+    vbuf_emit(VK_PINL, i32 op, a, i32 (-1), i32 (-1))
+  end
+
+  static fun vbuf_preg(op: int, pr: int, a: i32): void =
+    vbuf_emit(VK_PREG, i32 op, a, i32 pr, i32 (-1))
+  end
+
+  static fun vbuf_vreg(op: int, v: i32, a: i32): void =
+    vbuf_emit(VK_VREG, i32 op, a, v, i32 (-1))
+  end
+
+  static fun vbuf_v2v(dst: i32, src: i32): void =
+    vbuf_emit(VK_V2V, i32 0, i32 0, dst, src)
+  end
+
+  static fun vbuf_v2p(pr: int, src: i32): void =
+    vbuf_emit(VK_V2P, i32 0, i32 pr, src, i32 (-1))
+  end
+
+  static fun vbuf_p2v(dst: i32, pr: int): void =
+    vbuf_emit(VK_P2V, i32 0, i32 pr, dst, i32 (-1))
+  end
+
+  static fun vbuf_jmp(op: int, lbl: int): void =
+    vbuf_emit(VK_JMP, i32 op, i32 lbl, i32 (-1), i32 (-1))
+  end
+
+  static fun vbuf_lbl(lbl: int): void =
+    vbuf_emit(VK_LBL, i32 0, i32 lbl, i32 (-1), i32 (-1))
+  end
+
+  static fun vbuf_entry(): void =
+    vbuf_emit(VK_ENTRY, i32 0, i32 (VB.nentry), i32 (-1), i32 (-1))
+  end
+end
+
+fun emit_lang_regalloc_dce () = c.within do
+  static fun depth_weight(d: int): int =
+    select(d <= 0, 1, select(d == 1, 8, select(d == 2, 64, 512)))
+  end
+
+  -- Option-A pure 0->1 stack push ops (`eff == ""` in bc_spec.qz).
+  static fun is_pure_push01(it: ptr VItem): int =
+    if it.kind == VK_VREG and it.op == i32 BC_PUSH_R then return 1 end
+    if it.kind == VK_OP then
+      let op = int (it.op)
+      if op == BC_PUSH_I or op == BC_PUSH_K or op == BC_PUSH_NIL or op == BC_PUSH_TRUE or op == BC_PUSH_FALSE or op == BC_GET_RET or op == BC_PUSH_NRETS then
+        return 1
+      end
+    end
+    0
+  end
+
+  static fun preg_writes(op: i32): int =
+    let o = int op
+    int (o == BC_POP_R or o == BC_MOVI_R or o == BC_MOVK_R or o == BC_LDL_R or o == BC_INC_R or o == BC_DEC_R or o == BC_ADD_RI)
+  end
+
+  static fun prev_live_in_run(idx: i32): i32 =
+    var i32 j = idx - i32 1
+    for j >= i32 0 do
+      let jp = ref (VB.items[j])
+      if jp.dead == u8 0 then
+        if jp.kind == VK_LBL or jp.kind == VK_JMP or jp.kind == VK_ENTRY then return i32 (-1) end
+        return j
+      end
+      j = j - i32 1
+    end
+    i32 (-1)
+  end
+
+  static fun next_live_item(idx: i32, n: i32): i32 =
+    var i32 j = idx + i32 1
+    for j < n do
+      if VB.items[j].dead == u8 0 then return j end
+      j = j + i32 1
+    end
+    i32 (-1)
+  end
+
+  static fun ra_dce(n: i32, nv: i32, needed: ptr u8): void =
+    for forever do
+      memset(needed, 0, usize nv)
+      for forever do
+        var int ch = 0
+        var i32 i = n - i32 1
+        for i >= i32 0 do
+          let it = ref (VB.items[i])
+          if it.dead != u8 0 then i = i - i32 1; continue () end
+          if it.kind == VK_V2P or (it.kind == VK_VREG and (it.op == i32 BC_PUSH_R or it.op == i32 BC_INC_R or it.op == i32 BC_DEC_R or it.op == i32 BC_ADD_RI)) then
+            if needed[it.v1] == u8 0 then needed[it.v1] = u8 1; ch = 1 end
+          else if it.kind == VK_V2V then
+            if needed[it.v1] != u8 0 and needed[it.v2] == u8 0 then needed[it.v2] = u8 1; ch = 1 end
+          end end
+          i = i - i32 1
+        end
+        if ch == 0 then break () end
+      end
+
+      var int dce_ch = 0
+      var i32 i = n - i32 1
+      for i >= i32 0 do
+        let it = ref (VB.items[i])
+        if it.dead != u8 0 then i = i - i32 1; continue () end
+        if it.kind == VK_V2V or it.kind == VK_P2V or (it.kind == VK_VREG and (it.op == i32 BC_MOVI_R or it.op == i32 BC_MOVK_R)) then
+          if needed[it.v1] == u8 0 then it.dead = u8 1; dce_ch = 1 end
+        else if it.kind == VK_VREG and it.op == i32 BC_POP_R and needed[it.v1] == u8 0 then
+          it.kind = VK_OP; it.op = i32 BC_DROP; it.a = i32 0; it.v1 = i32 (-1); it.v2 = i32 (-1)
+          dce_ch = 1
+        else if it.kind == VK_VREG and it.op == i32 BC_POP_R then
+          let p = prev_live_in_run i
+          if p >= i32 0 then
+            let pp = ref (VB.items[p])
+            if pp.kind == VK_VREG and pp.op == i32 BC_PUSH_R and pp.v1 == it.v1 then
+              it.dead = u8 1; pp.dead = u8 1; dce_ch = 1
+            end
+          end
+        else if it.kind == VK_OP and it.op == i32 BC_DROP then
+          let p = prev_live_in_run i
+          if p >= i32 0 then
+            let pp = ref (VB.items[p])
+            if is_pure_push01 pp != 0 or (pp.kind == VK_OP and pp.op == i32 BC_DUP) then
+              it.dead = u8 1; pp.dead = u8 1; dce_ch = 1
+            end
+          end
+        end end end end
+        i = i - i32 1
+      end
+      if dce_ch == 0 then break () end
+    end
+  end
+
+  static fun touch_v(v: i32, i: i32, is_def: int, wt: int, in_lp: u8, w: ptr RaWork): void =
+    if w.first[v] < i32 0 then w.first[v] = i end
+    if is_def != 0 and w.first_def[v] < i32 0 then w.first_def[v] = i end
+    w.last[v] = i
+    w.weight[v] = w.weight[v] + wt
+    VB.vregs[v].in_loop = VB.vregs[v].in_loop | in_lp
+  end
+
+  static fun hint_v(v: i32, pr: int, wt: int, w: ptr RaWork): void =
+    if wt > w.hint_w[v] or w.hint[v] < i8 0 then w.hint[v] = i8 pr; w.hint_w[v] = wt end
+  end
+
+  static fun ra_intervals(n: i32, nv: i32, w: ptr RaWork): void =
+    let depth = w.depth; let loop_s = w.loop_s; let loop_e = w.loop_e; let nloops = w.nloops
+    let needed = w.needed; let keep_all = w.keep_all
+    let first = w.first; let first_def = w.first_def; let last = w.last
+    let weight = w.weight; let forbid = w.forbid; let hint = w.hint
+    let first_head = w.last_head; let first_next = w.last_next
+    for v in range(i32 0, nv) do
+      first[v] = i32 (-1); first_def[v] = i32 (-1); last[v] = i32 (-1); hint[v] = i8 (-1)
+    end
+
+    for i in range(i32 0, n) do
+      let it = ref (VB.items[i])
+      if it.dead != u8 0 then continue () end
+      let d = depth[i]
+      let wt = depth_weight d
+      let in_lp = u8 (d > 0)
+      switch (it.kind):
+        case(VK_ENTRY):
+          for k in range(0, VB.nentry) do
+            let v = VB.entry_v[k]
+            if needed[v] != u8 0 or keep_all != 0 then
+              touch_v(v, i, 1, wt, in_lp, w); hint_v(v, k, wt, w)
+            end
+          end
+        end
+        case(VK_V2V) do touch_v(it.v2, i, 0, wt, in_lp, w); touch_v(it.v1, i, 1, wt, in_lp, w) end
+        case(VK_V2P) do touch_v(it.v1, i, 0, wt, in_lp, w); hint_v(it.v1, int (it.a), wt, w) end
+        case(VK_P2V) do touch_v(it.v1, i, 1, wt, in_lp, w); hint_v(it.v1, int (it.a), wt, w) end
+        case(VK_VREG):
+          let op = int (it.op)
+          let is_rw = int (op != BC_PUSH_R and op != BC_POP_R and op != BC_MOVI_R and op != BC_MOVK_R)
+          touch_v(it.v1, i, int (op != BC_PUSH_R), select(is_rw != 0, 2 * wt, wt), in_lp, w)
+        end
+        default do nil end
+      end
+    end
+
+    if nloops > i32 0 then
+      for forever do
+        var int ch = 0
+        for li in range(i32 0, nloops) do
+          let ls = loop_s[li]; let le = loop_e[li]
+          for v in range(i32 0, nv) do
+            if first[v] < i32 0 then continue () end
+            if first[v] < ls and last[v] >= ls and last[v] < le then
+              last[v] = le; VB.vregs[v].in_loop = u8 1; ch = 1
+            end
+            if first_def[v] >= ls and first_def[v] <= le and first[v] < first_def[v] then
+              if first[v] > ls then first[v] = ls; ch = 1 end
+              if last[v] < le then last[v] = le; ch = 1 end
+              VB.vregs[v].in_loop = u8 1
+            end
+          end
+        end
+        if ch == 0 then break () end
+      end
+    end
+
+    -- 3-tier priority: LOOP (2M+) > PARAM (1M+) > LOCAL (0..500K).
+    for v in range(i32 0, nv) do
+      if first[v] < i32 0 then continue () end
+      let raw_w = select(weight[v] > 500000, 500000, weight[v])
+      let tier = select(VB.vregs[v].in_loop != u8 0, 2000000, select(VB.vregs[v].is_param != u8 0, 1000000, 0))
+      weight[v] = tier + raw_w
+    end
+
+    -- O(n + nv) backward clobber frontier: track the two earliest distinct writers per physical register.
+    for i in range(i32 0, n) do first_head[i] = i32 (-1) end
+    for v in range(i32 0, nv) do
+      if first[v] >= i32 0 and last[v] >= i32 0 then
+        first_next[v] = first_head[first[v]]
+        first_head[first[v]] = v
+      else
+        first_next[v] = i32 (-1)
+      end
+    end
+
+    var (arr i32 8) clob1_pos = zero
+    var (arr i32 8) clob1_v   = zero
+    var (arr i32 8) clob2_pos = zero
+    for r in range(0, 8) do
+      clob1_pos[r] = n; clob1_v[r] = i32 (-1); clob2_pos[r] = n
+    end
+
+    var i32 ci = n - i32 1
+    for ci >= i32 0 do
+      let it = ref (VB.items[ci])
+      var i32 g_start = ci
+      if it.dead == u8 0 and it.kind == VK_V2P then
+        var i32 scan = ci - i32 1
+        for scan >= i32 0 do
+          let pt = ref (VB.items[scan])
+          if pt.dead == u8 0 then
+            if pt.kind != VK_V2P then break () end
+            g_start = scan
+          end
+          scan = scan - i32 1
+        end
+      end
+
+      var i32 k = ci
+      for k >= g_start do
+        var i32 fv = first_head[k]
+        for fv != i32 (-1) do
+          for r in range(0, 8) do
+            let cp = select(clob1_v[r] == fv, clob2_pos[r], clob1_pos[r])
+            if cp < last[fv] then forbid[fv] = forbid[fv] | u8 (1 << r) end
+          end
+          fv = first_next[fv]
+        end
+        k = k - i32 1
+      end
+
+      if it.dead == u8 0 then
+        if it.kind == VK_OP and (it.op == i32 BC_CALL_STATIC or it.op == i32 BC_CALL_S) then
+          clob1_pos[0] = ci; clob1_v[0] = i32 (-1); clob2_pos[0] = ci
+        else if it.kind == VK_PREG and preg_writes (it.op) != 0 then
+          let r = int (it.v1)
+          clob1_pos[r] = ci; clob1_v[r] = i32 (-1); clob2_pos[r] = ci
+        else if it.kind == VK_V2P then
+          var i32 ck = ci
+          for ck >= g_start do
+            let kt = ref (VB.items[ck])
+            if kt.dead == u8 0 and kt.kind == VK_V2P then
+              let r = int (kt.a); let u = kt.v1
+              if clob1_v[r] != u then clob2_pos[r] = clob1_pos[r] end
+              clob1_pos[r] = ci
+              clob1_v[r] = u
+            end
+            ck = ck - i32 1
+          end
+        end end end
+      end
+      ci = g_start - i32 1
+    end
+  end
+end
+
+fun emit_lang_regalloc_emit () = c.within do
+  -- Parallel move from `src_r[0..n-1]` (or `src_slot[k]` when `src_r[k] < 0`) to distinct `dst_r[0..n-1]`.
+  static fun emit_par_move(fid: int, n: int, dst_r: ptr int, src_r: ptr int, src_slot: ptr int): void =
+    var (arr int 8) done = zero
+    var int rem = 0
+    for k in range(0, n) do
+      if src_r[k] < 0 or src_r[k] == dst_r[k] then done[k] = 1 else rem = rem + 1 end
+    end
+    for rem > 0 do
+      var int progressed = 0
+      for k in range(0, n) do
+        if done[k] != 0 then continue () end
+        var int blocked = 0
+        for m in range(0, n) do
+          if m != k and done[m] == 0 and src_r[m] == dst_r[k] then blocked = 1; break () end
+        end
+        if blocked == 0 then
+          asm_fn_opr(fid, BC_PUSH_R, src_r[k], i32 0)
+          asm_fn_opr(fid, BC_POP_R, dst_r[k], i32 0)
+          done[k] = 1
+          rem = rem - 1
+          progressed = 1
+        end
+      end
+      if progressed == 0 then
+        var int k0 = -1
+        for k in range(0, n) do if done[k] == 0 then k0 = k; break () end end
+        if k0 < 0 then break () end
+        let save_r = src_r[k0]
+        asm_fn_opr(fid, BC_PUSH_R, save_r, i32 0)
+        var int cur_dst = save_r
+        for cur_dst != dst_r[k0] do
+          var int mk = -1
+          for m in range(0, n) do
+            if done[m] == 0 and dst_r[m] == cur_dst then mk = m; break () end
+          end
+          if mk < 0 then break () end
+          asm_fn_opr(fid, BC_PUSH_R, src_r[mk], i32 0)
+          asm_fn_opr(fid, BC_POP_R, dst_r[mk], i32 0)
+          done[mk] = 1
+          rem = rem - 1
+          cur_dst = src_r[mk]
+        end
+        asm_fn_opr(fid, BC_POP_R, dst_r[k0], i32 0)
+        done[k0] = 1
+        rem = rem - 1
+      end
+    end
+    for k in range(0, n) do
+      if src_r[k] < 0 then
+        asm_fn_opr(fid, BC_LDL_R, dst_r[k], i32 (src_slot[k]))
+      end
+    end
+  end
+
+  static fun emit_v2v(fid: int, dst: i32, src: i32): void =
+    let dp = ref (VB.vregs[dst])
+    let sp = ref (VB.vregs[src])
+    if dp.phys >= i8 0 and sp.phys >= i8 0 then
+      if dp.phys != sp.phys then
+        asm_fn_opr(fid, BC_PUSH_R, int (sp.phys), i32 0)
+        asm_fn_opr(fid, BC_POP_R, int (dp.phys), i32 0)
+      end
+    else if dp.phys >= i8 0 then
+      asm_fn_opr(fid, BC_LDL_R, int (dp.phys), i32 (sp.spill_slot))
+    else if sp.phys >= i8 0 then
+      asm_fn_opr(fid, BC_STL_R, int (sp.phys), i32 (dp.spill_slot))
+    else if dp.spill_slot != sp.spill_slot then
+      asm_fn_op(fid, BC_PUSH_L, i32 (sp.spill_slot))
+      asm_fn_op(fid, BC_POP_L, i32 (dp.spill_slot))
+    end end end end
+  end
+
+  static fun emit_spill_vreg(fid: int, op: int, slot: i32, a: i32): void =
+    switch (op):
+      case(BC_PUSH_R) do asm_fn_op(fid, BC_PUSH_L, slot) end
+      case(BC_POP_R) do asm_fn_op(fid, BC_POP_L, slot) end
+      case(BC_MOVI_R) do asm_fn_op(fid, BC_PUSH_I, a); asm_fn_op(fid, BC_POP_L, slot) end
+      case(BC_MOVK_R) do asm_fn_op(fid, BC_PUSH_K, a); asm_fn_op(fid, BC_POP_L, slot) end
+      case(BC_INC_R) do asm_fn_op(fid, BC_PUSH_L, slot); asm_fn_op(fid, BC_ADD_SI, i32 1); asm_fn_op(fid, BC_POP_L, slot) end
+      case(BC_DEC_R) do asm_fn_op(fid, BC_PUSH_L, slot); asm_fn_op(fid, BC_ADD_SI, i32 (-1)); asm_fn_op(fid, BC_POP_L, slot) end
+      case(BC_ADD_RI) do asm_fn_op(fid, BC_PUSH_L, slot); asm_fn_op(fid, BC_ADD_SI, a); asm_fn_op(fid, BC_POP_L, slot) end
+      default do nil end
+    end
+  end
+
+  static fun same_home(u: i32, v: i32): int =
+    if u == v then return 1 end
+    let up = ref (VB.vregs[u])
+    let vp = ref (VB.vregs[v])
+    if up.phys >= i8 0 and vp.phys >= i8 0 then return int (up.phys == vp.phys) end
+    if up.phys < i8 0 and vp.phys < i8 0 then return int (up.spill_slot == vp.spill_slot) end
+    0
+  end
+
+  static fun ra_emit(n: i32): void =
+    let prev_sp = asm_get_span ()
+    var i32 ei = i32 0
+    for ei < n do
+      let it = ref (VB.items[ei])
+      if it.dead != u8 0 then ei = ei + i32 1; continue () end
+      if it.span != u64 0 then asm_set_span (it.span) else asm_set_span prev_sp end
+      switch (it.kind):
+        case(VK_OP, VK_PINL) do asm_fn_op(VB.fid, int (it.op), it.a) end
+        case(VK_PREG) do asm_fn_opr(VB.fid, int (it.op), int (it.v1), it.a) end
+        case(VK_JMP)  do asm_fn_jmp(VB.fid, int (it.op), int (it.a)) end
+        case(VK_LBL)  do asm_fn_bind(VB.fid, int (it.a)) end
+        case(VK_ENTRY):
+          var (arr int 8) dst_r = zero
+          var (arr int 8) src_r = zero
+          var (arr int 8) src_slot = zero
+          var int nr = 0
+          for k in range(0, VB.nentry) do
+            let v = VB.entry_v[k]
+            let pr = int (VB.vregs[v].phys)
+            if pr < 0 then
+              if VB.vregs[v].spill_slot >= i16 0 then
+                asm_fn_opr(VB.fid, BC_STL_R, k, i32 (VB.vregs[v].spill_slot))
+              end
+            else
+              dst_r[nr] = pr; src_r[nr] = k; src_slot[nr] = -1; nr = nr + 1
+            end
+          end
+          if nr > 0 then emit_par_move(VB.fid, nr, dst_r, src_r, src_slot) end
+        end
+        case(VK_V2P):
+          var (arr int 8) dst_r = zero
+          var (arr int 8) src_r = zero
+          var (arr int 8) src_slot = zero
+          var int nr = 0
+          var i32 ej = ei
+          for ej < n do
+            let jt = ref (VB.items[ej])
+            if jt.dead != u8 0 then ej = ej + i32 1; continue () end
+            if jt.kind != VK_V2P then break () end
+            let vp = ref (VB.vregs[jt.v1])
+            dst_r[nr] = int (jt.a)
+            src_r[nr] = int (vp.phys)
+            src_slot[nr] = int (vp.spill_slot)
+            nr = nr + 1
+            ej = ej + i32 1
+          end
+          emit_par_move(VB.fid, nr, dst_r, src_r, src_slot)
+          ei = ej
+          continue ()
+        end
+        case(VK_P2V):
+          let v = it.v1; let pr = int (it.a)
+          let vp = ref (VB.vregs[v])
+          if vp.phys >= i8 0 then
+            if int (vp.phys) != pr then
+              asm_fn_opr(VB.fid, BC_PUSH_R, pr, i32 0)
+              asm_fn_opr(VB.fid, BC_POP_R, int (vp.phys), i32 0)
+            end
+          else if vp.spill_slot >= i16 0 then
+            asm_fn_opr(VB.fid, BC_STL_R, pr, i32 (vp.spill_slot))
+          end end
+        end
+        case(VK_V2V) do emit_v2v(VB.fid, it.v1, it.v2) end
+        case(VK_VREG):
+          let v = it.v1; let op = int (it.op)
+          if op == BC_PUSH_R then
+            let nx = next_live_item(ei, n)
+            if nx >= i32 0 then
+              let nt = ref (VB.items[nx])
+              if nt.kind == VK_VREG and nt.op == i32 BC_POP_R and same_home(v, nt.v1) != 0 then
+                ei = nx + i32 1
+                continue ()
+              end
+            end
+          end
+          let vp = ref (VB.vregs[v])
+          if vp.phys >= i8 0 then
+            asm_fn_opr(VB.fid, op, int (vp.phys), it.a)
+          else
+            emit_spill_vreg(VB.fid, op, i32 (vp.spill_slot), it.a)
+          end
+        end
+        default do nil end
+      end
+      ei = ei + i32 1
+    end
+    asm_set_span prev_sp
+  end
+end
+
+fun emit_lang_regalloc_run () = c.within do
+  static fun pick_avail_reg(v: i32, avail: u8, hint_r: int, copy_v: i32, copy_r: int): int =
+    let is_f = int (VB.vregs[v].is_float != u8 0)
+    if v == copy_v and copy_r >= 0 and (avail & u8 (1 << copy_r)) != u8 0 and (is_f == 0 or copy_r < 5 or (avail & u8 31) == u8 0) then
+      return copy_r
+    end
+    if hint_r >= 0 and (avail & u8 (1 << hint_r)) != u8 0 and (is_f == 0 or hint_r < 5 or (avail & u8 31) == u8 0) then
+      return hint_r
+    end
+    if avail != u8 0 then
+      if is_f != 0 then
+        for r in range(0, 8) do
+          if (avail & u8 (1 << r)) != u8 0 then return r end
+        end
+      else
+        var int r = 7
+        for r >= 0 do
+          if (avail & u8 (1 << r)) != u8 0 then return r end
+          r = r - 1
+        end
+      end
+    end
+    -1
+  end
+
+  static fun ra_assign(f: i32, n: i32, nv: i32, w: ptr RaWork): int =
+    let first = w.first; let last = w.last; let weight = w.weight
+    let forbid = w.forbid; let hint = w.hint; let last_head = w.last_head; let last_next = w.last_next
+    let fp = fn_of f
+    var int nlocals = fp.scope_max
+    for i in range(i32 0, n) do last_head[i] = i32 (-1) end
+    for v in range(i32 0, nv) do
+      if first[v] >= i32 0 and last[v] >= i32 0 then
+        last_next[v] = last_head[last[v]]
+        last_head[last[v]] = v
+      else
+        last_next[v] = i32 (-1)
+      end
+    end
+
+    var (arr int 8) active = [ -1, -1, -1, -1, -1, -1, -1, -1 ]
+    var int any_evict = 0
+    var i32 bi = n - i32 1
+    for bi >= i32 0 do
+      var i32 copy_v = i32 (-1)
+      var int copy_r = -1
+      var i32 copy_u = i32 (-1)
+      let bt = ref (VB.items[bi])
+      if bt.dead == u8 0 and bt.kind == VK_V2V and VB.vregs[bt.v1].phys >= i8 0 then
+        copy_u = bt.v1
+        copy_v = bt.v2
+        copy_r = int (VB.vregs[bt.v1].phys)
+      end
+
+      for r in range(0, 8) do
+        if active[r] >= 0 then
+          let av = i32 (active[r])
+          if first[av] > bi or (av == copy_u and first[av] == bi) then active[r] = -1 end
+        end
+      end
+
+      var i32 v = last_head[bi]
+      for v != i32 (-1) do
+        var u8 avail = (~forbid[v]) & u8 255
+        for r in range(0, 8) do
+          if active[r] >= 0 then avail = avail & (~u8 (1 << r)) end
+        end
+        let chosen = pick_avail_reg(v, avail, int (hint[v]), copy_v, copy_r)
+        if chosen >= 0 then
+          VB.vregs[v].phys = i8 chosen
+          active[chosen] = int v
+        else
+          any_evict = 1
+          var int best_r = -1
+          for r in range(0, 8) do
+            if (forbid[v] & u8 (1 << r)) == u8 0 and active[r] >= 0 then
+              let a_v = i32 (active[r])
+              if best_r < 0 then
+                best_r = r
+              else
+                let b_v = i32 (active[best_r])
+                if weight[a_v] < weight[b_v] or (weight[a_v] == weight[b_v] and first[a_v] < first[b_v]) then
+                  best_r = r
+                end
+              end
+            end
+          end
+          if best_r >= 0 then
+            let vic = i32 (active[best_r])
+            if weight[v] > weight[vic] or (weight[v] == weight[vic] and first[v] > first[vic]) then
+              VB.vregs[vic].phys = i8 (-1)
+              VB.vregs[v].phys = i8 best_r
+              active[best_r] = int v
+            else
+              VB.vregs[v].phys = i8 (-1)
+            end
+          else
+            VB.vregs[v].phys = i8 (-1)
+          end
+        end
+        v = last_next[v]
+      end
+      bi = bi - i32 1
+    end
+
+    -- Clean FHOME-aware recoloring of non-spilled survivors (unaffected by evicted outer intervals).
+    if any_evict != 0 then
+      for v in range(i32 0, nv) do
+        VB.vregs[v].save_phys = VB.vregs[v].phys
+        VB.vregs[v].phys = i8 (-1)
+      end
+      var (arr i32 8) free_since = zero
+      for r in range(0, 8) do active[r] = -1; free_since[r] = n end
+      var int ok = 1
+      bi = n - i32 1
+      for bi >= i32 0 and ok != 0 do
+        var i32 copy_v = i32 (-1)
+        var int copy_r = -1
+        var i32 copy_u = i32 (-1)
+        let bt = ref (VB.items[bi])
+        if bt.dead == u8 0 and bt.kind == VK_V2V and VB.vregs[bt.v1].phys >= i8 0 then
+          copy_u = bt.v1
+          copy_v = bt.v2
+          copy_r = int (VB.vregs[bt.v1].phys)
+        end
+        for r in range(0, 8) do
+          if active[r] >= 0 then
+            let av = i32 (active[r])
+            if first[av] > bi then active[r] = -1; free_since[r] = first[av] - i32 1
+            else if av == copy_u and first[av] == bi then active[r] = -1; free_since[r] = bi end end
+          end
+        end
+        for pass in range(0, 2) do
+          let want_f = int (pass == 0)
+          var i32 v = last_head[bi]
+          for v != i32 (-1) do
+            if VB.vregs[v].save_phys >= i8 0 and int (VB.vregs[v].is_float != u8 0) == want_f then
+              var u8 avail = (~forbid[v]) & u8 255
+              for r in range(0, 8) do
+                if active[r] >= 0 then avail = avail & (~u8 (1 << r)) end
+              end
+              var int chosen = pick_avail_reg(v, avail, int (hint[v]), copy_v, copy_r)
+              if chosen < 0 then
+                for r in range(0, 8) do
+                  if (forbid[v] & u8 (1 << r)) == u8 0 and active[r] >= 0 then
+                    let u = i32 (active[r])
+                    for r2 in range(0, 8) do
+                      if active[r2] < 0 and (forbid[u] & u8 (1 << r2)) == u8 0 and free_since[r2] >= last[u] then
+                        VB.vregs[u].phys = i8 r2; active[r2] = int u; chosen = r; break ()
+                      end
+                    end
+                    if chosen >= 0 then break () end
+                  end
+                end
+              end
+              if chosen < 0 then ok = 0; break () end
+              VB.vregs[v].phys = i8 chosen
+              active[chosen] = int v
+            end
+            v = last_next[v]
+          end
+          if ok == 0 then break () end
+        end
+        bi = bi - i32 1
+      end
+      if ok == 0 then
+        for v in range(i32 0, nv) do VB.vregs[v].phys = VB.vregs[v].save_phys end
+      end
+    end
+
+    var (arr i32 256) slot_first = zero
+    for s in range(0, 256) do slot_first[s] = n + i32 1 end
+    var i32 si = n - i32 1
+    for si >= i32 0 do
+      var i32 copy_v = i32 (-1)
+      var int copy_s = -1
+      let st = ref (VB.items[si])
+      if st.dead == u8 0 and st.kind == VK_V2V and VB.vregs[st.v1].phys < i8 0 then
+        copy_v = st.v2
+        copy_s = int (VB.vregs[st.v1].spill_slot)
+      end
+      var i32 v = last_head[si]
+      for v != i32 (-1) do
+        if first[v] >= i32 0 and VB.vregs[v].phys < i8 0 then
+          var int sl = -1
+          if v == copy_v and copy_s >= fp.scope_max and slot_first[copy_s] >= si then
+            sl = copy_s
+          else
+            for s in range(fp.scope_max, 255) do
+              if slot_first[s] > si then sl = s; break () end
+            end
+          end
+          if sl < 0 or sl >= 255 then lerr(0, "function '%s' needs more than 255 locals", fp.name) end
+          VB.vregs[v].spill_slot = i16 sl
+          slot_first[sl] = first[v]
+          if sl + 1 > nlocals then nlocals = sl + 1 end
+        end
+        v = last_next[v]
+      end
+      si = si - i32 1
+    end
+
+    for v in range(i32 0, nv) do
+      let vid = VB.vregs[v].vid
+      if vid != NO_ID then
+        let vp = vr vid
+        if first[v] >= i32 0 then
+          vp.p_reg = VB.vregs[v].phys
+          vp.s_slot = VB.vregs[v].spill_slot
+        else
+          vp.p_reg = i8 (-1)
+          vp.s_slot = i16 0
+        end
+      end
+    end
+    nlocals
+  end
+
+  static fun regalloc_finish(f: i32): int =
+    let fp = fn_of f
+    let i32 n = VB.items.len
+    let i32 nv = VB.vregs.len
+    let keep_all = int (lang_check_mode != 0 or L.recover_mode != 0)
+    var int nlocals = fp.scope_max
+
+    activity S0:
+      var i32 max_lbl = i32 0
+      for i in range(i32 0, n) do
+        let it = ref (VB.items[i])
+        if (it.kind == VK_LBL or it.kind == VK_JMP) and it.a > max_lbl then max_lbl = it.a end
+      end
+      var lbl_pos = tmp Ids (max_lbl + i32 1)
+      lbl_pos:resize_zero (max_lbl + i32 1)
+      for i in range(i32 0, max_lbl + i32 1) do lbl_pos[i] = i32 (-1) end
+      for i in range(i32 0, n) do
+        if VB.items[i].kind == VK_LBL then lbl_pos[VB.items[i].a] = i end
+      end
+
+      var loop_s = tmp Ids (i32 16)
+      var loop_e = tmp Ids (i32 16)
+      var diff = tmp Ints (n + i32 1)
+      diff:resize_zero (n + i32 1)
+      for i in range(i32 0, n) do
+        if VB.items[i].kind == VK_JMP then
+          let lp = lbl_pos[VB.items[i].a]
+          if lp >= i32 0 and lp <= i then
+            loop_s:push lp
+            loop_e:push i
+            diff[lp] = diff[lp] + 1
+            diff[i + i32 1] = diff[i + i32 1] - 1
+          end
+        end
+      end
+      var depth = tmp Ints n
+      depth:resize_zero n
+      var int cur_d = 0
+      for i in range(i32 0, n) do
+        cur_d = cur_d + diff[i]
+        depth[i] = cur_d
+      end
+
+      if nv > i32 0 then
+        var needed = tmp U8s nv
+        needed:resize_zero nv
+        if keep_all == 0 then ra_dce(n, nv, needed.data)
+        else memset(needed.data, 1, usize nv) end
+
+        var first     = tmp Ids nv
+        var first_def = tmp Ids nv
+        var last      = tmp Ids nv
+        var weight    = tmp Ints nv
+        var forbid    = tmp U8s nv
+        var hint      = tmp I8s nv
+        var hint_w    = tmp Ints nv
+        var last_head = tmp Ids n
+        var last_next = tmp Ids nv
+        first:resize_zero nv; first_def:resize_zero nv; last:resize_zero nv
+        weight:resize_zero nv; forbid:resize_zero nv; hint:resize_zero nv; hint_w:resize_zero nv
+        last_head:resize_zero n; last_next:resize_zero nv
+
+        var RaWork rw = RaWork [
+          depth = depth.data, loop_s = loop_s.data, loop_e = loop_e.data, nloops = loop_s.len,
+          keep_all = keep_all, needed = needed.data, first = first.data, first_def = first_def.data,
+          last = last.data, weight = weight.data, forbid = forbid.data, hint = hint.data,
+          hint_w = hint_w.data, last_head = last_head.data, last_next = last_next.data
+        ]
+        ra_intervals(n, nv, ref rw)
+        nlocals = ra_assign(f, n, nv, ref rw)
+      end
+
+      ra_emit n
+    end
+    nlocals
+  end
+end
+
+fun emit_lang_regalloc () =
+  emit_lang_regalloc_ir ()
+  emit_lang_regalloc_dce ()
+  emit_lang_regalloc_emit ()
+  emit_lang_regalloc_run ()
+end

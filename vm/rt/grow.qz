@@ -87,19 +87,22 @@ c.unit grow_mod = do
       widen_dbl = false ]
   ]
 
-  fun alloc_raw(bytes, roots) = c.within do
-    let r = (ptr ObjRaw) (gc_alloc(u32 (sizeof ObjRaw) + bytes, roots))
+  fun alloc_raw_for(owner, bytes, roots) = c.within do
+    let r = (ptr ObjRaw) (gc_alloc_for(owner, u32 (sizeof ObjRaw) + bytes, roots))
     r.h.type = u8 OBJ_RAW; r.h.aux = bytes
     r
   end
 
-  fun alloc_val_buf(cap, roots) = c.within do
+  fun alloc_val_buf_for(owner, cap, roots) = c.within do
     let cv = cap
-    let a = (ptr ObjArray) (gc_alloc(u32 (sizeof ObjArray + sizeof Val * usize cv), roots))
+    let a = (ptr ObjArray) (gc_alloc_for(owner, u32 (sizeof ObjArray + sizeof Val * usize cv), roots))
     a.h.type = u8 OBJ_ARRAY; a.h.aux = cv
     for i in range(u32 0, cv) do a.v[i] = V_NIL end
     a
   end
+
+  fun alloc_raw(bytes, roots) = c.within do alloc_raw_for((ptr ObjHeader) null, bytes, roots) end
+  fun alloc_val_buf(cap, roots) = c.within do alloc_val_buf_for((ptr ObjHeader) null, cap, roots) end
 
   -- A grow's header word is its kind | class << 8, and `meta` caches its class's metatable: these keep the two in
   -- step. Strings, the common case, skip the registry.
@@ -174,12 +177,57 @@ c.unit grow_mod = do
     g
   end
 
-  export fun grow_from_str(s: cstr, len: u32, roots: ptr GcRoots): ptr ObjGrow =
-    let g = grow_new(u8 GK_U8, len, g_string_meta, roots)
+  export fun grow_new_on(dst: int, kind: u8, cap: u32, meta: ptr ObjTable, roots: ptr GcRoots): ptr ObjGrow =
+    if dst <= 0 or roots == null then return grow_new(kind, cap, meta, roots) end
+    if cap > (u32 1 << 27) then vm_error "grow: capacity overflow" end
+    var u32 bsz = u32 0
+    if kind == u8 GK_VAL and cap > 0 then bsz = u32 (sizeof ObjArray + sizeof Val * usize cap)
+    else if kind == u8 GK_RAW then bsz = u32 (sizeof ObjRaw) + cap + u32 16
+    else if kind != u8 GK_EMPTY and (kind == u8 GK_U8 or cap > 0) then
+      bsz = u32 (sizeof ObjRaw) + cap * elem_size kind + select(kind == u8 GK_U8, u32 1, u32 0)
+    end end end
+    if bsz > u32 8192 then return grow_new(kind, cap, meta, roots) end
+    let k = u32 (dst - 1)
+    let gp = (ptr ObjGrow) (gc_salloc(k, GROW_SIZE))
+    if gp == null then return grow_new(kind, cap, meta, roots) end
+    gp.h.type = u8 OBJ_GROW
+    gp.h.aux = grow_header(kind, meta)
+    gp.meta = meta; gp.data = null; gp.len = 0; gp.cap = 0; gp.buf = null
+    if bsz != u32 0 then
+      let bp = gc_salloc(k, bsz)
+      if bp == null then return grow_new(kind, cap, meta, roots) end
+      if kind == u8 GK_VAL then
+        let a = (ptr ObjArray) bp
+        a.h.type = u8 OBJ_ARRAY; a.h.aux = cap
+        for i in range(u32 0, cap) do a.v[i] = V_NIL end
+        gp.buf = ref (a.h); gp.data = a.v; gp.cap = cap
+      else if kind == u8 GK_RAW then
+        let r = (ptr ObjRaw) bp
+        r.h.type = u8 OBJ_RAW; r.h.aux = cap + u32 16
+        let p = (ptr void) ((uintptr (r.data) + usize 15) & ~usize 15)
+        if cap != 0 then memset(p, 0, usize cap) end
+        gp.buf = ref (r.h); gp.data = p; gp.cap = cap; gp.len = cap
+      else
+        let bytes = bsz - u32 (sizeof ObjRaw)
+        let r = (ptr ObjRaw) bp
+        r.h.type = u8 OBJ_RAW; r.h.aux = bytes
+        if kind == u8 GK_U8 then r.data[0] = 0 end
+        gp.buf = ref (r.h); gp.data = r.data; gp.cap = cap
+      end end
+    end
+    gp
+  end
+
+  export fun grow_from_str_on(dst: int, s: cstr, len: u32, roots: ptr GcRoots): ptr ObjGrow =
+    let g = grow_new_on(dst, u8 GK_U8, len, g_string_meta, roots)
     if len != 0 then memcpy(g.data, s, usize len) end
     ((ptr u8) (g.data))[len] = 0
     g.len = len
     g
+  end
+
+  export fun grow_from_str(s: cstr, len: u32, roots: ptr GcRoots): ptr ObjGrow =
+    grow_from_str_on(0, s, len, roots)
   end
 
   export fun grow_reserve(g: ptr ObjGrow, need: u32, roots: ptr GcRoots): void =
@@ -192,16 +240,31 @@ c.unit grow_mod = do
     end
     with_immortal_of g (fun () do
       with_val_root (mk_ptr g) roots (fun _gv do
+        let ow = ref (g.h)
         if k == u8 GK_VAL then
-          let a = alloc_val_buf(nc, roots)
-          if g.len != 0 then memcpy(a.v, g.data, sizeof Val * usize (g.len)) end
-          g.buf = ref (a.h); g.data = a.v; g.cap = nc
+          if g.buf != null and gc_sextend(ow, g.buf, u32 (sizeof ObjArray + sizeof Val * usize (g.cap)), u32 (sizeof ObjArray + sizeof Val * usize nc)) != 0 then
+            let a = (ptr ObjArray) (g.buf)
+            for i in range(g.cap, nc) do a.v[i] = V_NIL end
+            a.h.aux = nc; g.cap = nc
+          else
+            let a = alloc_val_buf_for(ow, nc, roots)
+            if g.len != 0 then memcpy(a.v, g.data, sizeof Val * usize (g.len)) end
+            g.buf = ref (a.h); g.data = a.v; g.cap = nc
+          end
         else
           let es = elem_size k
-          let r = alloc_raw(nc * es + select(k == u8 GK_U8, u32 1, u32 0), roots)
-          if g.len != 0 then memcpy(r.data, g.data, usize (g.len) * usize es) end
-          if k == u8 GK_U8 then r.data[g.len] = 0 end
-          g.buf = ref (r.h); g.data = r.data; g.cap = nc
+          let nul = select(k == u8 GK_U8, u32 1, u32 0)
+          let old_bytes = g.cap * es + nul
+          let new_bytes = nc * es + nul
+          if g.buf != null and gc_sextend(ow, g.buf, u32 (sizeof ObjRaw) + old_bytes, u32 (sizeof ObjRaw) + new_bytes) != 0 then
+            g.buf.aux = new_bytes; g.cap = nc
+            if k == u8 GK_U8 and g.len == u32 0 then ((ptr u8) (g.data))[0] = 0 end
+          else
+            let r = alloc_raw_for(ow, new_bytes, roots)
+            if g.len != 0 then memcpy(r.data, g.data, usize (g.len) * usize es) end
+            if k == u8 GK_U8 then r.data[g.len] = 0 end
+            g.buf = ref (r.h); g.data = r.data; g.cap = nc
+          end
         end
       end)
     end)
@@ -216,7 +279,7 @@ c.unit grow_mod = do
     with_immortal_of g (fun () do
       with_val_root (mk_ptr g) roots (fun _gv do
         if nk == u8 GK_F64 then
-          let r = alloc_raw(nc * 8, roots)
+          let r = alloc_raw_for(ref (g.h), nc * 8, roots)
           let d = (ptr f64) (r.data)
           if ok == u8 GK_I32 then
             let s = (ptr i32) (g.data)
@@ -227,7 +290,7 @@ c.unit grow_mod = do
           end end
           g.buf = ref (r.h); g.data = d; g.cap = nc; g.h.aux = (g.h.aux & ~u32 255) | GK_F64
         else if nk == u8 GK_VAL then
-          let a = alloc_val_buf(nc, roots)
+          let a = alloc_val_buf_for(ref (g.h), nc, roots)
           switch ok:
             for gk in GROW_KINDS do
               if gk.tag != "GK_VAL" then
@@ -511,7 +574,7 @@ c.unit grow_mod = do
   -- ==========================================================================
   fun is_string_grow v = is_str v and (as_ptr ObjGrow v).meta == g_string_meta
 
-  export fun grow_concat_raw(a: Val, b: Val, roots: ptr GcRoots): Val =
+  export fun grow_concat_on(dst: int, a: Val, b: Val, roots: ptr GcRoots): Val =
     var (arr char 64) ba = undef
     var (arr char 64) bb = undef
     var cstr sa = null; var u32 la = 0
@@ -534,18 +597,24 @@ c.unit grow_mod = do
     if la != 0 then memcpy(tmp, sa, usize la) end
     if lb != 0 then memcpy(tmp + la, sb, usize lb) end
     tmp[tot] = 0
-    let out = grow_from_str(tmp, tot, roots)
+    let out = grow_from_str_on(dst, tmp, tot, roots)
     if tmp != sbuf then free tmp end
     mk_ptr out
   end
 
-  export fun vm_concat_fold(a: Val, b: Val): Val =
+  export fun grow_concat_raw(a: Val, b: Val, roots: ptr GcRoots): Val =
+    grow_concat_on(0, a, b, roots)
+  end
+
+  static fun can_fast_concat(a: Val, b: Val): bool =
     let ta = val_tag a; let tb = val_tag b
     let sa = is_string_grow a; let sb = is_string_grow b
-    if (sa or sb) and ta != TG_TABLE and tb != TG_TABLE and ta != TG_CLOSURE and tb != TG_CLOSURE and
-       (ta != TG_GROW or sa) and (tb != TG_GROW or sb) then
-      return grow_concat_raw(a, b, null)
-    end
+    (sa or sb) and ta != TG_TABLE and tb != TG_TABLE and ta != TG_CLOSURE and tb != TG_CLOSURE and
+      (ta != TG_GROW or sa) and (tb != TG_GROW or sb)
+  end
+
+  export fun vm_concat_fold(a: Val, b: Val): Val =
+    if can_fast_concat(a, b) then return grow_concat_raw(a, b, null) end
     V_NIL
   end
 
@@ -575,14 +644,14 @@ c.unit grow_mod = do
     g
   end
 
-  static fun str_at_eq(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+  export fun str_at_eq(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)roots;"
     if not (is_str (a[0])) or not (is_str (a[1])) then return V_FALSE end
     let ga = as_ptr ObjGrow (a[0]); let gb = as_ptr ObjGrow (a[1])
     mk_bool (ga.len == gb.len and (ga.len == 0 or memcmp(ga.data, gb.data, usize (ga.len)) == 0))
   end
 
-  static fun str_at_ne(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+  export fun str_at_ne(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     mk_bool (str_at_eq(a, n, roots) == V_FALSE)
   end
 
@@ -609,20 +678,35 @@ c.unit grow_mod = do
   -- ==========================================================================
   -- `@grow` constructors + push/pop/collect
   -- ==========================================================================
-  fun mk_sized(kind, nval, meta, roots) = c.within do
-    let kv = kind; let nv = nval; let mv = meta; let rv = roots
+  fun mk_sized(dst, kind, nval, meta, roots) = c.within do
+    let dv = dst; let kv = kind; let nv = nval; let mv = meta; let rv = roots
     if not (is_int nv) or as_int nv < 0 then vm_error "grow: expected non-negative int length" end
     let n = u32 (as_int nv)
-    let g = grow_new(kv, n, mv, rv)
+    let g = grow_new_on(dv, kv, n, mv, rv)
     if kv != u8 GK_VAL and n != 0 then memset(g.data, 0, usize n * usize (elem_size kv)) end
     g.len = n
     mk_ptr g
   end
 
   let grow_ctor_fns = grow ()
+  let grow_s_fns = grow ()
   for gk in GROW_KINDS do
-    let f = def_builtin ("gb_" .. gk.name) (fun a n r do mk_sized(u8 (lit(int, gk.tag)), a[0], null, r) end)
+    let f = def_builtin ("gb_" .. gk.name) (fun a n r do mk_sized(0, u8 (lit(int, gk.tag)), a[0], null, r) end)
     grow_ctor_fns:push [ name = gk.name, nargs = 1, fn = f ]
+    for d in [ 1, 2 ] do
+      let sp = if d == 1 then "_s0_g" else "_s1_g" end
+      let fs = def_builtin ("gb" .. sp .. gk.name) (fun a n r do mk_sized(d, u8 (lit(int, gk.tag)), a[0], null, r) end)
+      grow_s_fns:push [ name = sp .. gk.name, nargs = 1, fn = fs ]
+    end
+  end
+  for d in [ 1, 2 ] do
+    let cname = if d == 1 then "_s0_concat" else "_s1_concat" end
+    let fc = def_builtin ("gb" .. cname) (fun a n r do
+      if can_fast_concat(a[0], a[1]) then return grow_concat_on(d, a[0], a[1], r) end
+      if r == null then vm_error "attempt to concatenate unsupported values" end
+      c.call_list(vm_prim2_m, [PRIM_CONCAT, a[0], a[1], r.regs, r.fp, r.extent, r.mask, r.rawmask])
+    end)
+    grow_s_fns:push [ name = cname, nargs = 2, fn = fc ]
   end
 
   export fun gb_push_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -677,6 +761,10 @@ c.unit grow_mod = do
       [ name = "collect", nargs = 0, fn = gb_collect ]
     ]
     t
+  end
+
+  export fun grow_init_s(root: ptr ObjTable): void =
+    reg_builtins root "@" grow_s_fns
   end
 
   -- ==========================================================================

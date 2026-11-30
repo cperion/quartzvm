@@ -100,7 +100,8 @@ c.header objs = do
     "#define VM_ARGS     Val* fp, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val r7, Val t0, Val t1, Val t2, VM_FARGS\n" ..
     "#define VM_PASS     fp, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS\n" ..
     "#define VM_IARGS    Val* fp, const uint64_t* ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, VM_FARGS\n" ..
-    "#define VM_IPASS    fp, ip, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS"
+    "#define VM_IPASS    fp, ip, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS\n" ..
+    "extern TLS_LE Val g_vsave[2];"
   )
 
   struct GcRoots = forward
@@ -205,6 +206,7 @@ c.header objs = do
   static_assert(offsetof (ObjGrow.buf) == 32, "ObjGrow.buf offset")
   static_assert(offsetof (ProtoHead.entry) == 0, "ProtoHead.entry offset")
   static_assert(offsetof (ProtoHead.nargs) == 8, "ProtoHead.nargs offset")
+  static_assert(offsetof (ProtoHead.vararg) == 9, "ProtoHead.vararg offset")
   static_assert(offsetof (VmGlobals.shape_epoch) == 44, "VmGlobals.shape_epoch offset")
   static_assert(offsetof (CStructMeta.cid) == 0, "CStructMeta.cid offset")
   static_assert(offsetof (CStructMeta.size) == 4, "CStructMeta.size offset")
@@ -277,7 +279,7 @@ c.header vm = do
     c.struct_text ABI.T_Proto .. "\n" ..
     c.struct_text ABI.T_Diag .. "\n" ..
     c.struct_text ABI.T_FrameLoc .. "\n" ..
-    "_Static_assert(offsetof(Proto, entry) == offsetof(ProtoHead, entry) && offsetof(Proto, nargs) == offsetof(ProtoHead, nargs), \"Proto must share ProtoHead prefix\");"
+    "_Static_assert(offsetof(Proto, entry) == offsetof(ProtoHead, entry) && offsetof(Proto, nargs) == offsetof(ProtoHead, nargs) && offsetof(Proto, vararg) == offsetof(ProtoHead, vararg), \"Proto must share ProtoHead prefix\");"
   )
 
   raw.types (emit_sym_enums ())

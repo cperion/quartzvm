@@ -21,8 +21,12 @@ fun buf_put(b, s) = b:put s
 let REGS      = [ "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "t0", "t1", "t2" ]
 let INT_REGS  = [ "r0", "r1", "r2", "r3", "r4", "r5", "r6", "g_r7", "t0", "t1", "t2" ]
 let FREGS     = [ "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7" ]
+let VPREGS    = [ "f0", "f1", "f2", "f3", "f4" ]
+let VSREGS    = [ "f5", "f6", "f7" ]
 let NR = 11
 let NF = 8
+let NVP = 5
+let NVS = 3
 
 -- Small O(1) string-keyed hash map (FNV-1a + power-of-2 chaining)
 fun sdict_new cap =
@@ -197,18 +201,16 @@ end
 let T = grow ()
 let T_SEEN = sdict_new 1024
 
-fun tpl(name, args, body) =
+fun add_tpl(name, args, body, interp, vec) =
   if sdict_get(T_SEEN, name) != nil then die ("duplicate template " .. name) end
-  let e = [ name = name, args = args, body = body, interp = nil, spec = nil, nv = 0, chunk = 0 ]
+  let e = [ name = name, args = args, body = body, interp = interp, vec = vec, spec = nil, nv = 0, chunk = 0 ]
   T:push e
   sdict_set(T_SEEN, name, e)
 end
-fun tpl2(name, args, body, interp) =
-  if sdict_get(T_SEEN, name) != nil then die ("duplicate template " .. name) end
-  let e = [ name = name, args = args, body = body, interp = interp, spec = nil, nv = 0, chunk = 0 ]
-  T:push e
-  sdict_set(T_SEEN, name, e)
-end
+fun tpl(name, args, body)         = add_tpl(name, args, body, nil, nil)
+fun tpl2(name, args, body, interp) = add_tpl(name, args, body, interp, nil)
+fun vtpl(name, args, body)        = add_tpl(name, args, body, nil, "avx2")
+fun vstpl(name, args, body)       = add_tpl(name, args, body, nil, "scalar")
 
 fun kern_expr(r, x, y, dd) =
   if r.kind == "dop" then
@@ -468,12 +470,16 @@ tpl("ALLOC_GROW", "d",
 for k = 0:
   if k < 2 then
     let sk = "g_sstk[" .. str k .. "]"
+    let sd = "g_sdepth[" .. str k .. "]"
+    let sf = "OF_S" .. str k
     tpl("ALLOC_GROW_S" .. str k, "d",
       "uint8_t* p = " .. sk .. ".cur; uint8_t* n = p + GROW_SIZE;\n" ..
       "  if (__builtin_expect(n > " .. sk .. ".limit, 0)) p = (uint8_t*)vm_salloc(" .. str k .. ", GROW_SIZE);\n" ..
       "  else " .. sk .. ".cur = n;\n" ..
       "  ObjGrow* g = (ObjGrow*)p;\n" ..
-      "  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);\n" ..
+      "  uint32_t _sd = " .. sd .. ";\n" ..
+      "  uint64_t _fl = ((uint64_t)" .. sf .. " << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);\n" ..
+      "  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);\n" ..
       "  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;\n" ..
       "  $D = (Val)(uintptr_t)g; NEXT();")
     tpl("ALLOC_TABLE_S" .. str k, "d",
@@ -481,16 +487,30 @@ for k = 0:
       "  if (__builtin_expect(n > " .. sk .. ".limit, 0)) p = (uint8_t*)vm_salloc(" .. str k .. ", TABLE_SIZE);\n" ..
       "  else " .. sk .. ".cur = n;\n" ..
       "  ObjTable* o = (ObjTable*)p;\n" ..
-      "  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;\n" ..
+      "  uint32_t _sd = " .. sd .. ";\n" ..
+      "  uint64_t _fl = ((uint64_t)" .. sf .. " << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);\n" ..
+      "  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;\n" ..
       "  o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;\n" ..
       "  o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;\n" ..
       "  $D = (Val)(uintptr_t)o; NEXT();")
+    tpl("ALLOC_CLOSURE_S" .. str k, "d",
+      "uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;\n" ..
+      "  uint8_t* p = " .. sk .. ".cur; uint8_t* nxt = p + sz;\n" ..
+      "  if (__builtin_expect(nxt > " .. sk .. ".limit, 0)) p = (uint8_t*)vm_salloc(" .. str k .. ", sz);\n" ..
+      "  else " .. sk .. ".cur = nxt;\n" ..
+      "  ObjClosure* c = (ObjClosure*)p;\n" ..
+      "  uint32_t _sd = " .. sd .. ";\n" ..
+      "  uint64_t _fl = ((uint64_t)" .. sf .. " << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);\n" ..
+      "  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();\n" ..
+      "  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;\n" ..
+      "  $D = (Val)(uintptr_t)c; NEXT();")
     -- enter: save the cursor in a frame slot (a raw address: the GC reads it as a double); exit: restore it
-    tpl("SCOPE_ENTER_" .. str k, "", "FPSLOT(HOLE_A) = (Val)(uintptr_t)" .. sk .. ".cur; NEXT();")
+    tpl("SCOPE_ENTER_" .. str k, "", "FPSLOT(HOLE_A) = (Val)(uintptr_t)" .. sk .. ".cur; " .. sd .. "++; NEXT();")
     tpl("SCOPE_EXIT_" .. str k, "",
-      "uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); " .. sk .. ".cur = _p;\n" ..
+      sd .. "--;\n" ..
+      "  uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); " .. sk .. ".cur = _p;\n" ..
       "  " .. sk .. ".limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();")
-    tpl("SCOPE_EXIT_AUD_" .. str k, "", "vm_sexit_audit(" .. str k .. ", (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();")
+    tpl("SCOPE_EXIT_AUD_" .. str k, "", sd .. "--; vm_sexit_audit(" .. str k .. ", (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();")
     k + 1
   end
 end
@@ -518,8 +538,16 @@ tpl("GROW_PUSH_U8",  "ds",   grow_push_body("MKINT(AS_INT($S))", "((uint8_t*)g->
 tpl("GROW_PUSH_I32", "ds",   grow_push_body("MKINT(AS_INT($S))", "((int32_t*)g->data)[n] = AS_INT($S);"))
 tpl("GROW_PUSH_F64", "D Sf", grow_push_body("val_mkdbl($S)",     "((double*)g->data)[n] = $S;"))
 tpl("GROW_PUSH_VAL", "ds",   grow_push_body("$S",                "((Val*)g->data)[n] = $S;"))
+-- a variadic list being packed (a virtual list materialized): an element that is a constant (K64), or in the frame (K64 = offset)
+tpl("GROW_PUSH_VAL_K",  "d",  grow_push_body("K64()",            "((Val*)g->data)[n] = K64();"))
+tpl("GROW_PUSH_VAL_FP", "d",  grow_push_body("FPSLOT(K64())",    "((Val*)g->data)[n] = FPSLOT(K64());"))
 -- `b:put s` (`io_append_fn`) on u8 buffers: copied inline in 8-byte words (the last word overlapping the one before; reads
 -- stay inside s, so d == s is fine) when it fits; the empty asm keeps clang from turning the loop into a memcpy call
+-- string == / != when both are strings and `string`'s @eq / @ne are the builtins (vm/jit/ops.qz: string_cmp)
+tpl("STR_EQ", "das", "ObjGrow* x = (ObjGrow*)(uintptr_t)$A; ObjGrow* y = (ObjGrow*)(uintptr_t)$B;\n" ..
+  "  $D = MKBOOL(x->len == y->len && (x->len == 0 || __builtin_memcmp(x->data, y->data, x->len) == 0)); NEXT();")
+tpl("STR_NE", "das", "ObjGrow* x = (ObjGrow*)(uintptr_t)$A; ObjGrow* y = (ObjGrow*)(uintptr_t)$B;\n" ..
+  "  $D = MKBOOL(!(x->len == y->len && (x->len == 0 || __builtin_memcmp(x->data, y->data, x->len) == 0))); NEXT();")
 tpl("GROW_APPEND_U8", "ds",
   "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; ObjGrow* s = (ObjGrow*)(uintptr_t)$S; uint32_t n = g->len, m = s->len;\n" ..
   "  if (__builtin_expect(n + m > g->cap, 0)) {\n" ..
@@ -546,7 +574,9 @@ tpl("GUARD_SHAPE_K", "",    "if (((ObjHeader*)K64())->aux != AU) BAIL(); NEXT();
 tpl("SET_SHAPE",     "d",   "((ObjHeader*)(uintptr_t)$D)->aux = AU; NEXT();")
 tpl("GUARD_PROTO",   "d",   "if (((ObjClosure*)AS_PTR($D))->proto != (struct Proto*)K64()) BAIL(); NEXT();")
 tpl("GUARD_PROTO_P", "d",   "if (((ObjClosure*)(uintptr_t)$D)->proto != (struct Proto*)K64()) BAIL(); NEXT();")
-tpl("GUARD_ARITY",   "d",   "if (((ProtoHead*)((ObjClosure*)AS_PTR($D))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();")
+tpl("GUARD_ARITY",   "d",
+  "ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR($D))->proto;\n" ..
+  "  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();")
 
 tpl("GET_FIELD",     "ds",   "$D = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
 tpl("GET_FIELD_EXT", "ds",   "$D = *(Val*)((char*)((ObjTable*)(uintptr_t)$S)->ext + (intptr_t)HOLE_A); NEXT();")
@@ -592,6 +622,8 @@ tpl("GENERIC2_K",     "da",  "SPILL; $D = vm_prim2_m(A32, $A, K64(), regs, fp, (
 tpl("GENERIC1",       "da",  "SPILL; $D = vm_prim1_m(A32, $A, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
 tpl("GENERIC_GETF",   "ds",  "SPILL; $D = vm_getf_m(AU, $S, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
 tpl("GENERIC_SETF",   "ds",  "SPILL; vm_setf(AU, regs, $DI, $SI, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); RELOAD; NEXT();")
+-- a builtin taking any number of arguments, called directly: K64 its C function, A = nargs | rawmask << 8
+tpl("CALL_CFUNC",     "",    "SPILL; r0 = vm_call_cfunc((void*)K64(), AU & 255u, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, AU >> 8); NEXT();")
 tpl("CALL_META",      "d",   "SPILL; r0 = vm_call_meta(AU, $D, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
 tpl("PRINT",          "d",   "SPILL; vm_print_m($D, regs, fp, (uint32_t)(uintptr_t)HOLE_A, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)K64()); NEXT();")
 tpl("JMP",            "",    "TARGET();")
@@ -612,7 +644,8 @@ tpl2("TAILCALL_DYN",   "d",
   "ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  t2 = (Val)(uintptr_t)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_tailcall_dyn(VM_PASS);",
   "NOTE_IP_CLR; ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  ip = (const uint64_t*)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
 
-tpl("RET",      "", "g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;")
+let RET1 = "g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;"
+tpl("RET",      "", RET1)
 tpl("RET_0",    "", "g_vm.cf = g_vm.cf - 1; g_vm.nrets = 0; return V_NIL;")
 tpl("RET_PASS", "", "g_vm.cf = g_vm.cf - 1; return r0;")
 for n = 2:
@@ -723,9 +756,9 @@ tpl("GUARD_CLOSURE_PROTO",   "d",      "if (TAG_OF($D) != TAG_PTR || ((ObjHeader
 tpl("GUARD_INT_INT",         "ds",     "if (TAG_OF($D) != TAG_INT || TAG_OF($S) != TAG_INT) BAIL(); NEXT();")
 tpl("GUARD_DBL_DBL",         "ds",     "if (!IS_DBL($D) || !IS_DBL($S)) BAIL(); NEXT();")
 tpl("STORE_FP_IMM2",         "",       "FPSLOT(HOLE_A) = K64(); FPSLOT(HOLE_B) = K64B(); NEXT();")
-tpl("BOX_INT_RET",           "",       "r0 = V_INTBASE | (uint32_t)r0; g_vm.cf = g_vm.cf - 1; return r0;")
-tpl("MOV_RR_RET",            "d",      "r0 = $D; g_vm.cf = g_vm.cf - 1; return r0;")
-tpl("F2G_RET",               "Df",     "r0 = DBITS($D); g_vm.cf = g_vm.cf - 1; return r0;")
+tpl("BOX_INT_RET",           "",       "r0 = V_INTBASE | (uint32_t)r0; " .. RET1)
+tpl("MOV_RR_RET",            "d",      "r0 = $D; " .. RET1)
+tpl("F2G_RET",               "Df",     "r0 = DBITS($D); " .. RET1)
 tpl("BGE_RR_JMP",            "ds",     "if (AS_INT($D) >= AS_INT($S)) TARGET(); BAIL();")
 tpl("BLT_RR_JMP",            "ds",     "if (AS_INT($D) <  AS_INT($S)) TARGET(); BAIL();")
 tpl("BGE_RI_JMP",            "d",      "if (AS_INT($D) >= A32) TARGET(); BAIL();")
@@ -746,15 +779,161 @@ tpl("I2F_XADD_FFF",          "Df Af S",    "$A = i2d(AS_INT($S)); $D = $D + $A; 
 tpl("XADD_FFF_F2G",          "D Af Bf Sf", "$A = $B + $S; $D = DBITS($A); NEXT();")
 tpl("XADD_FFK_DIV_K",        "Df Af Bf",   "$A = $A + AS_DBL(K64()); $B = AS_DBL(K64B()); $D = $B / $A; NEXT();")
 
+-- 3c. Vector Stencils (AVX2 + FMA for JIT st_vec_jit.c and Interpreter st_vec_int.c)
+-- Scalar preheader guards, range checks & register save/restore (zero AVX state)
+tpl("VGUARD_BOUNDS",   "ds", "int32_t _n = AS_INT($S); if (__builtin_expect(_n < 0 || (uint32_t)_n > ((ObjGrow*)(uintptr_t)$D)->len, 0)) BAIL(); NEXT();")
+tpl("VGUARD_BOUNDS_K", "d",  "if (__builtin_expect(A32 < 0 || (uint32_t)A32 > ((ObjGrow*)(uintptr_t)$D)->len, 0)) BAIL(); NEXT();")
+tpl("VGUARD_NOALIAS",  "ds", "Val _d = $D, _s = $S; if (__builtin_expect(_d == _s, 0)) BAIL(); NEXT();")
+tpl("VGUARD_RANGE",    "ds", "int32_t _i = AS_INT($D), _n = AS_INT($S); if (__builtin_expect(_i < 0 || _n < 0 || (int64_t)_n - (int64_t)_i < (int64_t)A32, 0)) BAIL(); NEXT();")
+tpl("VGUARD_RANGE_K",  "d",  "int32_t _i = AS_INT($D); if (__builtin_expect(_i < 0 || B32 < 0 || (int64_t)B32 - (int64_t)_i < (int64_t)A32, 0)) BAIL(); NEXT();")
+tpl("VSAVE_R2",        "ds", "g_vsave[0] = $D; g_vsave[1] = $S; NEXT();")
+tpl("VRESTORE_R2",     "ds", "$D = g_vsave[0]; $S = g_vsave[1]; NEXT();")
+vstpl("VZEROUPPER",    "",   "__asm__ volatile(\"vzeroupper\" ::: \"xmm8\",\"xmm9\",\"xmm10\",\"xmm11\",\"xmm12\",\"xmm13\",\"xmm14\",\"xmm15\"); NEXT();")
+
+-- Vector loop induction step & back-edge
+vtpl("VSTEP_BLT_RR", "ds", "int32_t _i = AS_INT($D) + A32; $D = (uint32_t)_i; if ((int64_t)_i + (int64_t)A32 <= (int64_t)AS_INT($S)) TARGET(); NEXT();")
+vtpl("VSTEP_BLT_RI", "d",  "int32_t _i = AS_INT($D) + A32; $D = (uint32_t)_i; if ((int64_t)_i + (int64_t)A32 <= (int64_t)B32) TARGET(); NEXT();")
+vtpl("VSTEP_ADD",    "d",  "$D = (uint32_t)(AS_INT($D) + A32); NEXT();")
+
+-- Moves, broadcasts & horizontal reductions (pinned p = f0..f4, stack v = f5..f7)
+vtpl("VMOV_SP",          "Dv Ap", "$D = $A; NEXT();")
+vtpl("VMOV_PS",          "Dp Av", "$D = $A; NEXT();")
+vtpl("VZERO_VEC",        "Dp",    "$D = _mm256_setzero_pd(); NEXT();")
+vtpl("VBROADCAST_F64",   "Dp Ap", "$D = _mm256_broadcastsd_pd(_mm256_castpd256_pd128($A)); NEXT();")
+vtpl("VBROADCAST_F64_K", "Dp",    "$D = _mm256_set1_pd(AS_DBL(K64())); NEXT();")
+vtpl("VZERO_UPPER_F64",  "Dp",    "__m128d _lo = _mm256_castpd256_pd128($D); $D = _mm256_castpd128_pd256(_mm_move_sd(_mm_setzero_pd(), _lo)); NEXT();")
+vtpl("VONE_UPPER_F64",   "Dp",
+  "__m128d _lo = _mm256_castpd256_pd128($D); __m128d _one = _mm_set1_pd(AS_DBL(K64()));\n" ..
+  "  $D = _mm256_insertf128_pd(_mm256_castpd128_pd256(_mm_move_sd(_one, _lo)), _one, 1); NEXT();")
+vtpl("VHADD_F64", "Dp",
+  "__m128d _lo = _mm256_castpd256_pd128($D), _hi = _mm256_extractf128_pd($D, 1);\n" ..
+  "  __m128d _s = _mm_add_pd(_lo, _hi); $D = _mm256_castpd128_pd256(_mm_add_sd(_s, _mm_unpackhi_pd(_s, _s))); NEXT();")
+vtpl("VHMUL_F64", "Dp",
+  "__m128d _lo = _mm256_castpd256_pd128($D), _hi = _mm256_extractf128_pd($D, 1);\n" ..
+  "  __m128d _s = _mm_mul_pd(_lo, _hi); $D = _mm256_castpd128_pd256(_mm_mul_sd(_s, _mm_unpackhi_pd(_s, _s))); NEXT();")
+vtpl("VBROADCAST_I32",   "Dp S", "$D = _mm256_castsi256_pd(_mm256_set1_epi32(AS_INT($S))); NEXT();")
+vtpl("VBROADCAST_I32_K", "Dp",   "$D = _mm256_castsi256_pd(_mm256_set1_epi32(A32)); NEXT();")
+vtpl("VBROADCAST_U8",    "Dp S", "$D = _mm256_castsi256_pd(_mm256_set1_epi8((char)AS_INT($S))); NEXT();")
+vtpl("VBROADCAST_U8_K",  "Dp",   "$D = _mm256_castsi256_pd(_mm256_set1_epi8((char)A32)); NEXT();")
+vtpl("VHADD_I32", "D Sp",
+  "__m256i _v = _mm256_castpd_si256($S);\n" ..
+  "  __m256i _lo = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(_v));\n" ..
+  "  __m256i _hi = _mm256_cvtepi32_epi64(_mm256_extracti128_si256(_v, 1));\n" ..
+  "  __m256i _s64 = _mm256_add_epi64(_lo, _hi);\n" ..
+  "  __m128i _s128 = _mm_add_epi64(_mm256_castsi256_si128(_s64), _mm256_extracti128_si256(_s64, 1));\n" ..
+  "  int64_t _hsum = _mm_cvtsi128_si64(_s128) + _mm_cvtsi128_si64(_mm_srli_si128(_s128, 8));\n" ..
+  "  int64_t _tot = (int64_t)AS_INT($D) + _hsum;\n" ..
+  "  if (__builtin_expect(_tot < INT32_MIN || _tot > INT32_MAX, 0)) BAIL();\n" ..
+  "  $D = (uint32_t)(int32_t)_tot; NEXT();")
+vtpl("VHADD_I32_W", "D Sp",
+  "__m256i _v = _mm256_castpd_si256($S);\n" ..
+  "  __m256i _lo = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(_v));\n" ..
+  "  __m256i _hi = _mm256_cvtepi32_epi64(_mm256_extracti128_si256(_v, 1));\n" ..
+  "  __m256i _s64 = _mm256_add_epi64(_lo, _hi);\n" ..
+  "  __m128i _s128 = _mm_add_epi64(_mm256_castsi256_si128(_s64), _mm256_extracti128_si256(_s64, 1));\n" ..
+  "  int64_t _hsum = _mm_cvtsi128_si64(_s128) + _mm_cvtsi128_si64(_mm_srli_si128(_s128, 8));\n" ..
+  "  $D = (uint32_t)(int32_t)((int64_t)AS_INT($D) + _hsum); NEXT();")
+
+-- Memory loads & stores (ObjGrow unboxed pointer + element index)
+vtpl("VLOAD_F64",  "Dv A B", "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; $D = _mm256_loadu_pd((const double*)g->data + (uint32_t)AS_INT($B)); NEXT();")
+vtpl("VSTORE_F64", "D A",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; _mm256_storeu_pd((double*)g->data + (uint32_t)AS_INT($A), f5); NEXT();")
+vtpl("VLOAD_I32",  "Dv A B", "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; $D = _mm256_castsi256_pd(_mm256_loadu_si256((const __m256i*)((const int32_t*)g->data + (uint32_t)AS_INT($B)))); NEXT();")
+vtpl("VSTORE_I32", "D A",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; _mm256_storeu_si256((__m256i*)((int32_t*)g->data + (uint32_t)AS_INT($A)), _mm256_castpd_si256(f5)); NEXT();")
+vtpl("VLOAD_U8",   "Dv A B", "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; $D = _mm256_castsi256_pd(_mm256_loadu_si256((const __m256i*)((const uint8_t*)g->data + (uint32_t)AS_INT($B)))); NEXT();")
+vtpl("VSTORE_U8",  "D A",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; _mm256_storeu_si256((__m256i*)((uint8_t*)g->data + (uint32_t)AS_INT($A)), _mm256_castpd_si256(f5)); NEXT();")
+
+-- Unary / immediate stack ops (in-place on Dv = f5..f7)
+vtpl("VADD_F64K", "Dv", "$D = _mm256_add_pd($D, _mm256_set1_pd(AS_DBL(K64()))); NEXT();")
+vtpl("VSUB_F64K", "Dv", "$D = _mm256_sub_pd($D, _mm256_set1_pd(AS_DBL(K64()))); NEXT();")
+vtpl("VMUL_F64K", "Dv", "$D = _mm256_mul_pd($D, _mm256_set1_pd(AS_DBL(K64()))); NEXT();")
+vtpl("VDIV_F64K", "Dv", "$D = _mm256_div_pd($D, _mm256_set1_pd(AS_DBL(K64()))); NEXT();")
+vtpl("VNEG_F64",  "Dv", "$D = _mm256_sub_pd(_mm256_setzero_pd(), $D); NEXT();")
+vtpl("VSHL_I32K", "Dv", "$D = _mm256_castsi256_pd(_mm256_slli_epi32(_mm256_castpd_si256($D), (int)(A32 & 31))); NEXT();")
+vtpl("VSHR_I32K", "Dv", "$D = _mm256_castsi256_pd(_mm256_srli_epi32(_mm256_castpd_si256($D), (int)(A32 & 31))); NEXT();")
+
+-- Collapsed stack + pinned binary vector ALU generator
+fun vbin_body(name, body, rev) =
+  vtpl(name .. "_S0", "", ((body:replace "$D" "f5"):replace "$X" "f5"):replace "$Y" "f6")
+  vtpl(name .. "_S1", "", ((body:replace "$D" "f6"):replace "$X" "f6"):replace "$Y" "f7")
+  vtpl(name .. "_P",  "Dv Ap", (body:replace "$X" "$D"):replace "$Y" "$A")
+  if rev then
+    vtpl(name .. "_RS0", "", ((body:replace "$D" "f5"):replace "$X" "f6"):replace "$Y" "f5")
+    vtpl(name .. "_RP",  "Dv Ap", (body:replace "$X" "$A"):replace "$Y" "$D")
+  end
+end
+
+vbin_body("VADD_F64", "$D = _mm256_add_pd($X, $Y); NEXT();", false)
+vbin_body("VMUL_F64", "$D = _mm256_mul_pd($X, $Y); NEXT();", false)
+vbin_body("VSUB_F64", "$D = _mm256_sub_pd($X, $Y); NEXT();", true)
+vbin_body("VDIV_F64", "$D = _mm256_div_pd($X, $Y); NEXT();", true)
+
+vbin_body("VADD_I32",
+  "__m256i _a = _mm256_castpd_si256($X), _b = _mm256_castpd_si256($Y);\n" ..
+  "  __m256i _d = _mm256_add_epi32(_a, _b);\n" ..
+  "  __m256i _ov = _mm256_and_si256(_mm256_xor_si256(_d, _a), _mm256_xor_si256(_d, _b));\n" ..
+  "  if (__builtin_expect(_mm256_movemask_ps(_mm256_castsi256_ps(_ov)) != 0, 0)) BAIL();\n" ..
+  "  $D = _mm256_castsi256_pd(_d); NEXT();", false)
+vbin_body("VSUB_I32",
+  "__m256i _a = _mm256_castpd_si256($X), _b = _mm256_castpd_si256($Y);\n" ..
+  "  __m256i _d = _mm256_sub_epi32(_a, _b);\n" ..
+  "  __m256i _ov = _mm256_and_si256(_mm256_xor_si256(_a, _b), _mm256_xor_si256(_d, _a));\n" ..
+  "  if (__builtin_expect(_mm256_movemask_ps(_mm256_castsi256_ps(_ov)) != 0, 0)) BAIL();\n" ..
+  "  $D = _mm256_castsi256_pd(_d); NEXT();", true)
+vbin_body("VMUL_I32",
+  "__m256i _a = _mm256_castpd_si256($X), _b = _mm256_castpd_si256($Y);\n" ..
+  "  __m256i _d = _mm256_mullo_epi32(_a, _b);\n" ..
+  "  __m256i _p0 = _mm256_mul_epi32(_a, _b);\n" ..
+  "  __m256i _p1 = _mm256_mul_epi32(_mm256_srli_epi64(_a, 32), _mm256_srli_epi64(_b, 32));\n" ..
+  "  __m256i _h0 = _mm256_srai_epi32(_mm256_slli_epi64(_d, 32), 31);\n" ..
+  "  __m256i _h1 = _mm256_srai_epi32(_mm256_srli_epi64(_d, 32), 31);\n" ..
+  "  __m256i _e0 = _mm256_xor_si256(_p0, _h0);\n" ..
+  "  __m256i _e1 = _mm256_xor_si256(_mm256_srli_epi64(_p1, 32), _h1);\n" ..
+  "  __m256i _m = _mm256_blend_epi32(_e0, _e1, 0x55);\n" ..
+  "  if (__builtin_expect(!_mm256_testz_si256(_m, _m), 0)) BAIL();\n" ..
+  "  $D = _mm256_castsi256_pd(_d); NEXT();", false)
+
+vbin_body("VWADD_I32", "$D = _mm256_castsi256_pd(_mm256_add_epi32(_mm256_castpd_si256($X), _mm256_castpd_si256($Y))); NEXT();", false)
+vbin_body("VWSUB_I32", "$D = _mm256_castsi256_pd(_mm256_sub_epi32(_mm256_castpd_si256($X), _mm256_castpd_si256($Y))); NEXT();", true)
+vbin_body("VWMUL_I32", "$D = _mm256_castsi256_pd(_mm256_mullo_epi32(_mm256_castpd_si256($X), _mm256_castpd_si256($Y))); NEXT();", false)
+vbin_body("VAND_V",    "$D = _mm256_and_pd($X, $Y); NEXT();", false)
+vbin_body("VOR_V",     "$D = _mm256_or_pd($X, $Y); NEXT();", false)
+vbin_body("VXOR_V",    "$D = _mm256_xor_pd($X, $Y); NEXT();", false)
+vbin_body("VADD_U8",   "$D = _mm256_castsi256_pd(_mm256_add_epi8(_mm256_castpd_si256($X), _mm256_castpd_si256($Y))); NEXT();", false)
+vbin_body("VSUB_U8",   "$D = _mm256_castsi256_pd(_mm256_sub_epi8(_mm256_castpd_si256($X), _mm256_castpd_si256($Y))); NEXT();", true)
+
+-- FMA & Reductions
+vtpl("VFMA_F64_S0",   "",      "f5 = _mm256_fmadd_pd(f6, f7, f5); NEXT();")
+vtpl("VFMA_F64_SP0",  "Ap",    "f5 = _mm256_fmadd_pd(f6, $A, f5); NEXT();")
+vtpl("VFMA_F64_SP1",  "Ap",    "f6 = _mm256_fmadd_pd(f7, $A, f6); NEXT();")
+vtpl("VRED_FMA_F64",  "Dp",    "$D = _mm256_fmadd_pd(f5, f6, $D); NEXT();")
+vtpl("VRED_FMA_F64_P","Dp Ap", "$D = _mm256_fmadd_pd(f5, $A, $D); NEXT();")
+vtpl("VRED_ADD_F64",  "Dp",    "$D = _mm256_add_pd($D, f5); NEXT();")
+vtpl("VRED_MUL_F64",  "Dp",    "$D = _mm256_mul_pd($D, f5); NEXT();")
+vtpl("VRED_ADD_I32",  "Dp",
+  "__m256i _a = _mm256_castpd_si256($D), _b = _mm256_castpd_si256(f5);\n" ..
+  "  __m256i _d = _mm256_add_epi32(_a, _b);\n" ..
+  "  __m256i _ov = _mm256_and_si256(_mm256_xor_si256(_d, _a), _mm256_xor_si256(_d, _b));\n" ..
+  "  if (__builtin_expect(_mm256_movemask_ps(_mm256_castsi256_ps(_ov)) != 0, 0)) BAIL();\n" ..
+  "  $D = _mm256_castsi256_pd(_d); NEXT();")
+vtpl("VRED_WADD_I32", "Dp",    "$D = _mm256_castsi256_pd(_mm256_add_epi32(_mm256_castpd_si256($D), _mm256_castpd_si256(f5))); NEXT();")
+
 -- ============================================================================
 -- 4. Variant Spec, Fast Expansion & Interpreter Operand Layout
 -- ============================================================================
+fun cls_count c =
+  if c == "f" then NF else if c == "p" then NVP else if c == "v" then NVS else NR end end end
+end
+
+fun cls_names(c, gnames) =
+  if c == "f" then FREGS else if c == "p" then VPREGS else if c == "v" then VSREGS else gnames end end end
+end
+
 fun argspec t =
   if t.spec != nil then t.spec
   else
     let sp = grow ()
     let a = t.args
-    if (has_str(a, " ") or has_str(a, "f")) then
+    if (has_str(a, " ") or has_str(a, "f") or has_str(a, "p") or has_str(a, "v")) then
       var i = 0
       for i < a.len:
         for (if i < a.len then a[i] == 32 else false end) do i = i + 1 end
@@ -763,8 +942,9 @@ fun argspec t =
         if i > st then
           let tok = a:sub st (i - st)
           let lt = tok:sub 0 1
-          let isf = if tok.len >= 2 then tok[1] == 102 else false end
-          sp:push [ letter = lt, cls = if isf then "f" else "g" end ]
+          let c2 = if tok.len >= 2 then tok[1] else 0 end
+          let cls = if c2 == 102 then "f" else if c2 == 112 then "p" else if c2 == 118 then "v" else "g" end end end
+          sp:push [ letter = lt, cls = cls ]
         end
       end
     else if a == "das" then
@@ -788,7 +968,7 @@ fun count_variants t =
   let sp = argspec t
   var n = 1
   for a in sp:
-    n = n * (if a.cls == "f" then NF else NR end)
+    n = n * cls_count (a.cls)
   end
   n
 end
@@ -799,8 +979,8 @@ fun visit_vars(sp, depth, st, cb) =
     cb st
   else
     let a = sp[depth]
-    let n = if a.cls == "f" then NF else NR end
-    let names = if a.cls == "f" then FREGS else REGS end
+    let n = cls_count (a.cls)
+    let names = cls_names(a.cls, REGS)
     let lt = a.letter
     let old_sfx = st.sfx
     let old_d = st.d; let old_s = st.s; let old_a = st.a; let old_b = st.b
@@ -833,10 +1013,10 @@ fun subst_body(body, st, gnames) =
   if has_str(s, "$SI") then s = s:replace "$SI" (str st.s) end
   if has_str(s, "$AI") then s = s:replace "$AI" (str st.a) end
   if has_str(s, "$BI") then s = s:replace "$BI" (str st.b) end
-  if has_str(s, "$D") then s = s:replace "$D" (if st.dc == "f" then FREGS[st.d] else gnames[st.d] end) end
-  if has_str(s, "$S") then s = s:replace "$S" (if st.sc == "f" then FREGS[st.s] else gnames[st.s] end) end
-  if has_str(s, "$A") then s = s:replace "$A" (if st.ac == "f" then FREGS[st.a] else gnames[st.a] end) end
-  if has_str(s, "$B") then s = s:replace "$B" (if st.bc == "f" then FREGS[st.b] else gnames[st.b] end) end
+  if has_str(s, "$D") then s = s:replace "$D" ((cls_names(st.dc, gnames))[st.d]) end
+  if has_str(s, "$S") then s = s:replace "$S" ((cls_names(st.sc, gnames))[st.s]) end
+  if has_str(s, "$A") then s = s:replace "$A" ((cls_names(st.ac, gnames))[st.a]) end
+  if has_str(s, "$B") then s = s:replace "$B" ((cls_names(st.bc, gnames))[st.b]) end
   s
 end
 
@@ -986,34 +1166,25 @@ sv_def("call_static", "SVS_NONE", 1, fun (b, d, k, v, ps) do
   sv_reloads ps
   sv_lbl(sv_add(ps, "ERROR_STACK", [ ], [ ]), "stack")
 end)
-sv_def("call_s", "SVS_VARARG", 2, fun (b, d, k, v, ps) do
+sv_def("call_s", "SVS_NONE", 1, fun (b, d, k, v, ps) do
   sv_saves ps
-  if v == 0 then
-    sv_bail(sv_add(ps, "GUARD_CLOSURE", [ D = SV_T[0] ], [ ]), "meta")
-    sv_bail(sv_add(ps, "GUARD_ARITY", [ D = SV_T[0] ], [ A = "{a}" ]), "meta")
-    sv_bail(sv_add(ps, "CALL_DYN", [ D = SV_T[0] ], [ A = SV_CALLEE ]), "stack")
-    sv_reloads ps
-    sv_lbl(sv_call_meta(ps, d), "meta")
-    sv_reloads ps
-    sv_lbl(sv_add(ps, "ERROR_STACK", [ ], [ ]), "stack")
-  else
-    sv_call_meta(ps, d)
-    sv_reloads ps
-  end
+  sv_bail(sv_add(ps, "GUARD_CLOSURE", [ D = SV_T[0] ], [ ]), "meta")
+  sv_bail(sv_add(ps, "GUARD_ARITY", [ D = SV_T[0] ], [ A = "{a}" ]), "meta")
+  sv_bail(sv_add(ps, "CALL_DYN", [ D = SV_T[0] ], [ A = SV_CALLEE ]), "stack")
+  sv_reloads ps
+  sv_lbl(sv_call_meta(ps, d), "meta")
+  sv_reloads ps
+  sv_lbl(sv_add(ps, "ERROR_STACK", [ ], [ ]), "stack")
 end)
 sv_def("tailcall_static", "SVS_NONE", 1, fun (b, d, k, v, ps) do
   sv_add(ps, "MOV_IMM", [ D = SV_T[0] ], [ K = "{const}" ])
   sv_add(ps, "TAILCALL_DYN", [ D = SV_T[0] ], [ ])
 end)
-sv_def("tailcall_s", "SVS_VARARG", 2, fun (b, d, k, v, ps) do
-  if v == 0 then
-    sv_bail(sv_add(ps, "GUARD_CLOSURE", [ D = SV_T[0] ], [ ]), "meta")
-    sv_bail(sv_add(ps, "GUARD_ARITY", [ D = SV_T[0] ], [ A = "{a}" ]), "meta")
-    sv_add(ps, "TAILCALL_DYN", [ D = SV_T[0] ], [ ])
-    sv_lbl(sv_call_meta(ps, d), "meta")
-  else
-    sv_call_meta(ps, d)
-  end
+sv_def("tailcall_s", "SVS_NONE", 1, fun (b, d, k, v, ps) do
+  sv_bail(sv_add(ps, "GUARD_CLOSURE", [ D = SV_T[0] ], [ ]), "meta")
+  sv_bail(sv_add(ps, "GUARD_ARITY", [ D = SV_T[0] ], [ A = "{a}" ]), "meta")
+  sv_add(ps, "TAILCALL_DYN", [ D = SV_T[0] ], [ ])
+  sv_lbl(sv_call_meta(ps, d), "meta")
   sv_add(ps, "RET_PASS", [ ], [ ])
 end)
 sv_def("ret",      "SVS_NONE", 1, fun (b, d, k, v, ps) do sv_add(ps, "RET", [ ], [ ]) end)
@@ -1077,6 +1248,15 @@ sv_def("newclo", "SVS_NONE", 1, fun (b, d, k, v, ps) do
   sv_add(ps, "ALLOC_CLOSURE", [ D = SV_T[d] ], [ A = SV_EXT, B = SV_MASK[d], C = "0", K = "{proto}", K2 = "{nupv}" ])
   sv_add(ps, "BOX_PTR", [ D = SV_T[d] ], [ ])
 end)
+for k = 0:
+  if k < 2 then
+    sv_def("newclo_s" .. str k, "SVS_NONE", 1, fun (b, d, kv, v, ps) do
+      sv_add(ps, "ALLOC_CLOSURE_S" .. str k, [ D = SV_T[d] ], [ K = "{proto}", K2 = "{nupv}" ])
+      sv_add(ps, "BOX_PTR", [ D = SV_T[d] ], [ ])
+    end)
+    k + 1
+  end
+end
 sv_def("setu", "SVS_NONE", 1, fun (b, d, k, v, ps) do sv_add(ps, "GENERIC_SETU", [ D = SV_T[d - 2], S = SV_T[d - 1] ], [ A = "{a}" ]) end)
 sv_def("getu", "SVS_NONE", 1, fun (b, d, k, v, ps) do
   sv_add(ps, "LOAD_UPV", [ D = SV_T[d] ], [ A = "(__builtin_offsetof(ObjClosure, upv) + 8 * {a})" ])
@@ -1539,19 +1719,53 @@ fun svm_gen dir =
   names.len
 end
 
+fun emit_int_t(fi, t, pass_expr) =
+  let ly = layout t
+  let l = ly.lay
+  let ib = if t.interp != nil then t.interp else t.body end
+  buf_put(fi, "#define NEXT() do { ip += " .. str (ly.n + 1) .. "; VM_MUSTTAIL return " .. pass_expr .. "; } while (0)\n")
+  buf_put(fi, "#define HOLE_A ((char*)(uintptr_t)" .. ip_slot l.A .. ")\n")
+  buf_put(fi, "#define HOLE_B ((char*)(uintptr_t)" .. ip_slot l.B .. ")\n")
+  buf_put(fi, "#define HOLE_C ((char*)(uintptr_t)" .. ip_slot l.C .. ")\n")
+  buf_put(fi, "#define A32 ((int32_t)" .. ip_slot l.A .. ")\n")
+  buf_put(fi, "#define AU ((uint32_t)" .. ip_slot l.A .. ")\n")
+  buf_put(fi, "#define B32 ((int32_t)" .. ip_slot l.B .. ")\n")
+  buf_put(fi, "#define BU ((uint32_t)" .. ip_slot l.B .. ")\n")
+  buf_put(fi, "#define C32 ((int32_t)" .. ip_slot l.C .. ")\n")
+  buf_put(fi, "#define CU ((uint32_t)" .. ip_slot l.C .. ")\n")
+  buf_put(fi, "#define K64() ((uint64_t)" .. ip_slot l.K .. ")\n")
+  buf_put(fi, "#define K64B() ((uint64_t)" .. ip_slot l.K2 .. ")\n")
+  buf_put(fi, "#define TARGET() do { ip = (const uint64_t*)" .. ip_slot l.T .. "; VM_MUSTTAIL return " .. pass_expr .. "; } while (0)\n")
+  buf_put(fi, "#define TARGET_ADDR() " .. ip_slot l.T .. "\n")
+  buf_put(fi, "#define BAIL() do { ip = (const uint64_t*)" .. ip_slot l.BL .. "; VM_MUSTTAIL return " .. pass_expr .. "; } while (0)\n")
+  buf_put(fi, "#define BAIL2() do { ip = (const uint64_t*)" .. ip_slot l.BL2 .. "; VM_MUSTTAIL return " .. pass_expr .. "; } while (0)\n")
+  let tname = t.name
+  let arg_t = if t.vec == "avx2" then "(VM_IVARGS)" else "(VM_IARGS)" end
+  each_variant(t, fun st do
+    buf_put(fi, "Val VM_CC ih_"); buf_put(fi, tname); buf_put(fi, st.sfx); buf_put(fi, arg_t .. " {\n  ")
+    buf_put(fi, subst_body(ib, st, INT_REGS))
+    buf_put(fi, "\n}\n")
+  end)
+  buf_put(fi, INT_UNDEFS)
+end
+
 fun run_gen(dir, nchunks) =
   var total = 0
   for t in T:
     t.nv = count_variants t
-    total = total + t.nv
+    if t.vec == nil then total = total + t.nv end
   end
   let per = int ((total + nchunks - 1) / nchunks)
   var chunk = 0
   var acc = 0
   for t in T:
-    t.chunk = chunk
-    acc = acc + t.nv
-    if (acc >= per * (chunk + 1) and chunk < nchunks - 1) then chunk = chunk + 1 end
+    if t.vec != nil then
+      t.chunk = -1
+    else
+      t.chunk = chunk
+      acc = acc + t.nv
+      if (acc >= per * (chunk + 1) and chunk < nchunks - 1) then chunk = chunk + 1 end
+    end
   end
 
   -- 1. Emit st_jit_0..N-1.c and st_int_0..N-1.c
@@ -1563,36 +1777,14 @@ fun run_gen(dir, nchunks) =
       buf_put(fi, INT_PRELUDE)
       for t in T:
         if t.chunk == c then
-          let ly = layout t
-          let l = ly.lay
-          let ib = if t.interp != nil then t.interp else t.body end
-          buf_put(fi, "#define NEXT() do { ip += " .. str (ly.n + 1) .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
-          buf_put(fi, "#define HOLE_A ((char*)(uintptr_t)" .. ip_slot l.A .. ")\n")
-          buf_put(fi, "#define HOLE_B ((char*)(uintptr_t)" .. ip_slot l.B .. ")\n")
-          buf_put(fi, "#define HOLE_C ((char*)(uintptr_t)" .. ip_slot l.C .. ")\n")
-          buf_put(fi, "#define A32 ((int32_t)" .. ip_slot l.A .. ")\n")
-          buf_put(fi, "#define AU ((uint32_t)" .. ip_slot l.A .. ")\n")
-          buf_put(fi, "#define B32 ((int32_t)" .. ip_slot l.B .. ")\n")
-          buf_put(fi, "#define BU ((uint32_t)" .. ip_slot l.B .. ")\n")
-          buf_put(fi, "#define C32 ((int32_t)" .. ip_slot l.C .. ")\n")
-          buf_put(fi, "#define CU ((uint32_t)" .. ip_slot l.C .. ")\n")
-          buf_put(fi, "#define K64() ((uint64_t)" .. ip_slot l.K .. ")\n")
-          buf_put(fi, "#define K64B() ((uint64_t)" .. ip_slot l.K2 .. ")\n")
-          buf_put(fi, "#define TARGET() do { ip = (const uint64_t*)" .. ip_slot l.T .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
-          buf_put(fi, "#define TARGET_ADDR() " .. ip_slot l.T .. "\n")
-          buf_put(fi, "#define BAIL() do { ip = (const uint64_t*)" .. ip_slot l.BL .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
-          buf_put(fi, "#define BAIL2() do { ip = (const uint64_t*)" .. ip_slot l.BL2 .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
+          emit_int_t(fi, t, "vm_dispatch(VM_IPASS)")
           let tname = t.name
           let tbody = t.body
           each_variant(t, fun st do
             buf_put(fj, "Val VM_CC st_"); buf_put(fj, tname); buf_put(fj, st.sfx); buf_put(fj, "(VM_ARGS) {\n  ")
             buf_put(fj, subst_body(tbody, st, REGS))
             buf_put(fj, "\n}\n")
-            buf_put(fi, "Val VM_CC ih_"); buf_put(fi, tname); buf_put(fi, st.sfx); buf_put(fi, "(VM_IARGS) {\n  ")
-            buf_put(fi, subst_body(ib, st, INT_REGS))
-            buf_put(fi, "\n}\n")
           end)
-          buf_put(fi, INT_UNDEFS)
         end
       end
       must_write(dir .. "/st_jit_" .. str c .. ".c", fj)
@@ -1601,13 +1793,68 @@ fun run_gen(dir, nchunks) =
     end
   end
 
+  -- 1b. Emit st_vec_jit.c and st_vec_int.c (AVX2 + FMA vector stencils & interpreter handlers)
+  let fvj = buf_new ()
+  let fvi = buf_new ()
+  let VM_VEC_HDR =
+    "#include <immintrin.h>\n" ..
+    "#define VM_VFARGS __m256d f0, __m256d f1, __m256d f2, __m256d f3, __m256d f4, __m256d f5, __m256d f6, __m256d f7\n" ..
+    "#define VM_VFPASS f0, f1, f2, f3, f4, f5, f6, f7\n"
+  buf_put(fvj, JIT_PRELUDE); buf_put(fvj, VM_VEC_HDR)
+  buf_put(fvi, INT_PRELUDE); buf_put(fvi, VM_VEC_HDR)
+  buf_put(fvi,
+    "#define VM_IVARGS Val* fp, const uint64_t* ip, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val t0, Val t1, Val t2, VM_VFARGS\n" ..
+    "#define VM_IVPASS fp, ip, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_VFPASS\n" ..
+    "extern Val VM_CC vm_vdispatch(VM_IVARGS) __asm__(\"vm_dispatch\");\n")
+  for t in T:
+    if t.vec == "scalar" then
+      emit_int_t(fvi, t, "vm_dispatch(VM_IPASS)")
+      let tname = t.name; let tbody = t.body
+      each_variant(t, fun st do
+        buf_put(fvj, "Val VM_CC st_"); buf_put(fvj, tname); buf_put(fvj, st.sfx); buf_put(fvj, "(VM_ARGS) {\n  ")
+        buf_put(fvj, subst_body(tbody, st, REGS))
+        buf_put(fvj, "\n}\n")
+      end)
+    end
+  end
+  buf_put(fvj,
+    "#define VM_VARGS Val* fp, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val r7, Val t0, Val t1, Val t2, VM_VFARGS\n" ..
+    "#define VM_VPASS fp, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_VFPASS\n" ..
+    "extern Val VM_CC HOLE_VNEXT(VM_VARGS) __asm__(\"HOLE_NEXT\");\n" ..
+    "extern Val VM_CC HOLE_VTARGET(VM_VARGS) __asm__(\"HOLE_TARGET\");\n" ..
+    "extern Val VM_CC HOLE_VBAIL(VM_VARGS) __asm__(\"HOLE_BAIL\");\n" ..
+    "extern Val VM_CC HOLE_VBAIL2(VM_VARGS) __asm__(\"HOLE_BAIL2\");\n" ..
+    "#undef NEXT\n#undef TARGET\n#undef BAIL\n#undef BAIL2\n" ..
+    "#define NEXT()   VM_MUSTTAIL return HOLE_VNEXT(VM_VPASS)\n" ..
+    "#define TARGET() VM_MUSTTAIL return HOLE_VTARGET(VM_VPASS)\n" ..
+    "#define BAIL()   VM_MUSTTAIL return HOLE_VBAIL(VM_VPASS)\n" ..
+    "#define BAIL2()  VM_MUSTTAIL return HOLE_VBAIL2(VM_VPASS)\n")
+  for t in T:
+    if t.vec == "avx2" then
+      emit_int_t(fvi, t, "vm_vdispatch(VM_IVPASS)")
+      let tname = t.name; let tbody = t.body
+      each_variant(t, fun st do
+        buf_put(fvj, "Val VM_CC st_"); buf_put(fvj, tname); buf_put(fvj, st.sfx); buf_put(fvj, "(VM_VARGS) {\n  ")
+        buf_put(fvj, subst_body(tbody, st, REGS))
+        buf_put(fvj, "\n}\n")
+      end)
+    end
+  end
+  must_write(dir .. "/st_vec_jit.c", fvj)
+  must_write(dir .. "/st_vec_int.c", fvi)
+
   -- 2. Emit int_table.c
   let ft = buf_new ()
   buf_put(ft, "/* GENERATED by gen/semantics.qz */\n#include \"objs.h\"\n")
   for t in T:
     let tname = t.name
+    let is_vec = t.vec != nil
     each_variant(t, fun st do
-      buf_put(ft, "Val VM_CC ih_"); buf_put(ft, tname); buf_put(ft, st.sfx); buf_put(ft, "(VM_IARGS);\n")
+      if is_vec then
+        buf_put(ft, "extern void ih_"); buf_put(ft, tname); buf_put(ft, st.sfx); buf_put(ft, "(void);\n")
+      else
+        buf_put(ft, "Val VM_CC ih_"); buf_put(ft, tname); buf_put(ft, st.sfx); buf_put(ft, "(VM_IARGS);\n")
+      end
     end)
   end
   buf_put(ft, "const void* const uop_handler[] = {\n")
@@ -1723,12 +1970,13 @@ fun run_gen(dir, nchunks) =
     "    int k = (int)(sizeof uop_tpl / sizeof uop_tpl[0]) - 1;\n" ..
     "    while (k > 0 && uop_tpl[k].base > id) k--;\n" ..
     "    static const char* const F[] = { \"f0\",\"f1\",\"f2\",\"f3\",\"f4\",\"f5\",\"f6\",\"f7\" };\n" ..
+    "    static const char* const V[] = { \"f5\",\"f6\",\"f7\" };\n" ..
     "    int v = id - uop_tpl[k].base; const char* cls = uop_tpl[k].cls; int na = (int)strlen(cls);\n" ..
     "    int idx[4] = { 0, 0, 0, 0 };\n" ..
-    "    for (int i = na - 1; i >= 0; i--) { int r = cls[i] == 'f' ? 8 : 11; idx[i] = v % r; v /= r; }\n" ..
+    "    for (int i = na - 1; i >= 0; i--) { int r = cls[i] == 'f' ? 8 : cls[i] == 'p' ? 5 : cls[i] == 'v' ? 3 : 11; idx[i] = v % r; v /= r; }\n" ..
     "    int len = snprintf(buf, n, \"%s\", uop_tpl[k].name);\n" ..
     "    for (int i = 0; i < na && len < (int)n; i++)\n" ..
-    "        len += snprintf(buf + len, n - (size_t)len, \"%s%s\", i ? \", \" : \" \", cls[i] == 'f' ? F[idx[i]] : R[idx[i]]);\n" ..
+    "        len += snprintf(buf + len, n - (size_t)len, \"%s%s\", i ? \", \" : \" \", (cls[i] == 'f' || cls[i] == 'p') ? F[idx[i]] : cls[i] == 'v' ? V[idx[i]] : R[idx[i]]);\n" ..
     "}\n")
 
   buf_put(fc, "const char* const prim_name[PRIM__COUNT] = {")

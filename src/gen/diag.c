@@ -76,6 +76,7 @@ static inline size_t cstk_used_id(int id);
 static inline void *cstk_alloc(int id, size_t sz);
 static inline CStackMark cstk_mark(int id);
 static inline void cstk_rewind(int id, CStackMark m);
+uint64_t src_epoch(void);
 uint16_t src_intern_path(const char *path);
 uint16_t src_from_mem(const char *path, const char *data, uint32_t len, int is_overlay);
 uint16_t src_load_disk(const char *path);
@@ -83,6 +84,7 @@ const SrcFile *src_get(uint16_t fid);
 const char *src_path(uint16_t fid);
 uint64_t src_line_span(uint16_t fid, uint32_t line);
 const char *span_resolve(uint64_t span, uint32_t *out_line, uint32_t *out_col, uint32_t *out_end_col);
+uint32_t src_pos_to_off(uint16_t fid, uint32_t line, uint32_t col);
 uint64_t proto_pc_span(const Proto *p, uint32_t pc);
 uint64_t proto_pc_gen_span(const Proto *p, uint32_t pc);
 const char *proto_loc(const Proto *p, uint32_t pc, int has_pc, uint32_t *out_line, uint32_t *out_col);
@@ -127,6 +129,7 @@ static SrcMap g_src_map = { .entries = { .data = NULL, .len = 0, .cap = 0, .stk 
 static SrcFile *g_srcs = NULL;
 static uint32_t g_nsrcs = 0;
 static uint32_t g_src_ready = 0;
+static uint64_t g_src_epoch = (uint64_t)1;
 static Diags g_diags = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
 static int g_collecting = 0;
 static int g_nerrs = 0;
@@ -179,6 +182,10 @@ static inline void cstk_rewind(int id, CStackMark m) {
     return;
   }
   cstk_rewind_slow(id, m);
+}
+
+uint64_t src_epoch(void) {
+  return g_src_epoch;
 }
 
 uint16_t src_intern_path(const char *path) {
@@ -317,6 +324,7 @@ uint16_t src_from_mem(const char *path, const char *data, uint32_t len, int is_o
       sfv->len = lv;
       sfv->content_hash = h_1;
       sfv->rev = sfv->rev + (uint32_t)1;
+      g_src_epoch = g_src_epoch + (uint64_t)1;
     }
     sfv->is_overlay = ov;
   }
@@ -609,6 +617,62 @@ const char *span_resolve(uint64_t span, uint32_t *out_line, uint32_t *out_col, u
     out_end_col[0] = ecol;
   }
   return sf->path;
+}
+
+uint32_t src_pos_to_off(uint16_t fid, uint32_t line, uint32_t col) {
+  uint32_t n = __atomic_load_n(&g_nsrcs, __ATOMIC_ACQUIRE);
+  if ((fid == (uint16_t)0) || ((uint32_t)fid >= n)) {
+    return (uint32_t)0;
+  }
+  SrcFile *sf = &g_srcs[fid];
+  if ((sf->data == NULL) && (sf->is_overlay == (uint8_t)0) && (sf->path != NULL) && (sf->path[0] != '<')) {
+    uint16_t _ = src_load_disk(sf->path);
+    (void)_;
+  }
+  pthread_mutex_t *mp = &g_src_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  if ((sf->line_offs == NULL) && (sf->data != NULL)) {
+    uint32_t nl = (uint32_t)1;
+    for (uint32_t i = (uint32_t)0; i < sf->len; i++) {
+      if (sf->data[i] == (char)10) {
+        nl = nl + (uint32_t)1;
+      }
+    }
+    uint32_t *offs = (uint32_t *)malloc((size_t)nl * sizeof(uint32_t));
+    if (offs == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    offs[0] = (uint32_t)0;
+    uint32_t k = (uint32_t)1;
+    for (uint32_t i = (uint32_t)0; i < sf->len; i++) {
+      if (sf->data[i] == (char)10) {
+        offs[k] = i + (uint32_t)1;
+        k = k + (uint32_t)1;
+      }
+    }
+    sf->line_offs = offs;
+    sf->nlines = nl;
+  }
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  if ((sf->line_offs == NULL) || (sf->nlines == (uint32_t)0)) {
+    return (uint32_t)0;
+  }
+  uint32_t ln = (line > (uint32_t)0) ? ((line <= sf->nlines) ? line : sf->nlines) : (uint32_t)1;
+  uint32_t lstart = sf->line_offs[ln - (uint32_t)1];
+  uint32_t lend = (ln < sf->nlines) ? (sf->line_offs[ln] - (uint32_t)1) : sf->len;
+  if ((lend > lstart) && (sf->data[lend - (uint32_t)1] == (char)13)) {
+    lend = lend - (uint32_t)1;
+  }
+  uint32_t c0 = (col > (uint32_t)0) ? (col - (uint32_t)1) : (uint32_t)0;
+  uint32_t off = lstart + c0;
+  if (off > lend) {
+    off = lend;
+  }
+  return off;
 }
 
 uint64_t proto_pc_span(const Proto *p, uint32_t pc) {
@@ -994,6 +1058,7 @@ static Val obs_drop_file_fn(Val *a, int n, GcRoots *r) {
       sf->line_offs = NULL;
       sf->nlines = (uint32_t)0;
     }
+    g_src_epoch = g_src_epoch + (uint64_t)1;
   }
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);

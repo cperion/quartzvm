@@ -40,9 +40,17 @@ fun emit_ffi () = c.within do
       var (arr i8 8) gdst = zero
       var int gi = 3
       for i in range(0, nargs) do
-        let at = int (sp.args[i]); let fi = fact(js, i)
+        let at = int (sp.args[i])
         var int ti = 0
-        if fi.kind == u8 K_CONST then ti = val_tag (fi.u.val) else ti = want_tag(cx, i) end
+        if js.v[i].kind == u8 K_CONST then
+          ti = val_tag (js.v[i].u.val)
+        else if js.v[i].kind == u8 K_VOBJ then
+          ti = int (js.v[i].tag)
+        else
+          let p = vensure_phys(js, i, 0)
+          js_copy(ref (cx.pre), js); cx.bail = null; cx.ovf = null
+          ti = want_tag(cx, p)
+        end end
         if ti == 0 then return 1 end
         tags[i] = ti
         if at == CT_F64 or at == CT_F32 then
@@ -59,9 +67,17 @@ fun emit_ffi () = c.within do
           gdst[i] = i8 gi; gi = gi + 1
         else if at == CT_CSTR then
           if ti == TG_GROW then
-            var u32 gk = u32 0; let w = want_gkind(cx, i, ref gk)
-            if w == 0 then return 1 end
-            if w < 0 or (gk & u32 255) != u32 GK_U8 then return 0 end
+            if js.v[i].kind == u8 K_CONST then
+              let o = as_hdr (js.v[i].u.val)
+              guard_shape_k(cx, o, o.aux)
+              if (o.aux & u32 255) != u32 GK_U8 then return 0 end
+            else if js.v[i].kind == u8 K_VOBJ then
+              return 0
+            else
+              var u32 gk = u32 0; let w = want_gkind(cx, int (js.v[i].src), ref gk)
+              if w == 0 then return 1 end
+              if w < 0 or (gk & u32 255) != u32 GK_U8 then return 0 end
+            end end
           else if ti != TG_CPTR and ti != TG_NIL then return 0 end end
           gdst[i] = i8 gi; gi = gi + 1
         else if at == CT_BOOL then
@@ -78,20 +94,19 @@ fun emit_ffi () = c.within do
 
       pop_slot js
       for i in range(0, nargs) do
-        if int (sp.args[i]) == CT_GROW and (fact(js, i)).kind == u8 K_VVIEW then materialize_view(js, i) end
+        if int (sp.args[i]) == CT_GROW and js.v[i].kind == u8 K_ALIAS and js.s[int (js.v[i].src)].kind == u8 K_VVIEW then
+          materialize_view(js, int (js.v[i].src))
+        end
       end
-      for k in range(1, 8) do
-        if js.s[k].kind == u8 K_VCLO then materialize_slot(js, k) end
+      for k in range(0, 8) do
+        if js.v[k].kind == u8 K_VOBJ then vmat_slot(js, k) end
       end
-      flush js; clear_vrets js; evict_vclos_all_regs js
+      flush_to_id js; clear_vrets js; evict_vobjs_all_regs js
 
-      let real_tail = int (is_tail != 0 and js.idepth == u8 0)
       var u8 after = u8 0
-      if real_tail == 0 then
-        if is_tail != 0 then after = live_mask_caller js else after = live_mask(js, next) end
-      end
+      if is_tail == 0 then after = live_mask(js, next) end
       for k in range(1, 3) do
-        if (u32 after & (u32 1 << k)) != u32 0 and js.s[k].kind != u8 K_CONST and js.s[k].rep == u8 REP_F then
+        if (u32 after & (u32 1 << k)) != u32 0 and js.v[k].kind == u8 K_ALIAS and js.s[k].rep == u8 REP_F then
           box_reg(js, k)
         end
       end
@@ -110,8 +125,8 @@ fun emit_ffi () = c.within do
       for i in range(0, nargs) do
         let at = int (sp.args[i])
         if at != CT_F64 and at != CT_F32 then continue () end
-        if js.s[i].kind == u8 K_CONST then
-          let dv = val_todbl (js.s[i].u.val)
+        if js.v[i].kind == u8 K_CONST then
+          let dv = val_todbl (js.v[i].u.val)
           if at == CT_F32 then
             var f32 fv = f32 dv; var u32 u = u32 0; memcpy(ref u, ref fv, 4)
             emit_fimm(xi, u64 u)
@@ -129,23 +144,23 @@ fun emit_ffi () = c.within do
 
       -- Pre-box any REP_F GPR-bound arguments before GPR moves
       for i in range(0, nargs) do
-        if gdst[i] >= i8 0 and js.s[i].kind != u8 K_CONST and js.s[i].rep == u8 REP_F then box_reg(js, i) end
+        if gdst[i] >= i8 0 and js.v[i].kind == u8 K_ALIAS and js.s[i].rep == u8 REP_F then box_reg(js, i) end
       end
 
       -- 2. Place GPR arguments into r3..t0 (3..8) in 3 conflict-free passes: d0 < i asc, d0 > i desc, d0 == i
       fun emit_gpr_arg i d0 =
         let at = int (sp.args[i]); let ti = tags[i]
         if at == CT_GROW then
-          if js.s[i].kind == u8 K_CONST then
-            emit_movimm(d0, u64 (uintptr (as_ptr ObjGrow (js.s[i].u.val))))
+          if js.v[i].kind == u8 K_CONST then
+            emit_movimm(d0, u64 (uintptr (as_ptr ObjGrow (js.v[i].u.val))))
             t0 (U2 UOP_GROW_LEN (d0 + 1) d0); t0 (U2 UOP_GROW_DATA d0 d0)
           else
             if js.s[i].rep == u8 REP_BOX then t0 (U1 UOP_UNBOX_PTR i) end
             if d0 < i then t0 (U2 UOP_GROW_DATA d0 i); t0 (U2 UOP_GROW_LEN (d0 + 1) i)
             else t0 (U2 UOP_GROW_LEN (d0 + 1) i); t0 (U2 UOP_GROW_DATA d0 i) end
           end
-        else if js.s[i].kind == u8 K_CONST then
-          let kv = js.s[i].u.val
+        else if js.v[i].kind == u8 K_CONST then
+          let kv = js.v[i].u.val
           if (at == CT_CPTR or at == CT_CSTR) and ti == TG_GROW and not (is_str kv) then
             emit_movimm(d0, u64 (uintptr (as_ptr ObjGrow kv))); t0 (U2 UOP_GROW_DATA d0 d0)
           else
@@ -228,27 +243,32 @@ fun emit_ffi () = c.within do
         end
       end end
       if jit_nofacts != 0 then box_reg(js, 0); js.s[0] = dyn () end
-
-      for k in range(1, 3) do if (u32 after & (u32 1 << k)) == u32 0 then js.s[k] = dead () end end
+      -- The SysV adapter preserves r1/r2, unlike a Quartz-to-Quartz call.
+      reset_call_window(js, after, 3)
+      restore_call_window(js, extent js, sm, was, 1)
       for k in range(3, 8) do
-        if (u32 after & (u32 1 << k)) != u32 0 and was[k].kind == u8 K_CONST then
-          js.s[k] = was[k]
-        else if (u32 after & (u32 1 << k)) != u32 0 and was[k].kind == u8 K_SHAPE and
-                int (was[k].tag) == TG_ACTOR and (was[k].u.shape >> 8) != u32 0 then
+        if (u32 after & (u32 1 << k)) != u32 0 and (u32 sm & (u32 1 << k)) == u32 0 and
+           was[k].kind == u8 K_SHAPE and int (was[k].tag) == TG_ACTOR and (was[k].u.shape >> 8) != u32 0 then
           emit_movimm(k, mk_ptr (actor_by_aux (was[k].u.shape)))
-          js.s[k] = mk(K_SHAPE, TG_ACTOR, was[k].u.shape, u64 0); js.s[k].rep = u8 REP_BOX
-        else js.s[k] = dead () end end
+          js.s[k] = mk(K_SHAPE, TG_ACTOR, was[k].u.shape, u64 0); js.s[k].rep = u8 REP_BOX; js.v[k] = alias k
+        end
       end
-      for k in range(8, int NREGS) do js.s[k] = dead () end
-      reload_window(js, extent js, sm, null, was, 1, 0)
       js.last_nrets = i8 1
       if is_tail != 0 then finish_tail_val(cx, 0) end
       return 1
     end
     if ak == u32 ACT_CSTRUCT and nargs == 1 then
-      pop_slot js; flush js; prep_write(js, 0); to_box(cx, 0)
+      pop_slot js
+      if js.v[0].kind == u8 K_VOBJ then vmat_slot(js, 0) end
+      flush_to_id js
+      if js.v[0].kind == u8 K_CONST then
+        let cv = js.v[0].u.val
+        prep_write(js, 0); materialize_const_val(js, 0, cv, 1); js.v[0] = alias 0
+      else
+        to_box(cx, 0); prep_write(js, 0)
+      end
       tGC UOP_CALL_CSTRUCT js (uintptr act) 0
-      widen_shapes(js, -1); js.s[0] = dyn (); clear_vrets js; js.last_nrets = i8 1
+      widen_shapes(js, -1); js.s[0] = dyn (); js.v[0] = alias 0; clear_vrets js; js.last_nrets = i8 1
       if is_tail != 0 then finish_tail_val(cx, 0) end
       return 1
     end

@@ -31,7 +31,7 @@ fun emit_lang_inst () = c.within do
     if nid == NO_ID then return NO_ID end
     let cid = mk(nd(nid).k, nd(nid).line)
     nd(cid)[0] = nd(nid)[0]
-    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1); nd(cid).mc = i8 (-1)
+    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1)
     snap_var (nd(nid).vr)
     if nd(nid).k == N_FN then return cid end
     rebuild_children_id(cid, nid, LANG_SPEC.MASK_V_ALL, do(ch) snap_node ch)
@@ -102,6 +102,9 @@ fun emit_lang_inst () = c.within do
     if vr(wid).sfn != NO_ID and in_region(vr(wid).sfn, x.root) != 0 then
       vr(wid).sfn = inst_fn(x, vr(wid).sfn)
     end
+    if vr(wid).sa_fn != NO_ID and in_region(vr(wid).sa_fn, x.root) != 0 then
+      vr(wid).sa_fn = inst_fn(x, vr(wid).sa_fn)
+    end
     wid
   end
 
@@ -133,7 +136,7 @@ fun emit_lang_inst () = c.within do
     if nid == NO_ID then return NO_ID end
     let cid = mk(nd(nid).k, nd(nid).line)
     nd(cid)[0] = nd(nid)[0]
-    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1); nd(cid).mc = i8 (-1)
+    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1)
     nd(cid).vr = inst_var(x, nd(nid).vr)
     if nd(nid).k == N_FN then nd(cid).proto = inst_fn(x, nd(nid).proto); return cid end
     let sp = nd(nid).proto

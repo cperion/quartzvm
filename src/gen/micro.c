@@ -623,6 +623,8 @@ ObjTable *micro_init(void) {
   vm_set_field(t, "NEWOBJ_S", MKINT((int32_t)BC_NEWOBJ_S));
   vm_set_field(t, "NEWGROW_S", MKINT((int32_t)BC_NEWGROW_S));
   vm_set_field(t, "HOLE", MKINT((int32_t)BC_HOLE));
+  vm_set_field(t, "NEWCLO_S0", MKINT((int32_t)BC_NEWCLO_S0));
+  vm_set_field(t, "NEWCLO_S1", MKINT((int32_t)BC_NEWCLO_S1));
   vm_set_field(t, "GK_EMPTY", MKINT((int32_t)GK_EMPTY));
   vm_set_field(t, "GK_U8", MKINT((int32_t)GK_U8));
   vm_set_field(t, "GK_I32", MKINT((int32_t)GK_I32));

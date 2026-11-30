@@ -670,10 +670,10 @@ flowchart LR
     root --> Core
 ```
 
-- **Keep effects at the edges.** `@io`, `@fs`, `@sys`, `extern` C libraries, and `actor` messaging belong in thin edge modules; pass data or small capability vocabularies inward so the core runs deterministically in tests. Fallible runtime primitives return native `Result` (`@io.Ok` / `@io.Err`) with curried low-arity signatures; `VmFile` handles store `FILE*` in `GK_RAW` `ObjGrow` values with `g_file_meta`, and `g_string_meta` `getf` (`b:put`, `b:byte`) devirtualizes in LBBV via `UOP_GUARD_GROW_META(_P)` while `TG_GROW` generic guards preserve boxed vs pointer representations before `BAIL`.
+- **Keep effects at the edges.** `@io`, `@fs`, `@sys`, `extern` C libraries, and `actor` messaging belong in thin edge modules; pass data or small capability vocabularies inward so the core runs deterministically in tests. Fallible runtime primitives return native `Result` (`@io.Ok` / `@io.Err`) with curried low-arity signatures; `VmFile` handles store `FILE*` in `GK_RAW` `ObjGrow` values with `g_file_meta` (supporting zero-alloc streaming via `for line in f`, `lines`, `chunks`, `bytes`), and `string` methods (`b:put`, `b:byte`) devirtualize in LBBV via unified grow-class `ObjHeader.aux` (`UOP_GUARD_SHAPE(_P)`) and inline intrinsic lowering (`UOP_GROW_APPEND_U8` / `gpush_slots`).
 - **Swap backends with vocabularies.** A storage backend, renderer, or clock is a table of functions. Testing a module against a fake means passing a different table—or `[..RealOps, write = fake_write]`—with no interface boilerplate.
 - **One module, one vocabulary.** Write helpers as module locals and return (or expose) a clean vocabulary at the bottom (`def Api = .fn_a, .fn_b end`), or compose platform layers with `..Base`.
-- **Isolate concurrency with `actor`s.** Quartz actors own separate Immix heaps and communicate by message passing (with zero-copy `grow` slabs), so keep shared mutable state out of globals and make message protocols explicit `union`s or plain records.
+- **Isolate concurrency with `actor`s.** Quartz actors own separate Immix heaps and communicate by message passing (serializing scalars, tables, grows, and actor handles via `WireVal`; closures cannot be sent). Actors may read immutable top-level `let` globals, while mutable (`var`) globals are forbidden in actors; keep shared mutable state out of globals and make message protocols explicit `union`s or plain records.
 
 ```quartz
 fun square x = x * x
@@ -782,10 +782,11 @@ Quartz is designed so clean abstractions cost nothing—provided you respect thr
 1. **Known code runs; unknown code is emitted.** Under `quartz emit` / `--pe`, known vocabularies, `..` table spreads, curried calls, and unescaped tables (`SYM_V`) fold away completely.
 2. **Avoid the four hot-path traps:**
    - **Dynamic dispatch loops over a mutable `pc`:** if you are writing a guest interpreter meant to specialize under `--pe`, thread control with continuation combinators (`op(..., nxt)` + a guarded `while_op`) instead of `for` over a mutable `pc` index.
-   - **Untyped `grow` buffers widened by unknown values:** initialize hot numeric buffers with `grow.i32` / `grow.f64` / `grow.u8` (or known typed literals) so LBBV emits unboxed machine loads/stores.
+   - **Untyped `grow` buffers widened by unknown values:** initialize hot numeric buffers with `grow.i32` / `grow.f64` / `grow.u8` (or known typed literals) so LBBV emits unboxed machine loads/stores and can apply AVX2+FMA loop vectorization (`vm/jit/vec.qz`, covering `for x in a`, `zip`, affine slices, and reductions; inspect with `--stats` / `--no-vec`).
    - **Dynamic string keys (`t[k]`) on hot records:** prefer `.field` accesses (cached shape offsets) or integer-indexed `grow`s in inner loops.
    - **Cyclic self-capturing closures and mutable global jump targets:** keep hot dispatch functions as immutable `fun`/`let` bindings and put loop guards inside the step function.
-3. **Scope-stack friendly locals:** short-lived tables and `grow`s that do not escape a function or loop are automatically placed on Quartz's O(1) scope stacks (`S0`/`S1`) with zero GC overhead. Avoid storing temporary scratch tables into globals or closures unnecessarily.
+   - **Small variadic wrappers and `xs...` spreads (`<= 8` rest args):** LBBV virtualizes rest-argument lists as `VK_LIST` `VObj`s across inlined calls, linear sole-use forwarding, and indexed loops without allocating on the heap unless the list escapes or is mutated while shared.
+3. **Scope-stack friendly locals:** short-lived tables, `grow`s (including their backing buffers via `gc_alloc_for`/`gc_sextend`), strings, and closures (`NEWCLO_S0`/`NEWCLO_S1`) that do not escape a function or loop are automatically placed on Quartz's O(1) scope stacks (`S0`/`S1`) with zero GC overhead. Avoid storing temporary scratch tables into globals or closures unnecessarily.
 4. **Verify residue, don't guess:** run `quartz emit file.qz` to confirm combinators collapsed, and `quartz --stats --time file.qz` to check JIT versions and stubs.
 
 ### 11.1 Staged C as a Systems Language (`lib/c.qz` + `lib/c_arena.qz`)

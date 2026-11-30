@@ -487,7 +487,24 @@ c.unit io_mod = do
   -- ==========================================================================
   -- String & Byte-Buffer Methods (`g_string_meta` / `string`)
   -- ==========================================================================
-  static fun string_new_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  static fun fallback_str_method(mname: cstr, a: ptr Val, n: int, r: ptr GcRoots): Val =
+    var Val out = V_NIL
+    let fv = vm_getf(sym_intern mname, a[0])
+    if is_obj fv OBJ_CLOSURE then
+      if r != null then
+        with_root r:
+          out = vm_call_closure(as_ptr ObjClosure fv, a, n, r)
+        end
+      else
+        out = vm_call_closure(as_ptr ObjClosure fv, a, n, r)
+      end
+    else
+      vm_error("attempt to call method '%s' on non-string", mname)
+    end
+    out
+  end
+
+  static fun string_new_on(dst: int, a: ptr Val, n: int, r: ptr GcRoots): Val =
     var i32 cap = 256
     if n > 0 then
       if is_int (a[0]) then
@@ -501,7 +518,11 @@ c.unit io_mod = do
       end end end
     end
     if cap < 16 then cap = 16 end
-    mk_ptr (grow_new(u8 GK_U8, u32 cap, g_string_meta, r))
+    mk_ptr (grow_new_on(dst, u8 GK_U8, u32 cap, g_string_meta, r))
+  end
+
+  static fun string_new_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    string_new_on(0, a, n, r)
   end
 
   -- Exported for JIT inline fast paths (`vm/jit/ops.qz`: `UOP_GROW_APPEND_U8` & `gpush_slots`)
@@ -585,26 +606,36 @@ c.unit io_mod = do
     str_find_impl(hay, ndl, st)
   end
 
-  static fun string_sub_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  static fun string_sub_on(dst: int, a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if dst > 0 and not (is_obj (a[0]) OBJ_GROW) then return fallback_str_method("sub", a, n, r) end
     if n == 2 then return mk_curry(g_str_sub_clo, a, 2, r) end
     if n != 3 then vm_error "string:sub: expected 2 arguments (start, len)" end
     let s = as_u8_grow(a[0], "string:sub", r)
     var i64 st = as_i64_arg (a[1])
     if st < 0 then st = 0 end
-    if u64 st >= u64 (s.len) then return mk_ptr (grow_from_str("", 0, r)) end
+    if u64 st >= u64 (s.len) then return mk_ptr (grow_from_str_on(dst, "", 0, r)) end
     var i64 ln = as_i64_arg (a[2])
-    if ln <= 0 then return mk_ptr (grow_from_str("", 0, r)) end
+    if ln <= 0 then return mk_ptr (grow_from_str_on(dst, "", 0, r)) end
     if u64 (st + ln) > u64 (s.len) then ln = i64 (s.len) - st end
-    mk_ptr (grow_from_str(cstr (s.data) + st, u32 ln, r))
+    mk_ptr (grow_from_str_on(dst, cstr (s.data) + st, u32 ln, r))
   end
 
-  static fun string_tail_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  static fun string_sub_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    string_sub_on(0, a, n, r)
+  end
+
+  static fun string_tail_on(dst: int, a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
+    if dst > 0 and not (is_obj (a[0]) OBJ_GROW) then return fallback_str_method("tail", a, n, r) end
     let s = as_u8_grow(a[0], "string:tail", r)
     var i64 st = as_i64_arg (a[1])
     if st < 0 then st = 0 end
-    if u64 st >= u64 (s.len) then return mk_ptr (grow_from_str("", 0, r)) end
-    mk_ptr (grow_from_str(cstr (s.data) + st, u32 (i64 (s.len) - st), r))
+    if u64 st >= u64 (s.len) then return mk_ptr (grow_from_str_on(dst, "", 0, r)) end
+    mk_ptr (grow_from_str_on(dst, cstr (s.data) + st, u32 (i64 (s.len) - st), r))
+  end
+
+  static fun string_tail_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    string_tail_on(0, a, n, r)
   end
 
   static fun string_replace_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -641,30 +672,55 @@ c.unit io_mod = do
     res
   end
 
-  static fun string_upper_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    let s = as_u8_grow(a[0], "string:upper", r)
-    let o = grow_new(u8 GK_U8, s.len + 1, g_string_meta, r)
+  fun string_case_impl(dst, mname, a, n, r, lo, hi, delta) = c.within do
+    if dst > 0 and not (is_obj (a[0]) OBJ_GROW) then return fallback_str_method(mname, a, n, r) end
+    let s = as_u8_grow(a[0], "string:" .. mname, r)
+    let o = grow_new_on(dst, u8 GK_U8, s.len + 1, g_string_meta, r)
     for i in range(u32 0, s.len) do
       let ch = ((ptr u8) (s.data))[i]
-      ((ptr u8) (o.data))[i] = select(ch >= 97 and ch <= 122, u8 (ch - 32), ch)
+      ((ptr u8) (o.data))[i] = select(ch >= lo and ch <= hi, u8 (ch + delta), ch)
     end
     o.len = s.len
     ((ptr u8) (o.data))[o.len] = 0
     mk_ptr o
   end
 
-  static fun string_lower_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  static fun string_upper_on(dst: int, a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
-    let s = as_u8_grow(a[0], "string:lower", r)
-    let o = grow_new(u8 GK_U8, s.len + 1, g_string_meta, r)
-    for i in range(u32 0, s.len) do
-      let ch = ((ptr u8) (s.data))[i]
-      ((ptr u8) (o.data))[i] = select(ch >= 65 and ch <= 90, u8 (ch + 32), ch)
+    string_case_impl(dst, "upper", a, n, r, 97, 122, -32)
+  end
+
+  static fun string_upper_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    string_upper_on(0, a, n, r)
+  end
+
+  static fun string_lower_on(dst: int, a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    string_case_impl(dst, "lower", a, n, r, 65, 90, 32)
+  end
+
+  static fun string_lower_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    string_lower_on(0, a, n, r)
+  end
+
+  let IO_BUILTIN_PARAMS = [ "a", "n", "r" ]
+  let IO_BUILTIN_TYPES  = [ ptr Val, int, ptr GcRoots ]
+  let io_str_s_specs = grow ()
+  for d in [ 1, 2 ] do
+    let sp = if d == 1 then "_s0_" else "_s1_" end
+    for spec in [
+      [ nm = "snew",  nargs = 255, world = true,  call = fun a n r do string_new_on(d, a, n, r) end ],
+      [ nm = "sub",   nargs = 255, world = false, call = fun a n r do string_sub_on(d, a, n, r) end ],
+      [ nm = "tail",  nargs = 2,   world = false, call = fun a n r do string_tail_on(d, a, n, r) end ],
+      [ nm = "lower", nargs = 1,   world = false, call = fun a n r do string_lower_on(d, a, n, r) end ],
+      [ nm = "upper", nargs = 1,   world = false, call = fun a n r do string_upper_on(d, a, n, r) end ]
+    ] do
+      let fn = c.fn_decl("str" .. sp .. spec.nm, IO_BUILTIN_PARAMS, IO_BUILTIN_TYPES, Val, [ link = "", attrs = "", cname = nil ], fun ps do
+        c.raw.stmt "(void)a; (void)n; (void)r;"
+        spec.call (ps[0]) (ps[1]) (ps[2])
+      end)
+      io_str_s_specs:push [ name = sp .. spec.nm, nargs = spec.nargs, fn = fn, world = spec.world ]
     end
-    o.len = s.len
-    ((ptr u8) (o.data))[o.len] = 0
-    mk_ptr o
   end
 
   static fun string_starts_with_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -1413,6 +1469,7 @@ c.unit io_mod = do
       vm_set_field(g_string_meta, "sub",       mk_ptr g_str_sub_clo)
       vm_set_field(g_string_meta, "find_from", mk_ptr g_str_find_from_clo)
       reg_builtins g_string_meta "@string." str_le_fns
+      reg_builtins dot "@" io_str_s_specs
     end
 
     -- 2. Immortal Result union (`Ok` / `Err`), File / Stream metatables and step closures

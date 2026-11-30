@@ -86,9 +86,10 @@ c.unit sym = do
     g_sym.epoch  = g_sym.epoch + u32 1; g_sym.L.epoch = g_sym.epoch
     for i in range(0, 8) do g_sym.L.srets[i] = V_NIL end
     g_sym.L.snrets = mk_int 1
-    g_vm.cf = ref (t_call_stack[1])
-    t_call_stack[1].fp = g_sym.base
-    t_call_stack[1].closure = q.closure
+    let cfb = select(g_sym.cf_base != null, g_sym.cf_base, ref (t_call_stack[1]))
+    g_vm.cf = cfb
+    cfb.fp = g_sym.base
+    cfb.closure = q.closure
     let fr = new_frame null q (g_sym.base)
     fr.rf = r; fr.top = 1
     fr.clo = select(r.kind == RF_SPEC, r.clo, select(r.kind == RF_MAIN or q.nupv == u8 0, mk_ptr (q.closure), mk_u U_HERE))
@@ -212,6 +213,7 @@ c.unit sym = do
     let hook0 = g_hook_call; let quiet0 = g_err_quiet; let r70 = g_r7
     g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
     g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
+    g_sym.cf_base = ref (t_call_stack[1])
     g_sym.base = t_data_stack
     g_sym.exit[0] = u64 (uintptr svm_sym_exit)
     g_gc_extra_roots = sym_gc_roots
@@ -248,6 +250,7 @@ c.unit sym = do
     let cf0 = g_vm.cf
     g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
     g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
+    g_sym.cf_base = select(cf0 != null, cf0 + 1, ref (t_call_stack[1]))
     g_sym.base = t_data_stack + int DATA_STACK_SLOTS / 2
     g_sym.exit[0] = u64 (uintptr svm_sym_exit)
     g_hook_call = sym_hook; g_err_quiet = 0
@@ -270,21 +273,25 @@ c.unit sym = do
     if failed != 0 then vm_error "compile error in @load chunk" end
   end
 
-  export fun sym_check(prog: ptr Program): int =
+  static fun sym_run_check(prog: ptr Program, is_obs: int, target_fid: u16): int =
     if prog == null or prog.entry == null then return 0 end
     sym_reset ()
     sym_ctx_ensure ()
     g_sym.check_mode = 1
+    g_sym.obs_on = is_obs
     let hook0 = g_hook_call; let quiet0 = g_err_quiet; let r70 = g_r7
-    let bud0  = sym_pe_budget
+    let cf0 = g_vm.cf; let gc_extra0 = g_gc_extra_roots
+    let bud0 = sym_pe_budget
     if sym_pe_budget < 0 then sym_pe_budget = 8192 end
     g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
     g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
-    g_sym.base = t_data_stack
+    g_sym.cf_base = select(is_obs != 0 and cf0 != null, cf0 + 1, ref (t_call_stack[1]))
+    g_sym.base = select(is_obs != 0, t_data_stack + int DATA_STACK_SLOTS / 2, t_data_stack)
     g_sym.exit[0] = u64 (uintptr svm_sym_exit)
     g_gc_extra_roots = sym_gc_roots
     g_hook_call = sym_hook; g_err_quiet = 0
     let entry_fid = select(prog.entry.dbg != null, prog.entry.dbg.file_id, u16 0)
+    let filter_fid = select(target_fid != u16 0, target_fid, entry_fid)
     let orig_nprotos = prog.nprotos
     with_catch (fun () do
       let mr = new_rfn RF_MAIN (prog.entry) (open_rfn_fid (prog.entry)) (prog.entry)
@@ -293,33 +300,66 @@ c.unit sym = do
     end) (fun () do
       nil
     end)
-    -- Sweep any remaining uncalled user functions defined in the target file
+    if is_obs != 0 then
+      for gi in range(u32 1, prog.nglobals) do
+        if obs_get_mod_env_fp gi == u64 0 and g_globals[gi] != V_NIL then
+          obs_set_mod_env_fp(gi, obs_val_fp (g_globals[gi]))
+        end
+      end
+    end
     var int added = 0
     for i in range(0, orig_nprotos) do
       let q = prog.protos[i]
       if q != null and q != prog.entry and q.cfunc == null and q.ncode > u32 0 and rfn_any q == null then
-        if entry_fid == u16 0 or (q.dbg != null and q.dbg.file_id == entry_fid) then
-          let fid = open_rfn_fid q
-          if fid >= 0 then
-            let nr = new_rfn RF_GENERIC q fid q
-            raw.stmt ("(void)" .. nr._c .. ";")
-            added = 1
+        if filter_fid == u16 0 or (q.dbg != null and q.dbg.file_id == filter_fid) then
+          if is_obs != 0 then
+            var int hit = 0
+            obs_fn_begin(q, ref hit)
+            if hit == 0 then
+              let fid = open_rfn_fid q
+              if fid >= 0 then
+                with_catch (fun () do
+                  let nr = new_rfn RF_GENERIC q fid q
+                  raw.stmt ("(void)" .. nr._c .. ";")
+                  run_worklist 1 prog
+                end) (fun () do
+                  nil
+                end)
+              end
+              obs_fn_end q
+            end
+          else
+            let fid = open_rfn_fid q
+            if fid >= 0 then
+              let nr = new_rfn RF_GENERIC q fid q
+              raw.stmt ("(void)" .. nr._c .. ";")
+              added = 1
+            end
           end
         end
       end
     end
-    if added != 0 then
+    if is_obs == 0 and added != 0 then
       with_catch (fun () do
         run_worklist 1 prog
       end) (fun () do
         nil
       end)
     end
-    g_gc_extra_roots = null
+    g_gc_extra_roots = gc_extra0
     g_hook_call = hook0; g_err_quiet = quiet0; g_r7 = r70; sym_pe_budget = bud0
+    g_vm.cf = cf0
     asm_set_span (u64 0); asm_set_gen_span (u64 0)
     sym_reset ()
     diag_err_count ()
+  end
+
+  export fun sym_check(prog: ptr Program): int =
+    sym_run_check(prog, 0, u16 0)
+  end
+
+  export fun sym_check_obs(prog: ptr Program, target_fid: u16): int =
+    sym_run_check(prog, 1, target_fid)
   end
 end
 

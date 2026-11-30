@@ -1,0 +1,30 @@
+-- t106_json.qz: Pure-Quartz JSON encoder/decoder round-trip tests
+
+import lib.json
+
+let s1 = json.encode [ 1, -42, true, false, json.null, "hi\n\"world\"\\" ]
+print s1
+
+let d1 = json.decode s1
+print d1.len
+print d1[0]
+print d1[1]
+print d1[2]
+print d1[3]
+print (json.is_null (d1[4]))
+print (d1[5] == "hi\n\"world\"\\")
+print (json.encode 3.5)
+print (json.decode "3.5")
+
+let obj = json.decode "{\"name\":\"quartz\",\"ok\":true,\"nested\":{\"arr\":[10,20],\"u\":\"\\u0041\\u03b1\"},\"nothing\":null}"
+print obj.name
+print obj.ok
+print obj.nested.arr[0]
+print obj.nested.arr[1]
+print obj.nested.u
+print (json.is_null (obj.nothing))
+
+let s2 = json.encode [ msg = "ok\t1" ]
+print s2
+let d2 = json.decode s2
+print (d2.msg == "ok\t1")

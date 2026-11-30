@@ -4,7 +4,8 @@ import vm.spec.cli_spec
 let QUARTZ_CMDS = [
   [ usage = "run    (default)", desc = "Compile (lowering + partial evaluation) and execute on QuartzVM" ],
   [ usage = "emit",             desc = "Emit residual stack wordcode (.qasm) to stdout or -o FILE" ],
-  [ usage = "check",            desc = "Parse, partially evaluate, and verify bytecode without running" ]
+  [ usage = "check",            desc = "Parse, partially evaluate, and verify bytecode without running" ],
+  [ usage = "lsp",              desc = "Start the Language Server Protocol (LSP) stdio server" ]
 ]
 let QUARTZ_FE = [
   [ usage = "--emit-bc, --qasm", desc = "Emit residual wordcode assembly (shorthand for `quartz emit`)",
@@ -38,7 +39,7 @@ let unit = CLI_SPEC.build [
   prog      = "quartz",
   is_quartz = true,
   title     = "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)",
-  usage     = "quartz [run|emit|check] [options] <file.qz>",
+  usage     = "quartz [run|emit|check|lsp] [options] <file.qz>",
   sections  = [
     [ title = "Commands",                                items = QUARTZ_CMDS ],
     [ title = "Execution tier (for `run`)",              items = CLI_SPEC.TIER ],

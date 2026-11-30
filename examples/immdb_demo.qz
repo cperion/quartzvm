@@ -1,0 +1,154 @@
+-- examples/immdb_demo.qz — Pure-Quartz Immix-on-mmap Embedded DB Showcase
+--
+-- Demonstrates:
+--   1. DESIGN.md opened activities (`with_db`, `tx`, `try_tx`), `defer` cleanup,
+--      `union` outcomes (`Found`, `Tx`), and stacked policy spines (`endall`)
+--   2. Streaming pull-based `put_all` ingest from a multi-return generator
+--   3. Transient in-transaction CoW B+Tree mutation + crash-safe superblock persistence
+--   4. Pull-based `for k, v in ...` cursors (`entries`, `range`, `prefix`, `:filter`,
+--      `:take`, `:map`, `:fold`, `:keys`, `:values`) with zero `[key, val]` boxing
+--   5. Evacuation compaction (`compact ()`) + AVX2+FMA `dot_f64` over persisted columns
+--
+-- Run:
+--   ./quartz --stats --time examples/immdb_demo.qz
+--   ./quartz --no-vec --stats --time examples/immdb_demo.qz
+--   ./quartz --interp --stats --time examples/immdb_demo.qz
+
+import lib.immdb
+
+fun fmt_key(pfx: str, i: int): str =
+  let d3 = (int (i / 1000)) % 10
+  let d2 = (int (i / 100)) % 10
+  let d1 = (int (i / 10)) % 10
+  let d0 = i % 10
+  pfx .. str d3 .. str d2 .. str d1 .. str d0
+end
+
+fun dot_f64(a, b, n) =
+  var s = 0.0
+  var i = 0
+  for i < n do
+    s = s + a[i] * b[i]
+    i = i + 1
+  end
+  s
+end
+
+fun mk_vec(n: int, base: dbl, step: dbl) =
+  let g = grow.f64 n
+  var i = 0
+  for i < n do
+    g[i] = base + i * step
+    i = i + 1
+  end
+  g
+end
+
+-- Pure pull generator yielding `(next_state, key, record)` across multi-return
+fun gen_records(n: int) =
+  var i = 0
+  fun _ do
+    if i < n then
+      let idx = i
+      i = i + 1
+      nil, fmt_key("rec:", idx), [
+        id = idx,
+        active = (idx % 2 == 0),
+        score = 10.0 + idx * 0.25,
+        tag = "row_" .. (idx % 10)
+      ]
+    end
+  end
+end
+
+-- Early non-local `return` out of a pull loop inside `with_db`: `defer` still closes mmap + fd!
+fun find_first_over(path: str, min_score: dbl) =
+  immdb.with_db path:
+    for k, v in prefix "rec:":
+      if v.score >= min_score then return k .. ":" .. v.score end
+    end
+  end
+  "none"
+end
+
+let path = "/tmp/immdb_demo_" .. str (@sys.pid ()) .. ".immdb"
+let _ = immdb.unlink path
+
+let N = 2000
+
+-- 1. Stream 2,000 records + typed f64 columns in a single durable `tx:`
+immdb.durable:
+immdb.reserve 32:
+immdb.with_db path:
+  tx:
+    let inserted = put_all(gen_records N)
+    put "col:weights" (mk_vec(512, 1.0, 0.01))
+    put "col:prices"  (mk_vec(512, 2.5, -0.002))
+    let st = stats ()
+    print ("inserted keys=" .. count () .. " via_stream=" .. inserted .. " live_blocks=" .. st.live_blocks)
+  end
+endall
+
+-- 2. Reopen from disk, query with `Found` + pull `range` / `Cursor` pipelines
+immdb.with_db path:
+  let summary = (find "rec:0042") def
+    fun Hit r  = "id=" .. r.id .. " score=" .. r.score .. " tag=" .. r.tag
+    fun Miss() = "missing"
+  end
+  print ("reopen rec:0042 " .. summary)
+
+  let win = range("rec:0100", "rec:0104"):collect
+  print ("range count=" .. win.len .. " first=" .. win[0].key .. " last=" .. win[win.len - 1].key)
+
+  -- Unboxed pull pipeline directly on persisted B+Tree cursor
+  let hot_sum = prefix "rec:"
+    :filter(do(k, v) v.active and v.id >= 1990)
+    :map(do(k, v) v.score)
+    :fold 0.0 (do(acc, s) acc + s)
+  print ("active_tail_score_sum=" .. hot_sum)
+
+  -- 3. `try_tx` rollback via `Tx` union outcome
+  let res = try_tx:
+    put "rec:0042" [ id = 9999 ]
+    let _ = del "rec:0100"
+    Tx.Abort "rolled_back"
+  end
+  let outcome_tag = res def
+    fun Commit _ = "committed"
+    fun Abort r  = r
+  end
+  let ok42, v42 = lookup "rec:0042"
+  print ("after try_tx(" .. outcome_tag .. ") ok=" .. ok42 .. " id=" .. v42.id .. " has_100=" .. has "rec:0100")
+
+  -- 4. Delete 80% of records, evacuate via `compact ()`
+  tx:
+    var i = 0
+    for i < N do
+      if i % 5 != 0 then let _ = del (fmt_key("rec:", i)) end
+      i = i + 1
+    end
+  end
+  let cst = compact ()
+  print ("compact moved=" .. cst.moved .. " freed_blocks=" .. cst.freed_blocks .. " live_blocks=" .. cst.live_blocks)
+end
+
+print ("early_return_hit=" .. find_first_over(path, 500.0))
+
+-- 5. Reopen post-compaction and run AVX2+FMA dot product on persisted `grow.f64` columns
+immdb.with_db path:
+  let st = stats ()
+  let r500 = get "rec:0500"
+  print ("post-compact keys=" .. st.nkeys .. " rec500=" .. r500.id .. " has_501=" .. has "rec:0501")
+
+  let w = get "col:weights"
+  let p = get "col:prices"
+  var total_dot = 0.0
+  var rep = 0
+  for rep < 5000 do
+    total_dot = total_dot + dot_f64(w, p, w.len)
+    rep = rep + 1
+  end
+  print ("avx2 column dot=" .. total_dot)
+end
+
+let _ = immdb.unlink path

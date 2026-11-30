@@ -1,21 +1,23 @@
 -- AWFY Permute (ported from are-we-fast-yet/benchmarks/Lua/permute.lua)
+-- `v` is read from `self` once and passed down: a `self.v` read after each recursive `:` call
+-- would re-guard `self`'s shape and reload the field every time.
 type Permute = def
   fun new cls = cls [count = 0, v = grow.i32 7]
-  fun swap(self, i, j) =
-    let tmp = self.v[i]
-    self.v[i] = self.v[j]
-    self.v[j] = tmp
+  fun swap(self, v, i, j) =
+    let tmp = v[i]
+    v[i] = v[j]
+    v[j] = tmp
   end
-  fun permute(self, n) =
+  fun permute(self, v, n) =
     self.count = self.count + 1
     if n != 0 then
       let n1 = n - 1
-      self:permute n1
+      self:permute(v, n1)
       var i = n
       for i >= 1:
-        self:swap(n, i)
-        self:permute n1
-        self:swap(n, i)
+        self:swap(v, n, i)
+        self:permute(v, n1)
+        self:swap(v, n, i)
         i = i - 1
       end
     end
@@ -23,7 +25,7 @@ type Permute = def
   fun benchmark self =
     self.count = 0
     self.v = grow.i32 7
-    self:permute 6
+    self:permute(self.v, 6)
     self.count
   end
 end

@@ -1,0 +1,1169 @@
+-- lib/query.qz — Staged Columnar Query Compiler over `lib/immdb.qz` + `lib/staged.qz`
+--
+-- Pure-Quartz DSL (zero SQL strings, zero custom expression AST):
+--   - Persists columnar tables in `immdb` across `CHUNK_ROWS = 2048` typed `grow.f64`/`grow.i32` stripes.
+--   - Evaluates ordinary Quartz query functions (`where`, `agg`, `group_by`, `select`) over
+--     `lib/staged.qz` symbolic values (`TM`), automatically pruning unused columns and hoisting
+--     parameters out of inner loops.
+--   - Compiles queries live via `@loadstring` (`staged.jit`) -> Transition-1 PE -> LBBV + AVX2+FMA:
+--       * `"vec_agg"`: split single-reduction loops (`vm/jit/vec.qz` AVX2+FMA) for unfiltered sums/avgs
+--       * `"fused_agg"`: single-pass filtered multi-agg loop
+--       * `"group_dense"` / `"group_hash"`: direct-indexed or open-addressed grouped aggregations
+--       * `"select"`: typed columnar projection with optional `limit` early exit
+--   - Exposes `q:source` (exact `.qz` from `staged.text`) and `q:run_interp` (uncompiled oracle/baseline).
+
+import lib.immdb
+import lib.staged
+
+fun query_module () =
+  let CHUNK_ROWS = 2048
+
+  -- ── Prototypes & Types ──────────────────────────────────────────────────────
+  meta Table  = []
+  meta Query  = []
+  meta ColRef = []
+  meta Agg    = []
+  meta RowProxy   = []
+  meta ParamProxy = []
+
+  fun fail msg = @.error ("query: " .. msg)
+
+  fun norm_col_type ty =
+    if ty == dbl or ty == "dbl" then "dbl"
+    else if ty == int or ty == "int" then "int"
+    else fail "schema column types must be `dbl` or `int`" end end
+  end
+
+  fun col_key(tname, cname, cidx) =
+    "q:" .. tname .. ":" .. cname .. ":" .. str cidx
+  end
+
+  fun meta_key tname = "q:" .. tname .. ":m"
+
+  fun empty_col(ty, n) =
+    if ty == "dbl" then grow.f64 n else grow.i32 n end
+  end
+
+  -- ── Chunked Columnar Storage (`meta Table`) ─────────────────────────────────
+  fun make_table(db: Db, name: str, schema_spec: table): Table =
+    if db.closed then fail "database is closed" end
+    let cols = grow ()
+    let types = []
+    for f in @.fields schema_spec do
+      let t = norm_col_type (f.val)
+      cols:push (f.name)
+      types[f.name] = t
+    end
+    if cols.len == 0 then fail "table schema must have at least one column" end
+    Table [ db = db, name = name, cols = cols, types = types, _txid = -1, _chunks = nil ]
+  end
+
+  Table.schema = fun self do
+    let out = []
+    for c in self.cols do out[c] = self.types[c] end
+    out
+  end
+
+  Table.nrows = fun self do
+    let tdb = self.db
+    let mk = meta_key (self.name)
+    let m = tdb:get mk
+    if m == nil then 0 else m.nrows end
+  end
+
+  Table.nchunks = fun self do
+    let tdb = self.db
+    let mk = meta_key (self.name)
+    let m = tdb:get mk
+    if m == nil then 0 else m.nchunks end
+  end
+
+  Table.write_cols = fun (self, data: table) do
+    let db = self.db
+    let tname = self.name
+    let cols = self.cols
+    let types = self.types
+    var nrows = -1
+    for c in cols do
+      let col_buf = data[c]
+      if not (col_buf is grow) then fail ("write_cols: column '" .. c .. "' must be a grow buffer") end
+      if nrows < 0 then nrows = col_buf.len
+      else if col_buf.len != nrows then fail ("write_cols: column '" .. c .. "' length mismatch") end end
+    end
+    let nchunks = if nrows == 0 then 0 else int ((nrows + CHUNK_ROWS - 1) / CHUNK_ROWS) end
+    let old_m = db:get (meta_key tname)
+    let old_nchunks = if old_m != nil then old_m.nchunks else 0 end
+    let mk_ck = col_key
+    let mk_mk = meta_key
+    let mk_f64 = grow.f64
+    let mk_i32 = grow.i32
+    db:tx:
+      var k = 0
+      for k < nchunks do
+        let lo = k * CHUNK_ROWS
+        let rem = nrows - lo
+        let clen = if rem < CHUNK_ROWS then rem else CHUNK_ROWS end
+        for c in cols do
+          let src = data[c]
+          let ty = types[c]
+          let stripe = if ty == "dbl" then mk_f64 clen else mk_i32 clen end
+          var i = 0
+          for i < clen do
+            stripe[i] = src[lo + i]
+            i = i + 1
+          end
+          put (mk_ck(tname, c, k)) stripe
+        end
+        k = k + 1
+      end
+      var dk = nchunks
+      for dk < old_nchunks do
+        for c in cols do let _ = del (mk_ck(tname, c, dk)) end
+        dk = dk + 1
+      end
+      put (mk_mk tname) [ nrows = nrows, nchunks = nchunks, chunk_size = CHUNK_ROWS ]
+    end
+    nrows
+  end
+
+  Table.load_chunk = fun (self, chunk_idx: int, need_cols) do
+    let db = self.db
+    let tname = self.name
+    let out = []
+    var clen = -1
+    for c in need_cols do
+      let ck = col_key(tname, c, chunk_idx)
+      let arr = db:get ck
+      if arr == nil then fail ("missing stripe '" .. c .. "' #" .. str chunk_idx) end
+      if clen < 0 then clen = arr.len end
+      out[c] = arr
+    end
+    if clen < 0 then
+      let mk = meta_key tname
+      let m = db:get mk
+      if m == nil or chunk_idx >= m.nchunks then
+        clen = 0
+      else
+        let rem = m.nrows - chunk_idx * CHUNK_ROWS
+        clen = if rem < CHUNK_ROWS then rem else CHUNK_ROWS end
+      end
+    end
+    out._n = clen
+    out
+  end
+
+  Table.drop = fun self do
+    let db = self.db
+    let tname = self.name
+    let cols = self.cols
+    let mk = meta_key tname
+    let m = db:get mk
+    let nc = if m != nil then m.nchunks else 0 end
+    let mk_ck = col_key
+    let mk_mk = meta_key
+    db:tx:
+      var k = 0
+      for k < nc do
+        for c in cols do
+          let ck = mk_ck(tname, c, k)
+          let _ = del ck
+        end
+        k = k + 1
+      end
+      let rmk = mk_mk tname
+      let _ = del rmk
+    end
+    nil
+  end
+
+  -- ── Query Function Normalization & Agg Constructors ─────────────────────────
+  fun to_row_fn x =
+    if x is ColRef then
+      let cname = x._col
+      return fun r do r[cname] end
+    end
+    if x is int or x is dbl or x is bool then
+      return fun r do x end
+    end
+    x
+  end
+
+  fun call_user(f, row, param_obj) =
+    if @.arity f >= 2 then f(row, param_obj) else f row end
+  end
+
+  fun agg_count () = Agg [ _op = "count", _fn = nil ]
+  fun agg_sum x    = Agg [ _op = "sum",   _fn = to_row_fn x ]
+  fun agg_min x    = Agg [ _op = "min",   _fn = to_row_fn x ]
+  fun agg_max x    = Agg [ _op = "max",   _fn = to_row_fn x ]
+  fun agg_avg x    = Agg [ _op = "avg",   _fn = to_row_fn x ]
+
+  -- ── Stage-0 Tracking Proxies & Analysis ─────────────────────────────────────
+  fun record_unique(lst, seen_tbl, nm) =
+    if seen_tbl[nm] == nil then
+      seen_tbl[nm] = true
+      lst:push nm
+    end
+  end
+
+  RowProxy@get = fun (self, key) do
+    let ty = self._types[key]
+    if ty == nil then fail ("unknown column '" .. key .. "' in query") end
+    record_unique(self._used_cols, self._seen_cols, key)
+    if self._expr_cols != nil then record_unique(self._expr_cols, self._expr_seen, key) end
+    (self._col_tms[key])[self._idx]
+  end
+
+  ParamProxy@get = fun (self, key) do
+    record_unique(self._used_params, self._seen_params, key)
+    if self._expr_params != nil then record_unique(self._expr_params, self._expr_seen_p, key) end
+    self._param_tms[key]
+  end
+
+  fun infer_expr_ty(types, touched_cols, op, param_types) =
+    if op == "count" then return "int" end
+    if op == "avg" then return "dbl" end
+    for c in touched_cols do
+      if types[c] == "dbl" then return "dbl" end
+    end
+    if param_types != nil then
+      for p in touched_cols do
+        if param_types[p] == "dbl" then return "dbl" end
+      end
+    end
+    "int"
+  end
+
+  fun probe_user_expr(types, f) =
+    let used_cols = grow ()
+    let seen_cols = []
+    let expr_cols = grow ()
+    let expr_seen = []
+    let used_params = grow ()
+    let seen_params = []
+    let src = staged.text:
+      staged fun _probe(cols: table, params: table): void =
+        let col_tms = []
+        for f in @.fields types do col_tms[f.name] = cols[f.name] end
+        let param_tms = meta [
+          @get = fun (self, k) do params[k] end
+        ] []
+        let idx0 = int 0
+        let rp = RowProxy [
+          _types = types, _col_tms = col_tms, _idx = idx0,
+          _used_cols = used_cols, _seen_cols = seen_cols,
+          _expr_cols = expr_cols, _expr_seen = expr_seen
+        ]
+        let pp = ParamProxy [
+          _param_tms = param_tms,
+          _used_params = used_params, _seen_params = seen_params,
+          _expr_params = nil, _expr_seen_p = nil
+        ]
+        let _v = call_user(f, rp, pp)
+        nil
+      end
+    end
+    let has_if = src:find "if " >= 0
+    [ cols = used_cols, params = used_params, has_if = has_if ]
+  end
+
+  -- ── Stage-1 Group Hash Resize Helper (Lifted into @loadstring & .text) ──────
+  fun grow_ht acc =
+    let ocap = acc.cap
+    let ncap = ocap * 2
+    let nmask = ncap - 1
+    let oused = acc.used
+    let okeys = acc.keys
+    let ocnts = acc.cnts
+    let nused = grow.u8 ncap
+    let nkeys = grow.i32 ncap
+    let ncnts = grow.i32 ncap
+    let oaggs = acc.aggs
+    let naggs = grow ()
+    let atypes = acc.atypes
+    var j = 0
+    for j < oaggs.len do
+      naggs:push (if atypes[j] == "dbl" then grow.f64 ncap else grow.i32 ncap end)
+      j = j + 1
+    end
+    var i = 0
+    for i < ocap do
+      if oused[i] != 0 then
+        let k = okeys[i]
+        var h = ((k * 40503) ^ (k >> 12)) & nmask
+        for nused[h] != 0 do h = (h + 1) & nmask end
+        nused[h] = 1
+        nkeys[h] = k
+        ncnts[h] = ocnts[i]
+        j = 0
+        for j < oaggs.len do
+          naggs[j][h] = oaggs[j][i]
+          j = j + 1
+        end
+      end
+      i = i + 1
+    end
+    acc.cap = ncap
+    acc.mask = nmask
+    acc.used = nused
+    acc.keys = nkeys
+    acc.cnts = ncnts
+    acc.aggs = naggs
+    nil
+  end
+
+  -- ── Stage-0 Helpers for `lib/staged.qz` Code Generation ─────────────────────
+  fun set_tm(lhs, rhs) =
+    lhs = rhs
+    nil
+  end
+
+  fun set_elem_tm(arr_tm, idx_tm, val_tm) =
+    arr_tm[idx_tm] = val_tm
+    nil
+  end
+
+  -- One staged value per distinct agg function in a row: `sum f` + `max f` evaluate `f` once.
+  fun row_values(aggs, rp, pp) =
+    let fns = grow ()
+    let vals = grow ()
+    let out = grow ()
+    for a in aggs do
+      var v = nil
+      if a.op != "count" then
+        var found = false
+        var i = 0
+        for i < fns.len and not found do
+          if fns[i] == a.fn then
+            v = vals[i]
+            found = true
+          end
+          i = i + 1
+        end
+        if not found then
+          v = call_user(a.fn, rp, pp)
+          fns:push (a.fn)
+          vals:push v
+        end
+      end
+      out:push v
+    end
+    out
+  end
+
+  fun emit_one_group_update(op, v, g, idx_tm, has_cnt_tm) =
+    if op == "sum" or op == "avg" then
+      set_elem_tm(g, idx_tm, g[idx_tm] + v)
+    else if op == "min" then
+      let prev = g[idx_tm]
+      if (has_cnt_tm == 0) or (v < prev) then
+        set_elem_tm(g, idx_tm, v)
+      end
+    else if op == "max" then
+      let prev = g[idx_tm]
+      if (has_cnt_tm == 0) or (v > prev) then
+        set_elem_tm(g, idx_tm, v)
+      end
+    end end end
+    nil
+  end
+
+  fun emit_group_update(aggs, agg_arrs, idx_tm, cnts_tm, rp, pp, has_cnt_tm) =
+    let vs = row_values(aggs, rp, pp)
+    var j = 0
+    for j < aggs.len do
+      let a = aggs[j]
+      emit_one_group_update(a.op, vs[j], agg_arrs[j], idx_tm, has_cnt_tm)
+      j = j + 1
+    end
+    set_elem_tm(cnts_tm, idx_tm, cnts_tm[idx_tm] + 1)
+    nil
+  end
+
+  fun emit_one_agg_update(op, v, av, cnt_tm) =
+    if op == "sum" or op == "avg" then
+      set_tm(av, av + v)
+    else if op == "min" then
+      if cnt_tm == 0 then
+        set_tm(av, v)
+      else
+        if v < av then set_tm(av, v) end
+      end
+    else if op == "max" then
+      if cnt_tm == 0 then
+        set_tm(av, v)
+      else
+        if v > av then set_tm(av, v) end
+      end
+    end end end
+    nil
+  end
+
+  fun emit_agg_updates(aggs, acc_vars, cnt_tm, rp, pp) =
+    let vs = row_values(aggs, rp, pp)
+    var j = 0
+    for j < aggs.len do
+      let a = aggs[j]
+      emit_one_agg_update(a.op, vs[j], acc_vars[j], cnt_tm)
+      j = j + 1
+    end
+    set_tm(cnt_tm, cnt_tm + 1)
+    nil
+  end
+
+  fun emit_agg_stores(aggs, acc_tm, acc_vars, cnt_tm) =
+    set_tm(acc_tm._cnt, cnt_tm)
+    var j = 0
+    for j < aggs.len do
+      let a = aggs[j]
+      if a.op != "count" then
+        let ak = "a" .. str j
+        set_tm(acc_tm[ak], acc_vars[j])
+      end
+      j = j + 1
+    end
+    nil
+  end
+
+  fun emit_select_pushes(push_fn, sels, out_arrs, rp, pp) =
+    var j = 0
+    for j < sels.len do
+      let s = sels[j]
+      push_fn(out_arrs[j], call_user(s.fn, rp, pp))
+      j = j + 1
+    end
+    nil
+  end
+
+  -- Build ONE Stage-0 unit closure usable by BOTH `staged.jit` and `staged.text`
+  fun make_stage_unit(plan) =
+    let types = plan.types
+    let need_cols = plan.cols
+    let need_params = plan.params
+    let mk_grow = grow
+    do
+      let lift_grow_ht = lift(grow_ht, "grow_ht")
+
+      staged fun step(cols: table, params: table, acc: table): void =
+        let n = cols._n
+        let col_tms = []
+        for c in need_cols do
+          let lv = cols[c]
+          col_tms[c] = lv
+        end
+        let param_tms = []
+        for pn in need_params do
+          let pv = params[pn]
+          param_tms[pn] = pv
+        end
+
+        fun mk_rp idx_tm =
+          RowProxy [
+            _types = types, _col_tms = col_tms, _idx = idx_tm,
+            _used_cols = mk_grow (), _seen_cols = [],
+            _expr_cols = nil, _expr_seen = nil
+          ]
+        end
+        let pp = ParamProxy [
+          _param_tms = param_tms,
+          _used_params = mk_grow (), _seen_params = [],
+          _expr_params = nil, _expr_seen_p = nil
+        ]
+
+        if plan.kind == "vec_agg" then
+          let cnt0 = acc._cnt
+          set_tm(acc._cnt, cnt0 + n)
+          var j = 0
+          for j < plan.aggs.len do
+            let a = plan.aggs[j]
+            if a.op != "count" then
+              let fname = "a" .. str j
+              let init_z = if a.ty == "dbl" then 0.0 else 0 end
+              var val s = init_z
+              for i in range(0, n) do
+                let rp = mk_rp i
+                set_tm(s, s + call_user(a.fn, rp, pp))
+              end
+              let cur = acc[fname]
+              set_tm(acc[fname], cur + s)
+            end
+            j = j + 1
+          end
+        else if plan.kind == "fused_agg" then
+          var val cnt = acc._cnt
+          let acc_vars = mk_grow ()
+          var j = 0
+          for j < plan.aggs.len do
+            let a = plan.aggs[j]
+            if a.op == "count" then
+              acc_vars:push nil
+            else
+              let ak = "a" .. str j
+              var val av = acc[ak]
+              acc_vars:push av
+            end
+            j = j + 1
+          end
+          for i in range(0, n) do
+            let rp = mk_rp i
+            if plan.pred != nil then
+              let cond = call_user(plan.pred, rp, pp)
+              if cond then
+                emit_agg_updates(plan.aggs, acc_vars, cnt, rp, pp)
+              end
+            else
+              emit_agg_updates(plan.aggs, acc_vars, cnt, rp, pp)
+            end
+          end
+          emit_agg_stores(plan.aggs, acc, acc_vars, cnt)
+        else if plan.kind == "group_dense" then
+          let cnts = acc.cnts
+          let dcap = plan.dense_cap
+          let aggs_tbl = acc.aggs
+          let agg_arrs = mk_grow ()
+          var j = 0
+          for j < plan.aggs.len do
+            let ga = aggs_tbl[j]
+            agg_arrs:push ga
+            j = j + 1
+          end
+          for i in range(0, n) do
+            let rp = mk_rp i
+            if plan.pred != nil then
+              let cond = call_user(plan.pred, rp, pp)
+              if cond then
+                let k = call_user(plan.group_fn, rp, pp)
+                emit_group_update(plan.aggs, agg_arrs, k, cnts, rp, pp, cnts[k])
+              end
+            else
+              let k = call_user(plan.group_fn, rp, pp)
+              emit_group_update(plan.aggs, agg_arrs, k, cnts, rp, pp, cnts[k])
+            end
+          end
+        else if plan.kind == "group_hash" then
+          var val used = acc.used
+          var val keys = acc.keys
+          var val cnts = acc.cnts
+          var val mask = acc.mask
+          var val cap  = acc.cap
+          var val ngrp = acc.ngrp
+          var val aggs_arr = acc.aggs
+          let agg_vars = mk_grow ()
+          var j = 0
+          for j < plan.aggs.len do
+            var val ga = aggs_arr[j]
+            agg_vars:push ga
+            j = j + 1
+          end
+          fun reload_all () =
+            set_tm(used, acc.used)
+            set_tm(keys, acc.keys)
+            set_tm(cnts, acc.cnts)
+            set_tm(mask, acc.mask)
+            set_tm(cap,  acc.cap)
+            set_tm(aggs_arr, acc.aggs)
+            var rj = 0
+            for rj < agg_vars.len do
+              set_tm(agg_vars[rj], aggs_arr[rj])
+              rj = rj + 1
+            end
+            nil
+          end
+          fun probe_and_insert(rp_cur) =
+            let k = call_user(plan.group_fn, rp_cur, pp)
+            var val h = ((k * 40503) ^ (k >> 12)) & mask
+            for (used[h] != 0) and (keys[h] != k) do
+              set_tm(h, (h + 1) & mask)
+            end
+            if used[h] == 0 then
+              if (ngrp + 1) * 2 >= cap then
+                set_tm(acc.ngrp, ngrp)
+                lift_grow_ht acc
+                reload_all ()
+                set_tm(h, ((k * 40503) ^ (k >> 12)) & mask)
+                for used[h] != 0 do
+                  set_tm(h, (h + 1) & mask)
+                end
+              end
+              set_elem_tm(used, h, 1)
+              set_elem_tm(keys, h, k)
+              set_tm(ngrp, ngrp + 1)
+            end
+            emit_group_update(plan.aggs, agg_vars, h, cnts, rp_cur, pp, cnts[h])
+            nil
+          end
+          for i in range(0, n) do
+            let rp = mk_rp i
+            if plan.pred != nil then
+              let cond = call_user(plan.pred, rp, pp)
+              if cond then probe_and_insert rp end
+            else
+              probe_and_insert rp
+            end
+          end
+          set_tm(acc.ngrp, ngrp)
+        else
+          -- `"select"` (with optional `where` and `limit`)
+          let out_arrs = mk_grow ()
+          var j = 0
+          for j < plan.selects.len do
+            let sk = "s" .. str j
+            let oa = acc[sk]
+            out_arrs:push oa
+            j = j + 1
+          end
+          if plan.lim != nil then
+            var val rem = acc._rem
+            var val i = 0
+            for (i < n) and (rem > 0) do
+              let rp = mk_rp i
+              if plan.pred != nil then
+                let cond = call_user(plan.pred, rp, pp)
+                if cond then
+                  emit_select_pushes(push, plan.selects, out_arrs, rp, pp)
+                  set_tm(rem, rem - 1)
+                end
+              else
+                emit_select_pushes(push, plan.selects, out_arrs, rp, pp)
+                set_tm(rem, rem - 1)
+              end
+              set_tm(i, i + 1)
+            end
+            set_tm(acc._rem, rem)
+          else
+            for i in range(0, n) do
+              let rp = mk_rp i
+              if plan.pred != nil then
+                let cond = call_user(plan.pred, rp, pp)
+                if cond then
+                  emit_select_pushes(push, plan.selects, out_arrs, rp, pp)
+                end
+              else
+                emit_select_pushes(push, plan.selects, out_arrs, rp, pp)
+              end
+            end
+          end
+        end end end end
+      end
+    end
+  end
+
+  -- ── Plan Builder & Accumulator Materialization ──────────────────────────────
+  fun build_plan(types, pred, group_fn, dense_cap, aggs_list, selects_list, lim) =
+    let used_cols = grow ()
+    let seen_cols = []
+    let used_params = grow ()
+    let seen_params = []
+    var any_pred_if = false
+    var all_vec_aggs = (pred == nil) and (group_fn == nil) and (selects_list == nil) and (aggs_list.len > 0)
+
+    fun merge_probe(f, check_vec) =
+      let pr = probe_user_expr(types, f)
+      for c in pr.cols do record_unique(used_cols, seen_cols, c) end
+      for p in pr.params do record_unique(used_params, seen_params, p) end
+      if check_vec and pr.has_if then all_vec_aggs = false end
+      pr
+    end
+
+    if pred != nil then let _ = merge_probe(pred, false) end
+    if group_fn != nil then let _ = merge_probe(group_fn, false) end
+
+    let aggs = grow ()
+    for a in aggs_list do
+      var ty = "int"
+      if a.op != "count" then
+        let pr = merge_probe(a.fn, all_vec_aggs)
+        ty = infer_expr_ty(types, pr.cols, a.op, nil)
+      end
+      if a.op == "min" or a.op == "max" then all_vec_aggs = false end
+      aggs:push [ name = a.name, op = a.op, fn = a.fn, ty = ty ]
+    end
+
+    let selects = grow ()
+    if selects_list != nil then
+      for s in selects_list do
+        let pr = merge_probe(s.fn, false)
+        let ty = infer_expr_ty(types, pr.cols, "select", nil)
+        selects:push [ name = s.name, fn = s.fn, ty = ty ]
+      end
+    end
+
+    var kind = "fused_agg"
+    if selects_list != nil then
+      kind = "select"
+    else if group_fn != nil then
+      kind = if dense_cap != nil then "group_dense" else "group_hash" end
+    else if all_vec_aggs then
+      kind = "vec_agg"
+    end end end
+
+    [
+      kind = kind, types = types, cols = used_cols, params = used_params,
+      pred = pred, group_fn = group_fn, dense_cap = dense_cap,
+      aggs = aggs, selects = selects, lim = lim
+    ]
+  end
+
+  fun init_acc(plan) =
+    let acc = []
+    if plan.kind == "vec_agg" or plan.kind == "fused_agg" then
+      acc._cnt = 0
+      var j = 0
+      for j < plan.aggs.len do
+        let a = plan.aggs[j]
+        if a.op != "count" then
+          let ak = "a" .. str j
+          let z0 = if a.ty == "dbl" then 0.0 else 0 end
+          acc[ak] = z0
+        end
+        j = j + 1
+      end
+    else if plan.kind == "group_dense" then
+      let cap = plan.dense_cap
+      acc.cap = cap
+      acc.cnts = grow.i32 cap
+      let gs = grow ()
+      for a in plan.aggs do
+        gs:push (empty_col(a.ty, cap))
+      end
+      acc.aggs = gs
+    else if plan.kind == "group_hash" then
+      let cap = 16
+      acc.cap = cap
+      acc.mask = cap - 1
+      acc.ngrp = 0
+      acc.used = grow.u8 cap
+      acc.keys = grow.i32 cap
+      acc.cnts = grow.i32 cap
+      let gs = grow ()
+      let atypes = grow ()
+      for a in plan.aggs do
+        gs:push (empty_col(a.ty, cap))
+        atypes:push (a.ty)
+      end
+      acc.aggs = gs
+      acc.atypes = atypes
+    else
+      if plan.lim != nil then acc._rem = plan.lim end
+      var j = 0
+      for j < plan.selects.len do
+        let sk = "s" .. str j
+        let col_empty = empty_col(plan.selects[j].ty, 0)
+        acc[sk] = col_empty
+        j = j + 1
+      end
+    end end end
+    acc
+  end
+
+  fun sort_groups(out) =
+    var i = 1
+    for i < out.len do
+      let x = out[i]
+      var j = i - 1
+      for j >= 0 and out[j].key > x.key do
+        out[j + 1] = out[j]
+        j = j - 1
+      end
+      out[j + 1] = x
+      i = i + 1
+    end
+    out
+  end
+
+  fun finish_acc(plan, acc) =
+    if plan.kind == "vec_agg" or plan.kind == "fused_agg" then
+      let out = []
+      let cnt = acc._cnt
+      var j = 0
+      for j < plan.aggs.len do
+        let a = plan.aggs[j]
+        if a.op == "count" then
+          out[a.name] = cnt
+        else
+          let ak = "a" .. str j
+          let av = acc[ak]
+          if a.op == "avg" then
+            let avg_v = if cnt > 0 then dbl av / dbl cnt else 0.0 end
+            out[a.name] = avg_v
+          else if a.op == "min" or a.op == "max" then
+            let mm_v = if cnt > 0 then av else nil end
+            out[a.name] = mm_v
+          else
+            out[a.name] = av
+          end end
+        end
+        j = j + 1
+      end
+      return out
+    end
+    if plan.kind == "group_dense" then
+      let out = grow ()
+      let cnts = acc.cnts
+      let gs = acc.aggs
+      var k = 0
+      for k < acc.cap do
+        let c = cnts[k]
+        if c > 0 then
+          let row = [ key = k ]
+          var j = 0
+          for j < plan.aggs.len do
+            let a = plan.aggs[j]
+            if a.op == "count" then row[a.name] = c
+            else if a.op == "avg" then
+              let gv = dbl (gs[j][k]) / dbl c
+              row[a.name] = gv
+            else
+              let gv = gs[j][k]
+              row[a.name] = gv
+            end end
+            j = j + 1
+          end
+          out:push row
+        end
+        k = k + 1
+      end
+      return out
+    end
+    if plan.kind == "group_hash" then
+      let out = grow ()
+      let used = acc.used
+      let keys = acc.keys
+      let cnts = acc.cnts
+      let gs = acc.aggs
+      var h = 0
+      for h < acc.cap do
+        if used[h] != 0 then
+          let c = cnts[h]
+          let row = [ key = keys[h] ]
+          var j = 0
+          for j < plan.aggs.len do
+            let a = plan.aggs[j]
+            if a.op == "count" then row[a.name] = c
+            else if a.op == "avg" then
+              let gv = dbl (gs[j][h]) / dbl c
+              row[a.name] = gv
+            else
+              let gv = gs[j][h]
+              row[a.name] = gv
+            end end
+            j = j + 1
+          end
+          out:push row
+        end
+        h = h + 1
+      end
+      return sort_groups out
+    end
+    let out = []
+    var j = 0
+    for j < plan.selects.len do
+      let sk = "s" .. str j
+      let sv = acc[sk]
+      out[plan.selects[j].name] = sv
+      j = j + 1
+    end
+    out
+  end
+
+  fun check_params(plan, params_opt) =
+    let p = if params_opt != nil then params_opt else [] end
+    for pn in plan.params do
+      if p[pn] == nil then fail ("missing query parameter '" .. pn .. "'") end
+    end
+    p
+  end
+
+  -- Stripes are immutable for a given txid: a Table keeps the ones its queries touched and
+  -- drops them all when the database moves to a newer commit.
+  fun table_chunks tbl =
+    let db = tbl.db
+    let txid = db:refresh
+    if tbl._txid != txid then
+      let m = db:get (meta_key (tbl.name))
+      let chunks = grow ()
+      if m != nil then
+        var k = 0
+        for k < m.nchunks do
+          let rem = m.nrows - k * CHUNK_ROWS
+          chunks:push [ _n = if rem < CHUNK_ROWS then rem else CHUNK_ROWS end ]
+          k = k + 1
+        end
+      end
+      tbl._chunks = chunks
+      tbl._txid = txid
+    end
+    tbl._chunks
+  end
+
+  fun chunk_cols(tbl, k, chunk, need) =
+    for c in need do
+      if chunk[c] == nil then
+        let arr = (tbl.db):get (col_key(tbl.name, c, k))
+        if arr == nil then fail ("missing stripe '" .. c .. "' #" .. str k) end
+        chunk[c] = arr
+      end
+    end
+    chunk
+  end
+
+  fun scan(q, tbl: Table, params_opt, f) =
+    let plan = q._plan
+    let p = check_params(plan, params_opt)
+    let acc = init_acc plan
+    let chunks = table_chunks tbl
+    let need = plan.cols
+    var k = 0
+    for k < chunks.len do
+      let cols = chunk_cols(tbl, k, chunks[k], need)
+      if cols._n > 0 then f(plan, cols, p, acc) end
+      if plan.lim != nil and acc._rem <= 0 then k = chunks.len else k = k + 1 end
+    end
+    finish_acc(plan, acc)
+  end
+
+  fun run_compiled(q, tbl: Table, params_opt) =
+    let step = q._step
+    scan(q, tbl, params_opt, fun (plan, cols, p, acc) do step(cols, p, acc) end)
+  end
+
+  -- ── Reference Dynamic Row-by-Row Interpreter (Oracle & Uncompiled Baseline) ─
+  fun interp_chunk(plan, cols, p, acc) =
+    let n = cols._n
+    let need = plan.cols
+    let row = []
+    var i = 0
+    if plan.kind == "vec_agg" or plan.kind == "fused_agg" then
+      for i < n do
+        for c in need do row[c] = cols[c][i] end
+        let keep = if plan.pred != nil then call_user(plan.pred, row, p) else true end
+        if keep then
+          let cnt = acc._cnt
+          var j = 0
+          for j < plan.aggs.len do
+            let a = plan.aggs[j]
+            if a.op != "count" then
+              let fn_key = "a" .. str j
+              let v = call_user(a.fn, row, p)
+              if a.op == "sum" or a.op == "avg" then acc[fn_key] = acc[fn_key] + v
+              else if a.op == "min" then
+                if cnt == 0 or v < acc[fn_key] then acc[fn_key] = v end
+              else if a.op == "max" then
+                if cnt == 0 or v > acc[fn_key] then acc[fn_key] = v end
+              end end end
+            end
+            j = j + 1
+          end
+          acc._cnt = cnt + 1
+        end
+        i = i + 1
+      end
+    else if plan.kind == "group_dense" or plan.kind == "group_hash" then
+      for i < n do
+        for c in need do row[c] = cols[c][i] end
+        let keep = if plan.pred != nil then call_user(plan.pred, row, p) else true end
+        if keep then
+          let k = call_user(plan.group_fn, row, p)
+          var slot = k
+          if plan.kind == "group_hash" then
+            var h = ((k * 40503) ^ (k >> 12)) & acc.mask
+            for acc.used[h] != 0 and acc.keys[h] != k do h = (h + 1) & acc.mask end
+            if acc.used[h] == 0 then
+              if (acc.ngrp + 1) * 2 >= acc.cap then
+                grow_ht acc
+                h = ((k * 40503) ^ (k >> 12)) & acc.mask
+                for acc.used[h] != 0 do h = (h + 1) & acc.mask end
+              end
+              acc.used[h] = 1
+              acc.keys[h] = k
+              acc.ngrp = acc.ngrp + 1
+            end
+            slot = h
+          end
+          let prev_c = acc.cnts[slot]
+          var j = 0
+          for j < plan.aggs.len do
+            let a = plan.aggs[j]
+            if a.op != "count" then
+              let v = call_user(a.fn, row, p)
+              let g = acc.aggs[j]
+              if a.op == "sum" or a.op == "avg" then g[slot] = g[slot] + v
+              else if a.op == "min" then
+                if prev_c == 0 or v < g[slot] then g[slot] = v end
+              else if a.op == "max" then
+                if prev_c == 0 or v > g[slot] then g[slot] = v end
+              end end end
+            end
+            j = j + 1
+          end
+          acc.cnts[slot] = prev_c + 1
+        end
+        i = i + 1
+      end
+    else
+      for i < n and (plan.lim == nil or acc._rem > 0) do
+        for c in need do row[c] = cols[c][i] end
+        let keep = if plan.pred != nil then call_user(plan.pred, row, p) else true end
+        if keep then
+          var j = 0
+          for j < plan.selects.len do
+            let s = plan.selects[j]
+            let sk = "s" .. str j
+            let rv = call_user(s.fn, row, p)
+            acc[sk]:push rv
+            j = j + 1
+          end
+          if plan.lim != nil then acc._rem = acc._rem - 1 end
+        end
+        i = i + 1
+      end
+    end end
+    nil
+  end
+
+  fun run_interp_on(q, tbl: Table, params_opt) = scan(q, tbl, params_opt, interp_chunk)
+
+  -- ── `meta Query` Methods ────────────────────────────────────────────────────
+  Query@call = fun (self, args...) do
+    if self._tbl == nil then fail "schema-only query must be invoked via q:exec(tbl[, params])" end
+    let p = if args.len > 0 then args[0] else nil end
+    run_compiled(self, self._tbl, p)
+  end
+
+  Query.exec = fun (self, tbl: Table, args...) do
+    let p = if args.len > 0 then args[0] else nil end
+    run_compiled(self, tbl, p)
+  end
+
+  Query.exec_cols = fun (self, cols: table, args...) do
+    let plan = self._plan
+    let p = check_params(plan, if args.len > 0 then args[0] else nil end)
+    let acc = init_acc plan
+    if cols._n > 0 then (self._step)(cols, p, acc) end
+    finish_acc(plan, acc)
+  end
+
+  Query.run_interp = fun (self, args...) do
+    if self._tbl == nil then fail "schema-only query must use q:exec_interp(tbl[, params])" end
+    let p = if args.len > 0 then args[0] else nil end
+    run_interp_on(self, self._tbl, p)
+  end
+
+  Query.exec_interp = fun (self, tbl: Table, args...) do
+    let p = if args.len > 0 then args[0] else nil end
+    run_interp_on(self, tbl, p)
+  end
+
+  Query.source = fun self do
+    if self._src == nil then
+      self._src = staged.text (make_stage_unit (self._plan))
+    end
+    self._src
+  end
+
+  Query.plan = fun self do
+    let p = self._plan
+    let anames = grow ()
+    for a in p.aggs do anames:push (a.name .. ":" .. a.op .. ":" .. a.ty) end
+    [ kind = p.kind, cols = p.cols, params = p.params, aggs = anames, limit = p.lim ]
+  end
+
+  -- ── Opened Query Compilation Vocabulary (`query.compile` / `compile_schema`)
+  fun compile_with(tbl_opt, schema_tbl) =
+    let types = []
+    for f in @.fields schema_tbl do
+      types[f.name] = norm_col_type (f.val)
+    end
+    fun (body): Query do
+      let st = [
+        pred = nil, group_fn = nil, dense_cap = nil,
+        aggs = nil, selects = nil, lim = nil
+      ]
+      let ctx = def
+        fun where pred_fn =
+          let prev = st.pred
+          let pf = to_row_fn pred_fn
+          if prev == nil then
+            st.pred = pf
+          else
+            st.pred = fun (r, p) do call_user(prev, r, p) and call_user(pf, r, p) end
+          end
+          nil
+        end
+
+        fun group_by(kfn, args...) =
+          st.group_fn = to_row_fn kfn
+          if args.len > 0 then st.dense_cap = args[0] end
+          nil
+        end
+
+        fun agg spec =
+          if st.selects != nil then fail "cannot combine `agg` and `select` in the same query" end
+          let out = grow ()
+          for f in @.fields spec do
+            let v = f.val
+            if not (v is Agg) then fail ("agg field '" .. f.name .. "' must use count/sum/min/max/avg") end
+            out:push [ name = f.name, op = v._op, fn = v._fn ]
+          end
+          if out.len == 0 then fail "`agg` requires at least one aggregate" end
+          st.aggs = out
+          nil
+        end
+
+        fun select spec =
+          if st.aggs != nil or st.group_fn != nil then fail "cannot combine `select` with `agg` or `group_by`" end
+          let out = grow ()
+          for f in @.fields spec do
+            let rfn = to_row_fn (f.val)
+            out:push [ name = f.name, fn = rfn ]
+          end
+          if out.len == 0 then fail "`select` requires at least one column" end
+          st.selects = out
+          nil
+        end
+
+        fun limit n =
+          if n < 0 then fail "`limit` must be >= 0" end
+          st.lim = n
+          nil
+        end
+
+        count = agg_count
+        sum   = agg_sum
+        min   = agg_min
+        max   = agg_max
+        avg   = agg_avg
+      end
+      for f in @.fields types do
+        ctx[f.name] = ColRef [ _col = f.name ]
+      end
+      body ctx
+      if st.aggs == nil and st.selects == nil then
+        fail "query must specify either `agg` or `select`"
+      end
+      let aggs_in = if st.aggs != nil then st.aggs else grow () end
+      let plan = build_plan(types, st.pred, st.group_fn, st.dense_cap, aggs_in, st.selects, st.lim)
+      let compiled = staged.jit (make_stage_unit plan)
+      Query [ _tbl = tbl_opt, _plan = plan, _step = compiled.step, _src = nil ]
+    end
+  end
+
+  fun compile_table(tbl: Table) =
+    compile_with(tbl, tbl:schema)
+  end
+
+  fun compile_schema(schema_spec: table) =
+    compile_with(nil, schema_spec)
+  end
+
+  [
+    CHUNK_ROWS = CHUNK_ROWS,
+    Table = Table, Query = Query, ColRef = ColRef, Agg = Agg,
+    table = make_table,
+    compile = compile_table,
+    compile_schema = compile_schema,
+    count = agg_count, sum = agg_sum, min = agg_min, max = agg_max, avg = agg_avg
+  ]
+end
+
+let query = query_module ()

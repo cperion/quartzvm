@@ -1,0 +1,366 @@
+-- vectorization.qz — Complete Showcase of QuartzVM AVX2+FMA Vectorizable Loop Shapes
+--
+-- QuartzVM's "Run and Observe" vectorizer (`vm/jit/vec.qz`) handles closed single-block
+-- loop traces in both Tier 0 JIT and Tier 1 `--interp` using a fixed register partition:
+--   - 5 pinned YMM slots (`f0..f4`) for loop-invariant broadcasts, reductions, and CSE temps
+--   - 3 stack YMM slots (`f5..f7`) for Ershov depth-3 expression evaluation
+--
+-- Run with stats & compare against scalar:
+--   ./quartz --stats examples/vectorization.qz
+--   ./quartz --no-vec --stats examples/vectorization.qz
+--   ./quartz --interp --stats examples/vectorization.qz
+--   ./quartz --interp --no-vec --stats examples/vectorization.qz
+
+-- =============================================================================
+-- 1. f64 Kernels (4 lanes/iter): arithmetic, broadcasts, FMA, reductions, CSE
+-- =============================================================================
+
+fun sum_f64(a, n) =
+  var s = 0.0
+  var i = 0
+  for i < n do
+    s = s + a[i]
+    i = i + 1
+  end
+  s
+end
+
+fun prod_f64(a, n, init) =
+  var p = init + 0.0
+  var i = 0
+  for i < n do
+    p = p * a[i]
+    i = i + 1
+  end
+  p
+end
+
+fun dot_f64(a, b, n) =
+  var s = 0.0
+  var i = 0
+  for i < n do
+    s = s + a[i] * b[i]
+    i = i + 1
+  end
+  s
+end
+
+fun axpy_f64(y, x, a, n) =
+  var i = 0
+  for i < n do
+    y[i] = y[i] + a * x[i]
+    i = i + 1
+  end
+end
+
+fun elem_f64(dst, a, b, n) =
+  var i = 0
+  for i < n do
+    dst[i] = (-(a[i] - b[i]) + a[i] * 2.5 - 1.25) / 2.0
+    i = i + 1
+  end
+end
+
+fun fill_f64(dst, k, n) =
+  var i = 0
+  for i < n do
+    dst[i] = k
+    i = i + 1
+  end
+end
+
+-- Repeated subexpression (CSE/recompute): `a[i] - mu` squared inside FPR stack
+fun sum_sq_diff(a, mu, n) =
+  var s = 0.0
+  var i = 0
+  for i < n do
+    s = s + (a[i] - mu) * (a[i] - mu)
+    i = i + 1
+  end
+  s
+end
+
+-- Horner quadratic polynomial: 3 scalar broadcasts + FMA fusion inside depth-3 stack
+fun poly2_f64(dst, x, c2, c1, c0, n) =
+  var i = 0
+  for i < n do
+    dst[i] = (c2 * x[i] + c1) * x[i] + c0
+    i = i + 1
+  end
+end
+
+-- =============================================================================
+-- 2. i32 Kernels (8 lanes/iter): overflow-guarded arith, bitwise, shifts, sum
+-- =============================================================================
+
+fun elem_i32(dst, a, b, n) =
+  var i = 0
+  for i < n do
+    dst[i] = (a[i] + b[i]) * 2 - a[i]
+    i = i + 1
+  end
+end
+
+fun bit_i32(dst, a, b, n) =
+  var i = 0
+  for i < n do
+    dst[i] = (((a[i] & 255) | (b[i] << 4)) ^ 90) >> 1
+    i = i + 1
+  end
+end
+
+fun sum_i32(a, n, init) =
+  var s = init
+  var i = 0
+  for i < n do
+    s = s + a[i]
+    i = i + 1
+  end
+  s
+end
+
+-- =============================================================================
+-- 3. u8 Kernels (32 lanes/iter): bytewise XOR, wrapping add/sub, masks, fill
+-- =============================================================================
+
+fun xor_u8(dst, src, k, n) =
+  var i = 0
+  for i < n do
+    dst[i] = src[i] ^ k
+    i = i + 1
+  end
+end
+
+fun arith_u8(dst, a, b, n) =
+  var i = 0
+  for i < n do
+    dst[i] = ((a[i] + b[i]) - 3) | (b[i] & 7)
+    i = i + 1
+  end
+end
+
+fun fill_u8(dst, n) =
+  var i = 0
+  for i < n do
+    dst[i] = 42
+    i = i + 1
+  end
+end
+
+-- =============================================================================
+-- 4. Unified `for` Iterators & Virtual-Closure Combinators (zero heap alloc)
+-- =============================================================================
+
+fun zip(a, b) =
+  let n = if a.len < b.len then a.len else b.len end
+  fun i do if i < n then i + 1, a[i], b[i] end end, 0
+end
+
+fun izip(a, b) =
+  let n = if a.len < b.len then a.len else b.len end
+  fun i do if i < n then i + 1, i, a[i], b[i] end end, 0
+end
+
+fun sum_len_f64 a =
+  var s = 0.0
+  var i = 0
+  for i < a.len do
+    s = s + a[i]
+    i = i + 1
+  end
+  s
+end
+
+fun fold_f64 a =
+  for s = 0.0, x in a do s + x end
+end
+
+fun fold_i32 a =
+  for s = 0, x in a do s + x end
+end
+
+fun zip_fold(a, b) =
+  for s = 0.0, x, y in zip(a, b) do s + x * y end
+end
+
+fun izip_store(dst, a, b) =
+  for i, x, y in izip(a, b) do
+    dst[i] = x * 2.0 + y
+  end
+end
+
+-- =============================================================================
+-- 5. Affine Indexing & Nested-Loop Slices (offset +/- k and base + off + i)
+-- =============================================================================
+
+fun stencil3(out, a, n) =
+  let lim = n - 1
+  var i = 1
+  for i < lim do
+    out[i] = 0.25 * a[i - 1] + 0.5 * a[i] + 0.25 * a[i + 1]
+    i = i + 1
+  end
+end
+
+fun slice(a, off, n) =
+  fun i do if i < n then i + 1, a[off + i] end end, 0
+end
+
+fun zip_slice(a, o1, b, o2, n) =
+  fun i do if i < n then i + 1, a[o1 + i], b[o2 + i] end end, 0
+end
+
+fun row_dot(A, off, B, n) =
+  var acc = 0.0
+  var i = 0
+  for i < n do
+    acc = acc + A[off + i] * B[i]
+    i = i + 1
+  end
+  acc
+end
+
+fun slice_sum(A, off, n) =
+  var acc = 0.0
+  for x in slice(A, off, n) do
+    acc = acc + x
+  end
+  acc
+end
+
+fun slice_dot(A, o1, B, o2, n) =
+  var acc = 0.0
+  for x, y in zip_slice(A, o1, B, o2, n) do
+    acc = acc + x * y
+  end
+  acc
+end
+
+-- =============================================================================
+-- 6. Safety Contrasts (runtime no-alias bail + loop-carried recurrence)
+-- =============================================================================
+
+fun recurrence_scalar r =
+  var i = 1
+  for i < r.len do
+    r[i] = r[i - 1] + 1.0
+    i = i + 1
+  end
+end
+
+-- =============================================================================
+-- Helpers & Driver (`n = 103` exercises both AVX2 body and scalar tail)
+-- =============================================================================
+
+fun mk_f64(n, base, step) =
+  let g = grow.f64 n
+  var i = 0
+  for i < n do g[i] = base + i * step; i = i + 1 end
+  g
+end
+
+fun mk_i32(n, base, step) =
+  let g = grow.i32 n
+  var i = 0
+  for i < n do g[i] = base + i * step; i = i + 1 end
+  g
+end
+
+fun mk_u8(n, base) =
+  let g = grow.u8 n
+  var i = 0
+  for i < n do g[i] = (base + i * 17) & 255; i = i + 1 end
+  g
+end
+
+fun sum_u8(a, n) =
+  var s = 0
+  var i = 0
+  for i < n do s = s + a[i]; i = i + 1 end
+  s
+end
+
+let n = 103
+let fa = mk_f64(n, 1.0, 0.0625)
+let fb = mk_f64(n, 2.0, -0.03125)
+let fd = grow.f64 n
+
+-- f64 suite
+let s_sum  = sum_f64(fa, n)
+let fp_arr = mk_f64(12, 1.0, 0.125)
+let s_prod = prod_f64(fp_arr, 12, 1.5)
+let s_dot  = dot_f64(fa, fb, n)
+elem_f64(fd, fa, fb, n)
+let s_elem = sum_f64(fd, n)
+axpy_f64(fd, fa, 2.5, n)
+let s_axpy = sum_f64(fd, n)
+let s_sqd  = sum_sq_diff(fa, 3.0, n)
+poly2_f64(fd, fa, 0.5, -1.5, 2.0, n)
+let s_poly = sum_f64(fd, n)
+fill_f64(fd, 3.25, n)
+let s_fill = sum_f64(fd, n)
+print ("f64: sum=" .. s_sum .. " prod=" .. s_prod .. " dot=" .. s_dot ..
+       " elem=" .. s_elem .. " axpy=" .. s_axpy .. " sqd=" .. s_sqd ..
+       " poly=" .. s_poly .. " fill=" .. s_fill)
+
+-- i32 suite
+let ia = mk_i32(n, 3, 2)
+let ib = mk_i32(n, 5, 3)
+let id = grow.i32 n
+elem_i32(id, ia, ib, n)
+let i_elem = sum_i32(id, n, 7)
+bit_i32(id, ia, ib, n)
+let i_bit = sum_i32(id, n, 0)
+print ("i32: elem_sum=" .. i_elem .. " bit_sum=" .. i_bit)
+
+-- u8 suite
+let ua = mk_u8(n, 11)
+let ub = mk_u8(n, 73)
+let ud = grow.u8 n
+xor_u8(ud, ua, 90, n)
+let u_xor = sum_u8(ud, n)
+arith_u8(ud, ua, ub, n)
+let u_arith = sum_u8(ud, n)
+fill_u8(ud, n)
+let u_fill = sum_u8(ud, n)
+print ("u8: xor=" .. u_xor .. " arith=" .. u_arith .. " fill=" .. u_fill)
+
+-- Iterator & combinator suite
+let f_len  = sum_len_f64 fa
+let f_ff64 = fold_f64 fa
+let f_fi32 = fold_i32 ia
+let f_zip  = zip_fold(fa, fb)
+izip_store(fd, fa, fb)
+let f_izip = sum_f64(fd, n)
+print ("iter: len=" .. f_len .. " fold_f64=" .. f_ff64 .. " fold_i32=" .. f_fi32 ..
+       " zip=" .. f_zip .. " izip=" .. f_izip)
+
+-- Affine stencil + nested-loop slices
+let sout = mk_f64(n, 0.0, 0.0)
+stencil3(sout, fa, n)
+let st_sum = sum_f64(sout, n)
+
+let M1 = mk_f64(3 * n, 0.5, 0.0625)
+let M2 = mk_f64(3 * n, 2.0, -0.0625)
+var n_rd = 0.0
+var n_ss = 0.0
+var n_sd = 0.0
+for r = 0:
+  if r < 6 then
+    let o1 = (r % 3) * n
+    let o2 = ((r + 1) % 3) * n
+    n_rd = n_rd + row_dot(M1, o1, fb, n)
+    n_ss = n_ss + slice_sum(M1, o1, n)
+    n_sd = n_sd + slice_dot(M1, o1, M2, o2, n)
+    r + 1
+  end
+end
+print ("affine: stencil=" .. st_sum .. " row_dot=" .. n_rd ..
+       " slice_sum=" .. n_ss .. " slice_dot=" .. n_sd)
+
+-- Safety contrast: aliased axpy (bails at VGUARD_NOALIAS) + sequential recurrence
+let al = mk_f64(n, 1.0, 0.25)
+axpy_f64(al, al, 0.5, n)
+let rec = mk_f64(n, 1.0, 0.0)
+recurrence_scalar rec
+print ("safety: alias=" .. sum_f64(al, n) .. " rec=" .. rec[n - 1])

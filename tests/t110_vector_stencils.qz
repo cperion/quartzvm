@@ -1,0 +1,242 @@
+-- t110_vector_stencils.qz — LBBV "Run and Observe" AVX2+FMA vectorization tests
+
+-- 1. f64 kernels
+fun dot_f64(a, b, n) =
+  var s = 0.0
+  var i = 0
+  for i < n do
+    s = s + a[i] * b[i]
+    i = i + 1
+  end
+  s
+end
+
+fun dot_init(a, b, n, init) =
+  var s = init
+  var i = 0
+  for i < n do
+    s = s + a[i] * b[i]
+    i = i + 1
+  end
+  s
+end
+
+fun prod_f64(a, n, init) =
+  var p = init
+  var i = 0
+  for i < n do
+    p = p * a[i]
+    i = i + 1
+  end
+  p
+end
+
+fun axpy_f64(y, x, a, n) =
+  var i = 0
+  for i < n do
+    y[i] = y[i] + a * x[i]
+    i = i + 1
+  end
+end
+
+fun elem_f64(dst, a, b, n) =
+  var i = 0
+  for i < n do
+    dst[i] = (-(a[i] - b[i]) + a[i] * 2.5 - 1.25) / 2.0
+    i = i + 1
+  end
+end
+
+fun fill_f64(dst, k, n) =
+  var i = 0
+  for i < n do
+    dst[i] = k
+    i = i + 1
+  end
+end
+
+fun dot_curried a b n =
+  var s = 0.0
+  var i = 0
+  for i < n do
+    s = s + a[i] * b[i]
+    i = i + 1
+  end
+  s
+end
+
+-- 2. i32 kernels
+fun elem_i32(dst, a, b, n) =
+  var i = 0
+  for i < n do
+    dst[i] = (a[i] + b[i]) * 2 - a[i]
+    i = i + 1
+  end
+end
+
+fun sum_i32(a, n, init) =
+  var s = init
+  var i = 0
+  for i < n do
+    s = s + a[i]
+    i = i + 1
+  end
+  s
+end
+
+fun bit_i32(dst, a, b, n) =
+  var i = 0
+  for i < n do
+    dst[i] = (((a[i] & 255) | (b[i] << 4)) ^ 90) >> 1
+    i = i + 1
+  end
+end
+
+fun shr_neg_i32(dst, a, n) =
+  var i = 0
+  for i < n do
+    dst[i] = a[i] >> 4
+    i = i + 1
+  end
+end
+
+-- 3. u8 kernels
+fun xor_u8(dst, src, k, n) =
+  var i = 0
+  for i < n do
+    dst[i] = src[i] ^ k
+    i = i + 1
+  end
+end
+
+fun arith_u8(dst, a, b, n) =
+  var i = 0
+  for i < n do
+    dst[i] = ((a[i] + b[i]) - 3) | (b[i] & 7)
+    i = i + 1
+  end
+end
+
+fun fill_u8(dst, n) =
+  var i = 0
+  for i < n do
+    dst[i] = 42
+    i = i + 1
+  end
+end
+
+-- Helpers
+fun mk_f64(n, base) =
+  let g = grow.f64 n
+  var i = 0
+  for i < n do
+    g[i] = base + i * 0.5
+    i = i + 1
+  end
+  g
+end
+
+fun mk_i32(n, base, step) =
+  let g = grow.i32 n
+  var i = 0
+  for i < n do
+    g[i] = base + i * step
+    i = i + 1
+  end
+  g
+end
+
+fun mk_u8(n, base) =
+  let g = grow.u8 n
+  var i = 0
+  for i < n do
+    g[i] = (base + i * 17) & 255
+    i = i + 1
+  end
+  g
+end
+
+-- Run all tests
+let flens = [0, 1, 3, 4, 5, 7, 8, 17, 100]
+for n in flens do
+  let a = mk_f64(n, 1.0)
+  let b = mk_f64(n, 2.0)
+  let d = mk_f64(n, 0.0)
+  let s0 = dot_f64(a, b, n)
+  let s1 = dot_init(a, b, n, 10.5)
+  let dc = dot_curried a b n
+  elem_f64(d, a, b, n)
+  let es = dot_init(d, d, n, 0.0)
+  axpy_f64(a, b, 2.5, n)
+  let ay = dot_init(a, b, n, 0.0)
+  -- Aliasing test: y == x
+  axpy_f64(b, b, 0.5, n)
+  let al = dot_init(b, b, n, 0.0)
+  fill_f64(d, 3.5, n)
+  let fl = dot_init(d, d, n, 0.0)
+  print (n .. ":" .. s0 .. ":" .. s1 .. ":" .. dc .. ":" .. es .. ":" .. ay .. ":" .. al .. ":" .. fl)
+end
+
+-- Multiplicative f64 reduction
+let p = grow.f64 10
+var pi = 0
+for pi < 10 do p[pi] = 1.0 + pi * 0.25; pi = pi + 1 end
+print ("prod:" .. prod_f64(p, 10, 2.0) .. ":" .. prod_f64(p, 5, 1.5))
+
+-- i32 elementwise, sum reduction, bitwise, shifts across lengths
+let ilens = [0, 1, 7, 8, 9, 19, 64]
+for n in ilens do
+  let a = mk_i32(n, 3, 2)
+  let b = mk_i32(n, 5, 3)
+  let d = mk_i32(n, 0, 0)
+  elem_i32(d, a, b, n)
+  let s = sum_i32(d, n, 7)
+  bit_i32(d, a, b, n)
+  let bs = sum_i32(d, n, 0)
+  print ("i32:" .. n .. ":" .. s .. ":" .. bs)
+end
+
+-- i32 negative logical right-shift verification
+let negs = grow.i32 16
+var ni = 0
+for ni < 16 do negs[ni] = -100 - ni * 7; ni = ni + 1 end
+let negd = mk_i32(16, 0, 0)
+shr_neg_i32(negd, negs, 16)
+print ("shrneg:" .. negd[0] .. ":" .. negd[7] .. ":" .. negd[15])
+
+-- i32 mid-loop overflow on elementwise store
+let oa = mk_i32(20, 100, 1)
+let ob = mk_i32(20, 200, 1)
+let od = mk_i32(20, 0, 0)
+oa[12] = 2000000000
+ob[12] = 2000000000
+elem_i32(od, oa, ob, 20)
+print ("ovf_elem:" .. od[0] .. ":" .. od[11] .. ":" .. od[12] .. ":" .. od[19])
+
+-- i32 mid-loop overflow on reduction (triggers VRESTORE_R2 + exact dbl sum)
+let rarr = mk_i32(36, 100000000, 1)
+let rsum = sum_i32(rarr, 36, 0)
+print ("ovf_red:" .. rsum)
+
+-- u8 transforms, fill, aliasing across lengths
+let ulens = [0, 1, 31, 32, 33, 65, 130]
+for n in ulens do
+  let u1 = mk_u8(n, 200)
+  let u2 = mk_u8(n, 7)
+  let ud = mk_u8(n, 0)
+  xor_u8(ud, u1, 85, n)
+  -- Check aliased inplace xor
+  xor_u8(u1, u1, 85, n)
+  var eq = 1
+  var k = 0
+  for k < n do
+    if ud[k] != u1[k] then eq = 0 end
+    k = k + 1
+  end
+  arith_u8(ud, u1, u2, n)
+  let last_arith = if n > 0 then ud[n - 1] else -1 end
+  fill_u8(ud, n)
+  let first_fill = if n > 0 then ud[0] else -1 end
+  let last_fill = if n > 0 then ud[n - 1] else -1 end
+  print ("u8:" .. n .. ":" .. eq .. ":" .. last_arith .. ":" .. first_fill .. ":" .. last_fill)
+end

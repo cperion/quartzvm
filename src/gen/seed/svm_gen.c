@@ -42159,7 +42159,7 @@ P0:; { /* SYM_RT */
 #undef BAIL
 #undef BAIL2
 }
-static Val VM_CC sv_CALL_S_d1_v0(VM_IARGS) {
+static Val VM_CC sv_CALL_S_d1(VM_IARGS) {
 P0:; { /* STORE_FP */
 #define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 0))))
 #define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
@@ -42457,7 +42457,8 @@ P8:; { /* GUARD_ARITY */
 #define BAIL() goto P17
 #define BAIL2() __svm_no_bail2()
 #define NEXT() goto P9
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -43076,572 +43077,7 @@ P25:; { /* ERROR_STACK */
 #undef BAIL
 #undef BAIL2
 }
-static Val VM_CC ss_CALL_S_d1_v0(VM_IARGS) {
-P0:; { /* SYM_RT */
-#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)__svm_unbound_A)
-#define AU ((uint32_t)__svm_unbound_A)
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
-  VM_MUSTTAIL return vm_dispatch(VM_IPASS);
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-}
-static Val VM_CC sv_CALL_S_d1_v1(VM_IARGS) {
-P0:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 0))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 0))))
-#define AU ((uint32_t)((8 * (ip[1] + 0))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P1
-  FPSLOT(HOLE_A) = r1; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P1:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 1))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 1))))
-#define AU ((uint32_t)((8 * (ip[1] + 1))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P2
-  FPSLOT(HOLE_A) = r2; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P2:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 2))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 2))))
-#define AU ((uint32_t)((8 * (ip[1] + 2))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P3
-  FPSLOT(HOLE_A) = r3; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P3:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 3))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 3))))
-#define AU ((uint32_t)((8 * (ip[1] + 3))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P4
-  FPSLOT(HOLE_A) = r4; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P4:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 4))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 4))))
-#define AU ((uint32_t)((8 * (ip[1] + 4))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P5
-  FPSLOT(HOLE_A) = r5; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P5:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 5))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 5))))
-#define AU ((uint32_t)((8 * (ip[1] + 5))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P6
-  FPSLOT(HOLE_A) = r6; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P6:; { /* STORE_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 6))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 6))))
-#define AU ((uint32_t)((8 * (ip[1] + 6))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P7
-  FPSLOT(HOLE_A) = g_r7; NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P7:; { /* CALL_META */
-#define HOLE_A ((char*)(uintptr_t)(ip[2]))
-#define HOLE_B ((char*)(uintptr_t)((ip[1] + 7)))
-#define HOLE_C ((char*)(uintptr_t)(511))
-#define A32 ((int32_t)(ip[2]))
-#define AU ((uint32_t)(ip[2]))
-#define B32 ((int32_t)((ip[1] + 7)))
-#define BU ((uint32_t)((ip[1] + 7)))
-#define C32 ((int32_t)(511))
-#define CU ((uint32_t)(511))
-#define K64() ((uint64_t)(0))
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P8
-  SPILL; r0 = vm_call_meta(AU, t0, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P8:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 0))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 0))))
-#define AU ((uint32_t)((8 * (ip[1] + 0))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P9
-  r1 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P9:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 1))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 1))))
-#define AU ((uint32_t)((8 * (ip[1] + 1))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P10
-  r2 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P10:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 2))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 2))))
-#define AU ((uint32_t)((8 * (ip[1] + 2))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P11
-  r3 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P11:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 3))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 3))))
-#define AU ((uint32_t)((8 * (ip[1] + 3))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P12
-  r4 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P12:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 4))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 4))))
-#define AU ((uint32_t)((8 * (ip[1] + 4))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P13
-  r5 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P13:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 5))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 5))))
-#define AU ((uint32_t)((8 * (ip[1] + 5))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P14
-  r6 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P14:; { /* LOAD_FP */
-#define HOLE_A ((char*)(uintptr_t)((8 * (ip[1] + 6))))
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)((8 * (ip[1] + 6))))
-#define AU ((uint32_t)((8 * (ip[1] + 6))))
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  g_r7 = FPSLOT(HOLE_A); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-}
-static Val VM_CC ss_CALL_S_d1_v1(VM_IARGS) {
+static Val VM_CC ss_CALL_S_d1(VM_IARGS) {
 P0:; { /* SYM_RT */
 #define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
 #define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
@@ -43792,7 +43228,7 @@ P0:; { /* SYM_RT */
 #undef BAIL
 #undef BAIL2
 }
-static Val VM_CC sv_TAILCALL_S_d1_v0(VM_IARGS) {
+static Val VM_CC sv_TAILCALL_S_d1(VM_IARGS) {
 P0:; { /* GUARD_CLOSURE */
 #define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
 #define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
@@ -43845,7 +43281,8 @@ P1:; { /* GUARD_ARITY */
 #define BAIL() goto P3
 #define BAIL2() __svm_no_bail2()
 #define NEXT() goto P2
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -43972,117 +43409,7 @@ P4:; { /* RET_PASS */
 #undef BAIL
 #undef BAIL2
 }
-static Val VM_CC ss_TAILCALL_S_d1_v0(VM_IARGS) {
-P0:; { /* SYM_RT */
-#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)__svm_unbound_A)
-#define AU ((uint32_t)__svm_unbound_A)
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
-  VM_MUSTTAIL return vm_dispatch(VM_IPASS);
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-}
-static Val VM_CC sv_TAILCALL_S_d1_v1(VM_IARGS) {
-P0:; { /* CALL_META */
-#define HOLE_A ((char*)(uintptr_t)(ip[1]))
-#define HOLE_B ((char*)(uintptr_t)((ip[2] + 7)))
-#define HOLE_C ((char*)(uintptr_t)(511))
-#define A32 ((int32_t)(ip[1]))
-#define AU ((uint32_t)(ip[1]))
-#define B32 ((int32_t)((ip[2] + 7)))
-#define BU ((uint32_t)((ip[2] + 7)))
-#define C32 ((int32_t)(511))
-#define CU ((uint32_t)(511))
-#define K64() ((uint64_t)(0))
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() goto P1
-  SPILL; r0 = vm_call_meta(AU, t0, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-P1:; { /* RET_PASS */
-#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
-#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
-#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
-#define A32 ((int32_t)__svm_unbound_A)
-#define AU ((uint32_t)__svm_unbound_A)
-#define B32 ((int32_t)__svm_unbound_B)
-#define BU ((uint32_t)__svm_unbound_B)
-#define C32 ((int32_t)__svm_unbound_C)
-#define CU ((uint32_t)__svm_unbound_C)
-#define K64() ((uint64_t)__svm_unbound_K)
-#define K64B() ((uint64_t)__svm_unbound_K2)
-#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() __svm_unbound_T
-#define BAIL() __svm_no_bail()
-#define BAIL2() __svm_no_bail2()
-#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  g_vm.cf = g_vm.cf - 1; return r0;
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-}
-static Val VM_CC ss_TAILCALL_S_d1_v1(VM_IARGS) {
+static Val VM_CC ss_TAILCALL_S_d1(VM_IARGS) {
 P0:; { /* SYM_RT */
 #define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
 #define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
@@ -49352,7 +48679,7 @@ P0:; { /* SCOPE_ENTER_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; g_sdepth[0]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49427,7 +48754,7 @@ P0:; { /* SCOPE_ENTER_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; g_sdepth[1]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49502,7 +48829,7 @@ P0:; { /* SCOPE_ENTER_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; g_sdepth[0]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49577,7 +48904,7 @@ P0:; { /* SCOPE_ENTER_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; g_sdepth[1]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49652,7 +48979,7 @@ P0:; { /* SCOPE_ENTER_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; g_sdepth[0]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49727,7 +49054,7 @@ P0:; { /* SCOPE_ENTER_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; g_sdepth[1]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49802,7 +49129,7 @@ P0:; { /* SCOPE_ENTER_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[0].cur; g_sdepth[0]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49877,7 +49204,7 @@ P0:; { /* SCOPE_ENTER_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; NEXT();
+  FPSLOT(HOLE_A) = (Val)(uintptr_t)g_sstk[1].cur; g_sdepth[1]++; NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -49952,6 +49279,7 @@ P0:; { /* SCOPE_EXIT_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  g_sdepth[0]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[0].cur = _p;
   g_sstk[0].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50028,6 +49356,7 @@ P0:; { /* SCOPE_EXIT_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  g_sdepth[1]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[1].cur = _p;
   g_sstk[1].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50104,7 +49433,7 @@ P0:; { /* SCOPE_EXIT_AUD_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[0]--; vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50179,7 +49508,7 @@ P0:; { /* SCOPE_EXIT_AUD_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[1]--; vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50254,6 +49583,7 @@ P0:; { /* SCOPE_EXIT_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  g_sdepth[0]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[0].cur = _p;
   g_sstk[0].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50330,6 +49660,7 @@ P0:; { /* SCOPE_EXIT_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  g_sdepth[1]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[1].cur = _p;
   g_sstk[1].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50406,7 +49737,7 @@ P0:; { /* SCOPE_EXIT_AUD_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[0]--; vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50481,7 +49812,7 @@ P0:; { /* SCOPE_EXIT_AUD_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[1]--; vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50556,6 +49887,7 @@ P0:; { /* SCOPE_EXIT_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  g_sdepth[0]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[0].cur = _p;
   g_sstk[0].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50632,6 +49964,7 @@ P0:; { /* SCOPE_EXIT_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  g_sdepth[1]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[1].cur = _p;
   g_sstk[1].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50708,7 +50041,7 @@ P0:; { /* SCOPE_EXIT_AUD_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[0]--; vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50783,7 +50116,7 @@ P0:; { /* SCOPE_EXIT_AUD_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[1]--; vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -50858,6 +50191,7 @@ P0:; { /* SCOPE_EXIT_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  g_sdepth[0]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[0].cur = _p;
   g_sstk[0].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -50934,6 +50268,7 @@ P0:; { /* SCOPE_EXIT_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  g_sdepth[1]--;
   uint8_t* _p = (uint8_t*)(uintptr_t)FPSLOT(HOLE_A); g_sstk[1].cur = _p;
   g_sstk[1].limit = (uint8_t*)(((uintptr_t)(_p - 1) & ~(uintptr_t)32767) + 32768); NEXT();
 }
@@ -51010,7 +50345,7 @@ P0:; { /* SCOPE_EXIT_AUD_0 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[0]--; vm_sexit_audit(0, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -51085,7 +50420,7 @@ P0:; { /* SCOPE_EXIT_AUD_1 */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-  vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
+  g_sdepth[1]--; vm_sexit_audit(1, (uint8_t*)(uintptr_t)FPSLOT(HOLE_A)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -51164,7 +50499,9 @@ P0:; { /* ALLOC_TABLE_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
   else g_sstk[0].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t0 = (Val)(uintptr_t)o; NEXT();
@@ -51281,7 +50618,9 @@ P0:; { /* ALLOC_TABLE_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
   else g_sstk[1].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t0 = (Val)(uintptr_t)o; NEXT();
@@ -51398,7 +50737,9 @@ P0:; { /* ALLOC_TABLE_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
   else g_sstk[0].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t1 = (Val)(uintptr_t)o; NEXT();
@@ -51515,7 +50856,9 @@ P0:; { /* ALLOC_TABLE_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
   else g_sstk[1].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t1 = (Val)(uintptr_t)o; NEXT();
@@ -51632,7 +50975,9 @@ P0:; { /* ALLOC_TABLE_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, TABLE_SIZE);
   else g_sstk[0].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t2 = (Val)(uintptr_t)o; NEXT();
@@ -51749,7 +51094,9 @@ P0:; { /* ALLOC_TABLE_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, TABLE_SIZE);
   else g_sstk[1].cur = n;
   ObjTable* o = (ObjTable*)p;
-  *(uint64_t*)&o->h = OBJ_TABLE; o->ext = 0;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&o->h = OBJ_TABLE | _fl; o->ext = 0;
   o->slot[0] = V_NIL; o->slot[1] = V_NIL; o->slot[2] = V_NIL; o->slot[3] = V_NIL;
   o->slot[4] = V_NIL; o->slot[5] = V_NIL; o->slot[6] = V_NIL; o->slot[7] = V_NIL;
   t2 = (Val)(uintptr_t)o; NEXT();
@@ -51866,7 +51213,9 @@ P0:; { /* ALLOC_GROW_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
   else g_sstk[0].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t0 = (Val)(uintptr_t)g; NEXT();
 }
@@ -51982,7 +51331,9 @@ P0:; { /* ALLOC_GROW_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
   else g_sstk[1].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t0 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52098,7 +51449,9 @@ P0:; { /* ALLOC_GROW_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
   else g_sstk[0].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t1 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52214,7 +51567,9 @@ P0:; { /* ALLOC_GROW_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
   else g_sstk[1].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t1 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52330,7 +51685,9 @@ P0:; { /* ALLOC_GROW_S0 */
   if (__builtin_expect(n > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, GROW_SIZE);
   else g_sstk[0].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t2 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52446,7 +51803,9 @@ P0:; { /* ALLOC_GROW_S1 */
   if (__builtin_expect(n > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, GROW_SIZE);
   else g_sstk[1].cur = n;
   ObjGrow* g = (ObjGrow*)p;
-  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);
   g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;
   t2 = (Val)(uintptr_t)g; NEXT();
 }
@@ -52745,6 +52104,720 @@ P0:; { /* SYM_RT */
 #define BAIL() __svm_no_bail()
 #define BAIL2() __svm_no_bail2()
 #define NEXT() do { ip += 1; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
+  VM_MUSTTAIL return vm_dispatch(VM_IPASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC sv_NEWCLO_S0_d0(VM_IARGS) {
+P0:; { /* ALLOC_CLOSURE_S0 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(ip[1]))
+#define K64B() ((uint64_t)(ip[2]))
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[0].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, sz);
+  else g_sstk[0].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t0 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  t0 = V_PTRBASE | t0; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC ss_NEWCLO_S0_d0(VM_IARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
+  VM_MUSTTAIL return vm_dispatch(VM_IPASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC sv_NEWCLO_S0_d1(VM_IARGS) {
+P0:; { /* ALLOC_CLOSURE_S0 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(ip[1]))
+#define K64B() ((uint64_t)(ip[2]))
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[0].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, sz);
+  else g_sstk[0].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t1 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  t1 = V_PTRBASE | t1; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC ss_NEWCLO_S0_d1(VM_IARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
+  VM_MUSTTAIL return vm_dispatch(VM_IPASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC sv_NEWCLO_S0_d2(VM_IARGS) {
+P0:; { /* ALLOC_CLOSURE_S0 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(ip[1]))
+#define K64B() ((uint64_t)(ip[2]))
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[0].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[0].limit, 0)) p = (uint8_t*)vm_salloc(0, sz);
+  else g_sstk[0].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[0];
+  uint64_t _fl = ((uint64_t)OF_S0 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t2 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  t2 = V_PTRBASE | t2; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC ss_NEWCLO_S0_d2(VM_IARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
+  VM_MUSTTAIL return vm_dispatch(VM_IPASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC sv_NEWCLO_S1_d0(VM_IARGS) {
+P0:; { /* ALLOC_CLOSURE_S1 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(ip[1]))
+#define K64B() ((uint64_t)(ip[2]))
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[1].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, sz);
+  else g_sstk[1].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t0 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  t0 = V_PTRBASE | t0; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC ss_NEWCLO_S1_d0(VM_IARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
+  VM_MUSTTAIL return vm_dispatch(VM_IPASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC sv_NEWCLO_S1_d1(VM_IARGS) {
+P0:; { /* ALLOC_CLOSURE_S1 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(ip[1]))
+#define K64B() ((uint64_t)(ip[2]))
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[1].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, sz);
+  else g_sstk[1].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t1 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  t1 = V_PTRBASE | t1; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC ss_NEWCLO_S1_d1(VM_IARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
+  VM_MUSTTAIL return vm_dispatch(VM_IPASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC sv_NEWCLO_S1_d2(VM_IARGS) {
+P0:; { /* ALLOC_CLOSURE_S1 */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)(ip[1]))
+#define K64B() ((uint64_t)(ip[2]))
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() goto P1
+  uint32_t n = (uint32_t)K64B(); uint32_t sz = (CLOSURE_SIZE(n) + 7u) & ~7u;
+  uint8_t* p = g_sstk[1].cur; uint8_t* nxt = p + sz;
+  if (__builtin_expect(nxt > g_sstk[1].limit, 0)) p = (uint8_t*)vm_salloc(1, sz);
+  else g_sstk[1].cur = nxt;
+  ObjClosure* c = (ObjClosure*)p;
+  uint32_t _sd = g_sdepth[1];
+  uint64_t _fl = ((uint64_t)OF_S1 << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);
+  *(uint64_t*)&c->h = OBJ_CLOSURE | _fl | ((uint64_t)n << 32); c->proto = (struct Proto*)K64();
+  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;
+  t2 = (Val)(uintptr_t)c; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+P1:; { /* BOX_PTR */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  t2 = V_PTRBASE | t2; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC ss_NEWCLO_S1_d2(VM_IARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
   SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
   VM_MUSTTAIL return vm_dispatch(VM_IPASS);
 }
@@ -57082,11 +57155,9 @@ const void* const svm_fn[] = {
   (const void*)sv_JT_d2,
   (const void*)sv_JT_d3,
   (const void*)sv_CALL_STATIC_d0,
-  (const void*)sv_CALL_S_d1_v0,
-  (const void*)sv_CALL_S_d1_v1,
+  (const void*)sv_CALL_S_d1,
   (const void*)sv_TAILCALL_STATIC_d0,
-  (const void*)sv_TAILCALL_S_d1_v0,
-  (const void*)sv_TAILCALL_S_d1_v1,
+  (const void*)sv_TAILCALL_S_d1,
   (const void*)sv_RET_d0,
   (const void*)sv_RET_N_d0_v0,
   (const void*)sv_RET_N_d0_v1,
@@ -57189,6 +57260,12 @@ const void* const svm_fn[] = {
   (const void*)sv_HOLE_d1,
   (const void*)sv_HOLE_d2,
   (const void*)sv_HOLE_d3,
+  (const void*)sv_NEWCLO_S0_d0,
+  (const void*)sv_NEWCLO_S0_d1,
+  (const void*)sv_NEWCLO_S0_d2,
+  (const void*)sv_NEWCLO_S1_d0,
+  (const void*)sv_NEWCLO_S1_d1,
+  (const void*)sv_NEWCLO_S1_d2,
   (const void*)sv_ENTRY_0,
   (const void*)sv_ENTRY_1,
   (const void*)sv_ENTRY_2,
@@ -57571,11 +57648,9 @@ const void* const svm_sym_fn[] = {
   (const void*)ss_JT_d2,
   (const void*)ss_JT_d3,
   (const void*)ss_CALL_STATIC_d0,
-  (const void*)ss_CALL_S_d1_v0,
-  (const void*)ss_CALL_S_d1_v1,
+  (const void*)ss_CALL_S_d1,
   (const void*)ss_TAILCALL_STATIC_d0,
-  (const void*)ss_TAILCALL_S_d1_v0,
-  (const void*)ss_TAILCALL_S_d1_v1,
+  (const void*)ss_TAILCALL_S_d1,
   (const void*)ss_RET_d0,
   (const void*)ss_RET_N_d0_v0,
   (const void*)ss_RET_N_d0_v1,
@@ -57678,6 +57753,12 @@ const void* const svm_sym_fn[] = {
   (const void*)ss_HOLE_d1,
   (const void*)ss_HOLE_d2,
   (const void*)ss_HOLE_d3,
+  (const void*)ss_NEWCLO_S0_d0,
+  (const void*)ss_NEWCLO_S0_d1,
+  (const void*)ss_NEWCLO_S0_d2,
+  (const void*)ss_NEWCLO_S1_d0,
+  (const void*)ss_NEWCLO_S1_d1,
+  (const void*)ss_NEWCLO_S1_d2,
   (const void*)ss_ENTRY_0,
   (const void*)ss_ENTRY_1,
   (const void*)ss_ENTRY_2,
@@ -57690,8 +57771,8 @@ const void* const svm_sym_fn[] = {
 };
 const void* const svm_sym_leader = (const void*)ss_LEADER;
 const void* const svm_sym_exit = (const void*)ss_EXIT;
-const int svm_nhandlers = 487;
-const uint8_t svm_nops[] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,1,2,2,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,3,3,3,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,1,1,1,1,1,1,1,1,1,};
+const int svm_nhandlers = 491;
+const uint8_t svm_nops[] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,1,2,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,3,3,3,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,};
 const uint8_t svm_opk[][4] = {
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
@@ -58065,10 +58146,8 @@ const uint8_t svm_opk[][4] = {
   {SVK_TARGET,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NLOC,SVK_CONST,SVK_NONE,SVK_NONE,},
   {SVK_NLOC,SVK_A,SVK_NONE,SVK_NONE,},
-  {SVK_NLOC,SVK_A,SVK_NONE,SVK_NONE,},
   {SVK_CONST,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_A,SVK_NLOC,SVK_NONE,SVK_NONE,},
-  {SVK_A,SVK_NLOC,SVK_NONE,SVK_NONE,},
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
@@ -58171,6 +58250,12 @@ const uint8_t svm_opk[][4] = {
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
+  {SVK_PROTO,SVK_NUPV,SVK_NONE,SVK_NONE,},
+  {SVK_PROTO,SVK_NUPV,SVK_NONE,SVK_NONE,},
+  {SVK_PROTO,SVK_NUPV,SVK_NONE,SVK_NONE,},
+  {SVK_PROTO,SVK_NUPV,SVK_NONE,SVK_NONE,},
+  {SVK_PROTO,SVK_NUPV,SVK_NONE,SVK_NONE,},
+  {SVK_PROTO,SVK_NUPV,SVK_NONE,SVK_NONE,},
   {SVK_NLOC,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NLOC,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NLOC,SVK_NONE,SVK_NONE,SVK_NONE,},
@@ -58555,117 +58640,119 @@ const uint16_t svm_index[BC__COUNT][4][SVM_NV] = {
   [BC_JT + 0][3][0] = 370,
   [BC_CALL_STATIC + 0][0][0] = 371,
   [BC_CALL_S + 0][1][0] = 372,
-  [BC_CALL_S + 0][1][1] = 373,
-  [BC_TAILCALL_STATIC + 0][0][0] = 374,
-  [BC_TAILCALL_S + 0][1][0] = 375,
-  [BC_TAILCALL_S + 0][1][1] = 376,
-  [BC_RET + 0][0][0] = 377,
-  [BC_RET_N + 0][0][0] = 378,
-  [BC_RET_N + 0][0][1] = 379,
-  [BC_RET_N + 0][0][2] = 380,
-  [BC_RET_N + 0][0][3] = 381,
-  [BC_RET_N + 0][0][4] = 382,
-  [BC_RET_N + 0][0][5] = 383,
-  [BC_RET_N + 0][0][6] = 384,
-  [BC_RET_N + 0][0][7] = 385,
-  [BC_RET_N + 0][0][8] = 386,
-  [BC_RET_PASS + 0][0][0] = 387,
-  [BC_GET_RET + 0][0][0] = 388,
-  [BC_GET_RET + 0][0][1] = 389,
-  [BC_GET_RET + 0][1][0] = 390,
-  [BC_GET_RET + 0][1][1] = 391,
-  [BC_GET_RET + 0][2][0] = 392,
-  [BC_GET_RET + 0][2][1] = 393,
-  [BC_PUSH_NRETS + 0][0][0] = 394,
-  [BC_PUSH_NRETS + 0][1][0] = 395,
-  [BC_PUSH_NRETS + 0][2][0] = 396,
-  [BC_ITER + 0][1][0] = 397,
-  [BC_ITER + 0][2][0] = 398,
-  [BC_ITER + 0][3][0] = 399,
-  [BC_GETG + 0][0][0] = 400,
-  [BC_GETG + 0][0][1] = 401,
-  [BC_GETG + 0][1][0] = 402,
-  [BC_GETG + 0][1][1] = 403,
-  [BC_GETG + 0][2][0] = 404,
-  [BC_GETG + 0][2][1] = 405,
-  [BC_SETG + 0][1][0] = 406,
-  [BC_SETG + 0][2][0] = 407,
-  [BC_SETG + 0][3][0] = 408,
-  [BC_NEWOBJ + 0][0][0] = 409,
-  [BC_NEWOBJ + 0][1][0] = 410,
-  [BC_NEWOBJ + 0][2][0] = 411,
-  [BC_GETF + 0][1][0] = 412,
-  [BC_GETF + 0][2][0] = 413,
-  [BC_GETF + 0][3][0] = 414,
-  [BC_SETF + 0][2][0] = 415,
-  [BC_SETF + 0][3][0] = 416,
-  [BC_NEWGROW + 0][0][0] = 417,
-  [BC_NEWGROW + 0][1][0] = 418,
-  [BC_NEWGROW + 0][2][0] = 419,
-  [BC_GETI + 0][2][0] = 420,
-  [BC_GETI + 0][3][0] = 421,
-  [BC_SETI + 0][3][0] = 422,
-  [BC_PUSH + 0][2][0] = 423,
-  [BC_PUSH + 0][3][0] = 424,
-  [BC_CHECK + 0][2][0] = 425,
-  [BC_CHECK + 0][3][0] = 426,
-  [BC_IS + 0][2][0] = 427,
-  [BC_IS + 0][3][0] = 428,
-  [BC_NEWCLO + 0][0][0] = 429,
-  [BC_NEWCLO + 0][1][0] = 430,
-  [BC_NEWCLO + 0][2][0] = 431,
-  [BC_SETU + 0][2][0] = 432,
-  [BC_SETU + 0][3][0] = 433,
-  [BC_GETU + 0][0][0] = 434,
-  [BC_GETU + 0][1][0] = 435,
-  [BC_GETU + 0][2][0] = 436,
-  [BC_PRINT + 0][1][0] = 437,
-  [BC_PRINT + 0][2][0] = 438,
-  [BC_PRINT + 0][3][0] = 439,
-  [BC_SCOPE_ENTER + 0][0][0] = 440,
-  [BC_SCOPE_ENTER + 0][0][1] = 441,
-  [BC_SCOPE_ENTER + 0][1][0] = 442,
-  [BC_SCOPE_ENTER + 0][1][1] = 443,
-  [BC_SCOPE_ENTER + 0][2][0] = 444,
-  [BC_SCOPE_ENTER + 0][2][1] = 445,
-  [BC_SCOPE_ENTER + 0][3][0] = 446,
-  [BC_SCOPE_ENTER + 0][3][1] = 447,
-  [BC_SCOPE_EXIT + 0][0][0] = 448,
-  [BC_SCOPE_EXIT + 0][0][1] = 449,
-  [BC_SCOPE_EXIT + 0][0][2] = 450,
-  [BC_SCOPE_EXIT + 0][0][3] = 451,
-  [BC_SCOPE_EXIT + 0][1][0] = 452,
-  [BC_SCOPE_EXIT + 0][1][1] = 453,
-  [BC_SCOPE_EXIT + 0][1][2] = 454,
-  [BC_SCOPE_EXIT + 0][1][3] = 455,
-  [BC_SCOPE_EXIT + 0][2][0] = 456,
-  [BC_SCOPE_EXIT + 0][2][1] = 457,
-  [BC_SCOPE_EXIT + 0][2][2] = 458,
-  [BC_SCOPE_EXIT + 0][2][3] = 459,
-  [BC_SCOPE_EXIT + 0][3][0] = 460,
-  [BC_SCOPE_EXIT + 0][3][1] = 461,
-  [BC_SCOPE_EXIT + 0][3][2] = 462,
-  [BC_SCOPE_EXIT + 0][3][3] = 463,
-  [BC_NEWOBJ_S + 0][0][0] = 464,
-  [BC_NEWOBJ_S + 0][0][1] = 465,
-  [BC_NEWOBJ_S + 0][1][0] = 466,
-  [BC_NEWOBJ_S + 0][1][1] = 467,
-  [BC_NEWOBJ_S + 0][2][0] = 468,
-  [BC_NEWOBJ_S + 0][2][1] = 469,
-  [BC_NEWGROW_S + 0][0][0] = 470,
-  [BC_NEWGROW_S + 0][0][1] = 471,
-  [BC_NEWGROW_S + 0][1][0] = 472,
-  [BC_NEWGROW_S + 0][1][1] = 473,
-  [BC_NEWGROW_S + 0][2][0] = 474,
-  [BC_NEWGROW_S + 0][2][1] = 475,
-  [BC_HOLE + 0][1][0] = 476,
-  [BC_HOLE + 0][2][0] = 477,
-  [BC_HOLE + 0][3][0] = 478,
+  [BC_TAILCALL_STATIC + 0][0][0] = 373,
+  [BC_TAILCALL_S + 0][1][0] = 374,
+  [BC_RET + 0][0][0] = 375,
+  [BC_RET_N + 0][0][0] = 376,
+  [BC_RET_N + 0][0][1] = 377,
+  [BC_RET_N + 0][0][2] = 378,
+  [BC_RET_N + 0][0][3] = 379,
+  [BC_RET_N + 0][0][4] = 380,
+  [BC_RET_N + 0][0][5] = 381,
+  [BC_RET_N + 0][0][6] = 382,
+  [BC_RET_N + 0][0][7] = 383,
+  [BC_RET_N + 0][0][8] = 384,
+  [BC_RET_PASS + 0][0][0] = 385,
+  [BC_GET_RET + 0][0][0] = 386,
+  [BC_GET_RET + 0][0][1] = 387,
+  [BC_GET_RET + 0][1][0] = 388,
+  [BC_GET_RET + 0][1][1] = 389,
+  [BC_GET_RET + 0][2][0] = 390,
+  [BC_GET_RET + 0][2][1] = 391,
+  [BC_PUSH_NRETS + 0][0][0] = 392,
+  [BC_PUSH_NRETS + 0][1][0] = 393,
+  [BC_PUSH_NRETS + 0][2][0] = 394,
+  [BC_ITER + 0][1][0] = 395,
+  [BC_ITER + 0][2][0] = 396,
+  [BC_ITER + 0][3][0] = 397,
+  [BC_GETG + 0][0][0] = 398,
+  [BC_GETG + 0][0][1] = 399,
+  [BC_GETG + 0][1][0] = 400,
+  [BC_GETG + 0][1][1] = 401,
+  [BC_GETG + 0][2][0] = 402,
+  [BC_GETG + 0][2][1] = 403,
+  [BC_SETG + 0][1][0] = 404,
+  [BC_SETG + 0][2][0] = 405,
+  [BC_SETG + 0][3][0] = 406,
+  [BC_NEWOBJ + 0][0][0] = 407,
+  [BC_NEWOBJ + 0][1][0] = 408,
+  [BC_NEWOBJ + 0][2][0] = 409,
+  [BC_GETF + 0][1][0] = 410,
+  [BC_GETF + 0][2][0] = 411,
+  [BC_GETF + 0][3][0] = 412,
+  [BC_SETF + 0][2][0] = 413,
+  [BC_SETF + 0][3][0] = 414,
+  [BC_NEWGROW + 0][0][0] = 415,
+  [BC_NEWGROW + 0][1][0] = 416,
+  [BC_NEWGROW + 0][2][0] = 417,
+  [BC_GETI + 0][2][0] = 418,
+  [BC_GETI + 0][3][0] = 419,
+  [BC_SETI + 0][3][0] = 420,
+  [BC_PUSH + 0][2][0] = 421,
+  [BC_PUSH + 0][3][0] = 422,
+  [BC_CHECK + 0][2][0] = 423,
+  [BC_CHECK + 0][3][0] = 424,
+  [BC_IS + 0][2][0] = 425,
+  [BC_IS + 0][3][0] = 426,
+  [BC_NEWCLO + 0][0][0] = 427,
+  [BC_NEWCLO + 0][1][0] = 428,
+  [BC_NEWCLO + 0][2][0] = 429,
+  [BC_SETU + 0][2][0] = 430,
+  [BC_SETU + 0][3][0] = 431,
+  [BC_GETU + 0][0][0] = 432,
+  [BC_GETU + 0][1][0] = 433,
+  [BC_GETU + 0][2][0] = 434,
+  [BC_PRINT + 0][1][0] = 435,
+  [BC_PRINT + 0][2][0] = 436,
+  [BC_PRINT + 0][3][0] = 437,
+  [BC_SCOPE_ENTER + 0][0][0] = 438,
+  [BC_SCOPE_ENTER + 0][0][1] = 439,
+  [BC_SCOPE_ENTER + 0][1][0] = 440,
+  [BC_SCOPE_ENTER + 0][1][1] = 441,
+  [BC_SCOPE_ENTER + 0][2][0] = 442,
+  [BC_SCOPE_ENTER + 0][2][1] = 443,
+  [BC_SCOPE_ENTER + 0][3][0] = 444,
+  [BC_SCOPE_ENTER + 0][3][1] = 445,
+  [BC_SCOPE_EXIT + 0][0][0] = 446,
+  [BC_SCOPE_EXIT + 0][0][1] = 447,
+  [BC_SCOPE_EXIT + 0][0][2] = 448,
+  [BC_SCOPE_EXIT + 0][0][3] = 449,
+  [BC_SCOPE_EXIT + 0][1][0] = 450,
+  [BC_SCOPE_EXIT + 0][1][1] = 451,
+  [BC_SCOPE_EXIT + 0][1][2] = 452,
+  [BC_SCOPE_EXIT + 0][1][3] = 453,
+  [BC_SCOPE_EXIT + 0][2][0] = 454,
+  [BC_SCOPE_EXIT + 0][2][1] = 455,
+  [BC_SCOPE_EXIT + 0][2][2] = 456,
+  [BC_SCOPE_EXIT + 0][2][3] = 457,
+  [BC_SCOPE_EXIT + 0][3][0] = 458,
+  [BC_SCOPE_EXIT + 0][3][1] = 459,
+  [BC_SCOPE_EXIT + 0][3][2] = 460,
+  [BC_SCOPE_EXIT + 0][3][3] = 461,
+  [BC_NEWOBJ_S + 0][0][0] = 462,
+  [BC_NEWOBJ_S + 0][0][1] = 463,
+  [BC_NEWOBJ_S + 0][1][0] = 464,
+  [BC_NEWOBJ_S + 0][1][1] = 465,
+  [BC_NEWOBJ_S + 0][2][0] = 466,
+  [BC_NEWOBJ_S + 0][2][1] = 467,
+  [BC_NEWGROW_S + 0][0][0] = 468,
+  [BC_NEWGROW_S + 0][0][1] = 469,
+  [BC_NEWGROW_S + 0][1][0] = 470,
+  [BC_NEWGROW_S + 0][1][1] = 471,
+  [BC_NEWGROW_S + 0][2][0] = 472,
+  [BC_NEWGROW_S + 0][2][1] = 473,
+  [BC_HOLE + 0][1][0] = 474,
+  [BC_HOLE + 0][2][0] = 475,
+  [BC_HOLE + 0][3][0] = 476,
+  [BC_NEWCLO_S0 + 0][0][0] = 477,
+  [BC_NEWCLO_S0 + 0][1][0] = 478,
+  [BC_NEWCLO_S0 + 0][2][0] = 479,
+  [BC_NEWCLO_S1 + 0][0][0] = 480,
+  [BC_NEWCLO_S1 + 0][1][0] = 481,
+  [BC_NEWCLO_S1 + 0][2][0] = 482,
 };
-const uint16_t svm_entry[SVM_NV] = { 479, 480, 481, 482, 483, 484, 485, 486, 487, };
+const uint16_t svm_entry[SVM_NV] = { 483, 484, 485, 486, 487, 488, 489, 490, 491, };
 const uint8_t svm_sel[BC__COUNT] = {
-  [BC_CALL_S + 0] = SVS_VARARG,
-  [BC_TAILCALL_S + 0] = SVS_VARARG,
   [BC_RET_N + 0] = SVS_A,
   [BC_GET_RET + 0] = SVS_A0,
   [BC_GETG + 0] = SVS_GCONST,

@@ -6,6 +6,45 @@ import vm.kit.c_kit
 import vm.spec.lang_spec
 
 fun emit_lang_lex () = c.within do
+  include std.unistd
+  let readlink_fn = c.ext_fn("readlink", fun (c.cstr, c.ptr c.char, c.usize): c.isize)
+
+  fun lex_probe_path(cand, fpath_out, has_ov_p, probe_p) = c.within do
+    let cv = cstr cand; let fp = (ptr char) fpath_out
+    let hov = (ptr int) has_ov_p; let prp = (ptr (ptr FILE)) probe_p
+    var int hit = 0
+    let fid = src_intern_path cv
+    if fid != u16 0 and src_get fid != null and (src_get fid).is_overlay != u8 0 then
+      snprintf(fp, 300, "%s", cv); hov[0] = 1; hit = 1
+    else
+      let f = fopen(cv, "rb")
+      if f != null then snprintf(fp, 300, "%s", cv); prp[0] = f; hit = 1 end
+    end
+    hit
+  end
+
+  fun lex_try_exe_import(mod_p, fpath_out, has_ov_p, probe_p) = c.within do
+    let mp = cstr mod_p; let fp = (ptr char) fpath_out
+    let hov = (ptr int) has_ov_p; let prp = (ptr (ptr FILE)) probe_p
+    var (arr char 512) edir = zero
+    let n = readlink_fn("/proc/self/exe", edir, usize 500)
+    if n > isize 0 then
+      edir[n] = char 0
+      let sl = strrchr(edir, 47)
+      if sl != null then
+        sl[0] = char 0
+        var (arr char 600) cand = zero
+        snprintf(cand, 600, "%s/%s.qz", edir, mp)
+        if lex_probe_path(cand, fp, hov, prp) == 0 then
+          snprintf(cand, 600, "%s/../%s.qz", edir, mp)
+          let _ = lex_probe_path(cand, fp, hov, prp)
+          raw.stmt ("(void)" .. _._c .. ";")
+        end
+      end
+    end
+    nil
+  end
+
   static fun is_keyword(s: cstr): int =
     LANG_SPEC.emit_str_in_set s (LANG_SPEC.KEYWORDS)
   end
@@ -39,6 +78,7 @@ fun emit_lang_lex () = c.within do
     if not (isalpha(int (u8 (q[0]))) != 0 or q[0] == char 95) then return null end
     var (arr char 256) mod = zero
     var int ml = 0
+    let mod_start = q
     for isalnum(int (u8 (q[0]))) != 0 or q[0] == char 95 or q[0] == char 46 do
       if ml < 240 then
         mod[ml] = select(q[0] == char 46, char 47, q[0])
@@ -67,14 +107,12 @@ fun emit_lang_lex () = c.within do
         var (arr char 300) rel = zero
         let dl = int (sl - cur_path)
         snprintf(rel, 300, "%.*s/%s.qz", dl, cur_path, mod)
-        let rfid = src_intern_path rel
-        if rfid != u16 0 and src_get rfid != null and (src_get rfid).is_overlay != u8 0 then
-          snprintf(fpath, 300, "%s", rel); has_ov = 1
-        else
-          probe = fopen(rel, "rb")
-          if probe != null then snprintf(fpath, 300, "%s", rel) end
-        end
+        let _ = lex_probe_path(rel, fpath, ref has_ov, ref probe)
+        raw.stmt ("(void)" .. _._c .. ";")
       end
+    end
+    if has_ov == 0 and probe == null then
+      lex_try_exe_import(mod, fpath, ref has_ov, ref probe)
     end
     if has_ov == 0 and probe == null then
       if L.recover_mode != 0 then
@@ -84,6 +122,11 @@ fun emit_lang_lex () = c.within do
       lerr(line_p[0], "import: cannot open '%s'", fpath)
     end
     if probe != null then fclose probe end
+    if obs_active () != 0 and L.cur_fid != u16 0 and L.cur_src != null and ml > 0 then
+      let imp_sp = mk_span(L.cur_fid, u32 (mod_start - L.cur_src), u16 ml)
+      let tfid = src_intern_path fpath
+      if tfid != u16 0 then obs_add_ref(imp_sp, mk_span(tfid, u32 0, u16 1), u32 0, u8 0) end
+    end
     if already_imported fpath == 0 then
       L.imported:put(str_intern fpath, i32 1)
       lex_file_into fpath

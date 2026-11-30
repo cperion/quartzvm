@@ -12,6 +12,284 @@ import vm.spec.abi
 import vm.spec.bc_spec
 import vm.rt.proto_lookup
 
+fun emit_sym_obs_helpers () = c.within do
+  fun obs_owner_id o = c.within do
+    let ov = Val o
+    var uintptr res = uintptr 0
+    if is_obj ov OBJ_TABLE then
+      res = uintptr (as_hdr ov)
+    else if is_v ov then
+      let r = rec_of (payload ov)
+      res = select(r.real != null, uintptr (r.real), (uintptr (u64 (r.id) + u64 1)) | uintptr (lit(u64, "1ull") << 48))
+    end end
+    res
+  end
+
+  fun obs_val_fp v = c.within do
+    let vv = Val v
+    var u64 h = lit(u64, "14695981039346656037ull")
+    h = (h ^ u64 (val_tag vv)) * lit(u64, "1099511628211ull")
+    if is_u vv then
+      let fid = ufac_of vv
+      h = (h ^ (u64 fid << 16)) * lit(u64, "1099511628211ull")
+      if fid >= u16 2 and usize fid < usize (g_sym.ufacts.len) then
+        let uf = ref (g_sym.ufacts[fid])
+        if uf.has_sample != u8 0 then h = (h ^ u64 (val_tag (uf.sample))) * lit(u64, "1099511628211ull") end
+        if is_obj (uf.ty) OBJ_TABLE then h = (h ^ u64 ((as_ptr ObjTable (uf.ty)).h.aux)) * lit(u64, "1099511628211ull") end
+      end
+    else if is_v vv then
+      let r = rec_of (payload vv)
+      h = (h ^ u64 (r.kind)) * lit(u64, "1099511628211ull")
+      for i in range(0, int (r.f.len)) do
+        h = (h ^ u64 (r.f[i].key)) * lit(u64, "1099511628211ull")
+      end
+    else if is_int vv then
+      h = (h ^ u64 (as_int vv)) * lit(u64, "1099511628211ull")
+    else if vv == V_TRUE or vv == V_FALSE or vv == V_NIL then
+      nil
+    else if is_str vv then
+      let g = as_ptr ObjGrow vv
+      h = (h ^ u64 (g.len)) * lit(u64, "1099511628211ull")
+      let gd = (ptr u8) (g.data)
+      let n = select(g.len < u32 64, g.len, u32 64)
+      for i in range(u32 0, n) do h = (h ^ u64 (gd[i])) * lit(u64, "1099511628211ull") end
+    else if is_obj vv OBJ_TABLE then
+      let t = as_ptr ObjTable vv
+      h = (h ^ u64 (t.h.aux)) * lit(u64, "1099511628211ull")
+    else if is_obj vv OBJ_CLOSURE then
+      let cl = as_ptr ObjClosure vv
+      if cl.proto != null then
+        h = (h ^ fnv1a_cstr (cl.proto.name)) * lit(u64, "1099511628211ull")
+        if cl.proto.dbg != null then h = (h ^ cl.proto.dbg.code_hash) * lit(u64, "1099511628211ull") end
+      end
+    else if is_dbl vv then
+      h = (h ^ u64 vv) * lit(u64, "1099511628211ull")
+    end end end end end end end end
+    h
+  end
+
+  fun obs_cur_span fr = c.within do
+    let fp = fr
+    select(fp != null and fp.proto != null, proto_pc_span(fp.proto, fp.cur_pc), u64 0)
+  end
+
+  fun obs_lookup_origin(o, sym) = c.within do
+    let ov = Val o; let sv = u32 sym
+    let ow0 = obs_owner_id ov
+    var u64 res = select(ow0 != uintptr 0, obs_get_origin(ow0, sv), u64 0)
+    if res == u64 0 then
+      if is_obj ov OBJ_TABLE then
+        var (ptr ObjTable) mt = shape_meta ((as_ptr ObjTable ov).h.aux)
+        var int hop = 0
+        for hop < 4 and mt != null and res == u64 0 do
+          res = obs_get_origin(uintptr mt, sv)
+          mt = shape_meta (mt.h.aux)
+          hop = hop + 1
+        end
+      else if is_v ov then
+        let r = rec_of (payload ov)
+        if r.escaped == 0 and r.kind == RK_TABLE then
+          let mi = fld_find r SYM_META
+          if mi >= 0 then
+            var Val mw = r.f[mi].w
+            var int hop = 0
+            for hop < 4 and is_obj mw OBJ_TABLE and res == u64 0 do
+              let mt = as_ptr ObjTable mw
+              res = obs_get_origin(uintptr mt, sv)
+              let nx = shape_meta (mt.h.aux)
+              mw = select(nx != null, mk_ptr nx, V_NIL)
+              hop = hop + 1
+            end
+          end
+        end
+      end end
+    end
+    res
+  end
+
+  fun obs_fmt_str(v, vbuf, vsz, tbuf, tsz, out_tag, out_is_str, out_shape) = c.within do
+    let vv = Val v; let vb = (ptr char) vbuf; let vs = usize vsz; let tb = (ptr char) tbuf; let ts = usize tsz
+    let ot = (ptr u8) out_tag; let ois = (ptr u8) out_is_str; let osh = (ptr u32) out_shape
+    vb[0] = char 0; tb[0] = char 0
+    if ot != null then ot[0] = u8 (val_tag vv) end
+    if ois != null then ois[0] = u8 0 end
+    if osh != null then osh[0] = u32 0 end
+    if is_u vv then
+      let fid = ufac_of vv
+      if fid >= u16 2 and usize fid < usize (g_sym.ufacts.len) then
+        let uf = ref (g_sym.ufacts[fid])
+        if uf.is_str_ty != u8 0 then snprintf(tb, ts, "str")
+        else if uf.has_sample != u8 0 then snprintf(tb, ts, "%s", val_type_name (uf.sample))
+        else if is_obj (uf.ty) OBJ_TABLE then
+          let nm = table_get(as_ptr ObjTable (uf.ty), FSYM_NAME)
+          if is_str nm then snprintf(tb, ts, "%s", cstr ((as_ptr ObjGrow nm).data))
+          else snprintf(tb, ts, "table") end
+        else snprintf(tb, ts, "any") end end end
+      else
+        snprintf(tb, ts, "any")
+      end
+    else if is_v vv then
+      let r = rec_of (payload vv)
+      if r.kind == RK_TABLE then snprintf(tb, ts, "table")
+      else if r.kind == RK_GROW then snprintf(tb, ts, "array")
+      else snprintf(tb, ts, "fn") end end
+    else if is_int vv then
+      snprintf(tb, ts, "int")
+      snprintf(vb, vs, "%lld", llong (as_int vv))
+    else if vv == V_TRUE or vv == V_FALSE then
+      snprintf(tb, ts, "bool")
+      snprintf(vb, vs, "%s", select(vv == V_TRUE, cstr "true", cstr "false"))
+    else if vv == V_NIL then
+      snprintf(tb, ts, "nil")
+    else if is_str vv then
+      let g = as_ptr ObjGrow vv
+      if ois != null then ois[0] = u8 1 end
+      snprintf(tb, ts, "str")
+      let n = select(g.len < u32 40, int (g.len), 40)
+      snprintf(vb, vs, "\"%.*s%s\"", n, cstr (g.data), select(g.len > u32 40, cstr "...", cstr ""))
+    else if is_obj vv OBJ_TABLE then
+      let t = as_ptr ObjTable vv
+      if osh != null then osh[0] = t.h.aux end
+      let nm = table_get(t, FSYM_NAME)
+      if is_str nm then snprintf(tb, ts, "%s", cstr ((as_ptr ObjGrow nm).data))
+      else snprintf(tb, ts, "table") end
+    else if is_obj vv OBJ_GROW then
+      snprintf(tb, ts, "array")
+    else if is_obj vv OBJ_CLOSURE then
+      let cl = as_ptr ObjClosure vv
+      var cstr nm = select(cl.proto != null and cl.proto.name[0] != char 0, cstr (cl.proto.name), cstr "<fn>")
+      snprintf(tb, ts, "fn %s", nm)
+    else if is_dbl vv then
+      var f64 dv = 0.0; var Val tmpv = vv; memcpy(ref dv, ref tmpv, usize 8)
+      snprintf(tb, ts, "float")
+      snprintf(vb, vs, "%g", dv)
+    end end end end end end end end end end
+    nil
+  end
+
+  fun obs_record_val(sp, v) = c.within do
+    let spv = u64 sp; let vv = Val v
+    if spv != u64 0 then
+      var (arr char 96) vb = zero; var (arr char 64) tb = zero
+      var u8 tg = u8 0; var u8 is_s = u8 0; var u32 sh = u32 0
+      obs_fmt_str(vv, vb, sizeof vb, tb, sizeof tb, ref tg, ref is_s, ref sh)
+      obs_add_fact(spv, tg, is_s, sh, select(vb[0] != char 0, vb, null), select(tb[0] != char 0, tb, null))
+    end
+    nil
+  end
+
+  fun obs_harvest_table_fields(hsp, hk, tbl, depth) = c.within do
+    let hpv = u64 hsp; let hkv = u8 hk; var (ptr ObjTable) cur = tbl; let md = depth
+    var int hop = 0
+    for hop < md and cur != null do
+      if g_sym.obs_on != 0 or real_readable (mk_ptr cur) != 0 then
+        let sh = cur.h.aux
+        for i in range(u32 0, shape_nfields sh) do
+          let fsym = shape_field_sym(sh, int i)
+          if fsym != u32 SYM_META then
+            let nm = sym_name fsym
+            if nm != null and nm[0] != char 0 then
+              let fv = slot_of cur i
+              let k = u8 (select(is_obj fv OBJ_CLOSURE, 2, 1))
+              var (arr char 96) vb = zero; var (arr char 64) tb = zero
+              obs_fmt_str(fv, vb, sizeof vb, tb, sizeof tb, null, null, null)
+              let det = select(vb[0] != char 0, vb, tb)
+              let dsp = obs_get_origin(uintptr cur, fsym)
+              obs_add_hole_item(hpv, hkv, nm, k, det, dsp)
+            end
+          end
+        end
+      end
+      cur = shape_meta (cur.h.aux)
+      hop = hop + 1
+    end
+    nil
+  end
+
+  fun obs_harvest_recv(hsp, hk, o) = c.within do
+    let hpv = u64 hsp; let hkv = u8 hk; let ov = Val o
+    if hpv != u64 0 then
+      if is_obj ov OBJ_TABLE then
+        let t = as_ptr ObjTable ov
+        obs_harvest_table_fields(hpv, hkv, t, 4)
+        let ri = real_rec_in (ref (g_sym.L)) (as_hdr ov)
+        if ri >= 0 then
+          let rr = ref (g_sym.L.recs[ri])
+          for i in range(0, int (rr.f.len)) do
+            let fsym = rr.f[i].key
+            if fsym != u32 SYM_META then
+              let nm = sym_name fsym
+              if nm != null and nm[0] != char 0 then
+                var (arr char 96) vb = zero; var (arr char 64) tb = zero
+                obs_fmt_str(rr.f[i].w, vb, sizeof vb, tb, sizeof tb, null, null, null)
+                obs_add_hole_item(hpv, hkv, nm, u8 (select(is_obj (rr.f[i].w) OBJ_CLOSURE, 2, 1)), select(vb[0] != char 0, vb, tb), obs_get_origin(uintptr t, fsym))
+              end
+            end
+          end
+        end
+      else if is_str ov then
+        if g_string_meta != null then obs_harvest_table_fields(hpv, hkv, g_string_meta, 2) end
+      else if is_obj ov OBJ_GROW then
+        let g = as_ptr ObjGrow ov
+        if g.meta != null then obs_harvest_table_fields(hpv, hkv, g.meta, 4) end
+        if g_grow_ns != null then obs_harvest_table_fields(hpv, hkv, g_grow_ns, 2) end
+      else if is_v ov then
+        let r = rec_of (payload ov)
+        let ow = obs_owner_id ov
+        if r.escaped == 0 then
+          if r.kind == RK_TABLE then
+            for i in range(0, int (r.f.len)) do
+              let fsym = r.f[i].key
+              if fsym != u32 SYM_META then
+                let nm = sym_name fsym
+                if nm != null and nm[0] != char 0 then
+                  var (arr char 96) vb = zero; var (arr char 64) tb = zero
+                  obs_fmt_str(r.f[i].w, vb, sizeof vb, tb, sizeof tb, null, null, null)
+                  obs_add_hole_item(hpv, hkv, nm, u8 (select(is_obj (r.f[i].w) OBJ_CLOSURE, 2, 1)), select(vb[0] != char 0, vb, tb), obs_get_origin(ow, fsym))
+                end
+              end
+            end
+            let mi = fld_find r SYM_META
+            if mi >= 0 and is_obj (r.f[mi].w) OBJ_TABLE then
+              obs_harvest_table_fields(hpv, hkv, as_ptr ObjTable (r.f[mi].w), 4)
+            end
+          else if r.kind == RK_GROW then
+            if g_grow_ns != null then obs_harvest_table_fields(hpv, hkv, g_grow_ns, 2) end
+          end end
+        end
+      else if is_u ov and ufac_of ov >= u16 2 then
+        let fid = ufac_of ov
+        if usize fid < usize (g_sym.ufacts.len) then
+          let uf = ref (g_sym.ufacts[fid])
+          if uf.is_str_ty != u8 0 and g_string_meta != null then obs_harvest_table_fields(hpv, hkv, g_string_meta, 2)
+          else if is_obj (uf.ty) OBJ_TABLE then obs_harvest_table_fields(hpv, hkv, as_ptr ObjTable (uf.ty), 2) end end
+        end
+      end end end end end
+    end
+    nil
+  end
+
+  fun obs_near_cursor sp = c.within do
+    let spv = u64 sp; let cfid = obs_cursor_fid ()
+    var int ok = 0
+    if cfid != u16 0 and spv != u64 0 and span_file spv == cfid then
+      let coff = obs_cursor_off (); let so = span_off spv; let sl = u32 (span_len spv)
+      ok = int (coff >= so and coff <= so + sl + u32 2)
+    end
+    ok
+  end
+
+  use [
+    obs_owner_id     = obs_owner_id,
+    obs_val_fp       = obs_val_fp,
+    obs_cur_span     = obs_cur_span,
+    obs_lookup_origin = obs_lookup_origin,
+    obs_record_val   = obs_record_val,
+    obs_harvest_recv = obs_harvest_recv,
+    obs_near_cursor  = obs_near_cursor
+  ]
+end
+
 fun emit_sym_frames () = c.within do
   fun run_tier1 fp_val ip_val regs =
     let al = grow ()
@@ -404,6 +682,9 @@ fun emit_sym_call () = c.within do
 
   static fun enter(q: ptr Proto, cw: Val, args: ptr Val, n: int, tail: int, hook: int): Val =
     let caller = g_sym.fr; let regs = g_sym.regs
+    if g_sym.obs_on != 0 and q.dbg != null and q.dbg.code_hash != u64 0 then
+      obs_add_dep(u8 3, fnv1a_cstr (q.name), u32 0, q.dbg.code_hash)
+    end
     g_sym.noreturn = 0
     let a = active q cw
     if a != null and g_sym.L.epoch != a.entry_epoch then return reenter a q cw args n tail hook end
@@ -883,6 +1164,10 @@ fun emit_sym_ret () = c.within do
         ok = 1
       end
     end end
+    if ok != 0 and g_sym.obs_on != 0 then
+      let dow = obs_owner_id dw; let sow = obs_owner_id sw
+      if dow != uintptr 0 and sow != uintptr 0 then obs_copy_origins(dow, sow) end
+    end
     ok
   end
 
@@ -1322,7 +1607,7 @@ fun emit_sym_field_ops () = c.within do
     ok
   end
 
-  static fun op_getf(regs: ptr Val, d: int, sym: u32, nxt: ptr (const u64)): ptr (const u64) =
+  static fun op_getf_core(regs: ptr Val, d: int, sym: u32, nxt: ptr (const u64)): ptr (const u64) =
     let o = t_of regs (d - 1)
     if g_sym.check_mode != 0 and is_poison o != 0 then
       emit_poison_out regs d 1 1; return nxt
@@ -1451,6 +1736,29 @@ fun emit_sym_field_ops () = c.within do
     nxt
   end
 
+  static fun op_getf(regs: ptr Val, d: int, sym: u32, nxt: ptr (const u64)): ptr (const u64) =
+    let orig_o = t_of regs (d - 1)
+    let res = op_getf_core(regs, d, sym, nxt)
+    if g_sym.obs_on != 0 and res == nxt then
+      let sp = obs_cur_span (g_sym.fr)
+      if sp != u64 0 then
+        let def_sp = obs_lookup_origin(orig_o, sym)
+        if def_sp != u64 0 then obs_add_ref(sp, def_sp, sym, u8 1) end
+        let res_v = t_of regs (d - 1)
+        var Val fv = res_v
+        if is_obj orig_o OBJ_TABLE and is_u res_v then
+          let kv = table_get(as_ptr ObjTable orig_o, sym)
+          if kv != V_NIL then fv = kv end
+        end
+        obs_record_val(sp, fv)
+        let ow = obs_owner_id orig_o
+        if ow != uintptr 0 then obs_add_dep(u8 2, u64 ow, sym, obs_val_fp fv) end
+        if obs_near_cursor sp != 0 then obs_harvest_recv(sp, u8 1, orig_o) end
+      end
+    end
+    res
+  end
+
   fun word_arg regs pos = c.within do
     let rp = regs; let ps = pos
     let w = t_of rp ps
@@ -1465,6 +1773,15 @@ fun emit_sym_field_ops () = c.within do
 
   static fun op_setf(regs: ptr Val, d: int, sym: u32, nxt: ptr (const u64)): ptr (const u64) =
     let o = t_of regs (d - 2); let v = t_of regs (d - 1)
+    if g_sym.obs_on != 0 and sym != u32 SYM_META then
+      let sp = obs_cur_span (g_sym.fr)
+      let ow = obs_owner_id o
+      if ow != uintptr 0 and sp != u64 0 then
+        obs_set_origin(ow, sym, sp)
+        obs_set_field_fp(ow, sym, obs_val_fp v)
+        obs_add_ref(sp, sp, sym, u8 1)
+      end
+    end
     if g_sym.check_mode != 0 and is_poison o != 0 then
       emit_poison_out regs d 2 0; return nxt
     end
@@ -1741,6 +2058,12 @@ fun emit_sym_field_ops () = c.within do
   fun op_check regs d kc nxt = c.within do
     let rp = regs; let dd = d; let nx = nxt
     let v = t_of rp (dd - 2); let ty = t_of rp (dd - 1)
+    if g_sym.obs_on != 0 and is_obj ty OBJ_TABLE then
+      let exp_nm = table_get(as_ptr ObjTable ty, FSYM_NAME)
+      if is_str exp_nm then
+        obs_add_fact(obs_cur_span (g_sym.fr), u8 0, u8 0, u32 0, null, cstr ((as_ptr ObjGrow exp_nm).data))
+      end
+    end
     var int done = 0
     if g_sym.check_mode != 0 and (is_poison v != 0 or is_poison ty != 0) then
       emit_poison_out rp dd 2 1; done = 1
@@ -2201,10 +2524,17 @@ fun emit_sym_rt () = c.within do
         case(CLS_RET_PASS) do res = do_return regs (class_named "ret_pass") 0 end
         case(CLS_GETG):
           let w = glob_word (ref (g_sym.L)) (u32 a)
+          if g_sym.obs_on != 0 then
+            obs_add_dep(u8 1, u64 0, u32 a, obs_get_mod_env_fp (u32 a))
+            obs_record_val(obs_cur_span fr, w)
+          end
           if is_u w and payload w == LOC_HEAP then emit_same regs d op a 0 1 else put_out regs d w end
         end
         case(CLS_SETG):
           let v = t_of regs (d - 1)
+          if g_sym.obs_on != 0 and (rf ()).kind == RF_MAIN then
+            obs_set_mod_env_fp(u32 a, obs_val_fp v)
+          end
           if (rf ()).kind != RF_MAIN then
             emit_same regs d op a 1 0
           else
@@ -2245,15 +2575,18 @@ fun emit_sym_rt () = c.within do
             end
           end
         end
-        case(CLS_NEWCLO):
-          let p = (as_ptr ObjClosure (q.consts[a])).proto
-          if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
-            set_t regs d (mk_ptr (closure_new_upv p))
-          else
-            let id = new_rec RK_CLO null
-            (rec_of (u32 id)).proto = p
-            for i in range(u32 0, u32 (p.nupv)) do fld_set (rec_of (u32 id)) i V_NIL end
-            set_t regs d (mk_v (u32 id))
+        for sc in [ -1, 0, 1 ] do
+          case (if sc < 0 then CLS_NEWCLO else if sc == 0 then CLS_NEWCLO_S0 else CLS_NEWCLO_S1 end end) do
+            let p = (as_ptr ObjClosure (q.consts[a])).proto
+            if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
+              set_t regs d (mk_ptr (closure_new_upv p))
+            else
+              let id = new_rec RK_CLO null
+              (rec_of (u32 id)).proto = p
+              if sc >= 0 then (rec_of (u32 id)).sop = sc; (rec_of (u32 id)).scid = active_scope sc end
+              for i in range(u32 0, u32 (p.nupv)) do fld_set (rec_of (u32 id)) i V_NIL end
+              set_t regs d (mk_v (u32 id))
+            end
           end
         end
         case(CLS_SETU):
@@ -2301,6 +2634,9 @@ fun emit_sym_rt () = c.within do
         case(CLS_ITER)  do res = op_iter regs d nxt end
         case(CLS_PRINT) do emit_same regs d op 0 1 0 end
         case(CLS_HOLE)  do
+          if g_sym.obs_on != 0 then
+            obs_harvest_recv(obs_cur_span fr, u8 a, t_of regs (d - 1))
+          end
           if g_sym.check_mode != 0 then emit_poison_out regs d 1 1
           else emit_same regs d op a 1 1 end
         end
@@ -2317,6 +2653,7 @@ fun emit_sym_rt () = c.within do
 end
 
 fun emit_sym_ops () =
+  emit_sym_obs_helpers ()
   emit_sym_frames ()
   emit_sym_call ()
   emit_sym_ret ()

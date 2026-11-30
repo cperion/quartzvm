@@ -24,14 +24,16 @@ fun emit_rt_resolve () = c.within do
     let sip = si
     var int ok = 0
     if g_multithreaded == 0 and jit_profile == 0 then
-      let s = ref (sip.site0)
-      ok = int (sip.nsites == u8 1 and s.is_jmp != u8 0 and s.insn_end == g_jit.code_cur)
+      if not (sip.kind == u8 SK_EDGE and sip.js.proto != null and sip.js.proto.leader[sip.js.pc] == u8 2 and g_jit.has_avx2 != 0 and jit_novec == 0 and jit_nofacts == 0) then
+        let s = ref (sip.site0)
+        ok = int (sip.nsites == u8 1 and s.is_jmp != u8 0 and s.insn_end == g_jit.code_cur)
+      end
     end
     ok
   end
 
-  fun resolve_shared(key, inplace) = c.within do
-    let kp = key; let ip = inplace
+  fun resolve_shared(key, inplace, cur_si) = c.within do
+    let kp = key; let ip = inplace; let si = cur_si
     ubuf_flush ()
     if ip == 0 then align_code(ref (g_jit.code_cur), g_jit.code_end) end
     let start = g_jit.code_cur
@@ -48,7 +50,18 @@ fun emit_rt_resolve () = c.within do
     else
       vinsert(kp, g_jit.code_cur)
       if js.entry == u8 0 and nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+      if si != null and si.kind == u8 SK_EDGE and g_jit.has_avx2 != 0 and jit_novec == 0 and jit_nofacts == 0 and jit_profile == 0 then
+        let svh = (ptr VHead) (si.vhead)
+        if svh != null and svh.done == u8 0 then
+          g_jit.vrec_vh = svh; g_jit.vrec_n = 0; g_jit.vrec_ok = 1; g_jit.vrec_active = 1
+          g_jit.vrec_wait_stub = null; g_jit.vec_entry = null
+        else if kp.proto != null and kp.proto.leader[kp.pc] == u8 2 then
+          g_jit.vh_pend_active = 1; g_jit.vh_pend_nops = 0; g_jit.vh_pend_addr = start
+          g_jit.vh_pend_stub = si; js_copy(ref (g_jit.vh_pend_js), kp)
+        end end
+      end
       compile(ref js, null, 0)
+      g_jit.vh_pend_active = 0; g_jit.vrec_active = 0
     end
     start
   end
@@ -65,9 +78,27 @@ fun emit_rt_resolve () = c.within do
         switch (int (s.kind)):
           case(K_DEAD)  do rv = V_NIL end
           case(K_CONST) do rv = s.u.val end
-          case(K_VCLO)  do
-            let vc = ref (jsp.vclos[s.u.shape])
-            rv = mk_ptr (g_prog.protos[vc.proto_id].closure)
+          case(K_VOBJ)  do
+            let vc = ref (jsp.vobjs[s.u.shape])
+            if vc.kind == u8 VK_LIST then
+              -- a virtual argument list: packed now, from its elements' facts (an error report only)
+              let gv = mk_ptr (grow_new(u8 GK_VAL, u32 (vc.n), null, null))
+              for k in range(0, int (vc.n)) do
+                let u = ref (vc.el[k])
+                if u.kind == u8 K_CONST then grow_push_raw(gv, u.u.val, null)
+                else if u.kind == u8 K_ALIAS then
+                  let ur = int (u.src); let urep = jsp.s[ur].rep
+                  let fh = int (FHOME[ur])
+                  grow_push_raw(gv, select(urep == u8 REP_INT, mk_int (i32 (u32 (rp[ur]))),
+                                    select(urep == u8 REP_PTR, mk_ptr ((ptr void) (uintptr (rp[ur]))),
+                                    select(urep == u8 REP_F and fh >= 0 and fpv != null, val_mkdbl (fpv[fh]), rp[ur]))), null)
+                else if is_live u != 0 and fpp != null then grow_push_raw(gv, fpp[u.src], null)
+                else grow_push_raw(gv, V_NIL, null) end end end
+              end
+              rv = gv
+            else
+              rv = mk_ptr (g_prog.protos[vc.proto_id].closure)
+            end
           end
           case(K_VVIEW) do
             let cs = cstruct_by_aux (s.u.shape)
@@ -139,6 +170,7 @@ fun emit_rt_resolve () = c.within do
           end
           default do
             var (ptr u8) target = null; var int inplace = 0
+            g_jit.vec_entry = null
             if si.kind == u8 SK_EDGE or si.kind == u8 SK_RETURN or si.kind == u8 SK_ENTRY then
               target = vlookup (ref (si.js))
               if target == null then
@@ -146,7 +178,7 @@ fun emit_rt_resolve () = c.within do
                   g_jit.code_cur = si.site0.insn; code_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
                   g_jit.st.inplace = g_jit.st.inplace + u64 1
                 end
-                target = resolve_shared(ref (si.js), inplace)
+                target = resolve_shared(ref (si.js), inplace, si)
               end
             else
               if inplace_ok si != 0 then
@@ -155,9 +187,15 @@ fun emit_rt_resolve () = c.within do
               end
               let nv = vcount(ref (si.js), si.js.pc)
               if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+              if si.kind == u8 SK_PEEK and si == g_jit.vrec_wait_stub then
+                g_jit.vrec_wait_stub = null; g_jit.vrec_active = 1
+              else
+                g_jit.vrec_wait_stub = null
+              end
               var JitState js = undef; js_copy(ref js, ref (si.js)); target = g_jit.code_cur
               if si.kind == u8 SK_PEEK then g_jit.st.peeks = g_jit.st.peeks + u64 1; compile(ref js, regs, int (si.aux))
               else g_jit.st.overflows = g_jit.st.overflows + u64 1; compile(ref js, null, 1) end
+              g_jit.vrec_active = 0
             end
             raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
             if inplace == 0 or target != si.site0.insn then
@@ -166,7 +204,12 @@ fun emit_rt_resolve () = c.within do
             if si.kind == u8 SK_ENTRY then atomic.store_rel(si.entry_proto.entry, (ptr void) target) end
             atomic.store_rel(si.result, target)
             g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
-            res = (ptr void) target
+            if g_jit.vec_entry != null and si.kind == u8 SK_EDGE then
+              res = (ptr void) (g_jit.vec_entry)
+            else
+              res = (ptr void) target
+            end
+            g_jit.vec_entry = null
           end
         end
       end
@@ -237,6 +280,7 @@ fun emit_rt () = c.within do
     g_jit.code_base = m; g_jit.code_cur = m; g_jit.code_end = m + csz
     g_jit.stub_base = m + csz; g_jit.stub_cur = m + csz; g_jit.stub_end = m + csz + ssz
     g_jit.vmap = map_on HEAP VMap 4096
+    g_jit.has_avx2 = raw.expr(int, "(__builtin_cpu_supports(\"avx2\") && __builtin_cpu_supports(\"fma\"))")
     jit_ready = 1
   end
 
@@ -449,11 +493,11 @@ fun emit_rt_trace () = c.within do
   export fun jit_print_stats(f: ptr FILE): void =
     let mode = select(jit_tier != 0, "interp", "jit")
     let cbytes = usize (g_jit.code_cur - g_jit.code_base)
-    c.call_list(fprintf, [ f, "%s: %llu versions, %llu stubs (%llu resolved, %llu in-place), %llu peek + %llu overflow continuations, %llu generic fallbacks (%llu capped instructions), %llu inlined calls, %llu edge splits, %llu vclos (%llu materialized), %llu ops fused, %zu %s bytes\n",
+    c.call_list(fprintf, [ f, "%s: %llu versions, %llu stubs (%llu resolved, %llu in-place), %llu peek + %llu overflow continuations, %llu generic fallbacks (%llu capped instructions), %llu inlined calls, %llu edge splits, %llu vobjs (%llu materialized), %llu ops fused, %llu vec loops, %zu %s bytes\n",
             mode, ullong (g_jit.st.versions), ullong (g_jit.st.stubs), ullong (g_jit.st.resolves), ullong (g_jit.st.inplace),
             ullong (g_jit.st.peeks), ullong (g_jit.st.overflows), ullong (g_jit.st.generic), ullong (g_jit.st.capped),
-            ullong (g_jit.st.inlined), ullong (g_jit.st.splits), ullong (g_jit.st.vclo_new), ullong (g_jit.st.vclo_mat),
-            ullong (g_jit.st.fused), cbytes, select(jit_tier != 0, "micro-op", "code") ])
+            ullong (g_jit.st.inlined), ullong (g_jit.st.splits), ullong (g_jit.st.vobj_new), ullong (g_jit.st.vobj_mat),
+            ullong (g_jit.st.fused), ullong (g_jit.st.vec_loops), cbytes, select(jit_tier != 0, "micro-op", "code") ])
     fprintf(f, "%s: compiled %llu bytecode words in %.3f ms (%.0f ns/word, %.1f bytes/word)\n",
             mode, ullong (g_jit.st.words), f64 (g_jit.st.ns) / 1000000.0,
             select(g_jit.st.words != u64 0, f64 (g_jit.st.ns) / f64 (g_jit.st.words), 0.0),
@@ -461,6 +505,29 @@ fun emit_rt_trace () = c.within do
     fprintf(f, "gc: %llu collections, %llu slow-path bytes, %llu blocks (max %llu), %u shapes\n",
             ullong (gc_stats.collections), ullong (gc_stats.bytes_alloc),
             ullong (gc_stats.blocks), ullong (gc_stats.max_blocks), shape_count ())
+  end
+
+  export fun jit_dump_shapes(out_grow: Val, r: ptr GcRoots): void =
+    if g_prog == null or g_jit.inited == 0 then return end
+    var (arr Val 2) pins = [ out_grow, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
+    for pi in range(0, g_prog.nprotos) do
+      let q = g_prog.protos[pi]
+      if q == null or q.cfunc != null then continue () end
+      var int vers = 0
+      for si in range(i32 0, g_jit.code_spans.len) do
+        let spn = ref (g_jit.code_spans.data[si])
+        if spn.n > u8 0 and spn.frames[int (spn.n) - 1].proto == q then vers = vers + 1 end
+      end
+      if vers == 0 and q.entry == null then continue () end
+      let t = table_new_unrooted (); pins[1] = mk_ptr t
+      var cstr nm = select(q.name[0] != char 0, cstr (q.name), cstr "<anon>")
+      vm_set_field(t, "proto", mk_ptr (grow_from_str(nm, u32 (strlen nm), ref gr)))
+      vm_set_field(t, "ncode", mk_int (i32 (q.ncode)))
+      vm_set_field(t, "vers",  mk_int vers)
+      grow_push_raw(pins[0], pins[1], ref gr)
+      pins[1] = V_NIL
+    end
   end
 
   static fun prof_cmp(a: ptr (const void), b: ptr (const void)): int =

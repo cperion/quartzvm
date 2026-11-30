@@ -170,10 +170,6 @@ void *svm_thread(Proto *p) {
           rv = ((g_prog->gconst[av] != (uint8_t)0) || (g_prog->gonce[av] != (uint8_t)0)) ? 0 : 1;
           break;
         }
-        case SVS_VARARG: {
-          rv = (g_prog->has_vararg != (uint8_t)0) ? 1 : 0;
-          break;
-        }
         case SVS_A0: {
           rv = (av == (int32_t)0) ? 0 : 1;
           break;
@@ -424,10 +420,6 @@ SymCode *svm_thread_sym(Proto *p) {
         }
         case SVS_GCONST: {
           rv = ((g_prog->gconst[av] != (uint8_t)0) || (g_prog->gonce[av] != (uint8_t)0)) ? 0 : 1;
-          break;
-        }
-        case SVS_VARARG: {
-          rv = (g_prog->has_vararg != (uint8_t)0) ? 1 : 0;
           break;
         }
         case SVS_A0: {

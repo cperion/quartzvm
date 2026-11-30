@@ -6,7 +6,7 @@ import vm.kit.c_kit
 import vm.spec.lang_spec
 
 fun emit_lang_scope_alloc () = c.within do
-  enum SaCtx = [ SC_HARM = 0, SC_ESC = 1, SC_RET = 2, SC_BIND = 3, SC_ARG = 4 ]
+  enum SaCtx = [ SC_HARM = 0, SC_ESC = 1, SC_RET = 2, SC_BIND = 3, SC_ARG = 4, SC_TCALL = 5 ]
 
   fun sa_tstack f = c.within do select(fn_of(f).sa_D == 1, 1, 0) end
 
@@ -15,7 +15,7 @@ fun emit_lang_scope_alloc () = c.within do
     let v = L.vars:alloc ()
     snprintf(v.name, 48, "%s", fn_of(f).name)
     v.kind = V_NONE; v.sfn = f
-    v.fn = NO_ID; v.type = NO_ID; v.next = NO_ID; v.pv = NO_ID; v.sa_head = NO_ID
+    v.fn = NO_ID; v.type = NO_ID; v.next = NO_ID; v.pv = NO_ID; v.sa_head = NO_ID; v.sa_fn = NO_ID
     let n = mk(N_VAR, line); nd(n).vr = vid
     n
   end
@@ -30,6 +30,126 @@ fun emit_lang_scope_alloc () = c.within do
     0
   end
 
+  static fun sa_is_root_getf(nid: i32, nm: cstr): int =
+    if nid == NO_ID or nd(nid).k != N_GETF or nd(nid).a == NO_ID then return 0 end
+    int (nd(nd(nid).a).k == N_META_ROOT and strcmp(nd(nid).name, nm) == 0)
+  end
+
+  static fun sa_prim_type(nid: i32): int =
+    if nid == NO_ID then return 0 end
+    if nd(nid).k == N_NIL then return 1 end
+    if nd(nid).k != N_GETF or nd(nid).a == NO_ID or nd(nd(nid).a).k != N_META_ROOT then return 0 end
+    let nm = nd(nid).name
+    int (strcmp(nm, "val") == 0 or strcmp(nm, "int") == 0 or strcmp(nm, "dbl") == 0 or
+         strcmp(nm, "nil") == 0 or strcmp(nm, "bool") == 0 or strcmp(nm, "fn") == 0 or
+         strcmp(nm, "table") == 0 or strcmp(nm, "grow") == 0 or strcmp(nm, "actor") == 0 or
+         strcmp(nm, "str") == 0 or strcmp(nm, "void") == 0 or strcmp(nm, "cptr") == 0)
+  end
+
+  static fun sa_is_str_ns(nid: i32): int =
+    if sa_is_root_getf(nid, "string") != 0 then return 1 end
+    if nid == NO_ID or nd(nid).k != N_VAR or nd(nid).vr == NO_ID then return 0 end
+    let vp = vr(nd(nid).vr)
+    int (vp.kind == V_LOCAL and vp.is_var == 0 and vp.sa_gen == fn_of(L.sa_f).sa_gen and vp.sa_ty == u8 SAK_STR_NS)
+  end
+
+  static fun sa_recv_var_match(call_a: i32, recv_arg: i32): int =
+    if call_a == NO_ID or recv_arg == NO_ID or nd(call_a).k != N_GETF or nd(call_a).a == NO_ID then return 0 end
+    let r = nd(call_a).a
+    if nd(r).k == N_VAR and nd(recv_arg).k == N_VAR then return int (nd(r).vr == nd(recv_arg).vr) end
+    if nd(r).k == N_UPV and nd(recv_arg).k == N_UPV then return int (nd(r).i == nd(recv_arg).i) end
+    0
+  end
+
+  static fun sa_known_fn(nid: i32): i32 =
+    if nid == NO_ID or nd(nid).k != N_CALL then return NO_ID end
+    let np = nd nid
+    if np.proto != NO_ID then return np.proto end
+    sa_callee_fn(np.a)
+  end
+
+  static fun sa_callee_fn(a: i32): i32 =
+    if a == NO_ID then return NO_ID end
+    let ap = nd a
+    switch (ap.k):
+      case N_FN do return ap.proto end
+      case N_VAR:
+        if ap.vr == NO_ID then return NO_ID end
+        let vp = vr(ap.vr)
+        if vp.kind == V_NONE and vp.sfn != NO_ID then return vp.sfn end
+        if vp.is_var == 0 and vp.sa_fn != NO_ID then return vp.sa_fn end
+      end
+      case N_UPV:
+        let cur_f = fn_of (L.sa_f)
+        if int (ap.i) >= 0 and int (ap.i) < int (cur_f.upvs.len) then
+          let ov = cur_f.upvs[int (ap.i)].orig
+          if ov != NO_ID and vr(ov).is_var == 0 and vr(ov).sa_fn != NO_ID then return vr(ov).sa_fn end
+        end
+      end
+      case N_CALL:
+        let inner = sa_known_fn a
+        if inner != NO_ID and ap.n == fn_of(inner).nparams and fn_of(inner).vararg == 0 then
+          let ib = fn_of(inner).body
+          if ib != NO_ID and nd(ib).k == N_FN then return nd(ib).proto end
+        end
+      end
+      default do nil end
+    end
+    NO_ID
+  end
+
+  static fun sa_expr_ty(nid: i32): int =
+    if nid == NO_ID then return SAK_NONE end
+    let np = nd nid
+    let sgen = fn_of(L.sa_f).sa_gen
+    switch (np.k):
+      case N_STR do return SAK_STR end
+      case N_ARR do return SAK_GROW end
+      case N_BIN do return select(np.op == B_CONCAT, SAK_STR, SAK_NONE) end
+      case N_VAR:
+        if np.vr == NO_ID then return SAK_NONE end
+        let vp = vr(np.vr)
+        if vp.kind == V_LOCAL and vp.sa_gen == sgen and (vp.sa_ty == u8 SAK_STR or vp.sa_ty == u8 SAK_GROW) then
+          return int (vp.sa_ty)
+        end
+        return SAK_NONE
+      end
+      case N_UPV:
+        let cur_f = fn_of (L.sa_f)
+        if int (np.i) >= 0 and int (np.i) < int (cur_f.upvs.len) then
+          let ov = cur_f.upvs[int (np.i)].orig
+          if ov != NO_ID and vr(ov).is_var == 0 and (vr(ov).sa_ty == u8 SAK_STR or vr(ov).sa_ty == u8 SAK_GROW) then
+            return int (vr(ov).sa_ty)
+          end
+        end
+        return SAK_NONE
+      end
+      case N_CHECK:
+        if sa_is_root_getf(np.b, "str") != 0 then return SAK_STR end
+        if sa_is_root_getf(np.b, "grow") != 0 then return SAK_GROW end
+        return sa_expr_ty (np.a)
+      end
+      case N_CALL:
+        if sa_is_root_getf(np.a, "string") != 0 and np.n == 1 then return SAK_STR end
+        if np.sa_gen == sgen and np.sa_site != u8 0 and np.sa_ty != u8 0 then return int (np.sa_ty) end
+        let callee = sa_known_fn nid
+        if callee != NO_ID and callee != L.sa_f and sa_ready callee != 0 then
+          let rt = int (fn_of(callee).sa_ret_ty)
+          if rt == SAK_STR or rt == SAK_GROW then return rt end
+        end
+        return SAK_NONE
+      end
+      case(N_LETIN, N_MLETIN) do return sa_expr_ty (np.b) end
+      case N_SEQ do if np.n > 0 then return sa_expr_ty (L.kids[np.koff + np.n - 1]) end end
+      case N_IF:
+        let bt = sa_expr_ty (np.b); let ct = sa_expr_ty (np.c_)
+        if bt != 0 and bt == ct then return bt end
+      end
+      default do nil end
+    end
+    SAK_NONE
+  end
+
   static fun sa_var_ok(v: i32): int =
     if v == NO_ID then return 0 end
     let vp = vr v
@@ -42,6 +162,7 @@ fun emit_lang_scope_alloc () = c.within do
     let sgen = fn_of(L.sa_f).sa_gen
     if vp.kind != V_LOCAL or vp.sa_gen == sgen then return end
     vp.sa_gen = sgen; vp.sa_sc = L.sa_cursc; vp.sa_head = NO_ID
+    vp.sa_ty = u8 (select(sa_is_root_getf(vp.type, "str") != 0, SAK_STR, select(sa_is_root_getf(vp.type, "grow") != 0, SAK_GROW, SAK_NONE)))
   end
 
   static fun sa_add(v: i32, st: i32): void =
@@ -76,6 +197,7 @@ fun emit_lang_scope_alloc () = c.within do
         if sa_within(L.sa_f, vr(v).sa_sc, stp.sa_sc) == 0 then sa_set(ref (stp.sa_out)) end
       end
       case SC_ARG do if sa_param_esc(callee, i) != 0 then sa_set(ref (stp.sa_esc)) end end
+      case SC_TCALL do if stp.k != N_UNIT then sa_set(ref (stp.sa_esc)) end end
       default do nil end
     end
   end
@@ -96,9 +218,24 @@ fun emit_lang_scope_alloc () = c.within do
     let sgen = fn_of(L.sa_f).sa_gen
     switch (ep.k):
       case(N_OBJ, N_ARR, N_CALL):
-        if ep.sa_gen == sgen and ep.sa_site != u8 0 then sa_mark(e, ctx, v, callee, i) end
+        if ep.k == N_CALL and sa_is_root_getf(ep.a, "string") != 0 and ep.n == 1 then
+          sa_apply(L.kids[ep.koff], ctx, v, callee, i)
+        else if ep.sa_gen == sgen and ep.sa_site != u8 0 then
+          sa_mark(e, ctx, v, callee, i)
+        end end
       end
+      case N_BIN:
+        if ep.op == B_CONCAT and ep.sa_gen == sgen and ep.sa_site != u8 0 then sa_mark(e, ctx, v, callee, i) end
+      end
+      case N_FN do if ep.sa_gen == sgen and ep.sa_site != u8 0 then sa_mark(e, ctx, v, callee, i) end end
+      case N_CHECK do sa_apply(ep.a, ctx, v, callee, i) end
       case N_VAR do sa_mark_var(ep.vr, ctx, v, callee, i) end
+      case N_UPV:
+        let ui = int (ep.i)
+        if ui >= 0 and ui < 16 and fn_of(L.sa_f).sa_un[ui] != NO_ID then
+          sa_mark(fn_of(L.sa_f).sa_un[ui], ctx, v, callee, i)
+        end
+      end
       case N_IF do sa_apply(ep.b, ctx, v, callee, i); sa_apply(ep.c_, ctx, v, callee, i) end
       case N_SEQ do if ep.n > 0 then sa_apply(L.kids[ep.koff + ep.n - 1], ctx, v, callee, i) end end
       case(N_LETIN, N_MLETIN) do sa_apply(ep.b, ctx, v, callee, i) end
@@ -116,6 +253,20 @@ fun emit_lang_scope_alloc () = c.within do
   static fun sa_bind(v: i32, e: i32): void =
     if v == NO_ID or vr(v).kind == V_NONE then return end
     sa_apply(e, SC_BIND, v, NO_ID, 0)
+    if sa_var_ok v != 0 then
+      let vp = vr v
+      if sa_is_str_ns e != 0 then
+        if vp.sa_ty != u8 SAK_STR_NS then vp.sa_ty = u8 SAK_STR_NS; L.sa_changed = 1 end
+      else
+        let et = sa_expr_ty e
+        let fixed_ty = int (sa_is_root_getf(vp.type, "str") != 0 or sa_is_root_getf(vp.type, "grow") != 0)
+        if et != 0 and vp.sa_ty == u8 0 then
+          vp.sa_ty = u8 et; L.sa_changed = 1
+        else if fixed_ty == 0 and (et == 0 or (vp.sa_ty != u8 0 and int (vp.sa_ty) != et)) and vp.sa_ty != u8 4 then
+          vp.sa_ty = u8 4; L.sa_changed = 1
+        end end
+      end
+    end
   end
 
   static fun sa_site(nid: i32): void =
@@ -124,6 +275,7 @@ fun emit_lang_scope_alloc () = c.within do
     if np.sa_gen != sgen or np.sa_site == u8 0 then L.sa_changed = 1 end
     if np.sa_gen != sgen then
       np.sa_gen = sgen; np.sa_esc = u8 0; np.sa_ret = u8 0; np.sa_out = u8 0; np.sa_k = u8 0
+      np.sa_ty = u8 0; np.sa_bi = u8 0
     end
     np.sa_site = u8 1; np.sa_sc = L.sa_cursc
   end
@@ -131,16 +283,30 @@ fun emit_lang_scope_alloc () = c.within do
   static fun sa_scalar_lit(nid: i32): int =
     if nid == NO_ID then return 0 end
     let nk = nd(nid).k
-    int (nk == N_INT or nk == N_NUM or nk == N_NIL or nk == N_TRUE or nk == N_FALSE)
+    int (nk == N_INT or nk == N_NUM or nk == N_NIL or nk == N_TRUE or nk == N_FALSE or nk == N_STR)
+  end
+
+  static fun sa_upvs_local(fp: ptr Fn): int =
+    for i in range(i32 0, fp.upvs.len) do
+      if fp.upvs[i].in_local == 0 then return 0 end
+    end
+    1
   end
 
   static fun sa_dest_callee(nid: i32): i32 =
     let np = nd nid
-    let callee = np.proto
+    let callee = sa_known_fn nid
     if callee == NO_ID or np.tail != 0 or (np.juxt != 0 and np.n > 1) or np.n != fn_of(callee).nparams or fn_of(callee).vararg != 0 then
       return NO_ID
     end
-    if sa_ready callee == 0 or fn_of(callee).sa_builds == 0 then return NO_ID end
+    let cp = fn_of callee
+    if cp.upvs.len != i32 0 then
+      if cp.parent != L.sa_f or cp.self != NO_ID or sa_upvs_local cp == 0 then return NO_ID end
+      if nd(np.a).k != N_VAR and nd(np.a).k != N_FN then return NO_ID end
+    else if np.proto != callee then
+      return NO_ID
+    end end
+    if sa_ready callee == 0 or cp.sa_builds == 0 then return NO_ID end
     callee
   end
 
@@ -177,9 +343,22 @@ fun emit_lang_scope_alloc () = c.within do
       case(N_VAR, N_UPV, N_CONST, N_TEMP, N_DISCARD) do return end
       case N_FN:
         let pf = fn_of (np.proto)
-        for i in range(i32 0, pf.upvs.len) do
-          let u = ref (pf.upvs[i])
-          if u.in_local != 0 then sa_mark_var(u.src_var, SC_ESC, NO_ID, NO_ID, 0) end
+        if pf.upvs.len > i32 0 then
+          sa_site nid
+          let pf_ok = sa_ready (np.proto)
+          let clo_local = int (np.sa_gen == fn_of(L.sa_f).sa_gen and np.sa_esc == u8 0 and np.sa_ret == u8 0 and np.sa_out == u8 0)
+          for i in range(i32 0, pf.upvs.len) do
+            let u = ref (pf.upvs[i])
+            if u.is_self != 0 then
+              if pf_ok == 0 or int i >= 16 or pf.sa_uesc[i] != u8 0 then sa_set(ref (np.sa_esc)) end
+            else if clo_local == 0 or pf_ok == 0 or int i >= 16 or pf.sa_uesc[i] != u8 0 then
+              if u.in_local != 0 then
+                sa_mark_var(u.src_var, SC_ESC, NO_ID, NO_ID, 0)
+              else if u.src_idx >= 0 and u.src_idx < 16 and fn_of(L.sa_f).sa_un[u.src_idx] != NO_ID then
+                sa_mark(fn_of(L.sa_f).sa_un[u.src_idx], SC_ESC, NO_ID, NO_ID, 0)
+              end end
+            end end
+          end
         end
         return
       end
@@ -189,16 +368,109 @@ fun emit_lang_scope_alloc () = c.within do
         sa_walk_kids nid; return
       end
       case N_CALL:
+        if (np.juxt == 0 or np.n <= 1) then
+          if sa_is_root_getf(np.a, "grow") != 0 and np.n == 0 then
+            sa_site nid; np.sa_bi = u8 SABI_GROW_EMPTY; np.sa_ty = u8 SAK_GROW; return
+          end
+          if np.n == 1 and nd(np.a).k == N_GETF and sa_is_root_getf(nd(np.a).a, "grow") != 0 then
+            let gn = nd(np.a).name
+            var int gbi = 0
+            if strcmp(gn, "u8") == 0 then gbi = SABI_GROW_U8
+            else if strcmp(gn, "i32") == 0 then gbi = SABI_GROW_I32
+            else if strcmp(gn, "f64") == 0 then gbi = SABI_GROW_F64
+            else if strcmp(gn, "val") == 0 then gbi = SABI_GROW_VAL end end end end
+            if gbi != 0 then
+              sa_site nid; np.sa_bi = u8 gbi; np.sa_ty = u8 SAK_GROW
+              let k0 = L.kids[np.koff]
+              sa_walk k0
+              if np.sa_tc != u8 0 or sa_scalar_lit k0 == 0 then sa_esc k0 end
+              return
+            end
+          end
+          if (np.n == 1 or np.n == 2) and nd(np.a).k == N_GETF and strcmp(nd(np.a).name, "new") == 0 and sa_is_str_ns(nd(np.a).a) != 0 then
+            sa_site nid; np.sa_bi = u8 SABI_STR_NEW; np.sa_ty = u8 SAK_STR
+            if np.n == 2 then
+              let k1 = L.kids[np.koff + 1]
+              sa_walk k1
+              if np.sa_tc != u8 0 or sa_scalar_lit k1 == 0 then sa_esc k1 end
+            end
+            return
+          end
+          if np.n == 1 and sa_is_root_getf(np.a, "string") != 0 then
+            let k0 = L.kids[np.koff]
+            sa_walk k0
+            if np.sa_tc != u8 0 or (sa_expr_ty k0 != SAK_GROW and sa_expr_ty k0 != SAK_STR) then sa_esc k0 end
+            return
+          end
+          if np.n == 1 and sa_is_root_getf(np.a, "str") != 0 then
+            sa_site nid; np.sa_bi = u8 SABI_STR; np.sa_ty = u8 SAK_STR
+            let k0 = L.kids[np.koff]
+            sa_walk k0
+            if np.sa_tc != u8 0 or (sa_scalar_lit k0 == 0 and sa_expr_ty k0 != SAK_STR) then sa_esc k0 end
+            return
+          end
+          if np.n >= 1 and sa_recv_var_match(np.a, L.kids[np.koff]) != 0 then
+            let mn = nd(np.a).name
+            let r0 = L.kids[np.koff]
+            let rty = sa_expr_ty r0
+            var int sbi = 0
+            if strcmp(mn, "sub") == 0 and np.n == 3 then sbi = SABI_SUB
+            else if strcmp(mn, "tail") == 0 and np.n == 2 then sbi = SABI_TAIL
+            else if strcmp(mn, "lower") == 0 and np.n == 1 then sbi = SABI_LOWER
+            else if strcmp(mn, "upper") == 0 and np.n == 1 then sbi = SABI_UPPER end end end end
+            if sbi != 0 then
+              sa_site nid; np.sa_bi = u8 sbi; np.sa_ty = u8 SAK_STR
+              if np.sa_tc != u8 0 or rty != SAK_STR then sa_esc r0 end
+              for i in range(1, np.n) do
+                let ai = L.kids[np.koff + i]
+                if np.sa_tc != u8 0 or sa_scalar_lit ai == 0 then sa_esc ai end
+              end
+              sa_walk_kids nid; return
+            end
+            if np.sa_tc == u8 0 and rty == SAK_STR then
+              let no_esc_recv = int (strcmp(mn, "put") == 0 or strcmp(mn, "byte") == 0 or strcmp(mn, "slice") == 0 or
+                strcmp(mn, "clear") == 0 or strcmp(mn, "find") == 0 or strcmp(mn, "find_from") == 0 or
+                strcmp(mn, "starts_with") == 0 or strcmp(mn, "ends_with") == 0 or strcmp(mn, "hash") == 0 or
+                strcmp(mn, "to_int") == 0 or strcmp(mn, "cstr") == 0 or strcmp(mn, "pop") == 0)
+              if no_esc_recv != 0 then
+                let str_args_ok = int (strcmp(mn, "put") == 0 or strcmp(mn, "slice") == 0 or strcmp(mn, "find") == 0 or
+                  strcmp(mn, "find_from") == 0 or strcmp(mn, "starts_with") == 0 or strcmp(mn, "ends_with") == 0)
+                for i in range(1, np.n) do
+                  let ai = L.kids[np.koff + i]
+                  if sa_scalar_lit ai == 0 and not (str_args_ok != 0 and sa_expr_ty ai == SAK_STR) then sa_esc ai end
+                end
+                sa_walk_kids nid; return
+              end
+            end
+            if np.sa_tc == u8 0 and rty == SAK_GROW then
+              if strcmp(mn, "push") == 0 or strcmp(mn, "pop") == 0 or strcmp(mn, "clear") == 0 then
+                for i in range(1, np.n) do sa_esc(L.kids[np.koff + i]) end
+                sa_walk_kids nid; return
+              end
+            end
+          end
+        end
+        if np.n == 3 and sa_is_root_getf(np.a, "scope") != 0 then
+          sa_walk_kids nid; return
+        end
+        if np.sa_tc == u8 0 and
+           ((np.n == 1 and (sa_is_root_getf(np.a, "fields") != 0 or sa_is_root_getf(np.a, "arity") != 0)) or
+            (np.n == 2 and sa_is_root_getf(np.a, "same") != 0)) then
+          sa_walk_kids nid; return
+        end
         if sa_dest_callee nid != NO_ID then sa_site nid end
-        let callee = np.proto
-        let known = int (callee != NO_ID and np.tail == 0 and np.sa_tc == u8 0 and (np.juxt == 0 or np.n <= 1) and np.n <= fn_of(callee).nparams)
+        let callee = sa_known_fn nid
+        let known = int (callee != NO_ID and np.tail == 0 and np.sa_tc == u8 0 and (np.juxt == 0 or np.n <= 1) and
+                         np.n == fn_of(callee).nparams and fn_of(callee).vararg == 0)
         for i in range(0, np.n) do
           if known != 0 then sa_apply(L.kids[np.koff + i], SC_ARG, NO_ID, callee, i)
           else sa_esc(L.kids[np.koff + i]) end
         end
-        if nd(np.a).k != N_VAR or nd(np.a).vr == NO_ID or vr(nd(np.a).vr).kind != V_NONE then
-          sa_esc(np.a)
-        end
+        if np.sa_tc != u8 0 then sa_apply(np.a, SC_TCALL, NO_ID, NO_ID, 0) end
+        sa_walk_kids nid; return
+      end
+      case(N_IS, N_CHECK):
+        if sa_prim_type(np.b) == 0 then sa_esc(np.a) end
         sa_walk_kids nid; return
       end
       case N_GETF do sa_walk_kids nid; return end
@@ -211,11 +483,15 @@ fun emit_lang_scope_alloc () = c.within do
       case N_SETI do sa_esc(np.b); sa_esc(np.c_); sa_walk_kids nid; return end
       case N_PUSH do sa_esc(np.b); sa_walk_kids nid; return end
       case N_BIN:
-        if (np.op == B_EQ or np.op == B_NE) and (sa_scalar_lit (np.a) != 0 or sa_scalar_lit (np.b) != 0) then
+        if np.op == B_CONCAT then
+          sa_site nid; np.sa_bi = u8 SABI_CONCAT; np.sa_ty = u8 SAK_STR
+          if sa_scalar_lit (np.a) == 0 and sa_expr_ty (np.a) != SAK_STR then sa_esc(np.a) end
+          if sa_scalar_lit (np.b) == 0 and sa_expr_ty (np.b) != SAK_STR then sa_esc(np.b) end
+        else if (np.op == B_EQ or np.op == B_NE) and (sa_scalar_lit (np.a) != 0 or sa_scalar_lit (np.b) != 0) then
           nil
         else
           sa_esc(np.a); sa_esc(np.b)
-        end
+        end end
         sa_walk_kids nid; return
       end
       case(N_NOT, N_PRINT, N_IF, N_SEQ, N_AND, N_OR, N_TUPLE) do sa_walk_kids nid; return end
@@ -319,7 +595,12 @@ fun emit_lang_scope_alloc () = c.within do
       case N_IF do sa_tail(np.b); sa_tail(np.c_) end
       case(N_LETIN, N_MLETIN) do sa_tail(np.b) end
       case N_RETURN do if np.op != 1 then sa_tail(np.a) end end
-      case N_CALL do if fn_of(L.sa_f).ret_type == NO_ID and fn_of(L.sa_f).is_main == 0 then np.sa_tc = u8 1 end end
+      case N_CALL:
+        if fn_of(L.sa_f).ret_type == NO_ID and fn_of(L.sa_f).is_main == 0 and
+           not (np.n == 3 and sa_is_root_getf(np.a, "scope") != 0) then
+          np.sa_tc = u8 1
+        end
+      end
       default do nil end
     end
   end
@@ -331,7 +612,7 @@ fun emit_lang_scope_alloc () = c.within do
   end
 
   static fun sa_classify(nid: i32): void =
-    if nid == NO_ID or nd(nid).k == N_FN then return end
+    if nid == NO_ID then return end
     let np = nd nid
     let fp = fn_of (L.sa_f)
     if np.sa_gen == fp.sa_gen and np.sa_site != u8 0 then
@@ -339,7 +620,49 @@ fun emit_lang_scope_alloc () = c.within do
       if np.sa_k == u8 1 then fp.sa_need[np.sa_sc] = u8 1 end
       if np.sa_k == u8 2 then fp.sa_builds = 1 end
     end
+    if np.k == N_FN then return end
     each_child_id(nid, do(ch) sa_classify ch)
+  end
+
+  static fun sa_merge_ret(e: i32, ty: ptr int): void =
+    if e == NO_ID then ty[0] = -1; return end
+    let et = sa_expr_ty e
+    if et == SAK_NONE then ty[0] = -1
+    else if ty[0] == 0 then ty[0] = et
+    else if ty[0] > 0 and ty[0] != et then ty[0] = -1 end end end
+  end
+
+  static fun sa_scan_retty(nid: i32, is_tail: int, ty: ptr int): void =
+    if nid == NO_ID or ty[0] < 0 then return end
+    let np = nd nid
+    if np.k == N_FN then return end
+    if np.k == N_RETURN then
+      if np.op == 0 then sa_merge_ret(np.a, ty) end
+      return
+    end
+    if is_tail != 0 then
+      switch (np.k):
+        case N_SEQ do
+          for i in range(0, np.n - 1) do sa_scan_retty(L.kids[np.koff + i], 0, ty) end
+          if np.n > 0 then sa_scan_retty(L.kids[np.koff + np.n - 1], 1, ty) else ty[0] = -1 end
+          return
+        end
+        case(N_LETIN, N_MLETIN) do
+          sa_scan_retty(np.a, 0, ty); sa_scan_retty(np.b, 1, ty); return
+        end
+        case N_IF do
+          sa_scan_retty(np.a, 0, ty); sa_scan_retty(np.b, 1, ty)
+          if np.c_ != NO_ID then sa_scan_retty(np.c_, 1, ty) else ty[0] = -1 end
+          return
+        end
+        default do
+          each_child_id(nid, do(ch) sa_scan_retty(ch, 0, ty))
+          sa_merge_ret(nid, ty)
+          return
+        end
+      end
+    end
+    each_child_id(nid, do(ch) sa_scan_retty(ch, 0, ty))
   end
 
   static fun sa_analyze(f: i32): void =
@@ -349,6 +672,7 @@ fun emit_lang_scope_alloc () = c.within do
     L.sa_f = f; fp.sa_state = 1
     L.sa_ctr = L.sa_ctr + 1; fp.sa_gen = L.sa_ctr
     fp.sa_nsc = 1; fp.sa_scpar[1] = u8 0; fp.sa_builds = 0
+    fp.sa_ret_ty = u8 (select(sa_is_root_getf(fp.ret_type, "str") != 0, SAK_STR, select(sa_is_root_getf(fp.ret_type, "grow") != 0, SAK_GROW, SAK_NONE)))
     for i in range(0, 256) do fp.sa_need[i] = u8 0 end
     L.sa_cursc = 1
     sa_clear_tc(fp.body); sa_tail(fp.body)
@@ -360,7 +684,17 @@ fun emit_lang_scope_alloc () = c.within do
       pn.sa_gen = fp.sa_gen; pn.sa_site = u8 1; pn.sa_sc = 1
       pn.sa_esc = u8 0; pn.sa_ret = u8 0; pn.sa_out = u8 0
       vr(p).sa_gen = fp.sa_gen; vr(p).sa_sc = 1; vr(p).sa_head = NO_ID
+      vr(p).sa_ty = u8 (select(sa_is_root_getf(vr(p).type, "str") != 0, SAK_STR, select(sa_is_root_getf(vr(p).type, "grow") != 0, SAK_GROW, SAK_NONE)))
       if vr(p).kind != V_LOCAL or vr(p).boxed != 0 then pn.sa_esc = u8 1 else sa_add(p, fp.sa_pn[i]) end
+    end
+    let nu = select(int (fp.upvs.len) <= 16, int (fp.upvs.len), 16)
+    for i in range(0, nu) do
+      if fp.sa_un[i] == NO_ID then fp.sa_un[i] = mk(N_UNIT, fp.line) end
+      let un = nd (fp.sa_un[i])
+      un.sa_gen = fp.sa_gen; un.sa_site = u8 1; un.sa_sc = 1
+      un.sa_esc = u8 0; un.sa_ret = u8 0; un.sa_out = u8 0
+      let u = ref (fp.upvs[i])
+      if u.is_self == 0 and u.orig != NO_ID and vr(u.orig).boxed != 0 then un.sa_esc = u8 1 end
     end
     var int it = 0
     L.sa_changed = 1
@@ -372,6 +706,11 @@ fun emit_lang_scope_alloc () = c.within do
     end
     if fp.sa_state == 1 and L.sa_changed == 0 then
       sa_classify(fp.body)
+      if fp.sa_ret_ty == u8 SAK_NONE and fp.is_main == 0 then
+        var int rty = 0
+        sa_scan_retty(fp.body, 1, ref rty)
+        if rty == SAK_STR or rty == SAK_GROW then fp.sa_ret_ty = u8 rty end
+      end
       for i in range(0, fp.nparams) do
         var u8 esc = u8 1
         if i < 8 and fp.sa_pn[i] != NO_ID then
@@ -380,10 +719,16 @@ fun emit_lang_scope_alloc () = c.within do
         end
         fp.sa_pesc[i] = esc
       end
+      for i in range(0, 16) do fp.sa_uesc[i] = u8 1 end
+      for i in range(0, nu) do
+        let unp = nd (fp.sa_un[i])
+        if unp.sa_esc == u8 0 and unp.sa_ret == u8 0 and unp.sa_out == u8 0 then fp.sa_uesc[i] = u8 0 end
+      end
       fp.sa_state = 2
     else
       for i in range(0, 8) do fp.sa_pesc[i] = u8 1 end
-      fp.sa_builds = 0; fp.sa_gen = 0; fp.sa_state = 3
+      for i in range(0, 16) do fp.sa_uesc[i] = u8 1 end
+      fp.sa_builds = 0; fp.sa_ret_ty = u8 0; fp.sa_gen = 0; fp.sa_state = 3
     end
     L.sa_f = sf; L.sa_cursc = ssc; L.sa_changed = sch
   end
@@ -399,7 +744,8 @@ fun emit_lang_scope_alloc () = c.within do
     let op = fn_of o
     if d == 0 then return o end
     if op.sa_ver[d] != NO_ID then return op.sa_ver[d] end
-    if op.src == NO_ID or op.upvs.len != i32 0 or op.vararg != 0 or op.over_last != NO_ID or op.is_main != 0 then return NO_ID end
+    if op.src == NO_ID or op.vararg != 0 or op.over_last != NO_ID or op.is_main != 0 then return NO_ID end
+    if op.upvs.len != i32 0 and (op.parent != L.sa_f or op.self != NO_ID or sa_upvs_local op == 0) then return NO_ID end
     let l = new_fn (op.name)
     let lp = fn_of l
     lp.file = op.file; lp.line = op.line; lp.done = 1
@@ -430,11 +776,25 @@ fun emit_lang_scope_alloc () = c.within do
   static fun sa_rewrite(nid: i32): void =
     if nid == NO_ID or nd(nid).k == N_FN then return end
     let np = nd nid
-    if np.k == N_CALL and np.sa_gen == fn_of(L.sa_f).sa_gen and np.sa_site != u8 0 and np.proto != NO_ID then
-      let d = select(np.sa_k == u8 1, sa_tstack (L.sa_f) + 1, select(np.sa_k == u8 2, fn_of(L.sa_f).sa_D, 0))
-      let ver = sa_version(np.proto, d)
-      if ver == NO_ID then np.sa_k = u8 0
-      else if ver != np.proto then np.proto = ver; np.a = fn_ref(ver, np.line) end end
+    if np.k == N_CALL and np.sa_gen == fn_of(L.sa_f).sa_gen and np.sa_site != u8 0 and np.sa_bi == u8 0 then
+      let callee = sa_dest_callee nid
+      if callee != NO_ID then
+        let d = select(np.sa_k == u8 1, sa_tstack (L.sa_f) + 1, select(np.sa_k == u8 2, fn_of(L.sa_f).sa_D, 0))
+        let ver = sa_version(callee, d)
+        if ver == NO_ID then np.sa_k = u8 0
+        else if ver != callee then
+          if fn_of(ver).upvs.len == i32 0 then
+            np.proto = ver; np.a = fn_ref(ver, np.line)
+          else
+            let fn_nd = mk(N_FN, np.line)
+            nd(fn_nd).proto = ver
+            nd(fn_nd).sa_gen = fn_of(L.sa_f).sa_gen; nd(fn_nd).sa_site = u8 1
+            nd(fn_nd).sa_k = u8 1; nd(fn_nd).sa_sc = np.sa_sc
+            fn_of(L.sa_f).sa_need[np.sa_sc] = u8 1
+            np.proto = NO_ID; np.a = fn_nd
+          end
+        end end
+      end
     end
     each_child_id(nid, do(ch) sa_rewrite ch)
   end

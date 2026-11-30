@@ -30,9 +30,10 @@ c.unit shape = do
     isc = u8
   ]
   struct ShapeDesc = [
-    field_off = u32,
-    nfields   = u32,
-    meta      = ptr ObjTable
+    field_off  = u32,
+    nfields    = u32,
+    meta       = ptr ObjTable,
+    meta_actor = u8
   ]
   struct MetaKey = [
     shape = u32,
@@ -90,9 +91,10 @@ c.unit shape = do
       if shapes == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
       shape_fields = (ptr ShapeField) (mmap(null, usize MAX_SHAPE_FIELDS * sizeof ShapeField, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0))
       if shape_fields == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
-      shapes[0].field_off = 0
-      shapes[0].nfields   = 0
-      shapes[0].meta      = null
+      shapes[0].field_off  = 0
+      shapes[0].nfields    = 0
+      shapes[0].meta       = null
+      shapes[0].meta_actor = 0
       ttab = map_on HEAP TransMap 256
       ctab = map_on HEAP TransMap 64
       mtab = map_on HEAP MetaMap 64
@@ -125,9 +127,10 @@ c.unit shape = do
     nf.tag = u8 tagv
     nf.isc = u8 icv
     let s = ref (shapes[nshapes])
-    s.field_off = off
-    s.nfields   = n + u32 1
-    s.meta      = par.meta
+    s.field_off  = off
+    s.nfields    = n + u32 1
+    s.meta       = par.meta
+    s.meta_actor = par.meta_actor
     let id = nshapes
     atomic.store_rel(nshapes, id + u32 1)
     id
@@ -161,7 +164,7 @@ c.unit shape = do
     ensure_root_locked ()
     let tag = val_tag vv
     var u32 res = u32 0
-    if tag != TG_CLOSURE and tag != TG_ACTOR and not (symv == SYM_AT_GET and tag == TG_TABLE) then
+    if g_is_actor != u8 0 or (tag != TG_CLOSURE and tag != TG_ACTOR and not (symv == SYM_AT_GET and tag == TG_TABLE)) then
       res = shape_child_locked shv symv tag
     else
       let key = tkey shv symv tag
@@ -230,9 +233,10 @@ c.unit shape = do
           memcpy(ref (shape_fields[off]), ref (shape_fields[par.field_off]), sizeof ShapeField * usize n)
         end
         let s = ref (shapes[nshapes])
-        s.field_off = off
-        s.nfields   = n
-        s.meta      = mv
+        s.field_off  = off
+        s.nfields    = n
+        s.meta       = mv
+        s.meta_actor = u8 (select(mv != null and gc_is_thread_local (ref (mv.h)) != 0, 1, 0))
         let id = nshapes
         atomic.store_rel(nshapes, id + u32 1)
         mtab:put(mk, id)
@@ -284,7 +288,7 @@ c.unit shape = do
     let ns = atomic.load_acq nshapes
     for i in range(u32 0, ns) do
       let s = ref (shapes[i])
-      if s.meta != null then visit (mk_ptr (s.meta)) end
+      if s.meta != null and s.meta_actor == u8 0 then visit (mk_ptr (s.meta)) end
       let off = s.field_off
       for j in range(u32 0, s.nfields) do
         let f = ref (shape_fields[off + j])

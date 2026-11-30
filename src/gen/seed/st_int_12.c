@@ -449,37 +449,48 @@ Val VM_CC ih_GUARD_PROTO_P__t2(VM_IARGS) {
 #define BAIL() do { ip = (const uint64_t*)ip[2]; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 #define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 Val VM_CC ih_GUARD_ARITY__r0(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r0))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r0))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__r1(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r1))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r1))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__r2(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r2))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r2))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__r3(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r3))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r3))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__r4(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r4))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r4))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__r5(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r5))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r5))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__r6(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(r6))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(r6))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__r7(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(g_r7))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(g_r7))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__t0(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t0))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__t1(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t1))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t1))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 Val VM_CC ih_GUARD_ARITY__t2(VM_IARGS) {
-  if (((ProtoHead*)((ObjClosure*)AS_PTR(t2))->proto)->nargs != (uint8_t)AU) BAIL(); NEXT();
+  ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR(t2))->proto;
+  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -10337,6 +10348,41 @@ Val VM_CC ih_GENERIC_SETF__t2__t1(VM_IARGS) {
 }
 Val VM_CC ih_GENERIC_SETF__t2__t2(VM_IARGS) {
   SPILL; vm_setf(AU, regs, 10, 10, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); RELOAD; NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+#define NEXT() do { ip += 5; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define HOLE_A ((char*)(uintptr_t)ip[1])
+#define HOLE_B ((char*)(uintptr_t)ip[2])
+#define HOLE_C ((char*)(uintptr_t)ip[3])
+#define A32 ((int32_t)ip[1])
+#define AU ((uint32_t)ip[1])
+#define B32 ((int32_t)ip[2])
+#define BU ((uint32_t)ip[2])
+#define C32 ((int32_t)ip[3])
+#define CU ((uint32_t)ip[3])
+#define K64() ((uint64_t)ip[4])
+#define K64B() ((uint64_t)0)
+#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() 0
+#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+Val VM_CC ih_CALL_CFUNC(VM_IARGS) {
+  SPILL; r0 = vm_call_cfunc((void*)K64(), AU & 255u, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, AU >> 8); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT
