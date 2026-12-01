@@ -1,0 +1,142 @@
+-- t114: lib/lbbv — a guest machine described by its semantics, compiled version by version
+-- The guest from examples/lbbv.qz (count primes by trial division), run through the library:
+-- results must match a plain interpreter, and LBBV must settle the inner loop into a self-loop.
+
+import lib.lbbv
+
+-- the guest instruction set: a closed set, each variant carrying its operands
+union Ins = [
+  LI   = [int, int],          -- r, k        r = k
+  ADDI = [int, int],          -- r, k        r = r + k
+  MUL  = [int, int, int],     -- d, x, y     d = x * y
+  MOD  = [int, int, int],     -- d, x, y     d = x % y
+  JGEI = [int, int, int],     -- x, k, t     if x >= k goto t
+  JGT  = [int, int, int],     -- x, y, t     if x > y goto t
+  JZ   = [int, int],          -- x, t        if x == 0 goto t
+  JMP  = int,                 -- t           goto t
+  HALT = int                  -- r           result is r
+]
+
+-- count primes below `limit` by trial division; registers: n=0, cnt=1, d=2, t=3
+fun program limit =
+  let p = grow ()
+  p:push (Ins.LI(0, 2))            --  0  n = 2
+  p:push (Ins.LI(1, 0))            --  1  cnt = 0
+  p:push (Ins.JGEI(0, limit, 13))  --  2  loop_n: if n >= limit goto done
+  p:push (Ins.LI(2, 2))            --  3  d = 2
+  p:push (Ins.MUL(3, 2, 2))        --  4  loop_d: t = d * d
+  p:push (Ins.JGT(3, 0, 10))       --  5  if t > n goto prime
+  p:push (Ins.MOD(3, 0, 2))        --  6  t = n % d
+  p:push (Ins.JZ(3, 11))           --  7  if t == 0 goto next
+  p:push (Ins.ADDI(2, 1))          --  8  d = d + 1
+  p:push (Ins.JMP 4)               --  9  goto loop_d
+  p:push (Ins.ADDI(1, 1))          -- 10  prime: cnt = cnt + 1
+  p:push (Ins.ADDI(0, 1))          -- 11  next: n = n + 1
+  p:push (Ins.JMP 2)               -- 12  goto loop_n
+  p:push (Ins.HALT 1)              -- 13  done
+  p
+end
+
+-- the guest semantics as a translator: fold what is known, emit what is not
+fun guest_semantics prog = do
+  prog[pc] def
+    fun LI(r, k) =
+      const(r, k)
+      advance ()
+    end
+    fun ADDI(r, k) =
+      if known r then const(r, (value r) + k) else compute(r, operand r .. " + " .. str k) end
+      advance ()
+    end
+    fun MUL(d, x, y) =
+      if known x and known y then const(d, (value x) * (value y)) else compute(d, operand x .. " * " .. operand y) end
+      advance ()
+    end
+    fun MOD(d, x, y) =
+      if known x and known y then const(d, (value x) % (value y)) else compute(d, operand x .. " % " .. operand y) end
+      advance ()
+    end
+    fun JGEI(x, k, t) =
+      if known x then jump (if (value x) >= k then t else pc + 1 end)
+      else
+        branch(operand x .. " >= " .. str k, t)
+        advance ()
+      end
+    end
+    fun JGT(x, y, t) =
+      if known x and known y then jump (if (value x) > (value y) then t else pc + 1 end)
+      else
+        branch(operand x .. " > " .. operand y, t)
+        advance ()
+      end
+    end
+    fun JZ(x, t) =
+      if known x then jump (if (value x) == 0 then t else pc + 1 end)
+      else
+        branch(operand x .. " == 0", t)
+        advance ()
+      end
+    end
+    fun JMP t = jump t
+    fun HALT r = halt (operand r)
+  end
+end
+
+-- the same semantics, interpreted: the union applied once per instruction, then closures run
+fun interpret prog =
+  let reg = grow.i32 5
+  let code = grow ()
+  var i = 0
+  for i < prog.len:
+    let at = i
+    code:push (prog[at] def
+      fun LI(r, k) = fun () do
+        reg[r] = k
+        at + 1
+      end
+      fun ADDI(r, k) = fun () do
+        reg[r] = reg[r] + k
+        at + 1
+      end
+      fun MUL(d, x, y) = fun () do
+        reg[d] = reg[x] * reg[y]
+        at + 1
+      end
+      fun MOD(d, x, y) = fun () do
+        reg[d] = reg[x] % reg[y]
+        at + 1
+      end
+      fun JGEI(x, k, t) = fun () do if reg[x] >= k then t else at + 1 end end
+      fun JGT(x, y, t)  = fun () do if reg[x] > reg[y] then t else at + 1 end end
+      fun JZ(x, t)      = fun () do if reg[x] == 0 then t else at + 1 end end
+      fun JMP t         = fun () do t end
+      fun HALT r        = fun () do
+        reg[4] = reg[r]
+        -1
+      end
+    end)
+    i = i + 1
+  end
+  var pc = 0
+  for pc >= 0:
+    pc = (code[pc]) ()
+  end
+  reg[4]
+end
+
+for limit in [100, 3000]:
+  let p = program limit
+  let m = lbbv.machine 4 (guest_semantics p)
+  let run = m.entry 0
+  let first = run(0, 0, 0, 0)
+  let again = run(0, 0, 0, 0)
+  print ("limit " .. str limit .. ": interpreter " .. str (interpret p) .. ", lbbv " .. str first .. " then " .. str again)
+  print ("  versions " .. str (m.stats.versions) .. ", self-loops " .. str (m.stats.self_loops) .. ", fused " .. str (m.stats.fused) ..
+         ", generic inner loop: " .. str (m.sources["6"] != nil))
+end
+
+let m0 = lbbv.nofuse:
+  machine 4 (guest_semantics (program 3000))
+end
+print ("no fusion: " .. str ((m0.entry 0)(0, 0, 0, 0)) .. " primes, " .. str (m0.stats.versions) .. " versions, fused " .. str (m0.stats.fused))
+print "done"

@@ -208,6 +208,8 @@ void asm_fn_rewind(int fid, int mark);
 void asm_fn_op(int fid, int op, int32_t a);
 void asm_fn_op_raw(int fid, int op, int32_t a, int line);
 void asm_fn_opr(int fid, int op, int reg, int32_t a);
+void asm_lock(void);
+void asm_unlock(void *p);
 void asm_fn_jmp(int fid, int op, int lbl);
 void asm_fn_jmp_name(int fid, int op, const char *lbl);
 void asm_fn_bind(int fid, int lbl);
@@ -270,6 +272,8 @@ static FnSrcs g_fns = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
 static MetaObjs g_meta_objs = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
 static ProtoPool g_proto_pool = { .pages = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .len = 0, .stk = -1 };
 static pthread_mutex_t g_proto_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_asm_mu = PTHREAD_MUTEX_INITIALIZER;
+static __thread int t_asm_depth = 0;
 static const char *g_path = NULL;
 static uint16_t g_file_id = (uint16_t)0;
 static int g_line = 0;
@@ -277,6 +281,8 @@ static uint64_t g_span = (uint64_t)0;
 static uint64_t g_gen_span = (uint64_t)0;
 static int g_begun = 0;
 static int32_t g_base_nprotos = (int32_t)0;
+static uint8_t g_base_vararg = (uint8_t)0;
+#include "prelude_gen.h"
 static SavedBcUnit g_saved_units[4] = {0};
 static int g_nsaved_units = 0;
 static inline size_t cstk_used_id(int id) {
@@ -951,7 +957,7 @@ void asm_begin(const char *path) {
     P.has_meta = (uint8_t)0;
     P.has_meta_root = (uint8_t)0;
     P.upv_immutable = (uint8_t)1;
-    P.has_vararg = (uint8_t)0;
+    P.has_vararg = g_base_vararg;
     P.nsyms = sym_count();
     P.protos = g_protos.data;
     P.nprotos = (int)g_protos.len;
@@ -1038,6 +1044,102 @@ void asm_begin(const char *path) {
   P.gonce = g_gonce.data;
   P.nglobals = (uint32_t)g_gnames.len;
   g_prog = &P;
+  if (getenv("QUARTZ_NO_PRELUDE") == NULL) {
+    asm_prelude(qz_prelude_qasm);
+    for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+      FnSrc *f = &g_fns.data[i];
+      PbItems_free(&f->items);
+      Labels_free(&f->labels);
+      Ints_free(&f->lbl_item);
+      Lits_free(&f->lits);
+      Ints_free(&f->nmap);
+      if (f->loc_dbg != NULL) {
+        free(f->loc_dbg);
+        f->loc_dbg = NULL;
+      }
+    }
+    g_fns.len = (int32_t)0;
+    for (int32_t i = (int32_t)1; i < g_gnames.len; i++) {
+      free(g_gnames.data[i]);
+      g_globals[i] = V_NIL;
+    }
+    CStrs_trunc(&g_gnames, (int32_t)(int32_t)1);
+    U8Vec_trunc(&g_gconst, (int32_t)(int32_t)1);
+    U8Vec_trunc(&g_gonce, (int32_t)(int32_t)1);
+    g_base_vararg = P.has_vararg;
+    if (P.upv_immutable == (uint8_t)0) {
+      die("prelude: a prelude function mutates upvalues");
+    }
+    P.entry = NULL;
+    P.has_meta = (uint8_t)0;
+    P.has_meta_root = (uint8_t)0;
+    g_path = path;
+    g_file_id = src_intern_path(path);
+    g_line = 0;
+    g_meta_objs.len = (int32_t)0;
+    ObjHeader *hv_1 = (ObjHeader *)root;
+    uint32_t sv_1 = (uint32_t)0;
+    int idx_1 = asm_meta_obj_find(hv_1);
+    if (idx_1 < 0) {
+      MetaObj m = { .h = hv_1, .parent = -1, .sym = sv_1, .shape0 = (hv_1->type == (uint8_t)OBJ_TABLE) ? hv_1->aux : (uint32_t)0 };
+      MetaObjs_push(&g_meta_objs, m);
+    }
+    int qi_1 = 0;
+    while (qi_1 < (int)g_meta_objs.len) {
+      ObjHeader *h = g_meta_objs.data[qi_1].h;
+      if (h->type == (uint8_t)OBJ_TABLE) {
+        ObjTable *t = (ObjTable *)h;
+        uint32_t sh = t->h.aux;
+        for (uint32_t i = (uint32_t)0; i < shape_nfields(sh); i++) {
+          Val v = (i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE];
+          if (IS_PTR(v) && !(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8))) {
+            ObjHeader *hv_2 = (ObjHeader *)AS_PTR(v);
+            int pv = qi_1;
+            uint32_t sv_2 = shape_field_sym(sh, (int)i);
+            int idx_2 = asm_meta_obj_find(hv_2);
+            if (idx_2 < 0) {
+              MetaObj m = { .h = hv_2, .parent = pv, .sym = sv_2, .shape0 = (hv_2->type == (uint8_t)OBJ_TABLE) ? hv_2->aux : (uint32_t)0 };
+              MetaObjs_push(&g_meta_objs, m);
+            }
+          }
+        }
+        ObjTable *mt = shape_meta(sh);
+        if (mt != NULL) {
+          ObjHeader *hv_2 = (ObjHeader *)mt;
+          int pv = qi_1;
+          uint32_t sv_2 = SYM_META;
+          int idx_2 = asm_meta_obj_find(hv_2);
+          if (idx_2 < 0) {
+            MetaObj m = { .h = hv_2, .parent = pv, .sym = sv_2, .shape0 = (hv_2->type == (uint8_t)OBJ_TABLE) ? hv_2->aux : (uint32_t)0 };
+            MetaObjs_push(&g_meta_objs, m);
+          }
+        }
+      } else {
+        if (h->type == (uint8_t)OBJ_GROW) {
+          ObjGrow *g = (ObjGrow *)h;
+          if (g->meta != NULL) {
+            ObjHeader *hv_2 = (ObjHeader *)g->meta;
+            int pv = qi_1;
+            uint32_t sv_2 = SYM_META;
+            int idx_2 = asm_meta_obj_find(hv_2);
+            if (idx_2 < 0) {
+              MetaObj m = { .h = hv_2, .parent = pv, .sym = sv_2, .shape0 = (hv_2->type == (uint8_t)OBJ_TABLE) ? hv_2->aux : (uint32_t)0 };
+              MetaObjs_push(&g_meta_objs, m);
+            }
+          }
+        }
+      }
+      qi_1 = qi_1 + 1;
+    }
+    g_base_nprotos = g_protos.len;
+    P.nsyms = sym_count();
+    P.protos = g_protos.data;
+    P.nprotos = (int)g_protos.len;
+    P.gnames = g_gnames.data;
+    P.gconst = g_gconst.data;
+    P.gonce = g_gonce.data;
+    P.nglobals = (uint32_t)g_gnames.len;
+  }
 }
 
 void asm_push_unit(void) {
@@ -1095,6 +1197,7 @@ void asm_push_unit(void) {
   g_gen_span = (uint64_t)0;
   g_begun = 1;
   P.upv_immutable = (uint8_t)1;
+  P.has_vararg = g_base_vararg;
   P.nsyms = sym_count();
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
@@ -1507,6 +1610,21 @@ void asm_fn_opr(int fid, int op, int reg, int32_t a) {
   }
   fv->nlend = 0;
   PbItems_push(&fv->items, it);
+}
+
+void asm_lock(void) {
+  if (t_asm_depth == 0) {
+    pthread_mutex_lock(&g_asm_mu);
+  }
+  t_asm_depth = t_asm_depth + 1;
+}
+
+void asm_unlock(void *p) {
+  (void)p;
+  t_asm_depth = t_asm_depth - 1;
+  if (t_asm_depth == 0) {
+    pthread_mutex_unlock(&g_asm_mu);
+  }
 }
 
 void asm_fn_jmp(int fid, int op, int lbl) {

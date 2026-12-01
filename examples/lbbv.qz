@@ -1,0 +1,383 @@
+-- lbbv.qz — Lazy Basic Block Versioning, built from scratch in ~250 lines of Quartz
+--
+-- A small course in one runnable file. We write a tiny guest machine, an interpreter for it, then a
+-- real LBBV compiler that turns guest code into Quartz source, version by version, and compiles each
+-- version with `@loadstring`. The host (Quartz's own LBBV + copy-and-patch JIT) turns those strings
+-- into machine code, so the guest ends up running close to hand-written Quartz.
+--
+--   Lesson 1  the guest machine and its interpreter       (the cost LBBV removes)
+--   Lesson 2  contexts: what is known at a program point   (facts about registers)
+--   Lesson 3  versions: one compiled block per (pc, context), created lazily, capped
+--   Lesson 4  translating one block: fold what is known, emit what is not, decide branches
+--   Lesson 5  exits: stubs that compile their target on first use and patch themselves
+--   Lesson 6  placement: emit a fall-through version inline (optional, `FUSE`)
+--   Lesson 7  run, compare, and read the generated versions
+--
+-- No profiling, no counters, no "hot code": every path is compiled the first time it runs, once per
+-- context, so every run builds exactly the same versions.
+--
+-- Try:
+--   ./quartz examples/lbbv.qz                 -- count primes below 30000 three ways
+--   ./quartz examples/lbbv.qz 30000 show      -- also print every version LBBV generated
+--   ./quartz examples/lbbv.qz 30000 nofuse    -- pure block-per-closure versions (Lesson 6 off)
+
+let LIMIT = if @.args.len >= 1 then (@.args[0]):to_int () else 30000 end
+let SHOW = @.args.len >= 2 and @.args[1] == "show"
+let FUSE = not (@.args.len >= 2 and @.args[1] == "nofuse")
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Lesson 1 — the guest machine and its interpreter
+-- ════════════════════════════════════════════════════════════════════════════
+-- Four integer registers and nine instructions. The instruction set is a closed set, so it is a
+-- `union`; each variant carries its operands, and code dispatches on it by application (`ins def
+-- fun LI(r, k) = ... end`) — no opcode numbers, no if/else chains.
+
+union Ins = [
+  LI   = [int, int],          -- r, k        r = k
+  ADDI = [int, int],          -- r, k        r = r + k
+  MUL  = [int, int, int],     -- d, x, y     d = x * y
+  MOD  = [int, int, int],     -- d, x, y     d = x % y
+  JGEI = [int, int, int],     -- x, k, t     if x >= k goto t
+  JGT  = [int, int, int],     -- x, y, t     if x > y goto t
+  JZ   = [int, int],          -- x, t        if x == 0 goto t
+  JMP  = int,                 -- t           goto t
+  HALT = int                  -- r           stop, result is r
+]
+
+let NREG = 4
+
+-- The guest program: count primes below LIMIT by trial division. Registers: n=0, cnt=1, d=2, t=3.
+let PROG = grow ()
+PROG:push (Ins.LI(0, 2))            --  0  n = 2
+PROG:push (Ins.LI(1, 0))            --  1  cnt = 0
+PROG:push (Ins.JGEI(0, LIMIT, 13))  --  2  loop_n: if n >= LIMIT goto done
+PROG:push (Ins.LI(2, 2))            --  3  d = 2
+PROG:push (Ins.MUL(3, 2, 2))        --  4  loop_d: t = d * d
+PROG:push (Ins.JGT(3, 0, 10))       --  5  if t > n goto prime
+PROG:push (Ins.MOD(3, 0, 2))        --  6  t = n % d
+PROG:push (Ins.JZ(3, 11))           --  7  if t == 0 goto next
+PROG:push (Ins.ADDI(2, 1))          --  8  d = d + 1
+PROG:push (Ins.JMP 4)               --  9  goto loop_d
+PROG:push (Ins.ADDI(1, 1))          -- 10  prime: cnt = cnt + 1
+PROG:push (Ins.ADDI(0, 1))          -- 11  next: n = n + 1
+PROG:push (Ins.JMP 2)               -- 12  goto loop_n
+PROG:push (Ins.HALT 1)              -- 13  done: result is cnt
+
+-- An interpreter pays, on every executed instruction, for dispatching it and for reading and writing
+-- registers through an array. Here the union is applied once per instruction, at load, turning the
+-- program into one closure per instruction ("closure compilation"); the run loop then only calls
+-- closures. (Applying the union inside the run loop would rebuild its handler table on every step.)
+fun decode reg =
+  let code = grow ()
+  var i = 0
+  for i < PROG.len:
+    let at = i
+    code:push (PROG[at] def
+      fun LI(r, k) = fun () do
+        reg[r] = k
+        at + 1
+      end
+      fun ADDI(r, k) = fun () do
+        reg[r] = reg[r] + k
+        at + 1
+      end
+      fun MUL(d, x, y) = fun () do
+        reg[d] = reg[x] * reg[y]
+        at + 1
+      end
+      fun MOD(d, x, y) = fun () do
+        reg[d] = reg[x] % reg[y]
+        at + 1
+      end
+      fun JGEI(x, k, t) = fun () do if reg[x] >= k then t else at + 1 end end
+      fun JGT(x, y, t)  = fun () do if reg[x] > reg[y] then t else at + 1 end end
+      fun JZ(x, t)      = fun () do if reg[x] == 0 then t else at + 1 end end
+      fun JMP t         = fun () do t end
+      fun HALT r        = fun () do
+        reg[NREG] = reg[r]          -- the spare register after the guest's four holds the result
+        -1
+      end
+    end)
+    i = i + 1
+  end
+  code
+end
+
+fun interpret () =
+  let reg = grow.i32 (NREG + 1)
+  let code = decode reg
+  var pc = 0
+  for pc >= 0:
+    pc = (code[pc]) ()
+  end
+  reg[NREG]
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Lesson 2 — contexts
+-- ════════════════════════════════════════════════════════════════════════════
+-- A context records what is known about each register at a program point. Here a fact is "this
+-- register holds this constant" (classic LBBV uses type tags; any small set of facts works the same
+-- way — Quartz's own JIT tracks types and shapes). A context is two arrays: known[r] and val[r].
+
+fun ctx_new () = [ known = grow.i32 NREG, val = grow.i32 NREG ]
+
+fun ctx_copy x =
+  let y = ctx_new ()
+  var r = 0
+  for r < NREG:
+    y.known[r] = x.known[r]
+    y.val[r] = x.val[r]
+    r = r + 1
+  end
+  y
+end
+
+-- The version key: the pc plus every known fact, e.g. "4|2=3" means "pc 4, with d known to be 3".
+fun key_of(pc, x) =
+  let k = string:new
+  k:put (str pc)
+  var r = 0
+  for r < NREG:
+    if x.known[r] != 0 then k:put ("|" .. str r .. "=" .. str (x.val[r])) end
+    r = r + 1
+  end
+  k
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Lesson 3 — versions
+-- ════════════════════════════════════════════════════════════════════════════
+-- A version is the block starting at `pc`, compiled for one context. Versions are created lazily —
+-- only when execution first reaches (pc, context) — and stored by key. Without a limit, a context
+-- that keeps changing (d = 2, 3, 4, ...) would create a version per value, so each pc gets at most
+-- CAP specialized versions; after that, new arrivals use the generic context (nothing known).
+
+let CAP = 3
+let VERSIONS = []                    -- key -> compiled closure
+let SOURCES = []                     -- key -> generated Quartz source (for `show`)
+let ORDER = grow ()                  -- keys in creation order
+let PER_PC = grow.i32 64             -- versions created per pc
+let STATS = [ exits = 0, linked = 0, self_loops = 0, fused = 0, bytes = 0 ]
+
+-- The key a jump to (pc, x) will use: the exact version if it exists, the generic one once the cap is hit.
+fun resolve(pc, x) =
+  let k = key_of(pc, x)
+  if VERSIONS[k] != nil or PER_PC[pc] < CAP then k else key_of(pc, ctx_new ()) end
+end
+
+let LBBV = [ version = nil ]         -- filled in after `translate` (they refer to each other)
+
+LBBV.version = fun (pc, x) do
+  var cx = x
+  if VERSIONS[key_of(pc, x)] == nil and PER_PC[pc] >= CAP then cx = ctx_new () end
+  let k = key_of(pc, cx)
+  var clo = VERSIONS[k]
+  if clo == nil then
+    clo = translate(pc, cx)
+    VERSIONS[k] = clo
+    ORDER:push k
+    PER_PC[pc] = PER_PC[pc] + 1
+  end
+  clo
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Lesson 4 — translating one block
+-- ════════════════════════════════════════════════════════════════════════════
+-- Walk the block's instructions with the context in hand:
+--   * an instruction whose inputs are all known is computed now, at translation time — no code;
+--   * otherwise it becomes one line of Quartz, and its result becomes unknown;
+--   * a branch whose condition the context decides loses its test: we go straight to one successor.
+-- Every version is a Quartz function `blk(g0, g1, g2, g3)` over the four guest registers, so the
+-- registers live in host registers r0..r3, and every exit is a tail call.
+
+fun translate(pc0, entry) =
+  let x = ctx_copy entry
+  let self_key = key_of(pc0, entry)
+  let name = grow ()                 -- the Quartz expression holding each unknown register
+  var r = 0
+  for r < NREG:
+    name:push ("g" .. str r)
+    r = r + 1
+  end
+  let src = string:new
+  src:put "fun blk(g0, g1, g2, g3) =\n"
+  let env = []                       -- exit cells, visible to the generated code by name
+  var nexit = 0
+  var ntmp = 0
+  var nfused = 0
+
+  fun opnd q = if x.known[q] != 0 then str (x.val[q]) else name[q] end
+  fun args () = "(" .. opnd 0 .. ", " .. opnd 1 .. ", " .. opnd 2 .. ", " .. opnd 3 .. ")"
+  fun assign(q, expr) =
+    ntmp = ntmp + 1
+    let nm = "v" .. str ntmp
+    src:put ("  let " .. nm .. " = " .. expr .. "\n")
+    name[q] = nm
+    x.known[q] = 0
+  end
+
+  -- Lesson 5 — exits. A jump to (tpc, context) becomes, in order of preference:
+  --   * `blk(...)`   when it targets this very version: a self tail call, i.e. a loop;
+  --   * a direct link when the target version already exists;
+  --   * a stub cell: its function compiles the target on first call, then patches the cell so every
+  --     later jump goes straight to the compiled version.
+  fun exit_to tpc =
+    let k = resolve(tpc, x)
+    if k == self_key then
+      STATS.self_loops = STATS.self_loops + 1
+      return "blk" .. args ()
+    end
+    let cell = [ f = VERSIONS[k] ]
+    if cell.f != nil then
+      STATS.linked = STATS.linked + 1
+    else
+      let cx = ctx_copy x
+      cell.f = fun (a0, a1, a2, a3) do
+        let target = LBBV.version(tpc, cx)
+        cell.f = target              -- patch: next time, no stub
+        target(a0, a1, a2, a3)
+      end
+    end
+    let cname = "X" .. str nexit
+    env[cname] = cell
+    nexit = nexit + 1
+    STATS.exits = STATS.exits + 1
+    cname .. ".f" .. args ()
+  end
+
+  -- Lesson 6 — placement. A real LBBV compiler lays a successor version right after its
+  -- predecessor so falling through costs nothing. A Quartz closure cannot be entered in the middle,
+  -- so we get the same effect by translating the successor inline when it does not exist yet. The
+  -- inline copy is still "the block at tpc in this context"; it just lives inside this closure.
+  fun can_fuse tpc = FUSE and nfused < 16 and VERSIONS[resolve(tpc, x)] == nil and resolve(tpc, x) != self_key
+
+  -- a block boundary: continue translating the successor inline (Lesson 6), or emit the exit
+  fun leave tpc =
+    if can_fuse tpc then
+      nfused = nfused + 1
+      STATS.fused = STATS.fused + 1
+      tpc
+    else
+      src:put ("  " .. exit_to tpc .. "\n")
+      -1
+    end
+  end
+  -- a branch the context cannot decide: test at run time, leave for `taken`, fall through to `fall`
+  fun test_and_leave(test, taken, fall) =
+    src:put ("  if " .. test .. " then return " .. exit_to taken .. " end\n")
+    leave fall
+  end
+
+  -- each instruction returns the next pc to translate in this closure, or -1 when the block ends
+  var pc = pc0
+  for pc >= 0:
+    pc = PROG[pc] def
+      fun LI(r, k) =
+        x.known[r] = 1
+        x.val[r] = k
+        pc + 1
+      end
+      fun ADDI(r, k) =
+        if x.known[r] != 0 then x.val[r] = x.val[r] + k else assign(r, name[r] .. " + " .. str k) end
+        pc + 1
+      end
+      fun MUL(d, p, q) =
+        if x.known[p] != 0 and x.known[q] != 0 then
+          x.val[d] = x.val[p] * x.val[q]
+          x.known[d] = 1
+        else
+          assign(d, opnd p .. " * " .. opnd q)
+        end
+        pc + 1
+      end
+      fun MOD(d, p, q) =
+        if x.known[p] != 0 and x.known[q] != 0 then
+          x.val[d] = x.val[p] % x.val[q]
+          x.known[d] = 1
+        else
+          assign(d, opnd p .. " % " .. opnd q)
+        end
+        pc + 1
+      end
+      -- a branch whose operands the context knows loses its test: one successor
+      fun JGEI(v, k, t) =
+        if x.known[v] != 0 then leave (if x.val[v] >= k then t else pc + 1 end)
+        else test_and_leave(opnd v .. " >= " .. str k, t, pc + 1) end
+      end
+      fun JGT(v, w, t) =
+        if x.known[v] != 0 and x.known[w] != 0 then leave (if x.val[v] > x.val[w] then t else pc + 1 end)
+        else test_and_leave(opnd v .. " > " .. opnd w, t, pc + 1) end
+      end
+      fun JZ(v, t) =
+        if x.known[v] != 0 then leave (if x.val[v] == 0 then t else pc + 1 end)
+        else test_and_leave(opnd v .. " == 0", t, pc + 1) end
+      end
+      fun JMP t = leave t
+      fun HALT r =
+        src:put ("  " .. opnd r .. "\n")
+        -1
+      end
+    end
+  end
+  src:put "end\nblk\n"
+  SOURCES[self_key] = src
+  STATS.bytes = STATS.bytes + src.len
+  (@loadstring(src, "lbbv_" .. str pc0, env)) ()
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Lesson 7 — run and compare
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- the same algorithm written directly in Quartz: the speed to aim for
+fun native limit =
+  var cnt = 0
+  var n = 2
+  for n < limit:
+    var d = 2
+    var prime = true
+    for d * d <= n and prime:
+      if n % d == 0 then prime = false end
+      d = d + 1
+    end
+    if prime then cnt = cnt + 1 end
+    n = n + 1
+  end
+  cnt
+end
+
+fun ms t = str (int (t * 10000.0) / 10.0) .. " ms"
+
+var t0 = @sys.clock ()
+let r_interp = interpret ()
+let t_interp = @sys.clock () - t0
+
+t0 = @sys.clock ()
+let entry = LBBV.version(0, ctx_new ())      -- the program starts at pc 0 knowing nothing
+let r_first = entry(0, 0, 0, 0)               -- first run: versions are compiled as paths are reached
+let t_first = @sys.clock () - t0
+t0 = @sys.clock ()
+let r_again = entry(0, 0, 0, 0)               -- second run: every stub is already patched
+let t_again = @sys.clock () - t0
+
+t0 = @sys.clock ()
+let r_native = native LIMIT
+let t_native = @sys.clock () - t0
+
+print ("primes below " .. str LIMIT .. ": " .. str r_interp .. " / " .. str r_first .. " / " .. str r_again .. " / " .. str r_native)
+print ("interpreter          " .. ms t_interp)
+print ("LBBV, first run      " .. ms t_first .. "   (compiling " .. str (ORDER.len) .. " versions as they are reached)")
+print ("LBBV, second run     " .. ms t_again .. "   (" .. str (int (t_interp / t_again)) .. "x the interpreter)")
+print ("hand-written Quartz  " .. ms t_native)
+print (str (ORDER.len) .. " versions, " .. str (STATS.bytes) .. " bytes of Quartz | exits: " .. str (STATS.exits) ..
+       " (" .. str (STATS.linked) .. " linked directly) | self-loops: " .. str (STATS.self_loops) ..
+       " | fused blocks: " .. str (STATS.fused) .. (if FUSE then "" else " (FUSE off)" end))
+
+if SHOW then
+  for k in ORDER:
+    print ("\n── version " .. k .. " ──")
+    print (SOURCES[k])
+  end
+end

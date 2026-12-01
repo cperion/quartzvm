@@ -87,7 +87,6 @@ uint32_t g_string_class = 0;
 ObjTable *g_grow_ns = NULL;
 static Proto *g_grow_step_p = NULL;
 static Proto *g_grow_iter_p = NULL;
-static pthread_mutex_t g_iter_mu = PTHREAD_MUTEX_INITIALIZER;
 static inline size_t cstk_used_id(int id) {
   CStack *s = &t_cstk[id];
   if (s->slab == NULL) {
@@ -1969,9 +1968,9 @@ Proto *grow_iter_proto(void) {
   if (g_grow_iter_p != NULL) {
     return g_grow_iter_p;
   }
-  pthread_mutex_t *mp = &g_iter_mu;
-  pthread_mutex_lock(mp);
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  asm_lock();
+  UnwindFnRec urec = { .fn = asm_unlock, .arg = NULL };
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_FN, .arg = (void *)&urec };
   t_unwind = &unw;
   if (g_grow_iter_p == NULL) {
     gc_immortal_begin();
@@ -2010,7 +2009,7 @@ Proto *grow_iter_proto(void) {
     gc_immortal_end();
   }
   t_unwind = unw.prev;
-  pthread_mutex_unlock(mp);
+  asm_unlock(NULL);
   return g_grow_iter_p;
 }
 

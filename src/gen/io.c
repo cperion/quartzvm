@@ -79,8 +79,6 @@ static Val result_err_ok(Val *a, int n, GcRoots *r);
 static Val result_err_err(Val *a, int n, GcRoots *r);
 static Val result_err_map(Val *a, int n, GcRoots *r);
 static Val result_err_and_then(Val *a, int n, GcRoots *r);
-static Val curry_at_call(Val *a, int n, GcRoots *r);
-static Val mk_curry(ObjClosure *fn_clo, Val *args, int nargs, GcRoots *r);
 static Val vm_iter_fn(Val *a, int n, GcRoots *r);
 static Val vm_iter_next_fn(Val *a, int n, GcRoots *r);
 static Val fallback_str_method(const char *mname, Val *a, int n, GcRoots *r);
@@ -182,7 +180,6 @@ static ObjTable *g_ok_meta = NULL;
 static ObjTable *g_err_meta = NULL;
 static ObjTable *g_ok_ctor_meta = NULL;
 static ObjTable *g_err_ctor_meta = NULL;
-static ObjTable *g_curry_meta = NULL;
 static ObjClosure *g_io_open_clo = NULL;
 static ObjClosure *g_io_popen_clo = NULL;
 static ObjClosure *g_io_write_file_clo = NULL;
@@ -584,61 +581,6 @@ static Val result_err_and_then(Val *a, int n, GcRoots *r) {
   return a[0];
 }
 
-static Val curry_at_call(Val *a, int n, GcRoots *r) {
-  if (n < 2) {
-    vm_error("curried call: expected argument");
-  }
-  ObjTable *t = (ObjTable *)AS_PTR(a[0]);
-  Val fv = table_get(t, FSYM_FN);
-  Val av_obj = table_get(t, FSYM_ARGS);
-  ObjGrow *g = (ObjGrow *)AS_PTR(av_obj);
-  int old_n = (int)g->len;
-  int total = old_n + n - 1;
-  if (total > 8) {
-    vm_error("curried call: too many arguments (max 8)");
-  }
-  Val av[8] = {0};
-  Val *gp = (Val *)g->data;
-  for (int i = 0; i < old_n; i++) {
-    av[i] = gp[i];
-  }
-  for (int i = 1; i < n; i++) {
-    av[old_n + i - 1] = a[i];
-  }
-  return vm_call_closure((ObjClosure *)AS_PTR(fv), av, total, r);
-}
-
-static Val mk_curry(ObjClosure *fn_clo, Val *args, int nargs, GcRoots *r) {
-  ObjGrow *g = grow_new((uint8_t)GK_VAL, (uint32_t)nargs, NULL, r);
-  Val *gp = (Val *)g->data;
-  for (int i = 0; i < nargs; i++) {
-    gp[i] = args[i];
-  }
-  g->len = (uint32_t)nargs;
-  Val rv[2] = { V_NIL, MKPTR(g) };
-  GcRoots rg = { .regs = rv, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
-  if (r != NULL) {
-    GcRoots *rp = &rg;
-    gc_push_roots(rp);
-    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
-    t_unwind = &unw;
-    ObjTable *tbl = table_new_unrooted();
-    rv[0] = MKPTR(tbl);
-    table_set_raw(&rv[0], SYM_META, MKPTR(g_curry_meta), r);
-    table_set_raw(&rv[0], FSYM_FN, MKPTR(fn_clo), r);
-    table_set_raw(&rv[0], FSYM_ARGS, rv[1], r);
-    t_unwind = unw.prev;
-    gc_pop_roots();
-  } else {
-    ObjTable *tbl = table_new_unrooted();
-    rv[0] = MKPTR(tbl);
-    table_set_raw(&rv[0], SYM_META, MKPTR(g_curry_meta), NULL);
-    table_set_raw(&rv[0], FSYM_FN, MKPTR(fn_clo), NULL);
-    table_set_raw(&rv[0], FSYM_ARGS, rv[1], NULL);
-  }
-  return rv[0];
-}
-
 static Val vm_iter_fn(Val *a, int n, GcRoots *r) {
   (void)n;
   Val v = a[0];
@@ -799,9 +741,6 @@ Val io_append_byte_fn(Val *a, int n, GcRoots *r) {
 }
 
 static Val string_slice_fn(Val *a, int n, GcRoots *r) {
-  if ((n == 2) || (n == 3)) {
-    return mk_curry(g_str_slice_clo, a, n, r);
-  }
   if (n != 4) {
     vm_error("string:slice: expected 3 arguments (src, off, len)");
   }
@@ -922,9 +861,6 @@ static Val string_find_fn(Val *a, int n, GcRoots *r) {
 }
 
 static Val string_find_from_fn(Val *a, int n, GcRoots *r) {
-  if (n == 2) {
-    return mk_curry(g_str_find_from_clo, a, 2, r);
-  }
   if (n != 3) {
     vm_error("string:find_from: expected 2 arguments (start, pat)");
   }
@@ -959,9 +895,6 @@ static Val string_find_from_fn(Val *a, int n, GcRoots *r) {
 static Val string_sub_on(int dst, Val *a, int n, GcRoots *r) {
   if ((dst > 0) && !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
     return fallback_str_method("sub", a, n, r);
-  }
-  if (n == 2) {
-    return mk_curry(g_str_sub_clo, a, 2, r);
   }
   if (n != 3) {
     vm_error("string:sub: expected 2 arguments (start, len)");
@@ -1031,9 +964,6 @@ static Val string_tail_fn(Val *a, int n, GcRoots *r) {
 }
 
 static Val string_replace_fn(Val *a, int n, GcRoots *r) {
-  if (n == 2) {
-    return mk_curry(g_str_replace_clo, a, 2, r);
-  }
   if (n != 3) {
     vm_error("string:replace: expected 2 arguments (pat, rep)");
   }
@@ -1834,9 +1764,6 @@ static Val file_seek_fn(Val *a, int n, GcRoots *r) {
 }
 
 static Val file_seek_from_fn(Val *a, int n, GcRoots *r) {
-  if (n == 2) {
-    return mk_curry(g_file_seek_from_clo, a, 2, r);
-  }
   if (n != 3) {
     vm_error("File:seek_from: expected 2 arguments (whence, offset)");
   }
@@ -2071,9 +1998,6 @@ static Val file_byte_step_fn(Val *a, int n, GcRoots *r) {
 }
 
 static Val io_open_fn(Val *a, int n, GcRoots *r) {
-  if (n == 1) {
-    return mk_curry(g_io_open_clo, a, 1, r);
-  }
   if (n != 2) {
     vm_error("@io.open: expected 2 arguments (path, mode)");
   }
@@ -2134,9 +2058,6 @@ static Val io_open_fn(Val *a, int n, GcRoots *r) {
 }
 
 static Val io_popen_fn(Val *a, int n, GcRoots *r) {
-  if (n == 1) {
-    return mk_curry(g_io_popen_clo, a, 1, r);
-  }
   if (n != 2) {
     vm_error("@io.popen: expected 2 arguments (cmd, mode)");
   }
@@ -2313,9 +2234,6 @@ static Val io_read_file_fn(Val *a, int n, GcRoots *r) {
 }
 
 static Val io_write_file_fn(Val *a, int n, GcRoots *r) {
-  if (n == 1) {
-    return mk_curry(g_io_write_file_clo, a, 1, r);
-  }
   if (n != 2) {
     vm_error("@io.write_file: expected 2 arguments (path, data)");
   }
@@ -2544,9 +2462,6 @@ static Val fs_remove_fn(Val *a, int n, GcRoots *r) {
 }
 
 static Val fs_rename_fn(Val *a, int n, GcRoots *r) {
-  if (n == 1) {
-    return mk_curry(g_fs_rename_clo, a, 1, r);
-  }
   if (n != 2) {
     vm_error("@fs.rename: expected 2 arguments (old, new)");
   }
@@ -2774,8 +2689,6 @@ void io_init(ObjTable *dot) {
   gc_immortal_begin();
   UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
   t_unwind = &unw;
-  g_curry_meta = table_new_unrooted();
-  vm_set_field(g_curry_meta, "@call", MKPTR(vm_mk_builtin("@Curry.@call", 255, (BuiltinFn)curry_at_call, 0)));
   g_str_slice_clo = vm_mk_builtin("@string.slice", 255, (BuiltinFn)string_slice_fn, 0);
   g_str_replace_clo = vm_mk_builtin("@string.replace", 255, (BuiltinFn)string_replace_fn, 1);
   g_str_sub_clo = vm_mk_builtin("@string.sub", 255, (BuiltinFn)string_sub_fn, 1);
@@ -2785,6 +2698,25 @@ void io_init(ObjTable *dot) {
   g_io_popen_clo = vm_mk_builtin("@.io.popen", 255, (BuiltinFn)io_popen_fn, 0);
   g_io_write_file_clo = vm_mk_builtin("@.io.write_file", 255, (BuiltinFn)io_write_file_fn, 0);
   g_fs_rename_clo = vm_mk_builtin("@.fs.rename", 255, (BuiltinFn)fs_rename_fn, 0);
+  ObjTable *core = table_new_unrooted();
+  ObjTable *core_string = table_new_unrooted();
+  vm_set_field(core_string, "sub", MKPTR(g_str_sub_clo));
+  vm_set_field(core_string, "slice", MKPTR(g_str_slice_clo));
+  vm_set_field(core_string, "replace", MKPTR(g_str_replace_clo));
+  vm_set_field(core_string, "find_from", MKPTR(g_str_find_from_clo));
+  ObjTable *core_file = table_new_unrooted();
+  vm_set_field(core_file, "seek_from", MKPTR(g_file_seek_from_clo));
+  ObjTable *core_io = table_new_unrooted();
+  vm_set_field(core_io, "open", MKPTR(g_io_open_clo));
+  vm_set_field(core_io, "popen", MKPTR(g_io_popen_clo));
+  vm_set_field(core_io, "write_file", MKPTR(g_io_write_file_clo));
+  ObjTable *core_fs = table_new_unrooted();
+  vm_set_field(core_fs, "rename", MKPTR(g_fs_rename_clo));
+  vm_set_field(core, "string", MKPTR(core_string));
+  vm_set_field(core, "File", MKPTR(core_file));
+  vm_set_field(core, "io", MKPTR(core_io));
+  vm_set_field(core, "fs", MKPTR(core_fs));
+  vm_set_field(dot, "core", MKPTR(core));
   t_unwind = unw.prev;
   gc_immortal_end();
   if (g_string_meta != NULL) {
@@ -2801,10 +2733,6 @@ void io_init(ObjTable *dot) {
     vm_set_field(g_string_meta, "to_int", MKPTR(vm_mk_builtin("@string.to_int", 1, (BuiltinFn)string_to_int_fn, 1)));
     vm_set_field(g_string_meta, "cstr", MKPTR(vm_mk_builtin("@string.cstr", 2, (BuiltinFn)string_cstr_fn, 1)));
     vm_set_field(g_string_meta, "hash", MKPTR(vm_mk_builtin("@string.hash", 1, (BuiltinFn)string_hash_fn, 1)));
-    vm_set_field(g_string_meta, "slice", MKPTR(g_str_slice_clo));
-    vm_set_field(g_string_meta, "replace", MKPTR(g_str_replace_clo));
-    vm_set_field(g_string_meta, "sub", MKPTR(g_str_sub_clo));
-    vm_set_field(g_string_meta, "find_from", MKPTR(g_str_find_from_clo));
     vm_set_field(g_string_meta, "u16", MKPTR(vm_mk_builtin("@string.u16", 2, (BuiltinFn)str_le_u16_fn, 1)));
     vm_set_field(g_string_meta, "u32", MKPTR(vm_mk_builtin("@string.u32", 2, (BuiltinFn)str_le_u32_fn, 1)));
     vm_set_field(g_string_meta, "i32", MKPTR(vm_mk_builtin("@string.i32", 2, (BuiltinFn)str_le_i32_fn, 1)));
@@ -2909,7 +2837,6 @@ void io_init(ObjTable *dot) {
   vm_set_field(g_file_meta, "chunks", MKPTR(vm_mk_builtin("@File.chunks", 255, (BuiltinFn)file_chunks_fn, 0)));
   vm_set_field(g_file_meta, "bytes", MKPTR(vm_mk_builtin("@File.bytes", 1, (BuiltinFn)file_bytes_fn, 0)));
   vm_set_field(g_file_meta, "@str", MKPTR(vm_mk_builtin("@File.@str", 1, (BuiltinFn)file_at_str_fn, 0)));
-  vm_set_field(g_file_meta, "seek_from", MKPTR(g_file_seek_from_clo));
   ObjGrow *g = grow_new((uint8_t)GK_RAW, (uint32_t)sizeof(VmFile), g_file_meta, NULL);
   VmFile *vf = (VmFile *)g->data;
   vf->fp = stdin;
@@ -2936,9 +2863,6 @@ void io_init(ObjTable *dot) {
   vm_set_field(io, "exec", MKPTR(vm_mk_builtin("@.io.exec", 1, (BuiltinFn)io_exec_fn, 0)));
   vm_set_field(io, "read_file", MKPTR(vm_mk_builtin("@.io.read_file", 1, (BuiltinFn)io_read_file_fn, 0)));
   vm_set_field(io, "eprint", MKPTR(vm_mk_builtin("@.io.eprint", 1, (BuiltinFn)io_eprint_fn, 0)));
-  vm_set_field(io, "open", MKPTR(g_io_open_clo));
-  vm_set_field(io, "popen", MKPTR(g_io_popen_clo));
-  vm_set_field(io, "write_file", MKPTR(g_io_write_file_clo));
   vm_set_field(io, "Result", MKPTR(g_result_union));
   vm_set_field(io, "Ok", MKPTR(ok_ctor));
   vm_set_field(io, "Err", MKPTR(err_ctor));
@@ -2953,7 +2877,6 @@ void io_init(ObjTable *dot) {
   vm_set_field(fs, "remove", MKPTR(vm_mk_builtin("@.fs.remove", 1, (BuiltinFn)fs_remove_fn, 0)));
   vm_set_field(fs, "mkdir", MKPTR(vm_mk_builtin("@.fs.mkdir", 1, (BuiltinFn)fs_mkdir_fn, 0)));
   vm_set_field(fs, "listdir", MKPTR(vm_mk_builtin("@.fs.listdir", 1, (BuiltinFn)fs_listdir_fn, 0)));
-  vm_set_field(fs, "rename", MKPTR(g_fs_rename_clo));
   vm_set_field(dot, "fs", MKPTR(fs));
   ObjGrow *argv_g = grow_new((uint8_t)GK_VAL, (g_script_argc > 0) ? (uint32_t)g_script_argc : (uint32_t)1, NULL, NULL);
   for (int i = 0; i < g_script_argc; i++) {

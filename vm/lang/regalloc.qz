@@ -1,8 +1,7 @@
 -- vm/lang/regalloc.qz — Virtual Register Buffer, Option-A DCE & Backward Linear-Scan Allocator
 --
--- Compiles one function (`VB` on `S0`, scratch arrays on `S1` inside `regalloc_finish`)
--- into 8 caller-owned bank registers (`r0..r7`, preferring `r0..r4` for floats via `FHOME`)
--- plus colored spill slots starting at `fp.scope_max`.
+-- Compiles one function (`VB` on `S0`, scratch arrays on `S0` inside `regalloc_finish`)
+-- into 8 caller-owned bank registers (`r0..r7`) plus colored spill slots starting at `fp.scope_max`.
 
 import lib.c
 import lib.c_arena
@@ -24,7 +23,7 @@ fun emit_lang_regalloc_ir () = c.within do
   struct VItem = [ kind = i32, op = i32, a = i32, v1 = i32, v2 = i32, span = u64, dead = u8 ]
   grow_vec VItems = VItem
 
-  struct VReg = [ vid = i32, is_float = u8, is_param = u8, in_loop = u8, phys = i8, save_phys = i8, spill_slot = i16 ]
+  struct VReg = [ vid = i32, is_param = u8, in_loop = u8, phys = i8, save_phys = i8, spill_slot = i16 ]
   grow_vec VRegs = VReg
 
   grow_vec U8s = u8
@@ -65,26 +64,22 @@ fun emit_lang_regalloc_ir () = c.within do
     VB.nentry = 0
   end
 
-  static fun vnew(vid: i32, is_f: int, is_p: int): i32 =
+  static fun vnew(vid: i32, is_p: int): i32 =
     let i32 id = VB.vregs.len
-    VB.vregs:push (VReg [ vid = vid, is_float = u8 is_f, is_param = u8 is_p, in_loop = u8 0, phys = i8 (-1), save_phys = i8 (-1), spill_slot = i16 (-1) ])
+    VB.vregs:push (VReg [ vid = vid, is_param = u8 is_p, in_loop = u8 0, phys = i8 (-1), save_phys = i8 (-1), spill_slot = i16 (-1) ])
     id
   end
 
   static fun var_vreg(vid: i32): i32 =
     let vp = vr vid
     if vp.vreg == NO_ID then
-      vp.vreg = vnew(vid, int (vp.is_float), 0)
+      vp.vreg = vnew(vid, 0)
     end
     vp.vreg
   end
 
   static fun vtemp(): i32 =
-    vnew(NO_ID, 0, 0)
-  end
-
-  static fun vtemp_f(is_f: int): i32 =
-    vnew(NO_ID, is_f, 0)
+    vnew(NO_ID, 0)
   end
 
   static fun vbuf_emit(kind: i32, op: i32, a: i32, v1: i32, v2: i32): void =
@@ -566,24 +561,17 @@ end
 
 fun emit_lang_regalloc_run () = c.within do
   static fun pick_avail_reg(v: i32, avail: u8, hint_r: int, copy_v: i32, copy_r: int): int =
-    let is_f = int (VB.vregs[v].is_float != u8 0)
-    if v == copy_v and copy_r >= 0 and (avail & u8 (1 << copy_r)) != u8 0 and (is_f == 0 or copy_r < 5 or (avail & u8 31) == u8 0) then
+    if v == copy_v and copy_r >= 0 and (avail & u8 (1 << copy_r)) != u8 0 then
       return copy_r
     end
-    if hint_r >= 0 and (avail & u8 (1 << hint_r)) != u8 0 and (is_f == 0 or hint_r < 5 or (avail & u8 31) == u8 0) then
+    if hint_r >= 0 and (avail & u8 (1 << hint_r)) != u8 0 then
       return hint_r
     end
     if avail != u8 0 then
-      if is_f != 0 then
-        for r in range(0, 8) do
-          if (avail & u8 (1 << r)) != u8 0 then return r end
-        end
-      else
-        var int r = 7
-        for r >= 0 do
-          if (avail & u8 (1 << r)) != u8 0 then return r end
-          r = r - 1
-        end
+      var int r = 7
+      for r >= 0 do
+        if (avail & u8 (1 << r)) != u8 0 then return r end
+        r = r - 1
       end
     end
     -1
@@ -669,7 +657,7 @@ fun emit_lang_regalloc_run () = c.within do
       bi = bi - i32 1
     end
 
-    -- Clean FHOME-aware recoloring of non-spilled survivors (unaffected by evicted outer intervals).
+    -- Clean recoloring of non-spilled survivors (unaffected by evicted outer intervals).
     if any_evict != 0 then
       for v in range(i32 0, nv) do
         VB.vregs[v].save_phys = VB.vregs[v].phys
@@ -696,36 +684,32 @@ fun emit_lang_regalloc_run () = c.within do
             else if av == copy_u and first[av] == bi then active[r] = -1; free_since[r] = bi end end
           end
         end
-        for pass in range(0, 2) do
-          let want_f = int (pass == 0)
-          var i32 v = last_head[bi]
-          for v != i32 (-1) do
-            if VB.vregs[v].save_phys >= i8 0 and int (VB.vregs[v].is_float != u8 0) == want_f then
-              var u8 avail = (~forbid[v]) & u8 255
+        var i32 v = last_head[bi]
+        for v != i32 (-1) do
+          if VB.vregs[v].save_phys >= i8 0 then
+            var u8 avail = (~forbid[v]) & u8 255
+            for r in range(0, 8) do
+              if active[r] >= 0 then avail = avail & (~u8 (1 << r)) end
+            end
+            var int chosen = pick_avail_reg(v, avail, int (hint[v]), copy_v, copy_r)
+            if chosen < 0 then
               for r in range(0, 8) do
-                if active[r] >= 0 then avail = avail & (~u8 (1 << r)) end
-              end
-              var int chosen = pick_avail_reg(v, avail, int (hint[v]), copy_v, copy_r)
-              if chosen < 0 then
-                for r in range(0, 8) do
-                  if (forbid[v] & u8 (1 << r)) == u8 0 and active[r] >= 0 then
-                    let u = i32 (active[r])
-                    for r2 in range(0, 8) do
-                      if active[r2] < 0 and (forbid[u] & u8 (1 << r2)) == u8 0 and free_since[r2] >= last[u] then
-                        VB.vregs[u].phys = i8 r2; active[r2] = int u; chosen = r; break ()
-                      end
+                if (forbid[v] & u8 (1 << r)) == u8 0 and active[r] >= 0 then
+                  let u = i32 (active[r])
+                  for r2 in range(0, 8) do
+                    if active[r2] < 0 and (forbid[u] & u8 (1 << r2)) == u8 0 and free_since[r2] >= last[u] then
+                      VB.vregs[u].phys = i8 r2; active[r2] = int u; chosen = r; break ()
                     end
-                    if chosen >= 0 then break () end
                   end
+                  if chosen >= 0 then break () end
                 end
               end
-              if chosen < 0 then ok = 0; break () end
-              VB.vregs[v].phys = i8 chosen
-              active[chosen] = int v
             end
-            v = last_next[v]
+            if chosen < 0 then ok = 0; break () end
+            VB.vregs[v].phys = i8 chosen
+            active[chosen] = int v
           end
-          if ok == 0 then break () end
+          v = last_next[v]
         end
         bi = bi - i32 1
       end

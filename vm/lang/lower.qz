@@ -16,7 +16,6 @@ fun emit_lang_lower () = c.within do
 
   static fun bind_value(v: i32, init: i32): void =
     if v == NO_ID then return end
-    if is_float_expr init != 0 then vr(v).is_float = u8 1 end
     let inp = nd init
     if vr(v).is_var == 0 and inp.k == N_FN and fn_of(inp.proto).state == 2 then
       vr(v).sa_fn = inp.proto
@@ -209,6 +208,25 @@ fun emit_lang_lower () = c.within do
     let fp = fn_of F
     conv(F, fp.body); conv(F, fp.ret_type)
     for i in range(0, fp.nparams) do conv(F, vr(fp.params[i]).type) end
+  end
+
+  static fun mark_tail(f: i32, nid: i32): void =
+    if nid == NO_ID then return end
+    let np = nd nid
+    switch (np.k):
+      case(N_SEQ) do if np.n != 0 then mark_tail(f, L.kids[np.koff + np.n - 1]) end end
+      case(N_IF) do mark_tail(f, np.b); mark_tail(f, np.c_) end
+      case(N_LETIN, N_MLETIN) do mark_tail(f, np.b) end
+      case(N_CALL) do if np.proto == f and np.n <= fn_of(f).nparams then np.tail = 1 end end
+      default do nil end
+    end
+  end
+
+  static fun mark_returns(f: i32, nid: i32): void =
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    let np = nd nid
+    if np.k == N_RETURN and np.a != NO_ID and np.op == 0 then mark_tail(f, np.a) end
+    each_child_id(nid, do(ch) mark_returns(f, ch))
   end
 
   static fun self_fix(F: i32): void =

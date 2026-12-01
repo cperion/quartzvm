@@ -75,7 +75,6 @@ c.unit io_mod = do
   var (ptr ObjTable)   g_ok_ctor_meta       = null
   var (ptr ObjTable)   g_err_ctor_meta      = null
 
-  var (ptr ObjTable)   g_curry_meta         = null
   var (ptr ObjClosure) g_io_open_clo        = null
   var (ptr ObjClosure) g_io_popen_clo       = null
   var (ptr ObjClosure) g_io_write_file_clo  = null
@@ -388,47 +387,6 @@ c.unit io_mod = do
     a[0]
   end
 
-  static fun curry_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n < 2 then vm_error "curried call: expected argument" end
-    let t = as_ptr ObjTable (a[0])
-    let fv = table_get(t, FSYM_FN)
-    let av_obj = table_get(t, FSYM_ARGS)
-    let g = as_ptr ObjGrow av_obj
-    let old_n = int (g.len)
-    let total = old_n + (n - 1)
-    if total > 8 then vm_error "curried call: too many arguments (max 8)" end
-    var (arr Val 8) av = zero
-    let gp = (ptr Val) (g.data)
-    for i in range(0, old_n) do av[i] = gp[i] end
-    for i in range(1, n) do av[old_n + (i - 1)] = a[i] end
-    vm_call_closure(as_ptr ObjClosure fv, av, total, r)
-  end
-
-  static fun mk_curry(fn_clo: ptr ObjClosure, args: ptr Val, nargs: int, r: ptr GcRoots): Val =
-    let g = grow_new(u8 GK_VAL, u32 nargs, null, r)
-    let gp = (ptr Val) (g.data)
-    for i in range(0, nargs) do gp[i] = args[i] end
-    g.len = u32 nargs
-    var (arr Val 2) rv = [ V_NIL, mk_ptr g ]
-    var GcRoots rg = [ regs = rv, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
-    if r != null then
-      with_root (ref rg):
-        let tbl = table_new_unrooted ()
-        rv[0] = mk_ptr tbl
-        table_set_raw(ref (rv[0]), SYM_META, mk_ptr g_curry_meta, r)
-        table_set_raw(ref (rv[0]), FSYM_FN, mk_ptr fn_clo, r)
-        table_set_raw(ref (rv[0]), FSYM_ARGS, rv[1], r)
-      end
-    else
-      let tbl = table_new_unrooted ()
-      rv[0] = mk_ptr tbl
-      table_set_raw(ref (rv[0]), SYM_META, mk_ptr g_curry_meta, null)
-      table_set_raw(ref (rv[0]), FSYM_FN, mk_ptr fn_clo, null)
-      table_set_raw(ref (rv[0]), FSYM_ARGS, rv[1], null)
-    end
-    rv[0]
-  end
-
   fun with_cstr g body = c.within do
     let gv = g
     scoped S0:
@@ -551,7 +509,6 @@ c.unit io_mod = do
   end
 
   static fun string_slice_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n == 2 or n == 3 then return mk_curry(g_str_slice_clo, a, n, r) end
     if n != 4 then vm_error "string:slice: expected 3 arguments (src, off, len)" end
     let dst = as_u8_grow(a[0], "string:slice", r)
     let src = as_u8_grow(a[1], "string:slice", r)
@@ -598,7 +555,6 @@ c.unit io_mod = do
   end
 
   static fun string_find_from_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n == 2 then return mk_curry(g_str_find_from_clo, a, 2, r) end
     if n != 3 then vm_error "string:find_from: expected 2 arguments (start, pat)" end
     let hay = as_u8_grow(a[0], "string:find_from", r)
     let ndl = as_u8_grow(a[2], "string:find_from", r)
@@ -608,7 +564,6 @@ c.unit io_mod = do
 
   static fun string_sub_on(dst: int, a: ptr Val, n: int, r: ptr GcRoots): Val =
     if dst > 0 and not (is_obj (a[0]) OBJ_GROW) then return fallback_str_method("sub", a, n, r) end
-    if n == 2 then return mk_curry(g_str_sub_clo, a, 2, r) end
     if n != 3 then vm_error "string:sub: expected 2 arguments (start, len)" end
     let s = as_u8_grow(a[0], "string:sub", r)
     var i64 st = as_i64_arg (a[1])
@@ -639,7 +594,6 @@ c.unit io_mod = do
   end
 
   static fun string_replace_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n == 2 then return mk_curry(g_str_replace_clo, a, 2, r) end
     if n != 3 then vm_error "string:replace: expected 2 arguments (pat, rep)" end
     let s   = as_u8_grow(a[0], "string:replace", r)
     let pat = as_u8_grow(a[1], "string:replace", r)
@@ -992,7 +946,6 @@ c.unit io_mod = do
   end
 
   static fun file_seek_from_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n == 2 then return mk_curry(g_file_seek_from_clo, a, 2, r) end
     if n != 3 then vm_error "File:seek_from: expected 2 arguments (whence, offset)" end
     let vf = as_file(a[0], "File:seek_from")
     if vf.fp == null then return ret_err_msg("File:seek_from: file is closed", r) end
@@ -1124,7 +1077,6 @@ c.unit io_mod = do
   -- `@.io` File, Pipe & Process Primitives
   -- ==========================================================================
   static fun io_open_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n == 1 then return mk_curry(g_io_open_clo, a, 1, r) end
     if n != 2 then vm_error "@io.open: expected 2 arguments (path, mode)" end
     let p = as_u8_grow(a[0], "@io.open", r)
     let m = as_u8_grow(a[1], "@io.open", r)
@@ -1142,7 +1094,6 @@ c.unit io_mod = do
   end
 
   static fun io_popen_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n == 1 then return mk_curry(g_io_popen_clo, a, 1, r) end
     if n != 2 then vm_error "@io.popen: expected 2 arguments (cmd, mode)" end
     let cmd = as_u8_grow(a[0], "@io.popen", r)
     let m   = as_u8_grow(a[1], "@io.popen", r)
@@ -1219,7 +1170,6 @@ c.unit io_mod = do
   end
 
   static fun io_write_file_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n == 1 then return mk_curry(g_io_write_file_clo, a, 1, r) end
     if n != 2 then vm_error "@io.write_file: expected 2 arguments (path, data)" end
     let p = as_u8_grow(a[0], "@io.write_file", r)
     let b = as_u8_grow(a[1], "@io.write_file", r)
@@ -1331,7 +1281,6 @@ c.unit io_mod = do
   end
 
   static fun fs_rename_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n == 1 then return mk_curry(g_fs_rename_clo, a, 1, r) end
     if n != 2 then vm_error "@fs.rename: expected 2 arguments (old, new)" end
     let o = as_u8_grow(a[0], "@fs.rename", r)
     let np = as_u8_grow(a[1], "@fs.rename", r)
@@ -1432,10 +1381,6 @@ c.unit io_mod = do
   -- ==========================================================================
   export fun io_init(dot: ptr ObjTable): void =
     with_immortal:
-      g_curry_meta = table_new_unrooted ()
-      reg_builtins g_curry_meta "@Curry." [
-        [ name = "@call", nargs = 255, fn = curry_at_call, world = true ]
-      ]
       g_str_slice_clo     = vm_mk_builtin("@string.slice",     255, BuiltinFn string_slice_fn,     0)
       g_str_replace_clo   = vm_mk_builtin("@string.replace",   255, BuiltinFn string_replace_fn,   1)
       g_str_sub_clo       = vm_mk_builtin("@string.sub",       255, BuiltinFn string_sub_fn,       1)
@@ -1445,6 +1390,27 @@ c.unit io_mod = do
       g_io_popen_clo      = vm_mk_builtin("@.io.popen",        255, BuiltinFn io_popen_fn,         0)
       g_io_write_file_clo = vm_mk_builtin("@.io.write_file",   255, BuiltinFn io_write_file_fn,    0)
       g_fs_rename_clo     = vm_mk_builtin("@.fs.rename",       255, BuiltinFn fs_rename_fn,        0)
+
+      -- `@core`: the saturated C cores; vm/prelude/prelude.qz installs their public, curryable surfaces
+      let core = table_new_unrooted ()
+      let core_string = table_new_unrooted ()
+      vm_set_field(core_string, "sub",       mk_ptr g_str_sub_clo)
+      vm_set_field(core_string, "slice",     mk_ptr g_str_slice_clo)
+      vm_set_field(core_string, "replace",   mk_ptr g_str_replace_clo)
+      vm_set_field(core_string, "find_from", mk_ptr g_str_find_from_clo)
+      let core_file = table_new_unrooted ()
+      vm_set_field(core_file, "seek_from", mk_ptr g_file_seek_from_clo)
+      let core_io = table_new_unrooted ()
+      vm_set_field(core_io, "open",       mk_ptr g_io_open_clo)
+      vm_set_field(core_io, "popen",      mk_ptr g_io_popen_clo)
+      vm_set_field(core_io, "write_file", mk_ptr g_io_write_file_clo)
+      let core_fs = table_new_unrooted ()
+      vm_set_field(core_fs, "rename", mk_ptr g_fs_rename_clo)
+      vm_set_field(core, "string", mk_ptr core_string)
+      vm_set_field(core, "File",   mk_ptr core_file)
+      vm_set_field(core, "io",     mk_ptr core_io)
+      vm_set_field(core, "fs",     mk_ptr core_fs)
+      vm_set_field(dot, "core", mk_ptr core)
     end
 
     -- 1. String & byte-buffer methods on `g_string_meta` (`string`)
@@ -1464,10 +1430,6 @@ c.unit io_mod = do
         [ name = "cstr",        nargs = 2,   fn = string_cstr_fn ],
         [ name = "hash",        nargs = 1,   fn = string_hash_fn ]
       ]
-      vm_set_field(g_string_meta, "slice",     mk_ptr g_str_slice_clo)
-      vm_set_field(g_string_meta, "replace",   mk_ptr g_str_replace_clo)
-      vm_set_field(g_string_meta, "sub",       mk_ptr g_str_sub_clo)
-      vm_set_field(g_string_meta, "find_from", mk_ptr g_str_find_from_clo)
       reg_builtins g_string_meta "@string." str_le_fns
       reg_builtins dot "@" io_str_s_specs
     end
@@ -1575,7 +1537,6 @@ c.unit io_mod = do
         [ name = "bytes",     nargs = 1,   fn = file_bytes_fn,     world = true ],
         [ name = "@str",      nargs = 1,   fn = file_at_str_fn,    world = true ]
       ]
-      vm_set_field(g_file_meta, "seek_from", mk_ptr g_file_seek_from_clo)
 
       stdin_g  = mk_file_handle(stdin,  0, null)
       stdout_g = mk_file_handle(stdout, 0, null)
@@ -1595,9 +1556,6 @@ c.unit io_mod = do
       [ name = "read_file",  nargs = 1, fn = io_read_file_fn,  world = true ],
       [ name = "eprint",     nargs = 1, fn = io_eprint_fn,     world = true ]
     ]
-    vm_set_field(io, "open",       mk_ptr g_io_open_clo)
-    vm_set_field(io, "popen",      mk_ptr g_io_popen_clo)
-    vm_set_field(io, "write_file", mk_ptr g_io_write_file_clo)
     vm_set_field(io, "Result", mk_ptr g_result_union)
     vm_set_field(io, "Ok",     mk_ptr ok_ctor)
     vm_set_field(io, "Err",    mk_ptr err_ctor)
@@ -1616,7 +1574,6 @@ c.unit io_mod = do
       [ name = "mkdir",   nargs = 1, fn = fs_mkdir_fn,   world = true ],
       [ name = "listdir", nargs = 1, fn = fs_listdir_fn, world = true ]
     ]
-    vm_set_field(fs, "rename", mk_ptr g_fs_rename_clo)
     vm_set_field(dot, "fs", mk_ptr fs)
 
     -- 6. `@.args` (kept intact for PE tests) & `@.sys`

@@ -59,6 +59,10 @@ c.unit bc_build = do
   var MetaObjs  g_meta_objs = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
   var ProtoPool g_proto_pool = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
   var pthread_mutex_t g_proto_mu = PTHREAD_MUTEX_INITIALIZER
+  -- One lock for every runtime user of the builder (`g_fns`, `P`, spans): actor threads assemble too
+  -- (`union` variants, grow `@iter`). Recursive per thread: compiling may run code that assembles again.
+  var pthread_mutex_t g_asm_mu = PTHREAD_MUTEX_INITIALIZER
+  tls var int t_asm_depth = 0
   var cstr g_path = null
   var u16  g_file_id = u16 0
   var int  g_line = 0
@@ -66,6 +70,8 @@ c.unit bc_build = do
   var u64  g_gen_span = u64 0
   var int  g_begun = 0
   var i32  g_base_nprotos = i32 0
+  var u8   g_base_vararg = u8 0       -- P.has_vararg of the base layer (the prelude defines variadic methods)
+  raw.decl "#include \"prelude_gen.h\""
 
   struct SavedBcUnit = [
     p = Program,
@@ -694,6 +700,24 @@ c.unit bc_build = do
 
   -- ── Public Builder API ──────────────────────────────────────────────────────
 
+  -- Drop the unit's function sources and every global but `__meta` (protos are kept by the caller)
+  fun drop_unit_names () = c.within do
+    for i in range(i32 0, g_fns.len) do
+      let f = ref (g_fns.data[i])
+      f.items:free (); f.labels:free (); f.lbl_item:free (); f.lits:free (); f.nmap:free ()
+      if f.loc_dbg != null then free (f.loc_dbg); f.loc_dbg = null end
+    end
+    g_fns:clear ()
+    for g in range(i32 1, g_gnames.len) do
+      free (g_gnames.data[g])
+      g_globals[g] = V_NIL
+    end
+    g_gnames:trunc (i32 1)
+    g_gconst:trunc (i32 1)
+    g_gonce:trunc (i32 1)
+    nil
+  end
+
   export fun asm_begin(path: cstr): void =
     g_path    = path
     g_file_id = src_intern_path path
@@ -701,21 +725,9 @@ c.unit bc_build = do
     g_span    = u64 0
     g_gen_span = u64 0
     if g_begun != 0 then
-      for i in range(i32 0, g_fns.len) do
-        let f = ref (g_fns.data[i])
-        f.items:free (); f.labels:free (); f.lbl_item:free (); f.lits:free (); f.nmap:free ()
-        if f.loc_dbg != null then free (f.loc_dbg); f.loc_dbg = null end
-      end
-      g_fns:clear ()
-      for g in range(i32 1, g_gnames.len) do
-        free (g_gnames.data[g])
-        g_globals[g] = V_NIL
-      end
-      g_gnames:trunc (i32 1)
-      g_gconst:trunc (i32 1)
-      g_gonce:trunc (i32 1)
+      drop_unit_names ()
       g_protos:trunc g_base_nprotos
-      P.entry = null; P.has_meta = u8 0; P.has_meta_root = u8 0; P.upv_immutable = u8 1; P.has_vararg = u8 0
+      P.entry = null; P.has_meta = u8 0; P.has_meta_root = u8 0; P.upv_immutable = u8 1; P.has_vararg = g_base_vararg
       P.nsyms = sym_count ()
       sync_prog ()
       g_prog = ref P
@@ -738,6 +750,22 @@ c.unit bc_build = do
     P.nsyms = sym_count ()
     sync_prog ()
     g_prog = ref P
+
+    -- The runtime prelude (vm/prelude/prelude.qz): its closures land in the metas and its protos join the
+    -- base layer; its assembler names are dropped so they cannot collide with the program's own
+    -- (QUARTZ_NO_PRELUDE: run without it, e.g. to emit the prelude itself from a prelude-free runtime)
+    if getenv "QUARTZ_NO_PRELUDE" == null then
+      asm_prelude (lit(cstr, "qz_prelude_qasm"))
+      drop_unit_names ()
+      g_base_vararg = P.has_vararg
+      if P.upv_immutable == u8 0 then die "prelude: a prelude function mutates upvalues" end
+      P.entry = null; P.has_meta = u8 0; P.has_meta_root = u8 0
+      g_path = path; g_file_id = src_intern_path path; g_line = 0
+      snapshot_meta_root root
+      g_base_nprotos = g_protos.len
+      P.nsyms = sym_count ()
+      sync_prog ()
+    end
   end
 
   export fun asm_push_unit(): void =
@@ -771,7 +799,7 @@ c.unit bc_build = do
     g_fns    = grow_on HEAP FnSrcs 32
     g_path = null; g_file_id = u16 0; g_line = 0; g_span = u64 0; g_gen_span = u64 0
     g_begun = 1
-    P.upv_immutable = u8 1
+    P.upv_immutable = u8 1; P.has_vararg = g_base_vararg
     P.nsyms = sym_count ()
     sync_prog ()
     g_prog = ref P
@@ -984,6 +1012,18 @@ c.unit bc_build = do
 
   export fun asm_fn_opr(fid: int, op: int, reg: int, a: i32): void =
     add_item_raw(ref (g_fns.data[fid]), op + reg, a, int (bc_info[op].kind), -1)
+  end
+
+  export fun asm_lock(): void =
+    if t_asm_depth == 0 then pthread_mutex_lock(ref g_asm_mu) end
+    t_asm_depth = t_asm_depth + 1
+  end
+
+  -- `p` is unused: the signature matches `UnwindFnRec.fn`, so `vm_error` unwinding can release the lock.
+  export fun asm_unlock(p: ptr void): void =
+    raw.stmt "(void)p;"
+    t_asm_depth = t_asm_depth - 1
+    if t_asm_depth == 0 then pthread_mutex_unlock(ref g_asm_mu) end
   end
 
   export fun asm_fn_jmp(fid: int, op: int, lbl: int): void =

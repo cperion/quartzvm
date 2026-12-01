@@ -592,7 +592,7 @@ fun method_override(req, nxt) =
 end
 
 -- ============================================================================
--- 6. Data: persistent Immix B+Tree (`lib/immdb.qz`) + a versioned cache
+-- 6. Data: layered persistent Immix store (`lib/immdb.qz`) + a versioned cache
 -- ============================================================================
 
 let METRIC_ROWS = 2048
@@ -617,48 +617,43 @@ fun col_dot(a, b, n) =
   s
 end
 
-fun hex_byte(n: int): int = if n < 10 then 48 + n else 87 + n end
-
--- 6-byte inline key `"p00001"`..`"pfffff"`: zero heap allocation, exact numeric `id` sort order
-fun post_key(id: int): str =
-  let g = grow.u8 6
-  g[0] = 112 -- 'p'
-  g[1] = hex_byte ((id >> 16) & 15)
-  g[2] = hex_byte ((id >> 12) & 15)
-  g[3] = hex_byte ((id >> 8)  & 15)
-  g[4] = hex_byte ((id >> 4)  & 15)
-  g[5] = hex_byte (id & 15)
-  string g
-end
-
 fun data_kit db =
-  let mk_key = post_key
   [
-    posts_index = fun () do db:prefix("p"):values end,
+    posts_index = fun () do
+      db:read:
+        (tree "posts"):values:collect
+      end
+    end,
     posts_full  = fun lim do
-      if lim >= 0 then db:prefix("p"):values:take lim else db:prefix("p"):values end
+      db:read:
+        if lim >= 0 then (tree "posts"):values:take lim:collect else (tree "posts"):values:collect end
+      end
     end,
     post_by_id  = fun id do
       if id < 0 or id > 1048575 then return nil end
-      db:get (mk_key id)
+      db:read:
+        (tree "posts"):get id
+      end
     end,
     insert_post = fun (title, body) do
       db:tx:
-        let cur = get "_seq"
+        let meta_t = tree "meta"
+        let posts = tree "posts"
+        let cur = meta_t:get "seq"
         let id = (if cur == nil then 0 else cur end) + 1
-        put "_seq" id
-        put (mk_key id) [ id = id, title = title, body = body ]
+        meta_t:put("seq", id)
+        posts:put(id, [ id = id, title = title, body = body ])
         id
       end
     end,
     update_post = fun (title, body, id) do
       if id < 0 or id > 1048575 then return 0 end
-      let k = mk_key id
       let out = db:try_tx:
-        if not (has k) then
+        let posts = tree "posts"
+        if not (posts:has id) then
           Tx.Abort 0
         else
-          put k [ id = id, title = title, body = body ]
+          posts:put(id, [ id = id, title = title, body = body ])
           Tx.Commit 1
         end
       end
@@ -669,15 +664,21 @@ fun data_kit db =
     end,
     delete_post = fun id do
       if id < 0 or id > 1048575 then return 0 end
-      if db:del (mk_key id) then 1 else 0 end
+      db:tx:
+        if (tree "posts"):del id then 1 else 0 end
+      end
     end,
     metrics_cols = fun () do
-      let vs = db:get "m:v"
-      let rs = db:get "m:r"
+      var vs = nil
+      var rs = nil
+      db:read:
+        vs = (vec "metrics_v"):chunk_grow 0
+        rs = (vec "metrics_r"):chunk_grow 0
+      end
       vs, rs
     end,
-    sync = fun () do db:refresh end,
-    txid = fun () do db.txid end
+    sync = fun () do let lo, _ = db:refresh; lo end,
+    txid = fun () do (db:stats).tx_lo end
   ]
 end
 
@@ -702,18 +703,24 @@ end
 -- ============================================================================
 
 fun setup_db db =
-  let mk_key = post_key
   let nrows = METRIC_ROWS
   let new_f64 = grow.f64
   let to_dbl = dbl
-  if not (db:has "_seq") or not (db:has "m:v") then
+  let need_init = db:read:
+    not ((tree "meta"):has "seq") or (vec "metrics_v"):len == 0
+  end
+  if need_init then
     db:tx:
-      if not (has "_seq") then
-        put "_seq" 2
-        put (mk_key 1) [ id = 1, title = "Hello, Quartz on Rails", body = "A tiny framework in one file, served by Quartz actors." ]
-        put (mk_key 2) [ id = 2, title = "Fast by construction", body = "Routing, immdb and HTML compile down to straight-line native code." ]
+      let meta_t = tree "meta"
+      let posts = tree "posts"
+      if not (meta_t:has "seq") then
+        meta_t:put("seq", 2)
+        posts:put(1, [ id = 1, title = "Hello, Quartz on Rails", body = "A tiny framework in one file, served by Quartz actors." ])
+        posts:put(2, [ id = 2, title = "Fast by construction", body = "Routing, immdb and HTML compile down to straight-line native code." ])
       end
-      if not (has "m:v") then
+      let mv = vec_f64 "metrics_v"
+      let mr = vec_f64 "metrics_r"
+      if mv:len == 0 then
         let vs = new_f64 nrows
         let rs = new_f64 nrows
         var i = 0
@@ -722,8 +729,8 @@ fun setup_db db =
           rs[i] = to_dbl ((i % 53) + 1) * 0.25
           i = i + 1
         end
-        put "m:v" vs
-        put "m:r" rs
+        mv:extend vs
+        mr:extend rs
       end
     end
   end
@@ -1105,7 +1112,7 @@ end
 
 fun serve(port, nworkers, path) =
   immdb.reserve 256:
-    let db = immdb.open path
+    let db = open path
     setup_db db
     db:close
   end
@@ -1130,13 +1137,7 @@ end
 -- ============================================================================
 
 fun run_tests () =
-  let mem_path = "/tmp/quartz_rails_mem_" .. str (@sys.pid ()) .. ".immdb"
-  let _rm0 = immdb.unlink mem_path
-  var db = nil
-  immdb.nosync:
-    db = immdb.open mem_path
-  end
-  defer let _rm1 = immdb.unlink mem_path
+  let db = immdb.open_mem ()
   defer db:close
   setup_db db
   let app = make_app db
@@ -1275,13 +1276,7 @@ end
 -- ============================================================================
 
 fun run_bench n =
-  let bench_path = "/tmp/quartz_rails_bench_" .. str (@sys.pid ()) .. ".immdb"
-  let _rm0 = immdb.unlink bench_path
-  var db = nil
-  immdb.nosync:
-    db = immdb.open bench_path
-  end
-  defer let _rm1 = immdb.unlink bench_path
+  let db = immdb.open_mem ()
   defer db:close
   setup_db db
   let app = make_app db

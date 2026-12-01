@@ -1,0 +1,450 @@
+-- t121: lbbv/ package — core, kit (uid, spec.refine, dispatch), tree (Flow/Cond/walk/compile),
+-- and end-to-end peg -> tree + kit mini-language.
+
+import lbbv.lbbv
+
+fun ensure(ok: bool, msg: str) =
+  if not ok then @.error ("t121_lbbv_pkg failed: " .. msg) end
+end
+
+let Flow = lbbv.tree.Flow
+let Cond = lbbv.tree.Cond
+let spec = lbbv.kit.spec
+let Val  = spec.Val
+
+-- ── 1. lbbv.kit.uid & lbbv.kit.spec helpers ─────────────────────────────────
+let u = lbbv.kit.uid ()
+ensure(u:next "v" == "v1" and u:next "v" == "v2", "uid increments")
+ensure(spec.lit nil == "nil" and spec.lit true == "true" and spec.lit "a\"b" == "\"a\\\"b\"", "spec.lit")
+ensure(spec.tag_of 42 == "int" and spec.tag_of 1.5 == "dbl" and spec.tag_of "hi" == "str", "spec.tag_of")
+print "1. kit.uid & spec helpers ok"
+
+-- ── 2. lbbv.kit.dispatch (lazy indirect tail-call dispatch table) ───────────
+-- Tiny 3-register VM with a dynamic `CALL_INDIRECT` / `RET` using `lbbv.kit.dispatch`
+-- Op codes: 0=ADD(r,k), 1=CALL(target, ret_pc), 2=RET, 3=HALT(r)
+-- Program: main(0) calls add10(3) twice, returns g0
+let prog_d = [
+  [ op = 1, a = 3, b = 1 ],   -- 0: call 3, ret=1
+  [ op = 1, a = 3, b = 2 ],   -- 1: call 3, ret=2
+  [ op = 3, a = 0, b = 0 ],   -- 2: halt g0
+  [ op = 0, a = 0, b = 10 ],  -- 3: g0 += 10
+  [ op = 2, a = 0, b = 0 ]    -- 4: ret via g1 (return pc)
+]
+
+let disp = lbbv.kit.dispatch(prog_d.len, 2)
+let m_disp = lbbv.machine 2 fun w do
+  let ..w
+  let ins = prog_d[pc]
+  if ins.op == 0 then
+    compute(0, operand 0 .. " + " .. str ins.b)
+    advance ()
+  else if ins.op == 1 then
+    compute(1, str ins.b)
+    jump (ins.a)
+  else if ins.op == 2 then
+    disp:emit_tail(w, operand 1, [operand 0, operand 1])
+  else
+    halt (operand (ins.a))
+  end end end
+end
+disp:bind m_disp
+let r_disp = ((m_disp.entry) 0)(5, 0)
+let r_disp2 = ((m_disp.entry) 0)(22, 0)
+ensure(r_disp == 25 and r_disp2 == 42, "kit.dispatch tail-calls indirect returns")
+print "2. kit.dispatch ok"
+
+-- ── 3. lbbv.tree: Break, Continue, Const branch folding, walk == compile ────
+-- Custom user AST (completely user-defined, zero hardcoded library AST)
+union MyStmt = def
+  Set      = [int, val]
+  Inc      = [int, int]
+  IfEq     = [int, int, val, val]
+  IfConst  = [bool, val, val]
+  WhileLt  = [int, int, val]
+  Seq      = grow
+  Ret      = int
+  Break    = void
+  Continue = void
+  Nop      = void
+end
+
+fun my_shape(s: MyStmt): Flow =
+  s def
+    fun Seq ss              = Flow.Seq ss
+    fun IfEq(r, k, t, e)    = Flow.Branch([ k = "eq", r = r, v = k ], t, e)
+    fun IfConst(b, t, e)    = Flow.Branch([ k = "const", b = b ], t, e)
+    fun WhileLt(a, b, body) = Flow.Loop([ k = "lt", a = a, b = b ], body)
+    fun Ret r               = Flow.Ret r
+    fun Break()             = Flow.Break ()
+    fun Continue()          = Flow.Continue ()
+    fun Nop()               = Flow.Skip ()
+    fun Set(r, v)           = Flow.Step s
+    fun Inc(r, d)           = Flow.Step s
+  end
+end
+
+-- Sum i in 0..n-1, skipping i == 3 (`continue`), stopping at i == 7 (`break`), plus constant branch
+-- Expected for n=20: 0 + 1 + 2 + 4 + 5 + 6 = 18, + 100 from const-true branch = 118
+let ast_bc = MyStmt.Seq [
+  MyStmt.Set(0, 0),       -- r0 = acc
+  MyStmt.Set(1, 0),       -- r1 = i
+  MyStmt.IfConst(true, MyStmt.Inc(0, 100), MyStmt.Inc(0, 9999)),
+  MyStmt.WhileLt(1, 2, MyStmt.Seq [
+    MyStmt.IfEq(1, 7, MyStmt.Break (), MyStmt.Nop ()),
+    MyStmt.IfEq(1, 3, MyStmt.Seq [ MyStmt.Inc(1, 1), MyStmt.Continue () ], MyStmt.Nop ()),
+    MyStmt.Set(0, [ add = [0, 1] ]),
+    MyStmt.Inc(1, 1)
+  ]),
+  MyStmt.Ret 0
+]
+
+fun walk_my(ast, n) =
+  let regs = [0, 0, n]
+  lbbv.tree.walk(ast, def
+    shape = my_shape
+    fun run_step s =
+      s def
+        fun Set(r, v) =
+          if v is table then regs[r] = regs[v.add[0]] + regs[v.add[1]]
+          else regs[r] = v end
+        end
+        fun Inc(r, d) = regs[r] = regs[r] + d
+        fun IfEq(r, k, t, e) = nil; fun IfConst(b, t, e) = nil
+        fun WhileLt(a, b, body) = nil; fun Seq ss = nil
+        fun Ret r = nil; fun Break() = nil; fun Continue() = nil; fun Nop() = nil
+      end
+    end
+    fun eval_cond c =
+      if c.k == "const" then c.b
+      else if c.k == "eq" then regs[c.r] == c.v
+      else regs[c.a] < regs[c.b] end end
+    end
+    fun eval_ret r = regs[r]
+  end)
+end
+
+def my_jit_handlers =
+  shape = my_shape
+  fun emit_step(w, s) =
+    s def
+      fun Set(r, v) =
+        if v is table then
+          (w.compute)(r, (w.operand)(v.add[0]) .. " + " .. (w.operand)(v.add[1]))
+        else
+          (w.const)(r, v)
+        end
+      end
+      fun Inc(r, d) =
+        if (w.known) r then (w.const)(r, (w.value) r + d)
+        else (w.compute)(r, (w.operand) r .. " + " .. str d) end
+      end
+      fun IfEq(r, k, t, e) = nil; fun IfConst(b, t, e) = nil
+      fun WhileLt(a, b, body) = nil; fun Seq ss = nil
+      fun Ret r = nil; fun Break() = nil; fun Continue() = nil; fun Nop() = nil
+    end
+  end
+  fun emit_cond(w, c) =
+    if c.k == "const" then Cond.Const (c.b)
+    else if c.k == "eq" then Cond.Expr ((w.operand)(c.r) .. " == " .. str (c.v))
+    else Cond.Expr ((w.operand)(c.a) .. " < " .. (w.operand)(c.b)) end end
+  end
+  fun emit_ret(w, r) = (w.operand) r
+end
+
+let tw_bc   = walk_my(ast_bc, 20)
+let j_bc    = lbbv.tree.compile(3, ast_bc, my_jit_handlers)
+let j_bc_c1 = lbbv.tree.cap 1 do compile(3, ast_bc, my_jit_handlers) end
+let j_bc_nf = lbbv.tree.nofuse do compile(3, ast_bc, my_jit_handlers) end
+
+ensure(tw_bc == 118, "tree.walk break/continue/const-branch")
+ensure(j_bc(0, 0, 20) == 118, "tree.compile callable directly via @call")
+ensure((j_bc.run)(0, 0, 20) == 118, "tree.compile default .run")
+ensure(j_bc_c1(0, 0, 20) == 118, "tree.compile cap 1")
+ensure(j_bc_nf(0, 0, 20) == 118, "tree.compile nofuse")
+ensure(j_bc.stats.self_loops >= 1, "tree.compile settles loop into self-tail-call")
+
+-- Root `lbbv.cap` / `nofuse` policy spine flows uniformly into `tree` and `peg`!
+let j_root_pol = lbbv.cap 2 do
+  nofuse do
+    tree.compile(3, ast_bc, my_jit_handlers)
+  end
+end
+ensure(j_root_pol(0, 0, 20) == 118 and j_root_pol.stats.fused == 0,
+       "root lbbv.cap + nofuse flows into tree.compile")
+print "3. tree walk & compile (break/continue/const/policies) ok"
+
+-- ── 4. End-to-end: lbbv.peg -> custom AST -> lbbv.tree + lbbv.kit.spec ──────
+union Expr = def Lit = val; Var = int; Add = [val, val]; Lt = [val, val] end
+union Stmt = def Set = [int, val]; While = [val, val]; Seq = grow; Ret = val end
+
+let mini_parser = lbbv.peg.compile (lbbv.peg.grammar:
+  let ws  = chars " \t\n\r":star
+  let kw  = fun s do text s * -(ranges("az", "AZ", "09") + text "_") * ws end
+  let sym = fun s do text s * ws end
+  let reg = (text "r" * range("0", "7"):capture:map (do(s) s:to_int ())) * ws
+  let num = range("0", "9"):plus:capture:map (do(s) Expr.Lit (s:to_int ())) * ws
+
+  forward stmt = ()
+  rule atom = reg:map (do(r) Expr.Var r) + num
+  rule expr = (atom * (chars "+<":capture * ws * atom):group:star):fold fun (a, op, b) do
+    if op == "+" then Expr.Add(a, b) else Expr.Lt(a, b) end
+  end
+  rule wh   = (kw "while" * expr * sym "{" * stmt:star:collect * sym "}"):collect:map fun xs do
+    Stmt.While(xs[0], Stmt.Seq (xs[1]))
+  end
+  rule set_s = (reg * sym "=" * expr * sym ";"):collect:map (do(xs) Stmt.Set(xs[0], xs[1]))
+  rule ret_s = (kw "return" * expr * sym ";"):map (do(e) Stmt.Ret e)
+  define stmt (wh + ret_s + set_s)
+  rule top  = ws * stmt:star:collect:map (do(ss) Stmt.Seq ss) * eof
+  start top
+end)
+
+let src = "while r2 < r3 { r0 = r0 + r1; r2 = r2 + 1; } return r0;"
+let parsed_ast = (mini_parser:parse src) def
+  fun Ok(pos, ast) = ast
+  fun Fail()       = @.error "t121: mini_parser failed"
+end
+
+fun dyn_add(a, b) = if (a is str) or (b is str) then str a .. str b else a + b end
+
+fun emit_e(w, e: Expr): Val =
+  e def
+    fun Lit v = Val.Const v
+    fun Var r = spec.val_of_reg(w, r)
+    fun Lt(l, r) =
+      l def fun Var x = spec.refine(w, x, spec.NUM); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
+      r def fun Var x = spec.refine(w, x, spec.NUM); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
+      Val.Code("(" .. spec.val_expr (emit_e(w, l)) .. " < " .. spec.val_expr (emit_e(w, r)) .. ")", "bool")
+    end
+    fun Add(l, r) =
+      l def fun Var x = spec.refine(w, x, spec.VAL); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
+      r def fun Var x = spec.refine(w, x, spec.VAL); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
+      let vl = emit_e(w, l)
+      let vr = emit_e(w, r)
+      let lt = spec.val_tag vl
+      let rt = spec.val_tag vr
+      let le = spec.val_expr vl
+      let re = spec.val_expr vr
+      if lt == "str" or rt == "str" then Val.Code("(" .. le .. " .. " .. re .. ")", "str")
+      else if spec.is_num lt and spec.is_num rt then
+        Val.Code("(" .. le .. " + " .. re .. ")", if lt == "dbl" or rt == "dbl" then "dbl" else "int" end)
+      else
+        Val.Code((w.host) dyn_add .. "(" .. le .. ", " .. re .. ")", nil)
+      end end
+    end
+  end
+end
+
+let mini_jit = lbbv.tree.compile(4, parsed_ast, def
+  fun shape s =
+    s def
+      fun Seq ss     = Flow.Seq ss
+      fun While(c,b) = Flow.Loop(c, b)
+      fun Ret e      = Flow.Ret e
+      fun Set(r, e)  = Flow.Step s
+    end
+  end
+  fun emit_step(w, s) =
+    s def
+      fun Set(r, e) = spec.store(w, r, emit_e(w, e))
+      fun While(c, b) = nil; fun Seq ss = nil; fun Ret e = nil
+    end
+  end
+  fun emit_cond(w, c) = Cond.Expr (spec.val_expr (emit_e(w, c)))
+  fun emit_ret(w, e)  = spec.val_expr (emit_e(w, e))
+end)
+
+ensure((mini_jit.run)(0, 3, 0, 100) == 300, "polymorphic int")
+ensure((mini_jit.run)(0.0, 0.5, 0, 100) == 50.0, "polymorphic dbl")
+ensure((mini_jit.run)("", "ab", 0, 4) == "abababab", "polymorphic str")
+ensure(mini_jit.stats.self_loops >= 2, "int and dbl loops both compile to self-tail-calls")
+
+-- Verify `cap 1` degrades polymorphic `spec.refine` cleanly to `dyn` across int/dbl/str
+let mini_cap1 = lbbv.tree.cap 1 do
+  compile(4, parsed_ast, def
+    fun shape s =
+      s def
+        fun Seq ss     = Flow.Seq ss
+        fun While(c,b) = Flow.Loop(c, b)
+        fun Ret e      = Flow.Ret e
+        fun Set(r, e)  = Flow.Step s
+      end
+    end
+    fun emit_step(w, s) =
+      s def
+        fun Set(r, e) = spec.store(w, r, emit_e(w, e))
+        fun While(c, b) = nil; fun Seq ss = nil; fun Ret e = nil
+      end
+    end
+    fun emit_cond(w, c) = Cond.Expr (spec.val_expr (emit_e(w, c)))
+    fun emit_ret(w, e)  = spec.val_expr (emit_e(w, e))
+  end)
+end
+ensure((mini_cap1.run)(0, 3, 0, 100) == 300, "cap 1 fallback int")
+ensure((mini_cap1.run)(0.0, 0.5, 0, 100) == 50.0, "cap 1 fallback dbl")
+ensure((mini_cap1.run)("", "x", 0, 5) == "xxxxx", "cap 1 fallback str")
+print "4. end-to-end peg -> tree + kit.spec ok"
+
+-- ── 5. lbbv.activity: LBBV-backed Quartz activities (`Machine: ... end`) ────
+let cond = lbbv.cond
+let expr = lbbv.expr
+
+lbbv.activity BaseVM 4 = def
+  R0 = 0; R1 = 1; R2 = 2; R3 = 3
+  fun set(r, k) = do const(r, k) end
+  fun addi(r, k) = do
+    if known r then const(r, value r + k)
+    else compute(r, operand r .. " + " .. str k) end
+  end
+  fun add(d, a, b) = do
+    if known a and known b then const(d, value a + value b)
+    else compute(d, operand a .. " + " .. operand b) end
+  end
+  fun lt(a, b) = cond do
+    if known a and known b then Cond.Const (value a < value b)
+    else Cond.Expr (operand a .. " < " .. operand b) end
+  end
+  fun eqi(r, k) = cond do
+    if known r then Cond.Const (value r == k)
+    else Cond.Expr (operand r .. " == " .. str k) end
+  end
+  fun sum_of(a, b) = expr do
+    operand a .. " + " .. operand b
+  end
+end
+
+-- Extend activity handlers cleanly via `:extend` (handler table spread, no parens around `def`!)
+let ExtVM = BaseVM:extend def
+  fun mul(d, a, b) = do
+    if known a and known b then const(d, value a * value b)
+    else compute(d, operand a .. " * " .. operand b) end
+  end
+end
+
+-- Activity block compiles straight to a callable LBBV JIT (`acc = sum of i*2 for i=0..n-1, skipping 3, breaking at 7`)
+-- i in {0,1,2,4,5,6} -> sum of 2*i = 36, plus ret_expr (R0 + R3) where R3 = 10 -> 46
+let prog_act = ExtVM:
+  set(R0, 0)
+  set(R1, 0)
+  set(R3, 10)
+  while_ (lt(R1, R2)):
+    when_ (eqi(R1, 7)):
+      break_ ()
+    end
+    when_ (eqi(R1, 3)):
+      addi(R1, 1)
+      continue_ ()
+    end
+    add(R0, R0, R1)
+    add(R0, R0, R1)
+    addi(R1, 1)
+  end
+  ret_expr (sum_of(R0, R3))
+end
+
+let prog_act_c1 = (ExtVM:cap 1):
+  set(R0, 0)
+  set(R1, 0)
+  while_ (lt(R1, R2)):
+    add(R0, R0, R1)
+    addi(R1, 1)
+  end
+  ret R0
+end
+
+let prog_act_nf = (ExtVM:nofuse):
+  set(R0, 1)
+  set(R1, 1)
+  loop_:
+    when_ (eqi(R1, 6)):
+      break_ ()
+    end
+    mul(R0, R0, R1)
+    addi(R1, 1)
+  end
+  ret R0
+end
+
+ensure(prog_act(0, 0, 20, 0) == 46, "activity @call with while/when/break/continue/ret_expr")
+ensure(prog_act.stats.self_loops >= 1, "activity loop compiles to self-tail-call")
+ensure(prog_act_c1(0, 0, 10, 0) == 45, "activity:cap 1")
+ensure(prog_act_nf(0, 0, 0, 0) == 120, "activity:nofuse loop_ + extended mul (5!)")
+
+-- Activity operating on a `grow.f64` buffer (index read/write + sum)
+let VecVM = lbbv.activity 4 def
+  ARR = 0; I = 1; N = 2; ACC = 3
+  fun init_len(dst, arr) = do compute_as(dst, "int", "(" .. operand arr .. ").len") end
+  fun set(r, k)          = do const(r, k) end
+  fun addi(r, k)         = do compute_as(r, "int", operand r .. " + " .. str k) end
+  fun scale_at(arr, i, f) = do line (operand arr .. "[" .. operand i .. "] = " .. operand arr .. "[" .. operand i .. "] * " .. str f) end
+  fun add_at(acc, arr, i) = do compute(acc, operand acc .. " + " .. operand arr .. "[" .. operand i .. "]") end
+  fun lt(a, b) = cond do Cond.Expr (operand a .. " < " .. operand b) end
+end
+
+let scale_and_sum = VecVM:
+  init_len(N, ARR)
+  set(I, 0)
+  set(ACC, 0.0)
+  while_ (lt(I, N)):
+    scale_at(ARR, I, 2.0)
+    add_at(ACC, ARR, I)
+    addi(I, 1)
+  end
+  ret ACC
+end
+
+let vf = grow.f64 4
+vf[0] = 1.5; vf[1] = 2.5; vf[2] = 3.0; vf[3] = 4.0
+ensure(scale_and_sum(vf, 0, 0, 0.0) == 22.0 and vf[3] == 8.0, "activity grow.f64 mutate & sum")
+
+-- Enriched `refine` + `spec` directly in `lbbv.activity` handlers + root `lbbv.cap` flowing into `activity`!
+let PolyAct = lbbv.cap 6 do
+  activity 3 def
+    ACC = 0; STEP = 1; N = 2
+    fun add_step(acc, step) = do
+      let ta = refine(acc, spec.NUM)
+      let ts = refine(step, spec.NUM)
+      let rt = if ta == "dbl" or ts == "dbl" then "dbl" else "int" end
+      compute_as(acc, rt, operand acc .. " + " .. operand step)
+    end
+    fun dec_n r = do
+      refine(r, spec.NUM)
+      compute_as(r, "int", operand r .. " - 1")
+    end
+    fun has_more r = cond do
+      refine(r, spec.NUM)
+      Cond.Expr (operand r .. " > 0")
+    end
+  end
+end
+let run_poly_act = PolyAct:
+  while_ (has_more N):
+    add_step(ACC, STEP)
+    dec_n N
+  end
+  ret ACC
+end
+ensure(run_poly_act(0, 3, 50) == 150 and run_poly_act(0.0, 0.5, 50) == 25.0,
+       "activity opens enriched refine/spec and inherits root lbbv.cap")
+
+-- Counted hot-state loop via `for_range` in `lbbv.activity` (zero-guard self-tail-call!)
+let RangeVM = lbbv.activity 4 def
+  ACC = 0; STEP = 1; IDX = 2; LIM = 3
+  fun add_step(acc, step) = do
+    let ta = refine(acc, spec.NUM)
+    let ts = refine(step, spec.NUM)
+    let rt = if ta == "dbl" or ts == "dbl" then "dbl" else "int" end
+    compute_as(acc, rt, operand acc .. " + " .. operand step)
+  end
+end
+let sum_for_range = RangeVM:
+  for_range(IDX, LIM):
+    add_step(ACC, STEP)
+  end
+  ret ACC
+end
+ensure(sum_for_range(0, 3, 0, 100) == 300 and sum_for_range(0.0, 0.5, 0, 100) == 50.0,
+       "for_range in lbbv.activity specializes int & dbl")
+ensure((sum_for_range.stats).self_loops >= 2, "for_range settles into self-tail-calls")
+print "5. lbbv.activity (handlers = opened vocab) ok"
+print "done"

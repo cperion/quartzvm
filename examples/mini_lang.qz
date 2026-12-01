@@ -1,0 +1,400 @@
+-- examples/mini_lang.qz — End-to-End Dynamic Language built with `lbbv/`
+--
+-- Full pipeline with zero intermediate bytecode:
+--   source text
+--     ──▶ `lbbv.peg`  (LBBV PEG parser -> custom `union Expr` / `union Stmt` AST)
+--     ──▶ `lbbv.tree` (generic structured-AST continuation linker + `break`/`continue`/`while`/`if`)
+--     ──▶ `lbbv.kit`  (`spec.refine` speculative `int -> dbl -> str -> dyn` type specialization)
+--     ──▶ Quartz copy-and-patch x86-64 JIT
+--
+-- Run:
+--   ./quartz examples/mini_lang.qz
+--   ./quartz examples/mini_lang.qz show     -- also print generated LBBV versions
+
+import lbbv.lbbv
+
+let SHOW = @.args.len >= 1 and @.args[0] == "show"
+let Flow = lbbv.tree.Flow
+let Cond = lbbv.tree.Cond
+let spec = lbbv.kit.spec
+let Val  = spec.Val
+
+fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
+fun fmt_x(a, b) = str (int (a / (if b <= 0.00001 then 0.00001 else b end))) .. "x"
+
+-- ── 1. Our Own Language AST (zero toy AST forced by `lbbv/`) ────────────────
+union Expr = def
+  Lit = val
+  Var = str
+  Bin = [str, val, val]
+  Neg = val
+end
+
+union Stmt = def
+  Assign   = [str, val]
+  If       = [val, val, val]
+  While    = [val, val]
+  Block    = grow
+  Ret      = val
+  Break    = void
+  Continue = void
+end
+
+-- ── 2. Frontend Grammar (`lbbv.peg`) — parses source directly into `Expr`/`Stmt`
+fun parse_num(s: str) =
+  var is_flt = false
+  var i = 0
+  for i < s.len:
+    if s[i] == 46 then is_flt = true end
+    i = i + 1
+  end
+  if not is_flt then return s:to_int () end
+  var iv = 0.0
+  var j = 0
+  for j < s.len and s[j] != 46:
+    iv = iv * 10.0 + dbl (s[j] - 48)
+    j = j + 1
+  end
+  j = j + 1
+  var place = 0.1
+  for j < s.len:
+    iv = iv + dbl (s[j] - 48) * place
+    place = place * 0.1
+    j = j + 1
+  end
+  iv
+end
+
+fun mk_bin(a, op, b) = Expr.Bin(op, a, b)
+
+let lang_grammar = lbbv.peg.grammar:
+  let ws     = chars " \t\n\r":star
+  let digits = range("0", "9"):plus
+  let word_c = ranges("az", "AZ", "09") + text "_"
+  let kw     = fun s do text s * -word_c * ws end
+  let sym    = fun s do text s * ws end
+  let ident  = ((ranges("az", "AZ") + text "_") * word_c:star):capture * ws
+
+  forward expr = ()
+  forward atom = ()
+  forward stmt = ()
+
+  rule num_e  = (digits * (text "." * digits):opt):capture:map (do(s) Expr.Lit (parse_num s)) * ws
+  rule str_e  = text "\"" * (any - chars "\"\\"):star:capture:map (do(s) Expr.Lit s) * text "\"" * ws
+  rule var_e  = ident:map (do(nm) Expr.Var nm)
+  define atom   (sym "(" * expr * sym ")" +
+                 (sym "-" * atom):map (do(x) Expr.Neg x) +
+                 num_e + str_e + var_e)
+  rule mul_e  = (atom * (chars "*/%":capture * ws * atom):group:star):fold mk_bin
+  rule add_e  = (mul_e * (chars "+-":capture * ws * mul_e):group:star):fold mk_bin
+  let cmp_op  = (text "<=" + text ">=" + text "==" + text "!=" + chars "<>"):capture * ws
+  define expr   ((add_e * (cmp_op * add_e):group:star):fold mk_bin)
+
+  rule blk_s  = sym "{" * stmt:star:collect:map (do(ss) Stmt.Block ss) * sym "}"
+  rule if_s   = (kw "if" * expr * blk_s * (kw "else" * blk_s):opt):collect:map fun xs do
+    Stmt.If(xs[0], xs[1], if xs.len > 2 then xs[2] else Stmt.Block (grow ()) end)
+  end
+  rule wh_s   = (kw "while" * expr * blk_s):collect:map (do(xs) Stmt.While(xs[0], xs[1]))
+  rule ret_s  = (kw "return" * expr * sym ";"):map (do(e) Stmt.Ret e)
+  rule brk_s  = (kw "break" * sym ";"):as (Stmt.Break ())
+  rule cnt_s  = (kw "continue" * sym ";"):as (Stmt.Continue ())
+  rule asgn_s = (ident * sym "=" * expr * sym ";"):collect:map (do(xs) Stmt.Assign(xs[0], xs[1]))
+
+  define stmt (if_s + wh_s + ret_s + brk_s + cnt_s + asgn_s)
+  rule prog   = ws * stmt:star:collect:map (do(ss) Stmt.Block ss) * eof
+  start prog
+end
+
+let parse_lang = lbbv.peg.compile lang_grammar
+
+fun parse_source(src: str): Stmt =
+  (parse_lang:parse src) def
+    fun Ok(pos, ast) = ast
+    fun Fail()       = @.error "mini_lang: syntax error"
+  end
+end
+
+-- ── 3. Shared Control-Flow Shape + Variable Slot Binding ────────────────────
+fun stmt_shape(s: Stmt): Flow =
+  s def
+    fun Block ss     = Flow.Seq ss
+    fun If(c, t, e)  = Flow.Branch(c, t, e)
+    fun While(c, b)  = Flow.Loop(c, b)
+    fun Ret e        = Flow.Ret e
+    fun Break()      = Flow.Break ()
+    fun Continue()   = Flow.Continue ()
+    fun Assign(v, e) = Flow.Step s
+  end
+end
+
+fun bind_slots(params: grow, ast: Stmt) =
+  let slots = []
+  var next_r = 0
+  fun slot_of(nm: str): int =
+    var r = slots[nm]
+    if r == nil then
+      if next_r >= 8 then @.error "mini_lang: at most 8 local variables" end
+      r = next_r
+      slots[nm] = r
+      next_r = next_r + 1
+    end
+    r
+  end
+  for p in params do slot_of p end
+  fun walk_e(e: Expr) =
+    e def
+      fun Lit v = nil
+      fun Var nm = slot_of nm
+      fun Neg x = walk_e x
+      fun Bin(o, l, r) =
+        walk_e l
+        walk_e r
+      end
+    end
+  end
+  fun walk_s(s: Stmt) =
+    s def
+      fun Assign(nm, e) =
+        slot_of nm
+        walk_e e
+      end
+      fun If(c, t, e) =
+        walk_e c
+        walk_s t
+        walk_s e
+      end
+      fun While(c, b) =
+        walk_e c
+        walk_s b
+      end
+      fun Block ss = for x in ss do walk_s x end
+      fun Ret e = walk_e e
+      fun Break() = nil
+      fun Continue() = nil
+    end
+  end
+  walk_s ast
+  [ slots = slots, nreg = next_r ]
+end
+
+-- ── 4. Shared Dynamic Semantics & Reference Tree-Walker (`lbbv.tree.walk`) ──
+fun dyn_add(a, b) = if (a is str) or (b is str) then str a .. str b else a + b end
+fun eval_bin(op: str, a, b) =
+  if op == "+"  then return dyn_add(a, b) end
+  if op == "-"  then return a - b end
+  if op == "*"  then return a * b end
+  if op == "/"  then return a / b end
+  if op == "%"  then return a % b end
+  if op == "==" then return a == b end
+  if op == "!=" then return a != b end
+  if op == "<"  then return a < b end
+  if op == "<=" then return a <= b end
+  if op == ">"  then return a > b end
+  if op == ">=" then return a >= b end
+  @.error ("mini_lang: unknown op " .. op)
+end
+
+fun run_interp(params: grow, ast: Stmt, args: grow) =
+  let b = bind_slots(params, ast)
+  let regs = grow.val (b.nreg)
+  var i = 0
+  for i < args.len do regs[i] = args[i]; i = i + 1 end
+  fun ev(e: Expr) =
+    e def
+      fun Lit v         = v
+      fun Var nm        = regs[b.slots[nm]]
+      fun Neg x         = -(ev x)
+      fun Bin(op, l, r) = eval_bin(op, ev l, ev r)
+    end
+  end
+  lbbv.tree.walk(ast, def
+    shape = stmt_shape
+    fun run_step s =
+      s def
+        fun Assign(nm, e) = regs[b.slots[nm]] = ev e
+        fun If(c, t, e) = nil; fun While(c, b2) = nil; fun Block ss = nil
+        fun Ret e = nil; fun Break() = nil; fun Continue() = nil
+      end
+    end
+    eval_cond = ev
+    eval_ret  = ev
+  end)
+end
+
+-- ── 5. LBBV AST JIT (`lbbv.tree.compile` + `lbbv.kit.spec.refine`) ──────────
+fun compile_lang(params: grow, ast: Stmt) =
+  let b = bind_slots(params, ast)
+  let slots = b.slots
+
+  fun emit_expr(w, e: Expr): Val =
+    e def
+      fun Lit v = Val.Const v
+      fun Var nm = spec.val_of_reg(w, slots[nm])
+      fun Neg x =
+        let vx = emit_expr(w, x)
+        vx def
+          fun Const c      = Val.Const (-c)
+          fun Code(ex, t)  = Val.Code("(-(" .. ex .. "))", t)
+        end
+      end
+      fun Bin(op, l, r) =
+        -- Lazily specialize var operands via `lbbv.kit.spec.refine`
+        fun spec_if_var(node: Expr, ladder) =
+          node def
+            fun Var nm = spec.refine(w, slots[nm], ladder)
+            fun Lit v = nil; fun Neg x = nil; fun Bin(o, a, b2) = nil
+          end
+        end
+        let ladder = if op == "+" then spec.VAL else spec.NUM end
+        spec_if_var(l, ladder)
+        spec_if_var(r, ladder)
+        let vl = emit_expr(w, l)
+        let vr = emit_expr(w, r)
+        -- Constant fold when both sides are known
+        let both_const = vl def
+          fun Const lc = vr def
+            fun Const rc     = Val.Const (eval_bin(op, lc, rc))
+            fun Code(re, rt) = nil
+          end
+          fun Code(le, lt) = nil
+        end
+        if both_const != nil then return both_const end
+
+        let le = spec.val_expr vl
+        let re = spec.val_expr vr
+        let lt = spec.val_tag vl
+        let rt = spec.val_tag vr
+        if op == "+" then
+          if lt == "str" or rt == "str" then return Val.Code("(" .. le .. " .. " .. re .. ")", "str") end
+          if spec.is_num lt and spec.is_num rt then
+            let rt2 = if lt == "dbl" or rt == "dbl" then "dbl" else "int" end
+            return Val.Code("(" .. le .. " + " .. re .. ")", rt2)
+          end
+          let hf = (w.host) dyn_add
+          return Val.Code(hf .. "(" .. le .. ", " .. re .. ")", nil)
+        end
+        let res_tag =
+          if op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">=" then "bool"
+          else if op == "/" then "dbl"
+          else if op == "%" then "int"
+          else if spec.is_num lt and spec.is_num rt then
+            if lt == "dbl" or rt == "dbl" then "dbl" else "int" end
+          else nil end end end end
+        Val.Code("(" .. le .. " " .. op .. " " .. re .. ")", res_tag)
+      end
+    end
+  end
+
+  lbbv.tree.cap 6:
+    compile(b.nreg, ast, def
+      shape = stmt_shape
+      fun emit_step(w, s) =
+        s def
+          fun Assign(nm, e) = spec.store(w, slots[nm], emit_expr(w, e))
+          fun If(c, t, e) = nil; fun While(c, b2) = nil; fun Block ss = nil
+          fun Ret e = nil; fun Break() = nil; fun Continue() = nil
+        end
+      end
+      fun emit_cond(w, c) =
+        (emit_expr(w, c)) def
+          fun Const v      = Cond.Const (if v then true else false end)
+          fun Code(ex, t)  = Cond.Expr ex
+        end
+      end
+      fun emit_ret(w, e) = spec.val_expr (emit_expr(w, e))
+    end)
+  end
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Demo 1: Polymorphic Accumulator (parsed from source -> int / dbl / str JIT!)
+-- ════════════════════════════════════════════════════════════════════════════
+let poly_src =
+  "while i < n {\n" ..
+  "  acc = acc + step;\n" ..
+  "  i = i + 1;\n" ..
+  "}\n" ..
+  "return acc;\n"
+let poly_params = ["acc", "step", "i", "n"]
+let poly_ast = parse_source poly_src
+let poly_jit = compile_lang(poly_params, poly_ast)
+
+let N = 200000
+let t0 = @sys.clock ()
+let tw_int = run_interp(poly_params, poly_ast, [0, 3, 0, N])
+let dt_tw = @sys.clock () - t0
+
+let t1 = @sys.clock ()
+let _ = (poly_jit.run)(0, 3, 0, N)
+let dt_cold = @sys.clock () - t1
+
+let t2 = @sys.clock ()
+let r_int = (poly_jit.run)(0, 3, 0, N)
+let dt_warm = @sys.clock () - t2
+
+let r_dbl = (poly_jit.run)(0.0, 0.5, 0, N)
+let r_str = (poly_jit.run)("", "qz", 0, 10)
+
+print "=== 1. Polymorphic Source Program (qpeg -> lbbv.tree + lbbv.kit.spec) ==="
+print ("  int (200k): " .. str r_int .. " | tree-walk " .. fmt_ms dt_tw ..
+       " vs LBBV warm " .. fmt_ms dt_warm .. " (" .. fmt_x(dt_tw, dt_warm) .. " speedup)")
+print ("  dbl (200k): " .. str r_dbl .. " | str (10x): \"" .. r_str .. "\"")
+print ("  stats: versions=" .. str (poly_jit.stats.versions) ..
+       " self_loops=" .. str (poly_jit.stats.self_loops) ..
+       " fused=" .. str (poly_jit.stats.fused))
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Demo 2: Primes with nested `while`, `if`, `break`, and `continue`
+-- ════════════════════════════════════════════════════════════════════════════
+let primes_src =
+  "n = 2;\n" ..
+  "cnt = 0;\n" ..
+  "while n < limit {\n" ..
+  "  if n > 2 {\n" ..
+  "    if n % 2 == 0 {\n" ..
+  "      n = n + 1;\n" ..
+  "      continue;\n" ..
+  "    }\n" ..
+  "  }\n" ..
+  "  d = 3;\n" ..
+  "  prime = 1;\n" ..
+  "  while d * d <= n {\n" ..
+  "    if n % d == 0 {\n" ..
+  "      prime = 0;\n" ..
+  "      break;\n" ..
+  "    }\n" ..
+  "    d = d + 2;\n" ..
+  "  }\n" ..
+  "  if prime == 1 { cnt = cnt + 1; }\n" ..
+  "  n = n + 1;\n" ..
+  "}\n" ..
+  "return cnt;\n"
+let primes_params = ["limit"]
+let primes_ast = parse_source primes_src
+let primes_jit = compile_lang(primes_params, primes_ast)
+
+let LIM = 30000
+let tp0 = @sys.clock ()
+let p_tw = run_interp(primes_params, primes_ast, [LIM])
+let dt_ptw = @sys.clock () - tp0
+
+let tp1 = @sys.clock ()
+let _ = (primes_jit.run)(LIM, 0, 0, 0, 0)
+let dt_pcold = @sys.clock () - tp1
+
+let tp2 = @sys.clock ()
+let p_jit = (primes_jit.run)(LIM, 0, 0, 0, 0)
+let dt_pwarm = @sys.clock () - tp2
+
+print ("\n=== 2. Primes Below " .. str LIM .. " (nested while + if + break + continue) ===")
+print ("  tree-walk: " .. str p_tw .. " primes in " .. fmt_ms dt_ptw)
+print ("  LBBV JIT:  " .. str p_jit .. " primes | cold " .. fmt_ms dt_pcold ..
+       ", warm " .. fmt_ms dt_pwarm .. " (" .. fmt_x(dt_ptw, dt_pwarm) .. " speedup)")
+print ("  stats: versions=" .. str (primes_jit.stats.versions) ..
+       " self_loops=" .. str (primes_jit.stats.self_loops) ..
+       " fused=" .. str (primes_jit.stats.fused))
+
+if SHOW then
+  print "\n=== Generated LBBV Versions (Polymorphic Accumulator) ==="
+  (poly_jit.show) ()
+end

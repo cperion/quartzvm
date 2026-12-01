@@ -89,51 +89,53 @@ fun emit_lang_load () = c.within do
       vm_error "@load: env must be a table"
     end
     var (ptr Proto) m_proto = null
-    with_saved_int (ref L.compiling) 1:
-      with_saved_int (ref L.runtime) 1:
-        with_saved_int (ref gc_enabled) 0:
-          L.load_id = L.load_id + 1
-          scoped(S0, S1):
-            reset_compiler chunk_name
-            lex(src, L.path)
-            scan_hooks ()
-            var (arr char 40) cnm = zero
-            snprintf(cnm, 40, "L%d_chunk", L.load_id)
-            let m = new_root_fn(cnm, L.path, 0)
-            L.cur = m; L.lines_depth = 0
-            bind_env env
-            prescan ()
-            fn_of(m).body = parse_lines(null, null)
-            fn_of(m).done = 1
-            if peek().k != TK_EOF then lerr(peek().line, "unexpected '%s'", peek().s) end
-            for i in range(i32 0, L.fns.len) do
-              if fn_of(i).done == 0 then lerr(0, "internal: function '%s' never defined", fn_of(i).name) end
-            end
-            for i in range(i32 0, L.fns.len) do
-              if i != m then snap_fn i end
-            end
-            lower_fn m
-            sa_pass m
-            if L.recover_mode != 0 then
+    with_asm_lock:
+      with_saved_int (ref L.compiling) 1:
+        with_saved_int (ref L.runtime) 1:
+          with_saved_int (ref gc_enabled) 0:
+            L.load_id = L.load_id + 1
+            scoped(S0, S1):
+              reset_compiler chunk_name
+              lex(src, L.path)
+              scan_hooks ()
+              var (arr char 40) cnm = zero
+              snprintf(cnm, 40, "L%d_chunk", L.load_id)
+              let m = new_root_fn(cnm, L.path, 0)
+              L.cur = m; L.lines_depth = 0
+              bind_env env
+              prescan ()
+              fn_of(m).body = parse_lines(null, null)
+              fn_of(m).done = 1
+              if peek().k != TK_EOF then lerr(peek().line, "unexpected '%s'", peek().s) end
               for i in range(i32 0, L.fns.len) do
-                let fp = fn_of i
-                if i != m and fp.dead == 0 and fp.done != 0 and fp.state == 0 and fp.parent == m and fp.is_lambda == 0 and fp.file != null and fn_of(m).file != null and strcmp(fp.file, fn_of(m).file) == 0 then
-                  lower_fn i; sa_pass i
+                if fn_of(i).done == 0 then lerr(0, "internal: function '%s' never defined", fn_of(i).name) end
+              end
+              for i in range(i32 0, L.fns.len) do
+                if i != m then snap_fn i end
+              end
+              lower_fn m
+              sa_pass m
+              if L.recover_mode != 0 then
+                for i in range(i32 0, L.fns.len) do
+                  let fp = fn_of i
+                  if i != m and fp.dead == 0 and fp.done != 0 and fp.state == 0 and fp.parent == m and fp.is_lambda == 0 and fp.file != null and fn_of(m).file != null and strcmp(fp.file, fn_of(m).file) == 0 then
+                    lower_fn i; sa_pass i
+                  end
                 end
               end
+              L.reach:trunc (i32 0)
+              for i in range(i32 0, L.fns.len) do
+                if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end
+              end
+              reach_fn m
+              assemble_reach ()
+              m_proto = fn_of(m).proto
             end
-            L.reach:trunc (i32 0)
-            for i in range(i32 0, L.fns.len) do
-              if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end
-            end
-            reach_fn m
-            assemble_reach ()
-            m_proto = fn_of(m).proto
           end
         end
       end
+      if lang_nope == 0 then sym_run_chunk m_proto end
     end
-    if lang_nope == 0 then sym_run_chunk m_proto end
     m_proto.closure
   end
 
@@ -335,20 +337,22 @@ fun emit_lang_load () = c.within do
     let ihp = (ptr u64) out_imp_hash; let nip = (ptr u32) out_nimp
     var (ptr Program) p = null
     var int io_fail = 0
-    with_saved_int (ref L.compiling) 1:
-      with_saved_int (ref L.runtime) 0:
-        with_saved_int (ref lang_check_mode) (select(obsv != 0, 1, lang_check_mode)):
-          asm_begin pv
-          if obsv == 0 then
-            let meta_root = as_ptr ObjTable (g_globals[0])
-            vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn, 0)))
-            vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn, 0)))
-            vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn, 0)))
-          end
-          emit_compile_pipeline(pv, obsv, ref io_fail, ihp, nip)
-          if io_fail == 0 then
-            p = asm_finish "main"
-            if obsv == 0 and lang_nope == 0 then sym_run p; p = asm_finish "main" end
+    with_asm_lock:
+      with_saved_int (ref L.compiling) 1:
+        with_saved_int (ref L.runtime) 0:
+          with_saved_int (ref lang_check_mode) (select(obsv != 0, 1, lang_check_mode)):
+            asm_begin pv
+            if obsv == 0 then
+              let meta_root = as_ptr ObjTable (g_globals[0])
+              vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn, 0)))
+              vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn, 0)))
+              vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn, 0)))
+            end
+            emit_compile_pipeline(pv, obsv, ref io_fail, ihp, nip)
+            if io_fail == 0 then
+              p = asm_finish "main"
+              if obsv == 0 and lang_nope == 0 then sym_run p; p = asm_finish "main" end
+            end
           end
         end
       end

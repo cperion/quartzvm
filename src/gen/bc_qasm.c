@@ -230,6 +230,7 @@ static void emit_val(QParseCtx *c, int32_t id);
 static void emit_stmt(QParseCtx *c, int32_t id);
 static void parse_decl(QParseCtx *c, int32_t st_id, int *first);
 Proto *asm_text(const char *text);
+void asm_prelude(const char *text);
 Program *asm_load(const char *path);
 static void d_collect(DumpCtx *d, Val v);
 void asm_dump(Program *prog, FILE *out);
@@ -8941,6 +8942,249 @@ Proto *asm_text(const char *text) {
   cstk_rewind(1, mark_1);
   cstk_rewind(0, mark);
   return last;
+}
+
+void asm_prelude(const char *text) {
+  CStackMark mark = cstk_mark(0);
+  CStackMark mark_1 = cstk_mark(1);
+  QParseCtx ctx = {0};
+  ctx.t = QToks_new(1, 256);
+  ctx.ddecls = DataDecls_new(1, 16);
+  ctx.dsets = DataSets_new(1, 16);
+  ctx.set_lits = QLits_new(1, 16);
+  ctx.gbs = GBinds_new(1, 16);
+  snprintf(ctx.entry_name, sizeof(ctx.entry_name), "main");
+  QParseCtx *cp = &ctx;
+  const char *sr = text;
+  cp->t.len = (int32_t)0;
+  cp->p = (int32_t)0;
+  int line = 1;
+  const char *s = sr;
+  QToks *tsp = &cp->t;
+  for (;;) {
+    while ((s[0] == ' ') || (s[0] == '\t') || (s[0] == '\r')) {
+      s = s + 1;
+    }
+    if ((s[0] == '-') && (s[1] == '-')) {
+      while ((s[0] != (char)0) && (s[0] != '\n')) {
+        s = s + 1;
+      }
+      continue;
+    }
+    asm_set_loc(NULL, line);
+    if (s[0] == (char)0) {
+      QTok tk = { .k = QT_EOF, .line = line, .s = NULL };
+      QToks_push(tsp, tk);
+      break;
+    }
+    if ((s[0] == '\n') || (s[0] == ';')) {
+      if (s[0] == '\n') {
+        line = line + 1;
+      }
+      s = s + 1;
+      if ((tsp->len > (int32_t)0) && (tsp->data[tsp->len - (int32_t)1].k != QT_NL)) {
+        QTok tk = { .k = QT_NL, .line = line, .s = NULL };
+        QToks_push(tsp, tk);
+      }
+      continue;
+    }
+    const char ch = s[0];
+    if ((ch == '(') || (ch == ')') || (ch == '[') || (ch == ']') || (ch == '=') || (ch == ',') || (ch == '.') || (ch == ':')) {
+      char *p = (char *)cstk_alloc(1, (size_t)2 * sizeof(char));
+      p[0] = ch;
+      p[1] = (char)0;
+      s = s + 1;
+      QTok tk = { .k = QT_PUNCT, .line = line, .s = p };
+      QToks_push(tsp, tk);
+      continue;
+    }
+    if (ch == '\"') {
+      const char *st = s;
+      s = s + 1;
+      while ((s[0] != (char)0) && (s[0] != '\"')) {
+        if (s[0] == '\n') {
+          asm_die("unterminated string literal");
+        }
+        if ((s[0] == '\\') && (s[1] != (char)0)) {
+          s = s + 1;
+        }
+        s = s + 1;
+      }
+      if (s[0] != '\"') {
+        asm_die("unterminated string literal");
+      }
+      s = s + 1;
+      const char *cp_1 = s;
+      size_t len = (size_t)(cp_1 - st);
+      char *dst = (char *)cstk_alloc(1, (size_t)(int32_t)(len + (size_t)1) * sizeof(char));
+      memcpy(dst, st, len);
+      dst[len] = (char)0;
+      QTok tk = { .k = QT_STR, .line = line, .s = dst };
+      QToks_push(tsp, tk);
+      continue;
+    }
+    if ((ch == '@') && ((isalpha((int)(uint8_t)s[1]) != 0) || (s[1] == '_'))) {
+      const char *st = s;
+      s = s + 1;
+      while ((isalnum((int)(uint8_t)s[0]) != 0) || (s[0] == '_')) {
+        s = s + 1;
+      }
+      const char *cp_1 = s;
+      size_t len = (size_t)(cp_1 - st);
+      char *dst = (char *)cstk_alloc(1, (size_t)(int32_t)(len + (size_t)1) * sizeof(char));
+      memcpy(dst, st, len);
+      dst[len] = (char)0;
+      QTok tk = { .k = QT_META, .line = line, .s = dst };
+      QToks_push(tsp, tk);
+      continue;
+    }
+    if ((isalpha((int)(uint8_t)ch) != 0) || (ch == '_')) {
+      const char *st = s;
+      s = s + 1;
+      while ((isalnum((int)(uint8_t)s[0]) != 0) || (s[0] == '_')) {
+        s = s + 1;
+      }
+      const char *cp_1 = s;
+      size_t len = (size_t)(cp_1 - st);
+      char *dst = (char *)cstk_alloc(1, (size_t)(int32_t)(len + (size_t)1) * sizeof(char));
+      memcpy(dst, st, len);
+      dst[len] = (char)0;
+      QTok tk = { .k = QT_ID, .line = line, .s = dst };
+      QToks_push(tsp, tk);
+      continue;
+    }
+    if ((isdigit((int)(uint8_t)ch) != 0) || ((ch == '-') && ((isdigit((int)(uint8_t)s[1]) != 0) || ((strncmp(s + 1, "inf", (size_t)3) == 0) && (isalnum((int)(uint8_t)s[4]) == 0) && (s[4] != '_'))))) {
+      const char *st = s;
+      if (s[0] == '-') {
+        s = s + 1;
+      }
+      if (s[0] == 'i') {
+        s = s + 3;
+      } else {
+        if ((s[0] == '0') && ((s[1] == 'x') || (s[1] == 'X'))) {
+          s = s + 2;
+          while (isxdigit((int)(uint8_t)s[0]) != 0) {
+            s = s + 1;
+          }
+        } else {
+          while (isdigit((int)(uint8_t)s[0]) != 0) {
+            s = s + 1;
+          }
+          if ((s[0] == '.') && (isdigit((int)(uint8_t)s[1]) != 0)) {
+            s = s + 1;
+            while (isdigit((int)(uint8_t)s[0]) != 0) {
+              s = s + 1;
+            }
+          }
+          if ((s[0] == 'e') || (s[0] == 'E')) {
+            s = s + 1;
+            if ((s[0] == '+') || (s[0] == '-')) {
+              s = s + 1;
+            }
+            while (isdigit((int)(uint8_t)s[0]) != 0) {
+              s = s + 1;
+            }
+          }
+        }
+      }
+      const char *cp_1 = s;
+      size_t len = (size_t)(cp_1 - st);
+      char *dst = (char *)cstk_alloc(1, (size_t)(int32_t)(len + (size_t)1) * sizeof(char));
+      memcpy(dst, st, len);
+      dst[len] = (char)0;
+      QTok tk = { .k = QT_NUM, .line = line, .s = dst };
+      QToks_push(tsp, tk);
+      continue;
+    }
+    asm_die("unexpected character '%c'", (int)ch);
+  }
+  int first = asm_nfns();
+  for (;;) {
+    while (cp->t.data[cp->p].k == QT_NL) {
+      cp->p = cp->p + (int32_t)1;
+    }
+    if ((&cp->t.data[cp->p])->k == QT_EOF) {
+      break;
+    }
+    CStackMark mark_2 = cstk_mark(0);
+    cp->nodes = QNodes_new(0, 64);
+    int32_t st = qp_stmt(cp);
+    parse_decl(cp, st, &first);
+    cstk_rewind(0, mark_2);
+  }
+  int first_1 = first;
+  int nfns = asm_nfns();
+  for (int i = first_1; i < nfns; i++) {
+    asm_fn_make_proto(i);
+  }
+  QParseCtx *cp_1 = &ctx;
+  gc_immortal_begin();
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+  t_unwind = &unw;
+  for (int32_t i = (int32_t)0; i < cp_1->ddecls.len; i++) {
+    DataDecl *dd = &cp_1->ddecls.data[i];
+    asm_set_loc(NULL, dd->line);
+    if (dd->kind == DK_TABLE) {
+      g_globals[dd->g] = MKPTR(table_new_unrooted());
+    } else {
+      if (dd->kind == DK_GROW) {
+        g_globals[dd->g] = MKPTR(grow_new((uint8_t)dd->arg, (uint32_t)0, NULL, NULL));
+      } else {
+        if (dd->kind == DK_CLO) {
+          int fi = asm_find_fn(dd->base.name);
+          if (fi < 0) {
+            asm_die("unknown function '%s' in data clo", dd->base.name);
+          }
+          g_globals[dd->g] = MKPTR(closure_new_upv(asm_fn_proto(fi)));
+        } else {
+          QLit *lp = &dd->base;
+          g_globals[dd->g] = vm_getf(dd->sym, (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name));
+        }
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < cp_1->dsets.len; i++) {
+    DataSet *ds = &cp_1->dsets.data[i];
+    asm_set_loc(NULL, ds->line);
+    QLit *lp = &ds->obj;
+    Val ov = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
+    if (ds->kind == SK_FIELD) {
+      QLit *lp_1 = &ds->val;
+      table_set_slot(&ov, ds->sym, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
+    } else {
+      if (ds->kind == SK_META) {
+        QLit *lp_1 = &ds->val;
+        table_set_slot(&ov, SYM_META, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
+      } else {
+        if (ds->kind == SK_GROW) {
+          for (int32_t i_1 = (int32_t)0; i_1 < ds->nvals; i_1++) {
+            QLit *lp_1 = &cp_1->set_lits.data[ds->vals_off + i_1];
+            grow_push_raw(ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL);
+          }
+        } else {
+          QLit *lp_1 = &ds->val;
+          vm_setu(ds->idx, ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name));
+        }
+      }
+    }
+  }
+  t_unwind = unw.prev;
+  gc_immortal_end();
+  if (ctx.gbs.len != (int32_t)0) {
+    asm_die("prelude: top-level global bindings are not supported");
+  }
+  asm_set_loc(NULL, 0);
+  for (int i = first_1; i < nfns; i++) {
+    asm_fn_link(i);
+  }
+  for (int i = first_1; i < nfns; i++) {
+    Proto *q = asm_fn_proto(i);
+    char nm[40] = {0};
+    snprintf(nm, sizeof(nm), "@%s", q->name);
+    memcpy(q->name, nm, sizeof(nm));
+  }
+  cstk_rewind(1, mark_1);
+  cstk_rewind(0, mark);
 }
 
 Program *asm_load(const char *path) {

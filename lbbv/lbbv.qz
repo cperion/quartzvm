@@ -1,0 +1,96 @@
+-- lbbv/lbbv.qz — Unified Facade & Root Policy Spine for the `lbbv` Toolkit
+--
+-- One coherent, acyclic package built on `lbbv/core.qz`:
+--   * Root policies: `lbbv.cap n:`, `lbbv.fuse n:`, `lbbv.nofuse:` flow uniformly into ALL 5 builders
+--   * 0. `lbbv.machine` (`lbbv.core`) — Core LBBV machine (`g0..g7`, `const`/`tag`, `guard`/`branch_as`, `exit`, dedup `host`)
+--   * 1. `lbbv.kit`                   — Shared primitives (`spec`, `dispatch`, `uid`, `call`, `scalar_key`)
+--   * 2. `lbbv.peg`                   — LPeg-style PEG Parsing VM (`grammar:`, `patterns`, `lower`, `interpret`, `compile`, `Match`)
+--   * 3. `lbbv.tree`                  — Generic structured-AST runner & walker (`Flow`, `Cond`, `cond`, `expr`, `record`, `walk`, `compile`)
+--   * 4. `lbbv.activity`              — LBBV-backed Quartz activities (`lbbv.activity Name nreg = def ... end`)
+--   * 5. `lbbv.object`                — Lazy stateful, reactive & self-specializing `meta` objects
+--                                       (`lazy`, `staged`, `query`, `memo`, `proc`, `:uses`, `cold`, `super`, `is`, `batch`, `plan_cap`)
+
+import lbbv.core
+import lbbv.kit
+import lbbv.tree
+import lbbv.activity
+import lbbv.object
+import lbbv.peg
+
+fun lbbv_facade () =
+  fun apply_policy(mod_v, c, f) =
+    if c != nil and f != nil then
+      mod_v.cap c do fuse f do def ..mod_v; compile = compile; cap = cap; fuse = fuse; nofuse = nofuse end end end
+    else if c != nil then
+      mod_v.cap c do def ..mod_v; compile = compile; cap = cap; fuse = fuse; nofuse = nofuse end end
+    else if f != nil then
+      mod_v.fuse f do def ..mod_v; compile = compile; cap = cap; fuse = fuse; nofuse = nofuse end end
+    else
+      mod_v
+    end end end
+  end
+
+  fun machine_for(c, f) =
+    if c != nil and f != nil then
+      fun (nreg: int) fn do lbbv_core.cap c do fuse f do machine nreg fn end end end
+    else if c != nil then
+      fun (nreg: int) fn do lbbv_core.cap c do machine nreg fn end end
+    else if f != nil then
+      fun (nreg: int) fn do lbbv_core.fuse f do machine nreg fn end end
+    else
+      lbbv_core.machine
+    end end end
+  end
+
+  fun root_vocab cfg =
+    let c = cfg.cap
+    let f = cfg.fuse
+    let eff_cap  = if c != nil then c else 6 end
+    let eff_fuse = if f != nil then f else 16 end
+    let obj_entry = if c != nil or f != nil then
+      (lbbv_object.make_with) [ cap = eff_cap, fuse = eff_fuse, batch = 32, plan_cap = 64 ]
+    else
+      lbbv_object
+    end
+    let act_entry = if c != nil or f != nil then
+      (lbbv_activity.make_with) [ cap = eff_cap, fuse = eff_fuse ]
+    else
+      lbbv_activity.activity
+    end
+    def
+      -- Root policy spine (flows uniformly into `machine`, `peg`, `tree`, `activity`, `object`)
+      cap = fun (n: int) body do
+        if n < 1 then @.error "lbbv.cap: at least 1 version per pc" end
+        body (root_vocab [ ..cfg, cap = n ])
+      end
+      fuse = fun (n: int) body do
+        body (root_vocab [ ..cfg, fuse = n ])
+      end
+      nofuse = fun body do
+        body (root_vocab [ ..cfg, fuse = 0 ])
+      end
+
+      -- The 5 builders + shared kit
+      machine  = machine_for(c, f)
+      core     = lbbv_core
+      kit      = lbbv_kit
+      peg      = apply_policy(qpeg, c, f)
+      tree     = apply_policy(lbbv_tree, c, f)
+      activity = act_entry
+      object   = obj_entry
+
+      -- Direct DSL shortcuts (unified across `tree`, `activity`, and `object`)
+      cond     = lbbv_tree.cond
+      expr     = lbbv_tree.expr
+      lazy     = obj_entry.lazy
+      staged   = obj_entry.staged
+      query    = obj_entry.query
+      memo     = obj_entry.memo
+      proc     = obj_entry.proc
+    end
+  end
+
+  root_vocab [ cap = nil, fuse = nil ]
+end
+
+let lbbv = lbbv_facade ()

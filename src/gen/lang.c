@@ -160,7 +160,6 @@ typedef struct Var {
   Val cval;
   uint64_t decl_span;
   int top;
-  uint8_t is_float;
   int32_t type;
   char gname[48];
   int32_t next;
@@ -200,9 +199,6 @@ typedef struct Node {
   int nivars;
   int32_t step_var;
   int32_t st_var;
-  int8_t hc;
-  int8_t nd;
-  int8_t eff;
   uint8_t packed;
   int sa_gen;
   uint8_t sa_site;
@@ -584,7 +580,6 @@ typedef struct VItems {
 
 typedef struct VReg {
   int32_t vid;
-  uint8_t is_float;
   uint8_t is_param;
   uint8_t in_loop;
   int8_t phys;
@@ -793,15 +788,6 @@ static int32_t parse_fn(int32_t f_in, int line);
 static int32_t parse_lambda(int32_t f_in, int line);
 static int32_t parse_block(int line);
 static void prescan(void);
-static int is_sconcat(Node *np);
-static int has_call(int32_t nid);
-static int has_eff(int32_t nid);
-static void mark_tail(int32_t f, int32_t nid);
-static void mark_returns(int32_t f, int32_t nid);
-static int need_pair(int32_t l, int32_t r);
-static int need_pair_or(int32_t nid);
-static int need(int32_t nid);
-static int is_float_expr(int32_t nid);
 static void snap_var(int32_t vid);
 static int32_t snap_node(int32_t nid);
 static void snap_fn(int32_t f);
@@ -820,6 +806,8 @@ static void resolve_call(int32_t nid);
 static int32_t lower(int32_t F, int32_t nid);
 static void conv(int32_t F, int32_t nid);
 static void convert(int32_t F);
+static void mark_tail(int32_t f, int32_t nid);
+static void mark_returns(int32_t f, int32_t nid);
 static void self_fix(int32_t F);
 static void lower_fn(int32_t F);
 static int32_t fn_ref(int32_t f, int line);
@@ -851,6 +839,7 @@ static int sa_new_scope(void);
 static int32_t sa_last(int32_t nid);
 static void sa_walk(int32_t nid);
 static void sa_tail(int32_t nid);
+static void sa_tail_returns(int32_t nid);
 static void sa_clear_tc(int32_t nid);
 static void sa_classify(int32_t nid);
 static void sa_merge_ret(int32_t e, int *ty);
@@ -862,10 +851,9 @@ static void sa_rewrite(int32_t nid);
 static void sa_prepare(int32_t f);
 static void sa_pass(int32_t m);
 static void vbuf_begin(int32_t f);
-static int32_t vnew(int32_t vid, int is_f, int is_p);
+static int32_t vnew(int32_t vid, int is_p);
 static int32_t var_vreg(int32_t vid);
 static int32_t vtemp(void);
-static int32_t vtemp_f(int is_f);
 static void vbuf_emit(int32_t kind, int32_t op, int32_t a, int32_t v1, int32_t v2);
 static void vbuf_op(int op, int32_t a);
 static void vbuf_pinl(int op, int32_t a);
@@ -905,6 +893,7 @@ static void load_cell(int32_t f, int32_t v);
 static void load_var(int32_t f, int32_t v);
 static void store_dst(int32_t f, int32_t d);
 static void store_nil_dst(int32_t f, int32_t d);
+static int is_atom_push(int32_t nid);
 static int in_place(int32_t aid, int32_t d, int *k);
 static void store_v_expr(int32_t f, int32_t d, int32_t init);
 static void store_var(int32_t f, int32_t v, int32_t init);
@@ -923,10 +912,6 @@ static int32_t mk_temp_node(int32_t t);
 static int let_hookable(int32_t v, int32_t init);
 static void store_let(int32_t f, int32_t v, int32_t init);
 static void gen_pair(int32_t f, int32_t l, int32_t r);
-static int var_pure(int32_t nid);
-static int var_at_dst(int32_t v, int32_t d);
-static int reads_dst(int32_t nid, int32_t d);
-static int writes_dst(int32_t nid, int32_t d);
 static void eval_into_all(int32_t f, int32_t *a, int n, const int32_t *dst);
 static void eval_into(int32_t f, int32_t *a, int n, const int32_t *dst);
 static void eval_into_phys(int32_t f, int32_t *a, int n, const int *pr);
@@ -1902,9 +1887,6 @@ static int32_t resolve(const char *nm, int line) {
         p->c_ = NO_ID;
         p->step_var = NO_ID;
         p->st_var = NO_ID;
-        p->hc = (int8_t)-1;
-        p->nd = (int8_t)-1;
-        p->eff = (int8_t)-1;
         const int32_t n = id;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
         term = n;
@@ -1927,7 +1909,7 @@ static int32_t resolve(const char *nm, int line) {
       }
       ob = obp->parent;
     }
-    if (((nc == 0) || (from_let[nc - 1] != 0)) && (is_builtin_name(nm) != 0)) {
+    if (is_builtin_name(nm) != 0) {
       const int32_t id = L.nodes.len;
       Node *p = Nodes_alloc(&L.nodes);
       p->k = (int)N_GETF;
@@ -1979,9 +1961,6 @@ static int32_t resolve(const char *nm, int line) {
       p->c_ = NO_ID;
       p->step_var = NO_ID;
       p->st_var = NO_ID;
-      p->hc = (int8_t)-1;
-      p->nd = (int8_t)-1;
-      p->eff = (int8_t)-1;
       const int32_t g = id;
       const int32_t id_1 = L.nodes.len;
       Node *p_1 = Nodes_alloc(&L.nodes);
@@ -2034,9 +2013,6 @@ static int32_t resolve(const char *nm, int line) {
       p_1->c_ = NO_ID;
       p_1->step_var = NO_ID;
       p_1->st_var = NO_ID;
-      p_1->hc = (int8_t)-1;
-      p_1->nd = (int8_t)-1;
-      p_1->eff = (int8_t)-1;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = id_1;
       snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "%s", nm);
       term = g;
@@ -2137,9 +2113,6 @@ static int32_t resolve(const char *nm, int line) {
       p->c_ = NO_ID;
       p->step_var = NO_ID;
       p->st_var = NO_ID;
-      p->hc = (int8_t)-1;
-      p->nd = (int8_t)-1;
-      p->eff = (int8_t)-1;
       const int32_t id_1 = id;
       Node *p_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
       p_1->op = (int)HOLE_SCOPE;
@@ -2209,9 +2182,6 @@ static int32_t resolve(const char *nm, int line) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t o = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)o) >> 6].data[((uint32_t)(int32_t)o) & 63]))->vr = cands[idx];
     const int32_t id_1 = L.nodes.len;
@@ -2265,9 +2235,6 @@ static int32_t resolve(const char *nm, int line) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t g = id_1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = o;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "%s", nm);
@@ -2327,9 +2294,6 @@ static int32_t resolve(const char *nm, int line) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t o = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)o) >> 6].data[((uint32_t)(int32_t)o) & 63]))->vr = cands[idx];
     const int32_t id_1 = L.nodes.len;
@@ -2383,9 +2347,6 @@ static int32_t resolve(const char *nm, int line) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t g = id_1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = o;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "%s", nm);
@@ -2512,9 +2473,6 @@ static int32_t resolve(const char *nm, int line) {
     p_2->c_ = NO_ID;
     p_2->step_var = NO_ID;
     p_2->st_var = NO_ID;
-    p_2->hc = (int8_t)-1;
-    p_2->nd = (int8_t)-1;
-    p_2->eff = (int8_t)-1;
     const int32_t r1 = id_2;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)r1) >> 6].data[((uint32_t)(int32_t)r1) & 63]))->vr = v_2;
     const int32_t id_3 = L.nodes.len;
@@ -2568,9 +2526,6 @@ static int32_t resolve(const char *nm, int line) {
     p_3->c_ = NO_ID;
     p_3->step_var = NO_ID;
     p_3->st_var = NO_ID;
-    p_3->hc = (int8_t)-1;
-    p_3->nd = (int8_t)-1;
-    p_3->eff = (int8_t)-1;
     const int32_t r2 = id_3;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)r2) >> 6].data[((uint32_t)(int32_t)r2) & 63]))->vr = v_2;
     const int32_t id_4 = L.nodes.len;
@@ -2624,9 +2579,6 @@ static int32_t resolve(const char *nm, int line) {
     p_4->c_ = NO_ID;
     p_4->step_var = NO_ID;
     p_4->st_var = NO_ID;
-    p_4->hc = (int8_t)-1;
-    p_4->nd = (int8_t)-1;
-    p_4->eff = (int8_t)-1;
     const int32_t ne = id_4;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ne) >> 6].data[((uint32_t)(int32_t)ne) & 63]))->op = B_NE;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ne) >> 6].data[((uint32_t)(int32_t)ne) & 63]))->a = r1;
@@ -2681,9 +2633,6 @@ static int32_t resolve(const char *nm, int line) {
     p_5->c_ = NO_ID;
     p_5->step_var = NO_ID;
     p_5->st_var = NO_ID;
-    p_5->hc = (int8_t)-1;
-    p_5->nd = (int8_t)-1;
-    p_5->eff = (int8_t)-1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ne) >> 6].data[((uint32_t)(int32_t)ne) & 63]))->b = id_5;
     const int32_t id_6 = L.nodes.len;
     Node *p_6 = Nodes_alloc(&L.nodes);
@@ -2736,9 +2685,6 @@ static int32_t resolve(const char *nm, int line) {
     p_6->c_ = NO_ID;
     p_6->step_var = NO_ID;
     p_6->st_var = NO_ID;
-    p_6->hc = (int8_t)-1;
-    p_6->nd = (int8_t)-1;
-    p_6->eff = (int8_t)-1;
     const int32_t th = id_6;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)th) >> 6].data[((uint32_t)(int32_t)th) & 63]))->n = 1;
     const int32_t cnt = (int32_t)1;
@@ -2803,9 +2749,6 @@ static int32_t resolve(const char *nm, int line) {
     p_7->c_ = NO_ID;
     p_7->step_var = NO_ID;
     p_7->st_var = NO_ID;
-    p_7->hc = (int8_t)-1;
-    p_7->nd = (int8_t)-1;
-    p_7->eff = (int8_t)-1;
     const int32_t el = id_7;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)el) >> 6].data[((uint32_t)(int32_t)el) & 63]))->n = 1;
     const int32_t cnt_1 = (int32_t)1;
@@ -2870,9 +2813,6 @@ static int32_t resolve(const char *nm, int line) {
     p_8->c_ = NO_ID;
     p_8->step_var = NO_ID;
     p_8->st_var = NO_ID;
-    p_8->hc = (int8_t)-1;
-    p_8->nd = (int8_t)-1;
-    p_8->eff = (int8_t)-1;
     const int32_t ifn = id_8;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->a = ne;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->b = th;
@@ -2928,9 +2868,6 @@ static int32_t resolve(const char *nm, int line) {
     p_9->c_ = NO_ID;
     p_9->step_var = NO_ID;
     p_9->st_var = NO_ID;
-    p_9->hc = (int8_t)-1;
-    p_9->nd = (int8_t)-1;
-    p_9->eff = (int8_t)-1;
     const int32_t ln = id_9;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ln) >> 6].data[((uint32_t)(int32_t)ln) & 63]))->vr = v_2;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ln) >> 6].data[((uint32_t)(int32_t)ln) & 63]))->a = g;
@@ -4215,9 +4152,6 @@ static int32_t parse_primary_kw(Tok *t, int line) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     return id;
   }
   if (strcmp(t->s, "true") == 0) {
@@ -4273,9 +4207,6 @@ static int32_t parse_primary_kw(Tok *t, int line) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     return id;
   }
   if (strcmp(t->s, "false") == 0) {
@@ -4331,9 +4262,6 @@ static int32_t parse_primary_kw(Tok *t, int line) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     return id;
   }
   if (strcmp(t->s, "def") == 0) {
@@ -4426,9 +4354,6 @@ static int32_t build_env_obj(int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t o = id;
   CStackMark mark = cstk_mark(1);
   Ids vs = Ids_new(1, 16);
@@ -4496,9 +4421,6 @@ static int32_t build_env_obj(int line) {
         p_1->c_ = NO_ID;
         p_1->step_var = NO_ID;
         p_1->st_var = NO_ID;
-        p_1->hc = (int8_t)-1;
-        p_1->nd = (int8_t)-1;
-        p_1->eff = (int8_t)-1;
         const int32_t vn = id_1;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)vn) >> 6].data[((uint32_t)(int32_t)vn) & 63]))->vr = v;
         Ids_push(&vs, vn);
@@ -4590,9 +4512,6 @@ static int32_t parse_primary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->i = iv;
     return n;
@@ -4651,9 +4570,6 @@ static int32_t parse_primary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->d = dv;
     return n;
@@ -4713,9 +4629,6 @@ static int32_t parse_primary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->str = sv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->slen = sl;
@@ -4796,9 +4709,6 @@ static int32_t parse_primary(void) {
         p->c_ = NO_ID;
         p->step_var = NO_ID;
         p->st_var = NO_ID;
-        p->hc = (int8_t)-1;
-        p->nd = (int8_t)-1;
-        p->eff = (int8_t)-1;
         return id;
       }
     }
@@ -4873,9 +4783,6 @@ static int32_t parse_primary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t g = id;
     const int32_t id_1 = L.nodes.len;
     Node *p_1 = Nodes_alloc(&L.nodes);
@@ -4928,9 +4835,6 @@ static int32_t parse_primary(void) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = id_1;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "%s", mnm + 1);
     return g;
@@ -4988,9 +4892,6 @@ static int32_t parse_primary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     return id;
   }
   if (t->k == TK_KW) {
@@ -5061,9 +4962,6 @@ static int32_t parse_primary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = e;
     return n;
@@ -5126,9 +5024,6 @@ static int32_t parse_primary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = e;
     return n;
@@ -5195,9 +5090,6 @@ static int32_t parse_primary(void) {
       p->c_ = NO_ID;
       p->step_var = NO_ID;
       p->st_var = NO_ID;
-      p->hc = (int8_t)-1;
-      p->nd = (int8_t)-1;
-      p->eff = (int8_t)-1;
       return id;
     }
     int32_t e = parse_expr();
@@ -5271,9 +5163,6 @@ static int32_t parse_primary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t a = id;
     CStackMark mark = cstk_mark(1);
     Ids vs = Ids_new(1, 8);
@@ -5378,9 +5267,6 @@ static int32_t parse_entries(int line, int brackets) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t o = id;
   CStackMark mark = cstk_mark(1);
   Ids vs = Ids_new(1, 8);
@@ -5591,9 +5477,6 @@ static void check_call(int32_t cid) {
       p_1->c_ = NO_ID;
       p_1->step_var = NO_ID;
       p_1->st_var = NO_ID;
-      p_1->hc = (int8_t)-1;
-      p_1->nd = (int8_t)-1;
-      p_1->eff = (int8_t)-1;
       const int32_t id_1 = id;
       Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
       p_2->op = (int)HOLE_ERR;
@@ -5653,9 +5536,6 @@ static void check_call(int32_t cid) {
         p_3->c_ = NO_ID;
         p_3->step_var = NO_ID;
         p_3->st_var = NO_ID;
-        p_3->hc = (int8_t)-1;
-        p_3->nd = (int8_t)-1;
-        p_3->eff = (int8_t)-1;
         const int32_t sq = id_2;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->span = cp->span;
         int nk = cp->n + 1;
@@ -5735,9 +5615,6 @@ static void check_call(int32_t cid) {
       p_1->c_ = NO_ID;
       p_1->step_var = NO_ID;
       p_1->st_var = NO_ID;
-      p_1->hc = (int8_t)-1;
-      p_1->nd = (int8_t)-1;
-      p_1->eff = (int8_t)-1;
       const int32_t id_1 = id;
       Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
       p_2->op = (int)HOLE_ERR;
@@ -5797,9 +5674,6 @@ static void check_call(int32_t cid) {
         p_3->c_ = NO_ID;
         p_3->step_var = NO_ID;
         p_3->st_var = NO_ID;
-        p_3->hc = (int8_t)-1;
-        p_3->nd = (int8_t)-1;
-        p_3->eff = (int8_t)-1;
         const int32_t sq = id_2;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->span = cp->span;
         int nk = cp->n + 1;
@@ -5875,9 +5749,6 @@ static void check_call(int32_t cid) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t l = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->packed = 1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->n = nover;
@@ -5961,9 +5832,6 @@ static void check_call(int32_t cid) {
       p_1->c_ = NO_ID;
       p_1->step_var = NO_ID;
       p_1->st_var = NO_ID;
-      p_1->hc = (int8_t)-1;
-      p_1->nd = (int8_t)-1;
-      p_1->eff = (int8_t)-1;
       const int32_t id_1 = id;
       Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
       p_2->op = (int)HOLE_ERR;
@@ -6023,9 +5891,6 @@ static void check_call(int32_t cid) {
         p_3->c_ = NO_ID;
         p_3->step_var = NO_ID;
         p_3->st_var = NO_ID;
-        p_3->hc = (int8_t)-1;
-        p_3->nd = (int8_t)-1;
-        p_3->eff = (int8_t)-1;
         const int32_t sq = id_2;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->span = cp->span;
         int nk = cp->n + 1;
@@ -6101,9 +5966,6 @@ static void check_call(int32_t cid) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t l = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->packed = 1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->n = (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->n - fixed;
@@ -6203,9 +6065,6 @@ static void check_call(int32_t cid) {
       p_1->c_ = NO_ID;
       p_1->step_var = NO_ID;
       p_1->st_var = NO_ID;
-      p_1->hc = (int8_t)-1;
-      p_1->nd = (int8_t)-1;
-      p_1->eff = (int8_t)-1;
       const int32_t id_1 = id;
       Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
       p_2->op = (int)HOLE_ERR;
@@ -6265,9 +6124,6 @@ static void check_call(int32_t cid) {
         p_3->c_ = NO_ID;
         p_3->step_var = NO_ID;
         p_3->st_var = NO_ID;
-        p_3->hc = (int8_t)-1;
-        p_3->nd = (int8_t)-1;
-        p_3->eff = (int8_t)-1;
         const int32_t sq = id_2;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->span = cp->span;
         int nk = cp->n + 1;
@@ -6348,9 +6204,6 @@ static void check_call(int32_t cid) {
         p_1->c_ = NO_ID;
         p_1->step_var = NO_ID;
         p_1->st_var = NO_ID;
-        p_1->hc = (int8_t)-1;
-        p_1->nd = (int8_t)-1;
-        p_1->eff = (int8_t)-1;
         const int32_t id_1 = id;
         Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
         p_2->op = (int)HOLE_ERR;
@@ -6410,9 +6263,6 @@ static void check_call(int32_t cid) {
           p_3->c_ = NO_ID;
           p_3->step_var = NO_ID;
           p_3->st_var = NO_ID;
-          p_3->hc = (int8_t)-1;
-          p_3->nd = (int8_t)-1;
-          p_3->eff = (int8_t)-1;
           const int32_t sq = id_2;
           (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->span = cp->span;
           int nk = cp->n + 1;
@@ -6495,9 +6345,6 @@ static void check_call(int32_t cid) {
       p_1->c_ = NO_ID;
       p_1->step_var = NO_ID;
       p_1->st_var = NO_ID;
-      p_1->hc = (int8_t)-1;
-      p_1->nd = (int8_t)-1;
-      p_1->eff = (int8_t)-1;
       const int32_t id_1 = id;
       Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
       p_2->op = (int)HOLE_ERR;
@@ -6557,9 +6404,6 @@ static void check_call(int32_t cid) {
         p_3->c_ = NO_ID;
         p_3->step_var = NO_ID;
         p_3->st_var = NO_ID;
-        p_3->hc = (int8_t)-1;
-        p_3->nd = (int8_t)-1;
-        p_3->eff = (int8_t)-1;
         const int32_t sq = id_2;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->span = cp->span;
         int nk = cp->n + 1;
@@ -6642,9 +6486,6 @@ static void check_call(int32_t cid) {
         p_1->c_ = NO_ID;
         p_1->step_var = NO_ID;
         p_1->st_var = NO_ID;
-        p_1->hc = (int8_t)-1;
-        p_1->nd = (int8_t)-1;
-        p_1->eff = (int8_t)-1;
         const int32_t id_1 = id;
         Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
         p_2->op = (int)HOLE_ERR;
@@ -6704,9 +6545,6 @@ static void check_call(int32_t cid) {
           p_3->c_ = NO_ID;
           p_3->step_var = NO_ID;
           p_3->st_var = NO_ID;
-          p_3->hc = (int8_t)-1;
-          p_3->nd = (int8_t)-1;
-          p_3->eff = (int8_t)-1;
           const int32_t sq = id_2;
           (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->span = cp_1->span;
           int nk = cp_1->n + 1;
@@ -6795,9 +6633,6 @@ static void check_call(int32_t cid) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t id_1 = id;
     Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
     p_2->op = (int)HOLE_ERR;
@@ -6857,9 +6692,6 @@ static void check_call(int32_t cid) {
       p_3->c_ = NO_ID;
       p_3->step_var = NO_ID;
       p_3->st_var = NO_ID;
-      p_3->hc = (int8_t)-1;
-      p_3->nd = (int8_t)-1;
-      p_3->eff = (int8_t)-1;
       const int32_t sq = id_2;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->span = cp->span;
       int nk = cp->n + 1;
@@ -6979,9 +6811,6 @@ static int32_t parse_call_args(int32_t head) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t ap = id;
     const int32_t id_1 = L.nodes.len;
     Node *p_1 = Nodes_alloc(&L.nodes);
@@ -7034,9 +6863,6 @@ static int32_t parse_call_args(int32_t head) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t aph = id_1;
     const int32_t id_2 = L.nodes.len;
     Node *p_2 = Nodes_alloc(&L.nodes);
@@ -7089,9 +6915,6 @@ static int32_t parse_call_args(int32_t head) {
     p_2->c_ = NO_ID;
     p_2->step_var = NO_ID;
     p_2->st_var = NO_ID;
-    p_2->hc = (int8_t)-1;
-    p_2->nd = (int8_t)-1;
-    p_2->eff = (int8_t)-1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)aph) >> 6].data[((uint32_t)(int32_t)aph) & 63]))->a = id_2;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)aph) >> 6].data[((uint32_t)(int32_t)aph) & 63]))->name, 48, "apply");
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ap) >> 6].data[((uint32_t)(int32_t)ap) & 63]))->a = aph;
@@ -7166,9 +6989,6 @@ static int32_t parse_call_args(int32_t head) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t cid = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->a = head;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->n = (int)vs.len;
@@ -7271,9 +7091,6 @@ static int32_t parse_postfix_ex(int allow_colon) {
       p->c_ = NO_ID;
       p->step_var = NO_ID;
       p->st_var = NO_ID;
-      p->hc = (int8_t)-1;
-      p->nd = (int8_t)-1;
-      p->eff = (int8_t)-1;
       const int32_t g = id;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = e;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->b = idx;
@@ -7350,9 +7167,6 @@ static int32_t parse_postfix_ex(int allow_colon) {
           p->c_ = NO_ID;
           p->step_var = NO_ID;
           p->st_var = NO_ID;
-          p->hc = (int8_t)-1;
-          p->nd = (int8_t)-1;
-          p->eff = (int8_t)-1;
           const int32_t id_1 = id;
           Node *p_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
           p_1->op = (int)HOLE_DOT;
@@ -7424,9 +7238,6 @@ static int32_t parse_postfix_ex(int allow_colon) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t g = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = e;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->span = fsp;
@@ -7497,9 +7308,6 @@ static int32_t parse_type(void) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t cid = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->a = head;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->juxt = 1;
@@ -7594,9 +7402,6 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t r2 = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)r2) >> 6].data[((uint32_t)(int32_t)r2) & 63]))->vr = (&(L.nodes.pages.data[((uint32_t)(int32_t)recv) >> 6].data[((uint32_t)(int32_t)recv) & 63]))->vr;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)r2) >> 6].data[((uint32_t)(int32_t)r2) & 63]))->i = (&(L.nodes.pages.data[((uint32_t)(int32_t)recv) >> 6].data[((uint32_t)(int32_t)recv) & 63]))->i;
@@ -7651,9 +7456,6 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t g = id_1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = recv;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "%s", mname);
@@ -7708,9 +7510,6 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
     p_2->c_ = NO_ID;
     p_2->step_var = NO_ID;
     p_2->st_var = NO_ID;
-    p_2->hc = (int8_t)-1;
-    p_2->nd = (int8_t)-1;
-    p_2->eff = (int8_t)-1;
     const int32_t cid = id_2;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->a = g;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->n = 1 + nextra;
@@ -7859,9 +7658,6 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t r1 = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r1) >> 6].data[((uint32_t)(int32_t)r1) & 63]))->vr = v_1;
   const int32_t id_1 = L.nodes.len;
@@ -7915,9 +7711,6 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  p_1->hc = (int8_t)-1;
-  p_1->nd = (int8_t)-1;
-  p_1->eff = (int8_t)-1;
   const int32_t r2 = id_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r2) >> 6].data[((uint32_t)(int32_t)r2) & 63]))->vr = v_1;
   const int32_t id_2 = L.nodes.len;
@@ -7971,9 +7764,6 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
   p_2->c_ = NO_ID;
   p_2->step_var = NO_ID;
   p_2->st_var = NO_ID;
-  p_2->hc = (int8_t)-1;
-  p_2->nd = (int8_t)-1;
-  p_2->eff = (int8_t)-1;
   const int32_t g = id_2;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = r1;
   snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "%s", mname);
@@ -8028,9 +7818,6 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
   p_3->c_ = NO_ID;
   p_3->step_var = NO_ID;
   p_3->st_var = NO_ID;
-  p_3->hc = (int8_t)-1;
-  p_3->nd = (int8_t)-1;
-  p_3->eff = (int8_t)-1;
   const int32_t cid = id_3;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->a = g;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->n = 1 + nextra;
@@ -8105,9 +7892,6 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
   p_4->c_ = NO_ID;
   p_4->step_var = NO_ID;
   p_4->st_var = NO_ID;
-  p_4->hc = (int8_t)-1;
-  p_4->nd = (int8_t)-1;
-  p_4->eff = (int8_t)-1;
   const int32_t letn = id_4;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->a = recv;
@@ -8209,9 +7993,6 @@ static int32_t parse_method_chain(int32_t head_in) {
         p->c_ = NO_ID;
         p->step_var = NO_ID;
         p->st_var = NO_ID;
-        p->hc = (int8_t)-1;
-        p->nd = (int8_t)-1;
-        p->eff = (int8_t)-1;
         const int32_t id_1 = id;
         Node *p_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
         p_1->op = (int)HOLE_COLON;
@@ -8330,9 +8111,6 @@ static int32_t parse_app(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t cid = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->a = head;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->juxt = 1;
@@ -8457,9 +8235,6 @@ static int32_t parse_unary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = e;
     return n;
@@ -8523,9 +8298,6 @@ static int32_t parse_unary(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = e;
     return n;
@@ -8606,9 +8378,6 @@ static int32_t parse_mul(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->op = opv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = lv;
@@ -8700,9 +8469,6 @@ static int32_t parse_add(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->op = opv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = lv;
@@ -8794,9 +8560,6 @@ static int32_t parse_shift(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->op = opv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = lv;
@@ -8885,9 +8648,6 @@ static int32_t parse_bitand(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->op = opv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = lv;
@@ -8976,9 +8736,6 @@ static int32_t parse_bitxor(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->op = opv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = lv;
@@ -9067,9 +8824,6 @@ static int32_t parse_bitor(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->op = opv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = lv;
@@ -9151,9 +8905,6 @@ static int32_t parse_concat(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->op = opv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = lv;
@@ -9254,9 +9005,6 @@ static int32_t parse_cmp(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = l;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->b = parse_concat();
@@ -9321,9 +9069,6 @@ static int32_t parse_cmp(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->op = opv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = lv;
@@ -9404,9 +9149,6 @@ static int32_t parse_not(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = parse_not();
     return n;
@@ -9471,9 +9213,6 @@ static int32_t parse_and(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = l;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->b = parse_not();
@@ -9539,9 +9278,6 @@ static int32_t parse_or(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = l;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->b = parse_and();
@@ -9602,9 +9338,6 @@ static int32_t parse_if(int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = parse_expr();
   expect_kw("then");
@@ -9676,9 +9409,6 @@ static int32_t parse_multi_expr(void) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t t = id;
   CStackMark mark = cstk_mark(1);
   Ids vs = Ids_new(1, 8);
@@ -9781,9 +9511,6 @@ static int32_t parse_loop(int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   int saved_lc = L.in_loop_cond;
   L.in_loop_cond = 1;
@@ -9866,9 +9593,6 @@ static int32_t parse_loop(int line) {
           p_1->c_ = NO_ID;
           p_1->step_var = NO_ID;
           p_1->st_var = NO_ID;
-          p_1->hc = (int8_t)-1;
-          p_1->nd = (int8_t)-1;
-          p_1->eff = (int8_t)-1;
           const int32_t chk = id_1;
           (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->a = sinits[ns];
           (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->b = stypes[ns];
@@ -10271,9 +9995,6 @@ static int32_t parse_let_in_body(int32_t v, int32_t init, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
@@ -10359,9 +10080,6 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t tbl_ty = id;
     const int32_t id_1 = L.nodes.len;
     Node *p_1 = Nodes_alloc(&L.nodes);
@@ -10414,9 +10132,6 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)tbl_ty) >> 6].data[((uint32_t)(int32_t)tbl_ty) & 63]))->a = id_1;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)tbl_ty) >> 6].data[((uint32_t)(int32_t)tbl_ty) & 63]))->name, 48, "table");
     const int32_t id_2 = L.nodes.len;
@@ -10470,9 +10185,6 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     p_2->c_ = NO_ID;
     p_2->step_var = NO_ID;
     p_2->st_var = NO_ID;
-    p_2->hc = (int8_t)-1;
-    p_2->nd = (int8_t)-1;
-    p_2->eff = (int8_t)-1;
     const int32_t chk = id_2;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->a = init;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->b = tbl_ty;
@@ -10605,9 +10317,6 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     p_3->c_ = NO_ID;
     p_3->step_var = NO_ID;
     p_3->st_var = NO_ID;
-    p_3->hc = (int8_t)-1;
-    p_3->nd = (int8_t)-1;
-    p_3->eff = (int8_t)-1;
     const int32_t n = id_3;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v_1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
@@ -10809,9 +10518,6 @@ static int32_t parse_let(int allow_stmt, int is_var) {
       p->c_ = NO_ID;
       p->step_var = NO_ID;
       p->st_var = NO_ID;
-      p->hc = (int8_t)-1;
-      p->nd = (int8_t)-1;
-      p->eff = (int8_t)-1;
       const int32_t n = id;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->voff = voff;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->nvars = nv;
@@ -10877,9 +10583,6 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->voff = voff;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->nvars = nv;
@@ -11072,9 +10775,6 @@ static int32_t parse_let(int allow_stmt, int is_var) {
       p->c_ = NO_ID;
       p->step_var = NO_ID;
       p->st_var = NO_ID;
-      p->hc = (int8_t)-1;
-      p->nd = (int8_t)-1;
-      p->eff = (int8_t)-1;
       const int32_t chk = id;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->a = init;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->b = ty;
@@ -11219,9 +10919,6 @@ static int32_t parse_let(int allow_stmt, int is_var) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
@@ -11418,9 +11115,6 @@ static int32_t parse_fn_def(int allow_stmt) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
@@ -11482,9 +11176,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t snode = id;
   const char *cs = (const char *)nm;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)snode) >> 6].data[((uint32_t)(int32_t)snode) & 63]))->str = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
@@ -11612,9 +11303,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  p_1->hc = (int8_t)-1;
-  p_1->nd = (int8_t)-1;
-  p_1->eff = (int8_t)-1;
   const int32_t call = id_1;
   const int32_t id_2 = L.nodes.len;
   Node *p_2 = Nodes_alloc(&L.nodes);
@@ -11667,9 +11355,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_2->c_ = NO_ID;
   p_2->step_var = NO_ID;
   p_2->st_var = NO_ID;
-  p_2->hc = (int8_t)-1;
-  p_2->nd = (int8_t)-1;
-  p_2->eff = (int8_t)-1;
   const int32_t gh = id_2;
   const int32_t id_3 = L.nodes.len;
   Node *p_3 = Nodes_alloc(&L.nodes);
@@ -11722,9 +11407,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_3->c_ = NO_ID;
   p_3->step_var = NO_ID;
   p_3->st_var = NO_ID;
-  p_3->hc = (int8_t)-1;
-  p_3->nd = (int8_t)-1;
-  p_3->eff = (int8_t)-1;
   const int32_t gm = id_3;
   const int32_t id_4 = L.nodes.len;
   Node *p_4 = Nodes_alloc(&L.nodes);
@@ -11777,9 +11459,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_4->c_ = NO_ID;
   p_4->step_var = NO_ID;
   p_4->st_var = NO_ID;
-  p_4->hc = (int8_t)-1;
-  p_4->nd = (int8_t)-1;
-  p_4->eff = (int8_t)-1;
   const int32_t r1 = id_4;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r1) >> 6].data[((uint32_t)(int32_t)r1) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)gm) >> 6].data[((uint32_t)(int32_t)gm) & 63]))->a = r1;
@@ -11849,9 +11528,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_5->c_ = NO_ID;
   p_5->step_var = NO_ID;
   p_5->st_var = NO_ID;
-  p_5->hc = (int8_t)-1;
-  p_5->nd = (int8_t)-1;
-  p_5->eff = (int8_t)-1;
   const int32_t r2 = id_5;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r2) >> 6].data[((uint32_t)(int32_t)r2) & 63]))->vr = v_1;
   L.kids.data[ckoff] = r2;
@@ -11907,9 +11583,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_6->c_ = NO_ID;
   p_6->step_var = NO_ID;
   p_6->st_var = NO_ID;
-  p_6->hc = (int8_t)-1;
-  p_6->nd = (int8_t)-1;
-  p_6->eff = (int8_t)-1;
   const int32_t cgh = id_6;
   const int32_t id_7 = L.nodes.len;
   Node *p_7 = Nodes_alloc(&L.nodes);
@@ -11962,9 +11635,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_7->c_ = NO_ID;
   p_7->step_var = NO_ID;
   p_7->st_var = NO_ID;
-  p_7->hc = (int8_t)-1;
-  p_7->nd = (int8_t)-1;
-  p_7->eff = (int8_t)-1;
   const int32_t cgm = id_7;
   const int32_t id_8 = L.nodes.len;
   Node *p_8 = Nodes_alloc(&L.nodes);
@@ -12017,9 +11687,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_8->c_ = NO_ID;
   p_8->step_var = NO_ID;
   p_8->st_var = NO_ID;
-  p_8->hc = (int8_t)-1;
-  p_8->nd = (int8_t)-1;
-  p_8->eff = (int8_t)-1;
   const int32_t r3 = id_8;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r3) >> 6].data[((uint32_t)(int32_t)r3) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cgm) >> 6].data[((uint32_t)(int32_t)cgm) & 63]))->a = r3;
@@ -12077,9 +11744,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_9->c_ = NO_ID;
   p_9->step_var = NO_ID;
   p_9->st_var = NO_ID;
-  p_9->hc = (int8_t)-1;
-  p_9->nd = (int8_t)-1;
-  p_9->eff = (int8_t)-1;
   const int32_t cne = id_9;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->op = B_NE;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->a = cgh;
@@ -12134,9 +11798,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_10->c_ = NO_ID;
   p_10->step_var = NO_ID;
   p_10->st_var = NO_ID;
-  p_10->hc = (int8_t)-1;
-  p_10->nd = (int8_t)-1;
-  p_10->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->b = id_10;
   const int32_t id_11 = L.nodes.len;
   Node *p_11 = Nodes_alloc(&L.nodes);
@@ -12189,9 +11850,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_11->c_ = NO_ID;
   p_11->step_var = NO_ID;
   p_11->st_var = NO_ID;
-  p_11->hc = (int8_t)-1;
-  p_11->nd = (int8_t)-1;
-  p_11->eff = (int8_t)-1;
   const int32_t r4 = id_11;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r4) >> 6].data[((uint32_t)(int32_t)r4) & 63]))->vr = v_1;
   const int32_t id_12 = L.nodes.len;
@@ -12245,9 +11903,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_12->c_ = NO_ID;
   p_12->step_var = NO_ID;
   p_12->st_var = NO_ID;
-  p_12->hc = (int8_t)-1;
-  p_12->nd = (int8_t)-1;
-  p_12->eff = (int8_t)-1;
   const int32_t inner = id_12;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->a = cne;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->b = call;
@@ -12303,9 +11958,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_13->c_ = NO_ID;
   p_13->step_var = NO_ID;
   p_13->st_var = NO_ID;
-  p_13->hc = (int8_t)-1;
-  p_13->nd = (int8_t)-1;
-  p_13->eff = (int8_t)-1;
   const int32_t ogm = id_13;
   const int32_t id_14 = L.nodes.len;
   Node *p_14 = Nodes_alloc(&L.nodes);
@@ -12358,9 +12010,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_14->c_ = NO_ID;
   p_14->step_var = NO_ID;
   p_14->st_var = NO_ID;
-  p_14->hc = (int8_t)-1;
-  p_14->nd = (int8_t)-1;
-  p_14->eff = (int8_t)-1;
   const int32_t r5 = id_14;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r5) >> 6].data[((uint32_t)(int32_t)r5) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->a = r5;
@@ -12416,9 +12065,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_15->c_ = NO_ID;
   p_15->step_var = NO_ID;
   p_15->st_var = NO_ID;
-  p_15->hc = (int8_t)-1;
-  p_15->nd = (int8_t)-1;
-  p_15->eff = (int8_t)-1;
   const int32_t one = id_15;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->op = B_NE;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->a = ogm;
@@ -12473,9 +12119,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_16->c_ = NO_ID;
   p_16->step_var = NO_ID;
   p_16->st_var = NO_ID;
-  p_16->hc = (int8_t)-1;
-  p_16->nd = (int8_t)-1;
-  p_16->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->b = id_16;
   const int32_t id_17 = L.nodes.len;
   Node *p_17 = Nodes_alloc(&L.nodes);
@@ -12528,9 +12171,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_17->c_ = NO_ID;
   p_17->step_var = NO_ID;
   p_17->st_var = NO_ID;
-  p_17->hc = (int8_t)-1;
-  p_17->nd = (int8_t)-1;
-  p_17->eff = (int8_t)-1;
   const int32_t r6 = id_17;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r6) >> 6].data[((uint32_t)(int32_t)r6) & 63]))->vr = v_1;
   const int32_t id_18 = L.nodes.len;
@@ -12584,9 +12224,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_18->c_ = NO_ID;
   p_18->step_var = NO_ID;
   p_18->st_var = NO_ID;
-  p_18->hc = (int8_t)-1;
-  p_18->nd = (int8_t)-1;
-  p_18->eff = (int8_t)-1;
   const int32_t outer = id_18;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->a = one;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->b = inner;
@@ -12642,9 +12279,6 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_19->c_ = NO_ID;
   p_19->step_var = NO_ID;
   p_19->st_var = NO_ID;
-  p_19->hc = (int8_t)-1;
-  p_19->nd = (int8_t)-1;
-  p_19->eff = (int8_t)-1;
   const int32_t letn = id_19;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->a = (int32_t)head;
@@ -12713,9 +12347,6 @@ static int32_t finish_decl(int32_t v, int32_t init, int line, int allow_stmt, co
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
@@ -12785,9 +12416,6 @@ static int32_t parse_head_decl(char *nm_out, int bindk, int32_t *out_v, uint64_t
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t k = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)k) >> 6].data[((uint32_t)(int32_t)k) & 63]))->a = cid;
     L.pos = L.pos + 1;
@@ -12876,9 +12504,6 @@ static int32_t parse_head_decl(char *nm_out, int bindk, int32_t *out_v, uint64_t
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t call = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)call) >> 6].data[((uint32_t)(int32_t)call) & 63]))->a = cid;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)call) >> 6].data[((uint32_t)(int32_t)call) & 63]))->juxt = 1;
@@ -13054,9 +12679,6 @@ static int32_t parse_head_decl(char *nm_out, int bindk, int32_t *out_v, uint64_t
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t chk = id_1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->a = call;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->b = ty;
@@ -13231,14 +12853,8 @@ static int32_t copy_node(int32_t nid) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t cid = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))[0] = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))[0];
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->hc = (int8_t)-1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->nd = (int8_t)-1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->eff = (int8_t)-1;
   if ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN) {
     return cid;
   }
@@ -13398,9 +13014,6 @@ static int32_t sig_node(int32_t f, const char *nm, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t o = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)o) >> 6].data[((uint32_t)(int32_t)o) & 63]))->n = 4;
   const int32_t cnt = (int32_t)4;
@@ -13475,9 +13088,6 @@ static int32_t sig_node(int32_t f, const char *nm, int line) {
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  p_1->hc = (int8_t)-1;
-  p_1->nd = (int8_t)-1;
-  p_1->eff = (int8_t)-1;
   const int32_t ns = id_1;
   const char *cs = (const char *)nm;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)ns) >> 6].data[((uint32_t)(int32_t)ns) & 63]))->str = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
@@ -13534,9 +13144,6 @@ static int32_t sig_node(int32_t f, const char *nm, int line) {
   p_2->c_ = NO_ID;
   p_2->step_var = NO_ID;
   p_2->st_var = NO_ID;
-  p_2->hc = (int8_t)-1;
-  p_2->nd = (int8_t)-1;
-  p_2->eff = (int8_t)-1;
   const int32_t ps = id_2;
   const int32_t id_3 = L.nodes.len;
   Node *p_3 = Nodes_alloc(&L.nodes);
@@ -13589,9 +13196,6 @@ static int32_t sig_node(int32_t f, const char *nm, int line) {
   p_3->c_ = NO_ID;
   p_3->step_var = NO_ID;
   p_3->st_var = NO_ID;
-  p_3->hc = (int8_t)-1;
-  p_3->nd = (int8_t)-1;
-  p_3->eff = (int8_t)-1;
   const int32_t ts = id_3;
   int np = ((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nparams) : 0;
   const int32_t cnt_2 = (int32_t)np;
@@ -13670,9 +13274,6 @@ static int32_t sig_node(int32_t f, const char *nm, int line) {
     p_4->c_ = NO_ID;
     p_4->step_var = NO_ID;
     p_4->st_var = NO_ID;
-    p_4->hc = (int8_t)-1;
-    p_4->nd = (int8_t)-1;
-    p_4->eff = (int8_t)-1;
     const int32_t s = id_4;
     const char *cs_1 = (const char *)pvn;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->str = StrPool_intern(&L.strs, cs_1, (size_t)strlen(cs_1));
@@ -13730,9 +13331,6 @@ static int32_t sig_node(int32_t f, const char *nm, int line) {
     p_5->c_ = NO_ID;
     p_5->step_var = NO_ID;
     p_5->st_var = NO_ID;
-    p_5->hc = (int8_t)-1;
-    p_5->nd = (int8_t)-1;
-    p_5->eff = (int8_t)-1;
     int32_t tval = (ty_id != NO_ID) ? copy_node(ty_id) : id_5;
     L.kids.data[tkoff + i] = tval;
   }
@@ -13793,9 +13391,6 @@ static int32_t sig_node(int32_t f, const char *nm, int line) {
   p_4->c_ = NO_ID;
   p_4->step_var = NO_ID;
   p_4->st_var = NO_ID;
-  p_4->hc = (int8_t)-1;
-  p_4->nd = (int8_t)-1;
-  p_4->eff = (int8_t)-1;
   L.kids.data[okoff + 3] = (rty != NO_ID) ? copy_node(rty) : id_4;
   return o;
 }
@@ -13924,9 +13519,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t call = id;
   const int32_t id_1 = L.nodes.len;
   Node *p_1 = Nodes_alloc(&L.nodes);
@@ -13979,9 +13571,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  p_1->hc = (int8_t)-1;
-  p_1->nd = (int8_t)-1;
-  p_1->eff = (int8_t)-1;
   const int32_t gh = id_1;
   const int32_t id_2 = L.nodes.len;
   Node *p_2 = Nodes_alloc(&L.nodes);
@@ -14034,9 +13623,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_2->c_ = NO_ID;
   p_2->step_var = NO_ID;
   p_2->st_var = NO_ID;
-  p_2->hc = (int8_t)-1;
-  p_2->nd = (int8_t)-1;
-  p_2->eff = (int8_t)-1;
   const int32_t gm = id_2;
   const int32_t id_3 = L.nodes.len;
   Node *p_3 = Nodes_alloc(&L.nodes);
@@ -14089,9 +13675,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_3->c_ = NO_ID;
   p_3->step_var = NO_ID;
   p_3->st_var = NO_ID;
-  p_3->hc = (int8_t)-1;
-  p_3->nd = (int8_t)-1;
-  p_3->eff = (int8_t)-1;
   const int32_t r1 = id_3;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r1) >> 6].data[((uint32_t)(int32_t)r1) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)gm) >> 6].data[((uint32_t)(int32_t)gm) & 63]))->a = r1;
@@ -14161,9 +13744,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_4->c_ = NO_ID;
   p_4->step_var = NO_ID;
   p_4->st_var = NO_ID;
-  p_4->hc = (int8_t)-1;
-  p_4->nd = (int8_t)-1;
-  p_4->eff = (int8_t)-1;
   const int32_t r2 = id_4;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r2) >> 6].data[((uint32_t)(int32_t)r2) & 63]))->vr = v_1;
   L.kids.data[ckoff] = r2;
@@ -14219,9 +13799,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_5->c_ = NO_ID;
   p_5->step_var = NO_ID;
   p_5->st_var = NO_ID;
-  p_5->hc = (int8_t)-1;
-  p_5->nd = (int8_t)-1;
-  p_5->eff = (int8_t)-1;
   const int32_t cgh = id_5;
   const int32_t id_6 = L.nodes.len;
   Node *p_6 = Nodes_alloc(&L.nodes);
@@ -14274,9 +13851,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_6->c_ = NO_ID;
   p_6->step_var = NO_ID;
   p_6->st_var = NO_ID;
-  p_6->hc = (int8_t)-1;
-  p_6->nd = (int8_t)-1;
-  p_6->eff = (int8_t)-1;
   const int32_t cgm = id_6;
   const int32_t id_7 = L.nodes.len;
   Node *p_7 = Nodes_alloc(&L.nodes);
@@ -14329,9 +13903,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_7->c_ = NO_ID;
   p_7->step_var = NO_ID;
   p_7->st_var = NO_ID;
-  p_7->hc = (int8_t)-1;
-  p_7->nd = (int8_t)-1;
-  p_7->eff = (int8_t)-1;
   const int32_t r3 = id_7;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r3) >> 6].data[((uint32_t)(int32_t)r3) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cgm) >> 6].data[((uint32_t)(int32_t)cgm) & 63]))->a = r3;
@@ -14389,9 +13960,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_8->c_ = NO_ID;
   p_8->step_var = NO_ID;
   p_8->st_var = NO_ID;
-  p_8->hc = (int8_t)-1;
-  p_8->nd = (int8_t)-1;
-  p_8->eff = (int8_t)-1;
   const int32_t cne = id_8;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->op = B_NE;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->a = cgh;
@@ -14446,9 +14014,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_9->c_ = NO_ID;
   p_9->step_var = NO_ID;
   p_9->st_var = NO_ID;
-  p_9->hc = (int8_t)-1;
-  p_9->nd = (int8_t)-1;
-  p_9->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->b = id_9;
   const int32_t id_10 = L.nodes.len;
   Node *p_10 = Nodes_alloc(&L.nodes);
@@ -14501,9 +14066,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_10->c_ = NO_ID;
   p_10->step_var = NO_ID;
   p_10->st_var = NO_ID;
-  p_10->hc = (int8_t)-1;
-  p_10->nd = (int8_t)-1;
-  p_10->eff = (int8_t)-1;
   const int32_t r4 = id_10;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r4) >> 6].data[((uint32_t)(int32_t)r4) & 63]))->vr = v_1;
   const int32_t id_11 = L.nodes.len;
@@ -14557,9 +14119,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_11->c_ = NO_ID;
   p_11->step_var = NO_ID;
   p_11->st_var = NO_ID;
-  p_11->hc = (int8_t)-1;
-  p_11->nd = (int8_t)-1;
-  p_11->eff = (int8_t)-1;
   const int32_t inner = id_11;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->a = cne;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->b = call;
@@ -14615,9 +14174,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_12->c_ = NO_ID;
   p_12->step_var = NO_ID;
   p_12->st_var = NO_ID;
-  p_12->hc = (int8_t)-1;
-  p_12->nd = (int8_t)-1;
-  p_12->eff = (int8_t)-1;
   const int32_t ogm = id_12;
   const int32_t id_13 = L.nodes.len;
   Node *p_13 = Nodes_alloc(&L.nodes);
@@ -14670,9 +14226,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_13->c_ = NO_ID;
   p_13->step_var = NO_ID;
   p_13->st_var = NO_ID;
-  p_13->hc = (int8_t)-1;
-  p_13->nd = (int8_t)-1;
-  p_13->eff = (int8_t)-1;
   const int32_t r5 = id_13;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r5) >> 6].data[((uint32_t)(int32_t)r5) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->a = r5;
@@ -14728,9 +14281,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_14->c_ = NO_ID;
   p_14->step_var = NO_ID;
   p_14->st_var = NO_ID;
-  p_14->hc = (int8_t)-1;
-  p_14->nd = (int8_t)-1;
-  p_14->eff = (int8_t)-1;
   const int32_t one = id_14;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->op = B_NE;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->a = ogm;
@@ -14785,9 +14335,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_15->c_ = NO_ID;
   p_15->step_var = NO_ID;
   p_15->st_var = NO_ID;
-  p_15->hc = (int8_t)-1;
-  p_15->nd = (int8_t)-1;
-  p_15->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->b = id_15;
   const int32_t id_16 = L.nodes.len;
   Node *p_16 = Nodes_alloc(&L.nodes);
@@ -14840,9 +14387,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_16->c_ = NO_ID;
   p_16->step_var = NO_ID;
   p_16->st_var = NO_ID;
-  p_16->hc = (int8_t)-1;
-  p_16->nd = (int8_t)-1;
-  p_16->eff = (int8_t)-1;
   const int32_t r6 = id_16;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r6) >> 6].data[((uint32_t)(int32_t)r6) & 63]))->vr = v_1;
   const int32_t id_17 = L.nodes.len;
@@ -14896,9 +14440,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_17->c_ = NO_ID;
   p_17->step_var = NO_ID;
   p_17->st_var = NO_ID;
-  p_17->hc = (int8_t)-1;
-  p_17->nd = (int8_t)-1;
-  p_17->eff = (int8_t)-1;
   const int32_t outer = id_17;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->a = one;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->b = inner;
@@ -14954,9 +14495,6 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_18->c_ = NO_ID;
   p_18->step_var = NO_ID;
   p_18->st_var = NO_ID;
-  p_18->hc = (int8_t)-1;
-  p_18->nd = (int8_t)-1;
-  p_18->eff = (int8_t)-1;
   const int32_t letn = id_18;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->a = (int32_t)head;
@@ -15019,9 +14557,6 @@ static int32_t decorate(int32_t init_in, int32_t *words, int nw, const char *nm,
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t cid = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->a = named_head(words[i], nm, line);
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->juxt = 1;
@@ -15272,9 +14807,6 @@ static int32_t parse_decorated(int allow_stmt) {
         p->c_ = NO_ID;
         p->step_var = NO_ID;
         p->st_var = NO_ID;
-        p->hc = (int8_t)-1;
-        p->nd = (int8_t)-1;
-        p->eff = (int8_t)-1;
         const int32_t chk = id;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->a = init;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->b = ty;
@@ -15579,9 +15111,6 @@ static int32_t parse_def_table(int allow_stmt) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
@@ -15731,9 +15260,6 @@ static int32_t parse_return(void) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   bool bare = (peek()->k == TK_NL) || (peek()->k == TK_EOF) || (iskw("end") != 0) || (iskw("else") != 0) || (iskw("endall") != 0);
   if (!bare) {
@@ -15793,9 +15319,6 @@ static int32_t parse_return(void) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t call = id_1;
     const int32_t id_2 = L.nodes.len;
     Node *p_2 = Nodes_alloc(&L.nodes);
@@ -15848,9 +15371,6 @@ static int32_t parse_return(void) {
     p_2->c_ = NO_ID;
     p_2->step_var = NO_ID;
     p_2->st_var = NO_ID;
-    p_2->hc = (int8_t)-1;
-    p_2->nd = (int8_t)-1;
-    p_2->eff = (int8_t)-1;
     const int32_t cf = id_2;
     const int32_t id_3 = L.nodes.len;
     Node *p_3 = Nodes_alloc(&L.nodes);
@@ -15903,9 +15423,6 @@ static int32_t parse_return(void) {
     p_3->c_ = NO_ID;
     p_3->step_var = NO_ID;
     p_3->st_var = NO_ID;
-    p_3->hc = (int8_t)-1;
-    p_3->nd = (int8_t)-1;
-    p_3->eff = (int8_t)-1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->a = id_3;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->name, 48, "return_to");
     (&(L.nodes.pages.data[((uint32_t)(int32_t)call) >> 6].data[((uint32_t)(int32_t)call) & 63]))->a = cf;
@@ -15960,9 +15477,6 @@ static int32_t parse_return(void) {
     p_4->c_ = NO_ID;
     p_4->step_var = NO_ID;
     p_4->st_var = NO_ID;
-    p_4->hc = (int8_t)-1;
-    p_4->nd = (int8_t)-1;
-    p_4->eff = (int8_t)-1;
     const int32_t tk_ = id_4;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)tk_) >> 6].data[((uint32_t)(int32_t)tk_) & 63]))->vr = (&(L.fns.pages.data[((uint32_t)(int32_t)h) >> 6].data[((uint32_t)(int32_t)h) & 63]))->tokvar;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)call) >> 6].data[((uint32_t)(int32_t)call) & 63]))->n = 2;
@@ -16028,9 +15542,6 @@ static int32_t parse_return(void) {
     p_5->c_ = NO_ID;
     p_5->step_var = NO_ID;
     p_5->st_var = NO_ID;
-    p_5->hc = (int8_t)-1;
-    p_5->nd = (int8_t)-1;
-    p_5->eff = (int8_t)-1;
     L.kids.data[ckoff + 1] = ((&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a != NO_ID) ? (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a : id_5;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->c_ = call;
   }
@@ -16110,9 +15621,6 @@ static int32_t parse_defer(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t sq = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n = 1;
     const int32_t cnt = (int32_t)1;
@@ -16183,9 +15691,6 @@ static int32_t parse_defer(void) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t fnode = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)fnode) >> 6].data[((uint32_t)(int32_t)fnode) & 63]))->proto = d;
   const int32_t id_1 = L.nodes.len;
@@ -16239,9 +15744,6 @@ static int32_t parse_defer(void) {
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  p_1->hc = (int8_t)-1;
-  p_1->nd = (int8_t)-1;
-  p_1->eff = (int8_t)-1;
   const int32_t dl = id_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)dl) >> 6].data[((uint32_t)(int32_t)dl) & 63]))->vr = (&(L.fns.pages.data[((uint32_t)(int32_t)h) >> 6].data[((uint32_t)(int32_t)h) & 63]))->defsvar;
   const int32_t id_2 = L.nodes.len;
@@ -16295,9 +15797,6 @@ static int32_t parse_defer(void) {
   p_2->c_ = NO_ID;
   p_2->step_var = NO_ID;
   p_2->st_var = NO_ID;
-  p_2->hc = (int8_t)-1;
-  p_2->nd = (int8_t)-1;
-  p_2->eff = (int8_t)-1;
   const int32_t p_3 = id_2;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)p_3) >> 6].data[((uint32_t)(int32_t)p_3) & 63]))->a = dl;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)p_3) >> 6].data[((uint32_t)(int32_t)p_3) & 63]))->b = fnode;
@@ -16419,9 +15918,6 @@ static void wrap_scope(int32_t f, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t tok = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)tok) >> 6].data[((uint32_t)(int32_t)tok) & 63]))->vr = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->tokvar;
   const int32_t id_1 = L.nodes.len;
@@ -16475,9 +15971,6 @@ static void wrap_scope(int32_t f, int line) {
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  p_1->hc = (int8_t)-1;
-  p_1->nd = (int8_t)-1;
-  p_1->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)tok) >> 6].data[((uint32_t)(int32_t)tok) & 63]))->a = id_1;
   const int32_t id_2 = L.nodes.len;
   Node *p_2 = Nodes_alloc(&L.nodes);
@@ -16530,9 +16023,6 @@ static void wrap_scope(int32_t f, int line) {
   p_2->c_ = NO_ID;
   p_2->step_var = NO_ID;
   p_2->st_var = NO_ID;
-  p_2->hc = (int8_t)-1;
-  p_2->nd = (int8_t)-1;
-  p_2->eff = (int8_t)-1;
   const int32_t dl = id_2;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)dl) >> 6].data[((uint32_t)(int32_t)dl) & 63]))->vr = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->defsvar;
   const int32_t id_3 = L.nodes.len;
@@ -16586,9 +16076,6 @@ static void wrap_scope(int32_t f, int line) {
   p_3->c_ = NO_ID;
   p_3->step_var = NO_ID;
   p_3->st_var = NO_ID;
-  p_3->hc = (int8_t)-1;
-  p_3->nd = (int8_t)-1;
-  p_3->eff = (int8_t)-1;
   const int32_t arr = id_3;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)arr) >> 6].data[((uint32_t)(int32_t)arr) & 63]))->packed = (uint8_t)1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)dl) >> 6].data[((uint32_t)(int32_t)dl) & 63]))->a = arr;
@@ -16643,9 +16130,6 @@ static void wrap_scope(int32_t f, int line) {
   p_4->c_ = NO_ID;
   p_4->step_var = NO_ID;
   p_4->st_var = NO_ID;
-  p_4->hc = (int8_t)-1;
-  p_4->nd = (int8_t)-1;
-  p_4->eff = (int8_t)-1;
   const int32_t call = id_4;
   const int32_t id_5 = L.nodes.len;
   Node *p_5 = Nodes_alloc(&L.nodes);
@@ -16698,9 +16182,6 @@ static void wrap_scope(int32_t f, int line) {
   p_5->c_ = NO_ID;
   p_5->step_var = NO_ID;
   p_5->st_var = NO_ID;
-  p_5->hc = (int8_t)-1;
-  p_5->nd = (int8_t)-1;
-  p_5->eff = (int8_t)-1;
   const int32_t scf = id_5;
   const int32_t id_6 = L.nodes.len;
   Node *p_6 = Nodes_alloc(&L.nodes);
@@ -16753,9 +16234,6 @@ static void wrap_scope(int32_t f, int line) {
   p_6->c_ = NO_ID;
   p_6->step_var = NO_ID;
   p_6->st_var = NO_ID;
-  p_6->hc = (int8_t)-1;
-  p_6->nd = (int8_t)-1;
-  p_6->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)scf) >> 6].data[((uint32_t)(int32_t)scf) & 63]))->a = id_6;
   snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)scf) >> 6].data[((uint32_t)(int32_t)scf) & 63]))->name, 48, "scope");
   (&(L.nodes.pages.data[((uint32_t)(int32_t)call) >> 6].data[((uint32_t)(int32_t)call) & 63]))->a = scf;
@@ -16810,9 +16288,6 @@ static void wrap_scope(int32_t f, int line) {
   p_7->c_ = NO_ID;
   p_7->step_var = NO_ID;
   p_7->st_var = NO_ID;
-  p_7->hc = (int8_t)-1;
-  p_7->nd = (int8_t)-1;
-  p_7->eff = (int8_t)-1;
   const int32_t r1 = id_7;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r1) >> 6].data[((uint32_t)(int32_t)r1) & 63]))->vr = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->tokvar;
   const int32_t id_8 = L.nodes.len;
@@ -16866,9 +16341,6 @@ static void wrap_scope(int32_t f, int line) {
   p_8->c_ = NO_ID;
   p_8->step_var = NO_ID;
   p_8->st_var = NO_ID;
-  p_8->hc = (int8_t)-1;
-  p_8->nd = (int8_t)-1;
-  p_8->eff = (int8_t)-1;
   const int32_t r2 = id_8;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)r2) >> 6].data[((uint32_t)(int32_t)r2) & 63]))->vr = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->defsvar;
   const int32_t id_9 = L.nodes.len;
@@ -16922,9 +16394,6 @@ static void wrap_scope(int32_t f, int line) {
   p_9->c_ = NO_ID;
   p_9->step_var = NO_ID;
   p_9->st_var = NO_ID;
-  p_9->hc = (int8_t)-1;
-  p_9->nd = (int8_t)-1;
-  p_9->eff = (int8_t)-1;
   const int32_t fnd = id_9;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)fnd) >> 6].data[((uint32_t)(int32_t)fnd) & 63]))->proto = t;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)call) >> 6].data[((uint32_t)(int32_t)call) & 63]))->n = 3;
@@ -16992,9 +16461,6 @@ static void wrap_scope(int32_t f, int line) {
   p_10->c_ = NO_ID;
   p_10->step_var = NO_ID;
   p_10->st_var = NO_ID;
-  p_10->hc = (int8_t)-1;
-  p_10->nd = (int8_t)-1;
-  p_10->eff = (int8_t)-1;
   const int32_t sq = id_10;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n = 3;
   const int32_t cnt_1 = (int32_t)3;
@@ -17100,9 +16566,6 @@ static int32_t parse_expr(void) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t n = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = parse_expr();
     return n;
@@ -17176,9 +16639,6 @@ static int32_t parse_assign(int32_t e) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t ma = id;
     const int32_t cnt = (int32_t)1;
     const int32_t off = L.kids.len;
@@ -17256,9 +16716,6 @@ static int32_t parse_assign(int32_t e) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t s = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->a = (&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->a;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->name, 48, "%s", (&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->name);
@@ -17319,9 +16776,6 @@ static int32_t parse_assign(int32_t e) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t s = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->a = (&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->a;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->b = (&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->b;
@@ -17385,9 +16839,6 @@ static int32_t parse_assign(int32_t e) {
       p->c_ = NO_ID;
       p->step_var = NO_ID;
       p->st_var = NO_ID;
-      p->hc = (int8_t)-1;
-      p->nd = (int8_t)-1;
-      p->eff = (int8_t)-1;
       const int32_t chk = id;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->a = rhs;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->b = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->type;
@@ -17444,9 +16895,6 @@ static int32_t parse_assign(int32_t e) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t s = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->vr = v;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->a = rhs;
@@ -17507,9 +16955,6 @@ static int32_t parse_assign(int32_t e) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t s = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->vr = v;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->a = e;
@@ -17566,9 +17011,6 @@ static int32_t parse_assign(int32_t e) {
       p_1->c_ = NO_ID;
       p_1->step_var = NO_ID;
       p_1->st_var = NO_ID;
-      p_1->hc = (int8_t)-1;
-      p_1->nd = (int8_t)-1;
-      p_1->eff = (int8_t)-1;
       const int32_t pa = id_1;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)pa) >> 6].data[((uint32_t)(int32_t)pa) & 63]))->vr = v;
       const int32_t id_2 = L.nodes.len;
@@ -17622,9 +17064,6 @@ static int32_t parse_assign(int32_t e) {
       p_2->c_ = NO_ID;
       p_2->step_var = NO_ID;
       p_2->st_var = NO_ID;
-      p_2->hc = (int8_t)-1;
-      p_2->nd = (int8_t)-1;
-      p_2->eff = (int8_t)-1;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)pa) >> 6].data[((uint32_t)(int32_t)pa) & 63]))->a = id_2;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->c_ = pa;
     }
@@ -17714,9 +17153,6 @@ static int32_t parse_stmt_ex(int allow_decl, int allow_comma) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t t = id;
     CStackMark mark = cstk_mark(1);
     Ids vs = Ids_new(1, 8);
@@ -17806,9 +17242,6 @@ static int32_t parse_stmt_ex(int allow_decl, int allow_comma) {
       p_1->c_ = NO_ID;
       p_1->step_var = NO_ID;
       p_1->st_var = NO_ID;
-      p_1->hc = (int8_t)-1;
-      p_1->nd = (int8_t)-1;
-      p_1->eff = (int8_t)-1;
       const int32_t ma = id_1;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)ma) >> 6].data[((uint32_t)(int32_t)ma) & 63]))->koff = tkoff;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)ma) >> 6].data[((uint32_t)(int32_t)ma) & 63]))->n = (&(L.nodes.pages.data[((uint32_t)(int32_t)t) >> 6].data[((uint32_t)(int32_t)t) & 63]))->n;
@@ -17892,9 +17325,6 @@ static int32_t parse_lines(const char *stop1, const char *stop2) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t seq = id;
   int32_t saved = L.scope;
   CStackMark mark = cstk_mark(1);
@@ -18028,9 +17458,6 @@ static int32_t parse_lines(const char *stop1, const char *stop2) {
         p_1->c_ = NO_ID;
         p_1->step_var = NO_ID;
         p_1->st_var = NO_ID;
-        p_1->hc = (int8_t)-1;
-        p_1->nd = (int8_t)-1;
-        p_1->eff = (int8_t)-1;
         const int32_t id_2 = id_1;
         Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_2) >> 6].data[((uint32_t)(int32_t)id_2) & 63]));
         p_2->op = (int)HOLE_ERR;
@@ -18204,9 +17631,6 @@ static int32_t parse_fn_sig(int line) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     in_node = id;
     const int32_t id_1 = L.nodes.len;
     Node *p_1 = Nodes_alloc(&L.nodes);
@@ -18259,9 +17683,6 @@ static int32_t parse_fn_sig(int line) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)in_node) >> 6].data[((uint32_t)(int32_t)in_node) & 63]))->a = id_1;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)in_node) >> 6].data[((uint32_t)(int32_t)in_node) & 63]))->name, 48, "void");
   } else {
@@ -18319,9 +17740,6 @@ static int32_t parse_fn_sig(int line) {
       p->c_ = NO_ID;
       p->step_var = NO_ID;
       p->st_var = NO_ID;
-      p->hc = (int8_t)-1;
-      p->nd = (int8_t)-1;
-      p->eff = (int8_t)-1;
       in_node = id;
       const int32_t cnt = (int32_t)nargs;
       const int32_t off = L.kids.len;
@@ -18390,9 +17808,6 @@ static int32_t parse_fn_sig(int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t arrow_m = id;
   const int32_t id_1 = L.nodes.len;
   Node *p_1 = Nodes_alloc(&L.nodes);
@@ -18445,9 +17860,6 @@ static int32_t parse_fn_sig(int line) {
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  p_1->hc = (int8_t)-1;
-  p_1->nd = (int8_t)-1;
-  p_1->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)arrow_m) >> 6].data[((uint32_t)(int32_t)arrow_m) & 63]))->a = id_1;
   snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)arrow_m) >> 6].data[((uint32_t)(int32_t)arrow_m) & 63]))->name, 48, "arrow");
   const int32_t id_2 = L.nodes.len;
@@ -18501,9 +17913,6 @@ static int32_t parse_fn_sig(int line) {
   p_2->c_ = NO_ID;
   p_2->step_var = NO_ID;
   p_2->st_var = NO_ID;
-  p_2->hc = (int8_t)-1;
-  p_2->nd = (int8_t)-1;
-  p_2->eff = (int8_t)-1;
   const int32_t o = id_2;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)o) >> 6].data[((uint32_t)(int32_t)o) & 63]))->n = 3;
   const int32_t cnt = (int32_t)3;
@@ -18683,9 +18092,6 @@ static void over_prologue(int32_t f, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t ln = id;
   const int32_t id_1 = L.nodes.len;
   Node *p_1 = Nodes_alloc(&L.nodes);
@@ -18738,9 +18144,6 @@ static void over_prologue(int32_t f, int line) {
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  p_1->hc = (int8_t)-1;
-  p_1->nd = (int8_t)-1;
-  p_1->eff = (int8_t)-1;
   const int32_t rln = id_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)rln) >> 6].data[((uint32_t)(int32_t)rln) & 63]))->vr = lv;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)ln) >> 6].data[((uint32_t)(int32_t)ln) & 63]))->a = rln;
@@ -18796,9 +18199,6 @@ static void over_prologue(int32_t f, int line) {
   p_2->c_ = NO_ID;
   p_2->step_var = NO_ID;
   p_2->st_var = NO_ID;
-  p_2->hc = (int8_t)-1;
-  p_2->nd = (int8_t)-1;
-  p_2->eff = (int8_t)-1;
   const int32_t k = id_2;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)k) >> 6].data[((uint32_t)(int32_t)k) & 63]))->i = (int64_t)nover;
   const int32_t id_3 = L.nodes.len;
@@ -18852,9 +18252,6 @@ static void over_prologue(int32_t f, int line) {
   p_3->c_ = NO_ID;
   p_3->step_var = NO_ID;
   p_3->st_var = NO_ID;
-  p_3->hc = (int8_t)-1;
-  p_3->nd = (int8_t)-1;
-  p_3->eff = (int8_t)-1;
   const int32_t ms = id_3;
   const char *cs = (const char *)msg;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)ms) >> 6].data[((uint32_t)(int32_t)ms) & 63]))->str = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
@@ -18910,9 +18307,6 @@ static void over_prologue(int32_t f, int line) {
   p_4->c_ = NO_ID;
   p_4->step_var = NO_ID;
   p_4->st_var = NO_ID;
-  p_4->hc = (int8_t)-1;
-  p_4->nd = (int8_t)-1;
-  p_4->eff = (int8_t)-1;
   const int32_t err = id_4;
   const int32_t id_5 = L.nodes.len;
   Node *p_5 = Nodes_alloc(&L.nodes);
@@ -18965,9 +18359,6 @@ static void over_prologue(int32_t f, int line) {
   p_5->c_ = NO_ID;
   p_5->step_var = NO_ID;
   p_5->st_var = NO_ID;
-  p_5->hc = (int8_t)-1;
-  p_5->nd = (int8_t)-1;
-  p_5->eff = (int8_t)-1;
   const int32_t eh = id_5;
   const int32_t id_6 = L.nodes.len;
   Node *p_6 = Nodes_alloc(&L.nodes);
@@ -19020,9 +18411,6 @@ static void over_prologue(int32_t f, int line) {
   p_6->c_ = NO_ID;
   p_6->step_var = NO_ID;
   p_6->st_var = NO_ID;
-  p_6->hc = (int8_t)-1;
-  p_6->nd = (int8_t)-1;
-  p_6->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)eh) >> 6].data[((uint32_t)(int32_t)eh) & 63]))->a = id_6;
   snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)eh) >> 6].data[((uint32_t)(int32_t)eh) & 63]))->name, 48, "error");
   (&(L.nodes.pages.data[((uint32_t)(int32_t)err) >> 6].data[((uint32_t)(int32_t)err) & 63]))->a = eh;
@@ -19089,9 +18477,6 @@ static void over_prologue(int32_t f, int line) {
   p_7->c_ = NO_ID;
   p_7->step_var = NO_ID;
   p_7->st_var = NO_ID;
-  p_7->hc = (int8_t)-1;
-  p_7->nd = (int8_t)-1;
-  p_7->eff = (int8_t)-1;
   const int32_t then_ = id_7;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)then_) >> 6].data[((uint32_t)(int32_t)then_) & 63]))->n = 1;
   const int32_t cnt_1 = (int32_t)1;
@@ -19156,9 +18541,6 @@ static void over_prologue(int32_t f, int line) {
   p_8->c_ = NO_ID;
   p_8->step_var = NO_ID;
   p_8->st_var = NO_ID;
-  p_8->hc = (int8_t)-1;
-  p_8->nd = (int8_t)-1;
-  p_8->eff = (int8_t)-1;
   const int32_t isl = id_8;
   const int32_t id_9 = L.nodes.len;
   Node *p_9 = Nodes_alloc(&L.nodes);
@@ -19211,9 +18593,6 @@ static void over_prologue(int32_t f, int line) {
   p_9->c_ = NO_ID;
   p_9->step_var = NO_ID;
   p_9->st_var = NO_ID;
-  p_9->hc = (int8_t)-1;
-  p_9->nd = (int8_t)-1;
-  p_9->eff = (int8_t)-1;
   const int32_t ris = id_9;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)ris) >> 6].data[((uint32_t)(int32_t)ris) & 63]))->vr = lv;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)isl) >> 6].data[((uint32_t)(int32_t)isl) & 63]))->a = ris;
@@ -19268,9 +18647,6 @@ static void over_prologue(int32_t f, int line) {
   p_10->c_ = NO_ID;
   p_10->step_var = NO_ID;
   p_10->st_var = NO_ID;
-  p_10->hc = (int8_t)-1;
-  p_10->nd = (int8_t)-1;
-  p_10->eff = (int8_t)-1;
   const int32_t gty = id_10;
   const int32_t id_11 = L.nodes.len;
   Node *p_11 = Nodes_alloc(&L.nodes);
@@ -19323,9 +18699,6 @@ static void over_prologue(int32_t f, int line) {
   p_11->c_ = NO_ID;
   p_11->step_var = NO_ID;
   p_11->st_var = NO_ID;
-  p_11->hc = (int8_t)-1;
-  p_11->nd = (int8_t)-1;
-  p_11->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)gty) >> 6].data[((uint32_t)(int32_t)gty) & 63]))->a = id_11;
   snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)gty) >> 6].data[((uint32_t)(int32_t)gty) & 63]))->name, 48, "grow");
   (&(L.nodes.pages.data[((uint32_t)(int32_t)isl) >> 6].data[((uint32_t)(int32_t)isl) & 63]))->b = gty;
@@ -19380,9 +18753,6 @@ static void over_prologue(int32_t f, int line) {
   p_12->c_ = NO_ID;
   p_12->step_var = NO_ID;
   p_12->st_var = NO_ID;
-  p_12->hc = (int8_t)-1;
-  p_12->nd = (int8_t)-1;
-  p_12->eff = (int8_t)-1;
   const int32_t notl = id_12;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)notl) >> 6].data[((uint32_t)(int32_t)notl) & 63]))->a = isl;
   const int32_t id_13 = L.nodes.len;
@@ -19436,9 +18806,6 @@ static void over_prologue(int32_t f, int line) {
   p_13->c_ = NO_ID;
   p_13->step_var = NO_ID;
   p_13->st_var = NO_ID;
-  p_13->hc = (int8_t)-1;
-  p_13->nd = (int8_t)-1;
-  p_13->eff = (int8_t)-1;
   const int32_t bad = id_13;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)bad) >> 6].data[((uint32_t)(int32_t)bad) & 63]))->a = notl;
   int opv = (int)B_NE;
@@ -19496,9 +18863,6 @@ static void over_prologue(int32_t f, int line) {
   p_14->c_ = NO_ID;
   p_14->step_var = NO_ID;
   p_14->st_var = NO_ID;
-  p_14->hc = (int8_t)-1;
-  p_14->nd = (int8_t)-1;
-  p_14->eff = (int8_t)-1;
   const int32_t n = id_14;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->op = opv;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = lv_15;
@@ -19567,9 +18931,6 @@ static void over_prologue(int32_t f, int line) {
   p_15->c_ = NO_ID;
   p_15->step_var = NO_ID;
   p_15->st_var = NO_ID;
-  p_15->hc = (int8_t)-1;
-  p_15->nd = (int8_t)-1;
-  p_15->eff = (int8_t)-1;
   const int32_t chk = id_15;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->a = bad;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->b = then_;
@@ -19626,9 +18987,6 @@ static void over_prologue(int32_t f, int line) {
   p_16->c_ = NO_ID;
   p_16->step_var = NO_ID;
   p_16->st_var = NO_ID;
-  p_16->hc = (int8_t)-1;
-  p_16->nd = (int8_t)-1;
-  p_16->eff = (int8_t)-1;
   const int32_t sq = id_16;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n = 1 + nover + nold;
   const int32_t cnt_2 = (int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n;
@@ -19695,9 +19053,6 @@ static void over_prologue(int32_t f, int line) {
     p_17->c_ = NO_ID;
     p_17->step_var = NO_ID;
     p_17->st_var = NO_ID;
-    p_17->hc = (int8_t)-1;
-    p_17->nd = (int8_t)-1;
-    p_17->eff = (int8_t)-1;
     const int32_t g = id_17;
     const int32_t id_18 = L.nodes.len;
     Node *p_18 = Nodes_alloc(&L.nodes);
@@ -19750,9 +19105,6 @@ static void over_prologue(int32_t f, int line) {
     p_18->c_ = NO_ID;
     p_18->step_var = NO_ID;
     p_18->st_var = NO_ID;
-    p_18->hc = (int8_t)-1;
-    p_18->nd = (int8_t)-1;
-    p_18->eff = (int8_t)-1;
     const int32_t rv_1 = id_18;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)rv_1) >> 6].data[((uint32_t)(int32_t)rv_1) & 63]))->vr = lv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = rv_1;
@@ -19807,9 +19159,6 @@ static void over_prologue(int32_t f, int line) {
     p_19->c_ = NO_ID;
     p_19->step_var = NO_ID;
     p_19->st_var = NO_ID;
-    p_19->hc = (int8_t)-1;
-    p_19->nd = (int8_t)-1;
-    p_19->eff = (int8_t)-1;
     const int32_t ik = id_19;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ik) >> 6].data[((uint32_t)(int32_t)ik) & 63]))->i = (int64_t)i;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->b = ik;
@@ -19866,9 +19215,6 @@ static void over_prologue(int32_t f, int line) {
       p_20->c_ = NO_ID;
       p_20->step_var = NO_ID;
       p_20->st_var = NO_ID;
-      p_20->hc = (int8_t)-1;
-      p_20->nd = (int8_t)-1;
-      p_20->eff = (int8_t)-1;
       const int32_t c2 = id_20;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)c2) >> 6].data[((uint32_t)(int32_t)c2) & 63]))->a = g;
       (&(L.nodes.pages.data[((uint32_t)(int32_t)c2) >> 6].data[((uint32_t)(int32_t)c2) & 63]))->b = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->type;
@@ -19925,9 +19271,6 @@ static void over_prologue(int32_t f, int line) {
     p_20->c_ = NO_ID;
     p_20->step_var = NO_ID;
     p_20->st_var = NO_ID;
-    p_20->hc = (int8_t)-1;
-    p_20->nd = (int8_t)-1;
-    p_20->eff = (int8_t)-1;
     const int32_t l = id_20;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->vr = v;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->a = init;
@@ -20238,9 +19581,6 @@ static int32_t parse_fn(int32_t f_in, int line) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t sq = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n = 1;
     const int32_t cnt = (int32_t)1;
@@ -20313,9 +19653,6 @@ static int32_t parse_fn(int32_t f_in, int line) {
         p->c_ = NO_ID;
         p->step_var = NO_ID;
         p->st_var = NO_ID;
-        p->hc = (int8_t)-1;
-        p->nd = (int8_t)-1;
-        p->eff = (int8_t)-1;
         const int32_t sq = id;
         (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n = 1;
         const int32_t cnt = (int32_t)1;
@@ -20407,9 +19744,6 @@ static int32_t parse_fn(int32_t f_in, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->proto = f;
   return n;
@@ -20509,9 +19843,6 @@ static int32_t parse_lambda(int32_t f_in, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t sq = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n = 1;
   const int32_t cnt = (int32_t)1;
@@ -20582,9 +19913,6 @@ static int32_t parse_lambda(int32_t f_in, int line) {
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  p_1->hc = (int8_t)-1;
-  p_1->nd = (int8_t)-1;
-  p_1->eff = (int8_t)-1;
   const int32_t n = id_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->proto = f;
   return n;
@@ -20716,9 +20044,6 @@ static int32_t parse_block(int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->proto = f;
   return n;
@@ -20840,389 +20165,6 @@ static void prescan(void) {
   }
 }
 
-static int is_sconcat(Node *np) {
-  return (int)((np->k == N_BIN) && (np->op == B_CONCAT) && (np->sa_site != (uint8_t)0) && ((np->sa_k == (uint8_t)1) || (np->sa_k == (uint8_t)2)));
-}
-
-static int has_call(int32_t nid) {
-  if (nid == NO_ID) {
-    return 0;
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (np->hc >= (int8_t)0) {
-    return (int)np->hc;
-  }
-  int r = 0;
-  switch (np->k) {
-    case N_FN: {
-      r = 0;
-      break;
-    }
-    case N_AND: {
-      r = (L.hk_and != 0) ? 1 : (has_call(np->a) | has_call(np->b));
-      break;
-    }
-    case N_OR: {
-      r = (L.hk_or != 0) ? 1 : (has_call(np->a) | has_call(np->b));
-      break;
-    }
-    case N_NOT: {
-      r = (L.hk_not != 0) ? 1 : has_call(np->a);
-      break;
-    }
-    case N_IF: {
-      r = (L.hk_if != 0) ? 1 : (has_call(np->a) | has_call(np->b) | has_call(np->c_));
-      break;
-    }
-    case N_LET: case N_LETIN: {
-      r = (L.hk_let != 0) ? 1 : (has_call(np->a) | has_call(np->b));
-      break;
-    }
-    case N_HASSIGN: {
-      r = 1;
-      break;
-    }
-    case N_BIN: {
-      r = is_sconcat(np) | has_call(np->a) | has_call(np->b);
-      break;
-    }
-    case N_CALL: {
-      r = (int)(np->tail == 0) | has_call(np->a);
-      for (int i = 0; i < np->n; i++) {
-        r = r | has_call(L.kids.data[np->koff + i]);
-      }
-      break;
-    }
-    case N_OBJ: {
-      if (np->op != 0) {
-        r = 1;
-      }
-      for (int i = 0; i < np->n; i++) {
-        r = r | has_call(L.kids.data[np->koff + i]);
-      }
-      break;
-    }
-    case N_SEQ: case N_ARR: case N_TUPLE: {
-      for (int i = 0; i < np->n; i++) {
-        r = r | has_call(L.kids.data[np->koff + i]);
-      }
-      break;
-    }
-    case N_MASSIGN: {
-      r = has_call(np->a);
-      for (int i = 0; i < np->n; i++) {
-        r = r | has_call(L.kids.data[np->koff + i]);
-      }
-      break;
-    }
-    case N_LOOP: {
-      r = (int)((np->op == 2) || (L.hk_while != 0) || (L.hk_for != 0)) | has_call(np->a) | has_call(np->b);
-      for (int i = 0; i < np->n; i++) {
-        r = r | has_call(L.kids.data[np->koff + i]);
-      }
-      break;
-    }
-    default: {
-      r = has_call(np->a) | has_call(np->b) | has_call(np->c_);
-    }
-  }
-  np->hc = (int8_t)r;
-  return r;
-}
-
-static int has_eff(int32_t nid) {
-  if (nid == NO_ID) {
-    return 0;
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (np->eff >= (int8_t)0) {
-    return (int)np->eff;
-  }
-  int r = 0;
-  switch (np->k) {
-    case N_FN: {
-      r = 0;
-      break;
-    }
-    case N_AND: {
-      r = (L.hk_and != 0) ? 1 : (has_eff(np->a) | has_eff(np->b));
-      break;
-    }
-    case N_OR: {
-      r = (L.hk_or != 0) ? 1 : (has_eff(np->a) | has_eff(np->b));
-      break;
-    }
-    case N_NOT: {
-      r = (L.hk_not != 0) ? 1 : has_eff(np->a);
-      break;
-    }
-    case N_IF: {
-      r = (L.hk_if != 0) ? 1 : (has_eff(np->a) | has_eff(np->b) | has_eff(np->c_));
-      break;
-    }
-    case N_CALL: case N_SETF: case N_SETI: case N_PUSH: case N_CHECK: case N_ASSIGN: case N_MASSIGN: case N_LOOP: {
-    }
-    case N_PRINT: case N_RETURN: case N_HASSIGN: case N_HOLE: {
-      r = 1;
-      break;
-    }
-    case N_LET: case N_LETIN: {
-      r = (int)((L.hk_let != 0) || ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->kind == V_GLOBAL)) | has_eff(np->a) | has_eff(np->b);
-      break;
-    }
-    case N_MLET: case N_MLETIN: {
-      r = has_eff(np->a) | has_eff(np->b);
-      for (int i = 0; i < np->nvars; i++) {
-        int32_t vid = L.vids.data[np->voff + i];
-        if ((vid != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vid) >> 6].data[((uint32_t)(int32_t)vid) & 63]))->kind == V_GLOBAL)) {
-          r = 1;
-        }
-      }
-      break;
-    }
-    case N_OBJ: {
-      if (np->op != 0) {
-        r = 1;
-      }
-      for (int i = 0; i < np->n; i++) {
-        r = r | has_eff(L.kids.data[np->koff + i]);
-      }
-      break;
-    }
-    case N_SEQ: case N_ARR: case N_TUPLE: {
-      for (int i = 0; i < np->n; i++) {
-        r = r | has_eff(L.kids.data[np->koff + i]);
-      }
-      break;
-    }
-    default: {
-      r = has_eff(np->a) | has_eff(np->b) | has_eff(np->c_);
-    }
-  }
-  np->eff = (int8_t)r;
-  return r;
-}
-
-static void mark_tail(int32_t f, int32_t nid) {
-  if (nid == NO_ID) {
-    return;
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  switch (np->k) {
-    case N_SEQ: {
-      if (np->n != 0) {
-        mark_tail(f, L.kids.data[np->koff + np->n - 1]);
-      }
-      break;
-    }
-    case N_IF: {
-      mark_tail(f, np->b);
-      mark_tail(f, np->c_);
-      break;
-    }
-    case N_LETIN: case N_MLETIN: {
-      mark_tail(f, np->b);
-      break;
-    }
-    case N_CALL: {
-      if ((np->proto == f) && (np->n == (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nparams)) {
-        np->tail = 1;
-      }
-      break;
-    }
-    default: {
-    }
-  }
-}
-
-static void mark_returns(int32_t f, int32_t nid) {
-  if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN)) {
-    return;
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if ((np->k == N_RETURN) && (np->a != NO_ID) && (np->op == 0)) {
-    mark_tail(f, np->a);
-  }
-  mark_returns(f, (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
-  mark_returns(f, (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
-  mark_returns(f, (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_);
-  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
-  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
-  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
-    for (int i = 0; i < nn; i++) {
-      mark_returns(f, L.kids.data[koff + i]);
-    }
-  }
-}
-
-static int need_pair(int32_t l, int32_t r) {
-  int nl = need(l);
-  int nr = need(r);
-  int simple = (nl > (1 + nr)) ? nl : (1 + nr);
-  if ((simple <= 3) && (has_call(r) == 0)) {
-    return simple;
-  }
-  if ((has_eff(l) == 0) && (has_eff(r) == 0) && (has_call(l) == 0) && (has_call(r) == 0)) {
-    int rev = (nr > (1 + nl)) ? nr : (1 + nl);
-    if (rev <= 3) {
-      return rev;
-    }
-  }
-  int m = (nl > nr) ? nl : nr;
-  return (m > 2) ? m : 2;
-}
-
-static int need_pair_or(int32_t nid) {
-  int a = need((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
-  int b = need((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
-  if (a < 2) {
-    a = 2;
-  }
-  return (a > b) ? a : b;
-}
-
-static int need(int32_t nid) {
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (np->nd >= (int8_t)0) {
-    return (int)np->nd;
-  }
-  int r = 1;
-  switch (np->k) {
-    case N_NEG: case N_BNOT: case N_GETF: case N_PRINT: {
-      r = need(np->a);
-      break;
-    }
-    case N_HOLE: {
-      r = (np->a != NO_ID) ? need(np->a) : 1;
-      break;
-    }
-    case N_NOT: {
-      r = need(np->a);
-      if ((L.hk_not != 0) && (r < 2)) {
-        r = 2;
-      }
-      break;
-    }
-    case N_RETURN: case N_HASSIGN: case N_SETI: case N_CALL: case N_LOOP: case N_TUPLE: case N_MLET: case N_MLETIN: {
-    }
-    case N_MASSIGN: {
-      r = 3;
-      break;
-    }
-    case N_BIN: {
-      if (is_sconcat(np) != 0) {
-        r = 3;
-      } else {
-        r = ((np->op <= B_MUL) && (np->op != B_DIV) && ((int)((np->b != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i <= (int64_t)127)) != 0)) ? need(np->a) : need_pair(np->a, np->b);
-      }
-      break;
-    }
-    case N_GETI: case N_SETF: case N_PUSH: case N_CHECK: case N_IS: {
-      r = need_pair(np->a, np->b);
-      break;
-    }
-    case N_AND: {
-      r = (L.hk_and != 0) ? 3 : need_pair_or(nid);
-      break;
-    }
-    case N_OR: {
-      r = (L.hk_or != 0) ? 3 : need_pair_or(nid);
-      break;
-    }
-    case N_OBJ: case N_ARR: {
-      r = (np->n != 0) ? 3 : 1;
-      break;
-    }
-    case N_FN: {
-      r = ((&(L.fns.pages.data[((uint32_t)(int32_t)np->proto) >> 6].data[((uint32_t)(int32_t)np->proto) & 63]))->upvs.len != (int32_t)0) ? 3 : 1;
-      break;
-    }
-    case N_IF: {
-      int k = L.hk_if;
-      r = need(np->a);
-      if ((k != 0) && (r < 2)) {
-        r = 2;
-      }
-      int b = need(np->b) + k;
-      if (b > r) {
-        r = b;
-      }
-      if (np->c_ != NO_ID) {
-        int cv = need(np->c_) + k;
-        if (cv > r) {
-          r = cv;
-        }
-      }
-      break;
-    }
-    case N_SEQ: {
-      for (int i = 0; i < np->n; i++) {
-        int x = need(L.kids.data[np->koff + i]);
-        if (x > r) {
-          r = x;
-        }
-      }
-      break;
-    }
-    case N_LET: {
-      r = ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->boxed != 0) ? 3 : need(np->a);
-      if ((L.hk_let != 0) && (r < 2)) {
-        r = 2;
-      }
-      break;
-    }
-    case N_LETIN: {
-      r = ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->boxed != 0) ? 3 : need(np->a);
-      if ((L.hk_let != 0) && (r < 2)) {
-        r = 2;
-      }
-      int b = need(np->b);
-      if (b > r) {
-        r = b;
-      }
-      break;
-    }
-    case N_ASSIGN: {
-      r = ((np->op != 0) || ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->boxed != 0)) ? 3 : need(np->a);
-      break;
-    }
-    default: {
-      r = 1;
-    }
-  }
-  np->nd = (int8_t)r;
-  return r;
-}
-
-static int is_float_expr(int32_t nid) {
-  if (nid == NO_ID) {
-    return 0;
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (np->k == N_NUM) {
-    return 1;
-  }
-  if ((np->k == N_VAR) && (np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->is_float != 0)) {
-    return 1;
-  }
-  if (np->k == N_NEG) {
-    return is_float_expr(np->a);
-  }
-  if (np->k == N_BIN) {
-    if (np->op == B_DIV) {
-      return 1;
-    }
-    if ((np->op == B_ADD) || (np->op == B_SUB) || (np->op == B_MUL)) {
-      return (int)((is_float_expr(np->a) != 0) || (is_float_expr(np->b) != 0));
-    }
-  }
-  if ((np->k == N_CALL) && (np->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->vr != NO_ID) && (strcmp((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->vr) & 63]))->name, "dbl") == 0)) {
-    return 1;
-  }
-  return 0;
-}
-
 static void snap_var(int32_t vid) {
   if ((vid == NO_ID) || ((&(L.vars.pages.data[((uint32_t)(int32_t)vid) >> 6].data[((uint32_t)(int32_t)vid) & 63]))->pv != NO_ID)) {
     return;
@@ -21292,14 +20234,8 @@ static int32_t snap_node(int32_t nid) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t cid = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))[0] = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))[0];
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->hc = (int8_t)-1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->nd = (int8_t)-1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->eff = (int8_t)-1;
   snap_var((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->vr);
   if ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN) {
     return cid;
@@ -21540,14 +20476,8 @@ static int32_t inst_node(ICtx *x, int32_t nid) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t cid = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))[0] = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))[0];
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->hc = (int8_t)-1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->nd = (int8_t)-1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->eff = (int8_t)-1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->vr = inst_var(x, (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->vr);
   if ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN) {
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->proto = inst_fn(x, (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->proto);
@@ -21624,9 +20554,6 @@ static int32_t inst_node(ICtx *x, int32_t nid) {
 static void bind_value(int32_t v, int32_t init) {
   if (v == NO_ID) {
     return;
-  }
-  if (is_float_expr(init) != 0) {
-    (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->is_float = (uint8_t)1;
   }
   Node *inp = (&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]));
   if (((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->is_var == 0) && (inp->k == N_FN) && ((&(L.fns.pages.data[((uint32_t)(int32_t)inp->proto) >> 6].data[((uint32_t)(int32_t)inp->proto) & 63]))->state == 2)) {
@@ -21829,9 +20756,6 @@ static void resolve_call(int32_t nid) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t l = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->packed = (uint8_t)1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->n = np->n;
@@ -21887,9 +20811,6 @@ static void resolve_call(int32_t nid) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t ap = id_1;
     const int32_t id_2 = L.nodes.len;
     Node *p_2 = Nodes_alloc(&L.nodes);
@@ -21942,9 +20863,6 @@ static void resolve_call(int32_t nid) {
     p_2->c_ = NO_ID;
     p_2->step_var = NO_ID;
     p_2->st_var = NO_ID;
-    p_2->hc = (int8_t)-1;
-    p_2->nd = (int8_t)-1;
-    p_2->eff = (int8_t)-1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ap) >> 6].data[((uint32_t)(int32_t)ap) & 63]))->a = id_2;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)ap) >> 6].data[((uint32_t)(int32_t)ap) & 63]))->name, 48, "apply");
     const int32_t cnt = (int32_t)2;
@@ -22105,9 +21023,6 @@ static int32_t lower(int32_t F, int32_t nid) {
         p->c_ = NO_ID;
         p->step_var = NO_ID;
         p->st_var = NO_ID;
-        p->hc = (int8_t)-1;
-        p->nd = (int8_t)-1;
-        p->eff = (int8_t)-1;
         const int32_t id_1 = id;
         Node *p_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
         p_1->op = (int)HOLE_ERR;
@@ -22206,6 +21121,59 @@ static void convert(int32_t F) {
   }
 }
 
+static void mark_tail(int32_t f, int32_t nid) {
+  if (nid == NO_ID) {
+    return;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  switch (np->k) {
+    case N_SEQ: {
+      if (np->n != 0) {
+        mark_tail(f, L.kids.data[np->koff + np->n - 1]);
+      }
+      break;
+    }
+    case N_IF: {
+      mark_tail(f, np->b);
+      mark_tail(f, np->c_);
+      break;
+    }
+    case N_LETIN: case N_MLETIN: {
+      mark_tail(f, np->b);
+      break;
+    }
+    case N_CALL: {
+      if ((np->proto == f) && (np->n <= (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nparams)) {
+        np->tail = 1;
+      }
+      break;
+    }
+    default: {
+    }
+  }
+}
+
+static void mark_returns(int32_t f, int32_t nid) {
+  if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN)) {
+    return;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((np->k == N_RETURN) && (np->a != NO_ID) && (np->op == 0)) {
+    mark_tail(f, np->a);
+  }
+  mark_returns(f, (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
+  mark_returns(f, (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
+  mark_returns(f, (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_);
+  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
+  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
+  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
+    for (int i = 0; i < nn; i++) {
+      mark_returns(f, L.kids.data[koff + i]);
+    }
+  }
+}
+
 static void self_fix(int32_t F) {
   Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)F) >> 6].data[((uint32_t)(int32_t)F) & 63]));
   int32_t v = fp->self;
@@ -22300,9 +21268,6 @@ static int32_t fn_ref(int32_t f, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = vid;
   return n;
@@ -23292,6 +22257,27 @@ static void sa_tail(int32_t nid) {
   }
 }
 
+static void sa_tail_returns(int32_t nid) {
+  if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN)) {
+    return;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((np->k == N_RETURN) && (np->op != 1)) {
+    sa_tail(np->a);
+  }
+  sa_tail_returns((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
+  sa_tail_returns((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
+  sa_tail_returns((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_);
+  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
+  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
+  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
+    for (int i = 0; i < nn; i++) {
+      sa_tail_returns(L.kids.data[koff + i]);
+    }
+  }
+}
+
 static void sa_clear_tc(int32_t nid) {
   if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN)) {
     return;
@@ -23454,6 +22440,7 @@ static void sa_analyze(int32_t f) {
   L.sa_cursc = 1;
   sa_clear_tc(fp->body);
   sa_tail(fp->body);
+  sa_tail_returns(fp->body);
   for (int i = 0; i < fp->nparams; i++) {
     int32_t p = fp->params[i];
     if ((p == NO_ID) || (i >= 8)) {
@@ -23511,9 +22498,6 @@ static void sa_analyze(int32_t f) {
       p_1->c_ = NO_ID;
       p_1->step_var = NO_ID;
       p_1->st_var = NO_ID;
-      p_1->hc = (int8_t)-1;
-      p_1->nd = (int8_t)-1;
-      p_1->eff = (int8_t)-1;
       fp->sa_pn[i] = id;
     }
     Node *pn = (&(L.nodes.pages.data[((uint32_t)(int32_t)fp->sa_pn[i]) >> 6].data[((uint32_t)(int32_t)fp->sa_pn[i]) & 63]));
@@ -23587,9 +22571,6 @@ static void sa_analyze(int32_t f) {
       p->c_ = NO_ID;
       p->step_var = NO_ID;
       p->st_var = NO_ID;
-      p->hc = (int8_t)-1;
-      p->nd = (int8_t)-1;
-      p->eff = (int8_t)-1;
       fp->sa_un[i] = id;
     }
     Node *un = (&(L.nodes.pages.data[((uint32_t)(int32_t)fp->sa_un[i]) >> 6].data[((uint32_t)(int32_t)fp->sa_un[i]) & 63]));
@@ -23793,9 +22774,6 @@ static void sa_rewrite(int32_t nid) {
             p->c_ = NO_ID;
             p->step_var = NO_ID;
             p->st_var = NO_ID;
-            p->hc = (int8_t)-1;
-            p->nd = (int8_t)-1;
-            p->eff = (int8_t)-1;
             const int32_t fn_nd = id;
             (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->proto = ver;
             (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->sa_gen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
@@ -23858,26 +22836,22 @@ static void vbuf_begin(int32_t f) {
   VB.nentry = 0;
 }
 
-static int32_t vnew(int32_t vid, int is_f, int is_p) {
+static int32_t vnew(int32_t vid, int is_p) {
   const int32_t id = VB.vregs.len;
-  VRegs_push(&VB.vregs, (VReg){ .vid = vid, .is_float = (uint8_t)is_f, .is_param = (uint8_t)is_p, .in_loop = (uint8_t)0, .phys = (int8_t)-1, .save_phys = (int8_t)-1, .spill_slot = (int16_t)-1 });
+  VRegs_push(&VB.vregs, (VReg){ .vid = vid, .is_param = (uint8_t)is_p, .in_loop = (uint8_t)0, .phys = (int8_t)-1, .save_phys = (int8_t)-1, .spill_slot = (int16_t)-1 });
   return id;
 }
 
 static int32_t var_vreg(int32_t vid) {
   Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)vid) >> 6].data[((uint32_t)(int32_t)vid) & 63]));
   if (vp->vreg == NO_ID) {
-    vp->vreg = vnew(vid, (int)vp->is_float, 0);
+    vp->vreg = vnew(vid, 0);
   }
   return vp->vreg;
 }
 
 static int32_t vtemp(void) {
-  return vnew(NO_ID, 0, 0);
-}
-
-static int32_t vtemp_f(int is_f) {
-  return vnew(NO_ID, is_f, 0);
+  return vnew(NO_ID, 0);
 }
 
 static void vbuf_emit(int32_t kind, int32_t op, int32_t a, int32_t v1, int32_t v2) {
@@ -24556,28 +23530,19 @@ static void ra_emit(int32_t n) {
 }
 
 static int pick_avail_reg(int32_t v, uint8_t avail, int hint_r, int32_t copy_v, int copy_r) {
-  int is_f = (int)(VB.vregs.data[v].is_float != (uint8_t)0);
-  if ((v == copy_v) && (copy_r >= 0) && ((avail & (uint8_t)(1 << copy_r)) != (uint8_t)0) && ((is_f == 0) || (copy_r < 5) || ((avail & (uint8_t)31) == (uint8_t)0))) {
+  if ((v == copy_v) && (copy_r >= 0) && ((avail & (uint8_t)(1 << copy_r)) != (uint8_t)0)) {
     return copy_r;
   }
-  if ((hint_r >= 0) && ((avail & (uint8_t)(1 << hint_r)) != (uint8_t)0) && ((is_f == 0) || (hint_r < 5) || ((avail & (uint8_t)31) == (uint8_t)0))) {
+  if ((hint_r >= 0) && ((avail & (uint8_t)(1 << hint_r)) != (uint8_t)0)) {
     return hint_r;
   }
   if (avail != (uint8_t)0) {
-    if (is_f != 0) {
-      for (int i = 0; i < 8; i++) {
-        if ((avail & (uint8_t)(1 << i)) != (uint8_t)0) {
-          return i;
-        }
+    int r = 7;
+    while (r >= 0) {
+      if ((avail & (uint8_t)(1 << r)) != (uint8_t)0) {
+        return r;
       }
-    } else {
-      int r = 7;
-      while (r >= 0) {
-        if ((avail & (uint8_t)(1 << r)) != (uint8_t)0) {
-          return r;
-        }
-        r = r - 1;
-      }
+      r = r - 1;
     }
   }
   return -1;
@@ -24706,48 +23671,42 @@ static int ra_assign(int32_t f, int32_t n, int32_t nv, RaWork *w) {
           }
         }
       }
-      for (int i = 0; i < 2; i++) {
-        int want_f = (int)(i == 0);
-        int32_t v = last_head[bi];
-        while (v != (int32_t)-1) {
-          if ((VB.vregs.data[v].save_phys >= (int8_t)0) && ((int)(VB.vregs.data[v].is_float != (uint8_t)0) == want_f)) {
-            uint8_t avail = ~forbid[v] & (uint8_t)255;
-            for (int i_1 = 0; i_1 < 8; i_1++) {
-              if (active[i_1] >= 0) {
-                avail = avail & ~(uint8_t)(1 << i_1);
-              }
+      int32_t v = last_head[bi];
+      while (v != (int32_t)-1) {
+        if (VB.vregs.data[v].save_phys >= (int8_t)0) {
+          uint8_t avail = ~forbid[v] & (uint8_t)255;
+          for (int i = 0; i < 8; i++) {
+            if (active[i] >= 0) {
+              avail = avail & ~(uint8_t)(1 << i);
             }
-            int chosen = pick_avail_reg(v, avail, (int)hint[v], copy_v, copy_r);
-            if (chosen < 0) {
-              for (int i_1 = 0; i_1 < 8; i_1++) {
-                if (((forbid[v] & (uint8_t)(1 << i_1)) == (uint8_t)0) && (active[i_1] >= 0)) {
-                  int32_t u = (int32_t)active[i_1];
-                  for (int i_2 = 0; i_2 < 8; i_2++) {
-                    if ((active[i_2] < 0) && ((forbid[u] & (uint8_t)(1 << i_2)) == (uint8_t)0) && (free_since[i_2] >= last[u])) {
-                      VB.vregs.data[u].phys = (int8_t)i_2;
-                      active[i_2] = (int)u;
-                      chosen = i_1;
-                      break;
-                    }
-                  }
-                  if (chosen >= 0) {
+          }
+          int chosen = pick_avail_reg(v, avail, (int)hint[v], copy_v, copy_r);
+          if (chosen < 0) {
+            for (int i = 0; i < 8; i++) {
+              if (((forbid[v] & (uint8_t)(1 << i)) == (uint8_t)0) && (active[i] >= 0)) {
+                int32_t u = (int32_t)active[i];
+                for (int i_1 = 0; i_1 < 8; i_1++) {
+                  if ((active[i_1] < 0) && ((forbid[u] & (uint8_t)(1 << i_1)) == (uint8_t)0) && (free_since[i_1] >= last[u])) {
+                    VB.vregs.data[u].phys = (int8_t)i_1;
+                    active[i_1] = (int)u;
+                    chosen = i;
                     break;
                   }
                 }
+                if (chosen >= 0) {
+                  break;
+                }
               }
             }
-            if (chosen < 0) {
-              ok = 0;
-              break;
-            }
-            VB.vregs.data[v].phys = (int8_t)chosen;
-            active[chosen] = (int)v;
           }
-          v = last_next[v];
+          if (chosen < 0) {
+            ok = 0;
+            break;
+          }
+          VB.vregs.data[v].phys = (int8_t)chosen;
+          active[chosen] = (int)v;
         }
-        if (ok == 0) {
-          break;
-        }
+        v = last_next[v];
       }
       bi = bi - (int32_t)1;
     }
@@ -25017,6 +23976,46 @@ static void store_nil_dst(int32_t f, int32_t d) {
   vbuf_vreg((int)BC_MOVK_R, (int32_t)d, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, V_NIL));
 }
 
+static int is_atom_push(int32_t nid) {
+  int32_t cur_n = nid;
+  while (cur_n != NO_ID) {
+    Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)cur_n) >> 6].data[((uint32_t)(int32_t)cur_n) & 63]));
+    switch (np->k) {
+      case N_INT: case N_NUM: case N_NIL: case N_TRUE: case N_FALSE: case N_STR: case N_CONST: case N_META_ROOT: {
+      }
+      case N_TEMP: case N_VAR: case N_UPV: {
+        return 1;
+      }
+      case N_FN: {
+        return (int)((&(L.fns.pages.data[((uint32_t)(int32_t)np->proto) >> 6].data[((uint32_t)(int32_t)np->proto) & 63]))->upvs.len == (int32_t)0);
+      }
+      case N_GETF: case N_NEG: case N_BNOT: {
+        cur_n = np->a;
+        break;
+      }
+      case N_NOT: {
+        if (L.hk_not != 0) {
+          return 0;
+        }
+        cur_n = np->a;
+        break;
+      }
+      case N_BIN: {
+        if ((np->op <= B_MUL) && (np->op != B_DIV) && ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i <= (int64_t)127)) != 0)) {
+          cur_n = np->a;
+        } else {
+          return 0;
+        }
+        break;
+      }
+      default: {
+        return 0;
+      }
+    }
+  }
+  return 0;
+}
+
 static int in_place(int32_t aid, int32_t d, int *k) {
   if ((d < (int32_t)0) || (aid == NO_ID)) {
     return 0;
@@ -25026,7 +24025,7 @@ static int in_place(int32_t aid, int32_t d, int *k) {
     k[0] = 0;
     return 1;
   }
-  if ((ap->k == N_BIN) && ((ap->op == B_ADD) || (ap->op == B_SUB)) && (ap->b != NO_ID) && ((int)((ap->b != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i <= (int64_t)127)) != 0) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i != (int64_t)-128) && (ap->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) & 63]))->boxed == 0) && (var_vreg((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) == d)) {
+  if ((ap->k == N_BIN) && ((ap->op == B_ADD) || (ap->op == B_SUB)) && (ap->b != NO_ID) && ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i <= (int64_t)127)) != 0) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i != (int64_t)-128) && (ap->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) & 63]))->boxed == 0) && (var_vreg((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) == d)) {
     k[0] = (int)((ap->op == B_ADD) ? (&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i : -(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i);
     return 1;
   }
@@ -25054,7 +24053,7 @@ static void store_v_expr(int32_t f, int32_t d, int32_t init) {
     return;
   }
   if ((int)((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->k <= N_STR) != 0) {
-    if ((int)((init != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->i <= (int64_t)127)) != 0) {
+    if ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->i <= (int64_t)127)) != 0) {
       (void)(f);
       vbuf_vreg((int)BC_MOVI_R, (int32_t)d, (int32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->i);
       return;
@@ -25087,10 +24086,6 @@ static void store_var(int32_t f, int32_t v, int32_t init) {
   if (vp->kind == V_NONE) {
     return;
   }
-  if ((vp->kind == V_LOCAL) && (is_float_expr(init) != 0)) {
-    vp->is_float = (uint8_t)1;
-    VB.vregs.data[var_vreg(v)].is_float = (uint8_t)1;
-  }
   if ((vp->boxed != 0) && (vp->selfref != 0)) {
     (void)(f);
     vbuf_op((int)BC_NEWOBJ, (int32_t)0);
@@ -25108,12 +24103,9 @@ static void store_var(int32_t f, int32_t v, int32_t init) {
     return;
   }
   if (vp->boxed != 0) {
-    if ((has_call(init) != 0) || (need(init) > 1)) {
+    if (is_atom_push(init) == 0) {
       int32_t t = vtemp();
-      gen(f, init, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-      pop(f, 1);
+      store_v_expr(f, t, init);
       (void)(f);
       vbuf_op((int)BC_NEWOBJ, (int32_t)0);
       push(f);
@@ -25432,9 +24424,6 @@ static void stage_restore(int32_t f, StageVars *s, int line) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t t = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)t) >> 6].data[((uint32_t)(int32_t)t) & 63]))->i = (int64_t)sv->t0;
     const int32_t id_1 = L.nodes.len;
@@ -25488,9 +24477,6 @@ static void stage_restore(int32_t f, StageVars *s, int line) {
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t asg = id_1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)asg) >> 6].data[((uint32_t)(int32_t)asg) & 63]))->vr = sv->vr;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)asg) >> 6].data[((uint32_t)(int32_t)asg) & 63]))->op = (int)(sv->upv >= 0);
@@ -25560,9 +24546,6 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t a = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)a) >> 6].data[((uint32_t)(int32_t)a) & 63]))->i = (int64_t)cur_t;
     const int32_t id_1 = L.nodes.len;
@@ -25616,9 +24599,6 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     p_1->c_ = NO_ID;
     p_1->step_var = NO_ID;
     p_1->st_var = NO_ID;
-    p_1->hc = (int8_t)-1;
-    p_1->nd = (int8_t)-1;
-    p_1->eff = (int8_t)-1;
     const int32_t b = id_1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)b) >> 6].data[((uint32_t)(int32_t)b) & 63]))->i = (int64_t)((second != 0) ? sv->t1 : sv->t0);
     const int32_t id_2 = L.nodes.len;
@@ -25672,9 +24652,6 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     p_2->c_ = NO_ID;
     p_2->step_var = NO_ID;
     p_2->st_var = NO_ID;
-    p_2->hc = (int8_t)-1;
-    p_2->nd = (int8_t)-1;
-    p_2->eff = (int8_t)-1;
     const int32_t same = id_2;
     const int32_t id_3 = L.nodes.len;
     Node *p_3 = Nodes_alloc(&L.nodes);
@@ -25727,9 +24704,6 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     p_3->c_ = NO_ID;
     p_3->step_var = NO_ID;
     p_3->st_var = NO_ID;
-    p_3->hc = (int8_t)-1;
-    p_3->nd = (int8_t)-1;
-    p_3->eff = (int8_t)-1;
     const int32_t sh = id_3;
     const int32_t id_4 = L.nodes.len;
     Node *p_4 = Nodes_alloc(&L.nodes);
@@ -25782,9 +24756,6 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     p_4->c_ = NO_ID;
     p_4->step_var = NO_ID;
     p_4->st_var = NO_ID;
-    p_4->hc = (int8_t)-1;
-    p_4->nd = (int8_t)-1;
-    p_4->eff = (int8_t)-1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)sh) >> 6].data[((uint32_t)(int32_t)sh) & 63]))->a = id_4;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)sh) >> 6].data[((uint32_t)(int32_t)sh) & 63]))->name, 48, "same");
     (&(L.nodes.pages.data[((uint32_t)(int32_t)same) >> 6].data[((uint32_t)(int32_t)same) & 63]))->a = sh;
@@ -25863,9 +24834,6 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     p_5->c_ = NO_ID;
     p_5->step_var = NO_ID;
     p_5->st_var = NO_ID;
-    p_5->hc = (int8_t)-1;
-    p_5->nd = (int8_t)-1;
-    p_5->eff = (int8_t)-1;
     const int32_t ms = id_5;
     const char *cs = (const char *)msg;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ms) >> 6].data[((uint32_t)(int32_t)ms) & 63]))->str = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
@@ -25921,9 +24889,6 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     p_6->c_ = NO_ID;
     p_6->step_var = NO_ID;
     p_6->st_var = NO_ID;
-    p_6->hc = (int8_t)-1;
-    p_6->nd = (int8_t)-1;
-    p_6->eff = (int8_t)-1;
     const int32_t err = id_6;
     const int32_t id_7 = L.nodes.len;
     Node *p_7 = Nodes_alloc(&L.nodes);
@@ -25976,9 +24941,6 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     p_7->c_ = NO_ID;
     p_7->step_var = NO_ID;
     p_7->st_var = NO_ID;
-    p_7->hc = (int8_t)-1;
-    p_7->nd = (int8_t)-1;
-    p_7->eff = (int8_t)-1;
     const int32_t eh = id_7;
     const int32_t id_8 = L.nodes.len;
     Node *p_8 = Nodes_alloc(&L.nodes);
@@ -26031,9 +24993,6 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     p_8->c_ = NO_ID;
     p_8->step_var = NO_ID;
     p_8->st_var = NO_ID;
-    p_8->hc = (int8_t)-1;
-    p_8->nd = (int8_t)-1;
-    p_8->eff = (int8_t)-1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)eh) >> 6].data[((uint32_t)(int32_t)eh) & 63]))->a = id_8;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)eh) >> 6].data[((uint32_t)(int32_t)eh) & 63]))->name, 48, "error");
     (&(L.nodes.pages.data[((uint32_t)(int32_t)err) >> 6].data[((uint32_t)(int32_t)err) & 63]))->a = eh;
@@ -26118,15 +25077,8 @@ static int32_t mk_temp_node(int32_t t) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t n = id;
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]));
-  np->i = (int64_t)t;
-  np->hc = (int8_t)0;
-  np->nd = (int8_t)1;
-  np->eff = (int8_t)0;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->i = (int64_t)t;
   return n;
 }
 
@@ -26196,175 +25148,19 @@ static void store_let(int32_t f, int32_t v, int32_t init) {
 }
 
 static void gen_pair(int32_t f, int32_t l, int32_t r) {
-  int nl = need(l);
-  int nr = need(r);
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  if (((fp->sd + nl) <= 3) && ((fp->sd + 1 + nr) <= 3) && (has_call(r) == 0) && ((has_call(l) == 0) || (fp->sd == 0))) {
+  if (is_atom_push(r) != 0) {
     gen(f, l, 1);
     gen(f, r, 1);
     return;
   }
-  if ((has_eff(l) == 0) && (has_eff(r) == 0) && (has_call(l) == 0) && (has_call(r) == 0) && ((fp->sd + nr) <= 3) && ((fp->sd + 1 + nl) <= 3)) {
-    gen(f, r, 1);
-    gen(f, l, 1);
-    (void)(f);
-    vbuf_op((int)BC_SWAP, (int32_t)0);
-    return;
-  }
-  if (((has_call(l) != 0) || (has_call(r) != 0)) && (fp->sd != 0)) {
-    fprintf(stderr, "internal: call at depth %d in %s\n", fp->sd, fp->name);
-    exit(3);
-  }
-  int32_t t = vtemp_f(is_float_expr(l));
-  gen(f, l, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-  pop(f, 1);
+  int32_t t = vtemp();
+  store_v_expr(f, t, l);
   gen(f, r, 1);
   (void)(f);
   vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
   push(f);
   (void)(f);
   vbuf_op((int)BC_SWAP, (int32_t)0);
-}
-
-static int var_pure(int32_t nid) {
-  if (nid == NO_ID) {
-    return 1;
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  switch (np->k) {
-    case N_INT: case N_NUM: case N_NIL: case N_TRUE: case N_FALSE: case N_STR: case N_META_ROOT: case N_FN: {
-    }
-    case N_CONST: {
-      return 1;
-    }
-    case N_VAR: {
-      return (int)((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->is_var == 0);
-    }
-    case N_UPV: {
-      return (int)!((np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->is_var != 0));
-    }
-    case N_NEG: case N_NOT: case N_BNOT: {
-      return var_pure(np->a);
-    }
-    case N_BIN: case N_LETIN: {
-      return (int)((var_pure(np->a) != 0) && (var_pure(np->b) != 0));
-    }
-    case N_IF: {
-      return (int)((var_pure(np->a) != 0) && (var_pure(np->b) != 0) && (var_pure(np->c_) != 0));
-    }
-    case N_SEQ: {
-      for (int i = 0; i < np->n; i++) {
-        if (var_pure(L.kids.data[np->koff + i]) == 0) {
-          return 0;
-        }
-      }
-      return 1;
-    }
-    default: {
-      return 0;
-    }
-  }
-  return 0;
-}
-
-static int var_at_dst(int32_t v, int32_t d) {
-  if ((v == NO_ID) || (d < (int32_t)0)) {
-    return 0;
-  }
-  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
-  if ((vp->kind != V_LOCAL) || (vp->vreg == NO_ID)) {
-    return 0;
-  }
-  return (int)(vp->vreg == d);
-}
-
-static int reads_dst(int32_t nid, int32_t d) {
-  if (nid == NO_ID) {
-    return 0;
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (np->k == N_VAR) {
-    return var_at_dst(np->vr, d);
-  }
-  if (np->k == N_FN) {
-    Fn *p = (&(L.fns.pages.data[((uint32_t)(int32_t)np->proto) >> 6].data[((uint32_t)(int32_t)np->proto) & 63]));
-    for (int32_t i = (int32_t)0; i < p->upvs.len; i++) {
-      if ((p->upvs.data[i].in_local != 0) && (var_at_dst(p->upvs.data[i].src_var, d) != 0)) {
-        return 1;
-      }
-    }
-    return 0;
-  }
-  if (reads_dst((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a, d) != 0) {
-    return 1;
-  }
-  if (reads_dst((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b, d) != 0) {
-    return 1;
-  }
-  if (reads_dst((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_, d) != 0) {
-    return 1;
-  }
-  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
-  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
-  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
-    for (int i = 0; i < nn; i++) {
-      if (reads_dst(L.kids.data[koff + i], d) != 0) {
-        return 1;
-      }
-    }
-  }
-  return 0;
-}
-
-static int writes_dst(int32_t nid, int32_t d) {
-  if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN)) {
-    return 0;
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (((np->k == N_LET) || (np->k == N_LETIN) || ((np->k == N_ASSIGN) && (np->op == 0))) && (var_at_dst(np->vr, d) != 0)) {
-    return 1;
-  }
-  if ((np->k == N_MLET) || (np->k == N_MLETIN) || (np->k == N_LOOP)) {
-    for (int i = 0; i < np->nvars; i++) {
-      if (var_at_dst(L.vids.data[np->voff + i], d) != 0) {
-        return 1;
-      }
-    }
-    for (int i = 0; i < np->nivars; i++) {
-      if (var_at_dst(L.vids.data[np->ivoff + i], d) != 0) {
-        return 1;
-      }
-    }
-    if (var_at_dst(np->step_var, d) != 0) {
-      return 1;
-    }
-    if (var_at_dst(np->st_var, d) != 0) {
-      return 1;
-    }
-  }
-  if (writes_dst((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a, d) != 0) {
-    return 1;
-  }
-  if (writes_dst((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b, d) != 0) {
-    return 1;
-  }
-  if (writes_dst((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_, d) != 0) {
-    return 1;
-  }
-  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
-  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
-  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
-    for (int i = 0; i < nn; i++) {
-      if (writes_dst(L.kids.data[koff + i], d) != 0) {
-        return 1;
-      }
-    }
-  }
-  return 0;
 }
 
 static void eval_into_all(int32_t f, int32_t *a, int n, const int32_t *dst) {
@@ -26376,83 +25172,9 @@ static void eval_into_all(int32_t f, int32_t *a, int n, const int32_t *dst) {
     }
     return;
   }
-  int ord[8] = {0};
-  for (int i = 0; i < n; i++) {
-    ord[i] = i;
-  }
-  int nc = 0;
-  int ci = -1;
-  int rest_ok = 1;
-  for (int i = 0; i < n; i++) {
-    if (has_call(a[i]) != 0) {
-      nc = nc + 1;
-      ci = i;
-    } else {
-      rest_ok = rest_ok & var_pure(a[i]);
-    }
-  }
-  if ((nc == 1) && (rest_ok != 0) && (n > 1)) {
-    int clash = 0;
-    for (int i = 0; i < n; i++) {
-      if (i != ci) {
-        clash = clash | (int)((reads_dst(a[i], dst[ci]) != 0) || (writes_dst(a[i], dst[ci]) != 0));
-      }
-    }
-    if (clash == 0) {
-      gen(f, a[ci], 1);
-      store_dst(f, dst[ci]);
-      int32_t r[8] = {0};
-      int32_t rd[8] = {0};
-      int m = 0;
-      for (int i = 0; i < n; i++) {
-        if (i != ci) {
-          r[m] = a[i];
-          rd[m] = dst[i];
-          m = m + 1;
-        }
-      }
-      eval_into_all(f, r, m, rd);
-      return;
-    }
-  }
-  if (n <= 3) {
-    int pure = 1;
-    for (int i = 0; i < n; i++) {
-      pure = pure & (int)((has_eff(a[i]) == 0) && (has_call(a[i]) == 0));
-    }
-    if (pure != 0) {
-      for (int i = 0; i < n; i++) {
-        for (int i_1 = i + 1; i_1 < n; i_1++) {
-          if (need(a[ord[i_1]]) > need(a[ord[i]])) {
-            int t = ord[i];
-            ord[i] = ord[i_1];
-            ord[i_1] = t;
-          }
-        }
-      }
-    }
-    int ok = 1;
-    for (int i = 0; i < n; i++) {
-      ok = ok & (int)((i + need(a[ord[i]])) <= 3);
-      if ((has_call(a[ord[i]]) != 0) && (i != 0)) {
-        ok = 0;
-      }
-    }
-    if (ok != 0) {
-      for (int i = 0; i < n; i++) {
-        gen(f, a[ord[i]], 1);
-      }
-      int i = n - 1;
-      while (i >= 0) {
-        store_dst(f, dst[ord[i]]);
-        i = i - 1;
-      }
-      return;
-    }
-  }
   int32_t tv[8] = {0};
   for (int i = 0; i < (n - 1); i++) {
-    tv[i] = vtemp_f(is_float_expr(a[i]));
+    tv[i] = vtemp();
     store_v_expr(f, tv[i], a[i]);
   }
   if (dst[n - 1] >= (int32_t)0) {
@@ -26514,9 +25236,9 @@ static void eval_into_phys(int32_t f, int32_t *a, int n, const int *pr) {
   }
   int32_t tv[8] = {0};
   for (int i = 0; i < n; i++) {
-    tv[i] = vtemp_f(is_float_expr(a[i]));
+    tv[i] = vtemp();
+    store_v_expr(f, tv[i], a[i]);
   }
-  eval_into(f, a, n, tv);
   for (int i = 0; i < n; i++) {
     (void)(f);
     vbuf_v2p((int)pr[i], (int32_t)tv[i]);
@@ -26756,9 +25478,6 @@ static void gen_call(int32_t f, int32_t nid, int is_tail) {
     p->c_ = NO_ID;
     p->step_var = NO_ID;
     p->st_var = NO_ID;
-    p->hc = (int8_t)-1;
-    p->nd = (int8_t)-1;
-    p->eff = (int8_t)-1;
     const int32_t first = id;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)first) >> 6].data[((uint32_t)(int32_t)first) & 63]))[0] = np[0];
     (&(L.nodes.pages.data[((uint32_t)(int32_t)first) >> 6].data[((uint32_t)(int32_t)first) & 63]))->n = 1;
@@ -26787,7 +25506,7 @@ static void gen_call(int32_t f, int32_t nid, int is_tail) {
     }
     return;
   }
-  if ((simple_callee(np->a) != 0) && (has_call(np->a) == 0)) {
+  if (simple_callee(np->a) != 0) {
     eval_args(f, np->koff, np->n);
     gen(f, np->a, 1);
     if (is_tail != 0) {
@@ -26805,10 +25524,7 @@ static void gen_call(int32_t f, int32_t nid, int is_tail) {
     pop(f, 1);
   } else {
     int32_t t = vtemp();
-    gen(f, np->a, 1);
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-    pop(f, 1);
+    store_v_expr(f, t, np->a);
     eval_args(f, np->koff, np->n);
     (void)(f);
     vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
@@ -26831,7 +25547,7 @@ static void gen_check_top(int32_t f, int32_t ty) {
   if (ty == NO_ID) {
     return;
   }
-  if ((has_call(ty) != 0) || (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sd + need(ty)) > 3)) {
+  if (is_atom_push(ty) == 0) {
     int32_t t = vtemp();
     (void)(f);
     vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
@@ -27356,7 +26072,7 @@ static void gen_over_tail(int32_t f, int32_t nid) {
   int32_t tv[32] = {0};
   for (int i = 0; i < total; i++) {
     int32_t a = (i < 7) ? L.kids.data[np->koff + i] : L.kids.data[lp->koff + i - 7];
-    tv[i] = vtemp_f(is_float_expr(a));
+    tv[i] = vtemp();
     store_v_expr(f, tv[i], a);
   }
   for (int i = 0; i < total; i++) {
@@ -27544,15 +26260,8 @@ static void gen_multi(int32_t f, int32_t nid, const int32_t *dsts, int want, int
           p->c_ = NO_ID;
           p->step_var = NO_ID;
           p->st_var = NO_ID;
-          p->hc = (int8_t)-1;
-          p->nd = (int8_t)-1;
-          p->eff = (int8_t)-1;
           const int32_t vn = id;
-          Node *vnp = (&(L.nodes.pages.data[((uint32_t)(int32_t)vn) >> 6].data[((uint32_t)(int32_t)vn) & 63]));
-          vnp->vr = L.vids.data[np->voff + i];
-          vnp->hc = (int8_t)0;
-          vnp->nd = (int8_t)1;
-          vnp->eff = (int8_t)0;
+          (&(L.nodes.pages.data[((uint32_t)(int32_t)vn) >> 6].data[((uint32_t)(int32_t)vn) & 63]))->vr = L.vids.data[np->voff + i];
           vp[i] = vn;
         }
         eval_into(f, vp, m, dsts);
@@ -27938,12 +26647,9 @@ static void gen_arr(int32_t f, int32_t nid) {
   }
   for (int i = 0; i < np->n; i++) {
     int32_t ch = L.kids.data[np->koff + i];
-    if ((has_call(ch) != 0) || (need(ch) > 1)) {
-      int32_t t = vtemp_f(is_float_expr(ch));
-      gen(f, ch, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-      pop(f, 1);
+    if (is_atom_push(ch) == 0) {
+      int32_t t = vtemp();
+      store_v_expr(f, t, ch);
       heavy[i] = (int)t + 1;
     }
   }
@@ -28032,12 +26738,9 @@ static void gen_obj(int32_t f, int32_t nid) {
     }
     for (int i = 0; i < np->n; i++) {
       int32_t ch = L.kids.data[np->koff + i];
-      if ((i <= last_sp) || (has_call(ch) != 0) || (need(ch) > 1)) {
-        int32_t t = vtemp_f(is_float_expr(ch));
-        gen(f, ch, 1);
-        (void)(f);
-        vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-        pop(f, 1);
+      if ((i <= last_sp) || (is_atom_push(ch) == 0)) {
+        int32_t t = vtemp();
+        store_v_expr(f, t, ch);
         heavy[i] = (int)t + 1;
       }
     }
@@ -28105,12 +26808,9 @@ static void gen_obj(int32_t f, int32_t nid) {
   }
   for (int i = 0; i < np->n; i++) {
     int32_t ch = L.kids.data[np->koff + i];
-    if ((has_call(ch) != 0) || (need(ch) > 1)) {
-      int32_t t = vtemp_f(is_float_expr(ch));
-      gen(f, ch, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-      pop(f, 1);
+    if (is_atom_push(ch) == 0) {
+      int32_t t = vtemp();
+      store_v_expr(f, t, ch);
       heavy[i] = (int)t + 1;
     }
   }
@@ -28240,13 +26940,7 @@ static void gen_return_node(int32_t f, int32_t nid, int want) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  p->hc = (int8_t)-1;
-  p->nd = (int8_t)-1;
-  p->eff = (int8_t)-1;
   const int32_t empty = id;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)empty) >> 6].data[((uint32_t)(int32_t)empty) & 63]))->hc = (int8_t)0;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)empty) >> 6].data[((uint32_t)(int32_t)empty) & 63]))->nd = (int8_t)1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)empty) >> 6].data[((uint32_t)(int32_t)empty) & 63]))->eff = (int8_t)0;
   int labels[32] = {0};
   int k = fp->nhk - 1;
   while (k >= 0) {
@@ -28307,13 +27001,13 @@ static void gen(int32_t f, int32_t nid, int want) {
   }
   Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if ((want == 0) && (has_eff(nid) == 0) && (np->k != N_LET) && (np->k != N_MLET)) {
-    asm_set_span(prev);
-    return;
-  }
   switch (np->k) {
     case N_INT: case N_NUM: {
-      if ((int)((nid != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->i <= (int64_t)127)) != 0) {
+      if (want == 0) {
+        asm_set_span(prev);
+        return;
+      }
+      if ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->i <= (int64_t)127)) != 0) {
         (void)(f);
         vbuf_op((int)BC_PUSH_I, (int32_t)(int32_t)np->i);
       } else {
@@ -28324,42 +27018,56 @@ static void gen(int32_t f, int32_t nid, int want) {
       return;
     }
     case N_NIL: {
-      (void)(f);
-      vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-      push(f);
+      if (want != 0) {
+        (void)(f);
+        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
+        push(f);
+      }
       asm_set_span(prev);
       return;
     }
     case N_TRUE: {
-      (void)(f);
-      vbuf_op((int)BC_PUSH_TRUE, (int32_t)0);
-      push(f);
+      if (want != 0) {
+        (void)(f);
+        vbuf_op((int)BC_PUSH_TRUE, (int32_t)0);
+        push(f);
+      }
       asm_set_span(prev);
       return;
     }
     case N_FALSE: {
-      (void)(f);
-      vbuf_op((int)BC_PUSH_FALSE, (int32_t)0);
-      push(f);
+      if (want != 0) {
+        (void)(f);
+        vbuf_op((int)BC_PUSH_FALSE, (int32_t)0);
+        push(f);
+      }
       asm_set_span(prev);
       return;
     }
     case N_STR: {
+      if (want == 0) {
+        asm_set_span(prev);
+        return;
+      }
       vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, MKPTR(grow_from_str(np->str, np->slen, NULL))));
       push(f);
       asm_set_span(prev);
       return;
     }
     case N_CONST: {
-      vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, np->val));
-      push(f);
+      if (want != 0) {
+        vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, np->val));
+        push(f);
+      }
       asm_set_span(prev);
       return;
     }
     case N_META_ROOT: {
-      (void)(f);
-      vbuf_op((int)BC_GETG, (int32_t)0);
-      push(f);
+      if (want != 0) {
+        (void)(f);
+        vbuf_op((int)BC_GETG, (int32_t)0);
+        push(f);
+      }
       asm_set_span(prev);
       return;
     }
@@ -28368,11 +27076,17 @@ static void gen(int32_t f, int32_t nid, int want) {
       break;
     }
     case N_VAR: {
-      load_var(f, np->vr);
+      if (want != 0) {
+        load_var(f, np->vr);
+      }
       asm_set_span(prev);
       return;
     }
     case N_UPV: {
+      if (want == 0) {
+        asm_set_span(prev);
+        return;
+      }
       (void)(f);
       vbuf_op((int)BC_GETU, (int32_t)(int)np->i);
       push(f);
@@ -28384,6 +27098,10 @@ static void gen(int32_t f, int32_t nid, int want) {
       return;
     }
     case N_FN: {
+      if (want == 0) {
+        asm_set_span(prev);
+        return;
+      }
       int32_t p = np->proto;
       Fn *pp = (&(L.fns.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]));
       if (pp->upvs.len == (int32_t)0) {
@@ -28531,7 +27249,7 @@ static void gen(int32_t f, int32_t nid, int want) {
         }
       }
       if (done == 0) {
-        if ((np->op <= B_MUL) && (np->op != B_DIV) && ((int)((np->b != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i <= (int64_t)127)) != 0)) {
+        if ((np->op <= B_MUL) && (np->op != B_DIV) && ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i <= (int64_t)127)) != 0)) {
           gen(f, np->a, 1);
           int si_op = (np->op == B_ADD) ? BC_ADD_SI : (np->op == B_SUB) ? BC_SUB_SI : BC_MUL_SI;
           (void)(f);
@@ -28571,27 +27289,18 @@ static void gen(int32_t f, int32_t nid, int want) {
       break;
     }
     case N_SETI: {
-      if ((fp->sd == 0) && (has_call(np->b) == 0) && (has_call(np->c_) == 0) && (need(np->a) <= 3) && ((1 + need(np->b)) <= 3) && ((2 + need(np->c_)) <= 3)) {
+      if ((is_atom_push(np->b) != 0) && (is_atom_push(np->c_) != 0)) {
         gen(f, np->a, 1);
         gen(f, np->b, 1);
         gen(f, np->c_, 1);
       } else {
-        int32_t t1 = vtemp_f(is_float_expr(np->a));
-        int32_t t2 = vtemp_f(is_float_expr(np->b));
-        gen(f, np->a, 1);
-        (void)(f);
-        vbuf_vreg((int)BC_POP_R, (int32_t)t1, (int32_t)0);
-        pop(f, 1);
-        gen(f, np->b, 1);
-        (void)(f);
-        vbuf_vreg((int)BC_POP_R, (int32_t)t2, (int32_t)0);
-        pop(f, 1);
-        if ((has_call(np->c_) != 0) || (need(np->c_) > 1)) {
-          int32_t t3 = vtemp_f(is_float_expr(np->c_));
-          gen(f, np->c_, 1);
-          (void)(f);
-          vbuf_vreg((int)BC_POP_R, (int32_t)t3, (int32_t)0);
-          pop(f, 1);
+        int32_t t1 = vtemp();
+        int32_t t2 = vtemp();
+        store_v_expr(f, t1, np->a);
+        store_v_expr(f, t2, np->b);
+        if (is_atom_push(np->c_) == 0) {
+          int32_t t3 = vtemp();
+          store_v_expr(f, t3, np->c_);
           (void)(f);
           vbuf_vreg((int)BC_PUSH_R, (int32_t)t1, (int32_t)0);
           push(f);
@@ -28650,6 +27359,13 @@ static void gen(int32_t f, int32_t nid, int want) {
       break;
     }
     case N_ARR: {
+      if (want == 0) {
+        for (int i = 0; i < np->n; i++) {
+          gen(f, L.kids.data[np->koff + i], 0);
+        }
+        asm_set_span(prev);
+        return;
+      }
       if ((obs_active() != 0) && (np->span != (uint64_t)0)) {
         obs_add_sa(np->span, (uint8_t)((np->sa_k != (uint8_t)0) ? np->sa_k : 3));
       }
@@ -28657,6 +27373,13 @@ static void gen(int32_t f, int32_t nid, int want) {
       break;
     }
     case N_OBJ: {
+      if ((want == 0) && (np->op == 0)) {
+        for (int i = 0; i < np->n; i++) {
+          gen(f, L.kids.data[np->koff + i], 0);
+        }
+        asm_set_span(prev);
+        return;
+      }
       if ((obs_active() != 0) && (np->span != (uint64_t)0)) {
         obs_add_sa(np->span, (uint8_t)((np->sa_k != (uint8_t)0) ? np->sa_k : 3));
       }
@@ -28684,19 +27407,9 @@ static void gen(int32_t f, int32_t nid, int want) {
     }
     case N_TUPLE: {
       if (want != 0) {
-        int spill0 = 0;
-        for (int i = 1; i < np->n; i++) {
-          int32_t ch = L.kids.data[np->koff + i];
-          if ((has_call(ch) != 0) || ((fp->sd + 1 + need(ch)) > 3)) {
-            spill0 = 1;
-          }
-        }
-        if (spill0 != 0) {
-          int32_t t = vtemp_f(is_float_expr(L.kids.data[np->koff]));
-          gen(f, L.kids.data[np->koff], 1);
-          (void)(f);
-          vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-          pop(f, 1);
+        if (np->n > 1) {
+          int32_t t = vtemp();
+          store_v_expr(f, t, L.kids.data[np->koff]);
           for (int i = 1; i < np->n; i++) {
             gen(f, L.kids.data[np->koff + i], 0);
           }
@@ -28705,9 +27418,6 @@ static void gen(int32_t f, int32_t nid, int want) {
           push(f);
         } else {
           gen(f, L.kids.data[np->koff], 1);
-          for (int i = 1; i < np->n; i++) {
-            gen(f, L.kids.data[np->koff + i], 0);
-          }
         }
       } else {
         for (int i = 0; i < np->n; i++) {
@@ -28779,9 +27489,11 @@ static void gen(int32_t f, int32_t nid, int want) {
       return;
     }
     case N_TEMP: {
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)(int32_t)np->i, (int32_t)0);
-      push(f);
+      if (want != 0) {
+        (void)(f);
+        vbuf_vreg((int)BC_PUSH_R, (int32_t)(int32_t)np->i, (int32_t)0);
+        push(f);
+      }
       asm_set_span(prev);
       return;
     }
@@ -28835,12 +27547,9 @@ static void gen(int32_t f, int32_t nid, int want) {
     }
     case N_ASSIGN: {
       if ((np->op != 0) || ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->boxed != 0)) {
-        if ((has_call(np->a) != 0) || ((fp->sd + 1 + need(np->a)) > 3)) {
+        if (is_atom_push(np->a) == 0) {
           int32_t t = vtemp();
-          gen(f, np->a, 1);
-          (void)(f);
-          vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-          pop(f, 1);
+          store_v_expr(f, t, np->a);
           if (np->op != 0) {
             (void)(f);
             vbuf_op((int)BC_GETU, (int32_t)(int)np->i);
@@ -28915,36 +27624,14 @@ static void gen(int32_t f, int32_t nid, int want) {
 }
 
 static void ret_top(int32_t f) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  if (fp->ret_type != NO_ID) {
-    if ((has_call(fp->ret_type) != 0) || (need(fp->ret_type) > 2)) {
-      int32_t t = vtemp();
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-      pop(f, 1);
-      gen(f, fp->ret_type, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_op((int)BC_SWAP, (int32_t)0);
-      (void)(f);
-      vbuf_op((int)BC_CHECK, (int32_t)0);
-      pop(f, 1);
-    } else {
-      gen(f, fp->ret_type, 1);
-      (void)(f);
-      vbuf_op((int)BC_CHECK, (int32_t)0);
-      pop(f, 1);
-    }
-  }
+  gen_check_top(f, (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->ret_type);
   (void)(f);
   vbuf_preg((int)BC_POP_R, (int)0, (int32_t)0);
   pop(f, 1);
-  Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  int i = fp_1->sa_nopen - 1;
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  int i = fp->sa_nopen - 1;
   while (i >= 0) {
-    vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
+    vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
     i = i - 1;
   }
   vbuf_op(BC_RET, (int32_t)0);
@@ -29178,15 +27865,8 @@ static void gen_tail(int32_t f, int32_t nid) {
           p->c_ = NO_ID;
           p->step_var = NO_ID;
           p->st_var = NO_ID;
-          p->hc = (int8_t)-1;
-          p->nd = (int8_t)-1;
-          p->eff = (int8_t)-1;
           const int32_t vn = id;
-          Node *vnp = (&(L.nodes.pages.data[((uint32_t)(int32_t)vn) >> 6].data[((uint32_t)(int32_t)vn) & 63]));
-          vnp->vr = L.vids.data[np->voff + i];
-          vnp->hc = (int8_t)0;
-          vnp->nd = (int8_t)1;
-          vnp->eff = (int8_t)0;
+          (&(L.nodes.pages.data[((uint32_t)(int32_t)vn) >> 6].data[((uint32_t)(int32_t)vn) & 63]))->vr = L.vids.data[np->voff + i];
           vp[i] = vn;
         }
         eval_into_phys(f, vp, np->nvars, d);
@@ -29297,23 +27977,8 @@ static void finish_fn(int32_t f) {
     if ((&(L.nodes.pages.data[((uint32_t)(int32_t)pty) >> 6].data[((uint32_t)(int32_t)pty) & 63]))->span != (uint64_t)0) {
       asm_set_span((&(L.nodes.pages.data[((uint32_t)(int32_t)pty) >> 6].data[((uint32_t)(int32_t)pty) & 63]))->span);
     }
-    if ((has_call(pty) != 0) || (need(pty) > 2)) {
-      int32_t t = vtemp();
-      gen(f, pty, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-      pop(f, 1);
-      load_var(f, pv);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-      push(f);
-    } else {
-      load_var(f, pv);
-      gen(f, pty, 1);
-    }
-    (void)(f);
-    vbuf_op((int)BC_CHECK, (int32_t)0);
-    pop(f, 1);
+    load_var(f, pv);
+    gen_check_top(f, pty);
     (void)(f);
     vbuf_op((int)BC_DROP, (int32_t)0);
     pop(f, 1);
@@ -29660,21 +28325,25 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
     vm_error("@load: env must be a table");
   }
   Proto *m_proto = NULL;
+  asm_lock();
+  UnwindFnRec urec = { .fn = asm_unlock, .arg = NULL };
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_FN, .arg = (void *)&urec };
+  t_unwind = &unw;
   int *sp = &L.compiling;
   SavedInt saved = { .slot = sp, .old = sp[0] };
   sp[0] = (int)1;
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved };
-  t_unwind = &unw;
+  UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved };
+  t_unwind = &unw_1;
   int *sp_1 = &L.runtime;
   SavedInt saved_1 = { .slot = sp_1, .old = sp_1[0] };
   sp_1[0] = (int)1;
-  UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_1 };
-  t_unwind = &unw_1;
+  UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_1 };
+  t_unwind = &unw_2;
   int *sp_2 = &gc_enabled;
   SavedInt saved_2 = { .slot = sp_2, .old = sp_2[0] };
   sp_2[0] = (int)0;
-  UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_2 };
-  t_unwind = &unw_2;
+  UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_2 };
+  t_unwind = &unw_3;
   L.load_id = L.load_id + 1;
   CStackMark mark = cstk_mark(0);
   CStackMark mark_1 = cstk_mark(1);
@@ -29725,15 +28394,17 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
   m_proto = (&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->proto;
   cstk_rewind(1, mark_1);
   cstk_rewind(0, mark);
-  t_unwind = unw_2.prev;
+  t_unwind = unw_3.prev;
   saved_2.slot[0] = saved_2.old;
-  t_unwind = unw_1.prev;
+  t_unwind = unw_2.prev;
   saved_1.slot[0] = saved_1.old;
-  t_unwind = unw.prev;
+  t_unwind = unw_1.prev;
   saved.slot[0] = saved.old;
   if (lang_nope == 0) {
     sym_run_chunk(m_proto);
   }
+  t_unwind = unw.prev;
+  asm_unlock(NULL);
   return m_proto->closure;
 }
 
@@ -29891,21 +28562,25 @@ Program *lang_load_for_obs(const char *path, uint64_t *out_imp_hash, uint32_t *o
   uint32_t *nip = (uint32_t *)out_nimp;
   Program *p = NULL;
   int io_fail = 0;
+  asm_lock();
+  UnwindFnRec urec = { .fn = asm_unlock, .arg = NULL };
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_FN, .arg = (void *)&urec };
+  t_unwind = &unw;
   int *sp = &L.compiling;
   SavedInt saved = { .slot = sp, .old = sp[0] };
   sp[0] = (int)1;
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved };
-  t_unwind = &unw;
+  UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved };
+  t_unwind = &unw_1;
   int *sp_1 = &L.runtime;
   SavedInt saved_1 = { .slot = sp_1, .old = sp_1[0] };
   sp_1[0] = (int)0;
-  UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_1 };
-  t_unwind = &unw_1;
+  UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_1 };
+  t_unwind = &unw_2;
   int *sp_2 = &lang_check_mode;
   SavedInt saved_2 = { .slot = sp_2, .old = sp_2[0] };
   sp_2[0] = (int)(true ? 1 : lang_check_mode);
-  UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_2 };
-  t_unwind = &unw_2;
+  UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_2 };
+  t_unwind = &unw_3;
   asm_begin(pv);
   int *iofr = &io_fail;
   uint64_t *ihp_1 = (uint64_t *)ihp;
@@ -30001,9 +28676,6 @@ Program *lang_load_for_obs(const char *path, uint64_t *out_imp_hash, uint32_t *o
           p_1->c_ = NO_ID;
           p_1->step_var = NO_ID;
           p_1->st_var = NO_ID;
-          p_1->hc = (int8_t)-1;
-          p_1->nd = (int8_t)-1;
-          p_1->eff = (int8_t)-1;
           const int32_t id_1 = id;
           Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
           p_2->op = (int)HOLE_ERR;
@@ -30070,12 +28742,14 @@ Program *lang_load_for_obs(const char *path, uint64_t *out_imp_hash, uint32_t *o
   if (io_fail == 0) {
     p = asm_finish("main");
   }
-  t_unwind = unw_2.prev;
+  t_unwind = unw_3.prev;
   saved_2.slot[0] = saved_2.old;
-  t_unwind = unw_1.prev;
+  t_unwind = unw_2.prev;
   saved_1.slot[0] = saved_1.old;
-  t_unwind = unw.prev;
+  t_unwind = unw_1.prev;
   saved.slot[0] = saved.old;
+  t_unwind = unw.prev;
+  asm_unlock(NULL);
   return p;
 }
 
@@ -30086,21 +28760,25 @@ Program *lang_load(const char *path, FILE *qasm) {
   uint32_t *nip = (uint32_t *)NULL;
   Program *p = NULL;
   int io_fail = 0;
+  asm_lock();
+  UnwindFnRec urec = { .fn = asm_unlock, .arg = NULL };
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_FN, .arg = (void *)&urec };
+  t_unwind = &unw;
   int *sp = &L.compiling;
   SavedInt saved = { .slot = sp, .old = sp[0] };
   sp[0] = (int)1;
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved };
-  t_unwind = &unw;
+  UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved };
+  t_unwind = &unw_1;
   int *sp_1 = &L.runtime;
   SavedInt saved_1 = { .slot = sp_1, .old = sp_1[0] };
   sp_1[0] = (int)0;
-  UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_1 };
-  t_unwind = &unw_1;
+  UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_1 };
+  t_unwind = &unw_2;
   int *sp_2 = &lang_check_mode;
   SavedInt saved_2 = { .slot = sp_2, .old = sp_2[0] };
   sp_2[0] = (int)(false ? 1 : lang_check_mode);
-  UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_2 };
-  t_unwind = &unw_2;
+  UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_2 };
+  t_unwind = &unw_3;
   asm_begin(pv);
   ObjTable *meta_root = (ObjTable *)AS_PTR(g_globals[0]);
   vm_set_field(meta_root, "loadstring", MKPTR(vm_mk_builtin("@loadstring", 255, (BuiltinFn)lang_loadstring_fn, 0)));
@@ -30201,9 +28879,6 @@ Program *lang_load(const char *path, FILE *qasm) {
           p_1->c_ = NO_ID;
           p_1->step_var = NO_ID;
           p_1->st_var = NO_ID;
-          p_1->hc = (int8_t)-1;
-          p_1->nd = (int8_t)-1;
-          p_1->eff = (int8_t)-1;
           const int32_t id_1 = id;
           Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
           p_2->op = (int)HOLE_ERR;
@@ -30274,12 +28949,14 @@ Program *lang_load(const char *path, FILE *qasm) {
       p = asm_finish("main");
     }
   }
-  t_unwind = unw_2.prev;
+  t_unwind = unw_3.prev;
   saved_2.slot[0] = saved_2.old;
-  t_unwind = unw_1.prev;
+  t_unwind = unw_2.prev;
   saved_1.slot[0] = saved_1.old;
-  t_unwind = unw.prev;
+  t_unwind = unw_1.prev;
   saved.slot[0] = saved.old;
+  t_unwind = unw.prev;
+  asm_unlock(NULL);
   if (io_fail != 0) {
     exit(2);
   }

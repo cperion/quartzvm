@@ -59224,7 +59224,6 @@ Val VM_CC ih_CALL_SYSV_I(VM_IARGS);
 Val VM_CC ih_CALL_SYSV_F(VM_IARGS);
 Val VM_CC ih_CALL_SYSV_F32(VM_IARGS);
 Val VM_CC ih_CALL_SYSV_V(VM_IARGS);
-Val VM_CC ih_CALL_CSTRUCT(VM_IARGS);
 Val VM_CC ih_BOX_CPTR__r0(VM_IARGS);
 Val VM_CC ih_BOX_CPTR__r1(VM_IARGS);
 Val VM_CC ih_BOX_CPTR__r2(VM_IARGS);
@@ -176529,7 +176528,6 @@ const void* const uop_handler[] = {
 (const void*)ih_CALL_SYSV_F,
 (const void*)ih_CALL_SYSV_F32,
 (const void*)ih_CALL_SYSV_V,
-(const void*)ih_CALL_CSTRUCT,
 (const void*)ih_BOX_CPTR__r0,
 (const void*)ih_BOX_CPTR__r1,
 (const void*)ih_BOX_CPTR__r2,

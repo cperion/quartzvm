@@ -569,6 +569,10 @@ Val vm_union_fn(Val *a, int n, GcRoots *roots) {
   table_set_slot(&uv, SYM_META, MKPTR(g_union_meta), NULL, NULL, 0, 0);
   uint32_t sh = spec->h.aux;
   uint32_t nf = shape_nfields(sh);
+  asm_lock();
+  UnwindFnRec urec = { .fn = asm_unlock, .arg = NULL };
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_FN, .arg = (void *)&urec };
+  t_unwind = &unw;
   for (uint32_t i = (uint32_t)0; i < nf; i++) {
     uint32_t sym = shape_field_sym(sh, (int)i);
     const char *vname = sym_name(sym);
@@ -679,6 +683,8 @@ Val vm_union_fn(Val *a, int n, GcRoots *roots) {
     vm_set_field(ctor, "name", MKPTR(grow_from_str(vname, (uint32_t)strlen(vname), NULL)));
     table_set_slot(&uv, sym, cv, NULL, NULL, 0, 0);
   }
+  t_unwind = unw.prev;
+  asm_unlock(NULL);
   return uv;
 }
 

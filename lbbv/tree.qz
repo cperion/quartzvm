@@ -1,0 +1,367 @@
+-- lbbv/tree.qz — Generic Structured-AST LBBV Runner, Tree-Walker & Flow Recorder
+--
+-- Executes ANY user-defined structured AST directly through `lbbv/core.qz` with zero
+-- bytecode lowering and zero hardcoded language AST.
+--
+-- Shared foundation for `lbbv/activity.qz` and `lbbv/object.qz`:
+--   * `Flow` / `Cond` unions for control-flow structure & constant branch folding
+--   * `cond` / `expr` tagged handler wrappers (shared across `tree`, `activity`, `object`)
+--   * `record` helper for recording structured control-flow blocks (`when_`, `if_`,
+--     `while_`, `loop_`, `break_`, `continue_`, `ret`, `ret_expr`)
+--   * `link`, `walk` (reference tree-walker oracle), and `compile` (callable `@call` LBBV JIT!)
+
+import lbbv.core
+import lbbv.kit
+
+fun lbbv_tree_module () =
+  let spec = lbbv_kit.spec
+
+  -- ── 1. Control-Flow Skeleton, Conditions & Shared Handler Wrappers ────────
+  union Flow = def
+    Skip     = void
+    Step     = val
+    Seq      = grow
+    Branch   = [val, val, val]
+    Loop     = [val, val]
+    Ret      = val
+    Break    = void
+    Continue = void
+  end
+
+  union Cond = def
+    Const = bool
+    Expr  = str
+  end
+
+  meta CondFn = def end
+  meta ExprFn = def end
+
+  fun cond fn = CondFn [ fn = fn ]
+  fun expr fn = ExprFn [ fn = fn ]
+
+  -- Enrich a raw `lbbv.core` translator vocab with `refine`, `spec`, and `Cond`
+  fun enrich_vocab w =
+    [
+      ..w,
+      spec   = spec,
+      Cond   = Cond,
+      refine = fun (r: int, ladder: grow) do spec.refine(w, r, ladder) end
+    ]
+  end
+
+  -- Internal linked-node kinds (private to the linker & compiler)
+  union Node = def
+    Step   = val
+    Branch = [val, int, int]    -- (cond_payload, then_id, else_id)
+    Loop   = [val, int, int]    -- (cond_payload, body_id, exit_id)
+    Ret    = val
+    Halt   = void
+  end
+
+  -- ── 2. Shared Structured Control-Flow Recorder (`tree.record`) ────────────
+  -- Builds a `Flow.Seq` by opening structured control-flow verbs (`when_`, `if_`,
+  -- `while_`, `loop_`, `break_`, `continue_`, `ret`, `ret_expr`, `step`) alongside
+  -- caller-provided verbs built by `make_vocab(ctx)` where `ctx` exposes `push` and `capture`.
+  fun record(make_vocab, body) =
+    let stack = grow ()
+    let root_seq = grow ()
+    stack:push root_seq
+
+    fun push_flow f =
+      (stack[stack.len - 1]):push f
+      nil
+    end
+
+    fun capture_sub(sub_body, v) =
+      let seq = grow ()
+      stack:push seq
+      defer stack:pop ()
+      sub_body v
+      Flow.Seq seq
+    end
+
+    fun attach_flow(v) =
+      v["cond"]      = cond
+      v["expr"]      = expr
+      v["step"]      = fun fn do push_flow (Flow.Step fn) end
+      v["emit_step"] = fun fn do push_flow (Flow.Step fn) end
+      v["when_"]     = fun c blk do push_flow (Flow.Branch(c, capture_sub(blk, v), Flow.Skip ())) end
+      v["if_"]       = fun (c, th_blk, el_blk) do
+        push_flow (Flow.Branch(c, capture_sub(th_blk, v), capture_sub(el_blk, v)))
+      end
+      v["while_"]    = fun c blk do push_flow (Flow.Loop(c, capture_sub(blk, v))) end
+      v["loop_"]     = fun blk do push_flow (Flow.Loop(true, capture_sub(blk, v))) end
+      v["for_range"] = fun (idx_r: int, lim_r: int) blk do
+        push_flow (Flow.Step (fun w do (w.const)(idx_r, 0) end))
+        let body_flow = capture_sub(blk, v)
+        let inc_step  = Flow.Step (fun w do
+          (w.compute_as)(idx_r, "int", (w.operand) idx_r .. " + 1")
+        end)
+        let c = cond (fun w do
+          (w.refine)(idx_r, spec.NUM)
+          (w.refine)(lim_r, spec.NUM)
+          Cond.Expr ((w.operand) idx_r .. " < " .. (w.operand) lim_r)
+        end)
+        push_flow (Flow.Loop(c, Flow.Seq [body_flow, inc_step]))
+      end
+      v["break_"]    = fun () do push_flow (Flow.Break ()) end
+      v["continue_"] = fun () do push_flow (Flow.Continue ()) end
+      v["ret"]       = fun (r: int) do push_flow (Flow.Ret (fun w do (w.operand) r end)) end
+      v["ret_expr"]  = fun eh do push_flow (Flow.Ret eh) end
+      v
+    end
+
+    let ctx = [ push = push_flow, capture = capture_sub, attach_flow = attach_flow ]
+    let vocab = attach_flow (make_vocab ctx)
+    body vocab
+    Flow.Seq root_seq
+  end
+
+  -- ── 3. Generic AST Continuation Linker ────────────────────────────────────
+  fun link(root, shape_fn) =
+    let nodes        = grow ()       -- id -> Node
+    let after        = grow.i32 0    -- id -> next node id
+    let is_back      = grow.u8 0     -- id -> 1 if `after[id]` is an enclosing loop header
+    let is_loop_head = grow.u8 0     -- id -> 1 if `id` is a `Node.Loop` header
+
+    fun alloc(n: Node, cont: int, back: bool, loop_hdr: bool): int =
+      let id = nodes.len
+      nodes:push n
+      after:push cont
+      is_back:push (if back then 1 else 0 end)
+      is_loop_head:push (if loop_hdr then 1 else 0 end)
+      id
+    end
+
+    fun link_stmt(stmt, cont: int, back: bool, loop_head: int, loop_exit: int): int =
+      if stmt == nil then return cont end
+      let f: Flow = shape_fn stmt
+      f def
+        fun Skip() = cont
+        fun Step payload = alloc(Node.Step payload, cont, back, false)
+        fun Ret payload  = alloc(Node.Ret payload, -1, false, false)
+        fun Break() =
+          if loop_exit < 0 then @.error "lbbv.tree.link: Flow.Break outside of Flow.Loop" end
+          loop_exit
+        end
+        fun Continue() =
+          if loop_head < 0 then @.error "lbbv.tree.link: Flow.Continue outside of Flow.Loop" end
+          loop_head
+        end
+        fun Seq ss =
+          var nxt = cont
+          var nxt_back = back
+          var i = ss.len - 1
+          for i >= 0:
+            nxt = link_stmt(ss[i], nxt, nxt_back, loop_head, loop_exit)
+            nxt_back = false
+            i = i - 1
+          end
+          nxt
+        end
+        fun Branch(cond_p, th, el) =
+          let id = alloc(Node.Branch(cond_p, cont, cont), cont, back, false)
+          let th_id = link_stmt(th, cont, back, loop_head, loop_exit)
+          let el_id = link_stmt(el, cont, back, loop_head, loop_exit)
+          nodes[id] = Node.Branch(cond_p, th_id, el_id)
+          id
+        end
+        fun Loop(cond_p, body) =
+          let id = alloc(Node.Loop(cond_p, cont, cont), cont, false, true)
+          let body_id = link_stmt(body, id, true, id, cont)
+          nodes[id] = Node.Loop(cond_p, body_id, cont)
+          id
+        end
+      end
+    end
+
+    let halt_id = alloc(Node.Halt (), -1, false, false)
+    let entry_id = link_stmt(root, halt_id, false, -1, -1)
+    [
+      nodes        = nodes,
+      after        = after,
+      is_back      = is_back,
+      is_loop_head = is_loop_head,
+      entry        = entry_id,
+      halt_id      = halt_id
+    ]
+  end
+
+  -- ── 4. Generic Tree-Walking Reference Interpreter (`tree.walk`) ───────────
+  let SIG_NONE  = 0
+  let SIG_RET   = 1
+  let SIG_BREAK = 2
+  let SIG_CONT  = 3
+
+  fun walk(root, handlers) =
+    let shape_fn  = handlers.shape
+    let run_step  = handlers.run_step
+    let eval_cond = handlers.eval_cond
+    let eval_ret  = handlers.eval_ret
+    let state = [ sig = SIG_NONE, val = nil ]
+
+    fun exec stmt =
+      if stmt == nil or state.sig != SIG_NONE then return nil end
+      let f: Flow = shape_fn stmt
+      f def
+        fun Skip() = nil
+        fun Step payload =
+          run_step payload
+          nil
+        end
+        fun Ret payload =
+          state.val = eval_ret payload
+          state.sig = SIG_RET
+          nil
+        end
+        fun Break() =
+          state.sig = SIG_BREAK
+          nil
+        end
+        fun Continue() =
+          state.sig = SIG_CONT
+          nil
+        end
+        fun Seq ss =
+          var i = 0
+          for i < ss.len and state.sig == SIG_NONE:
+            exec (ss[i])
+            i = i + 1
+          end
+          nil
+        end
+        fun Branch(cond_p, th, el) =
+          if eval_cond cond_p then exec th else exec el end
+          nil
+        end
+        fun Loop(cond_p, body) =
+          for state.sig == SIG_NONE and eval_cond cond_p:
+            exec body
+            if state.sig == SIG_CONT then state.sig = SIG_NONE end
+            if state.sig == SIG_BREAK then
+              state.sig = SIG_NONE
+              return nil
+            end
+          end
+          nil
+        end
+      end
+    end
+
+    exec root
+    if state.sig == SIG_RET then return state.val end
+    if handlers.on_halt != nil then return (handlers.on_halt) () end
+    nil
+  end
+
+  -- ── 5. Callable Compiled Handle & Generic LBBV Compiler (`tree.compile`) ──
+  meta Compiled = def
+    fun @call(self, args...) = lbbv_kit.call(self.run, args)
+  end
+
+  fun compile_with(cfg, nreg: int, root, handlers) =
+    let shape_fn  = handlers.shape
+    let emit_step = handlers.emit_step
+    let emit_cond = handlers.emit_cond
+    let emit_ret  = handlers.emit_ret
+    let on_halt   = handlers.on_halt
+
+    let linked       = link(root, shape_fn)
+    let nodes        = linked.nodes
+    let after        = linked.after
+    let is_back      = linked.is_back
+    let is_loop_head = linked.is_loop_head
+
+    fun step w =
+      let ..w
+      let cur_pc = pc
+
+      fun go(target: int, force_exit: bool) =
+        if force_exit or is_loop_head[target] != 0 then exit target else jump target end
+      end
+
+      nodes[cur_pc] def
+        fun Halt() =
+          if on_halt != nil then halt (on_halt w) else halt "nil" end
+        end
+        fun Ret payload =
+          halt (emit_ret(w, payload))
+        end
+        fun Step payload =
+          emit_step(w, payload)
+          let nxt = after[cur_pc]
+          go(nxt, is_back[cur_pc] != 0)
+        end
+        fun Branch(cond_p, th_id, el_id) =
+          let c: Cond = emit_cond(w, cond_p)
+          c def
+            fun Const b =
+              let tgt = if b then th_id else el_id end
+              go(tgt, is_back[cur_pc] != 0)
+            end
+            fun Expr e =
+              branch(e, th_id)
+              go(el_id, is_back[cur_pc] != 0)
+            end
+          end
+        end
+        fun Loop(cond_p, body_id, exit_id) =
+          let c: Cond = emit_cond(w, cond_p)
+          c def
+            fun Const b =
+              if b then go(body_id, false) else go(exit_id, false) end
+            end
+            fun Expr e =
+              branch("not (" .. e .. ")", exit_id)
+              go(body_id, false)
+            end
+          end
+        end
+      end
+    end
+
+    let mach = lbbv_core.cap (cfg.cap):
+      fuse (cfg.fuse):
+        machine nreg step
+      end
+    end
+
+    let entry_fn = (mach.entry) (linked.entry)
+    Compiled [
+      run     = entry_fn,
+      stats   = mach.stats,
+      sources = mach.sources,
+      order   = mach.order,
+      show    = mach.show,
+      linked  = linked
+    ]
+  end
+
+  -- ── 6. Stacked Policy Vocabulary (`DESIGN.md §5.4`) ───────────────────────
+  fun policy_vocab cfg =
+    def
+      Flow     = Flow
+      Cond     = Cond
+      CondFn   = CondFn
+      ExprFn   = ExprFn
+      Compiled = Compiled
+      cond     = cond
+      expr     = expr
+      enrich   = enrich_vocab
+      record   = record
+      link     = link
+      walk     = walk
+      cap  = fun (n: int) body do
+        if n < 1 then @.error "lbbv.tree.cap: at least 1 version per pc" end
+        body (policy_vocab [ ..cfg, cap = n ])
+      end
+      fuse = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
+      nofuse = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
+      compile = fun (nreg: int, root, handlers) do compile_with(cfg, nreg, root, handlers) end
+    end
+  end
+
+  policy_vocab [ cap = 6, fuse = 16 ]
+end
+
+let lbbv_tree = lbbv_tree_module ()

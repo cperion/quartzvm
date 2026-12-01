@@ -1,0 +1,457 @@
+-- immdb/backing.qz — Storage Edge for `immdb`
+--
+-- Isolates all OS/FFI effects behind a uniform `Backing` vocabulary:
+--   1. `open_mmap`: 64 MiB fixed `mmap` segments (pointers never move across `ftruncate`
+--      growth), `flock`, `fdatasync` / `msync`, `fallocate` hole-punching, tail truncation.
+--   2. `open_mem`: in-RAM 32 KiB block backing with optional durable-image snapshot and
+--      deterministic fault injection at `sync_data` / `sync_super` boundaries.
+--   3. IEEE CRC32 checksums and low-level aligned memory primitives.
+
+fun immdb_backing_mod () =
+  let ACT    = @actor
+  let T_U8   = [ k = "prim", cname = "uint8_t" ]
+  let T_I64  = [ k = "prim", cname = "int64_t" ]
+  let T_USZ  = [ k = "prim", cname = "size_t" ]
+  let CT_U8  = ACT.c_ctype T_U8
+  let CT_I32 = ACT.c_ctype int
+  let CT_F64 = ACT.c_ctype dbl
+  let NULL_P = cptr nil
+
+  extern libc nil = def
+    open             = fun (str, int, int): int
+    close            = fun (int): int
+    flock            = fun (int, int): int
+    ftruncate        = fun (int, T_I64): int
+    lseek            = fun (int, T_I64, int): T_I64
+    mmap             = fun (cptr, T_USZ, int, int, int, T_I64): cptr
+    munmap           = fun (cptr, T_USZ): int
+    msync            = fun (cptr, T_USZ, int): int
+    fdatasync        = fun (int): int
+    fallocate        = fun (int, int, T_I64, T_I64): int
+    memcpy           = fun (cptr, cptr, T_USZ): cptr
+    memmove          = fun (cptr, cptr, T_USZ): cptr
+    memset           = fun (cptr, int, T_USZ): cptr
+    memcmp           = fun (cptr, cptr, T_USZ): int
+    unlink           = fun (str): int
+    kill             = fun (int, int): int
+    __errno_location = fun (): cptr
+  end
+
+  -- ── Layout & POSIX Constants ──────────────────────────────────────────────
+  let BLK_SIZE    = 32768
+  let BLK_SHIFT   = 15
+  let SEG_BLOCKS  = 2048      -- 64 MiB per virtual mmap segment (2048 * 32 KiB)
+  let SEG_SHIFT   = 11
+  let SEG_MASK    = 2047
+  let SEG_BYTES   = 67108864  -- 64 MiB
+
+  let O_RDWR_CREAT = 66
+  let MODE_0644    = 420
+  let PROT_RW      = 3
+  let MAP_SHARED   = 1
+  let MS_SYNC      = 4
+  let SEEK_END     = 2
+  let LOCK_SH      = 1
+  let LOCK_EX      = 2
+  let LOCK_UN      = 8
+  let FALLOC_PUNCH = 3        -- FALLOC_FL_KEEP_SIZE (1) | FALLOC_FL_PUNCH_HOLE (2)
+  let ESRCH        = 3
+  let MY_PID       = @sys.pid ()
+  let MAP_FAILED   = ACT.c_ptr_add(NULL_P, -1)
+
+  -- ── Low-Level Memory Primitives ───────────────────────────────────────────
+  fun ptr_add(p, off) = ACT.c_ptr_add(p, off)
+  fun is_null p       = p == nil or p == NULL_P
+  fun r_u8(p, off)    = ACT.c_read(p, off, CT_U8)
+  fun r_i32(p, off)   = ACT.c_read(p, off, CT_I32)
+  fun r_f64(p, off)   = ACT.c_read(p, off, CT_F64)
+  fun w_u8(p, off, v)  = ACT.c_write(p, off, CT_U8, v)
+  fun w_i32(p, off, v) = ACT.c_write(p, off, CT_I32, v)
+  fun w_f64(p, off, v) = ACT.c_write(p, off, CT_F64, v)
+  fun alloc_raw n      = ACT.c_new_raw(n, nil)
+
+  fun c_memcpy(dst, src, n)  = if n > 0 then libc.memcpy(dst, src, n) else dst end
+  fun c_memmove(dst, src, n) = if n > 0 then libc.memmove(dst, src, n) else dst end
+  fun c_memset(dst, v, n)    = if n > 0 then libc.memset(dst, v, n) else dst end
+  fun c_memcmp(a, b, n)      = if n > 0 then libc.memcmp(a, b, n) else 0 end
+
+  -- ── IEEE CRC32 (256-entry lookup table, zero per-call allocation) ─────────
+  let CRC_POLY = -306674912 -- 0xEDB88320
+  let CRC_TAB  = grow.i32 256
+  var ci = 0
+  for ci < 256 do
+    var c = ci
+    var bit = 0
+    for bit < 8 do
+      if (c & 1) != 0 then
+        c = ((c >> 1) & 2147483647) ^ CRC_POLY
+      else
+        c = (c >> 1) & 2147483647
+      end
+      bit = bit + 1
+    end
+    CRC_TAB[ci] = c
+    ci = ci + 1
+  end
+
+  fun crc32_bytes(p, nbytes) =
+    var crc = -1
+    var i = 0
+    for i < nbytes do
+      let idx = (crc ^ r_u8(p, i)) & 255
+      crc = ((crc >> 8) & 16777215) ^ CRC_TAB[idx]
+      i = i + 1
+    end
+    ~crc
+  end
+
+  fun pid_alive pid =
+    if pid == MY_PID or libc.kill(pid, 0) == 0 then true
+    else r_i32(libc.__errno_location (), 0) != ESRCH end
+  end
+
+  fun unlink_path(path: str): int = libc.unlink path
+
+  -- ── 1. Segmented `mmap` Backing (stable pointers across file growth) ──────
+  fun open_mmap(path: str, sync_mode: str, init_blocks: int) =
+    let min_init = if init_blocks < 4 then 4 else init_blocks end
+    let fd = libc.open(path, O_RDWR_CREAT, MODE_0644)
+    if fd < 0 then @.error ("immdb: failed to open " .. path) end
+    if libc.flock(fd, LOCK_EX) != 0 then
+      libc.close fd
+      @.error "immdb: initial flock LOCK_EX failed"
+    end
+    var lock_depth = 1
+    let sz = libc.lseek(fd, 0, SEEK_END)
+    let is_new = sz < 2 * BLK_SIZE
+    var cap = if is_new then min_init else sz >> BLK_SHIFT end
+    if cap < 2 then cap = 2 end
+    if is_new or sz != cap * BLK_SIZE then
+      if libc.ftruncate(fd, cap * BLK_SIZE) != 0 then
+        let _ = libc.flock(fd, LOCK_UN)
+        libc.close fd
+        @.error "immdb: initial ftruncate failed"
+      end
+    end
+
+    let segs = grow ()
+    fun ensure_seg sidx =
+      for segs.len <= sidx do
+        let off = segs.len * SEG_BYTES
+        let m = libc.mmap(NULL_P, SEG_BYTES, PROT_RW, MAP_SHARED, fd, off)
+        if m == MAP_FAILED then
+          @.error "immdb: mmap segment failed"
+        end
+        segs:push m
+      end
+      segs[sidx]
+    end
+    let _ = ensure_seg ((cap - 1) >> SEG_SHIFT)
+
+    let st = [
+      kind = "mmap",
+      path = path,
+      fd = fd,
+      sync = sync_mode,
+      init_blocks = min_init,
+      cap_blocks = cap,
+      is_new = is_new,
+      closed = false,
+      lock_depth = lock_depth,
+      segs = segs,
+      n_sync_data = 0,
+      n_sync_super = 0
+    ]
+
+    fun blk_ptr b =
+      let sidx = b >> SEG_SHIFT
+      let base = if sidx < segs.len then segs[sidx] else ensure_seg sidx end
+      ptr_add(base, (b & SEG_MASK) << BLK_SHIFT)
+    end
+
+    fun grow_to need_blocks =
+      if need_blocks <= st.cap_blocks then return end
+      var ncap = st.cap_blocks
+      for ncap < need_blocks do ncap = ncap * 2 end
+      if libc.ftruncate(st.fd, ncap * BLK_SIZE) != 0 then
+        @.error "immdb: ftruncate grow failed"
+      end
+      st.cap_blocks = ncap
+      let _ = ensure_seg ((ncap - 1) >> SEG_SHIFT)
+    end
+
+    fun sync_cap need_blocks =
+      if need_blocks <= st.cap_blocks then return end
+      let fsz = libc.lseek(st.fd, 0, SEEK_END)
+      var ncap = fsz >> BLK_SHIFT
+      if ncap < need_blocks then ncap = need_blocks end
+      st.cap_blocks = ncap
+      let _ = ensure_seg ((ncap - 1) >> SEG_SHIFT)
+    end
+
+    fun sync_data () =
+      st.n_sync_data = st.n_sync_data + 1
+      if st.sync == "full" then
+        if libc.fdatasync(st.fd) != 0 then
+          @.error "immdb: fdatasync data failed"
+        end
+      end
+    end
+
+    fun sync_super () =
+      st.n_sync_super = st.n_sync_super + 1
+      if st.sync == "full" then
+        if libc.msync(segs[0], 8192, MS_SYNC) != 0 then
+          @.error "immdb: msync superblock failed"
+        end
+        if libc.fdatasync(st.fd) != 0 then
+          @.error "immdb: fdatasync superblock failed"
+        end
+      end
+    end
+
+    fun reclaim_tail active_blocks =
+      let target = if active_blocks < st.init_blocks then st.init_blocks else active_blocks end
+      if target < st.cap_blocks then
+        if libc.ftruncate(st.fd, target * BLK_SIZE) == 0 then
+          st.cap_blocks = target
+        end
+      end
+    end
+
+    fun punch_block b =
+      if b > 0 and b < st.cap_blocks then
+        let _ = libc.fallocate(st.fd, FALLOC_PUNCH, b * BLK_SIZE, BLK_SIZE)
+      end
+    end
+
+    fun lock_ex () =
+      if st.lock_depth == 0 then
+        if libc.flock(st.fd, LOCK_EX) != 0 then @.error "immdb: flock LOCK_EX failed" end
+      end
+      st.lock_depth = st.lock_depth + 1
+    end
+
+    fun lock_sh () =
+      if st.lock_depth == 0 then
+        if libc.flock(st.fd, LOCK_SH) != 0 then @.error "immdb: flock LOCK_SH failed" end
+      end
+      st.lock_depth = st.lock_depth + 1
+    end
+
+    fun unlock () =
+      if st.lock_depth <= 0 then return end
+      st.lock_depth = st.lock_depth - 1
+      if st.lock_depth == 0 and not st.closed and st.fd >= 0 then
+        let _ = libc.flock(st.fd, LOCK_UN)
+      end
+    end
+
+    fun close () =
+      if not st.closed then
+        if st.sync == "full" and st.fd >= 0 then
+          let _ = libc.fdatasync(st.fd)
+        end
+        var i = 0
+        for i < segs.len do
+          let _ = libc.munmap(segs[i], SEG_BYTES)
+          i = i + 1
+        end
+        if st.fd >= 0 then
+          if st.lock_depth > 0 then
+            let _ = libc.flock(st.fd, LOCK_UN)
+            st.lock_depth = 0
+          end
+          let _ = libc.close(st.fd)
+        end
+        st.fd = -1
+        st.closed = true
+      end
+    end
+
+    def
+      state = st
+      .blk_ptr
+      .grow_to
+      .sync_cap
+      .sync_data
+      .sync_super
+      .reclaim_tail
+      .punch_block
+      .lock_ex
+      .lock_sh
+      .unlock
+      .close
+      pid_alive = pid_alive
+      my_pid = fun () do MY_PID end
+      cap = fun () do st.cap_blocks end
+      is_new = fun () do st.is_new end
+      is_closed = fun () do st.closed end
+      sync_mode = fun () do st.sync end
+      kind = "mmap"
+      path = path
+    end
+  end
+
+  -- ── 2. In-Memory Backing (with durable image + deterministic crash injection) ─
+  fun clone_blocks src_blks =
+    let out = grow ()
+    var i = 0
+    for i < src_blks.len do
+      let nb = alloc_raw BLK_SIZE
+      c_memcpy(nb, src_blks[i], BLK_SIZE)
+      out:push nb
+      i = i + 1
+    end
+    out
+  end
+
+  fun open_mem_ex(init_blocks: int, seed_blocks, fault_hook) =
+    let min_init = if init_blocks < 4 then 4 else init_blocks end
+    let is_new = seed_blocks == nil or seed_blocks.len < 2
+    let blks = if is_new then grow () else clone_blocks seed_blocks end
+    if is_new then
+      var i = 0
+      for i < min_init do
+        let b = alloc_raw BLK_SIZE
+        c_memset(b, 0, BLK_SIZE)
+        blks:push b
+        i = i + 1
+      end
+    end
+    let durable = clone_blocks blks
+
+    let st = [
+      kind = "mem",
+      sync = "full",
+      init_blocks = min_init,
+      cap_blocks = blks.len,
+      is_new = is_new,
+      closed = false,
+      lock_depth = 1,
+      blks = blks,
+      durable = durable,
+      fault = fault_hook,
+      n_sync_data = 0,
+      n_sync_super = 0
+    ]
+
+    fun ensure_durable_len n =
+      for st.durable.len < n do
+        let b = alloc_raw BLK_SIZE
+        c_memset(b, 0, BLK_SIZE)
+        st.durable:push b
+      end
+    end
+
+    fun blk_ptr b =
+      if b < 0 or b >= st.blks.len then @.error "immdb(mem): block index out of bounds" end
+      st.blks[b]
+    end
+
+    fun grow_to need_blocks =
+      for st.blks.len < need_blocks do
+        let b = alloc_raw BLK_SIZE
+        c_memset(b, 0, BLK_SIZE)
+        st.blks:push b
+      end
+      st.cap_blocks = st.blks.len
+    end
+
+    fun sync_cap need_blocks = grow_to need_blocks
+
+    fun sync_data () =
+      st.n_sync_data = st.n_sync_data + 1
+      if st.fault != nil then (st.fault)("sync_data", st) end
+      ensure_durable_len (st.blks.len)
+      -- Copy data blocks (1..end) to durable image; block 0 superblock waits for sync_super
+      var i = 1
+      for i < st.blks.len do
+        c_memcpy(st.durable[i], st.blks[i], BLK_SIZE)
+        i = i + 1
+      end
+    end
+
+    fun sync_super () =
+      st.n_sync_super = st.n_sync_super + 1
+      if st.fault != nil then (st.fault)("sync_super", st) end
+      ensure_durable_len (st.blks.len)
+      c_memcpy(st.durable[0], st.blks[0], BLK_SIZE)
+    end
+
+    fun reclaim_tail active_blocks =
+      let target = if active_blocks < st.init_blocks then st.init_blocks else active_blocks end
+      for st.blks.len > target do let _ = grow.pop (st.blks) end
+      st.cap_blocks = st.blks.len
+    end
+
+    fun punch_block b =
+      if b > 0 and b < st.blks.len then c_memset(st.blks[b], 0, BLK_SIZE) end
+    end
+
+    fun lock_ex () = st.lock_depth = st.lock_depth + 1
+    fun lock_sh () = st.lock_depth = st.lock_depth + 1
+    fun unlock () = if st.lock_depth > 0 then st.lock_depth = st.lock_depth - 1 end
+    fun close () = st.closed = true
+
+    -- Return a deep copy of the last durable disk image (simulates sudden power loss!)
+    fun durable_image () = clone_blocks (st.durable)
+    -- Return a deep copy of current live pages (simulates clean snapshot)
+    fun live_image () = clone_blocks (st.blks)
+    fun set_fault f = st.fault = f
+
+    def
+      state = st
+      .blk_ptr
+      .grow_to
+      .sync_cap
+      .sync_data
+      .sync_super
+      .reclaim_tail
+      .punch_block
+      .lock_ex
+      .lock_sh
+      .unlock
+      .close
+      .durable_image
+      .live_image
+      .set_fault
+      pid_alive = fun pid do pid == MY_PID end
+      my_pid = fun () do MY_PID end
+      cap = fun () do st.cap_blocks end
+      is_new = fun () do st.is_new end
+      is_closed = fun () do st.closed end
+      sync_mode = fun () do st.sync end
+      kind = "mem"
+      path = ":memory:"
+    end
+  end
+
+  def
+    BLK_SIZE = BLK_SIZE
+    BLK_SHIFT = BLK_SHIFT
+    SEG_BLOCKS = SEG_BLOCKS
+    NULL_P = NULL_P
+    .ptr_add
+    .is_null
+    .r_u8
+    .r_i32
+    .r_f64
+    .w_u8
+    .w_i32
+    .w_f64
+    .alloc_raw
+    memcpy = c_memcpy
+    memmove = c_memmove
+    memset = c_memset
+    memcmp = c_memcmp
+    crc32 = crc32_bytes
+    .pid_alive
+    my_pid = MY_PID
+    unlink = unlink_path
+    .open_mmap
+    open_mem = fun init_blocks do open_mem_ex(init_blocks, nil, nil) end
+    open_mem_image = fun (img, fault_hook) do open_mem_ex(4, img, fault_hook) end
+    .open_mem_ex
+  end
+end

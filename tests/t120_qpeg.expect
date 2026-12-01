@@ -1,0 +1,9 @@
+1. atoms & charsets ok
+2. lookahead, behind & backtracking ok
+3. outcomes, captures & parse_at ok
+4. arithmetic grammar ok
+5. deep recursion & stack auto-grow ok
+6. json grammar & fresh fold_from ok
+7. zero-alloc @iter scan stream ok
+8. scan FIRST-set prefilter ok
+done

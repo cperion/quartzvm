@@ -2104,64 +2104,64 @@ Val VM_CC st_STORE_FP_IMM2(VM_ARGS) {
   FPSLOT(HOLE_A) = K64(); FPSLOT(HOLE_B) = K64B(); NEXT();
 }
 Val VM_CC st_BOX_INT_RET(VM_ARGS) {
-  r0 = V_INTBASE | (uint32_t)r0; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = V_INTBASE | (uint32_t)r0; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__r0(VM_ARGS) {
-  r0 = r0; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r0; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__r1(VM_ARGS) {
-  r0 = r1; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r1; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__r2(VM_ARGS) {
-  r0 = r2; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r2; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__r3(VM_ARGS) {
-  r0 = r3; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r3; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__r4(VM_ARGS) {
-  r0 = r4; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r4; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__r5(VM_ARGS) {
-  r0 = r5; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r5; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__r6(VM_ARGS) {
-  r0 = r6; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r6; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__r7(VM_ARGS) {
-  r0 = r7; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r7; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__t0(VM_ARGS) {
-  r0 = t0; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = t0; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__t1(VM_ARGS) {
-  r0 = t1; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = t1; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_MOV_RR_RET__t2(VM_ARGS) {
-  r0 = t2; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = t2; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_F2G_RET__f0(VM_ARGS) {
-  r0 = DBITS(f0); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f0); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_F2G_RET__f1(VM_ARGS) {
-  r0 = DBITS(f1); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f1); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_F2G_RET__f2(VM_ARGS) {
-  r0 = DBITS(f2); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f2); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_F2G_RET__f3(VM_ARGS) {
-  r0 = DBITS(f3); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f3); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_F2G_RET__f4(VM_ARGS) {
-  r0 = DBITS(f4); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f4); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_F2G_RET__f5(VM_ARGS) {
-  r0 = DBITS(f5); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f5); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_F2G_RET__f6(VM_ARGS) {
-  r0 = DBITS(f6); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f6); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_F2G_RET__f7(VM_ARGS) {
-  r0 = DBITS(f7); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f7); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC st_BGE_RR_JMP__r0__r0(VM_ARGS) {
   if (AS_INT(r0) >= AS_INT(r0)) TARGET(); BAIL();

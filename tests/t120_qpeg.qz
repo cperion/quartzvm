@@ -1,0 +1,319 @@
+-- t120: lib/qpeg — LPeg-style PEG VM on LBBV: differential tests against bytecode interpreter
+-- Covers: atoms, charsets & shape classes, quantifiers, lookahead (-/~), behind, captures
+-- (capture/collect/group/map/as/fold/fold_from/position/constant), backtracking capture rollback,
+-- recursive grammars (balanced parens, JSON vs lib/json.qz, arithmetic), Match.Ok(_, nil) vs Fail,
+-- deep recursion (auto-growing stacks), stacked policies (cap 1, nofuse), and reusable vocabularies.
+
+import lib.qpeg
+import lib.json
+
+fun ensure(ok: bool, msg: str) =
+  if not ok then @.error ("t120_qpeg failed: " .. msg) end
+end
+
+fun match_pos m =
+  m def
+    fun Ok(pos, val) = pos
+    fun Fail()       = -1
+  end
+end
+
+fun match_val m =
+  m def
+    fun Ok(pos, val) = val
+    fun Fail()       = @.error "t120_qpeg: expected Match.Ok, got Match.Fail"
+  end
+end
+
+fun is_fail m =
+  m def
+    fun Ok(pos, val) = false
+    fun Fail()       = true
+  end
+end
+
+-- Differential helper: runs interpreter, default LBBV JIT, cap-1 JIT, and nofuse JIT
+fun check_diff(pat, inputs, label: str) =
+  let prog   = qpeg.lower pat
+  let j_def  = qpeg.compile prog
+  let j_cap1 = qpeg.cap 1 do compile prog end
+  let j_nof  = qpeg.nofuse do compile prog end
+  for s in inputs:
+    let ri = qpeg.interpret(prog, s)
+    let r1 = j_def:parse s
+    let r2 = j_cap1:parse s
+    let r3 = j_nof:parse s
+    let pi = match_pos ri
+    ensure(match_pos r1 == pi, label .. " def pos mismatch on '" .. s .. "'")
+    ensure(match_pos r2 == pi, label .. " cap1 pos mismatch on '" .. s .. "'")
+    ensure(match_pos r3 == pi, label .. " nofuse pos mismatch on '" .. s .. "'")
+    if pi >= 0 then
+      let vi = match_val ri
+      ensure(match_val r1 == vi, label .. " def val mismatch on '" .. s .. "'")
+      ensure(match_val r2 == vi, label .. " cap1 val mismatch on '" .. s .. "'")
+      ensure(match_val r3 == vi, label .. " nofuse val mismatch on '" .. s .. "'")
+    end
+  end
+end
+
+-- ── 1. Atoms, charsets (all shape classes), fusion, and quantifiers ─────────
+let ..qpeg.patterns
+
+-- Single char, multi-byte literal fusion, range, small set, neg_small, table set
+let p_atoms = (text "a" * text "bc") + (text "xyz")
+check_diff(p_atoms, ["abc", "abcdef", "xyz!", "abx", "xy", ""], "atoms")
+
+let p_word = ranges("az", "AZ", "09") + text "_"
+let p_ident = (ranges("az", "AZ") + text "_") * p_word:star * eof
+check_diff(p_ident, ["foo", "_bar_9", "A123", "9bad", "", "a-b"], "ident_table_span")
+
+let p_range_rep = range("0", "9"):times 3 * text "-" * range("0", "9"):at_most 2 * eof
+check_diff(p_range_rep, ["123-", "123-4", "123-45", "123-456", "12-4", "abc-1"], "times_at_most")
+
+let p_at_least = text "ab":at_least 2 * eof
+check_diff(p_at_least, ["abab", "ababab", "ab", "", "ababa"], "at_least")
+
+-- Charset subtraction (neg_small & neg_ctl_small)
+let p_str_body = text "\"" * ((any - chars "\"\\") - range(0, 31)):star:capture * text "\""
+check_diff(p_str_body, ["\"hello world\"", "\"\"", "\"a\\nb\"", "\"unterminated"], "neg_ctl_small")
+
+print "1. atoms & charsets ok"
+
+-- ── 2. Lookahead (-p, ~p), behind, difference, and backtracking ─────────────
+let p_not_kw = -(text "end" * -p_word) * p_word:plus:capture * eof
+check_diff(p_not_kw, ["endif", "ending", "foo", "end", ""], "neg_lookahead")
+
+let p_and = ~(text "ab") * any_n 3:capture
+check_diff(p_and, ["abcde", "ab", "axc", ""], "pos_lookahead")
+
+let p_behind = text "foo" * behind 2 * text "oo" * text "bar" * eof
+check_diff(p_behind, ["foobar", "foobaz", "fo", ""], "behind")
+
+-- Backtracking must discard captures from failed branches
+let p_bt_cap = (text "a":capture * text "b":capture * text "c") +
+               (text "a":capture * text "b":capture * text "d")
+let m_bt = qpeg.compile p_bt_cap
+let r_bt_i = qpeg.interpret(p_bt_cap, "abd")
+let r_bt_j = m_bt:parse "abd"
+let vb_i = match_val r_bt_i
+let vb_j = match_val r_bt_j
+ensure(vb_i.len == 2 and vb_j.len == 2 and vb_j[0] == "a" and vb_j[1] == "b",
+       "backtracking discards failed branch captures")
+
+-- Non-head-tested Star (PartialCommit loop)
+let p_pcommit = (text "ab" + text "a"):star * text "c" * eof
+check_diff(p_pcommit, ["c", "ac", "abc", "aababc", "abd"], "partial_commit")
+
+-- General FailTwice (nested Not with non-atomic body)
+let p_failtwice = -(text "foo" * text "bar") * text "foo":capture
+check_diff(p_failtwice, ["foobaz", "foobar", "foo", "bar"], "failtwice")
+
+-- General BackCommit (And with non-atomic body)
+let p_backcommit = ~(text "foo" * text "bar") * text "foo":capture
+check_diff(p_backcommit, ["foobar", "foobaz", "foo"], "backcommit")
+
+print "2. lookahead, behind & backtracking ok"
+
+-- ── 3. Match.Ok(_, nil) vs Match.Fail () + position/constant/map/as ─────────
+let p_null = text "null":as nil * eof
+let m_null = qpeg.compile p_null
+let r_null_ok = m_null:parse "null"
+let r_null_no = m_null:parse "nope"
+ensure(match_pos r_null_ok == 4 and match_val r_null_ok == nil, "Ok(4, nil) distinct from Fail")
+ensure(is_fail r_null_no, "invalid input returns Match.Fail ()")
+ensure(m_null:matches "null" and not (m_null:matches "nope"), "matches predicate")
+
+let p_pos = text "hi " * position () * text "there"
+check_diff(p_pos, ["hi there", "hi ", "bye"], "position_cap")
+
+let p_const = text "ok" * constant 42
+check_diff(p_const, ["ok", "no"], "constant_cap")
+
+-- parse_at non-zero offset
+let p_num = range("0", "9"):plus:capture:map (do(s) s:to_int ())
+let m_num = qpeg.compile p_num
+let r_at_i = qpeg.interpret_at(p_num, "abc1234xyz", 3)
+let r_at_j = m_num:parse_at("abc1234xyz", 3)
+ensure(match_pos r_at_i == 7 and match_val r_at_i == 1234, "interpret_at")
+ensure(match_pos r_at_j == 7 and match_val r_at_j == 1234, "parse_at")
+
+print "3. outcomes, captures & parse_at ok"
+
+-- ── 4. Recursive Grammar: Arithmetic (`:group` + `:fold`) ────────────────────
+fun apply_add(a, op, b) = if op == "+" then a + b else a - b end
+fun apply_mul(a, op, b) = if op == "*" then a * b else int (a / dbl b) end
+
+let calc = qpeg.grammar:
+  let ws = chars " \t":star
+  let digits = range("0", "9"):plus
+  forward expr = ()
+  rule num  = digits:capture:map (do(s) s:to_int ()) * ws
+  rule atom = text "(" * ws * expr * text ")" * ws +
+              (text "-" * ws * num):map (do(x) -x) +
+              num
+  rule term = (atom * (chars "*/":capture * ws * atom):group:star):fold apply_mul
+  define expr ((term * (chars "+-":capture * ws * term):group:star):fold apply_add)
+  rule top  = ws * expr * eof
+  start top
+end
+
+check_diff(calc, [
+  "42",
+  "1 + 2 * 3",
+  "(1 + 2) * (3 + 4)",
+  "100 - 30 - 20 + 8 / 2",
+  "-5 + (10 - (3 + 2)) * 4",
+  "1 + ",
+  "(1 + 2"
+], "calc")
+
+let m_calc = qpeg.compile calc
+ensure(match_val (m_calc:parse "100 - 30 - 20 + 8 / 2") == 54, "left-assoc fold")
+ensure(match_val (m_calc:parse "-5 + (10 - (3 + 2)) * 4") == 15, "nested parens + unary")
+
+print "4. arithmetic grammar ok"
+
+-- ── 5. Deep Recursion (stack auto-growth past initial 512 capacity) ─────────
+let parens = qpeg.grammar:
+  forward balanced = ()
+  define balanced (text "(" * balanced:star * text ")")
+  rule top = balanced * eof
+  start top
+end
+
+let deep_n = 700
+let deep_s = string:new (deep_n * 2)
+var di = 0
+for di < deep_n do deep_s:byte 40; di = di + 1 end
+di = 0
+for di < deep_n do deep_s:byte 41; di = di + 1 end
+
+let m_parens = qpeg.compile parens
+let r_dp_i = qpeg.interpret(parens, deep_s)
+let r_dp_j = m_parens:parse deep_s
+ensure(match_pos r_dp_i == deep_n * 2 and match_pos r_dp_j == deep_n * 2,
+       "700-deep recursion auto-grows backtrack/call stack")
+ensure(not (m_parens:matches (deep_s .. ")")), "unbalanced fails")
+
+print "5. deep recursion & stack auto-grow ok"
+
+-- ── 6. Recursive JSON Grammar vs `lib/json.qz` ──────────────────────────────
+fun put_kv(o, k, v) =
+  o[k] = v
+  o
+end
+
+let json_g = qpeg.grammar:
+  let ws     = chars " \t\n\r":star
+  let digits = range("0", "9"):plus
+  forward value = ()
+  rule j_str  = text "\"" * (any - chars "\"\\"):star:capture * text "\"" * ws
+  rule j_num  = (text "-":opt * digits):capture:map (do(s) s:to_int ()) * ws
+  rule j_lit  = text "true":as true * ws + text "false":as false * ws + text "null":as nil * ws
+  rule j_arr  = text "[" * ws * value:sep_by (text "," * ws):opt:collect * text "]" * ws
+  rule member = (j_str * text ":" * ws * value):group
+  rule j_obj  = text "{" * ws * member:sep_by (text "," * ws):opt:fold_from(do() [], put_kv) * text "}" * ws
+  define value (j_obj + j_arr + j_str + j_num + j_lit)
+  rule top = ws * value * eof
+  start top
+end
+
+let m_json = qpeg.compile json_g
+let sample = "{\"a\": [1, -2, true, false, null, {}, []], \"b\": {\"x\": \"hi\"}}"
+let rj_i = match_val (qpeg.interpret(json_g, sample))
+let rj_j = match_val (m_json:parse sample)
+let rj_h = json.decode sample
+
+ensure(rj_j.a.len == 7 and rj_i.a.len == 7 and rj_h.a.len == 7, "json array len")
+ensure(rj_j.a[0] == 1 and rj_j.a[1] == -2 and rj_j.a[2] == true and rj_j.a[3] == false and rj_j.a[4] == nil,
+       "json scalar values")
+ensure(rj_j.b.x == "hi" and rj_i.b.x == "hi" and rj_h.b.x == "hi", "json nested object")
+ensure(rj_j.a[6].len == 0, "json empty array")
+ensure((@.fields (rj_j.a[5])).len == 0, "json empty object gets fresh table")
+ensure(is_fail (m_json:parse "{\"a\": [1, 2}"), "invalid json rejected")
+
+-- Verify two parses of `{}` produce distinct fresh tables (no shared mutable state)
+let e1 = match_val (m_json:parse "{}")
+let e2 = match_val (m_json:parse "{}")
+e1.probe = 99
+ensure(e2.probe == nil, "fold_from allocates fresh table per match")
+
+print "6. json grammar & fresh fold_from ok"
+
+-- ── 7. Zero-alloc `@iter` match stream (`compiled:scan` / `scan_from`) ──────
+let num_pat = qpeg.compile (range("0", "9"):plus:capture:map (do(s) s:to_int ()))
+let word_pat = qpeg.compile (range("a", "z"):plus)
+let line_s = "a=10, bb=25, ccc=7!"
+let num_sum = for acc = 0, v in num_pat:scan line_s do acc + v end
+ensure(num_sum == 42, "qpeg:scan stateful iterator fold over captured ints")
+
+let words = grow ()
+for w in word_pat:scan line_s do words:push w end
+ensure(words.len == 3 and words[0] == "a" and words[1] == "bb" and words[2] == "ccc",
+       "qpeg:scan yields matched substrings when pattern has no captures")
+
+let tail_sum = for acc = 0, v in num_pat:scan_from(line_s, 5) do acc + v end
+ensure(tail_sum == 32, "qpeg:scan_from starts at given byte offset")
+
+-- Re-entrancy: iterating the same ScanIter value twice yields identical results
+let it = num_pat:scan "1x2x3"
+let s1 = for acc = 0, v in it do acc + v end
+let s2 = for acc = 0, v in it do acc + v end
+ensure(s1 == 6 and s2 == 6, "ScanIter is reusable / stateless")
+
+print "7. zero-alloc @iter scan stream ok"
+
+-- ── 8. `scan` FIRST-set prefilter agrees with a naive per-position scan ──────
+fun naive_scan(m, s: str) =
+  let out = grow ()
+  var p = 0
+  for p <= s.len:
+    let r = m:parse_at(s, p)
+    let ep = match_pos r
+    if ep >= 0 then
+      let v = r def
+        fun Ok(pos, val) = if val == nil then s:sub p (ep - p) else val end
+        fun Fail()       = nil
+      end
+      out:push (str v)
+      p = if ep > p then ep else p + 1 end
+    else
+      p = p + 1
+    end
+  end
+  out
+end
+fun fast_scan(m, s: str) =
+  let out = grow ()
+  for v in m:scan s do out:push (str v) end
+  out
+end
+fun same(a: grow, b: grow): bool =
+  if a.len != b.len then return false end
+  var i = 0
+  for i < a.len:
+    if a[i] != b[i] then return false end
+    i = i + 1
+  end
+  true
+end
+let bal_g = qpeg.grammar:
+  forward bal = ()
+  define bal (text "(" * bal:star * text ")")
+  rule top = bal
+  start top
+end
+let scan_in = "x(()) -12 if (a) else 7 ()( 0099 elsewhere-"
+let scan_pats = [
+  [ name = "digits map", m = qpeg.compile (range("0", "9"):plus:capture:map (do(s) s:to_int ())), filtered = true ],
+  [ name = "keyword alt", m = qpeg.compile (text "if" + text "else" + range("a", "z"):plus), filtered = true ],
+  [ name = "opt head", m = qpeg.compile (text "-":opt * range("0", "9"):plus), filtered = true ],
+  [ name = "grammar", m = qpeg.compile bal_g, filtered = true ],
+  [ name = "nullable", m = qpeg.compile (range("0", "9"):star), filtered = false ]
+]
+for sp in scan_pats:
+  ensure((sp.m._skip != nil) == sp.filtered, "scan prefilter presence: " .. sp.name)
+  ensure(same(fast_scan(sp.m, scan_in), naive_scan(sp.m, scan_in)), "scan prefilter agrees with naive scan: " .. sp.name)
+end
+print "8. scan FIRST-set prefilter ok"
+print "done"

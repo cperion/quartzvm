@@ -33,7 +33,8 @@ c.unit shape = do
     field_off  = u32,
     nfields    = u32,
     meta       = ptr ObjTable,
-    meta_actor = u8
+    meta_actor = u8,
+    cnext      = u32             -- next constant sibling for the same (parent, field, tag); 0 = none
   ]
   struct MetaKey = [
     shape = u32,
@@ -131,6 +132,7 @@ c.unit shape = do
     s.nfields    = n + u32 1
     s.meta       = par.meta
     s.meta_actor = par.meta_actor
+    s.cnext      = u32 0
     let id = nshapes
     atomic.store_rel(nshapes, id + u32 1)
     id
@@ -215,6 +217,43 @@ c.unit shape = do
     shapes[sh].meta
   end
 
+  -- A metatable's closure fields become constant in its shape even when another metatable with the
+  -- same field names holds different closures (union variants' `@call`, types sharing an interface):
+  -- each distinct closure gets its own constant child, up to 64 per (parent, field), chained behind
+  -- the `ctab` head through `cnext` (the head ordinary tables compare against never changes).
+  fun meta_child_v_locked sh sym v = c.within do
+    let shv = sh; let symv = sym; let vv = v
+    let tag = val_tag vv
+    let key = tkey shv symv tag
+    let p = ctab:get_ptr key
+    var u32 res = u32 0
+    if p == null then
+      res = new_child(shv, symv, tag, 1, vv)
+      ctab:put(key, res)
+    else
+      let head = p[0]
+      var u32 cid = head
+      var int nsib = 0
+      for cid != u32 0 and res == u32 0 do
+        let ch = ref (shapes[cid])
+        let lf = ref (shape_fields[ch.field_off + ch.nfields - u32 1])
+        if lf.cv == vv then res = cid end
+        nsib = nsib + 1
+        cid = ch.cnext
+      end
+      if res == u32 0 then
+        if nsib < 64 then
+          res = new_child(shv, symv, tag, 1, vv)
+          shapes[res].cnext = shapes[head].cnext
+          shapes[head].cnext = res
+        else
+          res = shape_child_locked shv symv tag
+        end
+      end
+    end
+    res
+  end
+
   fun shape_set_meta_locked sh meta = c.within do
     let shv = sh; let mv = meta
     ensure_root_locked ()
@@ -246,10 +285,49 @@ c.unit shape = do
     res
   end
 
+  -- Rebuild a table that has just become a metatable so its closure fields are constant in its shape.
+  fun constify_meta_locked mt = c.within do
+    let mtv = mt
+    let osh = mtv.h.aux
+    let os = ref (shapes[osh])
+    let n = os.nfields
+    let off = os.field_off
+    var int any = 0
+    for i in range(u32 0, n) do
+      let f = ref (shape_fields[off + i])
+      let v = select(i < u32 TABLE_INLINE, mtv.slot[i], mtv.ext.v[i - u32 TABLE_INLINE])
+      if f.isc == u8 0 and val_tag v == TG_CLOSURE then any = 1 end
+    end
+    if any != 0 then
+      var u32 r = shape_set_meta_locked (u32 0) (os.meta)
+      for i in range(u32 0, n) do
+        let f = ref (shape_fields[shapes[osh].field_off + i])
+        let v = select(i < u32 TABLE_INLINE, mtv.slot[i], mtv.ext.v[i - u32 TABLE_INLINE])
+        if val_tag v == TG_CLOSURE then
+          r = meta_child_v_locked r (f.sym) v
+        else if f.isc != u8 0 then
+          r = shape_child_v_locked r (f.sym) (f.cv)
+        else
+          r = shape_child_locked r (f.sym) (int (f.tag))
+        end end
+      end
+      if r != osh then
+        mtv.h.aux = r
+        g_vm.shape_epoch = g_vm.shape_epoch + u32 1
+      end
+    end
+    nil
+  end
+
   export fun shape_set_meta(sh: u32, meta: ptr ObjTable): u32 =
     var u32 res = 0
     with_lock (ref shape_mu):
+      ensure_root_locked ()
+      var MetaKey mk = [ shape = sh, meta = meta ]
+      let fresh = int (shapes[sh].meta != meta and mtab:get_ptr mk == null)
       res = shape_set_meta_locked sh meta
+      -- the first time a table serves as a metatable, give its closure fields constant shapes
+      if fresh != 0 and meta != null and g_is_actor == u8 0 then constify_meta_locked meta end
     end
     res
   end

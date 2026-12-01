@@ -1,0 +1,2324 @@
+-- lib/forth_jit.qz — Stack-Caching LBBV Forth JIT built on `lib/lbbv.qz`
+--
+-- Compiles Forth source directly to native-speed Quartz closures via Lazy Basic Block Versioning:
+--   * Virtual stack caching in all 8 LBBV registers:
+--       g0..g5 (6 slots) = top of data stack,   overflow spills/refills bottom-first via `ds`
+--       g6..g7 (2 slots) = top of return stack, overflow spills/refills bottom-first via `rs`
+--     (a DO..LOOP keeps both `limit` and `index` in g6, g7 with zero memory traffic!)
+--   * Stack depths (dc, rc) are encoded in LBBV's `pc` (`(ip << 8) | (dc << 4) | rc`), so:
+--       - DUP, DROP, SWAP, OVER, ROT, -ROT, NIP, TUCK, 2DUP, 2DROP, 2SWAP, 2OVER, >R, R>, R@
+--         are pure compile-time SSA register renamings (`move`/`swap`) — ZERO emitted instructions!
+--       - Dead cache slots are canonicalized to constant `0` so loop back-edges always converge
+--         to self-tail-calls (`blk(...)`) even after `cap` fallback.
+--   * Constant folding, algebraic/bit-shift strength reduction (`2 mod 0=` -> `(x & 1) == 0`,
+--     even `2 /` -> `x >> 1`, power-of-2 multiply -> `<<`), comparison+branch fusion, and
+--     short pure IF..ELSE..THEN diamond fusion keep hot inner loops as single self-tail-calls.
+--   * Non-recursive colon words inline cleanly (including early `exit`); recursive words
+--     (`recurse` / self-call) compile to native-stack LBBV sub-functions.
+--   * Includes `variable`, `constant`, `create`/`allot`/`here`/`cells`/`cell+`/`@`/`!`/`+!`/`c@`/`c!`,
+--     `do`/`loop`/`+loop`/`i`/`j`/`leave`/`unloop`, `begin`/`while`/`repeat`/`until`/`again`,
+--     `if`/`else`/`then`, and a reference interpreter oracle (`interpret`).
+--
+-- Usage:
+--   import lib.forth_jit
+--   let f = forth_jit.compile ": sq dup * ; sq"
+--   f.call1 12           -- => 144
+--   f.run [12]           -- => 144 (arbitrary input stack)
+--   f.stats              -- LBBV stats (versions, self_loops, fused, bytes, ...)
+--   f.show ()            -- inspect generated Quartz versions
+
+import lib.lbbv
+
+fun forth_jit_module () =
+  let N_DS = 6
+  let N_RS = 2
+  let RBASE = 6
+
+  -- ── 1. Intermediate Instruction Set ────────────────────────────────────────
+  union Op = [
+    Lit       = int,
+    -- Data stack shuffles
+    Dup       = void,
+    Drop      = void,
+    Swap      = void,
+    Over      = void,
+    Rot       = void,
+    MRot      = void,
+    Nip       = void,
+    Tuck      = void,
+    Dup2      = void,
+    Drop2     = void,
+    Swap2     = void,
+    Over2     = void,
+    QDup      = void,
+    -- Return stack
+    ToR       = void,
+    RFrom     = void,
+    RFetch    = void,
+    RDrop     = void,
+    -- Arithmetic
+    Add       = void,
+    Sub       = void,
+    Mul       = void,
+    Div       = void,
+    Mod       = void,
+    DivMod    = void,
+    Neg       = void,
+    Abs       = void,
+    Min       = void,
+    Max       = void,
+    Inc       = void,
+    Dec       = void,
+    TwoMul    = void,
+    TwoDiv    = void,
+    -- Bitwise / shifts
+    And       = void,
+    Or        = void,
+    Xor       = void,
+    Invert    = void,
+    LShift    = void,
+    RShift    = void,
+    -- Comparisons (-1 true, 0 false)
+    Eq        = void,
+    Ne        = void,
+    Lt        = void,
+    Gt        = void,
+    Le        = void,
+    Ge        = void,
+    ZEq       = void,
+    ZNe       = void,
+    ZLt       = void,
+    ZGt       = void,
+    -- Control flow
+    Jmp       = int,
+    LoopBack  = int,
+    JZ        = int,
+    JNZ       = int,
+    -- DO..LOOP
+    Do        = void,
+    LoopI     = void,
+    LoopJ     = void,
+    Loop      = int,
+    PlusLoop  = int,
+    Unloop    = void,
+    Leave     = int,
+    -- Linear memory (mem: grow.i32)
+    Fetch     = void,
+    Store     = void,
+    PlusStore = void,
+    CFetch    = void,
+    CStore    = void,
+    -- Sub-word calls & termination
+    Call      = int,
+    Exit      = void,
+    Halt      = void
+  ]
+
+  -- ── 2. Tokenizer & Parser (case-insensitive Forth) ─────────────────────────
+  fun is_space c = c == 32 or c == 9 or c == 10 or c == 13
+
+  fun str_sub_lower(s, start, stop) =
+    let n = stop - start
+    let out = string:new n
+    var i = 0
+    for i < n:
+      var c = s[start + i]
+      if c >= 65 and c <= 90 then c = c + 32 end
+      out:byte c
+      i = i + 1
+    end
+    out
+  end
+
+  fun tokenize src =
+    let toks = @.grow ()
+    let n = src.len
+    var i = 0
+    for i < n:
+      for i < n and is_space (src[i]):
+        i = i + 1
+      end
+      if i < n then
+        let start = i
+        for i < n and not (is_space (src[i])):
+          i = i + 1
+        end
+        let tok = str_sub_lower(src, start, i)
+        if tok == "(" then
+          for i < n and src[i] != 41:
+            i = i + 1
+          end
+          if i < n then i = i + 1 end
+        else if tok == "\\" then
+          for i < n and src[i] != 10:
+            i = i + 1
+          end
+        else
+          toks:push tok
+        end end
+      end
+    end
+    toks
+  end
+
+  fun try_parse_int s =
+    let n = s.len
+    if n == 0 then return nil end
+    var i = 0
+    var neg = false
+    if s[0] == 45 then
+      if n == 1 then return nil end
+      neg = true
+      i = 1
+    end
+    var v = 0
+    for i < n:
+      let c = s[i]
+      if c < 48 or c > 57 then return nil end
+      v = v * 10 + (c - 48)
+      i = i + 1
+    end
+    if neg then -v else v end
+  end
+
+  fun make_builtins () =
+    let b = []
+    b["dup"]    = Op.Dup ()
+    b["drop"]   = Op.Drop ()
+    b["swap"]   = Op.Swap ()
+    b["over"]   = Op.Over ()
+    b["rot"]    = Op.Rot ()
+    b["-rot"]   = Op.MRot ()
+    b["nip"]    = Op.Nip ()
+    b["tuck"]   = Op.Tuck ()
+    b["2dup"]   = Op.Dup2 ()
+    b["2drop"]  = Op.Drop2 ()
+    b["2swap"]  = Op.Swap2 ()
+    b["2over"]  = Op.Over2 ()
+    b["?dup"]   = Op.QDup ()
+    b[">r"]     = Op.ToR ()
+    b["r>"]     = Op.RFrom ()
+    b["r@"]     = Op.RFetch ()
+    b["rdrop"]  = Op.RDrop ()
+    b["+"]      = Op.Add ()
+    b["-"]      = Op.Sub ()
+    b["*"]      = Op.Mul ()
+    b["/"]      = Op.Div ()
+    b["mod"]    = Op.Mod ()
+    b["/mod"]   = Op.DivMod ()
+    b["negate"] = Op.Neg ()
+    b["abs"]    = Op.Abs ()
+    b["min"]    = Op.Min ()
+    b["max"]    = Op.Max ()
+    b["1+"]     = Op.Inc ()
+    b["1-"]     = Op.Dec ()
+    b["2*"]     = Op.TwoMul ()
+    b["2/"]     = Op.TwoDiv ()
+    b["and"]    = Op.And ()
+    b["or"]     = Op.Or ()
+    b["xor"]    = Op.Xor ()
+    b["invert"] = Op.Invert ()
+    b["lshift"] = Op.LShift ()
+    b["rshift"] = Op.RShift ()
+    b["="]      = Op.Eq ()
+    b["<>"]     = Op.Ne ()
+    b["<"]      = Op.Lt ()
+    b[">"]      = Op.Gt ()
+    b["<="]     = Op.Le ()
+    b[">="]     = Op.Ge ()
+    b["0="]     = Op.ZEq ()
+    b["0<>"]    = Op.ZNe ()
+    b["0<"]     = Op.ZLt ()
+    b["0>"]     = Op.ZGt ()
+    b["i"]      = Op.LoopI ()
+    b["j"]      = Op.LoopJ ()
+    b["unloop"] = Op.Unloop ()
+    b["@"]      = Op.Fetch ()
+    b["!"]      = Op.Store ()
+    b["+!"]     = Op.PlusStore ()
+    b["c@"]     = Op.CFetch ()
+    b["c!"]     = Op.CStore ()
+    b["cell+"]  = Op.Inc ()
+    b["exit"]   = Op.Exit ()
+    b["true"]   = Op.Lit (-1)
+    b["false"]  = Op.Lit 0
+    b
+  end
+
+  let BUILTINS = make_builtins ()
+
+  fun relocate_op(op, base, exit_target) =
+    op def
+      fun Jmp t      = Op.Jmp (t + base)
+      fun LoopBack t = Op.LoopBack (t + base)
+      fun JZ t       = Op.JZ (t + base)
+      fun JNZ t      = Op.JNZ (t + base)
+      fun Loop t     = Op.Loop (t + base)
+      fun PlusLoop t = Op.PlusLoop (t + base)
+      fun Leave t    = Op.Leave (t + base)
+      fun Exit ()     = if exit_target != nil then Op.Jmp exit_target else Op.Exit () end
+      fun _ ()        = op
+    end
+  end
+
+  -- Estimate fixed stack effect (in_k, out_k) for a simple recursive word (returns nil if dynamic)
+  fun infer_recursive_arity(ops, self_id) =
+    -- Find minimum required input depth and net delta along the non-recursive base path
+    -- (any path reaching Exit without hitting Call self_id, else fall back to abstract walk).
+    var min_d = 0
+    var d = 0
+    var saw_base = false
+    var base_out = 0
+    var i = 0
+    let n = ops.len
+    fun eff(k, delta) =
+      if d - k < min_d then min_d = d - k end
+      d = d + delta
+    end
+    var stop = false
+    for i < n and not stop:
+      let op = ops[i]
+      op def
+        fun Lit _        = eff(0, 1)
+        fun Dup ()       = eff(1, 1)
+        fun Drop ()      = eff(1, -1)
+        fun Swap ()      = eff(2, 0)
+        fun Over ()      = eff(2, 1)
+        fun Rot ()       = eff(3, 0)
+        fun MRot ()      = eff(3, 0)
+        fun Nip ()       = eff(2, -1)
+        fun Tuck ()      = eff(2, 1)
+        fun Dup2 ()      = eff(2, 2)
+        fun Drop2 ()     = eff(2, -2)
+        fun Swap2 ()     = eff(4, 0)
+        fun Over2 ()     = eff(4, 2)
+        fun QDup ()      = return nil
+        fun ToR ()       = eff(1, -1)
+        fun RFrom ()     = eff(0, 1)
+        fun RFetch ()    = eff(0, 1)
+        fun RDrop ()     = nil
+        fun Add ()       = eff(2, -1)
+        fun Sub ()       = eff(2, -1)
+        fun Mul ()       = eff(2, -1)
+        fun Div ()       = eff(2, -1)
+        fun Mod ()       = eff(2, -1)
+        fun DivMod ()    = eff(2, 0)
+        fun Neg ()       = eff(1, 0)
+        fun Abs ()       = eff(1, 0)
+        fun Min ()       = eff(2, -1)
+        fun Max ()       = eff(2, -1)
+        fun Inc ()       = eff(1, 0)
+        fun Dec ()       = eff(1, 0)
+        fun TwoMul ()    = eff(1, 0)
+        fun TwoDiv ()    = eff(1, 0)
+        fun And ()       = eff(2, -1)
+        fun Or ()        = eff(2, -1)
+        fun Xor ()       = eff(2, -1)
+        fun Invert ()    = eff(1, 0)
+        fun LShift ()    = eff(2, -1)
+        fun RShift ()    = eff(2, -1)
+        fun Eq ()        = eff(2, -1)
+        fun Ne ()        = eff(2, -1)
+        fun Lt ()        = eff(2, -1)
+        fun Gt ()        = eff(2, -1)
+        fun Le ()        = eff(2, -1)
+        fun Ge ()        = eff(2, -1)
+        fun ZEq ()       = eff(1, 0)
+        fun ZNe ()       = eff(1, 0)
+        fun ZLt ()       = eff(1, 0)
+        fun ZGt ()       = eff(1, 0)
+        fun JZ _         = eff(1, -1)
+        fun JNZ _        = eff(1, -1)
+        fun Fetch ()     = eff(1, 0)
+        fun Store ()     = eff(2, -2)
+        fun PlusStore () = eff(2, -2)
+        fun CFetch ()    = eff(1, 0)
+        fun CStore ()    = eff(2, -2)
+        fun Exit ()      =
+          saw_base = true
+          base_out = d
+          stop = true
+        end
+        fun Call _       = stop = true
+        fun _ ()         = nil
+      end
+      if not stop then i = i + 1 end
+    end
+    if not saw_base then return nil end
+    let in_k = -min_d
+    let out_k = in_k + base_out
+    if in_k >= 1 and in_k <= N_DS and out_k == 1 then
+      [ in_k = in_k, out_k = out_k ]
+    else
+      nil
+    end
+  end
+
+  fun parse_program src =
+    let toks = tokenize src
+    let n = toks.len
+    let dict = []          -- name -> [ kind = "inline" | "word" | "const", ops / wid / val ]
+    let words_list = @.grow () -- compiled sub-words: [ name, ops, in_k, out_k, direct ]
+    let mem_init = [ here = 0 ]
+    let main_ops = @.grow ()
+
+    fun alloc_mem count =
+      let addr = mem_init.here
+      mem_init.here = mem_init.here + count
+      addr
+    end
+
+    fun parse_block(out, pos, cur_word_name, cur_word_id) =
+      let ctrl = @.grow () -- control stack: [ kind, pos, leaves ]
+      var i = pos
+      for i < n:
+        let tok = toks[i]
+        i = i + 1
+        if tok == ";" then
+          if cur_word_name == nil then @.error "forth: unexpected ';'" end
+          if ctrl.len != 0 then @.error ("forth: unclosed control block in " .. cur_word_name) end
+          return i
+        else if tok == ":" then
+          if cur_word_name != nil then @.error "forth: nested ':' definition" end
+          if i >= n then @.error "forth: expected word name after ':'" end
+          let wname = toks[i]
+          i = i + 1
+          let wid = words_list.len
+          let wops = @.grow ()
+          let entry = [ name = wname, ops = wops, is_rec = false, in_k = 0, out_k = 0, direct = false ]
+          words_list:push entry
+          -- Temporarily register as recursive target while parsing body
+          let prev_def = dict[wname]
+          dict[wname] = [ kind = "self", wid = wid, entry = entry ]
+          i = parse_block(wops, i, wname, wid)
+          if entry.is_rec or wops.len > 96 then
+            wops:push (Op.Halt ())
+            let eff = infer_recursive_arity(wops, wid)
+            if eff != nil then
+              entry.in_k = eff.in_k
+              entry.out_k = eff.out_k
+              entry.direct = true
+            end
+            dict[wname] = [ kind = "word", wid = wid, entry = entry ]
+          else
+            -- Non-recursive & compact: inline into callers!
+            dict[wname] = [ kind = "inline", ops = wops ]
+          end
+        else if tok == "recurse" then
+          if cur_word_id == nil then @.error "forth: 'recurse' outside ':' definition" end
+          (words_list[cur_word_id]).is_rec = true
+          out:push (Op.Call cur_word_id)
+        else if tok == "variable" then
+          if i >= n then @.error "forth: expected name after 'variable'" end
+          let vname = toks[i]
+          i = i + 1
+          let addr = alloc_mem 1
+          dict[vname] = [ kind = "const", val = addr ]
+        else if tok == "create" then
+          if i >= n then @.error "forth: expected name after 'create'" end
+          let cname = toks[i]
+          i = i + 1
+          let addr = mem_init.here
+          dict[cname] = [ kind = "const", val = addr ]
+        else if tok == "allot" then
+          -- Pop preceding compile-time literal if top-level
+          if out.len == 0 then @.error "forth: 'allot' expects a constant count before it" end
+          let prev = out:pop ()
+          let cnt = prev def
+            fun Lit k = k
+            fun _ ()   = @.error "forth: 'allot' requires a compile-time integer count"
+          end
+          alloc_mem cnt
+        else if tok == "constant" then
+          if i >= n then @.error "forth: expected name after 'constant'" end
+          let cname = toks[i]
+          i = i + 1
+          if out.len == 0 then @.error "forth: 'constant' expects a value before it" end
+          let prev = out:pop ()
+          let kv = prev def
+            fun Lit k = k
+            fun _ ()   = @.error "forth: 'constant' requires a compile-time integer value"
+          end
+          dict[cname] = [ kind = "const", val = kv ]
+        else if tok == "here" then
+          out:push (Op.Lit (mem_init.here))
+        else if tok == "cells" then
+          -- 1 cell = 1 i32 slot in linear memory -> identity no-op!
+          nil
+        else if tok == "if" then
+          let idx = out.len
+          out:push (Op.JZ 0)
+          ctrl:push [ kind = "if", idx = idx ]
+        else if tok == "else" then
+          if ctrl.len == 0 then @.error "forth: 'else' without 'if'" end
+          let top = ctrl:pop ()
+          if top.kind != "if" then @.error "forth: 'else' does not match 'if'" end
+          let jmp_idx = out.len
+          out:push (Op.Jmp 0)
+          out[top.idx] = Op.JZ (out.len)
+          ctrl:push [ kind = "else", idx = jmp_idx ]
+        else if tok == "then" then
+          if ctrl.len == 0 then @.error "forth: 'then' without 'if'" end
+          let top = ctrl:pop ()
+          if top.kind == "if" then
+            out[top.idx] = Op.JZ (out.len)
+          else if top.kind == "else" then
+            out[top.idx] = Op.Jmp (out.len)
+          else
+            @.error "forth: 'then' does not match 'if'/'else'"
+          end end
+        else if tok == "begin" then
+          ctrl:push [ kind = "begin", start = out.len ]
+        else if tok == "while" then
+          if ctrl.len == 0 then @.error "forth: 'while' without 'begin'" end
+          let top = ctrl[ctrl.len - 1]
+          if top.kind != "begin" then @.error "forth: 'while' does not match 'begin'" end
+          let jz_idx = out.len
+          out:push (Op.JZ 0)
+          ctrl:push [ kind = "while", idx = jz_idx ]
+        else if tok == "repeat" then
+          if ctrl.len < 2 then @.error "forth: 'repeat' without 'begin ... while'" end
+          let w = ctrl:pop ()
+          let b = ctrl:pop ()
+          if w.kind != "while" or b.kind != "begin" then @.error "forth: mismatched 'repeat'" end
+          out:push (Op.LoopBack (b.start))
+          out[w.idx] = Op.JZ (out.len)
+        else if tok == "until" then
+          if ctrl.len == 0 then @.error "forth: 'until' without 'begin'" end
+          let b = ctrl:pop ()
+          if b.kind != "begin" then @.error "forth: mismatched 'until'" end
+          out:push (Op.JZ (b.start))
+        else if tok == "again" then
+          if ctrl.len == 0 then @.error "forth: 'again' without 'begin'" end
+          let b = ctrl:pop ()
+          if b.kind != "begin" then @.error "forth: mismatched 'again'" end
+          out:push (Op.LoopBack (b.start))
+        else if tok == "do" then
+          out:push (Op.Do ())
+          ctrl:push [ kind = "do", start = out.len, leaves = @.grow () ]
+        else if tok == "leave" then
+          -- Find innermost enclosing 'do'
+          var k = ctrl.len - 1
+          for k >= 0 and (ctrl[k]).kind != "do":
+            k = k - 1
+          end
+          if k < 0 then @.error "forth: 'leave' outside 'do ... loop'" end
+          let lidx = out.len
+          out:push (Op.Leave 0)
+          (ctrl[k]).leaves:push lidx
+        else if tok == "loop" then
+          if ctrl.len == 0 then @.error "forth: 'loop' without 'do'" end
+          let dblk = ctrl:pop ()
+          if dblk.kind != "do" then @.error "forth: mismatched 'loop'" end
+          out:push (Op.Loop (dblk.start))
+          let after = out.len
+          var li = 0
+          for li < dblk.leaves.len:
+            out[dblk.leaves[li]] = Op.Leave after
+            li = li + 1
+          end
+        else if tok == "+loop" then
+          if ctrl.len == 0 then @.error "forth: '+loop' without 'do'" end
+          let dblk = ctrl:pop ()
+          if dblk.kind != "do" then @.error "forth: mismatched '+loop'" end
+          out:push (Op.PlusLoop (dblk.start))
+          let after = out.len
+          var li = 0
+          for li < dblk.leaves.len:
+            out[dblk.leaves[li]] = Op.Leave after
+            li = li + 1
+          end
+        else
+          let user_w = dict[tok]
+          if user_w != nil then
+            if user_w.kind == "const" then
+              out:push (Op.Lit (user_w.val))
+            else if user_w.kind == "self" then
+              user_w.entry.is_rec = true
+              out:push (Op.Call (user_w.wid))
+            else if user_w.kind == "word" then
+              out:push (Op.Call (user_w.wid))
+            else
+              -- inlineable colon word: splice ops, relocating jumps and Exit -> end_ip
+              let src_ops = user_w.ops
+              let base = out.len
+              let end_ip = base + src_ops.len
+              var j = 0
+              for j < src_ops.len:
+                out:push (relocate_op(src_ops[j], base, end_ip))
+                j = j + 1
+              end
+            end end end
+          else
+            let bi = BUILTINS[tok]
+            if bi != nil then
+              out:push bi
+            else
+              let kv = try_parse_int tok
+              if kv != nil then
+                out:push (Op.Lit kv)
+              else
+                @.error ("forth: unknown word '" .. tok .. "'")
+              end
+            end
+          end
+        end end end end end end end end end end end end end end end end end end end end end
+      end
+      if cur_word_name != nil then @.error ("forth: missing ';' for word " .. cur_word_name) end
+      if ctrl.len != 0 then @.error "forth: unclosed control block at end of program" end
+      i
+    end
+
+    parse_block(main_ops, 0, nil, nil)
+    main_ops:push (Op.Halt ())
+    [ ops = main_ops, words = words_list, mem_size = mem_init.here ]
+  end
+
+  -- ── 3. Reference Interpreter Oracle ────────────────────────────────────────
+  fun trunc_div(a, b) = int (a / b)
+  fun arith_shr1 a = if a < 0 then (a >> 1) | (1 << 31) else a >> 1 end
+
+  fun interpret_prog(prog, init_args) =
+    let ds = grow.i32 0
+    let rs = grow.i32 0
+    let mem = grow.i32 (if prog.mem_size > 0 then prog.mem_size else 1 end)
+    let n_init = if init_args.len == nil then 0 else init_args.len end
+    var ai = 0
+    for ai < n_init:
+      ds:push (init_args[ai])
+      ai = ai + 1
+    end
+
+    fun bin f =
+      let b = ds:pop ()
+      let a = ds:pop ()
+      ds:push (f(a, b))
+    end
+
+    fun run_ops ops =
+      var ip = 0
+      var done = false
+      for not done:
+        let op = ops[ip]
+        var next_ip = ip + 1
+        op def
+          fun Lit k = ds:push k
+          fun Dup () = ds:push (ds[ds.len - 1])
+          fun Drop () = ds:pop ()
+          fun Swap () =
+            let b = ds:pop ()
+            let a = ds:pop ()
+            ds:push b
+            ds:push a
+          end
+          fun Over () = ds:push (ds[ds.len - 2])
+          fun Rot () =
+            let c = ds:pop ()
+            let b = ds:pop ()
+            let a = ds:pop ()
+            ds:push b
+            ds:push c
+            ds:push a
+          end
+          fun MRot () =
+            let c = ds:pop ()
+            let b = ds:pop ()
+            let a = ds:pop ()
+            ds:push c
+            ds:push a
+            ds:push b
+          end
+          fun Nip () =
+            let b = ds:pop ()
+            ds:pop ()
+            ds:push b
+          end
+          fun Tuck () =
+            let b = ds:pop ()
+            let a = ds:pop ()
+            ds:push b
+            ds:push a
+            ds:push b
+          end
+          fun Dup2 () =
+            let a = ds[ds.len - 2]
+            let b = ds[ds.len - 1]
+            ds:push a
+            ds:push b
+          end
+          fun Drop2 () =
+            ds:pop ()
+            ds:pop ()
+          end
+          fun Swap2 () =
+            let d = ds:pop ()
+            let c = ds:pop ()
+            let b = ds:pop ()
+            let a = ds:pop ()
+            ds:push c
+            ds:push d
+            ds:push a
+            ds:push b
+          end
+          fun Over2 () =
+            let a = ds[ds.len - 4]
+            let b = ds[ds.len - 3]
+            ds:push a
+            ds:push b
+          end
+          fun QDup () =
+            let v = ds[ds.len - 1]
+            if v != 0 then ds:push v end
+          end
+          fun ToR () = rs:push (ds:pop ())
+          fun RFrom () = ds:push (rs:pop ())
+          fun RFetch () = ds:push (rs[rs.len - 1])
+          fun RDrop () = rs:pop ()
+          fun Add () = bin (fun (a, b) do a + b end)
+          fun Sub () = bin (fun (a, b) do a - b end)
+          fun Mul () = bin (fun (a, b) do a * b end)
+          fun Div () = bin trunc_div
+          fun Mod () = bin (fun (a, b) do a % b end)
+          fun DivMod () =
+            let b = ds:pop ()
+            let a = ds:pop ()
+            ds:push (a % b)
+            ds:push (trunc_div(a, b))
+          end
+          fun Neg () = ds:push (-(ds:pop ()))
+          fun Abs () =
+            let a = ds:pop ()
+            ds:push (if a < 0 then -a else a end)
+          end
+          fun Min () = bin (fun (a, b) do if a < b then a else b end end)
+          fun Max () = bin (fun (a, b) do if a > b then a else b end end)
+          fun Inc () = ds:push (ds:pop () + 1)
+          fun Dec () = ds:push (ds:pop () - 1)
+          fun TwoMul () = ds:push (ds:pop () << 1)
+          fun TwoDiv () = ds:push (arith_shr1 (ds:pop ()))
+          fun And () = bin (fun (a, b) do a & b end)
+          fun Or ()  = bin (fun (a, b) do a | b end)
+          fun Xor () = bin (fun (a, b) do a ^ b end)
+          fun Invert () = ds:push (~(ds:pop ()))
+          fun LShift () = bin (fun (a, b) do a << b end)
+          fun RShift () = bin (fun (a, b) do a >> b end)
+          fun Eq ()  = bin (fun (a, b) do if a == b then -1 else 0 end end)
+          fun Ne ()  = bin (fun (a, b) do if a != b then -1 else 0 end end)
+          fun Lt ()  = bin (fun (a, b) do if a < b then -1 else 0 end end)
+          fun Gt ()  = bin (fun (a, b) do if a > b then -1 else 0 end end)
+          fun Le ()  = bin (fun (a, b) do if a <= b then -1 else 0 end end)
+          fun Ge ()  = bin (fun (a, b) do if a >= b then -1 else 0 end end)
+          fun ZEq () = ds:push (if ds:pop () == 0 then -1 else 0 end)
+          fun ZNe () = ds:push (if ds:pop () != 0 then -1 else 0 end)
+          fun ZLt () = ds:push (if ds:pop () < 0 then -1 else 0 end)
+          fun ZGt () = ds:push (if ds:pop () > 0 then -1 else 0 end)
+          fun Jmp t = next_ip = t
+          fun LoopBack t = next_ip = t
+          fun JZ t = if ds:pop () == 0 then next_ip = t end
+          fun JNZ t = if ds:pop () != 0 then next_ip = t end
+          fun Do () =
+            let idx = ds:pop ()
+            let lim = ds:pop ()
+            rs:push lim
+            rs:push idx
+          end
+          fun LoopI () = ds:push (rs[rs.len - 1])
+          fun LoopJ () = ds:push (rs[rs.len - 3])
+          fun Loop t =
+            let ni = rs[rs.len - 1] + 1
+            let lim = rs[rs.len - 2]
+            if ni != lim then
+              rs[rs.len - 1] = ni
+              next_ip = t
+            else
+              rs:pop ()
+              rs:pop ()
+            end
+          end
+          fun PlusLoop t =
+            let step = ds:pop ()
+            let oi = rs[rs.len - 1]
+            let lim = rs[rs.len - 2]
+            let ni = oi + step
+            let cont = if step >= 0 then ni < lim else ni >= lim end
+            if cont then
+              rs[rs.len - 1] = ni
+              next_ip = t
+            else
+              rs:pop ()
+              rs:pop ()
+            end
+          end
+          fun Unloop () =
+            rs:pop ()
+            rs:pop ()
+          end
+          fun Leave t =
+            rs:pop ()
+            rs:pop ()
+            next_ip = t
+          end
+          fun Fetch () = ds:push (mem[ds:pop ()])
+          fun Store () =
+            let addr = ds:pop ()
+            let v = ds:pop ()
+            mem[addr] = v
+          end
+          fun PlusStore () =
+            let addr = ds:pop ()
+            let d = ds:pop ()
+            mem[addr] = mem[addr] + d
+          end
+          fun CFetch () = ds:push (mem[ds:pop ()] & 255)
+          fun CStore () =
+            let addr = ds:pop ()
+            let v = ds:pop ()
+            mem[addr] = v & 255
+          end
+          fun Call wid = run_ops (prog.words[wid]).ops
+          fun Exit () = done = true
+          fun Halt () = done = true
+        end
+        if not done then ip = next_ip end
+      end
+    end
+
+    run_ops (prog.ops)
+    if ds.len > 0 then ds[ds.len - 1] else 0 end
+  end
+
+  -- ── 4. Pure Symbolic Diamond Evaluator (IF..ELSE..THEN fusion) ─────────────
+  fun pow2_shift k =
+    if k <= 0 or (k & (k - 1)) != 0 then return nil end
+    var s = 0
+    var v = k
+    for v > 1:
+      v = v >> 1
+      s = s + 1
+    end
+    s
+  end
+
+  -- Try simulating `ops[from .. to_excl - 1]` purely symbolically over a copy of the cache.
+  -- Returns [ dc, rc, d_expr, d_k, d_v, r_expr, r_k, r_v ] or nil if impure / overflows / traps.
+  fun sim_pure_arm(ops, from, to_excl, dc0, rc0, d_expr0, d_k0, d_v0, r_expr0, r_k0, r_v0, nonneg_set) =
+    var dc = dc0
+    var rc = rc0
+    let de = @.grow ()
+    let dk = grow.i32 N_DS
+    let dv = grow.i32 N_DS
+    var j = 0
+    for j < N_DS:
+      de:push (d_expr0[j])
+      dk[j] = d_k0[j]
+      dv[j] = d_v0[j]
+      j = j + 1
+    end
+    let re = @.grow ()
+    let rk = grow.i32 N_RS
+    let rv = grow.i32 N_RS
+    j = 0
+    for j < N_RS:
+      re:push (r_expr0[j])
+      rk[j] = r_k0[j]
+      rv[j] = r_v0[j]
+      j = j + 1
+    end
+
+    fun paren s = "(" .. s .. ")"
+    fun sim_push(e, is_k, kv) =
+      if dc >= N_DS then return false end
+      de[dc] = e
+      dk[dc] = is_k
+      dv[dc] = kv
+      dc = dc + 1
+      true
+    end
+
+    var ip = from
+    for ip < to_excl:
+      let op = ops[ip]
+      var ok = true
+      op def
+        fun Lit k = ok = sim_push(@.str k, 1, k)
+        fun Dup () =
+          if dc < 1 or dc >= N_DS then ok = false
+          else ok = sim_push(de[dc - 1], dk[dc - 1], dv[dc - 1]) end
+        end
+        fun Drop () =
+          if dc < 1 then ok = false
+          else dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0 end
+        end
+        fun Swap () =
+          if dc < 2 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            let te = de[a]; de[a] = de[b]; de[b] = te
+            let tk = dk[a]; dk[a] = dk[b]; dk[b] = tk
+            let tv = dv[a]; dv[a] = dv[b]; dv[b] = tv
+          end
+        end
+        fun Over () =
+          if dc < 2 or dc >= N_DS then ok = false
+          else ok = sim_push(de[dc - 2], dk[dc - 2], dv[dc - 2]) end
+        end
+        fun Nip () =
+          if dc < 2 then ok = false
+          else
+            de[dc - 2] = de[dc - 1]; dk[dc - 2] = dk[dc - 1]; dv[dc - 2] = dv[dc - 1]
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun Tuck () =
+          if dc < 2 or dc >= N_DS then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            de[dc] = de[b]; dk[dc] = dk[b]; dv[dc] = dv[b]
+            de[b] = de[a]; dk[b] = dk[a]; dv[b] = dv[a]
+            de[a] = de[dc]; dk[a] = dk[dc]; dv[a] = dv[dc]
+            dc = dc + 1
+          end
+        end
+        fun ToR () =
+          if dc < 1 or rc >= N_RS then ok = false
+          else
+            re[rc] = de[dc - 1]; rk[rc] = dk[dc - 1]; rv[rc] = dv[dc - 1]
+            rc = rc + 1
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun RFrom () =
+          if rc < 1 or dc >= N_DS then ok = false
+          else
+            de[dc] = re[rc - 1]; dk[dc] = rk[rc - 1]; dv[dc] = rv[rc - 1]
+            dc = dc + 1
+            rc = rc - 1; re[rc] = "0"; rk[rc] = 1; rv[rc] = 0
+          end
+        end
+        fun RFetch () =
+          if rc < 1 or dc >= N_DS then ok = false
+          else ok = sim_push(re[rc - 1], rk[rc - 1], rv[rc - 1]) end
+        end
+        fun Add () =
+          if dc < 2 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            if dk[a] != 0 and dk[b] != 0 then
+              dv[a] = dv[a] + dv[b]; de[a] = @.str (dv[a]); dk[a] = 1
+            else if dk[b] != 0 and dv[b] == 0 then
+              nil
+            else
+              de[a] = paren (de[a] .. " + " .. de[b]); dk[a] = 0
+            end end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun Sub () =
+          if dc < 2 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            if dk[a] != 0 and dk[b] != 0 then
+              dv[a] = dv[a] - dv[b]; de[a] = @.str (dv[a]); dk[a] = 1
+            else if dk[b] != 0 and dv[b] == 0 then
+              nil
+            else
+              de[a] = paren (de[a] .. " - " .. de[b]); dk[a] = 0
+            end end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun Mul () =
+          if dc < 2 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            if dk[a] != 0 and dk[b] != 0 then
+              dv[a] = dv[a] * dv[b]; de[a] = @.str (dv[a]); dk[a] = 1
+            else if dk[b] != 0 and dv[b] == 1 then
+              nil
+            else if dk[b] != 0 and dv[b] == 0 then
+              dv[a] = 0; de[a] = "0"; dk[a] = 1
+            else
+              let sh = if dk[b] != 0 then pow2_shift (dv[b]) else nil end
+              if sh != nil then
+                de[a] = paren (de[a] .. " << " .. @.str sh); dk[a] = 0
+              else
+                de[a] = paren (de[a] .. " * " .. de[b]); dk[a] = 0
+              end
+            end end end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun Div () =
+          -- Only allow division in a pure diamond arm when divisor is a known non-zero constant!
+          if dc < 2 or dk[dc - 1] == 0 or dv[dc - 1] == 0 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1; let kv = dv[b]
+            if dk[a] != 0 then
+              dv[a] = trunc_div(dv[a], kv); de[a] = @.str (dv[a]); dk[a] = 1
+            else if kv == 1 then
+              nil
+            else if kv == 2 and nonneg_set != nil and nonneg_set[de[a]] != nil then
+              de[a] = paren (de[a] .. " >> 1"); dk[a] = 0
+            else
+              de[a] = "int (" .. de[a] .. " / " .. @.str kv .. ")"; dk[a] = 0
+            end end end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun Mod () =
+          if dc < 2 or dk[dc - 1] == 0 or dv[dc - 1] == 0 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1; let kv = dv[b]
+            if dk[a] != 0 then
+              dv[a] = dv[a] % kv; de[a] = @.str (dv[a]); dk[a] = 1
+            else
+              de[a] = paren (de[a] .. " % " .. @.str kv); dk[a] = 0
+            end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun Neg () =
+          if dc < 1 then ok = false
+          else
+            let a = dc - 1
+            if dk[a] != 0 then dv[a] = -(dv[a]); de[a] = @.str (dv[a])
+            else de[a] = paren ("-" .. de[a]) end
+          end
+        end
+        fun Inc () =
+          if dc < 1 then ok = false
+          else
+            let a = dc - 1
+            if dk[a] != 0 then dv[a] = dv[a] + 1; de[a] = @.str (dv[a])
+            else de[a] = paren (de[a] .. " + 1") end
+          end
+        end
+        fun Dec () =
+          if dc < 1 then ok = false
+          else
+            let a = dc - 1
+            if dk[a] != 0 then dv[a] = dv[a] - 1; de[a] = @.str (dv[a])
+            else de[a] = paren (de[a] .. " - 1") end
+          end
+        end
+        fun TwoMul () =
+          if dc < 1 then ok = false
+          else
+            let a = dc - 1
+            if dk[a] != 0 then dv[a] = dv[a] << 1; de[a] = @.str (dv[a])
+            else de[a] = paren (de[a] .. " << 1") end
+          end
+        end
+        fun TwoDiv () =
+          if dc < 1 then ok = false
+          else
+            let a = dc - 1
+            if dk[a] != 0 then dv[a] = arith_shr1 (dv[a]); de[a] = @.str (dv[a])
+            else if nonneg_set != nil and nonneg_set[de[a]] != nil then de[a] = paren (de[a] .. " >> 1")
+            else ok = false end end
+          end
+        end
+        fun And () =
+          if dc < 2 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            if dk[a] != 0 and dk[b] != 0 then dv[a] = dv[a] & dv[b]; de[a] = @.str (dv[a]); dk[a] = 1
+            else de[a] = paren (de[a] .. " & " .. de[b]); dk[a] = 0 end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun Or () =
+          if dc < 2 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            if dk[a] != 0 and dk[b] != 0 then dv[a] = dv[a] | dv[b]; de[a] = @.str (dv[a]); dk[a] = 1
+            else de[a] = paren (de[a] .. " | " .. de[b]); dk[a] = 0 end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun Xor () =
+          if dc < 2 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            if dk[a] != 0 and dk[b] != 0 then dv[a] = dv[a] ^ dv[b]; de[a] = @.str (dv[a]); dk[a] = 1
+            else de[a] = paren (de[a] .. " ^ " .. de[b]); dk[a] = 0 end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun LShift () =
+          if dc < 2 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            if dk[a] != 0 and dk[b] != 0 then dv[a] = dv[a] << dv[b]; de[a] = @.str (dv[a]); dk[a] = 1
+            else de[a] = paren (de[a] .. " << " .. de[b]); dk[a] = 0 end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun RShift () =
+          if dc < 2 then ok = false
+          else
+            let a = dc - 2; let b = dc - 1
+            if dk[a] != 0 and dk[b] != 0 then dv[a] = dv[a] >> dv[b]; de[a] = @.str (dv[a]); dk[a] = 1
+            else de[a] = paren (de[a] .. " >> " .. de[b]); dk[a] = 0 end
+            dc = dc - 1; de[dc] = "0"; dk[dc] = 1; dv[dc] = 0
+          end
+        end
+        fun _ () = ok = false
+      end
+      if not ok then return nil end
+      ip = ip + 1
+    end
+    [ dc = dc, rc = rc, de = de, dk = dk, dv = dv, re = re, rk = rk, rv = rv ]
+  end
+
+  -- ── 5. LBBV Stack-Caching Compiler ─────────────────────────────────────────
+  fun pack_pc(ip, dc, rc) = (ip << 8) | (dc << 4) | rc
+
+  fun compile_machine(cfg, ops, ds, rs, mem, word_callers, word_defs, is_direct_word, self_wid) =
+    let m = lbbv.cap (cfg.cap):
+      fuse (cfg.fuse):
+      machine 8 (fun w do
+        let raw_pc = w.pc
+        let ip = raw_pc >> 8
+        var dc = (raw_pc >> 4) & 15
+        var rc = raw_pc & 15
+
+        fun emit_ds_ref () = w.host ds
+        fun emit_rs_ref () = w.host rs
+        fun emit_mem_ref () = w.host mem
+
+        -- Ensure at least `need` data-stack slots are in cache g0..g5 (refilling bottom from ds)
+        fun ensure_d need =
+          for dc < need:
+            var k = dc
+            for k > 0:
+              w.move(k, k - 1)
+              k = k - 1
+            end
+            w.compute_as(0, "int", emit_ds_ref () .. ":pop ()")
+            dc = dc + 1
+          end
+        end
+
+        -- Ensure at least `need` return-stack slots are in cache g6..g7
+        fun ensure_r need =
+          for rc < need:
+            if rc == 1 then w.move(RBASE + 1, RBASE) end
+            w.compute_as(RBASE, "int", emit_rs_ref () .. ":pop ()")
+            rc = rc + 1
+          end
+        end
+
+        -- Make room for `need` new data-stack pushes (spilling bottom to ds)
+        fun room_d need =
+          for dc + need > N_DS:
+            w.line (emit_ds_ref () .. ":push (" .. w.operand 0 .. ")")
+            var k = 0
+            for k < dc - 1:
+              w.move(k, k + 1)
+              k = k + 1
+            end
+            dc = dc - 1
+            w.const(dc, 0)
+          end
+        end
+
+        -- Make room for `need` new return-stack pushes (spilling bottom to rs)
+        fun room_r need =
+          for rc + need > N_RS:
+            w.line (emit_rs_ref () .. ":push (" .. w.operand RBASE .. ")")
+            if rc == 2 then w.move(RBASE, RBASE + 1) end
+            rc = rc - 1
+            w.const(RBASE + rc, 0)
+          end
+        end
+
+        fun push_d_const v =
+          room_d 1
+          w.const(dc, v)
+          dc = dc + 1
+        end
+
+        fun push_d_expr expr =
+          room_d 1
+          w.compute_as(dc, "int", expr)
+          dc = dc + 1
+        end
+
+        fun pop_d_dead () =
+          dc = dc - 1
+          w.const(dc, 0)
+        end
+
+        fun pop_r_dead () =
+          rc = rc - 1
+          w.const(RBASE + rc, 0)
+        end
+
+        -- Flush entire data stack cache to `ds` (used for general recursive calls)
+        fun spill_all_d () =
+          var k = 0
+          for k < dc:
+            w.line (emit_ds_ref () .. ":push (" .. w.operand k .. ")")
+            w.const(k, 0)
+            k = k + 1
+          end
+          dc = 0
+        end
+
+        fun next_at nip = w.jump (pack_pc(nip, dc, rc))
+        fun step_next () = w.jump (pack_pc(ip + 1, dc, rc))
+
+        fun collect_nonneg () =
+          let nn = []
+          var j = 0
+          for j < dc:
+            if w.tag j == "nonneg" or (w.known j and w.value j >= 0) then
+              nn[w.operand j] = true
+            end
+            j = j + 1
+          end
+          j = 0
+          for j < rc:
+            let rs_slot = RBASE + j
+            if w.tag rs_slot == "nonneg" or (w.known rs_slot and w.value rs_slot >= 0) then
+              nn[w.operand rs_slot] = true
+            end
+            j = j + 1
+          end
+          nn
+        end
+
+        fun try_early_exit(cond_true, cond_end_ip, else_ip) =
+          if not is_direct_word or else_ip <= cond_end_ip or else_ip - cond_end_ip > 10 then return false end
+          let last_is_exit = ops[else_ip - 1] def
+            fun Exit () = true
+            fun _ ()    = false
+          end
+          if not last_is_exit then return false end
+
+          -- Check if the op immediately before Exit is a direct tail Call `wid`
+          var body_end = else_ip - 1
+          var tail_wid = nil
+          if body_end > cond_end_ip then
+            tail_wid = ops[body_end - 1] def
+              fun Call wid = if (word_defs[wid]).direct then wid else nil end
+              fun _ ()     = nil
+            end
+            if tail_wid != nil then body_end = body_end - 1 end
+          end
+
+          -- Snapshot cache for pure symbolic evaluation of the early-exit arm
+          let de0 = @.grow ()
+          let dk0 = grow.i32 N_DS
+          let dv0 = grow.i32 N_DS
+          var j = 0
+          for j < N_DS:
+            if j < dc then
+              de0:push (w.operand j)
+              if w.known j then dk0[j] = 1; dv0[j] = w.value j else dk0[j] = 0; dv0[j] = 0 end
+            else
+              de0:push "0"; dk0[j] = 1; dv0[j] = 0
+            end
+            j = j + 1
+          end
+          let re0 = @.grow ()
+          let rk0 = grow.i32 N_RS
+          let rv0 = grow.i32 N_RS
+          j = 0
+          for j < N_RS:
+            if j < rc then
+              re0:push (w.operand (RBASE + j))
+              if w.known (RBASE + j) then rk0[j] = 1; rv0[j] = w.value (RBASE + j) else rk0[j] = 0; rv0[j] = 0 end
+            else
+              re0:push "0"; rk0[j] = 1; rv0[j] = 0
+            end
+            j = j + 1
+          end
+
+          let t_res = sim_pure_arm(ops, cond_end_ip, body_end, dc, rc, de0, dk0, dv0, re0, rk0, rv0, collect_nonneg ())
+          if t_res == nil then return false end
+
+          if tail_wid != nil then
+            let twdef = word_defs[tail_wid]
+            let k = twdef.in_k
+            if t_res.dc < k then return false end
+            let args_s = string:new
+            var ai = 0
+            for ai < 8:
+              if ai > 0 then args_s:put ", " end
+              if ai < k then args_s:put (t_res.de[t_res.dc - k + ai])
+              else args_s:put "0" end
+              ai = ai + 1
+            end
+            let is_self_entry = self_wid != nil and tail_wid == self_wid and w.entry_pc == pack_pc(0, k, 0)
+            let callee = if is_self_entry then "blk" else w.host (word_callers[tail_wid]) .. ".f" end
+            w.ret_if(cond_true, callee .. "(" .. args_s .. ")")
+            w.jump (pack_pc(else_ip, dc, rc))
+            return true
+          end
+
+          if t_res.dc < 1 then return false end
+          w.ret_if(cond_true, t_res.de[t_res.dc - 1])
+          w.jump (pack_pc(else_ip, dc, rc))
+          true
+        end
+
+        -- Try pure IF..ELSE..THEN diamond fusion for a forward `JZ(else_ip)` right after `cond_end_ip`
+        fun try_diamond(cond_true, cond_end_ip, else_ip) =
+          if try_early_exit(cond_true, cond_end_ip, else_ip) then return true end
+          if else_ip <= cond_end_ip or else_ip - cond_end_ip > 10 then return false end
+          var then_end = else_ip
+          var else_start = else_ip
+          var join_ip = else_ip
+          let last_then = ops[else_ip - 1]
+          let maybe_join = last_then def
+            fun Jmp t = t
+            fun _ ()   = nil
+          end
+          if maybe_join != nil then
+            if maybe_join < else_ip or maybe_join - else_ip > 10 then return false end
+            then_end = else_ip - 1
+            join_ip = maybe_join
+          end
+
+          -- Snapshot current cache state into expression arrays
+          let de0 = @.grow ()
+          let dk0 = grow.i32 N_DS
+          let dv0 = grow.i32 N_DS
+          var j = 0
+          for j < N_DS:
+            if j < dc then
+              de0:push (w.operand j)
+              if w.known j then dk0[j] = 1; dv0[j] = w.value j else dk0[j] = 0; dv0[j] = 0 end
+            else
+              de0:push "0"; dk0[j] = 1; dv0[j] = 0
+            end
+            j = j + 1
+          end
+          let re0 = @.grow ()
+          let rk0 = grow.i32 N_RS
+          let rv0 = grow.i32 N_RS
+          j = 0
+          for j < N_RS:
+            if j < rc then
+              re0:push (w.operand (RBASE + j))
+              if w.known (RBASE + j) then rk0[j] = 1; rv0[j] = w.value (RBASE + j) else rk0[j] = 0; rv0[j] = 0 end
+            else
+              re0:push "0"; rk0[j] = 1; rv0[j] = 0
+            end
+            j = j + 1
+          end
+
+          let nn = collect_nonneg ()
+          let t_res = sim_pure_arm(ops, cond_end_ip, then_end, dc, rc, de0, dk0, dv0, re0, rk0, rv0, nn)
+          if t_res == nil then return false end
+          let e_res = sim_pure_arm(ops, else_start, join_ip, dc, rc, de0, dk0, dv0, re0, rk0, rv0, nn)
+          if e_res == nil then return false end
+          if t_res.dc != e_res.dc or t_res.rc != e_res.rc then return false end
+
+          let ndc = t_res.dc
+          let nrc = t_res.rc
+          var diff_cnt = 0
+          var diff_slot = -1
+          var diff_te = ""
+          var diff_ee = ""
+          var s = 0
+          for s < ndc:
+            if t_res.de[s] != e_res.de[s] then
+              diff_cnt = diff_cnt + 1
+              diff_slot = s
+              diff_te = t_res.de[s]
+              diff_ee = e_res.de[s]
+            end
+            s = s + 1
+          end
+          s = 0
+          for s < nrc:
+            if t_res.re[s] != e_res.re[s] then
+              diff_cnt = diff_cnt + 1
+              diff_slot = RBASE + s
+              diff_te = t_res.re[s]
+              diff_ee = e_res.re[s]
+            end
+            s = s + 1
+          end
+          if diff_cnt > 1 then return false end
+
+          -- Apply all unchanged/identical slots first, then emit single SSA `if` for the differing slot
+          s = 0
+          for s < ndc:
+            if s != diff_slot then
+              if t_res.dk[s] != 0 then
+                w.const(s, t_res.dv[s])
+              else if t_res.de[s] != de0[s] then
+                w.compute_as(s, "int", t_res.de[s])
+              end end
+            end
+            s = s + 1
+          end
+          for s < N_DS:
+            w.const(s, 0)
+            s = s + 1
+          end
+          s = 0
+          for s < nrc:
+            let rs_slot = RBASE + s
+            if rs_slot != diff_slot then
+              if t_res.rk[s] != 0 then
+                w.const(rs_slot, t_res.rv[s])
+              else if t_res.re[s] != re0[s] then
+                w.compute_as(rs_slot, "int", t_res.re[s])
+              end end
+            end
+            s = s + 1
+          end
+          for s < N_RS:
+            w.const(RBASE + s, 0)
+            s = s + 1
+          end
+          if diff_cnt == 1 then
+            w.compute_as(diff_slot, "int", "if " .. cond_true .. " then " .. diff_te .. " else " .. diff_ee .. " end")
+          end
+          dc = ndc
+          rc = nrc
+          w.jump (pack_pc(join_ip, dc, rc))
+          true
+        end
+
+        -- ── Peephole 1: `2 mod 0= JZ(t)` -> `(x & 1) == 0` with evenness tag ─
+        if ip + 3 < ops.len then
+          let is_2mod_zeq_jz = ops[ip] def
+            fun Lit k = k == 2
+            fun _ ()   = false
+          end
+          if is_2mod_zeq_jz then
+            let m_ok = ops[ip + 1] def fun Mod () = true; fun _ () = false end
+            let z_ok = ops[ip + 2] def fun ZEq () = true; fun _ () = false end
+            let jz_t = ops[ip + 3] def fun JZ t = t; fun _ () = nil end
+            if m_ok and z_ok and jz_t != nil then
+              ensure_d 1
+              let top = dc - 1
+              if w.known top then
+                let ev = ((w.value top) & 1) == 0
+                pop_d_dead ()
+                return next_at (if ev then ip + 4 else jz_t end)
+              end
+              let ox = w.operand top
+              pop_d_dead ()
+              if try_diamond("(" .. ox .. " & 1) == 0", ip + 4, jz_t) then
+                return nil
+              end
+              w.branch("(" .. ox .. " & 1) != 0", pack_pc(jz_t, dc, rc))
+              return next_at (ip + 4)
+            end
+          end
+        end
+
+        -- ── Peephole 2: comparison immediately followed by JZ / JNZ ─────────
+        if ip + 1 < ops.len then
+          let br_kind = ops[ip + 1] def
+            fun JZ t  = [ is_jz = true, target = t ]
+            fun JNZ t = [ is_jz = false, target = t ]
+            fun _ ()   = nil
+          end
+          if br_kind != nil then
+            let is_jz = br_kind.is_jz
+            let tgt = br_kind.target
+
+            -- Binary comparison + JZ/JNZ
+            let bin_cmp = ops[ip] def
+              fun Eq () = [ op = "==", inv = "!=", fn = fun (a, b) do a == b end ]
+              fun Ne () = [ op = "!=", inv = "==", fn = fun (a, b) do a != b end ]
+              fun Lt () = [ op = "<",  inv = ">=", fn = fun (a, b) do a < b end ]
+              fun Gt () = [ op = ">",  inv = "<=", fn = fun (a, b) do a > b end ]
+              fun Le () = [ op = "<=", inv = ">",  fn = fun (a, b) do a <= b end ]
+              fun Ge () = [ op = ">=", inv = "<",  fn = fun (a, b) do a >= b end ]
+              fun _ ()  = nil
+            end
+            if bin_cmp != nil then
+              ensure_d 2
+              let a = dc - 2; let b = dc - 1
+              if w.known a and w.known b then
+                let res = bin_cmp.fn(w.value a, w.value b)
+                pop_d_dead (); pop_d_dead ()
+                let take = if is_jz then not res else res end
+                return next_at (if take then tgt else ip + 2 end)
+              end
+              let oa = w.operand a; let ob = w.operand b
+              let b_known = w.known b
+              let b_val = if b_known then w.value b else 0 end
+              let proves_nn = is_jz and b_known and ((bin_cmp.op == ">" and b_val >= -1) or (bin_cmp.op == ">=" and b_val >= 0))
+              pop_d_dead (); pop_d_dead ()
+              if is_jz then
+                if try_diamond(oa .. " " .. bin_cmp.op .. " " .. ob, ip + 2, tgt) then
+                  return nil
+                end
+                w.branch(oa .. " " .. bin_cmp.inv .. " " .. ob, pack_pc(tgt, dc, rc))
+                if proves_nn then
+                  var k = 0
+                  for k < dc:
+                    if not (w.known k) and w.operand k == oa then w.set_tag(k, "nonneg") end
+                    k = k + 1
+                  end
+                end
+              else
+                w.branch(oa .. " " .. bin_cmp.op .. " " .. ob, pack_pc(tgt, dc, rc))
+              end
+              return next_at (ip + 2)
+            end
+
+            -- Unary zero-comparison + JZ/JNZ
+            let un_cmp = ops[ip] def
+              fun ZEq () = [ op = "==", inv = "!=", fn = fun a do a == 0 end ]
+              fun ZNe () = [ op = "!=", inv = "==", fn = fun a do a != 0 end ]
+              fun ZLt () = [ op = "<",  inv = ">=", fn = fun a do a < 0 end ]
+              fun ZGt () = [ op = ">",  inv = "<=", fn = fun a do a > 0 end ]
+              fun _ ()   = nil
+            end
+            if un_cmp != nil then
+              ensure_d 1
+              let a = dc - 1
+              if w.known a then
+                let res = un_cmp.fn (w.value a)
+                pop_d_dead ()
+                let take = if is_jz then not res else res end
+                return next_at (if take then tgt else ip + 2 end)
+              end
+              let oa = w.operand a
+              pop_d_dead ()
+              if is_jz then
+                if try_diamond(oa .. " " .. un_cmp.op .. " 0", ip + 2, tgt) then
+                  return nil
+                end
+                w.branch(oa .. " " .. un_cmp.inv .. " 0", pack_pc(tgt, dc, rc))
+                if un_cmp.op == ">" then
+                  var k = 0
+                  for k < dc:
+                    if not (w.known k) and w.operand k == oa then w.set_tag(k, "nonneg") end
+                    k = k + 1
+                  end
+                end
+              else
+                w.branch(oa .. " " .. un_cmp.op .. " 0", pack_pc(tgt, dc, rc))
+              end
+              return next_at (ip + 2)
+            end
+          end
+        end
+
+        -- ── General Instruction Translation ─────────────────────────────────
+        ops[ip] def
+          fun Lit k =
+            push_d_const k
+            step_next ()
+          end
+
+          -- Stack shuffles: ZERO emitted code when operands are in cache!
+          fun Dup () =
+            ensure_d 1
+            room_d 1
+            w.move(dc, dc - 1)
+            dc = dc + 1
+            step_next ()
+          end
+          fun Drop () =
+            if dc > 0 then pop_d_dead ()
+            else w.line (emit_ds_ref () .. ":pop ()") end
+            step_next ()
+          end
+          fun Swap () =
+            ensure_d 2
+            w.swap(dc - 1, dc - 2)
+            step_next ()
+          end
+          fun Over () =
+            ensure_d 2
+            room_d 1
+            w.move(dc, dc - 2)
+            dc = dc + 1
+            step_next ()
+          end
+          fun Rot () =
+            ensure_d 3
+            -- a b c -> b c a
+            w.swap(dc - 3, dc - 2)
+            w.swap(dc - 2, dc - 1)
+            step_next ()
+          end
+          fun MRot () =
+            ensure_d 3
+            -- a b c -> c a b
+            w.swap(dc - 2, dc - 1)
+            w.swap(dc - 3, dc - 2)
+            step_next ()
+          end
+          fun Nip () =
+            ensure_d 2
+            w.move(dc - 2, dc - 1)
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Tuck () =
+            ensure_d 2
+            room_d 1
+            -- a b -> b a b
+            w.move(dc, dc - 1)
+            w.move(dc - 1, dc - 2)
+            w.move(dc - 2, dc)
+            dc = dc + 1
+            step_next ()
+          end
+          fun Dup2 () =
+            ensure_d 2
+            room_d 2
+            w.move(dc, dc - 2)
+            w.move(dc + 1, dc - 1)
+            dc = dc + 2
+            step_next ()
+          end
+          fun Drop2 () =
+            if dc >= 2 then pop_d_dead (); pop_d_dead ()
+            else
+              var k = 0
+              for k < 2:
+                if dc > 0 then pop_d_dead () else w.line (emit_ds_ref () .. ":pop ()") end
+                k = k + 1
+              end
+            end
+            step_next ()
+          end
+          fun Swap2 () =
+            ensure_d 4
+            w.swap(dc - 4, dc - 2)
+            w.swap(dc - 3, dc - 1)
+            step_next ()
+          end
+          fun Over2 () =
+            ensure_d 4
+            room_d 2
+            w.move(dc, dc - 4)
+            w.move(dc + 1, dc - 3)
+            dc = dc + 2
+            step_next ()
+          end
+          fun QDup () =
+            ensure_d 1
+            let top = dc - 1
+            if w.known top then
+              if w.value top != 0 then
+                room_d 1
+                w.move(dc, dc - 1)
+                dc = dc + 1
+              end
+              return step_next ()
+            end
+            -- If 0, skip dup (stay at dc); else dup (go to dc + 1)
+            w.branch(w.operand top .. " == 0", pack_pc(ip + 1, dc, rc))
+            room_d 1
+            w.move(dc, dc - 1)
+            dc = dc + 1
+            step_next ()
+          end
+
+          -- Return stack: ZERO emitted code when in g6..g7!
+          fun ToR () =
+            ensure_d 1
+            room_r 1
+            w.move(RBASE + rc, dc - 1)
+            rc = rc + 1
+            pop_d_dead ()
+            step_next ()
+          end
+          fun RFrom () =
+            ensure_r 1
+            room_d 1
+            w.move(dc, RBASE + rc - 1)
+            dc = dc + 1
+            pop_r_dead ()
+            step_next ()
+          end
+          fun RFetch () =
+            ensure_r 1
+            room_d 1
+            w.move(dc, RBASE + rc - 1)
+            dc = dc + 1
+            step_next ()
+          end
+          fun RDrop () =
+            if rc > 0 then pop_r_dead ()
+            else w.line (emit_rs_ref () .. ":pop ()") end
+            step_next ()
+          end
+
+          -- Arithmetic (with constant folding + strength reduction)
+          fun Add () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then
+              w.const(a, w.value a + w.value b)
+            else if w.known b and w.value b == 0 then
+              nil
+            else if w.known a and w.value a == 0 then
+              w.move(a, b)
+            else
+              w.compute_as(a, "int", w.operand a .. " + " .. w.operand b)
+            end end end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Sub () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then
+              w.const(a, w.value a - w.value b)
+            else if w.known b and w.value b == 0 then
+              nil
+            else if w.operand a == w.operand b then
+              w.const(a, 0)
+            else
+              w.compute_as(a, "int", w.operand a .. " - " .. w.operand b)
+            end end end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Mul () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then
+              w.const(a, w.value a * w.value b)
+            else if (w.known b and w.value b == 0) or (w.known a and w.value a == 0) then
+              w.const(a, 0)
+            else if w.known b and w.value b == 1 then
+              nil
+            else if w.known a and w.value a == 1 then
+              w.move(a, b)
+            else
+              let sh_b = if w.known b then pow2_shift (w.value b) else nil end
+              let sh_a = if w.known a then pow2_shift (w.value a) else nil end
+              if sh_b != nil then
+                w.compute_as(a, "int", w.operand a .. " << " .. @.str sh_b)
+              else if sh_a != nil then
+                w.compute_as(a, "int", w.operand b .. " << " .. @.str sh_a)
+              else
+                w.compute_as(a, "int", w.operand a .. " * " .. w.operand b)
+              end end
+            end end end end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Div () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then
+              w.const(a, trunc_div(w.value a, w.value b))
+            else if w.known b and w.value b == 1 then
+              nil
+            else if w.known b and w.value b == 2 and w.tag a == "nonneg" then
+              w.compute_as(a, "nonneg", w.operand a .. " >> 1")
+            else
+              w.compute_as(a, "int", "int (" .. w.operand a .. " / " .. w.operand b .. ")")
+            end end end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Mod () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then
+              w.const(a, w.value a % w.value b)
+            else
+              w.compute_as(a, "int", w.operand a .. " % " .. w.operand b)
+            end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun DivMod () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then
+              let va = w.value a; let vb = w.value b
+              w.const(a, va % vb)
+              w.const(b, trunc_div(va, vb))
+            else
+              let oa = w.operand a; let ob = w.operand b
+              w.compute_as(a, "int", oa .. " % " .. ob)
+              w.compute_as(b, "int", "int (" .. oa .. " / " .. ob .. ")")
+            end
+            step_next ()
+          end
+          fun Neg () =
+            ensure_d 1
+            let a = dc - 1
+            if w.known a then w.const(a, -(w.value a))
+            else w.compute_as(a, "int", "-" .. w.operand a) end
+            step_next ()
+          end
+          fun Abs () =
+            ensure_d 1
+            let a = dc - 1
+            if w.known a then
+              let v = w.value a
+              w.const(a, if v < 0 then -v else v end)
+            else
+              let oa = w.operand a
+              w.compute_as(a, "int", "if " .. oa .. " < 0 then -" .. oa .. " else " .. oa .. " end")
+            end
+            step_next ()
+          end
+          fun Min () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then
+              let va = w.value a; let vb = w.value b
+              w.const(a, if va < vb then va else vb end)
+            else
+              let oa = w.operand a; let ob = w.operand b
+              w.compute_as(a, "int", "if " .. oa .. " < " .. ob .. " then " .. oa .. " else " .. ob .. " end")
+            end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Max () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then
+              let va = w.value a; let vb = w.value b
+              w.const(a, if va > vb then va else vb end)
+            else
+              let oa = w.operand a; let ob = w.operand b
+              w.compute_as(a, "int", "if " .. oa .. " > " .. ob .. " then " .. oa .. " else " .. ob .. " end")
+            end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Inc () =
+            ensure_d 1
+            let a = dc - 1
+            if w.known a then w.const(a, w.value a + 1)
+            else w.compute_as(a, "int", w.operand a .. " + 1") end
+            step_next ()
+          end
+          fun Dec () =
+            ensure_d 1
+            let a = dc - 1
+            if w.known a then w.const(a, w.value a - 1)
+            else w.compute_as(a, "int", w.operand a .. " - 1") end
+            step_next ()
+          end
+          fun TwoMul () =
+            ensure_d 1
+            let a = dc - 1
+            if w.known a then w.const(a, w.value a << 1)
+            else w.compute_as(a, "even", w.operand a .. " << 1") end
+            step_next ()
+          end
+          fun TwoDiv () =
+            ensure_d 1
+            let a = dc - 1
+            if w.known a then w.const(a, arith_shr1 (w.value a))
+            else if w.tag a == "nonneg" then w.compute_as(a, "nonneg", w.operand a .. " >> 1")
+            else
+              let oa = w.operand a
+              w.compute_as(a, "int", "if " .. oa .. " < 0 then (" .. oa .. " >> 1) | " .. @.str (1 << 31) .. " else " .. oa .. " >> 1 end")
+            end end
+            step_next ()
+          end
+
+          -- Bitwise
+          fun And () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, w.value a & w.value b)
+            else w.compute_as(a, "int", w.operand a .. " & " .. w.operand b) end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Or () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, w.value a | w.value b)
+            else w.compute_as(a, "int", w.operand a .. " | " .. w.operand b) end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Xor () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, w.value a ^ w.value b)
+            else w.compute_as(a, "int", w.operand a .. " ^ " .. w.operand b) end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun Invert () =
+            ensure_d 1
+            let a = dc - 1
+            if w.known a then w.const(a, ~(w.value a))
+            else w.compute_as(a, "int", "~" .. w.operand a) end
+            step_next ()
+          end
+          fun LShift () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, w.value a << w.value b)
+            else w.compute_as(a, "int", w.operand a .. " << " .. w.operand b) end
+            pop_d_dead ()
+            step_next ()
+          end
+          fun RShift () =
+            ensure_d 2
+            let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, w.value a >> w.value b)
+            else w.compute_as(a, "int", w.operand a .. " >> " .. w.operand b) end
+            pop_d_dead ()
+            step_next ()
+          end
+
+          -- Materialized comparisons (when not immediately followed by JZ/JNZ)
+          fun Eq () =
+            ensure_d 2; let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, if w.value a == w.value b then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " == " .. w.operand b .. " then -1 else 0 end") end
+            pop_d_dead (); step_next ()
+          end
+          fun Ne () =
+            ensure_d 2; let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, if w.value a != w.value b then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " != " .. w.operand b .. " then -1 else 0 end") end
+            pop_d_dead (); step_next ()
+          end
+          fun Lt () =
+            ensure_d 2; let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, if w.value a < w.value b then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " < " .. w.operand b .. " then -1 else 0 end") end
+            pop_d_dead (); step_next ()
+          end
+          fun Gt () =
+            ensure_d 2; let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, if w.value a > w.value b then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " > " .. w.operand b .. " then -1 else 0 end") end
+            pop_d_dead (); step_next ()
+          end
+          fun Le () =
+            ensure_d 2; let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, if w.value a <= w.value b then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " <= " .. w.operand b .. " then -1 else 0 end") end
+            pop_d_dead (); step_next ()
+          end
+          fun Ge () =
+            ensure_d 2; let a = dc - 2; let b = dc - 1
+            if w.known a and w.known b then w.const(a, if w.value a >= w.value b then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " >= " .. w.operand b .. " then -1 else 0 end") end
+            pop_d_dead (); step_next ()
+          end
+          fun ZEq () =
+            ensure_d 1; let a = dc - 1
+            if w.known a then w.const(a, if w.value a == 0 then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " == 0 then -1 else 0 end") end
+            step_next ()
+          end
+          fun ZNe () =
+            ensure_d 1; let a = dc - 1
+            if w.known a then w.const(a, if w.value a != 0 then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " != 0 then -1 else 0 end") end
+            step_next ()
+          end
+          fun ZLt () =
+            ensure_d 1; let a = dc - 1
+            if w.known a then w.const(a, if w.value a < 0 then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " < 0 then -1 else 0 end") end
+            step_next ()
+          end
+          fun ZGt () =
+            ensure_d 1; let a = dc - 1
+            if w.known a then w.const(a, if w.value a > 0 then -1 else 0 end)
+            else w.compute_as(a, "int", "if " .. w.operand a .. " > 0 then -1 else 0 end") end
+            step_next ()
+          end
+
+          -- Control flow
+          fun Jmp t = next_at t
+          fun LoopBack t = w.exit (pack_pc(t, dc, rc))
+          fun JZ t =
+            ensure_d 1
+            let a = dc - 1
+            if w.known a then
+              let z = w.value a == 0
+              pop_d_dead ()
+              return next_at (if z then t else ip + 1 end)
+            end
+            let oa = w.operand a
+            pop_d_dead ()
+            if try_diamond(oa .. " != 0", ip + 1, t) then return nil end
+            w.branch(oa .. " == 0", pack_pc(t, dc, rc))
+            step_next ()
+          end
+          fun JNZ t =
+            ensure_d 1
+            let a = dc - 1
+            if w.known a then
+              let nz = w.value a != 0
+              pop_d_dead ()
+              return next_at (if nz then t else ip + 1 end)
+            end
+            let oa = w.operand a
+            pop_d_dead ()
+            w.branch(oa .. " != 0", pack_pc(t, dc, rc))
+            step_next ()
+          end
+
+          -- DO .. LOOP (limit in g6, index in g7 — ZERO memory!)
+          fun Do () =
+            ensure_d 2
+            room_r 2
+            -- Data stack: limit (dc-2), index (dc-1) -> Return stack: limit (RBASE), index (RBASE+1)
+            w.move(RBASE + rc, dc - 2)
+            w.move(RBASE + rc + 1, dc - 1)
+            rc = rc + 2
+            pop_d_dead ()
+            pop_d_dead ()
+            -- Break block at loop header so the body's Loop back-edge immediately matches self_key!
+            w.exit (pack_pc(ip + 1, dc, rc))
+          end
+          fun LoopI () =
+            ensure_r 1
+            room_d 1
+            w.move(dc, RBASE + rc - 1)
+            dc = dc + 1
+            step_next ()
+          end
+          fun LoopJ () =
+            -- Outer loop's index sits 2 slots below inner loop's (limit, index), i.e., top of `rs`!
+            -- When rc == 2, outer index is rs[rs.len - 1]; when rc == 1, rs[rs.len - 2]; when rc == 0, rs[rs.len - 3].
+            let rs_ref = emit_rs_ref ()
+            let off = 3 - rc
+            push_d_expr (rs_ref .. "[" .. rs_ref .. ".len - " .. @.str off .. "]")
+            step_next ()
+          end
+          fun Loop t =
+            ensure_r 2
+            let lim_r = RBASE + rc - 2
+            let idx_r = RBASE + rc - 1
+            if w.known idx_r then
+              w.const(idx_r, w.value idx_r + 1)
+            else
+              w.compute_as(idx_r, "int", w.operand idx_r .. " + 1")
+            end
+            if w.known idx_r and w.known lim_r then
+              if w.value idx_r != w.value lim_r then
+                return w.exit (pack_pc(t, dc, rc))
+              else
+                pop_r_dead (); pop_r_dead ()
+                return step_next ()
+              end
+            end
+            w.branch(w.operand idx_r .. " != " .. w.operand lim_r, pack_pc(t, dc, rc))
+            pop_r_dead ()
+            pop_r_dead ()
+            step_next ()
+          end
+          fun PlusLoop t =
+            ensure_d 1
+            ensure_r 2
+            let step_r = dc - 1
+            let lim_r = RBASE + rc - 2
+            let idx_r = RBASE + rc - 1
+            let step_known = w.known step_r
+            let step_val = if step_known then w.value step_r else 0 end
+            let ostep = w.operand step_r
+            pop_d_dead ()
+            if step_known and w.known idx_r then
+              w.const(idx_r, w.value idx_r + step_val)
+            else
+              w.compute_as(idx_r, "int", w.operand idx_r .. " + " .. ostep)
+            end
+            let oidx = w.operand idx_r
+            let olim = w.operand lim_r
+            if step_known then
+              let cond = if step_val >= 0 then oidx .. " < " .. olim else oidx .. " >= " .. olim end
+              w.branch(cond, pack_pc(t, dc, rc))
+            else
+              w.branch("(if " .. ostep .. " >= 0 then " .. oidx .. " < " .. olim .. " else " .. oidx .. " >= " .. olim .. " end)", pack_pc(t, dc, rc))
+            end
+            pop_r_dead ()
+            pop_r_dead ()
+            step_next ()
+          end
+          fun Unloop () =
+            if rc >= 2 then pop_r_dead (); pop_r_dead ()
+            else
+              var k = 0
+              for k < 2:
+                if rc > 0 then pop_r_dead () else w.line (emit_rs_ref () .. ":pop ()") end
+                k = k + 1
+              end
+            end
+            step_next ()
+          end
+          fun Leave t =
+            if rc >= 2 then pop_r_dead (); pop_r_dead ()
+            else
+              var k = 0
+              for k < 2:
+                if rc > 0 then pop_r_dead () else w.line (emit_rs_ref () .. ":pop ()") end
+                k = k + 1
+              end
+            end
+            next_at t
+          end
+
+          -- Linear Memory (`mem`: grow.i32)
+          fun Fetch () =
+            ensure_d 1
+            let a = dc - 1
+            w.compute_as(a, "int", emit_mem_ref () .. "[" .. w.operand a .. "]")
+            step_next ()
+          end
+          fun Store () =
+            ensure_d 2
+            let v = dc - 2; let a = dc - 1
+            w.line (emit_mem_ref () .. "[" .. w.operand a .. "] = " .. w.operand v)
+            pop_d_dead (); pop_d_dead ()
+            step_next ()
+          end
+          fun PlusStore () =
+            ensure_d 2
+            let d = dc - 2; let a = dc - 1
+            let mref = emit_mem_ref ()
+            let oa = w.operand a
+            w.line (mref .. "[" .. oa .. "] = " .. mref .. "[" .. oa .. "] + " .. w.operand d)
+            pop_d_dead (); pop_d_dead ()
+            step_next ()
+          end
+          fun CFetch () =
+            ensure_d 1
+            let a = dc - 1
+            w.compute_as(a, "int", emit_mem_ref () .. "[" .. w.operand a .. "] & 255")
+            step_next ()
+          end
+          fun CStore () =
+            ensure_d 2
+            let v = dc - 2; let a = dc - 1
+            let ov = if w.known v then @.str ((w.value v) & 255) else "(" .. w.operand v .. " & 255)" end
+            w.line (emit_mem_ref () .. "[" .. w.operand a .. "] = " .. ov)
+            pop_d_dead (); pop_d_dead ()
+            step_next ()
+          end
+
+          -- Sub-word calls (native Quartz call stack for direct `(k -- 1)` recursive words!)
+          fun Call wid =
+            let wdef = word_defs[wid]
+            let cell = word_callers[wid]
+            if wdef.direct then
+              let k = wdef.in_k
+              ensure_d k
+              let args_s = string:new
+              var j = 0
+              for j < 8:
+                if j > 0 then args_s:put ", " end
+                if j < k then args_s:put (w.operand (dc - k + j))
+                else args_s:put "0" end
+                j = j + 1
+              end
+              let is_self_entry = self_wid != nil and wid == self_wid and w.entry_pc == pack_pc(0, k, 0)
+              let callee = if is_self_entry then "blk" else w.host cell .. ".f" end
+              let call_expr = callee .. "(" .. args_s .. ")"
+              -- Tail-call directly if followed by Exit or Halt in a direct word!
+              let is_tail_pos = is_direct_word and ip + 1 < ops.len and (ops[ip + 1] def
+                fun Exit () = true
+                fun Halt () = true
+                fun _ ()    = false
+              end)
+              if is_tail_pos then
+                return w.halt call_expr
+              end
+              var p = 0
+              for p < k - 1:
+                pop_d_dead ()
+                p = p + 1
+              end
+              w.compute_as(dc - 1, "int", call_expr)
+            else
+              let cref = w.host cell
+              spill_all_d ()
+              w.line (cref .. ".f(0, 0, 0, 0, 0, 0, 0, 0)")
+            end
+            step_next ()
+          end
+
+          fun Exit () =
+            if is_direct_word then
+              ensure_d 1
+              w.halt (w.operand (dc - 1))
+            else
+              spill_all_d ()
+              w.halt "0"
+            end
+          end
+
+          fun Halt () =
+            if is_direct_word then
+              if dc > 0 then w.halt (w.operand (dc - 1))
+              else w.halt (emit_ds_ref () .. ":pop ()") end
+            else
+              if dc > 0 then w.halt (w.operand (dc - 1))
+              else
+                let dref = emit_ds_ref ()
+                w.halt ("if " .. dref .. ".len > 0 then " .. dref .. "[" .. dref .. ".len - 1] else 0 end")
+              end
+            end
+          end
+        end
+      end)
+    end end
+    m
+  end
+
+  fun make_entry_ctx(m, n_live) =
+    let cx = m.ctx ()
+    var r = 0
+    for r < 8:
+      if r < n_live then
+        cx.tag[r] = "int"
+      else
+        cx.known[r] = 1
+        cx.val[r] = 0
+        cx.tag[r] = "int"
+      end
+      r = r + 1
+    end
+    cx
+  end
+
+  fun compile_with(cfg, src) =
+    let prog = parse_program src
+    let ds = grow.i32 0
+    let rs = grow.i32 0
+    let mem = grow.i32 (if prog.mem_size > 0 then prog.mem_size else 1 end)
+
+    -- Allocate caller cells first so mutually/self-recursive words bind to them
+    let word_callers = @.grow ()
+    let word_machines = @.grow ()
+    var wi = 0
+    for wi < prog.words.len:
+      word_callers:push [ f = nil ]
+      wi = wi + 1
+    end
+
+    wi = 0
+    for wi < prog.words.len:
+      let wdef = prog.words[wi]
+      if wdef.is_rec or wdef.ops.len > 96 then
+        let wm = compile_machine(cfg, wdef.ops, ds, rs, mem, word_callers, prog.words, wdef.direct, wi)
+        word_machines:push wm
+        let cell = word_callers[wi]
+        if wdef.direct then
+          let k = wdef.in_k
+          cell.f = wm.version(pack_pc(0, k, 0), make_entry_ctx(wm, k))
+        else
+          cell.f = wm.version(pack_pc(0, 0, 0), make_entry_ctx(wm, 0))
+        end
+      end
+      wi = wi + 1
+    end
+
+    let main_m = compile_machine(cfg, prog.ops, ds, rs, mem, word_callers, prog.words, false, nil)
+
+    -- Cached entry points per initial stack depth (0..6)
+    let entries = @.grow ()
+    var k = 0
+    for k <= N_DS:
+      entries:push nil
+      k = k + 1
+    end
+
+    fun entry_for depth =
+      var e = entries[depth]
+      if e == nil then
+        e = main_m.version(pack_pc(0, depth, 0), make_entry_ctx(main_m, depth))
+        entries[depth] = e
+      end
+      e
+    end
+
+    fun reset_stacks () =
+      for ds.len > 0 do ds:pop () end
+      for rs.len > 0 do rs:pop () end
+    end
+
+    fun call0 () =
+      reset_stacks ()
+      (entry_for 0)(0, 0, 0, 0, 0, 0, 0, 0)
+    end
+    fun call1 a =
+      reset_stacks ()
+      (entry_for 1)(a, 0, 0, 0, 0, 0, 0, 0)
+    end
+    fun call2(a, b) =
+      reset_stacks ()
+      (entry_for 2)(a, b, 0, 0, 0, 0, 0, 0)
+    end
+    fun call3(a, b, c) =
+      reset_stacks ()
+      (entry_for 3)(a, b, c, 0, 0, 0, 0, 0)
+    end
+
+    fun run args =
+      reset_stacks ()
+      let n = if args.len == nil then 0 else args.len end
+      if n == 0 then return (entry_for 0)(0, 0, 0, 0, 0, 0, 0, 0) end
+      if n == 1 then return (entry_for 1)(args[0], 0, 0, 0, 0, 0, 0, 0) end
+      if n == 2 then return (entry_for 2)(args[0], args[1], 0, 0, 0, 0, 0, 0) end
+      if n == 3 then return (entry_for 3)(args[0], args[1], args[2], 0, 0, 0, 0, 0) end
+      if n == 4 then return (entry_for 4)(args[0], args[1], args[2], args[3], 0, 0, 0, 0) end
+      if n == 5 then return (entry_for 5)(args[0], args[1], args[2], args[3], args[4], 0, 0, 0) end
+      if n == 6 then return (entry_for 6)(args[0], args[1], args[2], args[3], args[4], args[5], 0, 0) end
+      var i = 0
+      for i < n - N_DS:
+        ds:push (args[i])
+        i = i + 1
+      end
+      (entry_for N_DS)(args[n - 6], args[n - 5], args[n - 4], args[n - 3], args[n - 2], args[n - 1], 0, 0)
+    end
+
+    fun show () =
+      main_m.show ()
+      var i = 0
+      for i < word_machines.len:
+        (word_machines[i]).show ()
+        i = i + 1
+      end
+    end
+
+    [
+      call0     = call0,
+      call1     = call1,
+      call2     = call2,
+      call3     = call3,
+      run       = run,
+      interpret = fun args do interpret_prog(prog, args) end,
+      mem       = mem,
+      stats     = main_m.stats,
+      sources   = main_m.sources,
+      order     = main_m.order,
+      machine   = main_m,
+      word_machines = word_machines,
+      show      = show
+    ]
+  end
+
+  -- ── 6. Policy Spine (matching lbbv/core.qz) ────────────────────────────────
+  fun policy_vocab cfg =
+    def
+      cap       = fun (n: int) body do body (policy_vocab [ ..cfg, cap = n ]) end
+      fuse      = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
+      nofuse    = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
+      compile   = fun src do compile_with(cfg, src) end
+      interpret = fun (src, args) do interpret_prog(parse_program src, args) end
+    end
+  end
+
+  policy_vocab [ cap = 4, fuse = 16 ]
+end
+
+let forth_jit = forth_jit_module ()

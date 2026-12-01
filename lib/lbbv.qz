@@ -1,0 +1,9 @@
+-- lib/lbbv.qz — Re-export of the layered LBBV Language & VM Toolkit (`lbbv/`)
+--
+-- See `lbbv/LBBV.md` for architecture and VM design patterns:
+--   * `lbbv` / `lbbv.core` — Core Lazy Basic Block Versioning engine (`lbbv/core.qz`)
+--   * `lbbv.peg`  (`qpeg`) — LPeg-style PEG Parsing VM (`lbbv/peg.qz`)
+--   * `lbbv.tree`          — Generic structured-AST LBBV runner & tree-walker (`lbbv/tree.qz`)
+--   * `lbbv.kit`           — Reusable speculative typing, indirect dispatch & UID helpers (`lbbv/kit.qz`)
+
+import lbbv.lbbv

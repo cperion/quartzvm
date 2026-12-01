@@ -94,7 +94,6 @@ uint32_t class_of_meta(ObjTable *meta);
 void ffi_trace(void (*visit)(Val));
 void ffi_thread_destroy(void);
 int ffi_parse_clayout_c(const char *spec, uint32_t *out_shape, uint8_t *out_types, uint32_t *out_offs, uint32_t *out_nf, int max_fields);
-Val vm_cstruct_call(ObjActor *act, Val msg, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 int cstruct_get_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, GcRoots *roots, Val *out);
 int cstruct_set_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, Val v);
 Val cstruct_elem_get(ObjGrow *g, int32_t idx, GcRoots *roots);
@@ -335,109 +334,6 @@ int ffi_parse_clayout_c(const char *spec, uint32_t *out_shape, uint8_t *out_type
     out_nf[0] = nf;
   }
   return 0;
-}
-
-Val vm_cstruct_call(ObjActor *act, Val msg, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
-  GcRoots r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
-  CStructSpec *csv = (CStructSpec *)act->state;
-  Val mv = msg;
-  GcRoots *rv = (regs != NULL) ? &r : (GcRoots *)NULL;
-  if (!(IS_PTR(mv) && (((ObjHeader *)AS_PTR(mv))->type == OBJ_TABLE))) {
-    vm_error("actor: C struct actor expects a table message");
-  }
-  ObjTable *t = (ObjTable *)AS_PTR(mv);
-  uint8_t in_buf[256];
-  uint8_t out_buf[256];
-  memset(in_buf, 0, (size_t)csv->in_lay.total_size);
-  memset(out_buf, 0, (size_t)csv->out_lay.total_size);
-  bool fast = t->h.aux == csv->in_lay.shape;
-  for (uint32_t i = (uint32_t)0; i < csv->in_lay.nfields; i++) {
-    Val fv = fast ? ((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE]) : table_get(t, csv->in_lay.syms[i]);
-    if (csv->in_lay.types[i] == (uint8_t)'i') {
-      int32_t iv = IS_INT(fv) ? AS_INT(fv) : (int32_t)val_todbl(fv);
-      memcpy(in_buf + csv->in_lay.offs[i], &iv, 4);
-    } else {
-      double dv = val_todbl(fv);
-      memcpy(in_buf + csv->in_lay.offs[i], &dv, 8);
-    }
-  }
-  csv->fn(in_buf, out_buf);
-  Val res = V_NIL;
-  if (csv->out_lay.nfields != 0) {
-    ObjTable *t_1 = (ObjTable *)gc_alloc(TABLE_SIZE, rv);
-    OBJ_INIT(&t_1->h, (uint8_t)OBJ_TABLE, (uint32_t)(uint32_t)0);
-    t_1->ext = NULL;
-    for (int i = 0; i < (int)TABLE_INLINE; i++) {
-      t_1->slot[i] = V_NIL;
-    }
-    Val tv = MKPTR(t_1);
-    GcRoots rt = { .regs = &tv, .mask = 1, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
-    if (rv != NULL) {
-      GcRoots *rp = &rt;
-      gc_push_roots(rp);
-      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
-      t_unwind = &unw;
-      if (csv->out_lay.nfields > TABLE_INLINE) {
-        uint32_t ec = csv->out_lay.nfields - TABLE_INLINE;
-        ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ec), rv);
-        OBJ_INIT(&a->h, (uint8_t)OBJ_ARRAY, (uint32_t)ec);
-        for (uint32_t i = (uint32_t)0; i < ec; i++) {
-          a->v[i] = V_NIL;
-        }
-        t_1->ext = a;
-      }
-      for (uint32_t i = (uint32_t)0; i < csv->out_lay.nfields; i++) {
-        Val fv = V_NIL;
-        if (csv->out_lay.types[i] == (uint8_t)'i') {
-          int32_t iv = 0;
-          memcpy(&iv, out_buf + csv->out_lay.offs[i], 4);
-          fv = MKINT((int32_t)iv);
-        } else {
-          double dv = 0.0;
-          memcpy(&dv, out_buf + csv->out_lay.offs[i], 8);
-          fv = val_mkdbl(dv);
-        }
-        if (i < TABLE_INLINE) {
-          t_1->slot[i] = fv;
-        } else {
-          t_1->ext->v[i - TABLE_INLINE] = fv;
-        }
-      }
-      t_1->h.aux = csv->out_lay.shape;
-      t_unwind = unw.prev;
-      gc_pop_roots();
-    } else {
-      if (csv->out_lay.nfields > TABLE_INLINE) {
-        uint32_t ec = csv->out_lay.nfields - TABLE_INLINE;
-        ObjArray *a = (ObjArray *)gc_alloc((uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ec), NULL);
-        OBJ_INIT(&a->h, (uint8_t)OBJ_ARRAY, (uint32_t)ec);
-        for (uint32_t i = (uint32_t)0; i < ec; i++) {
-          a->v[i] = V_NIL;
-        }
-        t_1->ext = a;
-      }
-      for (uint32_t i = (uint32_t)0; i < csv->out_lay.nfields; i++) {
-        Val fv = V_NIL;
-        if (csv->out_lay.types[i] == (uint8_t)'i') {
-          int32_t iv = 0;
-          memcpy(&iv, out_buf + csv->out_lay.offs[i], 4);
-          fv = MKINT((int32_t)iv);
-        } else {
-          double dv = 0.0;
-          memcpy(&dv, out_buf + csv->out_lay.offs[i], 8);
-          fv = val_mkdbl(dv);
-        }
-        if (i < TABLE_INLINE) {
-          t_1->slot[i] = fv;
-        } else {
-          t_1->ext->v[i - TABLE_INLINE] = fv;
-        }
-      }
-      t_1->h.aux = csv->out_lay.shape;
-    }
-    res = tv;
-  }
-  return res;
 }
 
 int cstruct_get_field(ObjGrow *g, CStructMeta *cs, uint32_t sym, GcRoots *roots, Val *out) {

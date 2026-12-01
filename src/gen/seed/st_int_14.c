@@ -2391,7 +2391,7 @@ Val VM_CC ih_STORE_FP_IMM2(VM_IARGS) {
 #define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 #define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 Val VM_CC ih_BOX_INT_RET(VM_IARGS) {
-  r0 = V_INTBASE | (uint32_t)r0; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = V_INTBASE | (uint32_t)r0; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -2426,37 +2426,37 @@ Val VM_CC ih_BOX_INT_RET(VM_IARGS) {
 #define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 #define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 Val VM_CC ih_MOV_RR_RET__r0(VM_IARGS) {
-  r0 = r0; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r0; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__r1(VM_IARGS) {
-  r0 = r1; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r1; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__r2(VM_IARGS) {
-  r0 = r2; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r2; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__r3(VM_IARGS) {
-  r0 = r3; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r3; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__r4(VM_IARGS) {
-  r0 = r4; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r4; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__r5(VM_IARGS) {
-  r0 = r5; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r5; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__r6(VM_IARGS) {
-  r0 = r6; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = r6; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__r7(VM_IARGS) {
-  r0 = g_r7; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = g_r7; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__t0(VM_IARGS) {
-  r0 = t0; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = t0; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__t1(VM_IARGS) {
-  r0 = t1; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = t1; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_MOV_RR_RET__t2(VM_IARGS) {
-  r0 = t2; g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = t2; g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 #undef TARGET_ADDR
 #undef NEXT
@@ -2491,28 +2491,28 @@ Val VM_CC ih_MOV_RR_RET__t2(VM_IARGS) {
 #define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 #define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 Val VM_CC ih_F2G_RET__f0(VM_IARGS) {
-  r0 = DBITS(f0); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f0); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_F2G_RET__f1(VM_IARGS) {
-  r0 = DBITS(f1); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f1); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_F2G_RET__f2(VM_IARGS) {
-  r0 = DBITS(f2); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f2); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_F2G_RET__f3(VM_IARGS) {
-  r0 = DBITS(f3); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f3); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_F2G_RET__f4(VM_IARGS) {
-  r0 = DBITS(f4); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f4); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_F2G_RET__f5(VM_IARGS) {
-  r0 = DBITS(f5); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f5); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_F2G_RET__f6(VM_IARGS) {
-  r0 = DBITS(f6); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f6); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 Val VM_CC ih_F2G_RET__f7(VM_IARGS) {
-  r0 = DBITS(f7); g_vm.cf = g_vm.cf - 1; return r0;
+  r0 = DBITS(f7); g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;
 }
 #undef TARGET_ADDR
 #undef NEXT

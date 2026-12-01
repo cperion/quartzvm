@@ -23,7 +23,6 @@ c.unit grow_mod = do
   export var (ptr ObjTable) g_grow_ns     = null
   var (ptr Proto) g_grow_step_p           = null
   var (ptr Proto) g_grow_iter_p           = null
-  var pthread_mutex_t g_iter_mu           = PTHREAD_MUTEX_INITIALIZER
 
   -- Curried generation-time helpers
   fun with_val_root val_expr roots body = c.within do
@@ -772,7 +771,7 @@ c.unit grow_mod = do
   -- ==========================================================================
   export fun grow_iter_proto(): ptr Proto =
     if g_grow_iter_p != null then return g_grow_iter_p end
-    with_lock (ref g_iter_mu):
+    with_asm_lock:
       if g_grow_iter_p == null then
         with_immortal:
           let sf = asm_fn_open("@grow_step", 1, 1, 0, 0)

@@ -1,0 +1,57 @@
+-- t117_vararg_spread_peek.qz — Regression test for `spread_vargs` before callee peek/bail:
+--   1. Varargs closure calling `@loadstring`, patching its own cell, then forwarding `t(xs...)`
+--   2. Polymorphic dynamic callee bailout (`GUARD_PROTO` failing across distinct closures & `@call` table)
+--   3. Leading fixed args + spread (`t(10, xs...)`) and `meta` / `cfunc` targets
+
+let SRC1 = "fun four(a, b, c, d) = a + b * 10 + c * 100 + d * 1000\nfour\n"
+let SRC2 = "fun sum4(a, b, c, d) = a + b + c + d\nsum4\n"
+
+fun compile_one src = (@loadstring(src, "cf")) ()
+
+-- 1. Exact repro: cell patch + @loadstring + varargs spread
+let c2 = [ f = nil ]
+c2.f = fun (xs...) do
+  let t = compile_one SRC1
+  c2.f = t
+  t(xs...)
+end
+print ("cell_patch:" .. str (c2.f(1, 2, 3, 4)) .. ":" .. str (c2.f(5, 6, 7, 8)))
+
+-- 2. Polymorphic bailout on `t(xs...)` across two closures + a `@call` hook table
+meta Callable = def
+  fun @call(self, a, b, c, d) = self.bias + a * 2 + b * 3 + c * 4 + d * 5
+end
+
+let f1 = compile_one SRC1
+let f2 = compile_one SRC2
+let f3 = Callable [ bias = 100 ]
+let fns = [ f1, f2, f3, f1, f2, f3 ]
+
+fun dispatch_spread(i, xs...) =
+  let t = fns[i]
+  t(xs...)
+end
+
+var out = ""
+var i = 0
+for i < fns.len do
+  if i > 0 then out = out .. "," end
+  out = out .. str (dispatch_spread(i, 1, 2, 3, 4))
+  i = i + 1
+end
+print ("poly:" .. out)
+
+-- 3. Leading fixed argument + spread + polymorphic callee
+fun dispatch_fixed(i, xs...) =
+  let t = fns[i]
+  t(10, xs...)
+end
+print ("fixed:" .. str (dispatch_fixed(0, 2, 3, 4)) .. "," .. str (dispatch_fixed(1, 2, 3, 4)) .. "," .. str (dispatch_fixed(2, 2, 3, 4)))
+
+-- 4. `meta` attachment & `cfunc` via spread
+meta Box = def
+  fun val self = self.x
+end
+fun wrap_box(xs...) = Box(xs...)
+let b = wrap_box [ x = 77 ]
+print ("meta_spread:" .. (b is Box) .. ":" .. b:val)

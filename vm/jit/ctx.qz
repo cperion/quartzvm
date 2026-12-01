@@ -1,8 +1,5 @@
--- vm/jit/ctx.qz — JIT Types, Stencil/RT Bindings, Unified `JitCtx` & Arena Metadata
---
--- Holds all stencil/hole descriptors, abstract `Slot`/`JitState` types, `VMap`
--- (`hash_map`), `MetaChunks`/`InlineSpans`/`ProfRecs` (`grow_vec`), embedded
--- `stencils.bin`, `FHOME[11]`, and inline-span helpers.
+-- vm/jit/ctx.qz — Unified JIT Types (`Fact`, `VVal`, `PhysReg`, `VEntry`, `TraceOp`),
+-- Stencil Bindings & `JitCtx`
 
 import lib.c
 import lib.c_arena
@@ -31,15 +28,37 @@ fun emit_ctx () = c.within do
   fun any_site acc sym i = if i == SITES.len then acc else any_site (acc or sym == c.name (SITES[i].sym)) sym (i + 1) end
   fun is_site sym = any_site (sym == c.name (SITES[0].sym)) sym 1
 
-  enum SlotKind = [ K_DEAD = 0, K_DYN = 1, K_TYPED = 2, K_SHAPE = 3, K_CLOSURE = 4, K_CONST = 5, K_VOBJ = 6, K_ALIAS = 7, K_VVIEW = 8 ]
+  enum FactKind = [ FK_ANY = 0, FK_TYPED = 1, FK_SHAPE = 2, FK_CLOSURE = 3 ]
+  enum LocKind  = [ LOC_DEAD = 0, LOC_CONST = 1, LOC_VOBJ = 2, LOC_REG = 3, LOC_VVIEW = 4, LOC_FP = 5, LOC_RET = 6 ]
   enum RepKind  = [ REP_BOX = 0, REP_INT = 1, REP_PTR = 2, REP_F = 3 ]
-  -- a virtual object (K_VOBJ): a closure not allocated yet, or a variadic argument list not packed yet
   enum VObjKind = [ VK_CLO = 0, VK_LIST = 1 ]
   enum StubKind = [
     SK_EDGE = 0, SK_PEEK = 1, SK_OVERFLOW = 2, SK_RETURN = 3, SK_ENTRY = 4,
     SK_ERR_CALL = 5, SK_ERR_ARITY = 6, SK_ERR_TYPE = 7, SK_ERR_BOUNDS = 8, SK_ERR_STACK = 9, SK_ERR_HOLE = 10
   ]
+  enum TraceKind = [
+    TK_OTHER = 0,
+    TK_MOV_RR = 1, TK_FMOV = 2, TK_MOV_IMM = 3, TK_FMOV_IMM = 4,
+    TK_UNBOX_PTR = 5, TK_GUARD_INT = 6, TK_GUARD_GROW = 7, TK_GUARD_SHAPE = 8,
+    TK_GROW_LEN = 9, TK_STORE_FP = 10, TK_STORE_FP_F = 11, TK_STORE_FP_IMM = 12,
+    TK_LOAD_FP = 13, TK_LOAD_FP2 = 14, TK_LOAD_FP_F = 15,
+    TK_G2F = 16, TK_MOV_RR_G2F = 17, TK_F2G = 18,
+    TK_BGE_RR = 19, TK_BGE_RI = 20,
+    TK_GROW_GET_F64 = 21, TK_GROW_GET_I32 = 22, TK_GROW_GET_U8 = 23,
+    TK_GROW_SET_F64 = 24, TK_GROW_SET_I32 = 25, TK_GROW_SET_U8 = 26,
+    TK_GROW_SET_I32_K = 27, TK_GROW_SET_U8_K = 28,
+    TK_FADD = 29, TK_FSUB = 30, TK_FMUL = 31, TK_FDIV = 32,
+    TK_FADD_K = 33, TK_FSUB_K = 34, TK_FMUL_K = 35, TK_FDIV_K = 36, TK_FNEG = 37,
+    TK_IADD = 38, TK_ISUB = 39, TK_IMUL = 40,
+    TK_IWADD = 41, TK_IWSUB = 42, TK_IWMUL = 43,
+    TK_IBAND = 44, TK_IBOR = 45, TK_IBXOR = 46,
+    TK_IADD_K = 47, TK_ISUB_K = 48, TK_IMUL_K = 49,
+    TK_IWADD_K = 50, TK_IWSUB_K = 51, TK_IWMUL_K = 52,
+    TK_IBAND_K = 53, TK_IBOR_K = 54, TK_IBXOR_K = 55,
+    TK_ISHL_K = 56, TK_ISHR_K = 57
+  ]
 
+  define VF_FRESH         = 1
   define CAP              = 255
   define MAX_INLINE_WORDS = 256
   define NLOC             = 64
@@ -51,6 +70,7 @@ fun emit_ctx () = c.within do
   define UBUF_CAP         = 8
   define UBUF_SLOTS       = 64
   define MAX_INLINE_DEPTH = 8
+  define MAX_TAIL_HOPS    = 4
   define MAX_SELF_INLINE  = 4
   define IVER_BITS        = 16
   define VREC_CAP         = 64
@@ -61,33 +81,59 @@ fun emit_ctx () = c.within do
     resolves = u64, generic = u64, inplace = u64, capped = u64, words = u64,
     ns = u64, splits = u64, vobj_new = u64, vobj_mat = u64, fused = u64, vec_loops = u64
   ]
-  union SlotVal = [ val = Val, shape = u32 ]
-  struct Slot = [ kind = u8, tag = u8, src = u8, rep = u8, fresh = u8, sloc = u8, u = SlotVal ]
-  static_assert(sizeof Slot == 16, "Slot should be 16 bytes")
 
-  struct VObj = [ proto_id = u16, n = u8, used = u8, kind = u8, stk = u8, el = arr Slot 8 ]
+  struct Fact = [ kind = u8, tag = u8, _pad = u16, aux = u32 ]
+  static_assert(sizeof Fact == 8, "Fact should be 8 bytes")
+
+  struct VVal = [ loc = u8, reg = u8, fp_slot = u8, flags = u8, _pad = u32, fact = Fact, kval = Val ]
+  static_assert(sizeof VVal == 24, "VVal should be 24 bytes")
+
+  struct PhysReg = [ rep = u8, refs = u8, sloc = u8, _pad = u8 ]
+  static_assert(sizeof PhysReg == 4, "PhysReg should be 4 bytes")
+
+  struct MoveItem = [ dst = u8, rep = u8, want_box = u8, _pad = u8, val = VVal ]
+
+  struct VObj = [ proto_id = u16, n = u8, used = u8, kind = u8, stk = u8, el = arr VVal 8 ]
   struct KShape = [ obj = u64, shape = u32 ]
+
   struct IFrame = [
-    ret_pc = u32, call_pc = u32, proto = ptr Proto, bias = u8, clo_slot = u8, vspill = u8,
-    clo_vobj = i8, ret_dst = i8, ret_depth = u8,
-    smask = u8, vmask = u8, sslot = arr u8 8, home = arr u8 8, clo_const = Val,
-    loc = arr Slot 16, saved = arr Slot 8
+    ret_pc = u32, call_pc = u32, proto = ptr Proto,
+    bias = u8, vspill = u8, ret_dst = i8, ret_depth = u8,
+    tail_hops = u8,
+    clo = VVal,
+    saved = arr VVal 8,
+    loc = arr VVal 16
   ]
+
   struct JitState = [
-    s = arr Slot 11, v = arr Slot 8, ret = arr Slot 8,
-    home = arr u8 8,
+    phys = arr PhysReg 11,
+    v = arr VVal 11,
+    clo = VVal,
+    ret = arr VVal 8,
     depth = u8, idepth = u8, bias = u8, vspill = u8,
-    entry = u8, clo_slot = u8, nksh = u8, nvobjs = u8,
-    clo_vobj = i8, last_nrets = i8,
-    ksh = arr KShape 8, clo_const = Val, proto = ptr Proto, pc = u32,
-    loc = arr Slot 64,
-    vobjs = arr VObj 8, istack = arr IFrame 8
+    entry = u8, nksh = u8, nvobjs = u8, last_nrets = i8,
+    ksh = arr KShape 8,
+    proto = ptr Proto, pc = u32,
+    loc = arr VVal 64,
+    vobjs = arr VObj 8,
+    istack = arr IFrame 8
   ]
+
+  struct VEntry = [
+    code   = ptr u8,
+    proto  = ptr Proto,
+    pc     = u32,
+    idepth = u8,
+    snap   = arr u8 1
+  ]
+
   struct StubInfo = [
-    kind = u8, nsites = u8, aux = u8, aux2 = u8,
+    kind = u8, nsites = u8, aux = u8, aux2 = u8, has_js = u8,
     code = ptr u8, result = ptr u8, site0 = Site, more_sites = ptr Site,
-    entry_proto = ptr Proto, aux_val = Val, vhead = ptr void, js = JitState
+    entry_proto = ptr Proto, proto = ptr Proto, pc = u32, aux_val = Val,
+    vhead = ptr void, snap = arr u8 1
   ]
+
   fun pending_fields () =
     let fs = [ [ name = "id", val = int ], [ name = "pc", val = u32 ], [ name = "hv", val = arr u64 9 ] ]
     for k in SITES do fs:push [ name = k.stub, val = ptr StubInfo ] end
@@ -95,6 +141,12 @@ fun emit_ctx () = c.within do
     fs
   end
   struct PendingOp = pending_fields ()
+
+  struct TraceOp = [
+    kind = u8, dst = i8, a = i8, b = i8, _pad = u32,
+    imm = u64, imm2 = u64
+  ]
+
   struct VHead = [
     addr = ptr u8,
     head_stub = ptr void,
@@ -104,13 +156,19 @@ fun emit_ctx () = c.within do
     end_k = i32,
     done = u8,
     nhops = u8,
-    hops = arr PendingOp 12
+    hops = arr TraceOp 12
   ]
+
   struct Ctx = [
-    js = ptr JitState, peek = ptr (const Val), force_dbl = int,
-    pre = JitState, bail = ptr StubInfo, ovf = ptr StubInfo,
+    js = ptr JitState,
+    peek = ptr (const Val),
+    peek_fp = ptr (const Val),
+    peek_fregs = ptr (const f64),
+    force_dbl = int,
+    bail = ptr StubInfo,
     ended = int, jumped = int, block_start = int
   ]
+
   struct CodeSpan = [ lo = uintptr, hi = uintptr, n = u8, frames = arr FrameLoc 9 ]
   struct ProfRec = [
     ip = ptr (const u64), next_ip = ptr (const u64), id = int, prev_idx = i32,
@@ -121,10 +179,17 @@ fun emit_ctx () = c.within do
   struct VKey = [ p = ptr (const u8), len = u16, hash = u32 ]
   hash_map VMap = [
     key  = VKey,
-    val  = ptr u8,
+    val  = ptr VEntry,
     hash = fun k do k.hash end,
     eq   = fun a b do a.hash == b.hash and a.len == b.len and memcmp(a.p, b.p, usize (a.len)) == 0 end
   ]
+  hash_map HdrMap = [
+    key  = u64,
+    val  = ptr VEntry,
+    hash = fun k do u32 (k ^ (k >> 32)) end,
+    eq   = fun a b do a == b end
+  ]
+
   grow_vec MetaChunks = ptr u8
   grow_vec CodeSpans  = CodeSpan
   grow_vec ProfRecs   = ProfRec
@@ -163,21 +228,22 @@ fun emit_ctx () = c.within do
     meta_cur = ptr u8, meta_end = ptr u8,
     meta_chunks = MetaChunks,
     vmap = VMap,
+    hdrmap = HdrMap,
     vcache_ptr = ptr (const JitState),
     vcache_hash = u64, vcache_len = usize,
     vcache_buf = arr u8 8192,
+    pack_buf = arr u8 8192,
     iver = arr u8 65536,
     prof_next_leader = int,
     code_base = ptr u8, code_cur = ptr u8, code_end = ptr u8,
     stub_base = ptr u8, stub_cur = ptr u8, stub_end = ptr u8,
     ecur = ptr (ptr u8), eend = ptr (ptr u8),
-    dry = int, dry_writes = u32,
     micro_int_cur = ptr u8, micro_int_end = ptr u8,
     sites = arr Site 16, nsites = int,
     main_tls_base = uintptr,
     ubuf = arr PendingOp 64, uhead = int, unbuf = int,
-    edge_live = u8, edge_llive = u64, edge_rlive = u8,
     code_spans = CodeSpans,
+    stub_spans = CodeSpans,       -- the same, for code emitted into the stub area (append-only, sorted)
     cur_pc = u32,
     cur_frames_n = u8, cur_frames_skip_top = u8, cur_frames = arr FrameLoc 9,
     err_frames_n = u8, err_frames = arr FrameLoc 9,
@@ -189,27 +255,35 @@ fun emit_ctx () = c.within do
     has_avx2 = int,
     vh_pend_active = int, vh_pend_nops = int, vh_pend_addr = ptr u8, vh_pend_stub = ptr StubInfo,
     vh_pend_js = JitState,
-    vh_pend_ops = arr PendingOp 12,
+    vh_pend_ops = arr TraceOp 12,
     vrec_active = int, vrec_ok = int, vrec_n = int, vrec_vh = ptr VHead, vrec_wait_stub = ptr StubInfo,
-    vrec = arr PendingOp 64,
+    vrec = arr TraceOp 64,
     vec_entry = ptr u8
   ]
 
   var pthread_mutex_t g_jit_mu = PTHREAD_MUTEX_INITIALIZER
   var JitCtx g_jit = zero
 
+  -- Invalidate both `bail` and `peek` whenever hardware state (GPR/XMM/fp) is mutated.
+  fun touch_state cx = c.within do
+    let cp = (ptr Ctx) cx
+    if cp != null then
+      cp.bail = null; cp.peek = null; cp.peek_fp = null; cp.peek_fregs = null
+    end
+    nil
+  end
+
   fun jit_ctx_ensure () = c.within do
     if g_jit.inited == 0 then
       g_jit.inited = 1
       g_jit.meta_chunks.stk    = i32 (-1)
       g_jit.vmap.entries.stk   = i32 (-1)
+      g_jit.hdrmap.entries.stk = i32 (-1)
       g_jit.code_spans.stk     = i32 (-1)
+      g_jit.stub_spans.stk     = i32 (-1)
       g_jit.prof_recs.stk      = i32 (-1)
       g_jit.ecur               = ref (g_jit.code_cur)
       g_jit.eend               = ref (g_jit.code_end)
-      g_jit.edge_live          = u8 255
-      g_jit.edge_llive         = lit(u64, "~0ULL")
-      g_jit.edge_rlive         = u8 255
       g_jit.prof_last_idx      = i32 (-1)
     end
     nil
@@ -218,7 +292,8 @@ fun emit_ctx () = c.within do
   use [
     TARGET = TARGET, BAIL = BAIL, BAIL2 = BAIL2, SITES = SITES,
     any_site = any_site, is_site = is_site,
-    st_desc = st_desc, st_holes = st_holes, rt_addr = rt_addr
+    st_desc = st_desc, st_holes = st_holes, rt_addr = rt_addr,
+    touch_state = touch_state
   ]
 
   noreturn static fun fatal(m: cstr): void =
@@ -289,14 +364,15 @@ fun emit_ctx () = c.within do
     nil
   end
 
-  fun code_span_record(lo, hi) = c.within do
+  -- record [lo, hi) as compiled for the current frames, in `spans` (code_spans or stub_spans)
+  fun span_record_in(spans, lo, hi) = c.within do
     let lov = lo; let hiv = hi
     jit_ctx_ensure ()
     let skip = select(g_jit.cur_frames_skip_top != u8 0 and g_jit.cur_frames_n > u8 1, u8 1, u8 0)
     let nf = g_jit.cur_frames_n - skip
     var int merged = 0
-    if g_jit.code_spans.len > i32 0 then
-      let prev = ref (g_jit.code_spans.data[g_jit.code_spans.len - i32 1])
+    if spans.len > i32 0 then
+      let prev = ref (spans.data[spans.len - i32 1])
       if prev.hi == lov and prev.n == nf then
         var int ok = 1
         for i in range(u8 0, nf) do
@@ -311,10 +387,13 @@ fun emit_ctx () = c.within do
       var CodeSpan sp = zero
       sp.lo = lov; sp.hi = hiv; sp.n = nf
       for i in range(u8 0, nf) do sp.frames[i] = g_jit.cur_frames[skip + i] end
-      g_jit.code_spans:push sp
+      spans:push sp
     end
     nil
   end
+
+  fun code_span_record(lo, hi) = c.within do span_record_in(g_jit.code_spans, lo, hi) end
+  fun stub_span_record(lo, hi) = c.within do span_record_in(g_jit.stub_spans, lo, hi) end
 
   fun code_span_rewind pc = c.within do
     let pcv = pc
@@ -330,6 +409,7 @@ fun emit_ctx () = c.within do
   use [
     copy_frames_to = copy_frames_to,
     jit_ctx_ensure = jit_ctx_ensure, nsnow = nsnow, tls_base = tls_base, jit_alloc = jit_alloc,
-    code_span_sync = code_span_sync, code_span_record = code_span_record, code_span_rewind = code_span_rewind
+    code_span_sync = code_span_sync, code_span_record = code_span_record, code_span_rewind = code_span_rewind,
+    stub_span_record = stub_span_record
   ]
 end

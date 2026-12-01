@@ -5,6 +5,7 @@
 
 import lib.c
 import vm.spec.abi
+import vm.spec.op_spec
 import vm.gen.semantics
 
 let T_VAL = ABI.T_VAL
@@ -43,15 +44,7 @@ let JIT_GLOBALS = [
   [ "str_at_ne",   ABI.T_BuiltinFn ]
 ]
 
--- Builtins the JIT lowers inline once a call resolves to them (a constant callee, or a method found through the
--- receiver's class) and each argument is what its row says: `any`, `int`, or `u8grow` (a byte string / buffer).
--- `ret`: the call's value (`nil`, or `arg0` for a builtin returning its first argument); `lower`: a lowering in
--- vm/jit/ops.qz (INTRINSIC_LOWERINGS). A builtin not listed is called.
-let INTRINSICS = [
-  [ fn = "gb_push_fn",        args = [ "any", "any" ],       ret = "nil",  lower = "push" ],
-  [ fn = "io_append_byte_fn", args = [ "u8grow", "int" ],    ret = "arg0", lower = "push" ],
-  [ fn = "io_append_fn",      args = [ "u8grow", "u8grow" ], ret = "arg0", lower = "append_u8" ]
-]
+let INTRINSICS = OP_SPEC.INTRINSICS
 for i in INTRINSICS do JIT_GLOBALS:push [ i.fn, ABI.T_BuiltinFn ] end
 for g in JIT_GLOBALS do jbind (g[0]) (c.ext_var(g[0], g[1])) end
 
@@ -114,13 +107,13 @@ fun UVGG b d a x         = b + (d * NREGS_I + a) * NREGS_I + x
 fun FBIT k               = c.lit(c.u32, "1u") << (c.lit(c.int, "16") + k)
 fun TOS js p             = c.lit(c.int, "REG_T0") + c.int (js.depth) - 1 - p
 
-fun is_eternal_shape s =
-  c.int (s.tag) == c.lit(c.int, "TG_ACTOR") or
-  (c.int (s.tag) == c.lit(c.int, "TG_GROW") and
-    ((s.u.shape & c.u32 255) == c.lit(c.u32, "GK_RAW") or (s.u.shape & c.u32 255) == c.lit(c.u32, "GK_CARRAY")))
+fun is_eternal_shape f =
+  c.int (f.tag) == c.lit(c.int, "TG_ACTOR") or
+  (c.int (f.tag) == c.lit(c.int, "TG_GROW") and
+    ((f.aux & c.u32 255) == c.lit(c.u32, "GK_RAW") or (f.aux & c.u32 255) == c.lit(c.u32, "GK_CARRAY")))
 end
-fun is_mut_shape s =
-  c.int (s.kind) == c.lit(c.int, "K_SHAPE") and not (is_eternal_shape s)
+fun is_mut_shape f =
+  c.int (f.kind) == c.lit(c.int, "FK_SHAPE") and not (is_eternal_shape f)
 end
 
 -- Staged representation-aware store switch
@@ -297,6 +290,7 @@ fun fu_encode p =
   if c.is_nil e then fu_op (p.op) else fu_op (p.op) + e end
 end
 fun fu_finish r w o =
+  c.within do memset(o, 0, sizeof PendingOp) end
   o.id = fu_encode (r.out)
   if r.hv != nil then
     for f in @.fields (r.hv) do o.hv[c.name ("H_" .. f.name)] = w[f.val.i].hv[c.name ("H_" .. f.val.h)] end
@@ -435,6 +429,104 @@ let FUSION = fusion_rules do
   rule(fun (a, b, s, d) do [ match = [ ufff("XADD_FFF", a, b, s), ugf("F2G", d, a) ], out = ugfff("XADD_FFF_F2G", d, a, b, s) ] end)
 end
 
+-- ============================================================================
+-- Declarative `TraceOp` Decoder for Loop Vectorizer (`vm/jit/vec.qz`)
+-- ============================================================================
+let TRACE_OPS = [
+  [ op = "MOV_RR",         shape = "u2",   kind = "TK_MOV_RR",         imm = nil   ],
+  [ op = "MOV_RR_JMP",     shape = "u2",   kind = "TK_MOV_RR",         imm = nil   ],
+  [ op = "FMOV",           shape = "uff",  kind = "TK_FMOV",           imm = nil   ],
+  [ op = "MOV_IMM",        shape = "u1",   kind = "TK_MOV_IMM",        imm = "K64" ],
+  [ op = "FMOV_IMM",       shape = "u1f",  kind = "TK_FMOV_IMM",       imm = "K64" ],
+  [ op = "UNBOX_PTR",      shape = "u1",   kind = "TK_UNBOX_PTR",      imm = nil   ],
+  [ op = "GUARD_INT",      shape = "u1",   kind = "TK_GUARD_INT",      imm = nil   ],
+  [ op = "GUARD_GROW",     shape = "u1",   kind = "TK_GUARD_GROW",     imm = nil   ],
+  [ op = "GUARD_SHAPE",    shape = "u1",   kind = "TK_GUARD_SHAPE",    imm = "A"   ],
+  [ op = "GUARD_SHAPE_P",  shape = "u1",   kind = "TK_GUARD_SHAPE",    imm = "A"   ],
+  [ op = "GROW_LEN",       shape = "u2",   kind = "TK_GROW_LEN",       imm = nil   ],
+  [ op = "STORE_FP",       shape = "u1",   kind = "TK_STORE_FP",       imm = "A"   ],
+  [ op = "STORE_FP_I",     shape = "u1",   kind = "TK_STORE_FP",       imm = "A"   ],
+  [ op = "STORE_FP_P",     shape = "u1",   kind = "TK_STORE_FP",       imm = "A"   ],
+  [ op = "STORE_FP_F",     shape = "u1f",  kind = "TK_STORE_FP_F",     imm = "A"   ],
+  [ op = "STORE_FP_IMM",   shape = "u0",   kind = "TK_STORE_FP_IMM",   imm = "AK"  ],
+  [ op = "LOAD_FP",        shape = "u1",   kind = "TK_LOAD_FP",        imm = "A"   ],
+  [ op = "LOAD_FP_P",      shape = "u1",   kind = "TK_LOAD_FP",        imm = "A"   ],
+  [ op = "LOAD_FP2",       shape = "u2",   kind = "TK_LOAD_FP2",       imm = "AB"  ],
+  [ op = "LOAD_FP_F",      shape = "u1f",  kind = "TK_LOAD_FP_F",      imm = "A"   ],
+  [ op = "G2F",            shape = "ufg",  kind = "TK_G2F",            imm = nil   ],
+  [ op = "MOV_RR_G2F",     shape = "ufgg", kind = "TK_MOV_RR_G2F",     imm = nil   ],
+  [ op = "F2G",            shape = "ugf",  kind = "TK_F2G",            imm = nil   ],
+  [ op = "BGE_RR",         shape = "u2",   kind = "TK_BGE_RR",         imm = nil   ],
+  [ op = "BGE_RI",         shape = "u1",   kind = "TK_BGE_RI",         imm = "A"   ],
+  [ op = "GROW_GET_F64",   shape = "ufgg", kind = "TK_GROW_GET_F64",   imm = nil   ],
+  [ op = "GROW_GET_I32",   shape = "u3",   kind = "TK_GROW_GET_I32",   imm = nil   ],
+  [ op = "GROW_GET_U8",    shape = "u3",   kind = "TK_GROW_GET_U8",    imm = nil   ],
+  [ op = "GROW_SET_F64",   shape = "uggf", kind = "TK_GROW_SET_F64",   imm = nil   ],
+  [ op = "GROW_SET_I32",   shape = "u3",   kind = "TK_GROW_SET_I32",   imm = nil   ],
+  [ op = "GROW_SET_U8",    shape = "u3",   kind = "TK_GROW_SET_U8",    imm = nil   ],
+  [ op = "GROW_SET_I32_K", shape = "u2",   kind = "TK_GROW_SET_I32_K", imm = "A"   ],
+  [ op = "GROW_SET_U8_K",  shape = "u2",   kind = "TK_GROW_SET_U8_K",  imm = "A"   ],
+  [ op = "XADD_FFF",       shape = "ufff", kind = "TK_FADD",           imm = nil   ],
+  [ op = "XSUB_FFF",       shape = "ufff", kind = "TK_FSUB",           imm = nil   ],
+  [ op = "XMUL_FFF",       shape = "ufff", kind = "TK_FMUL",           imm = nil   ],
+  [ op = "XDIV_FFF",       shape = "ufff", kind = "TK_FDIV",           imm = nil   ],
+  [ op = "XADD_FFK",       shape = "uff",  kind = "TK_FADD_K",         imm = "K64" ],
+  [ op = "XSUB_FFK",       shape = "uff",  kind = "TK_FSUB_K",         imm = "K64" ],
+  [ op = "XMUL_FFK",       shape = "uff",  kind = "TK_FMUL_K",         imm = "K64" ],
+  [ op = "XDIV_FFK",       shape = "uff",  kind = "TK_FDIV_K",         imm = "K64" ],
+  [ op = "XNEG_FF",        shape = "uff",  kind = "TK_FNEG",           imm = nil   ],
+  [ op = "ADD_RR",         shape = "u3",   kind = "TK_IADD",           imm = nil   ],
+  [ op = "SUB_RR",         shape = "u3",   kind = "TK_ISUB",           imm = nil   ],
+  [ op = "MUL_RR",         shape = "u3",   kind = "TK_IMUL",           imm = nil   ],
+  [ op = "WADD_RR",        shape = "u3",   kind = "TK_IWADD",          imm = nil   ],
+  [ op = "WSUB_RR",        shape = "u3",   kind = "TK_IWSUB",          imm = nil   ],
+  [ op = "WMUL_RR",        shape = "u3",   kind = "TK_IWMUL",          imm = nil   ],
+  [ op = "BAND_RR",        shape = "u3",   kind = "TK_IBAND",          imm = nil   ],
+  [ op = "BOR_RR",         shape = "u3",   kind = "TK_IBOR",           imm = nil   ],
+  [ op = "BXOR_RR",        shape = "u3",   kind = "TK_IBXOR",          imm = nil   ],
+  [ op = "ADD_RI",         shape = "u2",   kind = "TK_IADD_K",         imm = "A"   ],
+  [ op = "SUB_RI",         shape = "u2",   kind = "TK_ISUB_K",         imm = "A"   ],
+  [ op = "MUL_RI",         shape = "u2",   kind = "TK_IMUL_K",         imm = "A"   ],
+  [ op = "WADD_RI",        shape = "u2",   kind = "TK_IWADD_K",        imm = "A"   ],
+  [ op = "WSUB_RI",        shape = "u2",   kind = "TK_IWSUB_K",        imm = "A"   ],
+  [ op = "WMUL_RI",        shape = "u2",   kind = "TK_IWMUL_K",        imm = "A"   ],
+  [ op = "BAND_RI",        shape = "u2",   kind = "TK_IBAND_K",        imm = "A"   ],
+  [ op = "BOR_RI",         shape = "u2",   kind = "TK_IBOR_K",         imm = "A"   ],
+  [ op = "BXOR_RI",        shape = "u2",   kind = "TK_IBXOR_K",        imm = "A"   ],
+  [ op = "SHL_RI",         shape = "u2",   kind = "TK_ISHL_K",         imm = "A"   ],
+  [ op = "SHR_RI",         shape = "u2",   kind = "TK_ISHR_K",         imm = "A"   ]
+]
+
+fun emit_trace_decode op out = c.within do
+  out.kind = u8 TK_OTHER; out.dst = i8 (-1); out.a = i8 (-1); out.b = i8 (-1)
+  out.imm = u64 0; out.imm2 = u64 0
+  switch (op.id):
+    for t in TRACE_OPS do
+      let ds = FU_SHAPE[t.shape]
+      case (if ds.len == 0 then fu_op (t.op) else span(fu_op (t.op), fu_op (t.op) + fu_prod ds 0 - 1) end) do
+        out.kind = u8 (c.name (t.kind))
+        if ds.len > 0 then
+          let rel = c.bind("tr", op.id - fu_op (t.op))
+          if ds.len >= 1 then out.dst = i8 (fu_digit rel ds 0) end
+          if ds.len >= 2 then out.a   = i8 (fu_digit rel ds 1) end
+          if ds.len >= 3 then out.b   = i8 (fu_digit rel ds 2) end
+        end
+        if t.imm == "A" then
+          out.imm = op.hv[H_A]
+        else if t.imm == "K64" then
+          out.imm = op.hv[H_K64]
+        else if t.imm == "AK" then
+          out.imm = op.hv[H_A]; out.imm2 = op.hv[H_K64]
+        else if t.imm == "AB" then
+          out.imm = op.hv[H_A]; out.imm2 = op.hv[H_B]
+        end end end end
+      end
+    end
+    default do nil end
+  end
+  nil
+end
+
 let JIT_SPEC = [
   VOCAB = JIT_ENTRIES,
   U1 = U1, U2 = U2, U3 = U3, UFG = UFG, UGF = UGF, UFF = UFF, UFFF = UFFF,
@@ -444,6 +536,7 @@ let JIT_SPEC = [
   is_mut_shape = is_mut_shape,
   emit_store_rep = emit_store_rep,
   emit_fusion = emit_fusion,
+  emit_trace_decode = emit_trace_decode,
   FUSION = FUSION,
   INTRINSICS = INTRINSICS
 ]

@@ -1,0 +1,5 @@
+10
+error: lbbv.object.set_from: staged arg 0 must be a scalar (nil/bool/int/dbl/str): it is folded into the plan key; pass the scalar itself or use `lazy`
+  at @.error
+  at fun_145 (lbbv/object.qz:931)
+  at main (tests/t123_lbbv_staged_err.qz:13)

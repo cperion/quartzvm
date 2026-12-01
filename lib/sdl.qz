@@ -1,0 +1,218 @@
+-- lib/sdl.qz — SDL3 windows, frames, input as Quartz activities
+--
+-- SDL lives at the edge (one `extern` block); everything a program touches is an activity that owns
+-- its resources with `defer`, an opened vocabulary of instructions, or a `union` outcome:
+--
+--   import lib.sdl
+--   sdl.vsync:                        -- policies stack in front of `window` (closed by `endall`);
+--   scale 3:                          -- only the first word of the spine is qualified: the rest
+--   window "NES" 256 240:             -- resolve in the policy vocabulary it opens
+--     frames:                         -- once per frame until `stop ()` or a Quit event
+--       for ev in events () do
+--         ev def
+--           fun Quit ()   = stop ()
+--           fun KeyDown k = if k == Key.escape then stop () end
+--           fun KeyUp k   = nil
+--           fun Other ()  = nil
+--         end
+--       end
+--       pixels[y * width + x] = 0xff2080ff   -- ARGB, uploaded with no copy after the body
+--     end
+--   endall
+--
+-- Window vocabulary: `pixels` (grow.i32, width*height ARGB), `width`, `height`, `frames body`,
+--   `held key` (is the key down right now), `seconds ()` (since the window opened).
+-- Frame vocabulary (inside `frames:`): `events ()` (this frame's events, a grow of `Event`),
+--   `stop ()`, `frame` (frame number), plus everything from the window vocabulary.
+-- Policies: `vsync:` (present on vertical sync), `scale n:` (window n times the framebuffer, integer
+--   scaled, nearest-neighbour), `fps n:` (pace frames without vsync), `title_fps:` (show FPS in title).
+-- Headless runs (tests, CI): `SDL_VIDEO_DRIVER=dummy ./quartz ...`.
+
+import lib.ffi
+
+fun sdl_module () =
+  let ACT = @actor
+  let CT_U8 = ACT.c_ctype [ k = "prim", cname = "uint8_t" ]
+  let CT_U32 = ACT.c_ctype [ k = "prim", cname = "uint32_t" ]
+
+  extern lib "libSDL3.so.0" = def
+    SDL_Init                         = fun (ffi.u32): ffi.bool
+    SDL_Quit                         = fun (): ffi.void
+    SDL_GetError                     = fun (): cptr
+    SDL_CreateWindow                 = fun (ffi.cstr, ffi.int, ffi.int, ffi.u64): cptr
+    SDL_DestroyWindow                = fun (cptr): ffi.void
+    SDL_SetWindowTitle               = fun (cptr, ffi.cstr): ffi.bool
+    SDL_CreateRenderer               = fun (cptr, cptr): cptr
+    SDL_DestroyRenderer              = fun (cptr): ffi.void
+    SDL_SetRenderVSync               = fun (cptr, ffi.int): ffi.bool
+    SDL_SetRenderLogicalPresentation = fun (cptr, ffi.int, ffi.int, ffi.int): ffi.bool
+    SDL_CreateTexture                = fun (cptr, ffi.u32, ffi.int, ffi.int, ffi.int): cptr
+    SDL_SetTextureScaleMode          = fun (cptr, ffi.int): ffi.bool
+    SDL_DestroyTexture               = fun (cptr): ffi.void
+    SDL_UpdateTexture                = fun (cptr, cptr, cptr, ffi.int): ffi.bool
+    SDL_RenderClear                  = fun (cptr): ffi.bool
+    SDL_RenderTexture                = fun (cptr, cptr, cptr, cptr): ffi.bool
+    SDL_RenderPresent                = fun (cptr): ffi.bool
+    SDL_PollEvent                    = fun (cptr): ffi.bool
+    SDL_GetKeyboardState             = fun (cptr): cptr
+    SDL_GetScancodeFromKey           = fun (ffi.u32, cptr): ffi.int
+    SDL_GetTicksNS                   = fun (): ffi.u64
+    SDL_DelayNS                      = fun (ffi.u64): ffi.void
+  end
+
+  let INIT_VIDEO = 32
+  let WINDOW_RESIZABLE = 32
+  let PIXELFORMAT_ARGB8888 = 372645892      -- 0x16362004
+  let TEXTUREACCESS_STREAMING = 1
+  let SCALEMODE_NEAREST = 0
+  let LOGICAL_INTEGER_SCALE = 4
+  let EVENT_QUIT = 256
+  let EVENT_KEY_DOWN = 768
+  let EVENT_KEY_UP = 769
+
+  union Event = def
+    Quit    = void
+    KeyDown = int                   -- SDL keycode (`Key.*`)
+    KeyUp   = int
+    Other   = void
+  end
+
+  -- keycodes: printable keys are their lowercase ASCII code
+  let Key = [
+    escape = 27, enter = 13, space = 32, tab = 9, backspace = 8,
+    right = 1073741903, left = 1073741904, down = 1073741905, up = 1073741906,
+    lshift = 1073742049, rshift = 1073742053, lctrl = 1073742048,
+    a = 97, s = 115, x = 120, z = 122, w = 119, d = 100, q = 113
+  ]
+
+  fun fail what =
+    let msg = ffi.string (lib.SDL_GetError ())
+    @.error ("sdl: " .. what .. " failed: " .. msg)
+  end
+
+  fun check(ok, what) = if not ok then fail what end
+
+  -- ── the window activity ────────────────────────────────────────────────────
+  fun open_window(cfg, title, w, h) body =
+    check(lib.SDL_Init INIT_VIDEO, "SDL_Init")
+    defer lib.SDL_Quit ()
+    let win = lib.SDL_CreateWindow(title, w * cfg.scale, h * cfg.scale, WINDOW_RESIZABLE)
+    if ffi.is_null win then fail "SDL_CreateWindow" end
+    defer lib.SDL_DestroyWindow win
+    let ren = lib.SDL_CreateRenderer(win, ffi.null)
+    if ffi.is_null ren then fail "SDL_CreateRenderer" end
+    defer lib.SDL_DestroyRenderer ren
+    if cfg.vsync then let _ = lib.SDL_SetRenderVSync(ren, 1) end
+    check(lib.SDL_SetRenderLogicalPresentation(ren, w, h, LOGICAL_INTEGER_SCALE), "SDL_SetRenderLogicalPresentation")
+    let tex = lib.SDL_CreateTexture(ren, PIXELFORMAT_ARGB8888, TEXTUREACCESS_STREAMING, w, h)
+    if ffi.is_null tex then fail "SDL_CreateTexture" end
+    defer lib.SDL_DestroyTexture tex
+    let _ = lib.SDL_SetTextureScaleMode(tex, SCALEMODE_NEAREST)
+
+    let pixels = grow.i32 (w * h)
+    let event_buf = ACT.c_new_raw(128, nil)
+    let keys = lib.SDL_GetKeyboardState ffi.null
+    let t0 = lib.SDL_GetTicksNS ()
+    let pitch = w * 4
+
+    fun seconds () = dbl (lib.SDL_GetTicksNS () - t0) / 1000000000.0
+
+    fun held key =
+      let sc = lib.SDL_GetScancodeFromKey(key, ffi.null)
+      sc > 0 and ACT.c_read(keys, sc, CT_U8) != 0
+    end
+
+    fun poll_events () =
+      let out = grow ()
+      for lib.SDL_PollEvent event_buf:
+        let kind = ACT.c_read(event_buf, 0, CT_U32)
+        out:push (if kind == EVENT_QUIT then Event.Quit ()
+                  else if kind == EVENT_KEY_DOWN then Event.KeyDown (ACT.c_read(event_buf, 28, CT_U32))
+                  else if kind == EVENT_KEY_UP then Event.KeyUp (ACT.c_read(event_buf, 28, CT_U32))
+                  else Event.Other () end end end)
+      end
+      out
+    end
+
+    fun show () =
+      let _ = lib.SDL_UpdateTexture(tex, ffi.null, pixels, pitch)
+      let _ = lib.SDL_RenderClear ren
+      let _ = lib.SDL_RenderTexture(ren, tex, ffi.null, ffi.null)
+      let _ = lib.SDL_RenderPresent ren
+    end
+
+    let window_words = def
+      .pixels
+      width = w
+      height = h
+      .seconds
+      .held
+      Key = Key
+      Event = Event
+    end
+
+    -- the frame loop: poll, run the body, upload and present, pace
+    fun frames frame_body =
+      let state = [ running = true, frame = 0, last_title = 0.0, title_frames = 0 ]
+      let frame_ns = if cfg.fps > 0 then 1000000000 / cfg.fps else 0 end
+      for state.running:
+        let start = lib.SDL_GetTicksNS ()
+        let evs = poll_events ()
+        for ev in evs:
+          ev def
+            fun Quit ()   = state.running = false
+            fun KeyDown k = nil
+            fun KeyUp k   = nil
+            fun Other ()  = nil
+          end
+        end
+        frame_body def
+          ..window_words
+          frame = state.frame
+          fun events () = evs
+          fun stop () = state.running = false
+        end
+        show ()
+        state.frame = state.frame + 1
+        if cfg.title_fps then
+          state.title_frames = state.title_frames + 1
+          let now = seconds ()
+          if now - state.last_title >= 1.0 then
+            let fps = dbl (state.title_frames) / (now - state.last_title)
+            let _ = lib.SDL_SetWindowTitle(win, title .. " — " .. str (int fps) .. " fps")
+            state.last_title = now
+            state.title_frames = 0
+          end
+        end
+        if frame_ns > 0 then
+          let spent = lib.SDL_GetTicksNS () - start
+          if spent < frame_ns then lib.SDL_DelayNS (frame_ns - spent) end
+        end
+      end
+      state.frame
+    end
+
+    window_words.frames = frames
+    body window_words
+  end
+
+  -- ── policies, stacked in front of `window` ─────────────────────────────────
+  fun policy_vocab cfg =
+    def
+      fun vsync body = body (policy_vocab [ ..cfg, vsync = true ])
+      fun scale (n: int) body =
+        if n < 1 then @.error "sdl.scale: at least 1" end
+        body (policy_vocab [ ..cfg, scale = n ])
+      end
+      fun fps (n: int) body = body (policy_vocab [ ..cfg, fps = n ])
+      fun title_fps body = body (policy_vocab [ ..cfg, title_fps = true ])
+      fun window (title: str) (w: int) (h: int) body = open_window(cfg, title, w, h) body
+      Key = Key
+      Event = Event
+    end
+  end
+
+  policy_vocab [ vsync = false, scale = 1, fps = 0, title_fps = false ]
+end
+
+let sdl = sdl_module ()

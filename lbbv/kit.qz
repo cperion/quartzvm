@@ -1,0 +1,251 @@
+-- lbbv/kit.qz — Reusable LBBV VM Building Blocks
+--
+-- Language-agnostic helpers for VMs and AST interpreters built on `lbbv/core.qz`:
+--   * `kit.uid ()`              — counter box safe inside `let ..w` translator blocks
+--   * `kit.spec`                — literal formatting, value descriptors (`Val`), and
+--                                 generic speculative type-tag ladders (`spec.refine`)
+--   * `kit.dispatch(npcs, nreg)`— lazy tail-call indirect dispatch table (`LBBV.md §5`)
+
+fun lbbv_kit_module () =
+  -- ── 1. Shared Primitives (`uid`, `call`, `scalar_key`) ────────────────────
+  meta Uid = def
+    fun next(self, prefix: str): str =
+      self.n = self.n + 1
+      prefix .. str (self.n)
+    end
+  end
+
+  fun uid () = Uid [ n = 0 ]
+
+  -- Invoke a function with 0..N arguments from a `grow` without breaking arity
+  fun call_n(fn, args: grow) =
+    let n = args.len
+    if n == 0 then return fn () end
+    if n == 1 then return fn (args[0]) end
+    if n == 2 then return fn(args[0], args[1]) end
+    if n == 3 then return fn(args[0], args[1], args[2]) end
+    if n == 4 then return fn(args[0], args[1], args[2], args[3]) end
+    if n == 5 then return fn(args[0], args[1], args[2], args[3], args[4]) end
+    if n == 6 then return fn(args[0], args[1], args[2], args[3], args[4], args[5]) end
+    if n == 7 then return fn(args[0], args[1], args[2], args[3], args[4], args[5], args[6]) end
+    if n == 8 then return fn(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]) end
+    fn(args...)
+  end
+
+  -- Injective cache-key text for scalars; nil for reference values (tables, grows, functions)
+  fun scalar_key v =
+    if v == nil then "nil"
+    else if v is bool then if v then "T" else "F" end
+    else if v is str then str v.len .. ":" .. v
+    else if v is int or v is dbl then str v
+    else nil end end end end
+  end
+
+  -- ── 2. Speculative Type-Tag & Value Helpers (`kit.spec`) ──────────────────
+  union Val = def
+    Const = val
+    Code  = [str, val]
+  end
+
+  fun quote_str(s: str): str =
+    let out = string:new (s.len + 2)
+    out:byte 34
+    var i = 0
+    for i < s.len:
+      let b = s[i]
+      if b == 34 then out:put "\\\""
+      else if b == 92 then out:put "\\\\"
+      else if b == 10 then out:put "\\n"
+      else if b == 13 then out:put "\\r"
+      else if b == 9  then out:put "\\t"
+      else if b == 0  then out:put "\\0"
+      else out:byte b end end end end end end
+      i = i + 1
+    end
+    out:byte 34
+    out
+  end
+
+  fun lit v =
+    if v == nil then "nil"
+    else if v is bool then if v then "true" else "false" end
+    else if v is str then quote_str v
+    else str v end end end
+  end
+
+  fun tag_of v =
+    if v == nil then "nil"
+    else if v is bool then "bool"
+    else if v is int then "int"
+    else if v is dbl then "dbl"
+    else if v is str then "str"
+    else nil end end end end end
+  end
+
+  fun is_num t = t == "int" or t == "dbl"
+
+  fun check_type_name(tag_name: str): str =
+    if tag_name == "str" then "string" else tag_name end
+  end
+
+  fun val_expr(v: Val): str =
+    v def
+      fun Const c        = lit c
+      fun Code(expr, t)  = expr
+    end
+  end
+
+  fun val_tag(v: Val) =
+    v def
+      fun Const c        = tag_of c
+      fun Code(expr, t)  = t
+    end
+  end
+
+  fun val_of_reg(w, r: int): Val =
+    if (w.known) r then Val.Const ((w.value) r)
+    else Val.Code((w.operand) r, (w.tag) r) end
+  end
+
+  fun store(w, r: int, v: Val) =
+    v def
+      fun Const c = (w.const)(r, c)
+      fun Code(expr, t) =
+        if t != nil then (w.compute_as)(r, t, expr)
+        else (w.compute)(r, expr) end
+      end
+    end
+  end
+
+  -- Lazily specialize register `r` along a finite tag ladder (e.g. `["int", "dbl", "str"]`).
+  -- Soundly degrades to `"dyn"` when `w.capped ()` is reached or every guard in the ladder misses.
+  fun refine(w, r: int, ladder: grow) =
+    let t0 = (w.tag) r
+    if t0 == "dyn" then return "dyn" end
+    var i = 0
+    for i < ladder.len:
+      if t0 == ladder[i] then return t0 end
+      i = i + 1
+    end
+    if (w.capped) () then
+      (w.set_tag)(r, "dyn")
+      return "dyn"
+    end
+    -- Find current rung: `nil` -> rung 0, `"!k"` -> rung k + 1
+    var rung = 0
+    if t0 != nil then
+      var found = false
+      var k = 0
+      for k < ladder.len and not found:
+        if t0 == "!" .. str k then
+          rung = k + 1
+          found = true
+        end
+        k = k + 1
+      end
+      if not found then
+        (w.set_tag)(r, "dyn")
+        return "dyn"
+      end
+    end
+    if rung >= ladder.len then
+      (w.set_tag)(r, "dyn")
+      return "dyn"
+    end
+    let want = ladder[rung]
+    let miss_tag = if rung + 1 < ladder.len then "!" .. str rung else "dyn" end
+    let ty = check_type_name want
+    ((w.guard)("not (" .. (w.operand) r .. " is " .. ty .. ")", w.pc)) (fun tx do
+      (tx.set_tag)(r, miss_tag)
+    end)
+    (w.set_tag)(r, want)
+    want
+  end
+
+  let NUM = ["int", "dbl"]
+  let VAL = ["int", "dbl", "str"]
+
+  def SpecVocab =
+    Val        = Val
+    NUM        = NUM
+    VAL        = VAL
+    quote      = quote_str
+    lit        = lit
+    tag_of     = tag_of
+    is_num     = is_num
+    val_expr   = val_expr
+    val_tag    = val_tag
+    val_of_reg = val_of_reg
+    store      = store
+    refine     = refine
+  end
+
+  -- ── 3. Lazy Tail-Call Indirect Dispatch Table (`kit.dispatch`) ────────────
+  meta Dispatch = def
+    fun bind(self, mach) =
+      self._ref.m = mach
+      self._ref.empty = (mach.ctx) ()
+      self
+    end
+    fun emit_tail(self, w, tpc_expr: str, arg_exprs: grow) =
+      if arg_exprs.len != self._nreg then
+        @.error ("lbbv.kit.dispatch: expected " .. str (self._nreg) .. " args, got " .. str (arg_exprs.len))
+      end
+      let h_disp = (w.host) (self._disp)
+      let h_ind  = (w.host) (self._ind)
+      let fn_v   = (self._uid):next "df"
+      (w.line) ("let " .. fn_v .. " = " .. h_disp .. "[" .. tpc_expr .. "]")
+      let a = string:new
+      var i = 0
+      for i < arg_exprs.len:
+        if i > 0 then a:put ", " end
+        a:put (arg_exprs[i])
+        i = i + 1
+      end
+      (w.halt) ("if " .. fn_v .. " != nil then " .. fn_v .. "(" .. a ..
+                ") else " .. h_ind .. "(" .. tpc_expr .. ", " .. a .. ") end")
+    end
+  end
+
+  fun dispatch(n_pcs: int, nreg: int) =
+    if nreg < 1 or nreg > 8 then @.error "lbbv.kit.dispatch: nreg must be 1..8" end
+    let disp = grow.val n_pcs
+    let mref = [ m = nil, empty = nil ]
+    let ps = string:new
+    var i = 0
+    for i < nreg:
+      if i > 0 then ps:put ", " end
+      ps:put ("a" .. str i)
+      i = i + 1
+    end
+    let make_ind = (@loadstring(
+      "fun make(D, R) =\n" ..
+      "  fun ind(tpc, " .. ps .. ") =\n" ..
+      "    var fn = D[tpc]\n" ..
+      "    if fn == nil then\n" ..
+      "      fn = (R.m.version)(tpc, R.empty)\n" ..
+      "      D[tpc] = fn\n" ..
+      "    end\n" ..
+      "    fn(" .. ps .. ")\n" ..
+      "  end\n" ..
+      "  ind\n" ..
+      "end\nmake\n", "lbbv_kit_dispatch")) ()
+    Dispatch [
+      _disp = disp,
+      _ref  = mref,
+      _ind  = make_ind(disp, mref),
+      _nreg = nreg,
+      _uid  = uid ()
+    ]
+  end
+
+  def
+    uid        = uid
+    call       = call_n
+    scalar_key = scalar_key
+    spec       = SpecVocab
+    dispatch   = dispatch
+  end
+end
+
+let lbbv_kit = lbbv_kit_module ()

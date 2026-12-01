@@ -1407,7 +1407,6 @@ fun emit_lang_parse () = c.within do
     if nid == NO_ID then return NO_ID end
     let cid = mk(nd(nid).k, nd(nid).line)
     nd(cid)[0] = nd(nid)[0]
-    nd(cid).hc = i8 (-1); nd(cid).nd = i8 (-1); nd(cid).eff = i8 (-1)
     if nd(nid).k == N_FN then return cid end
     rebuild_children_id(cid, nid, LANG_SPEC.MASK_V_COPY, do(ch) copy_node ch)
     if nd(cid).k == N_LETIN and nd(cid).vr != NO_ID and vr(nd(cid).vr).fn != NO_ID and vr(nd(cid).vr).fn != L.cur then

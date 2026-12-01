@@ -1,13 +1,14 @@
--- examples/immdb_demo.qz — Pure-Quartz Immix-on-mmap Embedded DB Showcase
+-- examples/immdb_demo.qz — Layered Persistent Immix Object Heap Showcase (`immdb/`)
 --
 -- Demonstrates:
---   1. DESIGN.md opened activities (`with_db`, `tx`, `try_tx`), `defer` cleanup,
---      `union` outcomes (`Found`, `Tx`), and stacked policy spines (`endall`)
---   2. Streaming pull-based `put_all` ingest from a multi-return generator
---   3. Transient in-transaction CoW B+Tree mutation + crash-safe superblock persistence
---   4. Pull-based `for k, v in ...` cursors (`entries`, `range`, `prefix`, `:filter`,
---      `:take`, `:map`, `:fold`, `:keys`, `:values`) with zero `[key, val]` boxing
---   5. Evacuation compaction (`compact ()`) + AVX2+FMA `dot_f64` over persisted columns
+--   1. Zero-global stacked policy spine (`durable`, `reserve`, `with_store`, `endall`)
+--   2. `@named` persistent `Record` schemas + physical DAG sharing across primary tree,
+--      composite secondary index `[score, id]`, and `Order.buyer` Ref
+--   3. Pure-RAM `S_tx` transactions with O(1) `Tx.Abort` (0 bytes touched on disk)
+--   4. Git-like O(1) `tag`, `branch`, `on_branch`, pinned `at` snapshots, and
+--      O(changed) structural-sharing `diff_tree`
+--   5. Large Object Space (LOS > 32 KiB) + typed `vec_f64` stripes + AVX2+FMA `dot_f64`
+--   6. History pruning (`prune_history`) + 2-pass iterative evacuation `compact ()`
 --
 -- Run:
 --   ./quartz --stats --time examples/immdb_demo.qz
@@ -16,13 +17,8 @@
 
 import lib.immdb
 
-fun fmt_key(pfx: str, i: int): str =
-  let d3 = (int (i / 1000)) % 10
-  let d2 = (int (i / 100)) % 10
-  let d1 = (int (i / 10)) % 10
-  let d0 = i % 10
-  pfx .. str d3 .. str d2 .. str d1 .. str d0
-end
+immdb.Record User  = [ id = int, name = str, score = dbl, active = bool ]
+immdb.Record Order = [ id = int, buyer = immdb.Ref User, total = dbl ]
 
 fun dot_f64(a, b, n) =
   var s = 0.0
@@ -44,28 +40,16 @@ fun mk_vec(n: int, base: dbl, step: dbl) =
   g
 end
 
--- Pure pull generator yielding `(next_state, key, record)` across multi-return
-fun gen_records(n: int) =
-  var i = 0
-  fun _ do
-    if i < n then
-      let idx = i
-      i = i + 1
-      nil, fmt_key("rec:", idx), [
-        id = idx,
-        active = (idx % 2 == 0),
-        score = 10.0 + idx * 0.25,
-        tag = "row_" .. (idx % 10)
-      ]
-    end
-  end
-end
-
--- Early non-local `return` out of a pull loop inside `with_db`: `defer` still closes mmap + fd!
-fun find_first_over(path: str, min_score: dbl) =
-  immdb.with_db path:
-    for k, v in prefix "rec:":
-      if v.score >= min_score then return k .. ":" .. v.score end
+-- Early non-local `return` out of a zero-unpack `:refs` pull loop: `defer` unpins & closes!
+fun find_top_user_over(path: str, min_score: dbl) =
+  immdb.with_store path:
+    read:
+      let U = bind User
+      for _, uref in (tree "users_by_score"):refs:rev:
+        if U.score uref >= min_score then
+          return U.name uref .. ":" .. U.score uref
+        end
+      end
     end
   end
   "none"
@@ -76,79 +60,125 @@ let _ = immdb.unlink path
 
 let N = 2000
 
--- 1. Stream 2,000 records + typed f64 columns in a single durable `tx:`
+-- 1. Seed 2,000 User records (DAG-shared across primary + composite index) + typed f64 columns
 immdb.durable:
-immdb.reserve 32:
-immdb.with_db path:
+reserve 32:
+with_store path:
   tx:
-    let inserted = put_all(gen_records N)
-    put "col:weights" (mk_vec(512, 1.0, 0.01))
-    put "col:prices"  (mk_vec(512, 2.5, -0.002))
-    let st = stats ()
-    print ("inserted keys=" .. count () .. " via_stream=" .. inserted .. " live_blocks=" .. st.live_blocks)
+    set_msg "initial seed"
+    let users    = tree "users"
+    let by_score = tree "users_by_score"
+    let orders   = vec "orders"
+    var i = 0
+    for i < N do
+      let sc = 10.0 + i * 0.25
+      let u = put_rec(User, [ id = i, name = "user_" .. i, score = sc, active = (i % 2 == 0) ])
+      users:put_ref(i, u)
+      by_score:put_ref([sc, i], u)
+      if i < 50 then
+        orders:push_ref (put_rec(Order, [ id = 1000 + i, buyer = u, total = sc * 2.0 ]))
+      end
+      i = i + 1
+    end
+    let w = vec_f64 "weights"
+    let p = vec_f64 "prices"
+    w:extend (mk_vec(512, 1.0, 0.01))
+    p:extend (mk_vec(512, 2.5, -0.002))
   end
+
+  let _ = tag "v1"
+  let _ = branch "experiment"
+  let st = stats ()
+  print ("seeded users=" .. N .. " live_blocks=" .. st.live_blocks .. " branches=" .. (branches ()).len)
 endall
 
--- 2. Reopen from disk, query with `Found` + pull `range` / `Cursor` pipelines
-immdb.with_db path:
-  let summary = (find "rec:0042") def
-    fun Hit r  = "id=" .. r.id .. " score=" .. r.score .. " tag=" .. r.tag
-    fun Miss() = "missing"
+-- 2. Reopen from disk, inspect DAG identity, branch, diff, rollback, compact & AVX2 dot
+immdb.with_store path:
+  read:
+    let U = bind User
+    let O = bind Order
+    let u42 = (tree "users"):get_ref 42
+    let idx42 = (tree "users_by_score"):get_ref [20.5, 42]
+    let o42 = (vec "orders"):get_ref 42
+    print ("reopen u42=" .. U.name u42 .. " score=" .. U.score u42 ..
+           " dag_shared=" .. (u42 == idx42 and O.buyer o42 == u42))
+
+    -- Zero-unpack pull pipeline directly over composite index Refs
+    var hot_sum = 0.0
+    for _, uref in (tree "users_by_score"):range([507.5, 0], [510.0, 9999]):refs:
+      if U.active uref then hot_sum = hot_sum + U.score uref end
+    end
+    print ("active_tail_score_sum=" .. hot_sum)
   end
-  print ("reopen rec:0042 " .. summary)
 
-  let win = range("rec:0100", "rec:0104"):collect
-  print ("range count=" .. win.len .. " first=" .. win[0].key .. " last=" .. win[win.len - 1].key)
+  -- 3. Isolated branch mutation + O(changed) structural-sharing diff
+  on_branch "experiment":
+    tx:
+      set_msg "boost user 42"
+      let users = tree "users"
+      let u42 = users:get_ref 42
+      users:put_ref(42, with_rec(User, u42, [ score = 999.0 ]))
+      let _ = users:del 100
+      users:put_ref(9999, put_rec(User, [ id = 9999, name = "newcomer", score = 777.0, active = true ]))
+    end
+  end
+  var n_diff = 0
+  for _ in diff_tree("users", "v1", "experiment") do n_diff = n_diff + 1 end
+  print ("diff(v1 -> experiment) changed_entries=" .. n_diff)
 
-  -- Unboxed pull pipeline directly on persisted B+Tree cursor
-  let hot_sum = prefix "rec:"
-    :filter(do(k, v) v.active and v.id >= 1990)
-    :map(do(k, v) v.score)
-    :fold 0.0 (do(acc, s) acc + s)
-  print ("active_tail_score_sum=" .. hot_sum)
-
-  -- 3. `try_tx` rollback via `Tx` union outcome
+  -- 4. `try_tx` O(1) S_tx rollback (0 bytes written to mmap)
   let res = try_tx:
-    put "rec:0042" [ id = 9999 ]
-    let _ = del "rec:0100"
+    let users = tree "users"
+    let _ = users:del 42
     Tx.Abort "rolled_back"
   end
   let outcome_tag = res def
     fun Commit _ = "committed"
     fun Abort r  = r
   end
-  let ok42, v42 = lookup "rec:0042"
-  print ("after try_tx(" .. outcome_tag .. ") ok=" .. ok42 .. " id=" .. v42.id .. " has_100=" .. has "rec:0100")
+  read:
+    print ("after try_tx(" .. outcome_tag .. ") has_42=" .. ((tree "users"):has 42))
+  end
 
-  -- 4. Delete 80% of records, evacuate via `compact ()`
+  -- 5. Delete 80% of users on main, drop old branch/tag, prune history & compact!
+  let _ = delete_branch "experiment"
+  let _ = delete_tag "v1"
   tx:
+    let users = tree "users"
+    let by_score = tree "users_by_score"
     var i = 0
     for i < N do
-      if i % 5 != 0 then let _ = del (fmt_key("rec:", i)) end
+      if i % 5 != 0 then
+        let _ = users:del i
+        let _ = by_score:del [10.0 + i * 0.25, i]
+      end
       i = i + 1
     end
   end
+  let _ = prune_history ()
   let cst = compact ()
   print ("compact moved=" .. cst.moved .. " freed_blocks=" .. cst.freed_blocks .. " live_blocks=" .. cst.live_blocks)
 end
 
-print ("early_return_hit=" .. find_first_over(path, 500.0))
+print ("early_return_top=" .. find_top_user_over(path, 500.0))
 
--- 5. Reopen post-compaction and run AVX2+FMA dot product on persisted `grow.f64` columns
-immdb.with_db path:
-  let st = stats ()
-  let r500 = get "rec:0500"
-  print ("post-compact keys=" .. st.nkeys .. " rec500=" .. r500.id .. " has_501=" .. has "rec:0501")
+-- 6. Reopen post-compaction and run AVX2+FMA dot product on persisted typed `vec_f64` stripes
+immdb.with_store path:
+  read:
+    let U = bind User
+    let r500 = (tree "users"):get_ref 500
+    print ("post-compact users=" .. ((tree "users"):count) .. " u500=" .. U.id r500 .. " has_501=" .. ((tree "users"):has 501))
 
-  let w = get "col:weights"
-  let p = get "col:prices"
-  var total_dot = 0.0
-  var rep = 0
-  for rep < 5000 do
-    total_dot = total_dot + dot_f64(w, p, w.len)
-    rep = rep + 1
+    let w = (vec "weights"):chunk_grow 0
+    let p = (vec "prices"):chunk_grow 0
+    var total_dot = 0.0
+    var rep = 0
+    for rep < 5000 do
+      total_dot = total_dot + dot_f64(w, p, w.len)
+      rep = rep + 1
+    end
+    print ("avx2 column dot=" .. total_dot)
   end
-  print ("avx2 column dot=" .. total_dot)
 end
 
 let _ = immdb.unlink path

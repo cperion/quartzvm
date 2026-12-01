@@ -5852,41 +5852,6 @@ Val VM_CC ih_CALL_SYSV_V(VM_IARGS) {
 #undef TARGET
 #undef BAIL
 #undef BAIL2
-#define NEXT() do { ip += 5; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define HOLE_A ((char*)(uintptr_t)ip[1])
-#define HOLE_B ((char*)(uintptr_t)ip[2])
-#define HOLE_C ((char*)(uintptr_t)ip[3])
-#define A32 ((int32_t)ip[1])
-#define AU ((uint32_t)ip[1])
-#define B32 ((int32_t)ip[2])
-#define BU ((uint32_t)ip[2])
-#define C32 ((int32_t)ip[3])
-#define CU ((uint32_t)ip[3])
-#define K64() ((uint64_t)ip[4])
-#define K64B() ((uint64_t)0)
-#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() 0
-#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-Val VM_CC ih_CALL_CSTRUCT(VM_IARGS) {
-  SPILL; r0 = vm_cstruct_call((ObjActor*)K64(), r0, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
 #define NEXT() do { ip += 1; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 #define HOLE_A ((char*)(uintptr_t)0)
 #define HOLE_B ((char*)(uintptr_t)0)

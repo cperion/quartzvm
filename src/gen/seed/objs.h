@@ -266,7 +266,6 @@ Val vm_iter_init(Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 __attribute__((noreturn)) void vm_error_actor_global(void);
 Val vm_call_cfunc(void *, uint32_t, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_concat_fold(Val, Val);
-Val vm_cstruct_call(ObjActor *, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_grow_geti(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 void vm_grow_seti(Val *, uint32_t, uint32_t, uint32_t, Val *, uint32_t, uint32_t, uint32_t);
 void vm_grow_push(Val *, uint32_t, uint32_t, Val *, uint32_t, uint32_t, uint32_t);

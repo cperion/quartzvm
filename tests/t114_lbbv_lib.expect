@@ -1,0 +1,6 @@
+limit 100: interpreter 25, lbbv 25 then 25
+  versions 21, self-loops 0, fused 230, generic inner loop: false
+limit 3000: interpreter 430, lbbv 430 then 430
+  versions 22, self-loops 1, fused 232, generic inner loop: true
+no fusion: 430 primes, 28 versions, fused 0
+done

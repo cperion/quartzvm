@@ -24,7 +24,7 @@ VM_SRCS = \
 	vm/exec/runtime.qz vm/exec/svm.qz vm/sym/unit.qz vm/jit/unit.qz \
 	vm/lang/unit.qz vm/main/qvm.qz vm/main/quartz.qz
 
-all: quartzvm qvm quartz build/c_actor_plugin.so build/svm_stencils_gen.h
+all: quartzvm qvm quartz build/c_actor_plugin.so
 
 build/c_actor_plugin.so: tests/c_actor_plugin.c src/tilevm_actor.h
 	@mkdir -p build
@@ -43,10 +43,10 @@ build/.gen: vm/spec/gen_headers.qz vm/spec/abi.qz vm/gen/semantics.qz vm/spec/bc
 		$(QZGEN) vm/spec/gen_headers.qz build && \
 		$(QZGEN) vm/gen/semantics.qz gen build $(NCHUNK); \
 	else \
-		cp src/gen/seed/objs.h src/gen/seed/vm.h src/gen/seed/sem_gen.c src/gen/seed/sem_gen.h src/gen/seed/int_table.c src/gen/seed/svm_gen.c src/gen/seed/st_svm.c src/gen/seed/st_jit_*.c src/gen/seed/st_int_*.c src/gen/seed/st_vec_*.c build/; \
+		cp src/gen/seed/objs.h src/gen/seed/vm.h src/gen/seed/sem_gen.c src/gen/seed/sem_gen.h src/gen/seed/int_table.c src/gen/seed/svm_gen.c src/gen/seed/st_jit_*.c src/gen/seed/st_int_*.c src/gen/seed/st_vec_*.c build/; \
 	fi
 	@touch $@
-build/objs.h build/vm.h build/sem_gen.h build/sem_gen.c build/int_table.c build/svm_gen.c build/st_svm.c $(JITO:.o=.c) $(INTO:.o=.c): build/.gen ; @:
+build/objs.h build/vm.h build/sem_gen.h build/sem_gen.c build/int_table.c build/svm_gen.c $(JITO:.o=.c) $(INTO:.o=.c): build/.gen ; @:
 
 define compile_threaded
 	$(CC) $(1) -S $< -o $@.s && sed -i 's/^\([[:space:]]*\)jmp[[:space:]]\+vm_dispatch\([[:space:]]*#.*\)\?$$/\1jmpq\t*(%r13)/' $@.s && $(CC) -c $@.s -o $@ && rm -f $@.s
@@ -68,17 +68,21 @@ build/stencils_gen.h: $(JITO) vm/gen/semantics.qz lib/c.qz
 		cp src/gen/seed/stencils_gen.h src/gen/seed/stencils.bin build/; \
 	fi
 
-# the stack VM's handlers as stencils (Tier 0's convention): extracted like the micro-op stencils
-build/st_svm.o: build/st_svm.c build/objs.h build/sem_gen.h
-	$(CC) $(STFLAGS) -c $< -o $@
-build/svm_stencils_gen.h: build/st_svm.o vm/gen/semantics.qz lib/c.qz
+# The runtime prelude (vm/prelude/prelude.qz): emitted to qasm and embedded as a C string the first
+# `asm_begin` assembles; copied from src/gen/seed/ when there is no generator yet (cold-start bootstrap).
+build/prelude_gen.h: vm/prelude/prelude.qz
+	@mkdir -p build
 	@if [ -n "$(QZGEN)" ]; then \
-		$(QZGEN) vm/gen/semantics.qz extract-svm build/svm_stencils_gen.h build/svm_stencils.bin build/st_svm.o; \
+		QUARTZ_NO_PRELUDE=1 $(QZGEN) emit vm/prelude/prelude.qz > build/prelude.qasm && \
+		{ echo '/* generated from vm/prelude/prelude.qz by `quartz emit`: do not edit */'; \
+		  echo 'static const char qz_prelude_qasm[] ='; \
+		  sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/  "/' -e 's/$$/\\n"/' build/prelude.qasm; \
+		  echo '  ;'; } > $@.tmp && mv $@.tmp $@; \
 	else \
-		cp src/gen/seed/svm_stencils_gen.h src/gen/seed/svm_stencils.bin build/; \
+		cp src/gen/seed/prelude_gen.h build/; \
 	fi
 
-build/vm_%.o: src/gen/%.c build/objs.h build/vm.h build/stencils_gen.h build/sem_gen.h src/tilevm_actor.h
+build/vm_%.o: src/gen/%.c build/objs.h build/vm.h build/stencils_gen.h build/sem_gen.h build/prelude_gen.h src/tilevm_actor.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 build/sem_gen.o: build/sem_gen.c build/objs.h build/vm.h build/sem_gen.h
 	$(CC) $(RTFLAGS) -c $< -o $@
@@ -116,23 +120,22 @@ bootstrap:
 bootstrap-vm: bootstrap
 
 # Refresh the cold-start seeds (src/gen/seed/) from the headers, stencils, and tables in build/:
-seed: build/objs.h build/vm.h build/stencils_gen.h build/svm_stencils_gen.h build/sem_gen.c
-	cp build/objs.h build/vm.h build/sem_gen.c build/sem_gen.h build/int_table.c build/svm_gen.c build/st_svm.c \
+seed: build/objs.h build/vm.h build/stencils_gen.h build/sem_gen.c build/prelude_gen.h
+	cp build/objs.h build/vm.h build/sem_gen.c build/sem_gen.h build/int_table.c build/svm_gen.c \
 	   build/st_jit_*.c build/st_int_*.c build/st_vec_*.c build/stencils_gen.h build/stencils.bin \
-	   build/svm_stencils_gen.h build/svm_stencils.bin src/gen/seed/
+	   build/prelude_gen.h src/gen/seed/
 
-verify-fixpoint: quartz build/.gen build/stencils_gen.h build/svm_stencils_gen.h
+verify-fixpoint: quartz build/.gen build/stencils_gen.h
 	@rm -rf build/fixpoint && mkdir -p build/fixpoint
 	@./quartz vm/spec/gen_headers.qz build/fixpoint
 	@./quartz vm/gen/semantics.qz gen build/fixpoint $(NCHUNK)
 	@printf '%s\n' $(VM_SRCS) | xargs -P $(NCHUNK) -I{} ./quartz {} build/fixpoint
 	@./quartz vm/gen/semantics.qz extract build/fixpoint/stencils_gen.h build/fixpoint/stencils.bin $(JITO)
-	@./quartz vm/gen/semantics.qz extract-svm build/fixpoint/svm_stencils_gen.h build/fixpoint/svm_stencils.bin build/st_svm.o
 	@fail=0; \
 	for m in $(BOOT_MODS); do \
 		cmp -s "src/gen/$$m.c" "build/fixpoint/$$m.c" || { echo "FIXPOINT DIFF: src/gen/$$m.c"; fail=1; }; \
 	done; \
-	for f in build/fixpoint/*.h build/fixpoint/*.bin build/fixpoint/sem_gen.c build/fixpoint/int_table.c build/fixpoint/svm_gen.c build/fixpoint/st_svm.c build/fixpoint/st_jit_*.c build/fixpoint/st_int_*.c build/fixpoint/st_vec_*.c; do \
+	for f in build/fixpoint/*.h build/fixpoint/*.bin build/fixpoint/sem_gen.c build/fixpoint/int_table.c build/fixpoint/svm_gen.c build/fixpoint/st_jit_*.c build/fixpoint/st_int_*.c build/fixpoint/st_vec_*.c; do \
 		b=$$(basename "$$f"); \
 		cmp -s "build/$$b" "$$f" || { echo "FIXPOINT DIFF: build/$$b"; fail=1; }; \
 	done; \

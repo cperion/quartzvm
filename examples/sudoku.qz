@@ -1,0 +1,175 @@
+-- sudoku.qz — Bitmask Sudoku Solver (fewest-candidates-first backtracking)
+--
+-- Each cell's candidates are a 9-bit mask; every row, column and box keeps a mask of the digits it
+-- already holds, packed into one 27-entry `grow.i32` (rows 0..8, columns 9..17, boxes 18..26).
+-- The search always branches on the empty cell with the fewest candidates.
+--
+-- Quartz idioms on display:
+--   - plain recursion with the data passed as parameters: no `self.field` reads after a call
+--   - at most 8 hot values per function (4 parameters here): they stay in r0..r7 instead of being
+--     reloaded and unboxed from the frame
+--   - a stateful `for` as a whole function body (`popcount`: the body returns the next state)
+--
+-- `bench/sudoku.lua` is the same algorithm line for line; both report the same node count.
+--
+-- Try:
+--   ./quartz examples/sudoku.qz           -- 3 rounds of 7 hard puzzles (Inkala's "world's hardest" + Norvig's hardest)
+--   ./quartz examples/sudoku.qz 5         -- 5 rounds
+--   luajit bench/sudoku.lua 5             -- the same search on LuaJIT
+
+-- units[3*i .. 3*i+2] = this cell's row, column and box slots in one 27-entry mask array
+let units = grow.i32 243
+let digit_of = grow.i32 257          -- digit_of[1 << k] = k + 1
+var cell = 0
+for cell < 81:
+  let r = int (cell / 9)
+  let c = cell % 9
+  units[3 * cell] = r
+  units[3 * cell + 1] = 9 + c
+  units[3 * cell + 2] = 18 + (int (r / 3)) * 3 + int (c / 3)
+  cell = cell + 1
+end
+var k = 0
+for k < 9:
+  digit_of[1 << k] = k + 1
+  k = k + 1
+end
+
+fun popcount x =
+  let _, n = for y = x, n = 0:
+    if y != 0 then y & (y - 1), n + 1 end
+  end
+  n
+end
+
+-- st[0] counts search nodes
+fun solve(g, masks, units, st) =
+  st[0] = st[0] + 1
+  var best = -1
+  var best_n = 10
+  var best_m = 0
+  var i = 0
+  for i < 81 and best_n > 1:
+    if g[i] == 0 then
+      let u = 3 * i
+      let m = 511 ^ (masks[units[u]] | masks[units[u + 1]] | masks[units[u + 2]])
+      let n = popcount m
+      if n < best_n then
+        best = i
+        best_n = n
+        best_m = m
+      end
+    end
+    i = i + 1
+  end
+  if best < 0 then return true end           -- no empty cell left: solved
+  if best_n == 0 then return false end       -- an empty cell with no candidate
+  let u = 3 * best
+  let r = units[u]
+  let c = units[u + 1]
+  let b = units[u + 2]
+  var m = best_m
+  for m != 0:
+    let bit = m & (0 - m)                    -- lowest candidate
+    m = m ^ bit
+    g[best] = bit
+    masks[r] = masks[r] | bit
+    masks[c] = masks[c] | bit
+    masks[b] = masks[b] | bit
+    if solve(g, masks, units, st) then return true end
+    masks[r] = masks[r] ^ bit
+    masks[c] = masks[c] ^ bit
+    masks[b] = masks[b] ^ bit
+  end
+  g[best] = 0
+  false
+end
+
+fun load(puzzle, g, masks) =
+  var i = 0
+  for i < 81:
+    let ch = puzzle[i]
+    var bit = 0
+    if ch >= 49 and ch <= 57 then bit = 1 << (ch - 49) end
+    g[i] = bit
+    if bit != 0 then
+      let u = 3 * i
+      masks[units[u]] = masks[units[u]] | bit
+      masks[units[u + 1]] = masks[units[u + 1]] | bit
+      masks[units[u + 2]] = masks[units[u + 2]] | bit
+    end
+    i = i + 1
+  end
+end
+
+-- every row, column and box holds each digit exactly once, and the givens are kept
+fun valid(puzzle, g) =
+  let seen = grow.i32 27
+  var ok = true
+  var i = 0
+  for i < 81:
+    let bit = g[i]
+    let u = 3 * i
+    if bit == 0 or (seen[units[u]] & bit) != 0 or (seen[units[u + 1]] & bit) != 0 or (seen[units[u + 2]] & bit) != 0 then ok = false end
+    seen[units[u]] = seen[units[u]] | bit
+    seen[units[u + 1]] = seen[units[u + 1]] | bit
+    seen[units[u + 2]] = seen[units[u + 2]] | bit
+    let ch = puzzle[i]
+    if ch >= 49 and ch <= 57 and digit_of[bit] != ch - 48 then ok = false end
+    i = i + 1
+  end
+  ok
+end
+
+fun show g =
+  let buf = string:new
+  var i = 0
+  for i < 81:
+    buf:put (str (digit_of[g[i]]))
+    if i % 9 == 8 then buf:put "\n"
+    else if i % 3 == 2 then buf:put " | "
+    else buf:put " " end end
+    if i == 26 or i == 53 then buf:put "------+-------+------\n" end
+    i = i + 1
+  end
+  buf
+end
+
+let PUZZLES = grow ()
+PUZZLES:push "8..........36......7..9.2...5...7.......457.....1...3...1....68..85...1..9....4.."  -- Inkala 2012
+PUZZLES:push "4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......"
+PUZZLES:push "52...6.........7.13...........4..8..6......5...........418.........3..2...87....."
+PUZZLES:push "6.....8.3.4.7.................5.4.7.3..2.....1.6.......2.....5.....8.6......1...."
+PUZZLES:push "48.3............71.2.......7.5....6....2..8.............1.76...3.....4......5...."
+PUZZLES:push "....14....3....2...7..........9...3.6.1.............8.2.....1.4....5.6.....7.8..."
+PUZZLES:push ".....6....59.....82....8....45........3........6..3.54...325..6.................."
+
+let ROUNDS = if @.args.len >= 1 then (@.args[0]):to_int () else 3 end
+let g = grow.i32 81
+let masks = grow.i32 27
+let st = grow.i32 1
+var all_ok = true
+var nodes = 0
+let t0 = @sys.clock ()
+var round = 0
+for round < ROUNDS:
+  var p = 0
+  for p < PUZZLES.len:
+    var j = 0
+    for j < 27:
+      masks[j] = 0
+      j = j + 1
+    end
+    load(PUZZLES[p], g, masks)
+    st[0] = 0
+    if not (solve(g, masks, units, st)) or not (valid(PUZZLES[p], g)) then all_ok = false end
+    nodes = nodes + st[0]
+    if round == 0 and p == 0 then print (show g) end
+    p = p + 1
+  end
+  round = round + 1
+end
+let dt = @sys.clock () - t0
+print ("solved " .. str (ROUNDS * PUZZLES.len) .. " puzzles, all valid: " .. str all_ok ..
+       " | " .. str nodes .. " search nodes in " .. str (int (dt * 1000.0)) .. " ms = " ..
+       str (int (dbl nodes / dt / 1000.0)) .. "k nodes/s")

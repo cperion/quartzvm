@@ -23,9 +23,10 @@ for i < NROWS do
   i = i + 1
 end
 immdb.nosync:
-  let db0 = immdb.open path
+  let db0 = open path
   let tbl0 = query.table(db0, "events", SCHEMA)
   let nw = tbl0:write_cols [ views = vs, rev = rs, clicks = cs, country = gs ]
+  let _ = db0:tag "v1"
   print ("persisted:" .. nw .. ":chunks=" .. tbl0:nchunks)
   db0:close
 end
@@ -160,14 +161,23 @@ for k < r5.views.len do
 end
 print ("q5:" .. p5.kind .. ":len=" .. r5.views.len .. ":r0=" .. r5.views[0] .. "," .. r5.clicks[0] .. "," .. r5.revenue[0] .. ":eq=" .. ok5)
 
--- 6. Schema-only query reused via `q:exec tbl` + `tbl:drop`
+-- 6. Schema-only query reused via `q:exec tbl`, incremental `append_cols`, and time-travel `tbl:at "v1"`
 let qs = query.compile_schema SCHEMA:
   where (do(r) r.country == 2)
   agg [ n = count () ]
 end
 let rs = qs:exec tbl
+let av = grow.f64 1000
+let ar = grow.f64 1000
+let ac = grow.i32 1000
+let ag = grow.i32 1000
+var j = 0
+for j < 1000 do av[j] = 10.0; ar[j] = 1.0; ac[j] = 1; ag[j] = 2; j = j + 1 end
+let app_n = tbl:append_cols [ views = av, rev = ar, clicks = ac, country = ag ]
+let rs_after = qs:exec tbl
+let rs_v1 = qs:exec (tbl:at "v1")
 tbl:drop
-print ("schema:" .. rs.n .. ":after_drop=" .. tbl:nrows)
+print ("schema:" .. rs.n .. ":appended=" .. app_n .. ":after=" .. rs_after.n .. ":at_v1=" .. rs_v1.n .. ":after_drop=" .. tbl:nrows)
 
 db:close
 let _ = immdb.unlink path

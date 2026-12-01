@@ -54526,7 +54526,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             Rec *rv = &g_sym.L.recs.data[i];
             if (rv->escaped == 0) {
               ObjTable *tt = (ObjTable *)AS_PTR(ty);
-              if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0)) {
+              if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
                 int res_2 = 1;
                 int res_3 = 0;
                 if (IS_PTR(ty)) {
@@ -54710,7 +54710,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   }
                 }
               } else {
-                if ((g_sym.check_mode != 0) && (shape_meta(tt->h.aux) == NULL) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0) && (rv->kind == RK_TABLE)) {
+                if ((g_sym.check_mode != 0) && (shape_meta(tt->h.aux) == NULL) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0) && (rv->kind == RK_TABLE)) {
                   uint32_t nf = shape_nfields(tt->h.aux);
                   for (uint32_t i_1 = (uint32_t)0; i_1 < nf; i_1++) {
                     uint32_t fsym = shape_field_sym(tt->h.aux, (int)i_1);
@@ -57084,7 +57084,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             Rec *rv = &g_sym.L.recs.data[i];
             if (rv->escaped == 0) {
               ObjTable *tt = (ObjTable *)AS_PTR(ty);
-              if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0)) {
+              if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
                 int res_2 = 1;
                 int res_3 = 0;
                 if (IS_PTR(ty)) {
@@ -57148,7 +57148,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   done = 1;
                 }
               } else {
-                if ((g_sym.check_mode != 0) && false && (shape_meta(tt->h.aux) == NULL) && (shape_find(tt->h.aux, SYM_AT_CHECK) < 0) && (rv->kind == RK_TABLE)) {
+                if ((g_sym.check_mode != 0) && false && (shape_meta(tt->h.aux) == NULL) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0) && (rv->kind == RK_TABLE)) {
                   uint32_t nf = shape_nfields(tt->h.aux);
                   for (uint32_t i_1 = (uint32_t)0; i_1 < nf; i_1++) {
                     uint32_t fsym = shape_field_sym(tt->h.aux, (int)i_1);

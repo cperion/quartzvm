@@ -1,6 +1,6 @@
 -- vm/exec/svm.qz — Stack VM Threaded-Code & Symbolic-VM Loader
 --
--- Threads each proto onto Stack VM micro-op handlers (`svm_gen.c`, `st_svm.c`),
+-- Threads each proto onto Stack VM micro-op handlers (`svm_gen.c`),
 -- keeping temporary branch-position tables on `scoped S0` (`grow_on S0 PosVec`).
 
 import lib.c

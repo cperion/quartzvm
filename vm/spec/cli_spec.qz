@@ -10,12 +10,14 @@ fun build_cli cfg =
   for sec in cfg.sections do
     help = help .. "\n" .. sec.title .. ":\n"
     for item in sec.items do
-      var pad = ""
-      var n = 27 - item.usage.len
-      if n < 2 then n = 2 end
-      var k = 0
-      for k < n do pad = pad .. " "; k = k + 1 end
-      help = help .. "  " .. item.usage .. pad .. item.desc .. "\n"
+      if item.usage != nil then
+        var pad = ""
+        var n = 27 - item.usage.len
+        if n < 2 then n = 2 end
+        var k = 0
+        for k < n do pad = pad .. " "; k = k + 1 end
+        help = help .. "  " .. item.usage .. pad .. item.desc .. "\n"
+      end
     end
   end
 
@@ -269,9 +271,11 @@ let SHARED_OPT_ITEMS = [
   [ usage = "--self-inline=N", desc = "Max recursive self-inline depth (default: 4)",
     kind = "prefix", prefix = "--self-inline=",
     action = fun st v do c.set_ref(st.jit_self_inline, st.atoi v) end ],
-  [ usage = "--gc-stress",     desc = "Force GC collection at every allocation",
+  [ usage = "--gc-stress[=N]", desc = "Force GC collection every N allocations (default: 13; 1 = every alloc)",
     kind = "exact", flags = ["--gc-stress"],
-    action = fun st v do c.set_ref(st.gc_stress, 1) end ],
+    action = fun st v do c.set_ref(st.gc_stress, 13) end ],
+  [ kind = "prefix", prefix = "--gc-stress=",
+    action = fun st v do c.set_ref(st.gc_stress, st.atoi v) end ],
   [ usage = "--gc-audit",      desc = "Poison freed scope-stack memory (catches use after a scope exit)",
     kind = "exact", flags = ["--gc-audit"],
     action = fun st v do c.set_ref(st.gc_audit, 1) end ]

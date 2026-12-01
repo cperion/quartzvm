@@ -1,0 +1,926 @@
+-- immdb/store.qz — Layer 3: Persistent Catalog, Git-like Branches & Tags,
+--                  History, Structural Diff, Activities & Zero-Global Policy Spine
+
+import immdb.tree
+import immdb.vec
+
+fun immdb_store_mod(T, VC) =
+  let V = T.V
+  let H = V.H
+  let B = H.B
+  let r_i32 = B.r_i32
+
+  let SUB_CATALOG = V.SUB_CATALOG
+  let SUB_COMMIT  = V.SUB_COMMIT
+  let TAG_INT     = V.TAG_INT
+
+  let Found  = T.Found
+  let DiffOp = T.DiffOp
+
+  union Tx = def
+    Commit = val
+    Abort  = val
+  end
+
+  -- ── Catalog & Commit Persistent Layout Helpers ────────────────────────────
+  -- `SUB_CATALOG` (3 slots): [0]=branches_tree, [1]=tags_tree, [2]=shapes_tree
+  -- `SUB_COMMIT`  (5 slots): [0]=roots_tree, [1]=parent_commit, [2]=tx_lo, [3]=tx_hi, [4]=msg
+  fun cat_parts(h, cat_ref) =
+    if cat_ref == 0 then return 0, 0, 0 end
+    let p = H.ref_ptr(h, cat_ref)
+    return V.slot_ref(p, 8), V.slot_ref(p, 16), V.slot_ref(p, 24)
+  end
+
+  fun make_catalog(h, br_tree, tag_tree, sh_tree) =
+    let r = H.tx_alloc_slots_cap(h, SUB_CATALOG, 3, 3)
+    let p = H.ref_ptr(h, r)
+    V.write_slot_ref(p, 8,  br_tree)
+    V.write_slot_ref(p, 16, tag_tree)
+    V.write_slot_ref(p, 24, sh_tree)
+    r
+  end
+
+  fun commit_parts(h, cref) =
+    if cref == 0 then return 0, 0, 0, 0, "" end
+    let p = H.ref_ptr(h, cref)
+    let roots = V.slot_ref(p, 8)
+    let par   = V.slot_ref(p, 16)
+    let tlo   = r_i32(p, 24)
+    let thi   = r_i32(p, 32)
+    let msg   = V.read_slot_val(h, p, 40)
+    return roots, par, tlo, thi, (if msg == nil then "" else msg end)
+  end
+
+  fun make_commit(h, roots_tree, parent_commit, tlo, thi, msg) =
+    let r = H.tx_alloc_slots_cap(h, SUB_COMMIT, 5, 5)
+    let p = H.ref_ptr(h, r)
+    V.write_slot_ref(p, 8,  roots_tree)
+    V.write_slot_ref(p, 16, parent_commit)
+    V.write_slot_raw(p, 24, tlo, TAG_INT)
+    V.write_slot_raw(p, 32, thi, TAG_INT)
+    let mlo, mhi = V.pack_str_slot(h, if msg == nil then "" else msg end)
+    V.write_slot_raw(p, 40, mlo, mhi)
+    r
+  end
+
+  fun resolve_target(h, cat_ref, target) =
+    if target is int then return target end
+    if not (target is str) then @.error "immdb: snapshot target must be branch/tag name or commit Ref" end
+    let br_t, tag_t, _ = cat_parts(h, cat_ref)
+    let ok_b, bref = T.get_ref(h, br_t, target)
+    if ok_b then return bref end
+    let ok_t, tref = T.get_ref(h, tag_t, target)
+    if ok_t then return tref end
+    if target == "main" and br_t == 0 then return 0 end
+    @.error ("immdb: unknown branch or tag '" .. target .. "'")
+  end
+
+  fun resolve_branch_opt(h, cat_ref, br_name) =
+    let br_t, _, _ = cat_parts(h, cat_ref)
+    let ok, cref = T.get_ref(h, br_t, br_name)
+    if ok then return true, cref end
+    if br_name == "main" and br_t == 0 then return true, 0 end
+    return false, 0
+  end
+
+  -- ── Read-Only & Mutable `Tree` / `Vec` Handles ────────────────────────────
+  meta GenPair = def
+    fun @iter self =
+      self._step, self._st0
+    end
+  end
+
+  meta TreeView = def
+    fun @iter self =
+      T.step(self._h, self._root, nil, nil, nil, 0, false), nil
+    end
+
+    fun root self = self._root
+    fun get(self, key) =
+      let _, v = T.get(self._h, self._root, key)
+      v
+    end
+    fun get_ref(self, key): int =
+      let _, r = T.get_ref(self._h, self._root, key)
+      r
+    end
+    fun lookup(self, key) = T.get(self._h, self._root, key)
+    fun has(self, key): bool =
+      let ok, _ = T.get(self._h, self._root, key)
+      ok
+    end
+    fun find(self, key): Found =
+      let ok, v = T.get(self._h, self._root, key)
+      if ok then Found.Hit v else Found.Miss () end
+    end
+    fun entries self = T.cursor(self._h, self._root, nil, nil, nil)
+    fun range(self, lo, hi) = T.cursor(self._h, self._root, lo, hi, nil)
+    fun prefix(self, pfx) = T.cursor(self._h, self._root, nil, nil, pfx)
+    fun keys self = (T.cursor(self._h, self._root, nil, nil, nil)):keys
+    fun values self = (T.cursor(self._h, self._root, nil, nil, nil)):values
+    fun refs self = (T.cursor(self._h, self._root, nil, nil, nil)):refs
+    fun rev self = (T.cursor(self._h, self._root, nil, nil, nil)):rev
+    fun count self = T.count(self._h, self._root)
+    fun diff(self, other) =
+      let other_root = if other is int then other else other._root end
+      T.diff(self._h, self._root, other_root)
+    end
+  end
+
+  meta TreeTx = def
+    fun @iter self =
+      T.step(self._h, self._root, nil, nil, nil, 0, false), nil
+    end
+
+    fun _check self =
+      if not self._tx.active then @.error "immdb: transaction is no longer active" end
+    end
+
+    fun root self = self._root
+    fun get(self, key) =
+      self:_check
+      let _, v = T.get(self._h, self._root, key)
+      v
+    end
+    fun get_ref(self, key): int =
+      self:_check
+      let _, r = T.get_ref(self._h, self._root, key)
+      r
+    end
+    fun lookup(self, key) =
+      self:_check
+      T.get(self._h, self._root, key)
+    end
+    fun has(self, key): bool =
+      self:_check
+      let ok, _ = T.get(self._h, self._root, key)
+      ok
+    end
+    fun find(self, key): Found =
+      self:_check
+      let ok, v = T.get(self._h, self._root, key)
+      if ok then Found.Hit v else Found.Miss () end
+    end
+
+    fun put(self, key, val) =
+      self:_check
+      let nr, _ = T.put(self._h, self._root, key, val)
+      self._root = nr
+      self._dirty = true
+      nil
+    end
+
+    fun put_ref(self, key, r: int) =
+      self:_check
+      let nr, _ = T.put_ref(self._h, self._root, key, r)
+      self._root = nr
+      self._dirty = true
+      nil
+    end
+
+    fun del(self, key): bool =
+      self:_check
+      let nr, deleted = T.del(self._h, self._root, key)
+      self._root = nr
+      if deleted then self._dirty = true end
+      deleted
+    end
+
+    fun put_all(self, args...) =
+      self:_check
+      var n = 0
+      if args.len >= 2 then
+        let src = GenPair [ _step = args[0], _st0 = args[1] ]
+        for k, v in src do
+          let nr, _ = T.put(self._h, self._root, k, v)
+          self._root = nr
+          n = n + 1
+        end
+        if n > 0 then self._dirty = true end
+        return n
+      end
+      if args.len == 1 then
+        let s = args[0]
+        if s is grow then
+          for e in s do
+            let k, v = if e is table then e.key, e.val else e[0], e[1] end
+            let nr, _ = T.put(self._h, self._root, k, v)
+            self._root = nr
+            n = n + 1
+          end
+          if n > 0 then self._dirty = true end
+          return n
+        end
+        for k, v in s do
+          let nr, _ = T.put(self._h, self._root, k, v)
+          self._root = nr
+          n = n + 1
+        end
+        if n > 0 then self._dirty = true end
+      end
+      n
+    end
+
+    fun entries self =
+      self:_check
+      T.cursor(self._h, self._root, nil, nil, nil)
+    end
+    fun range(self, lo, hi) =
+      self:_check
+      T.cursor(self._h, self._root, lo, hi, nil)
+    end
+    fun prefix(self, pfx) =
+      self:_check
+      T.cursor(self._h, self._root, nil, nil, pfx)
+    end
+    fun keys self =
+      self:_check
+      (T.cursor(self._h, self._root, nil, nil, nil)):keys
+    end
+    fun values self =
+      self:_check
+      (T.cursor(self._h, self._root, nil, nil, nil)):values
+    end
+    fun refs self =
+      self:_check
+      (T.cursor(self._h, self._root, nil, nil, nil)):refs
+    end
+    fun rev self =
+      self:_check
+      (T.cursor(self._h, self._root, nil, nil, nil)):rev
+    end
+    fun count self =
+      self:_check
+      T.count(self._h, self._root)
+    end
+  end
+
+  meta VecView = def
+    fun @iter self =
+      let h = self._h
+      let r = self._root
+      let n = VC.len(h, r)
+      var i = 0
+      fun _ do
+        if i < n then
+          let idx = i
+          i = i + 1
+          return nil, VC.get(h, r, idx)
+        end
+      end, nil
+    end
+
+    fun root self = self._root
+    fun len self = VC.len(self._h, self._root)
+    fun get(self, idx: int) = VC.get(self._h, self._root, idx)
+    fun get_ref(self, idx: int): int = VC.get_ref(self._h, self._root, idx)
+    fun nchunks self = VC.nchunks(self._h, self._root)
+    fun chunk_ptr(self, cidx: int) = VC.chunk_ptr(self._h, self._root, cidx)
+    fun chunk_grow(self, cidx: int) = VC.chunk_grow(self._h, self._root, cidx)
+    fun collect self =
+      let out = grow ()
+      for x in self do out:push x end
+      out
+    end
+  end
+
+  meta VecTx = def
+    fun @iter self =
+      let h = self._h
+      let r = self._root
+      let n = VC.len(h, r)
+      var i = 0
+      fun _ do
+        if i < n then
+          let idx = i
+          i = i + 1
+          return nil, VC.get(h, r, idx)
+        end
+      end, nil
+    end
+
+    fun _check self =
+      if not self._tx.active then @.error "immdb: transaction is no longer active" end
+    end
+
+    fun root self = self._root
+    fun len self =
+      self:_check
+      VC.len(self._h, self._root)
+    end
+    fun get(self, idx: int) =
+      self:_check
+      VC.get(self._h, self._root, idx)
+    end
+    fun get_ref(self, idx: int): int =
+      self:_check
+      VC.get_ref(self._h, self._root, idx)
+    end
+    fun nchunks self =
+      self:_check
+      VC.nchunks(self._h, self._root)
+    end
+    fun chunk_ptr(self, cidx: int) =
+      self:_check
+      VC.chunk_ptr(self._h, self._root, cidx)
+    end
+    fun chunk_grow(self, cidx: int) =
+      self:_check
+      VC.chunk_grow(self._h, self._root, cidx)
+    end
+
+    fun push(self, v) =
+      self:_check
+      if self._root == 0 and self._ek != VC.EK_VAL then
+        self._root = VC.make(self._h, 0, 0, 0, self._ek)
+      end
+      self._root = VC.push(self._h, self._root, v)
+      self._dirty = true
+      nil
+    end
+
+    fun push_ref(self, r: int) =
+      self:_check
+      self._root = VC.push_ref(self._h, self._root, r)
+      self._dirty = true
+      nil
+    end
+
+    fun set(self, idx: int, v) =
+      self:_check
+      self._root = VC.set(self._h, self._root, idx, v)
+      self._dirty = true
+      nil
+    end
+
+    fun pop self =
+      self:_check
+      let nr, v = VC.pop(self._h, self._root)
+      self._root = nr
+      self._dirty = true
+      v
+    end
+
+    fun extend(self, buf) =
+      self:_check
+      if self._ek != VC.EK_VAL then
+        self._root = VC.extend_typed(self._h, self._root, self._ek, buf)
+        self._dirty = true
+      else
+        for x in buf do
+          self._root = VC.push(self._h, self._root, x)
+        end
+        if buf.len > 0 then self._dirty = true end
+      end
+      nil
+    end
+  end
+
+  -- ── Snapshot / Read Activity Context (`read:`, `at target:`) ──────────────
+  fun make_snap_ctx(h, cat_ref, commit_ref) =
+    let roots_ref, parent_ref, tlo, thi, msg = commit_parts(h, commit_ref)
+
+    fun get_root_ref name =
+      let ok, r = T.get_ref(h, roots_ref, name)
+      if ok then r else 0 end
+    end
+
+    def
+      _heap = h
+      Found = Found
+      DiffOp = DiffOp
+      fun commit_ref() = commit_ref
+      fun parent_ref() = parent_ref
+      fun txid() =
+        tlo, thi
+      end
+      fun message() = msg
+      fun root(name: str): int = get_root_ref name
+      fun roots() = (T.cursor(h, roots_ref, nil, nil, nil)):keys:collect
+      fun tree(name: str) = TreeView [ _h = h, _root = get_root_ref name ]
+      fun vec(name: str) = VecView [ _h = h, _root = get_root_ref name ]
+      fun bind schema = schema:bind h
+      fun unpack(r: int) = if r == 0 then nil else V.unpack_ref(h, r) end
+      fun slot_get(r: int, idx: int) =
+        let p = H.ref_ptr(h, r)
+        let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+        V.read_slot_val(h, p, base + idx * 8)
+      end
+      fun slot_get_ref(r: int, idx: int): int =
+        let p = H.ref_ptr(h, r)
+        let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+        V.slot_ref(p, base + idx * 8)
+      end
+      fun bytes_ptr(r: int) = H.obj_payload_ptr(h, r)
+      fun obj_len(r: int): int = r_i32(H.ref_ptr(h, r), 4)
+      fun diff_tree(name: str, other_target) =
+        let other_c = resolve_target(h, cat_ref, other_target)
+        let other_roots, _, _, _, _ = commit_parts(h, other_c)
+        let _, oroot = T.get_ref(h, other_roots, name)
+        T.diff(h, get_root_ref name, oroot)
+      end
+    end
+  end
+
+  -- ── Write Transaction Activity (`tx:`, `try_tx:`) ─────────────────────────
+  fun make_tx_ctx(h, tx_st) =
+    let handles = []
+    let handle_names = grow ()
+
+    fun get_raw_root name =
+      let cached = handles[name]
+      if cached != nil then return cached._root end
+      let ok, r = T.get_ref(h, tx_st.roots_ref, name)
+      if ok then r else 0 end
+    end
+
+    fun open_tree name =
+      if not tx_st.active then @.error "immdb: transaction is no longer active" end
+      let cached = handles[name]
+      if cached != nil then return cached end
+      let r = get_raw_root name
+      let tv = TreeTx [ _h = h, _tx = tx_st, _name = name, _root = r, _dirty = false ]
+      handles[name] = tv
+      handle_names:push name
+      tv
+    end
+
+    fun open_vec(name, ek) =
+      if not tx_st.active then @.error "immdb: transaction is no longer active" end
+      let cached = handles[name]
+      if cached != nil then return cached end
+      let r = get_raw_root name
+      let vv = VecTx [ _h = h, _tx = tx_st, _name = name, _root = r, _ek = ek, _dirty = false ]
+      handles[name] = vv
+      handle_names:push name
+      vv
+    end
+
+    fun flush_handles () =
+      var i = 0
+      for i < handle_names.len do
+        let nm = handle_names[i]
+        let hnd = handles[nm]
+        if hnd._dirty then
+          if hnd._root == 0 then
+            let nr, _ = T.del(h, tx_st.roots_ref, nm)
+            tx_st.roots_ref = nr
+          else
+            let nr, _ = T.put_ref(h, tx_st.roots_ref, nm, hnd._root)
+            tx_st.roots_ref = nr
+          end
+          hnd._dirty = false
+        end
+        i = i + 1
+      end
+    end
+
+    let ctx = def
+      _heap = h
+      Tx = Tx
+      Found = Found
+      DiffOp = DiffOp
+      ptr = V.ptr
+      fun tree(name: str) = open_tree name
+      fun vec(name: str) = open_vec(name, VC.EK_VAL)
+      fun vec_f64(name: str) = open_vec(name, VC.EK_F64)
+      fun vec_i32(name: str) = open_vec(name, VC.EK_I32)
+      fun vec_u8(name: str)  = open_vec(name, VC.EK_U8)
+      fun drop_root(name: str) =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        let cached = handles[name]
+        if cached != nil then cached._root = 0; cached._dirty = true end
+        let nr, _ = T.del(h, tx_st.roots_ref, name)
+        tx_st.roots_ref = nr
+        nil
+      end
+      fun set_msg(m: str) =
+        tx_st.msg = m
+        nil
+      end
+      -- Record & Value helpers
+      fun put_rec(schema, rec: table): int =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        schema:pack(h, rec)
+      end
+      fun with_rec(schema, r: int, patch: table): int =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        schema:with(h, r, patch)
+      end
+      fun bind schema = schema:bind h
+      fun pack_ref v =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        V.pack_to_ref(h, v)
+      end
+      fun unpack(r: int) = if r == 0 then nil else V.unpack_ref(h, r) end
+      -- Layer-0 Substrate Verbs (universal persistent heap access inside same tx!)
+      fun alloc_bytes(nbytes: int): int =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        H.tx_alloc_bytes(h, V.SUB_U8, nbytes)
+      end
+      fun alloc_slots(nslots: int): int =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        H.tx_alloc_slots_zero(h, V.SUB_ARR, nslots)
+      end
+      fun is_mutable(r: int): bool = r < 0
+      fun cow_slots(r: int): int =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        H.tx_cow_slots(h, r, 0)
+      end
+      fun cow_bytes(r: int): int =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        H.tx_cow_bytes(h, r)
+      end
+      fun slot_set(r: int, idx: int, v) =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        if r >= 0 then @.error "immdb: cannot mutate committed Ref (use cow_slots first)" end
+        V.set_slot_val(h, r, idx, v)
+      end
+      fun slot_set_ref(r: int, idx: int, child: int) =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        if r >= 0 then @.error "immdb: cannot mutate committed Ref (use cow_slots first)" end
+        let p = H.ref_ptr(h, r)
+        let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+        V.write_slot_ref(p, base + idx * 8, child)
+      end
+      fun slot_get(r: int, idx: int) =
+        let p = H.ref_ptr(h, r)
+        let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+        V.read_slot_val(h, p, base + idx * 8)
+      end
+      fun slot_get_ref(r: int, idx: int): int =
+        let p = H.ref_ptr(h, r)
+        let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+        V.slot_ref(p, base + idx * 8)
+      end
+      fun bytes_ptr(r: int) = H.obj_payload_ptr(h, r)
+      fun obj_len(r: int): int = r_i32(H.ref_ptr(h, r), 4)
+      fun root(name: str): int = get_raw_root name
+      fun set_root(name: str, r: int) =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        let cached = handles[name]
+        if cached != nil then cached._root = r; cached._dirty = true
+        else
+          let nr, _ = T.put_ref(h, tx_st.roots_ref, name, r)
+          tx_st.roots_ref = nr
+        end
+        nil
+      end
+    end
+    return ctx, flush_handles
+  end
+
+  fun run_tx_core(store, branch_name: str, is_try: bool, body) =
+    let h = store._heap
+    if (h.back.is_closed) () then @.error "immdb: store is closed" end
+    if h.in_tx then @.error "immdb: nested transactions are not supported" end
+    (h.back.lock_ex) ()
+    defer (h.back.unlock) ()
+    let _lo, _hi = H.refresh(h, true)
+    let ok_b, parent_c = resolve_branch_opt(h, h.catalog, branch_name)
+    if not ok_b then @.error ("immdb: branch '" .. branch_name .. "' does not exist") end
+    let roots0, _, _, _, _ = commit_parts(h, parent_c)
+    h.in_tx = true
+    let tx_st = [ roots_ref = roots0, active = true, msg = "" ]
+    var committed = false
+    fun cleanup_tx () =
+      tx_st.active = false
+      h.in_tx = false
+      if not committed then
+        H.tx_reset h
+        V.clear_shape_cache h
+      end
+    end
+    defer cleanup_tx ()
+
+    let ctx, flush_handles = make_tx_ctx(h, tx_st)
+    let res = body ctx
+    var do_commit = true
+    if is_try then
+      if not (res is Tx) then
+        @.error "immdb: try_tx body must return Tx.Commit or Tx.Abort"
+      end
+      do_commit = res def
+        fun Commit _ = true
+        fun Abort _  = false
+      end
+    end
+    if do_commit then
+      flush_handles ()
+      let br_t, tag_t, sh_t = cat_parts(h, h.catalog)
+      let nlo = h.tx_lo + 1
+      let nhi = if nlo == 0 then h.tx_hi + 1 else h.tx_hi end
+      let new_commit = make_commit(h, tx_st.roots_ref, parent_c, nlo, nhi, tx_st.msg)
+      let new_br_t, _ = T.put_ref(h, br_t, branch_name, new_commit)
+      let new_cat = make_catalog(h, new_br_t, tag_t, sh_t)
+      let _ = H.commit_catalog(h, new_cat)
+      V.clear_shape_cache h
+      committed = true
+      h.in_tx = false
+      H.maybe_auto_gc h
+    end
+    res
+  end
+
+  fun run_at(store, target, body) =
+    let h = store._heap
+    if (h.back.is_closed) () then @.error "immdb: store is closed" end
+    -- Acquire shared lock briefly to refresh & pin the exact catalog_ref
+    (h.back.lock_sh) ()
+    let _lo, _hi = H.refresh(h, false)
+    let cat_ref = h.catalog
+    let pin_s = H.pin_acquire(h, cat_ref)
+    (h.back.unlock) ()
+    fun release_pin () =
+      if not ((h.back.is_closed) ()) then
+        (h.back.lock_ex) ()
+        H.pin_release_slot(h, pin_s)
+        (h.back.unlock) ()
+      end
+    end
+    defer release_pin ()
+    let cref = resolve_target(h, cat_ref, target)
+    body (make_snap_ctx(h, cat_ref, cref))
+  end
+
+  -- ── Branch & Tag Catalog Mutations (O(1) Root-Pointer Copies!) ────────────
+  fun mutate_catalog(store, fn) =
+    let h = store._heap
+    if (h.back.is_closed) () then @.error "immdb: store is closed" end
+    if h.in_tx then @.error "immdb: cannot mutate branches/tags mid-transaction" end
+    (h.back.lock_ex) ()
+    defer (h.back.unlock) ()
+    let _lo, _hi = H.refresh(h, true)
+    h.in_tx = true
+    var ok = false
+    fun cleanup () =
+      h.in_tx = false
+      if not ok then H.tx_reset h end
+    end
+    defer cleanup ()
+    let br_t, tag_t, sh_t = cat_parts(h, h.catalog)
+    let nbr, ntag, nsh, ret = fn(h, br_t, tag_t, sh_t)
+    let new_cat = make_catalog(h, nbr, ntag, nsh)
+    let _ = H.commit_catalog(h, new_cat)
+    ok = true
+    h.in_tx = false
+    ret
+  end
+
+  fun op_tag(store, tag_name: str, target) =
+    mutate_catalog(store, fun (h, br_t, tag_t, sh_t) do
+      let cref = resolve_target(h, h.catalog, target)
+      let ntag, _ = T.put_ref(h, tag_t, tag_name, cref)
+      return br_t, ntag, sh_t, cref
+    end)
+  end
+
+  fun op_delete_tag(store, tag_name: str): bool =
+    mutate_catalog(store, fun (h, br_t, tag_t, sh_t) do
+      let ntag, deleted = T.del(h, tag_t, tag_name)
+      return br_t, ntag, sh_t, deleted
+    end)
+  end
+
+  fun op_branch(store, br_name: str, source_target) =
+    mutate_catalog(store, fun (h, br_t, tag_t, sh_t) do
+      let exists, _ = T.get_ref(h, br_t, br_name)
+      if exists then @.error ("immdb: branch '" .. br_name .. "' already exists") end
+      let cref = resolve_target(h, h.catalog, source_target)
+      let nbr, _ = T.put_ref(h, br_t, br_name, cref)
+      return nbr, tag_t, sh_t, cref
+    end)
+  end
+
+  fun op_reset_branch(store, br_name: str, target) =
+    mutate_catalog(store, fun (h, br_t, tag_t, sh_t) do
+      let cref = resolve_target(h, h.catalog, target)
+      let nbr, _ = T.put_ref(h, br_t, br_name, cref)
+      return nbr, tag_t, sh_t, cref
+    end)
+  end
+
+  fun op_delete_branch(store, br_name: str): bool =
+    if br_name == "main" then @.error "immdb: cannot delete 'main' branch" end
+    mutate_catalog(store, fun (h, br_t, tag_t, sh_t) do
+      let nbr, deleted = T.del(h, br_t, br_name)
+      return nbr, tag_t, sh_t, deleted
+    end)
+  end
+
+  fun op_prune_history(store, br_name: str) =
+    mutate_catalog(store, fun (h, br_t, tag_t, sh_t) do
+      let ok_b, cref = resolve_branch_opt(h, h.catalog, br_name)
+      if not ok_b or cref == 0 then return br_t, tag_t, sh_t, 0 end
+      let roots_r, _, tlo, thi, msg = commit_parts(h, cref)
+      let squashed = make_commit(h, roots_r, 0, tlo, thi, msg)
+      let nbr, _ = T.put_ref(h, br_t, br_name, squashed)
+      return nbr, tag_t, sh_t, squashed
+    end)
+  end
+
+  fun op_history(store, target) =
+    let h = store._heap
+    let _lo, _hi = H.refresh(h, false)
+    let out = grow ()
+    var cur = resolve_target(h, h.catalog, target)
+    for cur != 0 do
+      let _, par, tlo, thi, msg = commit_parts(h, cur)
+      out:push [ commit = cur, parent = par, tx_lo = tlo, tx_hi = thi, msg = msg ]
+      cur = par
+    end
+    out
+  end
+
+  fun op_diff_tree(store, tree_name: str, from_target, to_target) =
+    let h = store._heap
+    let _lo, _hi = H.refresh(h, false)
+    let ca = resolve_target(h, h.catalog, from_target)
+    let cb = resolve_target(h, h.catalog, to_target)
+    let ra, _, _, _, _ = commit_parts(h, ca)
+    let rb, _, _, _, _ = commit_parts(h, cb)
+    let _, ta = T.get_ref(h, ra, tree_name)
+    let _, tb = T.get_ref(h, rb, tree_name)
+    T.diff(h, ta, tb)
+  end
+
+  -- ── `meta Store` Prototype ────────────────────────────────────────────────
+  let STORE_REC = [ make_store_ctx = nil ]
+
+  meta Store = def
+    fun tx(self, body) = run_tx_core(self, self._branch, false, body)
+    fun try_tx(self, body): Tx = run_tx_core(self, self._branch, true, body)
+    fun read(self, body) = run_at(self, self._branch, body)
+    fun at(self, target) body = run_at(self, target, body)
+
+    fun on_branch(self, br_name: str) body =
+      let prev = self._branch
+      self._branch = br_name
+      defer self._branch = prev
+      body ((STORE_REC.make_store_ctx)(self, br_name))
+    end
+
+    fun tag(self, name: str) = op_tag(self, name, self._branch)
+    fun tag_at(self, name: str, target) = op_tag(self, name, target)
+    fun delete_tag(self, name: str): bool = op_delete_tag(self, name)
+
+    fun branch(self, name: str) = op_branch(self, name, self._branch)
+    fun branch_from(self, name: str, src) = op_branch(self, name, src)
+    fun reset_branch(self, name: str, target) = op_reset_branch(self, name, target)
+    fun delete_branch(self, name: str): bool = op_delete_branch(self, name)
+
+    fun branches self =
+      let h = self._heap
+      let _lo, _hi = H.refresh(h, false)
+      let br_t, _, _ = cat_parts(h, h.catalog)
+      let ks = (T.cursor(h, br_t, nil, nil, nil)):keys:collect
+      if ks.len == 0 then ks:push "main" end
+      ks
+    end
+
+    fun tags self =
+      let h = self._heap
+      let _lo, _hi = H.refresh(h, false)
+      let _, tag_t, _ = cat_parts(h, h.catalog)
+      (T.cursor(h, tag_t, nil, nil, nil)):keys:collect
+    end
+
+    fun history self = op_history(self, self._branch)
+    fun history_of(self, target) = op_history(self, target)
+    fun prune_history self = op_prune_history(self, self._branch)
+    fun diff_tree(self, name: str, from_t, to_t) = op_diff_tree(self, name, from_t, to_t)
+
+    fun refresh self = H.refresh(self._heap, false)
+
+    fun gc self =
+      let h = self._heap
+      if (h.back.is_closed) () then @.error "immdb: store is closed" end
+      if h.in_tx then @.error "immdb: cannot run gc() mid-transaction" end
+      (h.back.lock_ex) ()
+      defer (h.back.unlock) ()
+      let _lo, _hi = H.refresh(h, true)
+      H.gc_sweep h
+    end
+
+    fun compact self =
+      let h = self._heap
+      if (h.back.is_closed) () then @.error "immdb: store is closed" end
+      if h.in_tx then @.error "immdb: cannot run compact() mid-transaction" end
+      (h.back.lock_ex) ()
+      defer (h.back.unlock) ()
+      let _lo, _hi = H.refresh(h, true)
+      H.compact_heap h
+    end
+
+    fun stats self = H.heap_stats (self._heap)
+    fun backing self = self._heap.back
+    fun close self = H.close_heap (self._heap)
+  end
+
+  fun make_store_ctx(store, br_name: str) =
+    def
+      store = store
+      _heap = store._heap
+      Tx = Tx
+      Found = Found
+      DiffOp = DiffOp
+      ptr = V.ptr
+      fun tx body = run_tx_core(store, br_name, false, body)
+      fun try_tx body = run_tx_core(store, br_name, true, body)
+      fun read body = run_at(store, br_name, body)
+      fun at target body = run_at(store, target, body)
+      fun on_branch(name: str) body =
+        let prev = store._branch
+        store._branch = name
+        defer store._branch = prev
+        body (make_store_ctx(store, name))
+      end
+      fun tag(name: str) = op_tag(store, name, br_name)
+      fun tag_at(name: str, target) = op_tag(store, name, target)
+      fun delete_tag(name: str): bool = op_delete_tag(store, name)
+      fun branch(name: str) = op_branch(store, name, br_name)
+      fun branch_from(name: str, src) = op_branch(store, name, src)
+      fun reset_branch(name: str, target) = op_reset_branch(store, name, target)
+      fun delete_branch(name: str): bool = op_delete_branch(store, name)
+      fun branches() = store:branches
+      fun tags() = store:tags
+      fun history() = op_history(store, br_name)
+      fun history_of target = op_history(store, target)
+      fun prune_history() = op_prune_history(store, br_name)
+      fun diff_tree(name: str, from_t, to_t) = op_diff_tree(store, name, from_t, to_t)
+      fun refresh() = store:refresh
+      fun gc() = store:gc
+      fun compact() = store:compact
+      fun stats() = store:stats
+    end
+  end
+  STORE_REC.make_store_ctx = make_store_ctx
+
+  -- ── Opening Stores & Zero-Global Stacked Policy Spine (`DESIGN.md §5.4`) ─
+  let DEFAULT_CFG = [ sync = "full", init_blocks = 32 ]
+
+  fun wrap_backing back =
+    let h = H.open_heap back
+    Store [ _heap = h, _branch = "main" ]
+  end
+
+  fun open_store_with(path: str, cfg) =
+    let back = B.open_mmap(path, cfg.sync, cfg.init_blocks)
+    wrap_backing back
+  end
+
+  fun open_mem_with cfg =
+    let back = B.open_mem (cfg.init_blocks)
+    wrap_backing back
+  end
+
+  fun open_mem_image(img, fault_hook) =
+    let back = B.open_mem_image(img, fault_hook)
+    wrap_backing back
+  end
+
+  fun make_policy_vocab cfg =
+    def
+      Record = V.Record
+      Ref = V.Ref
+      ptr = V.ptr
+      Ptr = V.Ptr
+      Store = Store
+      Found = Found
+      Tx = Tx
+      DiffOp = DiffOp
+      durable = fun body do body (make_policy_vocab [ ..cfg, sync = "full" ]) end
+      nosync  = fun body do body (make_policy_vocab [ ..cfg, sync = "none" ]) end
+      reserve = fun (n: int) body do
+        if n < 4 then @.error "immdb.reserve: init_blocks must be >= 4" end
+        body (make_policy_vocab [ ..cfg, init_blocks = n ])
+      end
+      open = fun (path: str) do open_store_with(path, cfg) end
+      open_mem = fun () do open_mem_with cfg end
+      open_mem_image = open_mem_image
+      with_store = fun (path: str) body do
+        let s = open_store_with(path, cfg)
+        defer s:close
+        body (make_store_ctx(s, "main"))
+      end
+      with_mem = fun body do
+        let s = open_mem_with cfg
+        defer s:close
+        body (make_store_ctx(s, "main"))
+      end
+      unlink = B.unlink
+    end
+  end
+
+  let base_api = make_policy_vocab DEFAULT_CFG
+  [
+    ..base_api,
+    TreeView = TreeView,
+    TreeTx = TreeTx,
+    VecView = VecView,
+    VecTx = VecTx,
+    Cursor = T.Cursor,
+    Seq = T.Seq,
+    wrap_backing = wrap_backing
+  ]
+end

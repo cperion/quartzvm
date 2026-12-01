@@ -307,11 +307,6 @@ c.unit ffi = do
     res
   end
 
-  export fun vm_cstruct_call(act: ptr ObjActor, msg: Val, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): Val =
-    var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
-    cstruct_invoke((ptr CStructSpec) (act.state), msg, select(regs != null, ref r, (ptr GcRoots) null))
-  end
-
   -- ================= Zero-Copy Raw Memory & Native C Struct Views =================
   fun box_i64_val x = c.within do
     let xv = x

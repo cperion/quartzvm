@@ -605,6 +605,15 @@ fun emit_lang_scope_alloc () = c.within do
     end
   end
 
+  -- Every `return e` is a tail position, wherever it sits (an early return inside an `if` that is
+  -- followed by more statements is not on the body's tail spine): mark its call too.
+  static fun sa_tail_returns(nid: i32): void =
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    let np = nd nid
+    if np.k == N_RETURN and np.op != 1 then sa_tail(np.a) end
+    each_child_id(nid, do(ch) sa_tail_returns ch)
+  end
+
   static fun sa_clear_tc(nid: i32): void =
     if nid == NO_ID or nd(nid).k == N_FN then return end
     nd(nid).sa_tc = u8 0
@@ -675,7 +684,7 @@ fun emit_lang_scope_alloc () = c.within do
     fp.sa_ret_ty = u8 (select(sa_is_root_getf(fp.ret_type, "str") != 0, SAK_STR, select(sa_is_root_getf(fp.ret_type, "grow") != 0, SAK_GROW, SAK_NONE)))
     for i in range(0, 256) do fp.sa_need[i] = u8 0 end
     L.sa_cursc = 1
-    sa_clear_tc(fp.body); sa_tail(fp.body)
+    sa_clear_tc(fp.body); sa_tail(fp.body); sa_tail_returns(fp.body)
     for i in range(0, fp.nparams) do
       let p = fp.params[i]
       if p == NO_ID or i >= 8 then continue () end

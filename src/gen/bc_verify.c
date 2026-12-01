@@ -24,9 +24,17 @@ typedef struct VecU32 {
   int stk;
 } VecU32;
 
+typedef struct VecU64 {
+  uint64_t *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} VecU64;
+
 typedef struct VScratch {
   uint8_t *defmask;
   uint8_t *fresh;
+  uint64_t *freshl;
   uint8_t *sdep;
   uint8_t *seen;
   uint8_t *isstart;
@@ -48,9 +56,12 @@ __attribute__((format(printf, 3, 4))) __attribute__((noreturn)) static void vfai
 void bc_verify_proto(Proto *p, uint32_t nglobals);
 static inline VecU8 VecU8_new(int stk, int32_t cap);
 static inline void VecU8_resize_zero(VecU8 *g, int32_t n);
+static inline VecU64 VecU64_new(int stk, int32_t cap);
+static inline void VecU64_resize_zero(VecU64 *g, int32_t n);
 static inline VecU32 VecU32_new(int stk, int32_t cap);
 static inline void VecU32_resize_zero(VecU32 *g, int32_t n);
 __attribute__((noinline)) static void VecU8_grow(VecU8 *g, int32_t need);
+__attribute__((noinline)) static void VecU64_grow(VecU64 *g, int32_t need);
 __attribute__((noinline)) static void VecU32_grow(VecU32 *g, int32_t need);
 
 static inline size_t cstk_used_id(int id) {
@@ -191,6 +202,8 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
   VecU8_resize_zero(&defmask, (int32_t)cnt);
   VecU8 fresh = VecU8_new(0, cnt);
   VecU8_resize_zero(&fresh, (int32_t)cnt);
+  VecU64 freshl = VecU64_new(0, cnt);
+  VecU64_resize_zero(&freshl, (int32_t)cnt);
   VecU8 sdep = VecU8_new(0, cnt);
   VecU8_resize_zero(&sdep, (int32_t)cnt);
   VecU8 seen = VecU8_new(0, cnt);
@@ -204,12 +217,13 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
     isstart.data[spc] = (uint8_t)1;
     spc = spc + (uint32_t)bc_decode(p->code, spc).len;
   }
-  VScratch sc = { .defmask = defmask.data, .fresh = fresh.data, .sdep = sdep.data, .seen = seen.data, .isstart = isstart.data, .work = work.data };
+  VScratch sc = { .defmask = defmask.data, .fresh = fresh.data, .freshl = freshl.data, .sdep = sdep.data, .seen = seen.data, .isstart = isstart.data, .work = work.data };
   Proto *pv_1 = p;
   uint32_t ngv = nglobals;
   VScratch *scv = &sc;
   uint8_t *defmask_1 = scv->defmask;
   uint8_t *fresh_1 = scv->fresh;
+  uint64_t *freshl_1 = scv->freshl;
   uint8_t *sdep_1 = scv->sdep;
   uint8_t *seen_1 = scv->seen;
   uint8_t *isstart_1 = scv->isstart;
@@ -218,6 +232,7 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
   pv_1->depth[0] = (uint8_t)0;
   defmask_1[0] = (uint8_t)(((uint32_t)1 << pv_1->nargs) - (uint32_t)1);
   fresh_1[0] = (uint8_t)0;
+  freshl_1[0] = (uint64_t)0;
   seen_1[0] = (uint8_t)1;
   work_1[0] = (uint32_t)0;
   while (nw != 0) {
@@ -228,6 +243,7 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
     int d = (int)pv_1->depth[pc];
     uint8_t m = defmask_1[pc];
     uint8_t fr = fresh_1[pc];
+    uint64_t fl = freshl_1[pc];
     uint8_t sd = sdep_1[pc];
     int cls = (int)bi->cls;
     if (d < (int)bi->pop) {
@@ -354,13 +370,41 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
               if ((fr & (uint8_t)((uint32_t)1 << (d - 2))) == (uint8_t)0) {
                 pv_1->mutates_upv = (uint8_t)1;
               }
+              if ((fr & (uint8_t)((uint32_t)1 << (d - 1))) != (uint8_t)0) {
+                fl = (uint64_t)0;
+              }
               fr = fr & (uint8_t)(((uint32_t)1 << (d - 2)) - (uint32_t)1);
             } else {
-              uint8_t popped = (uint8_t)((bi->pop != (uint8_t)0) ? ((((uint32_t)1 << bi->pop) - (uint32_t)1) << (d - (int)bi->pop)) : (uint32_t)0);
-              if ((fr & popped) != (uint8_t)0) {
-                fr = (uint8_t)0;
+              if (cls == CLS_POP_L) {
+                uint64_t lb = ((ins.a >= (int32_t)0) && (ins.a < (int32_t)64)) ? ((uint64_t)1 << (uint64_t)ins.a) : (uint64_t)0;
+                if ((fr & (uint8_t)((uint32_t)1 << (d - 1))) != (uint8_t)0) {
+                  fl = fl | lb;
+                } else {
+                  fl = fl & ~lb;
+                }
+                fr = fr & (uint8_t)(((uint32_t)1 << (d - 1)) - (uint32_t)1);
               } else {
-                fr = fr & (uint8_t)(((uint32_t)1 << (d - (int)bi->pop)) - (uint32_t)1);
+                if (cls == CLS_PUSH_L) {
+                  uint64_t lb = ((ins.a >= (int32_t)0) && (ins.a < (int32_t)64)) ? ((uint64_t)1 << (uint64_t)ins.a) : (uint64_t)0;
+                  if ((fl & lb) != (uint64_t)0) {
+                    fr = fr | (uint8_t)((uint32_t)1 << d);
+                  } else {
+                    fr = fr & (uint8_t)~((uint32_t)1 << d);
+                  }
+                } else {
+                  if ((cls == CLS_LDL) || (cls == CLS_STL)) {
+                    uint64_t lb = ((ins.a >= (int32_t)0) && (ins.a < (int32_t)64)) ? ((uint64_t)1 << (uint64_t)ins.a) : (uint64_t)0;
+                    fl = fl & ~lb;
+                  } else {
+                    uint8_t popped = (uint8_t)((bi->pop != (uint8_t)0) ? ((((uint32_t)1 << bi->pop) - (uint32_t)1) << (d - (int)bi->pop)) : (uint32_t)0);
+                    if ((fr & popped) != (uint8_t)0) {
+                      fr = (uint8_t)0;
+                      fl = (uint64_t)0;
+                    } else {
+                      fr = fr & (uint8_t)(((uint32_t)1 << (d - (int)bi->pop)) - (uint32_t)1);
+                    }
+                  }
+                }
               }
             }
           }
@@ -482,6 +526,7 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
         pv_1->depth[s] = (uint8_t)nd;
         defmask_1[s] = m;
         fresh_1[s] = fr;
+        freshl_1[s] = fl;
         sdep_1[s] = sd;
         work_1[nw] = s;
         nw = nw + 1;
@@ -492,9 +537,10 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
         if (sdep_1[s] != sd) {
           vfail_fn(pv_1, pc, "inconsistent scopes at join (pc %u: %d vs %d)", s, (int)sdep_1[s], (int)sd);
         }
-        if (((defmask_1[s] & m) != defmask_1[s]) || ((fresh_1[s] & fr) != fresh_1[s])) {
+        if (((defmask_1[s] & m) != defmask_1[s]) || ((fresh_1[s] & fr) != fresh_1[s]) || ((freshl_1[s] & fl) != freshl_1[s])) {
           defmask_1[s] = defmask_1[s] & m;
           fresh_1[s] = fresh_1[s] & fr;
+          freshl_1[s] = freshl_1[s] & fl;
           work_1[nw] = s;
           nw = nw + 1;
         }
@@ -657,6 +703,36 @@ static inline void VecU8_resize_zero(VecU8 *g, int32_t n) {
   g->len = n;
 }
 
+static inline VecU64 VecU64_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (VecU64){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(uint64_t);
+  uint64_t *data = NULL;
+  if (stk < 0) {
+    data = (uint64_t *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (uint64_t *)cstk_alloc(stk, nbytes);
+  }
+  return (VecU64){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void VecU64_resize_zero(VecU64 *g, int32_t n) {
+  if (n < (int32_t)0) {
+    abort();
+  }
+  if (n > g->cap) {
+    VecU64_grow(g, n);
+  }
+  if (n > g->len) {
+    memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(uint64_t));
+  }
+  g->len = n;
+}
+
 static inline VecU32 VecU32_new(int stk, int32_t cap) {
   if (cap <= (int32_t)0) {
     return (VecU32){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
@@ -733,6 +809,57 @@ __attribute__((noinline)) static void VecU8_grow(VecU8 *g, int32_t need) {
   uint8_t *nd = (uint8_t *)cstk_alloc(g->stk, nbytes);
   if (g->len > (int32_t)0) {
     memcpy(nd, g->data, (size_t)g->len * sizeof(uint8_t));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void VecU64_grow(VecU64 *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(uint64_t);
+  if (g->stk < 0) {
+    uint64_t *nd = (uint64_t *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(uint64_t) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  uint64_t *nd = (uint64_t *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(uint64_t));
   }
   g->data = nd;
   g->cap = ncap;

@@ -368,7 +368,6 @@ tpl2("CALL_SYSV_F32", "",
 tpl2("CALL_SYSV_V", "",
   "((SysVVoidFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); r0 = V_NIL; POSTFFI_GPR();",
   "((SysVVoidFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); r0 = V_NIL; POSTFFI_GPR();")
-tpl("CALL_CSTRUCT",   "", "SPILL; r0 = vm_cstruct_call((ObjActor*)K64(), r0, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
 
 -- FFI scalar coercions, pointer boxing, and raw C-offset loads/stores on ObjGrow->data
 tpl("BOX_CPTR",        "d",     "$D = MKCPTR($D); NEXT();")
@@ -1481,11 +1480,9 @@ fun arg_kind a =
   else if a == "J" then "ARG_J" else "ARG_N" end end end
 end
 
--- ---- The stack VM's handlers and the loader's tables (`svm_gen.c`), and its stencils (`st_svm.c`); see 4b ----
--- Operands: a threaded handler reads operand i from ip[i]. A stencil gets them as holes, in order: {const} and
--- {proto} take K64 then K64B, {target} is the TARGET hole, the others take A, B, C. (SVM_HA.. name the raw hole
--- symbols, since a piece rebinds HOLE_A.. to its own holes.)
-fun sv_ops jit = [ kinds = grow (), exprs = grow (), nbig = 0, nsmall = 0, jit = jit ]
+-- ---- The stack VM's handlers and the loader's tables (`svm_gen.c`) ----
+-- Operands: a threaded handler reads operand i from ip[i + 1].
+fun sv_ops () = [ kinds = grow (), exprs = grow () ]
 fun sv_slot(ops, kd) =
   var slot = -1
   for i = 0:
@@ -1495,19 +1492,7 @@ fun sv_slot(ops, kd) =
     end
   end
   if slot < 0 then
-    var e = "ip[" .. str (ops.kinds.len + 1) .. "]"
-    if ops.jit then
-      if kd == "target" then e = "__svm_target"
-      else if (kd == "const" or kd == "proto") then
-        if ops.nbig >= 2 then die "stack VM stencil: more than 2 64-bit operands" end
-        e = if ops.nbig == 0 then "SVM_K()" else "SVM_K2()" end
-        ops.nbig = ops.nbig + 1
-      else
-        if ops.nsmall >= 3 then die "stack VM stencil: more than 3 small operands" end
-        e = "((uint64_t)(uintptr_t)" .. (if ops.nsmall == 0 then "SVM_HA" else if ops.nsmall == 1 then "SVM_HB" else "SVM_HC" end end) .. ")"
-        ops.nsmall = ops.nsmall + 1
-      end end
-    end
+    let e = "ip[" .. str (ops.kinds.len + 1) .. "]"
     ops.kinds:push kd
     ops.exprs:push e
     slot = ops.kinds.len - 1
@@ -1529,27 +1514,25 @@ end
 fun sv_reg r = if r == nil then 0 else r end
 fun sv_hole(e, what) = if e == nil then "__svm_unbound_" .. what else "(" .. e .. ")" end
 
--- one handler: the pieces of `ps` in order, each in its own block with its holes bound. `jit`: as a stencil
--- (Tier 0's convention, template bodies, holes); otherwise threaded (Tier 1's convention, operands after ip).
+-- one handler: the pieces of `ps` in order, each in its own block with its holes bound.
 -- `fixed_ops`: when non-nil (for symbolic siblings), pre-seed operand slots to match the real handler exactly.
-fun sv_emit_handler(f, name, ps, jit, fixed_ops) =
-  let ops = sv_ops jit
+fun sv_emit_handler(f, name, ps, fixed_ops) =
+  let ops = sv_ops ()
   if fixed_ops != nil then for kd in fixed_ops do sv_slot(ops, kd) end end
   let bound = grow ()
   for p in ps:
     var t = sdict_get(T_SEEN, p.t)
     if t == nil then t = sdict_get(SV_TSEEN, p.t) end
     if t == nil then die ("stack VM: no template " .. p.t) end
-    let body = if (jit == false and t.interp != nil) then t.interp else t.body end
+    let body = if t.interp != nil then t.interp else t.body end
     let h = p.h
     let tgt = if (has_str(body, "TARGET(") or has_str(body, "TARGET_ADDR(")) then sv_bind("{target}", ops) else nil end
     bound:push [ body = body, A = sv_bind(h.A, ops), B = sv_bind(h.B, ops), C = sv_bind(h.C, ops),
                  K = sv_bind(h.K, ops), K2 = sv_bind(h.K2, ops), T = tgt ]
   end
   if ops.kinds.len > 4 then die ("stack VM: " .. name .. " has more than 4 operands") end
-  let dispatch = if jit then "VM_MUSTTAIL return HOLE_NEXT(VM_PASS)"
-                 else "do { ip += " .. str (ops.kinds.len + 1) .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)" end
-  buf_put(f, if jit then "Val VM_CC " .. name .. "(VM_ARGS) {\n" else "static Val VM_CC " .. name .. "(VM_IARGS) {\n" end)
+  let dispatch = "do { ip += " .. str (ops.kinds.len + 1) .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)"
+  buf_put(f, "static Val VM_CC " .. name .. "(VM_IARGS) {\n")
   if ps.len == 0 then buf_put(f, "  " .. dispatch .. ";\n") end
   for i = 0:
     if i < ps.len then
@@ -1576,15 +1559,11 @@ fun sv_emit_handler(f, name, ps, jit, fixed_ops) =
       buf_put(f, "#define B32 ((int32_t)" .. sv_hole(bd.B, "B") .. ")\n#define BU ((uint32_t)" .. sv_hole(bd.B, "B") .. ")\n")
       buf_put(f, "#define C32 ((int32_t)" .. sv_hole(bd.C, "C") .. ")\n#define CU ((uint32_t)" .. sv_hole(bd.C, "C") .. ")\n")
       buf_put(f, "#define K64() ((uint64_t)" .. sv_hole(bd.K, "K") .. ")\n#define K64B() ((uint64_t)" .. sv_hole(bd.K2, "K2") .. ")\n")
-      if jit then
-        buf_put(f, "#define TARGET() VM_MUSTTAIL return HOLE_TARGET(VM_PASS)\n#define TARGET_ADDR() ((uint64_t)(uintptr_t)HOLE_TARGET)\n")
-      else
-        buf_put(f, "#define TARGET() do { ip = (const uint64_t*)" .. sv_hole(bd.T, "T") .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
-        buf_put(f, "#define TARGET_ADDR() " .. sv_hole(bd.T, "T") .. "\n")
-      end
+      buf_put(f, "#define TARGET() do { ip = (const uint64_t*)" .. sv_hole(bd.T, "T") .. "; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)\n")
+      buf_put(f, "#define TARGET_ADDR() " .. sv_hole(bd.T, "T") .. "\n")
       buf_put(f, "#define BAIL() " .. bail_to .. "\n#define BAIL2() __svm_no_bail2()\n")
       buf_put(f, "#define NEXT() " .. nxt .. "\n")
-      buf_put(f, "  " .. subst_body(bd.body, st, if jit then REGS else INT_REGS end) .. "\n}\n")
+      buf_put(f, "  " .. subst_body(bd.body, st, INT_REGS) .. "\n}\n")
       buf_put(f, INT_UNDEFS)
       i + 1
     end
@@ -1634,22 +1613,11 @@ fun sv_each cb =
   end
 end
 
-let SVM_ST_PRELUDE =
-  "#include \"sem_gen.h\"\n" ..
-  "extern char SVM_HA[] __asm__(\"HOLE_A\");\nextern char SVM_HB[] __asm__(\"HOLE_B\");\nextern char SVM_HC[] __asm__(\"HOLE_C\");\n" ..
-  "#define SVM_K()  ({ uint64_t _x; __asm__(\"movabsq $HOLE_K64, %0\" : \"=r\"(_x)); _x; })\n" ..
-  "#define SVM_K2() ({ uint64_t _x; __asm__(\"movabsq $HOLE_K64B, %0\" : \"=r\"(_x)); _x; })\n"
-
 fun svm_gen dir =
   let f = buf_new ()
   buf_put(f, "/* GENERATED by gen/semantics.qz — the stack VM: wordcode handlers assembled from micro-op templates. */\n")
   buf_put(f, INT_PRELUDE)
   buf_put(f, "#include \"vm.h\"\n")
-  let fs = buf_new ()
-  buf_put(fs, "/* GENERATED by gen/semantics.qz — the stack VM's handlers as stencils (Tier 0's convention). */\n")
-  buf_put(fs, JIT_PRELUDE)
-  buf_put(fs, INT_UNDEFS)
-  buf_put(fs, SVM_ST_PRELUDE)
   let names = grow ()
   let opks = grow ()
   let idx = buf_new ()
@@ -1658,16 +1626,14 @@ fun svm_gen dir =
   let seen_sel = sdict_new 256
   let snames = grow ()
   sv_each(fun (nm, ps, code, d, v, sl, b, k) do
-    let ok = sv_emit_handler(f, nm, ps, false, nil)
+    let ok = sv_emit_handler(f, nm, ps, nil)
     opks:push ok
-    sv_emit_handler(fs, "st_" .. nm, ps, true, nil)
     names:push nm
     -- its symbolic sibling: pre-seeded with the real handler's exact operand slots
     let sps = if b == nil then ps else ss_pieces(b, d, k, ps) end
     let snm = "ss" .. nm:tail 2
-    let sok = sv_emit_handler(f, snm, sps, false, ok)
+    let sok = sv_emit_handler(f, snm, sps, ok)
     if sok.len != ok.len then die ("stack VM: symbolic " .. snm .. " added operands") end
-    sv_emit_handler(fs, "st_" .. snm, sps, true, ok)
     snames:push snm
     if code == nil then buf_put(ent, str names.len .. ", ")
     else
@@ -1681,12 +1647,10 @@ fun svm_gen dir =
   -- the evaluator's own handlers: a leader (where paths may meet) and the exit from a nested evaluation
   let lp = grow ()
   sv_add(lp, "SYM_RT", [ ], [ ])
-  sv_emit_handler(f, "ss_LEADER", lp, false, nil)
-  sv_emit_handler(fs, "st_ss_LEADER", lp, true, nil)
+  sv_emit_handler(f, "ss_LEADER", lp, nil)
   let xp = grow ()
   sv_add(xp, "SYM_EXIT", [ ], [ ])
-  sv_emit_handler(f, "ss_EXIT", xp, false, nil)
-  sv_emit_handler(fs, "st_ss_EXIT", xp, true, nil)
+  sv_emit_handler(f, "ss_EXIT", xp, nil)
   buf_put(f, "const void* const svm_fn[] = {\n")
   for nm in names do buf_put(f, "  (const void*)" .. nm .. ",\n") end
   buf_put(f, "};\nconst void* const svm_sym_fn[] = {\n")
@@ -1715,7 +1679,6 @@ fun svm_gen dir =
   buf_put(f, sel)
   buf_put(f, "};\n")
   must_write(dir .. "/svm_gen.c", f)
-  must_write(dir .. "/st_svm.c", fs)
   names.len
 end
 
@@ -2352,9 +2315,8 @@ fun extract_one(inpath, found, rtsyms, rtidx) =
   end
 end
 
--- keys: the stencil symbols, in table order; pfx, lp: prefixes of the emitted macro and table names ("" for the
--- micro-op stencils)
-fun run_extract(outh, outbin, objs, keys, pfx, lp) =
+-- keys: the stencil symbols, in table order
+fun run_extract(outh, outbin, objs, keys) =
   let found = sdict_new 131072
   let rtsyms = grow ()
   let rtidx = sdict_new 1024
@@ -2389,14 +2351,14 @@ fun run_extract(outh, outbin, objs, keys, pfx, lp) =
 
   let fo = buf_new ()
   buf_put(fo, "/* GENERATED by gen/semantics.qz extract — do not edit. */\n")
-  buf_put(fo, "#define " .. pfx .. "ST_COUNT " .. str idx .. "\n#define " .. pfx .. "ST_CODE_BYTES " .. str codeoff .. "\n")
-  buf_put(fo, "static const StencilDesc " .. lp .. "st_desc[" .. pfx .. "ST_COUNT] = {\n")
+  buf_put(fo, "#define ST_COUNT " .. str idx .. "\n#define ST_CODE_BYTES " .. str codeoff .. "\n")
+  buf_put(fo, "static const StencilDesc st_desc[ST_COUNT] = {\n")
   buf_put(fo, descs)
-  buf_put(fo, "\n};\nstatic const StencilHole " .. lp .. "st_holes[" .. str (if hcount > 0 then hcount else 1 end) .. "] = {\n")
+  buf_put(fo, "\n};\nstatic const StencilHole st_holes[" .. str (if hcount > 0 then hcount else 1 end) .. "] = {\n")
   buf_put(fo, hbuf)
-  buf_put(fo, "\n};\n#define " .. pfx .. "RT_SYM_LIST(X)")
+  buf_put(fo, "\n};\n#define RT_SYM_LIST(X)")
   for nm in rtsyms do buf_put(fo, " X(" .. nm .. ")") end
-  buf_put(fo, "\n#define " .. pfx .. "RT_SYM_BASE 16\n")
+  buf_put(fo, "\n#define RT_SYM_BASE 16\n")
 
   must_write(outbin, fb)
   must_write(outh, fo)
@@ -2411,7 +2373,7 @@ end
 let SEM = [ PRIMS = PRIMS, T = T, BC = BC ]
 
 let args = @.args
-if args.len >= 2 and (args[0] == "gen" or args[0] == "extract" or args[0] == "extract-svm") then
+if args.len >= 2 and (args[0] == "gen" or args[0] == "extract") then
   let cmd = args[0]
   if cmd == "gen" then
     let dir = args[1]
@@ -2424,18 +2386,10 @@ if args.len >= 2 and (args[0] == "gen" or args[0] == "extract" or args[0] == "ex
       if i < args.len then objs:push args[i]; i + 1 end
     end
     let keys = grow ()
-    if cmd == "extract" then
-      for t in T:
-        let tname = t.name
-        each_variant(t, fun vst do keys:push ("st_" .. tname .. vst.sfx) end)
-      end
-      run_extract(args[1], args[2], objs, keys, "", "")
-    else
-      sv_each(fun (nm, ps, code, d, v, sl, b, k) do keys:push ("st_" .. nm) end)
-      sv_each(fun (nm, ps, code, d, v, sl, b, k) do keys:push ("st_ss" .. nm:tail 2) end)
-      keys:push "st_ss_LEADER"
-      keys:push "st_ss_EXIT"
-      run_extract(args[1], args[2], objs, keys, "SVM_", "svm_")
+    for t in T:
+      let tname = t.name
+      each_variant(t, fun vst do keys:push ("st_" .. tname .. vst.sfx) end)
     end
+    run_extract(args[1], args[2], objs, keys)
   end
 end

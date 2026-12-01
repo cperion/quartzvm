@@ -1,0 +1,464 @@
+-- immdb/vec.qz — Layer 2b: Persistent CoW + S_tx-Mutable 32-Way Radix Vector
+--                (Generic `Val`/`Ref` vectors + typed zero-copy `f64`/`i32`/`u8` stripes)
+
+import immdb.value
+
+fun immdb_vec_mod V =
+  let H = V.H
+  let B = H.B
+  let ptr_add = B.ptr_add
+  let r_u8    = B.r_u8
+  let r_i32   = B.r_i32
+  let r_f64   = B.r_f64
+  let w_u8    = B.w_u8
+  let w_i32   = B.w_i32
+  let w_f64   = B.w_f64
+  let memcpy  = B.memcpy
+
+  let SUB_VEC_NODE = V.SUB_VEC_NODE
+  let SUB_VEC_HDR  = V.SUB_VEC_HDR
+  let SUB_F64      = V.SUB_F64
+  let SUB_I32      = V.SUB_I32
+  let SUB_U8       = V.SUB_U8
+  let TAG_INT      = V.TAG_INT
+  let TAG_REF      = V.TAG_REF
+  let TAG_NIL      = V.TAG_NIL
+
+  let RADIX      = 32
+  let RADIX_BITS = 5
+  let RADIX_MASK = 31
+
+  -- Element kinds for `SUB_VEC_HDR` slot[3]
+  let EK_VAL = 0
+  let EK_F64 = 1
+  let EK_I32 = 2
+  let EK_U8  = 3
+
+  let CHUNK_SIZE = 2048  -- typed numeric stripe size (16 KiB f64 / 8 KiB i32 / 2 KiB u8)
+
+  fun make_hdr(h, len, shift, root, ek) =
+    let r = H.tx_alloc_slots_cap(h, SUB_VEC_HDR, 4, 4)
+    let p = H.ref_ptr(h, r)
+    V.write_slot_raw(p, 8,  len,   TAG_INT)
+    V.write_slot_raw(p, 16, shift, TAG_INT)
+    V.write_slot_ref(p, 24, root)
+    V.write_slot_raw(p, 32, ek,    TAG_INT)
+    r
+  end
+
+  fun hdr_info(h, hdr_ref) =
+    if hdr_ref == 0 then return 0, 0, 0, EK_VAL end
+    let p = H.ref_ptr(h, hdr_ref)
+    return r_i32(p, 8), r_i32(p, 16), V.slot_ref(p, 24), r_i32(p, 32)
+  end
+
+  fun vec_len(h, hdr_ref) =
+    if hdr_ref == 0 then return 0 end
+    r_i32(H.ref_ptr(h, hdr_ref), 8)
+  end
+
+  fun vec_kind(h, hdr_ref) =
+    if hdr_ref == 0 then return EK_VAL end
+    r_i32(H.ref_ptr(h, hdr_ref), 32)
+  end
+
+  fun cow_hdr(h, hdr_ref, ek) =
+    if hdr_ref == 0 then return make_hdr(h, 0, 0, 0, ek) end
+    if hdr_ref < 0 then return hdr_ref end
+    H.tx_cow_slots(h, hdr_ref, 4)
+  end
+
+  fun cow_node(h, node) =
+    if node < 0 then return node end
+    H.tx_cow_slots(h, node, RADIX)
+  end
+
+  -- ── Generic `Val` / `Ref` 32-Way Radix Tree Ops ───────────────────────────
+  fun radix_leaf_for(h, root, shift, idx) =
+    var cur = 0 + root
+    var sh = 0 + shift
+    for sh > 0 do
+      let p = H.ref_ptr(h, cur)
+      let child_i = (idx >> sh) & RADIX_MASK
+      cur = r_i32(p, 8 + child_i * 8)
+      sh = sh - RADIX_BITS
+    end
+    cur
+  end
+
+  fun vec_get_slot(h, hdr_ref, idx: int) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if idx < 0 or idx >= len then @.error "immdb.Vec: index out of bounds" end
+    if ek != EK_VAL then @.error "immdb.Vec: use vec_get on typed vector" end
+    let leaf = radix_leaf_for(h, root, shift, idx)
+    let lp = H.ref_ptr(h, leaf)
+    let off = 8 + (idx & RADIX_MASK) * 8
+    return lp, off
+  end
+
+  fun vec_get(h, hdr_ref, idx: int) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if idx < 0 or idx >= len then @.error "immdb.Vec: index out of bounds" end
+    if ek == EK_VAL then
+      let leaf = radix_leaf_for(h, root, shift, idx)
+      return V.read_slot_val(h, H.ref_ptr(h, leaf), 8 + (idx & RADIX_MASK) * 8)
+    end
+    -- Typed chunked vector: radix leaf holds chunk Refs in slots 0..31
+    let cidx = int (idx / CHUNK_SIZE)
+    let coff = idx - cidx * CHUNK_SIZE
+    let rleaf = radix_leaf_for(h, root, shift, cidx)
+    let ch = V.slot_ref(H.ref_ptr(h, rleaf), 8 + (cidx & RADIX_MASK) * 8)
+    let cp = H.obj_payload_ptr(h, ch)
+    if ek == EK_F64 then return r_f64(cp, coff * 8) end
+    if ek == EK_I32 then return r_i32(cp, coff * 4) end
+    r_u8(cp, coff)
+  end
+
+  fun vec_get_ref(h, hdr_ref, idx: int): int =
+    let lp, off = vec_get_slot(h, hdr_ref, idx)
+    V.slot_ref(lp, off)
+  end
+
+  fun radix_set_raw(h, node, shift, idx, vlo, vhi) =
+    let nm = cow_node(h, node)
+    let np = H.ref_ptr(h, nm)
+    if shift == 0 then
+      V.write_slot_raw(np, 8 + (idx & RADIX_MASK) * 8, vlo, vhi)
+      return nm
+    end
+    let ci = (idx >> shift) & RADIX_MASK
+    let ch = r_i32(np, 8 + ci * 8)
+    let nch = radix_set_raw(h, ch, shift - RADIX_BITS, idx, vlo, vhi)
+    V.write_slot_ref(np, 8 + ci * 8, nch)
+    nm
+  end
+
+  fun vec_set_raw(h, hdr_ref, idx: int, vlo, vhi) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if idx < 0 or idx >= len then @.error "immdb.Vec: index out of bounds" end
+    if ek != EK_VAL then @.error "immdb.Vec: raw slot set only supported on Val vector" end
+    let nr = radix_set_raw(h, root, shift, idx, vlo, vhi)
+    let nh = cow_hdr(h, hdr_ref, EK_VAL)
+    V.write_slot_ref(H.ref_ptr(h, nh), 24, nr)
+    nh
+  end
+
+  fun vec_set(h, hdr_ref, idx: int, v) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if idx < 0 or idx >= len then @.error "immdb.Vec: index out of bounds" end
+    if ek == EK_VAL then
+      let vlo, vhi = V.pack_val_raw(h, v)
+      return vec_set_raw(h, hdr_ref, idx, vlo, vhi)
+    end
+    let cidx = int (idx / CHUNK_SIZE)
+    let coff = idx - cidx * CHUNK_SIZE
+    let rleaf = radix_leaf_for(h, root, shift, cidx)
+    let leaf = V.slot_ref(H.ref_ptr(h, rleaf), 8 + (cidx & RADIX_MASK) * 8)
+    let nleaf = H.tx_cow_bytes(h, leaf)
+    let cp = H.obj_payload_ptr(h, nleaf)
+    if ek == EK_F64 then w_f64(cp, coff * 8, dbl v)
+    else if ek == EK_I32 then w_i32(cp, coff * 4, int v)
+    else w_u8(cp, coff, int v) end end
+    if nleaf == leaf then return hdr_ref end
+    let nr = radix_set_raw(h, root, shift, cidx, nleaf, TAG_REF)
+    let nh = cow_hdr(h, hdr_ref, ek)
+    V.write_slot_ref(H.ref_ptr(h, nh), 24, nr)
+    nh
+  end
+
+  fun radix_push_path(h, shift, vlo, vhi) =
+    if shift == 0 then
+      let leaf = H.tx_alloc_slots_cap(h, SUB_VEC_NODE, 1, RADIX)
+      V.write_slot_raw(H.ref_ptr(h, leaf), 8, vlo, vhi)
+      return leaf
+    end
+    let ch = radix_push_path(h, shift - RADIX_BITS, vlo, vhi)
+    let node = H.tx_alloc_slots_cap(h, SUB_VEC_NODE, 1, RADIX)
+    V.write_slot_ref(H.ref_ptr(h, node), 8, ch)
+    node
+  end
+
+  fun radix_push_raw(h, node, shift, idx, vlo, vhi) =
+    let nm = cow_node(h, node)
+    let np = H.ref_ptr(h, nm)
+    let nlen = r_i32(np, 4)
+    if shift == 0 then
+      let pos = idx & RADIX_MASK
+      V.write_slot_raw(np, 8 + pos * 8, vlo, vhi)
+      if pos + 1 > nlen then w_i32(np, 4, pos + 1) end
+      return nm
+    end
+    let ci = (idx >> shift) & RADIX_MASK
+    let nch = if ci < nlen then
+      radix_push_raw(h, r_i32(np, 8 + ci * 8), shift - RADIX_BITS, idx, vlo, vhi)
+    else
+      radix_push_path(h, shift - RADIX_BITS, vlo, vhi)
+    end
+    V.write_slot_ref(np, 8 + ci * 8, nch)
+    if ci + 1 > nlen then w_i32(np, 4, ci + 1) end
+    nm
+  end
+
+  fun radix_push_item(h, root, shift, count, vlo, vhi) =
+    if count == 0 then
+      let leaf = H.tx_alloc_slots_cap(h, SUB_VEC_NODE, 1, RADIX)
+      V.write_slot_raw(H.ref_ptr(h, leaf), 8, vlo, vhi)
+      return leaf, 0
+    end
+    -- Check if tree capacity `RADIX << shift` is full
+    if (count >> shift) >= RADIX then
+      let nshift = shift + RADIX_BITS
+      let right = radix_push_path(h, shift, vlo, vhi)
+      let nroot = H.tx_alloc_slots_cap(h, SUB_VEC_NODE, 2, RADIX)
+      let np = H.ref_ptr(h, nroot)
+      V.write_slot_ref(np, 8, root)
+      V.write_slot_ref(np, 16, right)
+      return nroot, nshift
+    end
+    let nr = radix_push_raw(h, root, shift, count, vlo, vhi)
+    return nr, shift
+  end
+
+  fun vec_push_raw(h, hdr_ref, vlo, vhi) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if ek != EK_VAL then @.error "immdb.Vec: raw push only supported on Val vector" end
+    let nroot, nshift = radix_push_item(h, root, shift, len, vlo, vhi)
+    let nh = cow_hdr(h, hdr_ref, EK_VAL)
+    let hp = H.ref_ptr(h, nh)
+    V.write_slot_raw(hp, 8,  len + 1, TAG_INT)
+    V.write_slot_raw(hp, 16, nshift,  TAG_INT)
+    V.write_slot_ref(hp, 24, nroot)
+    nh
+  end
+
+  fun vec_push(h, hdr_ref, v) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if ek == EK_VAL then
+      let vlo, vhi = V.pack_val_raw(h, v)
+      return vec_push_raw(h, hdr_ref, vlo, vhi)
+    end
+    -- Typed chunked vector append
+    let cidx = int (len / CHUNK_SIZE)
+    let coff = len - cidx * CHUNK_SIZE
+    let sub = if ek == EK_F64 then SUB_F64 else if ek == EK_I32 then SUB_I32 else SUB_U8 end end
+    let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end end
+    var nroot = root
+    var nshift = shift
+    if coff == 0 then
+      -- Start a new chunk (allocated full CHUNK_SIZE in S_tx, actual byte len updated on push!)
+      let ch = H.tx_alloc_bytes(h, sub, CHUNK_SIZE * esz)
+      let cp0 = H.ref_ptr(h, ch)
+      w_i32(cp0, 4, esz)
+      let dp = H.obj_payload_ptr(h, ch)
+      if ek == EK_F64 then w_f64(dp, 0, dbl v)
+      else if ek == EK_I32 then w_i32(dp, 0, int v)
+      else w_u8(dp, 0, int v) end end
+      let r2, s2 = radix_push_item(h, root, shift, cidx, ch, TAG_REF)
+      nroot = r2
+      nshift = s2
+    else
+      let rleaf = radix_leaf_for(h, root, shift, cidx)
+      let leaf = V.slot_ref(H.ref_ptr(h, rleaf), 8 + (cidx & RADIX_MASK) * 8)
+      var nleaf = leaf
+      if leaf > 0 then
+        -- CoW committed partial chunk into a full CHUNK_SIZE S_tx buffer so further pushes stay in place
+        let nch = H.tx_alloc_bytes(h, sub, CHUNK_SIZE * esz)
+        let old_bytes = coff * esz
+        memcpy(H.obj_payload_ptr(h, nch), H.obj_payload_ptr(h, leaf), old_bytes)
+        nleaf = nch
+      end
+      let lp = H.ref_ptr(h, nleaf)
+      w_i32(lp, 4, (coff + 1) * esz)
+      let dp = H.obj_payload_ptr(h, nleaf)
+      if ek == EK_F64 then w_f64(dp, coff * 8, dbl v)
+      else if ek == EK_I32 then w_i32(dp, coff * 4, int v)
+      else w_u8(dp, coff, int v) end end
+      if nleaf != leaf then
+        nroot = radix_set_raw(h, root, shift, cidx, nleaf, TAG_REF)
+      end
+    end
+    let nh = cow_hdr(h, hdr_ref, ek)
+    let hp = H.ref_ptr(h, nh)
+    V.write_slot_raw(hp, 8,  len + 1, TAG_INT)
+    V.write_slot_raw(hp, 16, nshift,  TAG_INT)
+    V.write_slot_ref(hp, 24, nroot)
+    nh
+  end
+
+  fun vec_push_ref(h, hdr_ref, r: int) =
+    if r == 0 then return vec_push_raw(h, hdr_ref, 0, TAG_NIL) end
+    vec_push_raw(h, hdr_ref, r, TAG_REF)
+  end
+
+  -- Fast bulk append of a typed Quartz `grow.f64` / `grow.i32` / `grow.u8` into a typed `Vec`
+  fun vec_extend_typed(h, hdr_ref, ek, src) =
+    let n = src.len
+    if n == 0 then
+      if hdr_ref == 0 then return make_hdr(h, 0, 0, 0, ek) end
+      return hdr_ref
+    end
+    var cur = if hdr_ref == 0 then make_hdr(h, 0, 0, 0, ek) else hdr_ref end
+    let len0, shift0, root0, cur_ek = hdr_info(h, cur)
+    if cur_ek != ek then @.error "immdb.Vec: typed extend kind mismatch" end
+    -- Fast aligned chunk-copy path when starting on a chunk boundary
+    if (len0 % CHUNK_SIZE) == 0 then
+      let sub = if ek == EK_F64 then SUB_F64 else if ek == EK_I32 then SUB_I32 else SUB_U8 end end
+      let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end end
+      var root = root0
+      var shift = shift0
+      var cidx = int (len0 / CHUNK_SIZE)
+      var pos = 0
+      for pos < n do
+        let rem = n - pos
+        let clen = if rem < CHUNK_SIZE then rem else CHUNK_SIZE end
+        let ch = H.tx_alloc_bytes(h, sub, clen * esz)
+        let dp = H.obj_payload_ptr(h, ch)
+        var i = 0
+        if ek == EK_F64 then
+          for i < clen do w_f64(dp, i * 8, src[pos + i]); i = i + 1 end
+        else if ek == EK_I32 then
+          for i < clen do w_i32(dp, i * 4, src[pos + i]); i = i + 1 end
+        else
+          for i < clen do w_u8(dp, i, src[pos + i]); i = i + 1 end
+        end end
+        let r2, s2 = radix_push_item(h, root, shift, cidx, ch, TAG_REF)
+        root = r2
+        shift = s2
+        cidx = cidx + 1
+        pos = pos + clen
+      end
+      let nh = cow_hdr(h, cur, ek)
+      let hp = H.ref_ptr(h, nh)
+      V.write_slot_raw(hp, 8,  len0 + n, TAG_INT)
+      V.write_slot_raw(hp, 16, shift,    TAG_INT)
+      V.write_slot_ref(hp, 24, root)
+      return nh
+    end
+    -- Partial tail chunk fallback
+    var i = 0
+    for i < n do
+      cur = vec_push(h, cur, src[i])
+      i = i + 1
+    end
+    cur
+  end
+
+  fun radix_pop(h, node, shift, last_idx) =
+    let p = H.ref_ptr(h, node)
+    let nlen = r_i32(p, 4)
+    if shift == 0 then
+      if nlen <= 1 then return 0 end
+      let nm = cow_node(h, node)
+      w_i32(H.ref_ptr(h, nm), 4, nlen - 1)
+      return nm
+    end
+    let ci = (last_idx >> shift) & RADIX_MASK
+    let nch = radix_pop(h, r_i32(p, 8 + ci * 8), shift - RADIX_BITS, last_idx)
+    if nch == 0 then
+      if ci == 0 then return 0 end
+      let nm = cow_node(h, node)
+      w_i32(H.ref_ptr(h, nm), 4, ci)
+      return nm
+    end
+    let nm = cow_node(h, node)
+    V.write_slot_ref(H.ref_ptr(h, nm), 8 + ci * 8, nch)
+    nm
+  end
+
+  fun vec_pop(h, hdr_ref) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if len == 0 then @.error "immdb.Vec: pop on empty vector" end
+    if ek != EK_VAL then @.error "immdb.Vec: pop only supported on Val vector" end
+    let last_val = vec_get(h, hdr_ref, len - 1)
+    if len == 1 then
+      let nh = cow_hdr(h, hdr_ref, EK_VAL)
+      let hp = H.ref_ptr(h, nh)
+      V.write_slot_raw(hp, 8,  0, TAG_INT)
+      V.write_slot_raw(hp, 16, 0, TAG_INT)
+      V.write_slot_ref(hp, 24, 0)
+      return nh, last_val
+    end
+    var nroot = radix_pop(h, root, shift, len - 1)
+    var nshift = shift
+    for nshift > 0 and r_i32(H.ref_ptr(h, nroot), 4) == 1 do
+      nroot = r_i32(H.ref_ptr(h, nroot), 8)
+      nshift = nshift - RADIX_BITS
+    end
+    let nh = cow_hdr(h, hdr_ref, EK_VAL)
+    let hp = H.ref_ptr(h, nh)
+    V.write_slot_raw(hp, 8,  len - 1, TAG_INT)
+    V.write_slot_raw(hp, 16, nshift,  TAG_INT)
+    V.write_slot_ref(hp, 24, nroot)
+    return nh, last_val
+  end
+
+  -- Zero-copy chunk pointer for typed numeric vectors (`(cptr, elem_count)`)
+  fun vec_nchunks(h, hdr_ref) =
+    let len, _, _, ek = hdr_info(h, hdr_ref)
+    if len == 0 then return 0 end
+    if ek == EK_VAL then return int ((len + RADIX - 1) / RADIX) end
+    int ((len + CHUNK_SIZE - 1) / CHUNK_SIZE)
+  end
+
+  fun vec_chunk_ptr(h, hdr_ref, cidx: int) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if ek == EK_VAL then @.error "immdb.Vec: chunk_ptr requires a typed vector (f64/i32/u8)" end
+    let nc = int ((len + CHUNK_SIZE - 1) / CHUNK_SIZE)
+    if cidx < 0 or cidx >= nc then @.error "immdb.Vec: chunk index out of bounds" end
+    let rleaf = radix_leaf_for(h, root, shift, cidx)
+    let leaf = V.slot_ref(H.ref_ptr(h, rleaf), 8 + (cidx & RADIX_MASK) * 8)
+    let p, kind, _, blen = H.obj_hdr(h, leaf)
+    let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end end
+    return ptr_add(p, H.payload_off kind), int (blen / esz)
+  end
+
+  -- Materialize one typed stripe into an AVX2-ready Quartz `grow.f64`/`grow.i32`/`grow.u8`
+  fun vec_chunk_grow(h, hdr_ref, cidx: int) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if ek == EK_VAL then @.error "immdb.Vec: chunk_grow requires a typed vector (f64/i32/u8)" end
+    let nc = int ((len + CHUNK_SIZE - 1) / CHUNK_SIZE)
+    if cidx < 0 or cidx >= nc then @.error "immdb.Vec: chunk index out of bounds" end
+    let rleaf = radix_leaf_for(h, root, shift, cidx)
+    let leaf = V.slot_ref(H.ref_ptr(h, rleaf), 8 + (cidx & RADIX_MASK) * 8)
+    let p, kind, _, blen = H.obj_hdr(h, leaf)
+    let src = ptr_add(p, H.payload_off kind)
+    if ek == EK_F64 then
+      let g = grow.f64 (blen >> 3)
+      if blen > 0 then memcpy(g, src, blen) end
+      return g
+    end
+    if ek == EK_I32 then
+      let g = grow.i32 (blen >> 2)
+      if blen > 0 then memcpy(g, src, blen) end
+      return g
+    end
+    let g = grow.u8 blen
+    if blen > 0 then memcpy(g, src, blen) end
+    g
+  end
+
+  def
+    V = V
+    EK_VAL = EK_VAL
+    EK_F64 = EK_F64
+    EK_I32 = EK_I32
+    EK_U8  = EK_U8
+    CHUNK_SIZE = CHUNK_SIZE
+    make = make_hdr
+    info = hdr_info
+    len = vec_len
+    kind = vec_kind
+    get = vec_get
+    get_ref = vec_get_ref
+    set = vec_set
+    set_raw = vec_set_raw
+    push = vec_push
+    push_ref = vec_push_ref
+    push_raw = vec_push_raw
+    extend_typed = vec_extend_typed
+    pop = vec_pop
+    nchunks = vec_nchunks
+    chunk_ptr = vec_chunk_ptr
+    chunk_grow = vec_chunk_grow
+  end
+end

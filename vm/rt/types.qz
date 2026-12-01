@@ -433,33 +433,35 @@ c.unit types_mod = do
     table_set_slot(ref uv, SYM_META, mk_ptr g_union_meta, null, null, 0, 0)
     let sh = spec.h.aux
     let nf = shape_nfields sh
-    for i in range(u32 0, nf) do
-      let sym = shape_field_sym(sh, int i)
-      let vname = sym_name sym
-      var (arr Val 7) pty = undef
-      let arity = unpack_variant_types(slot_of spec i, pty)
+    with_asm_lock:
+      for i in range(u32 0, nf) do
+        let sym = shape_field_sym(sh, int i)
+        let vname = sym_name sym
+        var (arr Val 7) pty = undef
+        let arity = unpack_variant_types(slot_of spec i, pty)
 
-      let inst_meta = table_new_unrooted ()
-      let disp_p = mk_variant_dispatch_proto(vname, sym, arity)
-      vm_set_field(inst_meta, "_union", uv)
-      vm_set_field(inst_meta, "_tag",   mk_ptr (grow_from_str(vname, u32 (strlen vname), null)))
-      vm_set_field(inst_meta, "_arity", mk_int arity)
-      vm_set_field(inst_meta, "@call",  mk_ptr (disp_p.closure))
-      vm_set_field(inst_meta, "@str",   mk_ptr g_variant_str_clo)
-      vm_set_field(inst_meta, "@eq",    mk_ptr g_variant_eq_clo)
+        let inst_meta = table_new_unrooted ()
+        let disp_p = mk_variant_dispatch_proto(vname, sym, arity)
+        vm_set_field(inst_meta, "_union", uv)
+        vm_set_field(inst_meta, "_tag",   mk_ptr (grow_from_str(vname, u32 (strlen vname), null)))
+        vm_set_field(inst_meta, "_arity", mk_int arity)
+        vm_set_field(inst_meta, "@call",  mk_ptr (disp_p.closure))
+        vm_set_field(inst_meta, "@str",   mk_ptr g_variant_str_clo)
+        vm_set_field(inst_meta, "@eq",    mk_ptr g_variant_eq_clo)
 
-      let ctor_meta = table_new_unrooted ()
-      let ctor_p = mk_variant_ctor_proto(vname, arity, pty, inst_meta)
-      vm_set_field(ctor_meta, "@call",  mk_ptr (ctor_p.closure))
-      vm_set_field(ctor_meta, "@check", mk_ptr g_variant_check_clo)
-      vm_set_field(ctor_meta, "@str",   select(g_type_meta != null, table_get(g_type_meta, SYM_AT_STR), V_NIL))
+        let ctor_meta = table_new_unrooted ()
+        let ctor_p = mk_variant_ctor_proto(vname, arity, pty, inst_meta)
+        vm_set_field(ctor_meta, "@call",  mk_ptr (ctor_p.closure))
+        vm_set_field(ctor_meta, "@check", mk_ptr g_variant_check_clo)
+        vm_set_field(ctor_meta, "@str",   select(g_type_meta != null, table_get(g_type_meta, SYM_AT_STR), V_NIL))
 
-      let ctor = table_new_unrooted ()
-      var Val cv = mk_ptr ctor
-      table_set_slot(ref cv, SYM_META, mk_ptr ctor_meta, null, null, 0, 0)
-      vm_set_field(ctor, "_inst_meta", mk_ptr inst_meta)
-      vm_set_field(ctor, "name", mk_ptr (grow_from_str(vname, u32 (strlen vname), null)))
-      table_set_slot(ref uv, sym, cv, null, null, 0, 0)
+        let ctor = table_new_unrooted ()
+        var Val cv = mk_ptr ctor
+        table_set_slot(ref cv, SYM_META, mk_ptr ctor_meta, null, null, 0, 0)
+        vm_set_field(ctor, "_inst_meta", mk_ptr inst_meta)
+        vm_set_field(ctor, "name", mk_ptr (grow_from_str(vname, u32 (strlen vname), null)))
+        table_set_slot(ref uv, sym, cv, null, null, 0, 0)
+      end
     end
     uv
   end

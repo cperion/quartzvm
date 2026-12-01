@@ -1,0 +1,2107 @@
+-- lib/qpeg.qz — LPeg-style PEG Parsing VM compiled with Lazy Basic Block Versioning
+--
+-- Quartz-idiomatic Parsing Expression Grammars compiled down to an Ierusalimschy-style
+-- bytecode VM (`union Op`) and executed either by a reference bytecode interpreter or by
+-- an 8-register LBBV JIT built on `lib/lbbv.qz`.
+--
+-- Architecture (`DESIGN.md §10`):
+--   1. Describe  — Pure, inspectable pattern/grammar AST (`meta Pat`, `qpeg.grammar:`)
+--   2. Lower     — Optimizing PEG -> bytecode compiler (`qpeg.lower`):
+--                  charset fusion & shape analysis, `(Set):star` -> `Span`, literal fusion -> `Str`,
+--                  head-test lifting (`TestChar`/`TestSet`/`TestAny`), tail-call & jump threading
+--   3. Run       — Two engines over the exact same bytecode:
+--                  * `qpeg.interpret` (reference bytecode interpreter oracle & baseline)
+--                  * `qpeg.compile`   (8-register LBBV JIT with stacked `cap`/`fuse`/`nofuse` policies)
+--
+-- Hot LBBV registers (`g0..g7`):
+--   g0 = input string `s`           g4 = capture log pointer `cp`
+--   g1 = input length `len`         g5 = lookahead byte cache `ch` (`nil` -> `tag="ch"` -> `const=c`)
+--   g2 = byte position `pos`        g6 = known top-of-stack backtrack target `fail_pc`
+--   g3 = backtrack/call ptr `sp`    g7 = known current-rule return target `ret_pc`
+--
+-- Example:
+--   import lib.qpeg
+--   let g = qpeg.grammar:
+--     let ws = chars " \t\n\r":star
+--     forward value = ()
+--     rule num = (text "-":opt * range("0", "9"):plus):capture:map to_int
+--     rule arr = text "[" * ws * value:sep_by (ws * text "," * ws):opt:collect * ws * text "]"
+--     define value (ws * (arr + num) * ws)
+--     start value
+--   end
+--   let parser = qpeg.compile g
+--   (parser:parse "[1, [2, 3]]") def
+--     fun Ok(pos, val) = ...
+--     fun Fail()       = ...
+--   end
+
+import lbbv.core
+import lbbv.kit
+
+fun qpeg_module () =
+  -- ── 1. Public Outcome Union (`DESIGN.md §3.3`) ────────────────────────────
+  union Match = def
+    Ok   = [int, val]
+    Fail = void
+  end
+
+  -- ── 2. Capture Kinds ──────────────────────────────────────────────────────
+  let CAP_CLOSE     = 0
+  let CAP_SUB       = 1
+  let CAP_TBL       = 2
+  let CAP_MAP       = 3
+  let CAP_AS        = 4
+  let CAP_FOLD      = 5
+  let CAP_FOLD_FROM = 6
+  let CAP_POS       = 7
+  let CAP_CONST     = 8
+  let CAP_GROUP     = 9
+
+  -- ── 3. Charset Descriptor & Shape Analysis ────────────────────────────────
+  fun analyze_charset(tbl: grow) =
+    var count = 0
+    var min_b = 256
+    var max_b = -1
+    var i = 0
+    for i < 256:
+      if tbl[i] != 0 then
+        count = count + 1
+        if i < min_b then min_b = i end
+        if i > max_b then max_b = i end
+      end
+      i = i + 1
+    end
+    if count == 0 then
+      return [ tbl = tbl, count = 0, kind = "empty", lo = 0, hi = 0, bytes = grow.i32 0 ]
+    end
+    if count == 256 then
+      return [ tbl = tbl, count = 256, kind = "full", lo = 0, hi = 255, bytes = grow.i32 0 ]
+    end
+    if count == 1 then
+      return [ tbl = tbl, count = 1, kind = "single", lo = min_b, hi = min_b, bytes = grow.i32 0 ]
+    end
+    if count == max_b - min_b + 1 then
+      return [ tbl = tbl, count = count, kind = "range", lo = min_b, hi = max_b, bytes = grow.i32 0 ]
+    end
+    if count <= 4 then
+      let bs = grow.i32 0
+      var b = 0
+      for b < 256:
+        if tbl[b] != 0 then bs:push b end
+        b = b + 1
+      end
+      return [ tbl = tbl, count = count, kind = "small", lo = min_b, hi = max_b, bytes = bs ]
+    end
+    if 256 - count <= 4 then
+      let bs = grow.i32 0
+      var b = 0
+      for b < 256:
+        if tbl[b] == 0 then bs:push b end
+        b = b + 1
+      end
+      return [ tbl = tbl, count = count, kind = "neg_small", lo = min_b, hi = max_b, bytes = bs ]
+    end
+    -- Check for "printable/high bytes excluding <= 4 bytes" (e.g. JSON unescaped string body)
+    var ctl_clear = true
+    var c = 0
+    for c < 32 and ctl_clear:
+      if tbl[c] != 0 then ctl_clear = false end
+      c = c + 1
+    end
+    if ctl_clear and 224 - count <= 4 then
+      let bs = grow.i32 0
+      var b = 32
+      for b < 256:
+        if tbl[b] == 0 then bs:push b end
+        b = b + 1
+      end
+      return [ tbl = tbl, count = count, kind = "neg_ctl_small", lo = min_b, hi = max_b, bytes = bs ]
+    end
+    [ tbl = tbl, count = count, kind = "table", lo = min_b, hi = max_b, bytes = grow.i32 0 ]
+  end
+
+  fun cs_single(b: int) =
+    let tbl = grow.u8 256
+    tbl[b] = 1
+    analyze_charset tbl
+  end
+
+  fun cs_full () =
+    let tbl = grow.u8 256
+    var i = 0
+    for i < 256:
+      tbl[i] = 1
+      i = i + 1
+    end
+    analyze_charset tbl
+  end
+
+  fun cs_from_chars(s: str) =
+    let tbl = grow.u8 256
+    var i = 0
+    for i < s.len:
+      tbl[s[i]] = 1
+      i = i + 1
+    end
+    analyze_charset tbl
+  end
+
+  fun cs_from_range(lo: int, hi: int) =
+    if lo > hi then @.error ("qpeg.range: lower bound (" .. str lo .. ") > upper bound (" .. str hi .. ")") end
+    let tbl = grow.u8 256
+    var i = lo
+    for i <= hi:
+      tbl[i] = 1
+      i = i + 1
+    end
+    analyze_charset tbl
+  end
+
+  fun cs_union(a, b) =
+    let tbl = grow.u8 256
+    var i = 0
+    for i < 256:
+      if a.tbl[i] != 0 or b.tbl[i] != 0 then tbl[i] = 1 end
+      i = i + 1
+    end
+    analyze_charset tbl
+  end
+
+  fun cs_diff(a, b) =
+    let tbl = grow.u8 256
+    var i = 0
+    for i < 256:
+      if a.tbl[i] != 0 and b.tbl[i] == 0 then tbl[i] = 1 end
+      i = i + 1
+    end
+    analyze_charset tbl
+  end
+
+  -- ── 4. Pattern AST (`union PatNode`) & Combinator Meta (`meta Pat`) ───────
+  union PatNode = def
+    Empty   = void
+    Fail    = void
+    Char    = int
+    Str     = str
+    Set     = val
+    Any     = int
+    Behind  = int
+    Seq     = [val, val]
+    Alt     = [val, val]
+    Star    = val
+    Opt     = val
+    Not     = val
+    And     = val
+    Cap     = [int, val, val]
+    Simple  = [int, val]
+    Ref     = int
+    Grammar = [int, grow]
+  end
+
+  fun byte_of(x, ctx_name: str): int =
+    if x is int then
+      if x < 0 or x > 255 then @.error (ctx_name .. ": byte out of range 0..255") end
+      return x
+    end
+    if x is string then
+      if x.len != 1 then @.error (ctx_name .. ": expected a 1-byte string, got len " .. str x.len) end
+      return x[0]
+    end
+    @.error (ctx_name .. ": expected a 1-byte string or int 0..255")
+  end
+
+  fun pat_as_charset p =
+    p.node def
+      fun Char c  = cs_single c
+      fun Set cs  = cs
+      fun Any n   = if n == 1 then cs_full () else nil end
+      fun Empty() = nil
+      fun Fail()  = nil
+      fun Str s   = if s.len == 1 then cs_single (s[0]) else nil end
+      fun Behind n = nil
+      fun Seq(a, b) = nil
+      fun Alt(a, b) = nil
+      fun Star a    = nil
+      fun Opt a     = nil
+      fun Not a     = nil
+      fun And a     = nil
+      fun Cap(k, a, aux) = nil
+      fun Simple(k, aux) = nil
+      fun Ref id         = nil
+      fun Grammar(e, rs) = nil
+    end
+  end
+
+  fun pat_as_str p =
+    p.node def
+      fun Char c =
+        let s = string:new 1
+        s:byte c
+        s
+      end
+      fun Str s   = s
+      fun Empty() = ""
+      fun Fail()  = nil
+      fun Set cs  = nil
+      fun Any n   = nil
+      fun Behind n = nil
+      fun Seq(a, b) = nil
+      fun Alt(a, b) = nil
+      fun Star a    = nil
+      fun Opt a     = nil
+      fun Not a     = nil
+      fun And a     = nil
+      fun Cap(k, a, aux) = nil
+      fun Simple(k, aux) = nil
+      fun Ref id         = nil
+      fun Grammar(e, rs) = nil
+    end
+  end
+
+  fun is_empty_pat p =
+    p.node def
+      fun Empty() = true
+      fun Fail()  = false
+      fun Char c  = false
+      fun Str s   = false
+      fun Set cs  = false
+      fun Any n   = false
+      fun Behind n = false
+      fun Seq(a, b) = false
+      fun Alt(a, b) = false
+      fun Star a    = false
+      fun Opt a     = false
+      fun Not a     = false
+      fun And a     = false
+      fun Cap(k, a, aux) = false
+      fun Simple(k, aux) = false
+      fun Ref id         = false
+      fun Grammar(e, rs) = false
+    end
+  end
+
+  -- Forward declaration via table cell for `Pat` metatable self-references
+  let PAT_WRAP = [ mk = nil, is_pat = nil ]
+
+  fun mk_pat(node: PatNode) = PAT_WRAP.mk node
+
+  fun mk_set cs =
+    if cs.kind == "empty" then mk_pat (PatNode.Fail ())
+    else if cs.kind == "single" then mk_pat (PatNode.Char (cs.lo))
+    else if cs.kind == "full" then mk_pat (PatNode.Any 1)
+    else mk_pat (PatNode.Set cs) end end end
+  end
+
+  fun mk_text(s: str) =
+    if s.len == 0 then mk_pat (PatNode.Empty ())
+    else if s.len == 1 then mk_pat (PatNode.Char (s[0]))
+    else mk_pat (PatNode.Str s) end end
+  end
+
+  fun coerce_pat x =
+    if (PAT_WRAP.is_pat) x then return x end
+    if x is string then return mk_text x end
+    if x is int then
+      if x == 0 then return mk_pat (PatNode.Empty ()) end
+      if x > 0 then return mk_pat (PatNode.Any x) end
+      return mk_pat (PatNode.Not (mk_pat (PatNode.Any (-x))))
+    end
+    if x is bool then
+      return if x then mk_pat (PatNode.Empty ()) else mk_pat (PatNode.Fail ()) end
+    end
+    @.error "qpeg: expected a Pat (or string/int/bool)"
+  end
+
+  fun pat_seq(a, b) =
+    let pa = coerce_pat a
+    let pb = coerce_pat b
+    if is_empty_pat pa then return pb end
+    if is_empty_pat pb then return pa end
+    let sa = pat_as_str pa
+    let sb = pat_as_str pb
+    if sa != nil and sb != nil then return mk_text (sa .. sb) end
+    mk_pat (PatNode.Seq(pa, pb))
+  end
+
+  fun pat_alt(a, b) =
+    let pa = coerce_pat a
+    let pb = coerce_pat b
+    let ca = pat_as_charset pa
+    let cb = pat_as_charset pb
+    if ca != nil and cb != nil then return mk_set (cs_union(ca, cb)) end
+    mk_pat (PatNode.Alt(pa, pb))
+  end
+
+  fun pat_diff(a, b) =
+    let pa = coerce_pat a
+    let pb = coerce_pat b
+    let ca = pat_as_charset pa
+    let cb = pat_as_charset pb
+    if ca != nil and cb != nil then return mk_set (cs_diff(ca, cb)) end
+    pat_seq(mk_pat (PatNode.Not pb), pa)
+  end
+
+  fun pat_times(p, n: int) =
+    if n < 0 then @.error "qpeg: repetition count must be >= 0" end
+    var acc = mk_pat (PatNode.Empty ())
+    var i = 0
+    for i < n:
+      acc = pat_seq(acc, p)
+      i = i + 1
+    end
+    acc
+  end
+
+  fun pat_at_most(p, n: int) =
+    if n <= 0 then return mk_pat (PatNode.Empty ()) end
+    var acc = mk_pat (PatNode.Opt p)
+    var i = 1
+    for i < n:
+      acc = mk_pat (PatNode.Opt (pat_seq(p, acc)))
+      i = i + 1
+    end
+    acc
+  end
+
+  meta Pat = def
+    fun @mul(a, b)  = pat_seq(a, b)
+    fun @add(a, b)  = pat_alt(a, b)
+    fun @sub(a, b)  = pat_diff(a, b)
+    fun @neg a      = mk_pat (PatNode.Not a)
+    fun @bnot a     = mk_pat (PatNode.And a)
+    fun @div(a, f)  = mk_pat (PatNode.Cap(CAP_MAP, a, f))
+    fun @bxor(a, n: int) =
+      if n >= 0 then pat_seq(pat_times(a, n), mk_pat (PatNode.Star a))
+      else pat_at_most(a, -n) end
+    end
+
+    -- Quantifiers (subject-first methods, `DESIGN.md §9`)
+    fun star self = mk_pat (PatNode.Star self)
+    fun plus self = pat_seq(self, mk_pat (PatNode.Star self))
+    fun opt  self = mk_pat (PatNode.Opt self)
+    fun times(self, n: int)    = pat_times(self, n)
+    fun at_least(self, n: int) = pat_seq(pat_times(self, n), mk_pat (PatNode.Star self))
+    fun at_most(self, n: int)  = pat_at_most(self, n)
+    fun sep_by(self, sep) =
+      let s = coerce_pat sep
+      pat_seq(self, mk_pat (PatNode.Star (pat_seq(s, self))))
+    end
+    fun between(self, open_p, close_p) =
+      pat_seq(pat_seq(coerce_pat open_p, self), coerce_pat close_p)
+    end
+
+    -- Captures (subject-first methods)
+    fun capture self              = mk_pat (PatNode.Cap(CAP_SUB, self, nil))
+    fun collect self              = mk_pat (PatNode.Cap(CAP_TBL, self, nil))
+    fun group   self              = mk_pat (PatNode.Cap(CAP_GROUP, self, nil))
+    fun map(self, fn)             = mk_pat (PatNode.Cap(CAP_MAP, self, fn))
+    fun as(self, v)               = mk_pat (PatNode.Cap(CAP_AS, self, v))
+    fun fold(self, fn)            = mk_pat (PatNode.Cap(CAP_FOLD, self, fn))
+    fun fold_from(self, init_fn, step_fn) =
+      mk_pat (PatNode.Cap(CAP_FOLD_FROM, self, [ init = init_fn, step = step_fn ]))
+    end
+  end
+
+  PAT_WRAP.mk = fun node do Pat [ node = node ] end
+  PAT_WRAP.is_pat = fun x do x is Pat end
+
+  -- ── 5. Stateless Pattern Vocabulary (`qpeg.patterns`) ─────────────────────
+  fun pat_text(s: str) = mk_text s
+  fun pat_chars(s: str) = mk_set (cs_from_chars s)
+  fun pat_range(lo, hi) = mk_set (cs_from_range(byte_of(lo, "qpeg.range"), byte_of(hi, "qpeg.range")))
+
+  fun pat_ranges(specs...) =
+    let tbl = grow.u8 256
+    for sp in specs:
+      if not (sp is string) or sp.len != 2 then
+        @.error "qpeg.ranges: each spec must be a 2-byte string like \"az\" or \"09\""
+      end
+      let lo = sp[0]
+      let hi = sp[1]
+      if lo > hi then @.error ("qpeg.ranges: inverted range \"" .. sp .. "\"") end
+      var b = lo
+      for b <= hi:
+        tbl[b] = 1
+        b = b + 1
+      end
+    end
+    mk_set (analyze_charset tbl)
+  end
+
+  let PAT_ANY   = mk_pat (PatNode.Any 1)
+  let PAT_EOF   = mk_pat (PatNode.Not PAT_ANY)
+  let PAT_EMPTY = mk_pat (PatNode.Empty ())
+  let PAT_FAIL  = mk_pat (PatNode.Fail ())
+
+  fun pat_any_n(n: int) =
+    if n < 0 then @.error "qpeg.any_n: n must be >= 0" end
+    if n == 0 then PAT_EMPTY else mk_pat (PatNode.Any n) end
+  end
+
+  fun pat_behind(n: int) =
+    if n < 1 then @.error "qpeg.behind: n must be >= 1" end
+    mk_pat (PatNode.Behind n)
+  end
+
+  fun pat_position () = mk_pat (PatNode.Simple(CAP_POS, nil))
+  fun pat_constant v  = mk_pat (PatNode.Simple(CAP_CONST, v))
+  fun pat_capture p   = (coerce_pat p):capture
+  fun pat_collect p   = (coerce_pat p):collect
+  fun pat_group p     = (coerce_pat p):group
+  fun pat_opt p       = (coerce_pat p):opt
+  fun pat_star p      = (coerce_pat p):star
+  fun pat_plus p      = (coerce_pat p):plus
+  fun pat_not p       = -(coerce_pat p)
+  fun pat_and p       = ~(coerce_pat p)
+  fun pat_fold(p, fn) = (coerce_pat p):fold fn
+  fun pat_fold_from(p, init_fn, step_fn) = (coerce_pat p):fold_from(init_fn, step_fn)
+
+  def PatternVocab =
+    text      = pat_text
+    chars     = pat_chars
+    range     = pat_range
+    ranges    = pat_ranges
+    any       = PAT_ANY
+    any_n     = pat_any_n
+    eof       = PAT_EOF
+    empty     = PAT_EMPTY
+    fail      = PAT_FAIL
+    behind    = pat_behind
+    position  = pat_position
+    constant  = pat_constant
+    capture   = pat_capture
+    collect   = pat_collect
+    group     = pat_group
+    opt       = pat_opt
+    star      = pat_star
+    plus      = pat_plus
+    not_p     = pat_not
+    and_p     = pat_and
+    fold      = pat_fold
+    fold_from = pat_fold_from
+  end
+
+  -- ── 6. Pure Grammar Builder Activity (`qpeg.grammar:`) ────────────────────
+  -- Uses Quartz declaration sugar (`rule foo = pat` ≡ `let foo = rule pat`,
+  -- `forward foo = ()` ≡ `let foo = forward ()`): plain functions, integer rule IDs,
+  -- zero strings, zero module-global state (`DESIGN.md §5.6`, `§5.8`).
+  fun ref_id_of(r, who: str): int =
+    if not (r is Pat) then @.error (who .. ": expected a rule reference") end
+    r.node def
+      fun Ref id = id
+      fun Empty() = @.error (who .. ": expected a rule reference")
+      fun Fail()  = @.error (who .. ": expected a rule reference")
+      fun Char c  = @.error (who .. ": expected a rule reference")
+      fun Str s   = @.error (who .. ": expected a rule reference")
+      fun Set cs  = @.error (who .. ": expected a rule reference")
+      fun Any n   = @.error (who .. ": expected a rule reference")
+      fun Behind n = @.error (who .. ": expected a rule reference")
+      fun Seq(a, b) = @.error (who .. ": expected a rule reference")
+      fun Alt(a, b) = @.error (who .. ": expected a rule reference")
+      fun Star a    = @.error (who .. ": expected a rule reference")
+      fun Opt a     = @.error (who .. ": expected a rule reference")
+      fun Not a     = @.error (who .. ": expected a rule reference")
+      fun And a     = @.error (who .. ": expected a rule reference")
+      fun Cap(k, a, aux) = @.error (who .. ": expected a rule reference")
+      fun Simple(k, aux) = @.error (who .. ": expected a rule reference")
+      fun Grammar(e, rs) = @.error (who .. ": expected a rule reference")
+    end
+  end
+
+  fun grammar body =
+    let rules = grow ()
+    let state = [ entry = -1 ]
+
+    let vocab = def
+      ..PatternVocab
+      fun rule pat =
+        let id = rules.len
+        rules:push (coerce_pat pat)
+        mk_pat (PatNode.Ref id)
+      end
+      fun forward () =
+        let id = rules.len
+        rules:push nil
+        mk_pat (PatNode.Ref id)
+      end
+      fun define target pat =
+        let id = ref_id_of(target, "qpeg.define")
+        if id < 0 or id >= rules.len then @.error "qpeg.define: rule belongs to another grammar" end
+        if rules[id] != nil then @.error ("qpeg.define: rule#" .. str id .. " is already defined") end
+        rules[id] = coerce_pat pat
+        target
+      end
+      fun start target =
+        let id = ref_id_of(target, "qpeg.start")
+        if id < 0 or id >= rules.len then @.error "qpeg.start: rule belongs to another grammar" end
+        state.entry = id
+        target
+      end
+    end
+
+    body vocab
+
+    if rules.len == 0 then @.error "qpeg.grammar: grammar has no rules" end
+    var i = 0
+    for i < rules.len:
+      if rules[i] == nil then
+        @.error ("qpeg.grammar: forward rule#" .. str i .. " was never defined")
+      end
+      i = i + 1
+    end
+    if state.entry < 0 then
+      @.error "qpeg.grammar: missing `start <rule>` declaration"
+    end
+    mk_pat (PatNode.Grammar(state.entry, rules))
+  end
+
+  -- ── 7. LPeg Bytecode VM Instruction Set (`union Op`) ──────────────────────
+  union Op = def
+    Char          = int
+    Str           = str
+    Set           = val
+    Span          = val
+    Any           = int
+    Behind        = int
+    Choice        = int
+    Commit        = int
+    PartialCommit = int
+    BackCommit    = int
+    Fail          = void
+    FailTwice     = void
+    TestChar      = [int, int]
+    TestSet       = [val, int]
+    TestAny       = [int, int]
+    Jmp           = int
+    Call          = int
+    Ret           = void
+    OpenCap       = [int, val]
+    CloseCap      = void
+    SimpleCap     = [int, val]
+    End           = void
+  end
+
+  -- ── 8. Pattern -> Bytecode Lowering + Optimizations (`qpeg.lower`) ────────
+  union Head = def
+    None = void
+    Char = int
+    Set  = val
+    Any  = int
+  end
+
+  fun head_cs(h: Head) =
+    h def
+      fun Char c  = cs_single c
+      fun Set cs  = cs
+      fun Any n   = nil
+      fun None()  = nil
+    end
+  end
+
+  fun head_union(ha: Head, hb: Head): Head =
+    let ca = head_cs ha
+    let cb = head_cs hb
+    if ca != nil and cb != nil then Head.Set (cs_union(ca, cb))
+    else Head.None () end
+  end
+
+  fun head_of_in(p, rules, visiting): Head =
+    p.node def
+      fun Char c  = Head.Char c
+      fun Str s   = if s.len > 0 then Head.Char (s[0]) else Head.None () end
+      fun Set cs  = Head.Set cs
+      fun Any n   = Head.Any n
+      fun Seq(a, b) =
+        a.node def
+          fun Opt inner = head_union(head_of_in(inner, rules, visiting), head_of_in(b, rules, visiting))
+          fun Empty()   = head_of_in(b, rules, visiting)
+          fun Fail()    = Head.None ()
+          fun Char c    = Head.Char c
+          fun Str s     = if s.len > 0 then Head.Char (s[0]) else head_of_in(b, rules, visiting) end
+          fun Set cs    = Head.Set cs
+          fun Any n     = Head.Any n
+          fun Behind n  = Head.None ()
+          fun Seq(x, y) = head_of_in(a, rules, visiting)
+          fun Alt(x, y) = head_of_in(a, rules, visiting)
+          fun Star x    = Head.None ()
+          fun Not x     = Head.None ()
+          fun And x     = Head.None ()
+          fun Cap(k, x, aux) = head_of_in(x, rules, visiting)
+          fun Simple(k, aux) = Head.None ()
+          fun Ref id         = head_of_in(a, rules, visiting)
+          fun Grammar(e, rs) = Head.None ()
+        end
+      end
+      fun Alt(a, b) = head_union(head_of_in(a, rules, visiting), head_of_in(b, rules, visiting))
+      fun Cap(k, inner, aux) = head_of_in(inner, rules, visiting)
+      fun Ref id =
+        if rules == nil or id < 0 or id >= rules.len or visiting[id] != 0 then
+          Head.None ()
+        else
+          visiting[id] = 1
+          let h = head_of_in(rules[id], rules, visiting)
+          visiting[id] = 0
+          h
+        end
+      end
+      fun Empty() = Head.None ()
+      fun Fail()  = Head.None ()
+      fun Behind n = Head.None ()
+      fun Star a    = Head.None ()
+      fun Opt a     = Head.None ()
+      fun Not a     = Head.None ()
+      fun And a     = Head.None ()
+      fun Simple(k, aux) = Head.None ()
+      fun Grammar(e, rs) = Head.None ()
+    end
+  end
+
+  fun flatten_alt(p, out: grow) =
+    p.node def
+      fun Alt(a, b) =
+        flatten_alt(a, out)
+        flatten_alt(b, out)
+      end
+      fun Empty() = out:push p; fun Fail() = out:push p; fun Char c = out:push p
+      fun Str s = out:push p; fun Set cs = out:push p; fun Any n = out:push p
+      fun Behind n = out:push p; fun Seq(a, b) = out:push p; fun Star a = out:push p
+      fun Opt a = out:push p; fun Not a = out:push p; fun And a = out:push p
+      fun Cap(k, a, aux) = out:push p; fun Simple(k, aux) = out:push p
+      fun Ref id = out:push p; fun Grammar(e, rs) = out:push p
+    end
+  end
+
+  fun is_atomic_single p =
+    p.node def
+      fun Char c  = true
+      fun Set cs  = true
+      fun Any n   = true
+      fun Empty() = false
+      fun Fail()  = false
+      fun Str s   = false
+      fun Behind n = false
+      fun Seq(a, b) = false
+      fun Alt(a, b) = false
+      fun Star a    = false
+      fun Opt a     = false
+      fun Not a     = false
+      fun And a     = false
+      fun Cap(k, a, aux) = false
+      fun Simple(k, aux) = false
+      fun Ref id         = false
+      fun Grammar(e, rs) = false
+    end
+  end
+
+  fun atomic_len p =
+    p.node def
+      fun Char c  = 1
+      fun Set cs  = 1
+      fun Any n   = n
+      fun Empty() = 0
+      fun Fail()  = 0
+      fun Str s   = 0
+      fun Behind n = 0
+      fun Seq(a, b) = 0
+      fun Alt(a, b) = 0
+      fun Star a    = 0
+      fun Opt a     = 0
+      fun Not a     = 0
+      fun And a     = 0
+      fun Cap(k, a, aux) = 0
+      fun Simple(k, aux) = 0
+      fun Ref id         = 0
+      fun Grammar(e, rs) = 0
+    end
+  end
+
+  fun op_jmp_target(op: Op) =
+    op def
+      fun Jmp t = t
+      fun Char c = -1; fun Str s = -1; fun Set cs = -1; fun Span cs = -1
+      fun Any n = -1; fun Behind n = -1
+      fun Choice t = -1; fun Commit t = -1; fun PartialCommit t = -1; fun BackCommit t = -1
+      fun Fail() = -1; fun FailTwice() = -1
+      fun TestChar(c, t) = -1; fun TestSet(cs, t) = -1; fun TestAny(n, t) = -1
+      fun Call t = -1; fun Ret() = -1
+      fun OpenCap(k, a) = -1; fun CloseCap() = -1; fun SimpleCap(k, a) = -1; fun End() = -1
+    end
+  end
+
+  fun op_is_ret(op: Op) =
+    op def
+      fun Ret() = true
+      fun Char c = false; fun Str s = false; fun Set cs = false; fun Span cs = false
+      fun Any n = false; fun Behind n = false
+      fun Choice t = false; fun Commit t = false; fun PartialCommit t = false; fun BackCommit t = false
+      fun Fail() = false; fun FailTwice() = false
+      fun TestChar(c, t) = false; fun TestSet(cs, t) = false; fun TestAny(n, t) = false
+      fun Jmp t = false; fun Call t = false
+      fun OpenCap(k, a) = false; fun CloseCap() = false; fun SimpleCap(k, a) = false; fun End() = false
+    end
+  end
+
+  fun disasm_op(op: Op): str =
+    op def
+      fun Char c            = "Char " .. str c
+      fun Str s             = "Str \"" .. s .. "\""
+      fun Set cs            = "Set (" .. cs.kind .. ", n=" .. str cs.count .. ")"
+      fun Span cs           = "Span (" .. cs.kind .. ", n=" .. str cs.count .. ")"
+      fun Any n             = "Any " .. str n
+      fun Behind n          = "Behind " .. str n
+      fun Choice t          = "Choice -> " .. str t
+      fun Commit t          = "Commit -> " .. str t
+      fun PartialCommit t   = "PartialCommit -> " .. str t
+      fun BackCommit t      = "BackCommit -> " .. str t
+      fun Fail()            = "Fail"
+      fun FailTwice()       = "FailTwice"
+      fun TestChar(c, t)    = "TestChar " .. str c .. " -> " .. str t
+      fun TestSet(cs, t)    = "TestSet (" .. cs.kind .. ") -> " .. str t
+      fun TestAny(n, t)     = "TestAny " .. str n .. " -> " .. str t
+      fun Jmp t             = "Jmp -> " .. str t
+      fun Call t            = "Call -> " .. str t
+      fun Ret()             = "Ret"
+      fun OpenCap(k, a)     = "OpenCap k=" .. str k
+      fun CloseCap()        = "CloseCap"
+      fun SimpleCap(k, a)   = "SimpleCap k=" .. str k
+      fun End()             = "End"
+    end
+  end
+
+  meta Program = def
+    fun disasm self =
+      let out = string:new
+      var i = 0
+      for i < self.code.len:
+        out:put (str i .. ": " .. disasm_op (self.code[i]) .. "\n")
+        i = i + 1
+      end
+      out
+    end
+  end
+
+  fun lower(pat_or_prog) =
+    if pat_or_prog is Program then return pat_or_prog end
+    let root = coerce_pat pat_or_prog
+    let code = grow ()
+    let call_patches = grow ()     -- [ pc, rule_id ]
+    let rule_addrs = grow.i32 0
+    let rule_ctx = [ rules = nil, visiting = nil ]
+
+    fun head_of p = head_of_in(p, rule_ctx.rules, rule_ctx.visiting)
+
+    fun emit(op: Op): int =
+      let pc = code.len
+      code:push op
+      pc
+    end
+
+    fun emit_head_test(h: Head, fail_target: int): int =
+      h def
+        fun Char c  = emit (Op.TestChar(c, fail_target))
+        fun Set cs  = emit (Op.TestSet(cs, fail_target))
+        fun Any n   = emit (Op.TestAny(n, fail_target))
+        fun None()  = -1
+      end
+    end
+
+    fun patch_test(pc: int, h: Head, target: int) =
+      h def
+        fun Char c  = code[pc] = Op.TestChar(c, target)
+        fun Set cs  = code[pc] = Op.TestSet(cs, target)
+        fun Any n   = code[pc] = Op.TestAny(n, target)
+        fun None()  = nil
+      end
+    end
+
+    fun emit_pat p =
+      p.node def
+        fun Empty()  = nil
+        fun Fail()   = emit (Op.Fail ())
+        fun Char c   = emit (Op.Char c)
+        fun Str s    = emit (Op.Str s)
+        fun Set cs   = emit (Op.Set cs)
+        fun Any n    = emit (Op.Any n)
+        fun Behind n = emit (Op.Behind n)
+        fun Seq(a, b) =
+          emit_pat a
+          emit_pat b
+        end
+        fun Alt(a, b) =
+          let branches = grow ()
+          flatten_alt(a, branches)
+          flatten_alt(b, branches)
+          let end_jmps = grow ()  -- [ pc, is_commit ]
+          var bi = 0
+          for bi < branches.len - 1:
+            let br = branches[bi]
+            if is_atomic_single br then
+              let h = head_of br
+              let t_pc = emit_head_test(h, 0)
+              emit (Op.Any (atomic_len br))
+              let j_pc = emit (Op.Jmp 0)
+              end_jmps:push [ pc = j_pc, commit = false ]
+              patch_test(t_pc, h, code.len)
+            else
+              let h = head_of br
+              let t_pc = emit_head_test(h, 0)
+              let ch_pc = emit (Op.Choice 0)
+              emit_pat br
+              let cm_pc = emit (Op.Commit 0)
+              end_jmps:push [ pc = cm_pc, commit = true ]
+              let next_pc = code.len
+              if t_pc >= 0 then patch_test(t_pc, h, next_pc) end
+              code[ch_pc] = Op.Choice next_pc
+            end
+            bi = bi + 1
+          end
+          emit_pat (branches[branches.len - 1])
+          let end_pc = code.len
+          for ej in end_jmps:
+            if ej.commit then code[ej.pc] = Op.Commit end_pc
+            else code[ej.pc] = Op.Jmp end_pc end
+          end
+        end
+        fun Opt a =
+          if is_atomic_single a then
+            let h = head_of a
+            let t_pc = emit_head_test(h, 0)
+            emit (Op.Any (atomic_len a))
+            patch_test(t_pc, h, code.len)
+            return nil
+          end
+          let h = head_of a
+          let t_pc = emit_head_test(h, 0)
+          let ch_pc = emit (Op.Choice 0)
+          emit_pat a
+          let cm_pc = emit (Op.Commit 0)
+          let end_pc = code.len
+          if t_pc >= 0 then patch_test(t_pc, h, end_pc) end
+          code[ch_pc] = Op.Choice end_pc
+          code[cm_pc] = Op.Commit end_pc
+        end
+        fun Star a =
+          let cs = pat_as_charset a
+          if cs != nil then
+            emit (Op.Span cs)
+            return nil
+          end
+          let h = head_of a
+          let loop_pc = code.len
+          let t_pc = emit_head_test(h, 0)
+          if t_pc >= 0 then
+            let ch_pc = emit (Op.Choice 0)
+            emit_pat a
+            emit (Op.Commit loop_pc)
+            let done_pc = code.len
+            patch_test(t_pc, h, done_pc)
+            code[ch_pc] = Op.Choice done_pc
+          else
+            let ch_pc = emit (Op.Choice 0)
+            let body_pc = code.len
+            emit_pat a
+            emit (Op.PartialCommit body_pc)
+            code[ch_pc] = Op.Choice (code.len)
+          end
+        end
+        fun Not a =
+          if is_atomic_single a then
+            let h = head_of a
+            let t_pc = emit_head_test(h, 0)
+            emit (Op.Fail ())
+            patch_test(t_pc, h, code.len)
+            return nil
+          end
+          let ch_pc = emit (Op.Choice 0)
+          emit_pat a
+          emit (Op.FailTwice ())
+          code[ch_pc] = Op.Choice (code.len)
+        end
+        fun And a =
+          if is_atomic_single a then
+            let h = head_of a
+            let t_pc = emit_head_test(h, 0)
+            let j_pc = emit (Op.Jmp 0)
+            let f_pc = emit (Op.Fail ())
+            patch_test(t_pc, h, f_pc)
+            code[j_pc] = Op.Jmp (code.len)
+            return nil
+          end
+          let ch_pc = emit (Op.Choice 0)
+          emit_pat a
+          let bc_pc = emit (Op.BackCommit 0)
+          let f_pc = emit (Op.Fail ())
+          code[ch_pc] = Op.Choice f_pc
+          code[bc_pc] = Op.BackCommit (code.len)
+        end
+        fun Cap(k, inner, aux) =
+          emit (Op.OpenCap(k, aux))
+          emit_pat inner
+          emit (Op.CloseCap ())
+        end
+        fun Simple(k, aux) =
+          emit (Op.SimpleCap(k, aux))
+        end
+        fun Ref id =
+          let pc = emit (Op.Call 0)
+          call_patches:push [ pc = pc, id = id ]
+        end
+        fun Grammar(entry_id, rules) =
+          rule_ctx.rules = rules
+          rule_ctx.visiting = grow.u8 (rules.len)
+          let c_pc = emit (Op.Call 0)
+          call_patches:push [ pc = c_pc, id = entry_id ]
+          emit (Op.End ())
+          var i = 0
+          for i < rules.len:
+            rule_addrs:push (code.len)
+            emit_pat (rules[i])
+            emit (Op.Ret ())
+            i = i + 1
+          end
+        end
+      end
+    end
+
+    let is_grammar = root.node def
+      fun Grammar(e, rs) = true
+      fun Empty() = false; fun Fail() = false; fun Char c = false; fun Str s = false
+      fun Set cs = false; fun Any n = false; fun Behind n = false
+      fun Seq(a, b) = false; fun Alt(a, b) = false; fun Star a = false; fun Opt a = false
+      fun Not a = false; fun And a = false; fun Cap(k, a, aux) = false
+      fun Simple(k, aux) = false; fun Ref id = false
+    end
+
+    emit_pat root
+    if not is_grammar then emit (Op.End ()) end
+
+    -- Patch Call targets
+    for patch in call_patches:
+      if patch.id < 0 or patch.id >= rule_addrs.len then
+        @.error ("qpeg.lower: unresolved rule#" .. str patch.id .. " outside its grammar")
+      end
+      code[patch.pc] = Op.Call (rule_addrs[patch.id])
+    end
+
+    -- Peephole pass: jump threading & tail-call optimization (`Call T; Ret` -> `Jmp T`)
+    fun follow_jmp t =
+      var cur = t
+      var hops = 0
+      for hops < 16:
+        let nxt = op_jmp_target (code[cur])
+        if nxt < 0 or nxt == cur then return cur end
+        cur = nxt
+        hops = hops + 1
+      end
+      cur
+    end
+
+    var i = 0
+    for i < code.len:
+      let op = code[i]
+      code[i] = op def
+        fun Jmp t             = Op.Jmp (follow_jmp t)
+        fun Choice t          = Op.Choice (follow_jmp t)
+        fun Commit t          = Op.Commit (follow_jmp t)
+        fun PartialCommit t   = Op.PartialCommit (follow_jmp t)
+        fun BackCommit t      = Op.BackCommit (follow_jmp t)
+        fun TestChar(c, t)    = Op.TestChar(c, follow_jmp t)
+        fun TestSet(cs, t)    = Op.TestSet(cs, follow_jmp t)
+        fun TestAny(n, t)     = Op.TestAny(n, follow_jmp t)
+        fun Call t =
+          let tgt = follow_jmp t
+          if i + 1 < code.len and op_is_ret (code[i + 1]) then Op.Jmp tgt
+          else Op.Call tgt end
+        end
+        fun Char c = op; fun Str s = op; fun Set cs = op; fun Span cs = op
+        fun Any n = op; fun Behind n = op; fun Fail() = op; fun FailTwice() = op
+        fun Ret() = op; fun OpenCap(k, a) = op; fun CloseCap() = op
+        fun SimpleCap(k, a) = op; fun End() = op
+      end
+      i = i + 1
+    end
+
+    Program [ code = code, rule_addrs = rule_addrs ]
+  end
+
+  -- ── 9. Post-Match Capture Evaluator (Shared by Interpreter & LBBV JIT) ────
+  fun apply_map(fn, vals, s, start_pos, stop_pos) =
+    let n = vals.len
+    if n == 0 then return fn (s:sub(start_pos, stop_pos - start_pos)) end
+    if n == 1 then return fn (vals[0]) end
+    if n == 2 then return fn(vals[0], vals[1]) end
+    if n == 3 then return fn(vals[0], vals[1], vals[2]) end
+    fn(vals...)
+  end
+
+  fun apply_fold(fn, acc, vals) =
+    let n = vals.len
+    if n == 0 then return acc end
+    if n == 1 then return fn(acc, vals[0]) end
+    if n == 2 then return fn(acc, vals[0], vals[1]) end
+    if n == 3 then return fn(acc, vals[0], vals[1], vals[2]) end
+    fn(acc, vals...)
+  end
+
+  fun eval_captures(s: str, cap_k: grow, cap_p: grow, cap_a: grow, cp: int) =
+    -- Single-capture logs (the common `scan` / `parse` shapes) resolve directly, before the general
+    -- evaluator's state table, closures, and result grow are allocated
+    let k0 = cap_k[0]
+    if cp == 1 then
+      if k0 == CAP_POS then return cap_p[0] end
+      if k0 == CAP_CONST then return cap_a[0] end
+    end
+    if cp == 2 and cap_k[1] == CAP_CLOSE then
+      if k0 == CAP_SUB then return s:sub(cap_p[0], cap_p[1] - cap_p[0]) end
+      if k0 == CAP_MAP then return (cap_a[0]) (s:sub(cap_p[0], cap_p[1] - cap_p[0])) end
+    end
+    if cp == 4 and k0 == CAP_MAP and cap_k[1] == CAP_SUB and cap_k[2] == CAP_CLOSE and cap_k[3] == CAP_CLOSE then
+      return (cap_a[0]) (s:sub(cap_p[1], cap_p[2] - cap_p[1]))
+    end
+
+    let st = [ i = 0 ]
+
+    fun skip_balanced () =
+      var depth = 1
+      for st.i < cp and depth > 0:
+        let k = cap_k[st.i]
+        st.i = st.i + 1
+        if k == CAP_CLOSE then depth = depth - 1
+        else if k != CAP_POS and k != CAP_CONST then depth = depth + 1 end end
+      end
+    end
+
+    fun eval_one out =
+      let idx = st.i
+      let k = cap_k[idx]
+      let start_pos = cap_p[idx]
+      let aux = cap_a[idx]
+      st.i = idx + 1
+
+      if k == CAP_POS then
+        out:push start_pos
+        return nil
+      end
+      if k == CAP_CONST then
+        out:push aux
+        return nil
+      end
+      if k == CAP_AS then
+        skip_balanced ()
+        out:push aux
+        return nil
+      end
+      if k == CAP_SUB then
+        -- Fast path: leaf substring capture (no inner captures) — zero temp grow alloc
+        if cap_k[st.i] == CAP_CLOSE then
+          let stop_pos = cap_p[st.i]
+          st.i = st.i + 1
+          out:push (s:sub(start_pos, stop_pos - start_pos))
+          return nil
+        end
+        let inner = grow ()
+        for st.i < cp and cap_k[st.i] != CAP_CLOSE:
+          eval_one inner
+        end
+        let stop_pos = cap_p[st.i]
+        st.i = st.i + 1
+        out:push (s:sub(start_pos, stop_pos - start_pos))
+        for v in inner do out:push v end
+        return nil
+      end
+      if k == CAP_TBL then
+        let arr = grow ()
+        for st.i < cp and cap_k[st.i] != CAP_CLOSE:
+          eval_one arr
+        end
+        st.i = st.i + 1
+        out:push arr
+        return nil
+      end
+      if k == CAP_GROUP then
+        for st.i < cp and cap_k[st.i] != CAP_CLOSE:
+          eval_one out
+        end
+        st.i = st.i + 1
+        return nil
+      end
+      if k == CAP_MAP then
+        -- Fast path 1: direct `:map` with no inner captures
+        if cap_k[st.i] == CAP_CLOSE then
+          let stop_pos = cap_p[st.i]
+          st.i = st.i + 1
+          out:push (aux (s:sub(start_pos, stop_pos - start_pos)))
+          return nil
+        end
+        -- Fast path 2: `:capture:map` (single leaf CAP_SUB inside CAP_MAP)
+        if cap_k[st.i] == CAP_SUB and st.i + 2 < cp and cap_k[st.i + 1] == CAP_CLOSE and cap_k[st.i + 2] == CAP_CLOSE then
+          let sub_start = cap_p[st.i]
+          let sub_stop  = cap_p[st.i + 1]
+          st.i = st.i + 3
+          out:push (aux (s:sub(sub_start, sub_stop - sub_start)))
+          return nil
+        end
+        let inner = grow ()
+        for st.i < cp and cap_k[st.i] != CAP_CLOSE:
+          eval_one inner
+        end
+        let stop_pos = cap_p[st.i]
+        st.i = st.i + 1
+        out:push (apply_map(aux, inner, s, start_pos, stop_pos))
+        return nil
+      end
+      if k == CAP_FOLD then
+        var has_acc = false
+        var acc = nil
+        for st.i < cp and cap_k[st.i] != CAP_CLOSE:
+          let step_vals = grow ()
+          eval_one step_vals
+          if not has_acc then
+            if step_vals.len > 0 then
+              acc = step_vals[0]
+              has_acc = true
+              var j = 1
+              for j < step_vals.len:
+                acc = aux(acc, step_vals[j])
+                j = j + 1
+              end
+            end
+          else
+            acc = apply_fold(aux, acc, step_vals)
+          end
+        end
+        st.i = st.i + 1
+        if has_acc then out:push acc end
+        return nil
+      end
+      if k == CAP_FOLD_FROM then
+        var acc = (aux.init) ()
+        let step_fn = aux.step
+        for st.i < cp and cap_k[st.i] != CAP_CLOSE:
+          let step_vals = grow ()
+          eval_one step_vals
+          acc = apply_fold(step_fn, acc, step_vals)
+        end
+        st.i = st.i + 1
+        out:push acc
+        return nil
+      end
+      @.error ("qpeg: unknown capture kind " .. str k)
+    end
+
+    let top = grow ()
+    for st.i < cp:
+      eval_one top
+    end
+    if top.len == 0 then nil
+    else if top.len == 1 then top[0]
+    else top end end
+  end
+
+  -- ── 10. Reference Bytecode Interpreter (`qpeg.interpret`) ─────────────────
+  fun grow_i32_double(g: grow) =
+    let n = g.len
+    var i = 0
+    for i < n:
+      g:push 0
+      i = i + 1
+    end
+  end
+
+  fun grow_val_double(g: grow) =
+    let n = g.len
+    var i = 0
+    for i < n:
+      g:push nil
+      i = i + 1
+    end
+  end
+
+  fun interpret_at(pat_or_prog, s: str, init: int): Match =
+    let prog = lower pat_or_prog
+    let code = prog.code
+    let n = s.len
+    if init < 0 or init > n then return Match.Fail () end
+
+    let bt_pc  = grow.i32 256
+    let bt_pos = grow.i32 256
+    let bt_cap = grow.i32 256
+    let cap_k  = grow.i32 256
+    let cap_p  = grow.i32 256
+    let cap_a  = grow.val 256
+
+    var pc  = 0
+    var pos = init
+    var sp  = 0
+    var cp  = 0
+    var done = false
+    var ok   = false
+
+    fun do_fail () =
+      for sp > 0 and bt_pos[sp - 1] < 0:
+        sp = sp - 1
+      end
+      if sp == 0 then
+        done = true
+        ok = false
+      else
+        sp = sp - 1
+        pc  = bt_pc[sp]
+        pos = bt_pos[sp]
+        cp  = bt_cap[sp]
+      end
+    end
+
+    fun push_bt(target: int, saved_pos: int, saved_cp: int) =
+      if sp >= bt_pc.len then
+        grow_i32_double bt_pc
+        grow_i32_double bt_pos
+        grow_i32_double bt_cap
+      end
+      bt_pc[sp]  = target
+      bt_pos[sp] = saved_pos
+      bt_cap[sp] = saved_cp
+      sp = sp + 1
+    end
+
+    fun push_cap(k: int, p: int, a) =
+      if cp >= cap_k.len then
+        grow_i32_double cap_k
+        grow_i32_double cap_p
+        grow_val_double cap_a
+      end
+      cap_k[cp] = k
+      cap_p[cp] = p
+      cap_a[cp] = a
+      cp = cp + 1
+    end
+
+    for not done:
+      code[pc] def
+        fun Char c =
+          if pos < n and s[pos] == c then
+            pos = pos + 1
+            pc = pc + 1
+          else
+            do_fail ()
+          end
+        end
+        fun Str lit =
+          let k = lit.len
+          if pos + k > n then
+            do_fail ()
+          else
+            var eq = true
+            var j = 0
+            for j < k and eq:
+              if s[pos + j] != lit[j] then eq = false end
+              j = j + 1
+            end
+            if eq then
+              pos = pos + k
+              pc = pc + 1
+            else
+              do_fail ()
+            end
+          end
+        end
+        fun Set cs =
+          if pos < n and cs.tbl[s[pos]] != 0 then
+            pos = pos + 1
+            pc = pc + 1
+          else
+            do_fail ()
+          end
+        end
+        fun Span cs =
+          let tbl = cs.tbl
+          for pos < n and tbl[s[pos]] != 0:
+            pos = pos + 1
+          end
+          pc = pc + 1
+        end
+        fun Any k =
+          if pos + k <= n then
+            pos = pos + k
+            pc = pc + 1
+          else
+            do_fail ()
+          end
+        end
+        fun Behind k =
+          if pos >= k then
+            pos = pos - k
+            pc = pc + 1
+          else
+            do_fail ()
+          end
+        end
+        fun Choice t =
+          push_bt(t, pos, cp)
+          pc = pc + 1
+        end
+        fun Commit t =
+          sp = sp - 1
+          pc = t
+        end
+        fun PartialCommit t =
+          bt_pos[sp - 1] = pos
+          bt_cap[sp - 1] = cp
+          pc = t
+        end
+        fun BackCommit t =
+          sp = sp - 1
+          pos = bt_pos[sp]
+          cp  = bt_cap[sp]
+          pc = t
+        end
+        fun Fail() = do_fail ()
+        fun FailTwice() =
+          sp = sp - 1
+          do_fail ()
+        end
+        fun TestChar(c, t) =
+          if pos < n and s[pos] == c then pc = pc + 1 else pc = t end
+        end
+        fun TestSet(cs, t) =
+          if pos < n and cs.tbl[s[pos]] != 0 then pc = pc + 1 else pc = t end
+        end
+        fun TestAny(k, t) =
+          if pos + k <= n then pc = pc + 1 else pc = t end
+        end
+        fun Jmp t = pc = t
+        fun Call t =
+          push_bt(pc + 1, -1, 0)
+          pc = t
+        end
+        fun Ret() =
+          sp = sp - 1
+          pc = bt_pc[sp]
+        end
+        fun OpenCap(k, a) =
+          push_cap(k, pos, a)
+          pc = pc + 1
+        end
+        fun CloseCap() =
+          push_cap(CAP_CLOSE, pos, nil)
+          pc = pc + 1
+        end
+        fun SimpleCap(k, a) =
+          push_cap(k, pos, a)
+          pc = pc + 1
+        end
+        fun End() =
+          done = true
+          ok = true
+        end
+      end
+    end
+
+    if not ok then return Match.Fail () end
+    if cp == 0 then return Match.Ok(pos, nil) end
+    Match.Ok(pos, eval_captures(s, cap_k, cap_p, cap_a, cp))
+  end
+
+  fun interpret(pat_or_prog, s: str): Match = interpret_at(pat_or_prog, s, 0)
+
+  -- ── 11. 8-Register LBBV JIT Compiler (`qpeg.compile`) ─────────────────────
+  -- Registers:
+  --   0 = s, 1 = len, 2 = pos, 3 = sp, 4 = cp,
+  --   5 = ch (lookahead byte cache: nil | tag="ch" | const=c),
+  --   6 = fail_pc (known top-of-stack backtrack target: nil | const=L),
+  --   7 = ret_pc  (known current-rule return target:    nil | const=rpc)
+  let R_S    = 0
+  let R_LEN  = 1
+  let R_POS  = 2
+  let R_SP   = 3
+  let R_CP   = 4
+  let R_CH   = 5
+  let R_FAIL = 6
+  let R_RET  = 7
+
+  let FAIL_PC = -1
+
+  fun cs_match_expr(ch_expr: str, cs, host_fn): str =
+    let k = cs.kind
+    if k == "empty" then return "false" end
+    if k == "full" then return "true" end
+    if k == "single" then return "(" .. ch_expr .. " == " .. str cs.lo .. ")" end
+    if k == "range" then
+      return "(" .. ch_expr .. " >= " .. str cs.lo .. " and " .. ch_expr .. " <= " .. str cs.hi .. ")"
+    end
+    if k == "small" then
+      let out = string:new
+      out:put "("
+      var i = 0
+      for i < cs.bytes.len:
+        if i > 0 then out:put " or " end
+        out:put (ch_expr .. " == " .. str (cs.bytes[i]))
+        i = i + 1
+      end
+      out:put ")"
+      return out
+    end
+    if k == "neg_small" then
+      let out = string:new
+      out:put "("
+      var i = 0
+      for i < cs.bytes.len:
+        if i > 0 then out:put " and " end
+        out:put (ch_expr .. " != " .. str (cs.bytes[i]))
+        i = i + 1
+      end
+      out:put ")"
+      return out
+    end
+    if k == "neg_ctl_small" then
+      let out = string:new
+      out:put ("(" .. ch_expr .. " >= 32")
+      var i = 0
+      for i < cs.bytes.len:
+        out:put (" and " .. ch_expr .. " != " .. str (cs.bytes[i]))
+        i = i + 1
+      end
+      out:put ")"
+      return out
+    end
+    "(" .. host_fn (cs.tbl) .. "[" .. ch_expr .. "] != 0)"
+  end
+
+  fun cs_nomatch_expr(ch_expr: str, cs, host_fn): str =
+    let k = cs.kind
+    if k == "empty" then return "true" end
+    if k == "full" then return "false" end
+    if k == "single" then return "(" .. ch_expr .. " != " .. str cs.lo .. ")" end
+    if k == "range" then
+      return "(" .. ch_expr .. " < " .. str cs.lo .. " or " .. ch_expr .. " > " .. str cs.hi .. ")"
+    end
+    if k == "table" then
+      return "(" .. host_fn (cs.tbl) .. "[" .. ch_expr .. "] == 0)"
+    end
+    "(not " .. cs_match_expr(ch_expr, cs, host_fn) .. ")"
+  end
+
+  -- `scan` prefilter: a match can only start on a byte of the pattern's FIRST set (`head_of_in`
+  -- returns a Char/Set head only for non-nullable patterns), so compile a tight loop that skips to
+  -- the next candidate byte, or to `n` when none is left. nil when the head is unknown.
+  fun scan_first_skip(pat_or_prog) =
+    if pat_or_prog is Program then return nil end
+    let root = coerce_pat pat_or_prog
+    let h = root.node def
+      fun Grammar(entry_id, rules) =
+        let vis = grow.u8 (rules.len)
+        vis[entry_id] = 1
+        head_of_in(rules[entry_id], rules, vis)
+      end
+      fun Empty()        = Head.None ()
+      fun Fail()         = Head.None ()
+      fun Char c         = head_of_in(root, nil, nil)
+      fun Str s          = head_of_in(root, nil, nil)
+      fun Set cs         = head_of_in(root, nil, nil)
+      fun Any n          = Head.None ()
+      fun Behind n       = Head.None ()
+      fun Seq(a, b)      = head_of_in(root, nil, nil)
+      fun Alt(a, b)      = head_of_in(root, nil, nil)
+      fun Star a         = Head.None ()
+      fun Opt a          = Head.None ()
+      fun Not a          = Head.None ()
+      fun And a          = Head.None ()
+      fun Cap(k, x, aux) = head_of_in(root, nil, nil)
+      fun Simple(k, aux) = Head.None ()
+      fun Ref id         = Head.None ()
+    end
+    let cs = head_cs h
+    if cs == nil or cs.kind == "full" then return nil end
+    let env = [ T = cs.tbl ]
+    let src =
+      "fun skip(s, p0, n) =\n" ..
+      "  for p = p0:\n" ..
+      "    if p < n then\n" ..
+      "      let c = s[p]\n" ..
+      "      if " .. cs_nomatch_expr("c", cs, fun t do "T" end) .. " then p + 1 end\n" ..
+      "    end\n" ..
+      "  end\n" ..
+      "end\nskip\n"
+    (@loadstring(src, "qpeg_scan_skip", env)) ()
+  end
+
+  meta ScanIter = def
+    fun @iter self =
+      let pat = self._pat
+      let s   = self._s
+      let n   = s.len
+      let ent = pat._entry
+      let res = pat._res
+      let ck  = pat._cap_k
+      let cp  = pat._cap_p
+      let ca  = pat._cap_a
+      let skip = pat._skip
+      fun pos do
+        let _ = for p0 = pos:
+          if p0 <= n then
+            let p = if skip != nil then skip(s, p0, n) else p0 end
+            -- with a prefilter, no candidate byte left ends the stream (the pattern is non-nullable)
+            if skip == nil or p < n then
+              res.cp = 0
+              let ep = ent(s, n, p, 0, 0, 0, 0, 0)
+              if ep >= 0 then
+                let v = if res.cp == 0 then s:sub(p, ep - p)
+                        else eval_captures(s, ck, cp, ca, res.cp) end
+                let np = if ep > p then ep else p + 1 end
+                return np, v
+              end
+              p + 1
+            end
+          end
+        end
+        if false then nil end
+      end, self._init
+    end
+  end
+
+  meta Compiled = def
+    fun parse_at(self, s: str, init: int): Match =
+      let n = s.len
+      if init < 0 or init > n then return Match.Fail () end
+      let res = self._res
+      res.cp = 0
+      let end_pos = (self._entry)(s, n, init, 0, 0, 0, 0, 0)
+      if end_pos < 0 then return Match.Fail () end
+      if res.cp == 0 then return Match.Ok(end_pos, nil) end
+      Match.Ok(end_pos, eval_captures(s, self._cap_k, self._cap_p, self._cap_a, res.cp))
+    end
+    fun parse(self, s: str): Match = self:parse_at(s, 0)
+    fun matches(self, s: str): bool =
+      (self:parse_at(s, 0)) def
+        fun Ok(p, v) = true
+        fun Fail()   = false
+      end
+    end
+    fun scan_from(self, s: str, init: int) = ScanIter [ _pat = self, _s = s, _init = init ]
+    fun scan(self, s: str)                 = ScanIter [ _pat = self, _s = s, _init = 0 ]
+    fun show self   = (self._mach.show) ()
+    fun disasm self = self.program:disasm
+  end
+
+  fun compile_with(cfg, pat_or_prog) =
+    let prog = lower pat_or_prog
+    let code = prog.code
+
+    -- Per-matcher private runtime scratch buffers (zero module globals!)
+    let bt_pc  = grow.i32 512
+    let bt_pos = grow.i32 512
+    let bt_cap = grow.i32 512
+    let cap_k  = grow.i32 512
+    let cap_p  = grow.i32 512
+    let cap_a  = grow.val 512
+    let res    = [ cp = 0 ]
+
+    fun grow_bt () =
+      grow_i32_double bt_pc
+      grow_i32_double bt_pos
+      grow_i32_double bt_cap
+    end
+
+    fun grow_cap () =
+      grow_i32_double cap_k
+      grow_i32_double cap_p
+      grow_val_double cap_a
+    end
+
+    -- Lazy generic dispatch table for indirect `Ret` and dynamic `Fail` (`lbbv.kit`)
+    let disp = lbbv_kit.dispatch(code.len, 8)
+    let uid  = lbbv_kit.uid ()
+
+    fun translate_step w =
+      let ..w
+      let cur_pc = pc
+
+      fun jump_edge(target: int) =
+        if target <= cur_pc then exit target else jump target end
+      end
+
+      fun refine_fail tx =
+        tx.clear R_CH
+        if not (known R_FAIL) then tx.clear R_RET end
+      end
+
+      -- Emit indirect tail-call to dynamic target pc expression `tpc_expr`
+      fun emit_indirect(tpc_expr: str, pos_expr: str, sp_expr: str, cp_expr: str) =
+        disp:emit_tail(w, tpc_expr, [
+          operand R_S, operand R_LEN, pos_expr, sp_expr, cp_expr, "0", "0", "0"
+        ])
+      end
+
+      -- Synthetic FAIL_PC (-1): pop known Choice frame directly, or unwind dynamically
+      if cur_pc == FAIL_PC then
+        if known R_FAIL then
+          let target = value R_FAIL
+          let h_bpos = host bt_pos
+          let h_bcap = host bt_cap
+          compute(R_SP, operand R_SP .. " - 1")
+          compute(R_POS, h_bpos .. "[" .. operand R_SP .. "]")
+          compute(R_CP,  h_bcap .. "[" .. operand R_SP .. "]")
+          clear R_CH
+          clear R_FAIL
+          jump target
+        else
+          let h_bpc  = host bt_pc
+          let h_bpos = host bt_pos
+          let h_bcap = host bt_cap
+          let fsp = uid:next "fs"
+          let nsp = uid:next "ns"
+          let fpc = uid:next "fp"
+          line ("var " .. fsp .. " = " .. operand R_SP)
+          line ("for " .. fsp .. " > 0 and " .. h_bpos .. "[" .. fsp .. " - 1] < 0:")
+          line ("  " .. fsp .. " = " .. fsp .. " - 1")
+          line "end"
+          ret_if(fsp .. " == 0", "-1")
+          line ("let " .. nsp .. " = " .. fsp .. " - 1")
+          line ("let " .. fpc .. " = " .. h_bpc .. "[" .. nsp .. "]")
+          emit_indirect(fpc, h_bpos .. "[" .. nsp .. "]", nsp, h_bcap .. "[" .. nsp .. "]")
+        end
+        return nil
+      end
+
+      fun emit_push_bt(target_expr: str, pos_expr: str, cp_expr: str) =
+        let h_bpc  = host bt_pc
+        let h_bpos = host bt_pos
+        let h_bcap = host bt_cap
+        let h_grow = host grow_bt
+        let sp_e = operand R_SP
+        line ("if " .. sp_e .. " >= " .. h_bpc .. ".len then " .. h_grow .. " () end")
+        line (h_bpc  .. "[" .. sp_e .. "] = " .. target_expr)
+        line (h_bpos .. "[" .. sp_e .. "] = " .. pos_expr)
+        line (h_bcap .. "[" .. sp_e .. "] = " .. cp_expr)
+        compute(R_SP, sp_e .. " + 1")
+      end
+
+      fun emit_push_cap(k: int, aux_expr: str) =
+        let h_ck   = host cap_k
+        let h_cp   = host cap_p
+        let h_ca   = host cap_a
+        let h_grow = host grow_cap
+        let cp_e = operand R_CP
+        line ("if " .. cp_e .. " >= " .. h_ck .. ".len then " .. h_grow .. " () end")
+        line (h_ck .. "[" .. cp_e .. "] = " .. str k)
+        line (h_cp .. "[" .. cp_e .. "] = " .. operand R_POS)
+        line (h_ca .. "[" .. cp_e .. "] = " .. aux_expr)
+        compute(R_CP, cp_e .. " + 1")
+      end
+
+      code[cur_pc] def
+        fun Char c =
+          if known R_CH then
+            if value R_CH == c then
+              compute(R_POS, operand R_POS .. " + 1")
+              clear R_CH
+              advance ()
+            else
+              clear R_CH
+              if not (known R_FAIL) then clear R_RET end
+              jump FAIL_PC
+            end
+          else if tag R_CH == "ch" then
+            guard(operand R_CH .. " != " .. str c, FAIL_PC) refine_fail
+            compute(R_POS, operand R_POS .. " + 1")
+            clear R_CH
+            advance ()
+          else
+            guard(operand R_POS .. " >= " .. operand R_LEN, FAIL_PC) refine_fail
+            compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
+            guard(operand R_CH .. " != " .. str c, FAIL_PC) refine_fail
+            compute(R_POS, operand R_POS .. " + 1")
+            clear R_CH
+            advance ()
+          end end
+        end
+
+        fun Str lit =
+          let k = lit.len
+          if known R_CH and value R_CH != lit[0] then
+            clear R_CH
+            if not (known R_FAIL) then clear R_RET end
+            jump FAIL_PC
+            return nil
+          end
+          let pos_e = operand R_POS
+          let s_e   = operand R_S
+          guard(pos_e .. " + " .. str k .. " > " .. operand R_LEN, FAIL_PC) refine_fail
+          let cmp = string:new
+          var first = true
+          var i = 0
+          if known R_CH then
+            i = 1
+          else if tag R_CH == "ch" then
+            cmp:put (operand R_CH .. " != " .. str (lit[0]))
+            first = false
+            i = 1
+          end end
+          for i < k:
+            if not first then cmp:put " or " end
+            first = false
+            if i == 0 then
+              cmp:put (s_e .. "[" .. pos_e .. "] != " .. str (lit[0]))
+            else
+              cmp:put (s_e .. "[" .. pos_e .. " + " .. str i .. "] != " .. str (lit[i]))
+            end
+            i = i + 1
+          end
+          if cmp.len > 0 then
+            guard(cmp, FAIL_PC) refine_fail
+          end
+          compute(R_POS, pos_e .. " + " .. str k)
+          clear R_CH
+          advance ()
+        end
+
+        fun Set cs =
+          if cs.kind == "empty" then
+            clear R_CH
+            if not (known R_FAIL) then clear R_RET end
+            jump FAIL_PC
+            return nil
+          end
+          if cs.kind == "single" then
+            if known R_CH then
+              if value R_CH == cs.lo then
+                compute(R_POS, operand R_POS .. " + 1")
+                clear R_CH
+                advance ()
+              else
+                clear R_CH
+                if not (known R_FAIL) then clear R_RET end
+                jump FAIL_PC
+              end
+            else if tag R_CH == "ch" then
+              guard(operand R_CH .. " != " .. str cs.lo, FAIL_PC) refine_fail
+              compute(R_POS, operand R_POS .. " + 1")
+              clear R_CH
+              advance ()
+            else
+              guard(operand R_POS .. " >= " .. operand R_LEN, FAIL_PC) refine_fail
+              compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
+              guard(operand R_CH .. " != " .. str cs.lo, FAIL_PC) refine_fail
+              compute(R_POS, operand R_POS .. " + 1")
+              clear R_CH
+              advance ()
+            end end
+            return nil
+          end
+          if known R_CH then
+            if cs.tbl[value R_CH] != 0 then
+              compute(R_POS, operand R_POS .. " + 1")
+              clear R_CH
+              advance ()
+            else
+              clear R_CH
+              if not (known R_FAIL) then clear R_RET end
+              jump FAIL_PC
+            end
+            return nil
+          end
+          if tag R_CH != "ch" then
+            guard(operand R_POS .. " >= " .. operand R_LEN, FAIL_PC) refine_fail
+            if cs.kind != "full" then
+              compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
+            end
+          end
+          if cs.kind != "full" then
+            guard(cs_nomatch_expr(operand R_CH, cs, host), FAIL_PC) refine_fail
+          end
+          compute(R_POS, operand R_POS .. " + 1")
+          clear R_CH
+          advance ()
+        end
+
+        fun Span cs =
+          if cs.kind == "empty" then
+            advance ()
+            return nil
+          end
+          if cs.kind == "full" then
+            move(R_POS, R_LEN)
+            clear R_CH
+            advance ()
+            return nil
+          end
+          if known R_CH and cs.tbl[value R_CH] == 0 then
+            advance ()
+            return nil
+          end
+          let pv = uid:next "sp"
+          let cv = uid:next "sc"
+          let s_e   = operand R_S
+          let len_e = operand R_LEN
+          if cs.kind == "single" or cs.kind == "table" then
+            -- Byte expression used once: tight while-style `for` loop
+            line ("var " .. pv .. " = " .. operand R_POS)
+            let pred = if cs.kind == "single" then
+              s_e .. "[" .. pv .. "] == " .. str cs.lo
+            else
+              host (cs.tbl) .. "[" .. s_e .. "[" .. pv .. "]] != 0"
+            end
+            line ("for " .. pv .. " < " .. len_e .. " and " .. pred .. ":")
+            line ("  " .. pv .. " = " .. pv .. " + 1")
+            line "end"
+            compute(R_POS, pv)
+          else
+            -- Load `s[p]` once per iteration via Quartz stateful `for`
+            let pred = cs_match_expr(cv, cs, host)
+            compute(R_POS,
+              "for " .. pv .. " = " .. operand R_POS .. ":\n" ..
+              "    if " .. pv .. " < " .. len_e .. " then\n" ..
+              "      let " .. cv .. " = " .. s_e .. "[" .. pv .. "]\n" ..
+              "      if " .. pred .. " then " .. pv .. " + 1 end\n" ..
+              "    end\n" ..
+              "  end")
+          end
+          clear R_CH
+          advance ()
+        end
+
+        fun Any k =
+          if k == 1 and (known R_CH or tag R_CH == "ch") then
+            compute(R_POS, operand R_POS .. " + 1")
+            clear R_CH
+            advance ()
+          else
+            let cond = if k == 1 then
+              operand R_POS .. " >= " .. operand R_LEN
+            else
+              operand R_POS .. " + " .. str k .. " > " .. operand R_LEN
+            end
+            guard(cond, FAIL_PC) refine_fail
+            compute(R_POS, operand R_POS .. " + " .. str k)
+            clear R_CH
+            advance ()
+          end
+        end
+
+        fun Behind k =
+          guard(operand R_POS .. " < " .. str k, FAIL_PC) refine_fail
+          compute(R_POS, operand R_POS .. " - " .. str k)
+          clear R_CH
+          advance ()
+        end
+
+        fun Choice t =
+          emit_push_bt(str t, operand R_POS, operand R_CP)
+          const(R_FAIL, t)
+          advance ()
+        end
+
+        fun Commit t =
+          compute(R_SP, operand R_SP .. " - 1")
+          clear R_FAIL
+          jump_edge t
+        end
+
+        fun PartialCommit t =
+          let h_bpos = host bt_pos
+          let h_bcap = host bt_cap
+          let top_idx = operand R_SP .. " - 1"
+          line (h_bpos .. "[" .. top_idx .. "] = " .. operand R_POS)
+          line (h_bcap .. "[" .. top_idx .. "] = " .. operand R_CP)
+          jump_edge t
+        end
+
+        fun BackCommit t =
+          let h_bpos = host bt_pos
+          let h_bcap = host bt_cap
+          compute(R_SP, operand R_SP .. " - 1")
+          compute(R_POS, h_bpos .. "[" .. operand R_SP .. "]")
+          compute(R_CP,  h_bcap .. "[" .. operand R_SP .. "]")
+          clear R_CH
+          clear R_FAIL
+          jump_edge t
+        end
+
+        fun Fail() =
+          clear R_CH
+          if not (known R_FAIL) then clear R_RET end
+          jump FAIL_PC
+        end
+
+        fun FailTwice() =
+          compute(R_SP, operand R_SP .. " - 1")
+          clear R_CH
+          clear R_FAIL
+          clear R_RET
+          jump FAIL_PC
+        end
+
+        fun TestChar(c, t) =
+          if known R_CH then
+            if value R_CH == c then advance () else jump_edge t end
+          else if tag R_CH == "ch" then
+            branch_as(operand R_CH .. " != " .. str c, t) (fun tx do tx.set_tag(R_CH, "ch") end)
+            const(R_CH, c)
+            advance ()
+          else
+            branch_as(operand R_POS .. " >= " .. operand R_LEN, t) (fun tx do tx.clear R_CH end)
+            compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
+            branch_as(operand R_CH .. " != " .. str c, t) (fun tx do tx.set_tag(R_CH, "ch") end)
+            const(R_CH, c)
+            advance ()
+          end end
+        end
+
+        fun TestSet(cs, t) =
+          if cs.kind == "empty" then
+            jump_edge t
+            return nil
+          end
+          if cs.kind == "single" then
+            if known R_CH then
+              if value R_CH == cs.lo then advance () else jump_edge t end
+            else if tag R_CH == "ch" then
+              branch_as(operand R_CH .. " != " .. str cs.lo, t) (fun tx do tx.set_tag(R_CH, "ch") end)
+              const(R_CH, cs.lo)
+              advance ()
+            else
+              branch_as(operand R_POS .. " >= " .. operand R_LEN, t) (fun tx do tx.clear R_CH end)
+              compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
+              branch_as(operand R_CH .. " != " .. str cs.lo, t) (fun tx do tx.set_tag(R_CH, "ch") end)
+              const(R_CH, cs.lo)
+              advance ()
+            end end
+            return nil
+          end
+          if known R_CH then
+            if cs.tbl[value R_CH] != 0 then advance () else jump_edge t end
+            return nil
+          end
+          if tag R_CH == "ch" then
+            if cs.kind != "full" then
+              branch_as(cs_nomatch_expr(operand R_CH, cs, host), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+            end
+            advance ()
+          else
+            branch_as(operand R_POS .. " >= " .. operand R_LEN, t) (fun tx do tx.clear R_CH end)
+            if cs.kind != "full" then
+              compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
+              branch_as(cs_nomatch_expr(operand R_CH, cs, host), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+            end
+            advance ()
+          end
+        end
+
+        fun TestAny(k, t) =
+          if k == 1 and (known R_CH or tag R_CH == "ch") then
+            advance ()
+          else
+            let cond = if k == 1 then
+              operand R_POS .. " >= " .. operand R_LEN
+            else
+              operand R_POS .. " + " .. str k .. " > " .. operand R_LEN
+            end
+            branch_as(cond, t) (fun tx do tx.clear R_CH end)
+            advance ()
+          end
+        end
+
+        fun Jmp t = jump_edge t
+
+        fun Call t =
+          let ret_pc = cur_pc + 1
+          emit_push_bt(str ret_pc, "-1", "0")
+          clear R_FAIL
+          const(R_RET, ret_pc)
+          jump_edge t
+        end
+
+        fun Ret() =
+          compute(R_SP, operand R_SP .. " - 1")
+          clear R_FAIL
+          if known R_RET then
+            let target = value R_RET
+            clear R_RET
+            jump target
+          else
+            let h_bpc = host bt_pc
+            let rpc = uid:next "rp"
+            line ("let " .. rpc .. " = " .. h_bpc .. "[" .. operand R_SP .. "]")
+            emit_indirect(rpc, operand R_POS, operand R_SP, operand R_CP)
+          end
+        end
+
+        fun OpenCap(k, a) =
+          let aux_e = if a == nil then "nil" else host a end
+          emit_push_cap(k, aux_e)
+          advance ()
+        end
+
+        fun CloseCap() =
+          emit_push_cap(CAP_CLOSE, "nil")
+          advance ()
+        end
+
+        fun SimpleCap(k, a) =
+          let aux_e = if a == nil then "nil" else host a end
+          emit_push_cap(k, aux_e)
+          advance ()
+        end
+
+        fun End() =
+          let h_res = host res
+          line (h_res .. ".cp = " .. operand R_CP)
+          halt (operand R_POS)
+        end
+      end
+    end
+
+    let mach = lbbv_core.cap (cfg.cap):
+      fuse (cfg.fuse):
+        machine 8 translate_step
+      end
+    end
+
+    disp:bind mach
+
+    let entry_fn = (mach.entry) 0
+    Compiled [
+      _entry  = entry_fn,
+      _skip   = scan_first_skip pat_or_prog,
+      _mach   = mach,
+      _res    = res,
+      _cap_k  = cap_k,
+      _cap_p  = cap_p,
+      _cap_a  = cap_a,
+      program = prog,
+      stats   = mach.stats,
+      sources = mach.sources,
+      order   = mach.order
+    ]
+  end
+
+  -- ── 12. Stacked Policy Vocabulary (`DESIGN.md §5.4`) ──────────────────────
+  fun policy_vocab cfg =
+    def
+      Match        = Match
+      Pat          = Pat
+      Program      = Program
+      Compiled     = Compiled
+      patterns     = PatternVocab
+      grammar      = grammar
+      lower        = lower
+      interpret    = interpret
+      interpret_at = interpret_at
+      cap = fun (n: int) body do
+        if n < 1 then @.error "qpeg.cap: at least 1 version per pc" end
+        body (policy_vocab [ ..cfg, cap = n ])
+      end
+      fuse = fun (n: int) body do
+        body (policy_vocab [ ..cfg, fuse = n ])
+      end
+      nofuse = fun body do
+        body (policy_vocab [ ..cfg, fuse = 0 ])
+      end
+      compile = fun pat_or_prog do compile_with(cfg, pat_or_prog) end
+    end
+  end
+
+  policy_vocab [ cap = 6, fuse = 16 ]
+end
+
+let qpeg = qpeg_module ()

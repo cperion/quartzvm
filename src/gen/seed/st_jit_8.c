@@ -4461,9 +4461,6 @@ Val VM_CC st_CALL_SYSV_F32(VM_ARGS) {
 Val VM_CC st_CALL_SYSV_V(VM_ARGS) {
   ((SysVVoidFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); r0 = V_NIL; POSTFFI_GPR();
 }
-Val VM_CC st_CALL_CSTRUCT(VM_ARGS) {
-  SPILL; r0 = vm_cstruct_call((ObjActor*)K64(), r0, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();
-}
 Val VM_CC st_BOX_CPTR__r0(VM_ARGS) {
   r0 = MKCPTR(r0); NEXT();
 }

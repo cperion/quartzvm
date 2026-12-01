@@ -10,6 +10,7 @@ import lib.c_arena
 import vm.kit.c_kit
 import vm.spec.abi
 import vm.spec.bc_spec
+import vm.spec.op_spec
 import vm.rt.proto_lookup
 
 fun emit_sym_obs_helpers () = c.within do
@@ -2091,7 +2092,7 @@ fun emit_sym_field_ops () = c.within do
         let rv = rec_of (payload v)
         if rv.escaped == 0 then
           let tt = as_ptr ObjTable ty
-          if g_meta_type != null and shape_meta (tt.h.aux) == g_meta_type and shape_find(tt.h.aux, SYM_AT_CHECK) < 0 then
+          if OP_SPEC.is_nominal_meta_type tt then
             if real_clean ty != 0 then
               var int mi = -1
               if rv.kind == RK_TABLE then mi = fld_find rv SYM_META end
@@ -2104,7 +2105,7 @@ fun emit_sym_field_ops () = c.within do
                 fail_check_type(rp, dd, v); done = 1
               end end end
             end
-          else if g_sym.check_mode != 0 and kc.name == "check" and shape_meta (tt.h.aux) == null and shape_find(tt.h.aux, SYM_AT_CHECK) < 0 and rv.kind == RK_TABLE then
+          else if g_sym.check_mode != 0 and kc.name == "check" and OP_SPEC.is_structural_type tt and rv.kind == RK_TABLE then
             let nf = shape_nfields (tt.h.aux)
             for fi_idx in range(u32 0, nf) do
               let fsym = shape_field_sym(tt.h.aux, int fi_idx)

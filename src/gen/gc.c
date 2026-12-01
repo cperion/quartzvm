@@ -161,6 +161,7 @@ static ObjPtrs g_immortals = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t
 static pthread_mutex_t g_immortal_lock = PTHREAD_MUTEX_INITIALIZER;
 int gc_enabled = 1;
 int gc_stress = 0;
+static __thread int t_gc_stress_n = 0;
 int gc_audit = 0;
 GcStats gc_stats = {0};
 void (*g_gc_extra_roots)(void (*)(Val)) = NULL;
@@ -452,8 +453,12 @@ void *gc_alloc(uint32_t size, GcRoots *roots) {
   bool can_gc = (gc_enabled != 0) && (t_gc_disabled == 0);
   int collected = 0;
   if ((roots != NULL) && can_gc && (gc_stress != 0)) {
-    gc_collect(roots);
-    collected = 1;
+    int tick = t_gc_stress_n;
+    t_gc_stress_n = ((tick + 1) >= gc_stress) ? 0 : (tick + 1);
+    if (tick == 0) {
+      gc_collect(roots);
+      collected = 1;
+    }
   }
   if (size > MEDIUM_MAX) {
     if ((collected == 0) && (roots != NULL) && can_gc && (((size_t)(h->blocks.len - h->freel.len) + h->large_bytes / (size_t)BLOCK_SIZE) >= (size_t)h->heap_limit)) {

@@ -593,6 +593,15 @@ fun with_lock mu body = c.within do
   end
 end
 
+-- The builder lock (`asm_lock`, recursive); released on normal exit and on `vm_error` unwinding.
+fun with_asm_lock body = c.within do
+  frame:
+    asm_lock ()
+    var UnwindFnRec urec = [ fn = asm_unlock, arg = null ]
+    with_unwind UNW_FN (ref urec) (fun () do asm_unlock null end) body
+  end
+end
+
 fun with_file path mode body = c.within do
   frame:
     var (ptr FILE) fp = fopen(path, mode)

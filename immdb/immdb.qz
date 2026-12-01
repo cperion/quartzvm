@@ -1,0 +1,39 @@
+-- immdb/immdb.qz — Public Facade for `immdb` Persistent Immix Object Heap
+--
+-- Usage:
+--   import immdb.immdb
+--   immdb.durable:
+--   reserve 32:
+--   with_store "/tmp/app.immdb":
+--     tx: ... end
+--   endall
+--
+-- Actor-local instance (zero shared module state):
+--   let imm = immdb.new ()
+
+import immdb.store
+
+fun immdb_call1(f, x) =
+  let g = if @sys.pid () >= 0 then f else fun _ do nil end end
+  g x
+end
+
+fun immdb_build () =
+  let b  = immdb_call1(fun _ do immdb_backing_mod () end, nil)
+  let h  = immdb_call1(immdb_heap_mod, b)
+  let v  = immdb_call1(immdb_value_mod, h)
+  let t  = immdb_call1(immdb_tree_mod, v)
+  let vc = immdb_call1(immdb_vec_mod, v)
+  let st = immdb_call1(fun p do immdb_store_mod(p[0], p[1]) end, [t, vc])
+  [ ..st, new = immdb_build ]
+end
+
+fun immdb_new () = immdb_call1(fun _ do immdb_build () end, nil)
+
+let Immdb  = immdb_new ()
+let immdb  = Immdb
+let Store  = Immdb.Store
+let Found  = Immdb.Found
+let Tx     = Immdb.Tx
+let DiffOp = Immdb.DiffOp
+let Ptr    = Immdb.Ptr

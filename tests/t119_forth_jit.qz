@@ -1,0 +1,94 @@
+-- t119: lib/forth_jit — Stack-caching LBBV Forth JIT verified against interpreter oracle
+
+import lib.forth_jit
+
+fun check(label, src, args) =
+  let f = forth_jit.compile src
+  let ref = f.interpret args
+  let got = f.run args
+  let got2 = f.run args
+  if ref != got or got != got2 then
+    @.error ("FAIL " .. label .. ": ref=" .. str ref .. " got=" .. str got .. " got2=" .. str got2)
+  end
+  print (label .. ":" .. str got .. ":ok")
+  f
+end
+
+-- 1. Core loops & diamond fusion (`sum_sq`, `gcd_sum`, `collatz_sum`)
+let f_sum = check("sum_sq",
+  ": sq dup * ; " ..
+  ": sum_sq 0 >r begin dup 0 > while dup sq r> + >r 1- repeat drop r> ; sum_sq",
+  [100])
+print ("sum_sq_loop:" .. str (f_sum.stats.self_loops >= 1))
+
+let f_gcd = check("gcd_sum",
+  ": gcd begin dup while tuck mod repeat drop ; " ..
+  ": gcd_sum 0 >r begin dup 0 > while dup 1234567 gcd r> + >r 1- repeat drop r> ; gcd_sum",
+  [200])
+print ("gcd_loop:" .. str (f_gcd.stats.self_loops >= 1))
+
+let f_col = check("collatz",
+  ": cs 0 >r begin dup 1 > while dup 2 mod 0= if 2 / else 3 * 1+ then r> 1+ >r repeat drop r> ; " ..
+  ": csum 0 >r begin dup 0 > while dup cs r> + >r 1- repeat drop r> ; csum",
+  [100])
+print ("collatz_loop:" .. str (f_col.stats.self_loops >= 1))
+
+-- 2. Signed division, negative even/odd, /mod, bitwise, comparisons, abs/min/max
+check("arith",
+  "dup 2 / swap 3 + 2 / + -7 2 / + -4 2 / + 17 5 /mod + + " ..
+  "-9 abs + 4 9 min + 4 9 max + 3 2 lshift + 32 2 rshift + 7 3 xor + 5 3 and + 5 2 or +",
+  [-5])
+
+-- 3. Stack shuffles + ?dup + deep spill/refill (> 6 data items, > 2 return items)
+check("shuffles",
+  "1 2 3 4 5 6 7 8 9 10 swap rot -rot nip tuck drop 2dup 2swap 2over 2drop 2drop 0 ?dup 5 ?dup + + + + + + + + + +",
+  [])
+
+check("rstack_deep",
+  "10 >r 20 >r 30 >r 40 >r r@ r> + r> + r> + r> +",
+  [])
+
+-- 4. DO..LOOP, nested I/J, LEAVE, UNLOOP, positive & negative +LOOP
+check("do_nested",
+  "0 swap 0 do 10 0 do i 5 = if leave then j 10 * i + + loop loop",
+  [4])
+
+check("plus_loop",
+  "0 10 0 do i + 2 +loop 0 10 do i + -2 +loop",
+  [])
+
+-- 5. Memory: variable, constant, create/allot, @/!/+!/c@/c!, Byte Sieve
+check("memory",
+  "variable acc 100 constant base create buf 8 allot " ..
+  "base acc ! 42 acc +! 7 3 buf + c! 5 2 buf + ! " ..
+  "acc @ 3 buf + c@ + 2 buf + @ +",
+  [])
+
+check("sieve",
+  "8192 constant size create flags size allot " ..
+  ": do-prime size 0 do 1 flags i + c! loop 0 size 0 do " ..
+  "  flags i + c@ if i 2* 3 + dup i + begin dup size < while 0 over flags + c! over + repeat 2drop 1+ then " ..
+  "loop ; do-prime",
+  [])
+
+-- 6. Recursive colon words (fib, ack) & early exit in inlined word
+check("fib",
+  ": fib dup 2 < if exit then dup 1- recurse swap 2 - recurse + ; fib",
+  [18])
+
+check("ack",
+  ": ack over 0= if nip 1+ exit then dup 0= if drop 1- 1 recurse exit then over 1- rot rot 1- recurse recurse ; ack",
+  [3, 4])
+
+check("inline_exit",
+  ": clamp dup 0< if drop 0 exit then dup 100 > if drop 100 exit then ; " ..
+  "dup clamp swap 50 + clamp + swap 200 + clamp +",
+  [-10, 25])
+
+-- 7. Policy spine (`cap` + `nofuse`)
+let f_nf = forth_jit.cap 2:
+  nofuse:
+  compile ": sq dup * ; sq"
+end end
+print ("nofuse:" .. str (f_nf.call1 11) .. ":fused=" .. str (f_nf.stats.fused))
+print "done"

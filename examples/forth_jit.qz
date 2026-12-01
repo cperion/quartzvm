@@ -1,0 +1,186 @@
+-- examples/forth_jit.qz — Stack-Caching LBBV Forth JIT Showcase & Benchmark
+--
+-- Runs Forth programs directly on QuartzVM via `lib/forth_jit.qz` (built on `lib/lbbv.qz`):
+--   * Top 6 data-stack slots in g0..g5, top 2 return-stack slots in g6..g7
+--   * Stack shuffles (DUP, SWAP, OVER, ROT, TUCK, NIP, >R, R>, R@) emit ZERO instructions
+--   * Constant folding, bit-shift strength reduction, comparison+branch & diamond fusion
+--   * Recursive colon words (`fib`, `ack`) compile to self-recursive native-stack functions
+--
+-- Run:
+--   ./quartz examples/forth_jit.qz
+
+import lib.forth_jit
+
+fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
+fun fmt_x(a, b) = if b <= 0.000001 then "∞x" else str (int (a / b * 10.0) / 10.0) .. "x" end
+
+-- ── 1. The 3 benchmarks from examples/forth.qz ───────────────────────────────
+let PROG_SUM_SQ =
+  "( n -- 1^2 + 2^2 + ... + n^2 ) " ..
+  ": sq dup * ; " ..
+  ": sum_sq " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup sq r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "sum_sq"
+
+let PROG_GCD_SUM =
+  "( n -- sum of gcd of i and 1234567 for i=1..n ) " ..
+  ": gcd " ..
+  "  begin dup while " ..
+  "    tuck mod " ..
+  "  repeat " ..
+  "  drop ; " ..
+  ": gcd_sum " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup 1234567 gcd r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "gcd_sum"
+
+let PROG_COLLATZ =
+  "( n -- sum of collatz step counts for 1..n ) " ..
+  ": collatz_steps " ..
+  "  0 >r " ..
+  "  begin dup 1 > while " ..
+  "    dup 2 mod 0= if " ..
+  "      2 / " ..
+  "    else " ..
+  "      3 * 1+ " ..
+  "    then " ..
+  "    r> 1+ >r " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  ": collatz_sum " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup collatz_steps r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "collatz_sum"
+
+-- ── 2. Classic Byte Sieve (8192 bytes, DO..LOOP + CREATE/ALLOT + C@/C!) ─────
+let PROG_SIEVE =
+  "8192 constant size " ..
+  "create flags size allot " ..
+  ": do-prime " ..
+  "  size 0 do 1 flags i + c! loop " ..
+  "  0 " ..
+  "  size 0 do " ..
+  "    flags i + c@ if " ..
+  "      i 2* 3 + dup i + " ..
+  "      begin dup size < while " ..
+  "        0 over flags + c! " ..
+  "        over + " ..
+  "      repeat " ..
+  "      2drop 1+ " ..
+  "    then " ..
+  "  loop ; " ..
+  ": bench ( iters -- count ) " ..
+  "  0 swap 0 do drop do-prime loop ; " ..
+  "bench"
+
+-- ── 3. Recursive Forth Words (native call stack + QuartzVM self-inlining) ────
+let PROG_FIB =
+  ": fib ( n -- fib[n] ) " ..
+  "  dup 2 < if exit then " ..
+  "  dup 1- recurse " ..
+  "  swap 2 - recurse + ; " ..
+  "fib"
+
+let PROG_ACK =
+  ": ack ( m n -- a ) " ..
+  "  over 0= if nip 1+ exit then " ..
+  "  dup 0= if drop 1- 1 recurse exit then " ..
+  "  over 1- rot rot 1- recurse recurse ; " ..
+  "ack"
+
+-- ── Run Suite ────────────────────────────────────────────────────────────────
+let t_start = @sys.clock ()
+let f_sum_sq  = forth_jit.compile PROG_SUM_SQ
+let f_gcd_sum = forth_jit.compile PROG_GCD_SUM
+let f_collatz = forth_jit.compile PROG_COLLATZ
+let f_sieve   = forth_jit.compile PROG_SIEVE
+let f_fib     = forth_jit.compile PROG_FIB
+let f_ack     = forth_jit.compile PROG_ACK
+
+-- Cold run (triggers lazy LBBV compilation on first execution)
+let tc0 = @sys.clock ()
+let c_sum = f_sum_sq.call1 1000
+let c_gcd = f_gcd_sum.call1 200000
+let c_col = f_collatz.call1 100000
+let tc1 = @sys.clock ()
+
+-- Warm run (already compiled to native x86-64 via LBBV)
+let tw0 = @sys.clock ()
+let w_sum = f_sum_sq.call1 1000
+let tw1 = @sys.clock ()
+let w_gcd = f_gcd_sum.call1 200000
+let tw2 = @sys.clock ()
+let w_col = f_collatz.call1 100000
+let tw3 = @sys.clock ()
+
+print "=== 1. examples/forth.qz Benchmark Suite (LBBV Forth JIT) ==="
+print ("  sum_sq(1000)        = " .. str w_sum .. "   (" .. fmt_ms (tw1 - tw0) .. ", versions=" .. str (f_sum_sq.stats.versions) .. ", self-loops=" .. str (f_sum_sq.stats.self_loops) .. ")")
+print ("  gcd_sum(200000)     = " .. str w_gcd .. "      (" .. fmt_ms (tw2 - tw1) .. ", versions=" .. str (f_gcd_sum.stats.versions) .. ", self-loops=" .. str (f_gcd_sum.stats.self_loops) .. ")")
+print ("  collatz_sum(100000) = " .. str w_col .. "  (" .. fmt_ms (tw3 - tw2) .. ", versions=" .. str (f_collatz.stats.versions) .. ", self-loops=" .. str (f_collatz.stats.self_loops) .. ")")
+print ("  total cold (parse+JIT+run): " .. fmt_ms (tc1 - t_start))
+print ("  total warm (native LBBV):   " .. fmt_ms (tw3 - tw0))
+
+-- Interpreter vs LBBV JIT on gcd_sum(5000)
+let ti0 = @sys.clock ()
+let i_gcd = f_gcd_sum.interpret [5000]
+let dt_interp = @sys.clock () - ti0
+let tj0 = @sys.clock ()
+let j_gcd = f_gcd_sum.call1 5000
+let dt_jit = @sys.clock () - tj0
+print ("  interp vs JIT gcd_sum(5000): " .. str i_gcd .. " == " .. str j_gcd ..
+       "  (" .. fmt_ms dt_interp .. " vs " .. fmt_ms dt_jit .. ", " .. fmt_x(dt_interp, dt_jit) .. " speedup)")
+
+-- Warm up Sieve, Fib, Ack once then time
+let _ = f_sieve.call1 1
+let _ = f_fib.call1 10
+let _ = f_ack.call2(3, 3)
+
+let ts0 = @sys.clock ()
+let r_sieve = f_sieve.call1 1000
+let ts1 = @sys.clock ()
+let r_fib = f_fib.call1 35
+let ts2 = @sys.clock ()
+let r_ack = f_ack.call2(3, 9)
+let ts3 = @sys.clock ()
+
+print "\n=== 2. Classic Forth Benchmarks (Sieve, Fib, Ackermann) ==="
+print ("  byte sieve (8192 x 1000) = " .. str r_sieve .. " primes  (" .. fmt_ms (ts1 - ts0) .. ")")
+print ("  fib(35)                  = " .. str r_fib .. "     (" .. fmt_ms (ts2 - ts1) .. ")")
+print ("  ack(3, 9)                = " .. str r_ack .. "        (" .. fmt_ms (ts3 - ts2) .. ")")
+
+fun show_self_loop f =
+  var i = 0
+  for i < f.order.len:
+    let k = f.order[i]
+    let s = f.sources[k]
+    if s:find "  blk(" >= 0 then
+      print s
+      return nil
+    end
+    i = i + 1
+  end
+end
+
+print "\n=== 3. Generated Residual Quartz: gcd inner loop ==="
+show_self_loop f_gcd_sum
+print "=== 4. Generated Residual Quartz: collatz_steps inner loop ==="
+show_self_loop f_collatz
+print "=== 5. Generated Residual Quartz: recursive fib ==="
+let fib_wm = f_fib.word_machines[0]
+print (fib_wm.sources[fib_wm.order[0]])
+print "=== 6. Generated Residual Quartz: recursive ack ==="
+let ack_wm = f_ack.word_machines[0]
+print (ack_wm.sources[ack_wm.order[0]])

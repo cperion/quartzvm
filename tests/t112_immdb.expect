@@ -1,23 +1,9 @@
-init:true:4:0:full
-found:hit_nil:miss:true:true:false:true
-vals:true:false:0:42:-99999:3.125:-0.5:hello quartz
-bin:12:true:istr:true,true,true:empa:0:empt:true
-arrs:1.5,3.5:-20:1,two,true,4.5
-tbl:1:hi:2.0
-in_tx_k042:4242:in_tx_has_399:false
-split:nkeys=418:grew=true
-range:5:k010:30:k014:42
-fold_early:3:909:direct_cnt=419
-prefix:10:true:true:0:ml=3
-pipe:54:k200=600:miss:true=k390,true=k391,false:vsum=18
-nl_db:4242:closed=true
-reopen:418:4242:updated:false:hi
-abort:rolled_back:418:4242:true:false
-nl_tx:tx_unwound:k042=4242:leaked=false:commit=419:after=555
-put_all:5,5,5:total=15
-db2_check:40:103:306
-compact:moved=true:freed=true:gc=true
-reuse:399:true:120:171
-raw_heap:12345:2.25:leaf_val:777
-multi:pre=false:moved=true:grew=true:v=294:c1=hello_w2:t=true
-actor_gc:4000:ok_gc_4000
+PASS 1+2: policy spine, native types, 100KB LOS
+PASS 3: @named Record, physical DAG sharing, composite index, :rev, :refs
+PASS 4: total composite key order, 500-key split + 490-key borrow/merge rebalance
+PASS 5: O(1) S_tx abort, non-local return defer, cyclic graph promote/GC/compact
+PASS 6: 32-way Radix Vec (1500 items + 5000-row typed f64 zero-copy stripes)
+PASS 7: Git-like branches, tags, history, pinned snapshots, O(changed) diff
+PASS 8: deterministic crash-recovery (mid-GC, post-crash GC/compact, torn superblock CRC32)
+PASS 9: compaction, OS tail reclamation, multi-conn refresh, multi-actor GC
+ALL IMMDB TESTS PASSED!

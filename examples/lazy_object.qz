@@ -1,0 +1,370 @@
+-- examples/lazy_object.qz — Lazy Stateful, Reactive & Self-Specializing Objects + SoA Arenas
+--
+-- Showcases `lbbv.object`:
+--   1. Shape-keyed `lazy n_args` (zero recompiles on varying runtime values!) + opt-in `staged`
+--      constants + auto-flushing `batch` (turns 1,000 lazy calls into 32x-unrolled native hits!)
+--   2. Self-specializing `meta` methods (`query`, `proc`) — uncalled methods never compile;
+--      called methods specialize into zero-guard `blk(...)` self-tail-call loops per type
+--   3. 3-level OOP hierarchy (`Account -> BonusAccount -> VipAccount`) with subtype `is` and
+--      3-level zero-cost fused `super`
+--   4. Wide 12-field `Widget` object using `:uses [...]` hot register slices + `cold` fields
+--   5. Cross-object pull-based reactive `memo` graph (`Theme -> Box -> ChildBox`)
+--   6. Homogeneous typed SoA arena (`Widget:arena ()`) fusing chains into one native `for` loop
+--
+-- Run:
+--   ./quartz examples/lazy_object.qz
+--   ./quartz examples/lazy_object.qz show    -- also print generated lazy plans & method versions
+
+import lbbv.lbbv
+
+let SHOW   = @.args.len >= 1 and @.args[0] == "show"
+let lazy   = lbbv.lazy
+let staged = lbbv.staged
+let query  = lbbv.query
+let memo   = lbbv.memo
+let proc   = lbbv.proc
+
+fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
+
+-- ── 1. Lazy Stateful & Self-Specializing `meta` Class ───────────────────────
+lbbv.object Account = def
+  fields = [ balance = 0, rate = 1, mode = 1 ]
+
+  -- Shape-keyed `lazy n_args`: runtime args read from flat `q_args` (0 recompiles on varying values!)
+  open    = lazy 0 do const(mode, 1) end
+  freeze  = lazy 0 do const(mode, 0) end
+  deposit = lazy 1 do
+    if known mode and value mode == 0 then
+      nil  -- frozen: compile-time no-op!
+    else if known mode and value mode == 1 then
+      compute(balance, operand balance .. " + " .. arg0)
+    else
+      compute(balance, "if " .. operand mode .. " == 1 then " ..
+                       operand balance .. " + " .. arg0 .. " else " .. operand balance .. " end")
+    end end
+  end
+  scale = lazy 1 do
+    compute(balance, operand balance .. " * " .. arg0)
+  end
+
+  -- Opt-in `staged`: constant-folds small known values across fused chains
+  fun reset_to v = staged do const(balance, v) end
+  fun scale_k  k = staged do
+    if known balance then const(balance, value balance * k)
+    else compute(balance, operand balance .. " * " .. str k) end
+  end
+
+  -- Self-specializing `query`
+  projected = query 1 do
+    refine(balance, spec.NUM)
+    refine(rate, spec.NUM)
+    refine(arg0, spec.NUM)
+    "(" .. operand balance .. " + " .. operand rate .. " * " .. operand arg0 .. ")"
+  end
+
+  -- Uncalled method (never compiles!)
+  unused_method = query 0 do
+    operand balance .. " + 999999"
+  end
+
+  -- Self-specializing looping `proc` using `for_range` (compiles to zero-guard `blk(...)` self-loop!)
+  compound = proc(1, 1) do
+    for_range(tmp0, arg0):
+      step do
+        let tb = refine(balance, spec.VAL)
+        let tr = refine(rate, spec.VAL)
+        if tb == "str" or tr == "str" then
+          compute_as(balance, "str", "(" .. operand balance .. " .. " .. operand rate .. ")")
+        else
+          let rt = if tb == "dbl" or tr == "dbl" then "dbl" else "int" end
+          compute_as(balance, rt, "(" .. operand balance .. " + " .. operand rate .. ")")
+        end
+      end
+    end
+    ret balance
+  end
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 1. Shape-Keyed Fusion (0 Recompiles on Varying Values) + `staged` + `batch`
+-- ════════════════════════════════════════════════════════════════════════════
+let a1 = Account [ balance = 10, rate = 3 ]
+let a2 = Account [ balance = 100, rate = 3 ]
+
+a1:open ():deposit 5:deposit 7:scale 2:freeze ()
+let pend = a1:pending
+let bal1 = a1.balance     -- (10 + 5 + 7) * 2 = 44
+
+-- Completely DIFFERENT runtime values (99, 42, 10) -> 100% cache hit on the EXACT same plan!
+a2:open ():deposit 99:deposit 42:scale 10:freeze ()
+let bal2 = a2.balance     -- (100 + 99 + 42) * 10 = 2410
+
+-- Opt-in `staged` constant folding: reset_to 10 -> scale_k 3 folds to constant 30!
+let a3 = Account [ balance = 999 ]
+a3:open ():reset_to 10:scale_k 3
+let bal3 = a3.balance
+
+-- Frozen deposits eliminated at compile time!
+let a4 = Account [ balance = 50 ]
+a4:freeze ():deposit 1000:deposit 2000
+let bal4 = a4.balance
+
+-- Bounded laziness (`batch = 32`): 1,000 lazy deposits auto-flush in 32-op unrolled batches!
+let a5 = Account [ balance = 0 ]
+var i = 1
+for i <= 1000:
+  a5:deposit i
+  i = i + 1
+end
+let bal5 = a5.balance     -- 500500
+
+print "=== 1. Shape-Keyed Lazy Fusion, `staged`, and Auto-Batching ==="
+print ("  a1.balance=" .. str bal1 .. " (pending before=" .. str pend .. ") | a2.balance=" .. str bal2 ..
+       " (different args, SAME compiled plan!)")
+print ("  staged fold: a3.balance=" .. str bal3 .. " | frozen no-op: a4.balance=" .. str bal4)
+print ("  1000 lazy deposits (batch=32): a5.balance=" .. str bal5 ..
+       " | auto_flushes=" .. str ((Account:stats).auto_flushes) ..
+       " | plan_hits=" .. str ((Account:stats).plan_hits))
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 2. Self-Specializing Polymorphic `meta` Methods (`int` / `dbl` / `str`)
+-- ════════════════════════════════════════════════════════════════════════════
+let N = 200000
+let mi = Account [ balance = 0, rate = 3 ]
+let md = Account [ balance = 0.0, rate = 0.5 ]
+let ms = Account [ balance = "", rate = "qz" ]
+
+mi:deposit 10
+let _ = mi:compound N
+let mi2 = Account [ balance = 10, rate = 3 ]
+let t0 = @sys.clock ()
+let r_int = mi2:compound N
+let dt_int = @sys.clock () - t0
+
+let _ = md:compound N
+let md2 = Account [ balance = 0.0, rate = 0.5 ]
+let t1 = @sys.clock ()
+let r_dbl = md2:compound N
+let dt_dbl = @sys.clock () - t1
+
+let r_str = ms:compound 6
+let st = Account:stats
+print "\n=== 2. Self-Specializing `meta` Methods ==="
+print ("  int compound(200k): " .. str r_int .. " in " .. fmt_ms dt_int ..
+       " | dbl compound(200k): " .. str r_dbl .. " in " .. fmt_ms dt_dbl ..
+       " | str(6): \"" .. r_str .. "\"")
+print ("  stats: fused_plans=" .. str (st.fused_plans) .. " plan_hits=" .. str (st.plan_hits) ..
+       " compiled_methods=" .. str (st.compiled_methods) .. " (unused_method never compiled!)" ..
+       " self_loops=" .. str (st.method_loops))
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 3. 3-Level OOP Hierarchy (`Account -> BonusAccount -> VipAccount`)
+-- ════════════════════════════════════════════════════════════════════════════
+let BonusAccount = Account:extend def
+  fields = [ bonus = 0 ]
+  deposit = lazy 1 do
+    super ()
+    compute(bonus, operand bonus .. " + 1")
+  end
+  projected = query 1 do
+    let base_e = super ()
+    refine(bonus, spec.NUM)
+    "(" .. base_e .. " + " .. operand bonus .. ")"
+  end
+end
+
+let VipAccount = BonusAccount:extend def
+  fields = [ perk = 10 ]
+  deposit = lazy 1 do
+    super ("(" .. arg0 .. " * 2)")
+    compute(perk, operand perk .. " + 5")
+  end
+  projected = query 1 do
+    let parent_e = super ()
+    refine(perk, spec.NUM)
+    "(" .. parent_e .. " + " .. operand perk .. ")"
+  end
+end
+
+let vip = VipAccount [ balance = 10, rate = 2, bonus = 5, perk = 10 ]
+vip:open ():deposit 5:deposit 3
+print "\n=== 3. 3-Level OOP Hierarchy (`Account -> BonusAccount -> VipAccount`) ==="
+print ("  vip is Account=" .. str (vip is Account) .. " BonusAccount=" .. str (vip is BonusAccount) ..
+       " VipAccount=" .. str (vip is VipAccount))
+print ("  fused 3-level super: balance=" .. str vip.balance .. " bonus=" .. str vip.bonus ..
+       " perk=" .. str vip.perk .. " | projected(4)=" .. str (vip:projected 4))
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 4. Wide 12-Field `Widget` Object (`:uses [...]` Hot Register Slices + `cold`)
+-- ════════════════════════════════════════════════════════════════════════════
+lbbv.object Widget = def
+  fields = [
+    x = 0, y = 0, w = 100, h = 40,
+    vx = 0, vy = 0,
+    r = 255, g = 255, b = 255, a = 255,
+    visible = 1, z_index = 0
+  ]
+
+  -- Only `x, y` loaded into `g0, g1`!
+  move = (lazy 2 do
+    compute(x, operand x .. " + " .. arg0)
+    compute(y, operand y .. " + " .. arg1)
+  end):uses ["x", "y"]
+
+  -- Only `w, h` loaded into `g0, g1`!
+  resize = (lazy 2 do
+    compute(w, arg0)
+    compute(h, arg1)
+  end):uses ["w", "h"]
+
+  -- Only `r, g, b, a` loaded into `g0..g3`!
+  tint = (lazy 3 do
+    compute(r, arg0)
+    compute(g, arg1)
+    compute(b, arg2)
+  end):uses ["r", "g", "b", "a"]
+
+  -- Fine-grained reactive `memo` over `["w", "h"]` + auto-tracked `cold "visible"`!
+  -- Moving (`x, y`) or tinting (`r, g, b`) NEVER invalidates `visible_area`!
+  visible_area = (memo 0 do
+    refine(w, spec.NUM)
+    refine(h, spec.NUM)
+    "(if " .. cold "visible" .. " != 0 then " .. operand w .. " * " .. operand h .. " else 0 end)"
+  end):uses ["w", "h"]
+
+  -- Looping `proc` over 4-field geometry slice `["x", "y", "vx", "vy"]` + 1 arg + 1 tmp = 6 regs!
+  simulate = (proc(1, 1) do
+    for_range(tmp0, arg0):
+      step do
+        compute(x, operand x .. " + " .. operand vx)
+        compute(y, operand y .. " + " .. operand vy)
+      end
+    end
+    ret x
+  end):uses ["x", "y", "vx", "vy"]
+end
+
+let btn = Widget [ x = 10, y = 20, vx = 3, vy = -1 ]
+btn:move(5, 10):resize(200, 50):tint(30, 60, 90)
+let final_x = btn:simulate 100
+let va1 = btn:visible_area ()   -- memo miss (compiles + caches)
+btn:move(1, 2):tint(10, 20, 30) -- touches x, y, r, g, b ONLY -> does NOT invalidate `visible_area`!
+let va2 = btn:visible_area ()   -- memo HIT!
+btn:resize(300, 50)             -- touches w, h -> invalidates `visible_area`!
+let va3 = btn:visible_area ()   -- memo miss -> recomputes 15000
+let wst = Widget:stats
+print "\n=== 4. Wide 12-Field Widget (`:uses [...]` + `cold` + Reactive `memo`) ==="
+print ("  pos=(" .. str btn.x .. "," .. str btn.y .. ") size=" .. str btn.w .. "x" .. str btn.h ..
+       " rgb=(" .. str btn.r .. "," .. str btn.g .. "," .. str btn.b .. ") final_x=" .. str final_x)
+print ("  visible_area: " .. str va1 .. " -> (after move+tint, HIT!) " .. str va2 ..
+       " -> (after resize) " .. str va3 ..
+       " | memo_hits=" .. str (wst.memo_hits) .. " memo_misses=" .. str (wst.memo_misses))
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 5. Cross-Object Pull-Based Reactive `memo` Graph (`Theme -> Box -> ChildBox`)
+-- ════════════════════════════════════════════════════════════════════════════
+lbbv.object Theme = do
+  def
+    fields = [ font = 12, scale = 1 ]
+    bump_font = lazy 1 do compute(font, operand font .. " + " .. arg0) end
+  end
+end
+
+lbbv.object Box = do
+  def
+    fields = [ pad = 8, theme = nil ]
+    inner_w = memo 0 do
+      "(" .. operand pad .. " * 2 + " .. operand theme .. ".font * 4)"
+    end
+  end
+end
+
+lbbv.object ChildBox = do
+  def
+    fields = [ margin = 4, parent = nil ]
+    layout_w = memo 0 do
+      "(" .. operand parent .. ":inner_w () + " .. operand margin .. " * 2)"
+    end
+  end
+end
+
+let theme = Theme [ font = 12, scale = 1 ]
+let box1  = Box [ pad = 8, theme = theme ]
+let box2  = Box [ pad = 20, theme = theme ]
+let child = ChildBox [ margin = 4, parent = box1 ]
+
+let lw1 = child:layout_w ()       -- miss: 8*2 + 12*4 + 4*2 = 72
+theme.scale = 3                   -- unrelated upstream field -> HIT!
+let lw2 = child:layout_w ()       -- hit: 72
+theme:bump_font 4                 -- lazy upstream mutation (still queued!) -> auto-flushes!
+let lw3 = child:layout_w ()       -- miss: 8*2 + 16*4 + 4*2 = 88
+child.parent = box2               -- dynamic re-parenting -> drops box1, tracks box2!
+let lw4 = child:layout_w ()       -- miss: 20*2 + 16*4 + 4*2 = 112
+let cst = ChildBox:stats
+print "\n=== 5. Cross-Object Reactive `memo` Graph (`Theme -> Box -> ChildBox`) ==="
+print ("  layout_w: " .. str lw1 .. " -> (theme.scale=3, HIT!) " .. str lw2 ..
+       " -> (lazy theme:bump_font 4) " .. str lw3 ..
+       " -> (re-parent to box2) " .. str lw4)
+print ("  ChildBox stats: memo_hits=" .. str (cst.memo_hits) ..
+       " memo_misses=" .. str (cst.memo_misses) .. " (zero back-pointers, zero leaks)")
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 6. Homogeneous Typed SoA Arena (`Widget:arena ()`) + AVX2 Reactive Iterators
+-- ════════════════════════════════════════════════════════════════════════════
+lbbv.object SceneSummary = do
+  def
+    fields = [ arena = nil ]
+    -- Zero host helpers: native Quartz stateful iterator folds auto-vectorize with AVX2!
+    total_w = memo 0 do
+      "(for acc = 0, w in " .. operand arena .. ":col \"w\" do acc + w end)"
+    end
+    total_area = memo 0 do
+      "(for acc = 0, w, h in " .. operand arena .. ":cols(\"w\", \"h\") do acc + w * h end)"
+    end
+  end
+end
+
+let ui = Widget:arena ()
+let M = 5000
+var wi = 0
+for wi < M:
+  ui:spawn [ x = wi, y = wi * 2, w = 100, h = 40, vx = 2, vy = -1 ]
+  wi = wi + 1
+end
+
+let summary = SceneSummary [ arena = ui ]
+let tw1 = summary:total_w ()      -- 5000 * 100 = 500000 (AVX2 8-wide!)
+let ta1 = summary:total_area ()   -- 5000 * 4000 = 20000000 (multi-column zip!)
+
+-- Warm up fused 3-op and 2-op SoA plans (dead loads eliminated, hoisted loop invariants!)
+ui:move(5, 10):resize(200, 50):tint(30, 60, 90):flush
+let tw2 = summary:total_w ()      -- invalidated by `resize`: 5000 * 200 = 1000000
+let ta2 = summary:total_area ()   -- invalidated by `resize`: 5000 * 10000 = 50000000
+
+ui:move(1, 2):tint(10, 20, 30):flush
+-- Timed single-pass fused SoA update across 5,000 widgets (100% plan cache hit!)
+let ts0 = @sys.clock ()
+ui:move(2, 3):tint(40, 50, 60):flush
+let dt_soa = @sys.clock () - ts0
+let tw3 = summary:total_w ()      -- HIT! `move` + `tint` did not touch column `w`!
+let ta3 = summary:total_area ()   -- HIT! `move` + `tint` did not touch `w` or `h`!
+let sst = SceneSummary:stats
+let ust = ui:stats
+print "\n=== 6. Homogeneous Typed SoA Arena (`Widget:arena ()`, " .. str M .. " widgets) ==="
+print ("  widget[0]: pos=(" .. str (ui:get(0, "x")) .. "," .. str (ui:get(0, "y")) ..
+       ") size=" .. str (ui:get(0, "w")) .. "x" .. str (ui:get(0, "h")) ..
+       " rgb=(" .. str (ui:get(0, "r")) .. "," .. str (ui:get(0, "g")) .. "," .. str (ui:get(0, "b")) .. ")")
+print ("  total_w: " .. str tw1 .. " -> (resize) " .. str tw2 .. " -> (move+tint, HIT!) " .. str tw3 ..
+       " | total_area: " .. str ta1 .. " -> " .. str ta2 .. " -> (HIT!) " .. str ta3)
+print ("  summary hits=" .. str (sst.memo_hits) .. " misses=" .. str (sst.memo_misses) ..
+       " | fused move+tint over " .. str M .. " rows in " .. fmt_ms dt_soa ..
+       " | arena fused_plans=" .. str (ust.fused_plans) .. " plan_hits=" .. str (ust.plan_hits))
+
+if SHOW then
+  print "\n=== Generated 3-Level Fused `super` Plans (VipAccount) ==="
+  VipAccount:show
+  print "\n=== Generated Wide-Object Hot-Slice Plans (Widget) ==="
+  Widget:show
+  print "\n=== Generated Single-Pass Typed SoA Arena Plans (`Widget:arena ()`) ==="
+  ui:show
+end

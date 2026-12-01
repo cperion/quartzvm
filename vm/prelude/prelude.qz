@@ -1,0 +1,51 @@
+-- vm/prelude/prelude.qz — the runtime's Quartz-level method surface, over saturated C cores (`@core`)
+--
+-- Emitted to qasm at build time (`build/prelude_gen.h`, seeded in `src/gen/seed/`) and assembled once by the
+-- first `asm_begin`, before the meta-root snapshot, so `quartz`, `quartz emit`, and `qvm` all see it.
+--
+-- A C core implements only the saturated call. Partial application is ordinary Quartz: one variadic surface
+-- serves both `s:sub(p, len)` and the curried `s:sub p len`, and its stage is a plain closure, so the JIT
+-- inlines the surface, folds `rest.len` (VK_LIST), and virtualizes the stage (VK_CLO) like any curried code.
+-- Each core is captured as an upvalue, so the installed closures read no globals (unit loads reset globals).
+-- Any other argument count is passed through to the core, which reports the arity error.
+
+-- `x:m(a, b)` and `x:m a b`
+fun method2 core =
+  fun (self, a, rest...) do
+    if rest.len == 0 then fun b do core(self, a, b) end
+    else if rest.len == 1 then core(self, a, rest[0])
+    else core(self, a, rest...) end end
+  end
+end
+
+-- `f(a, b)` and `f a b`
+fun fn2 core =
+  fun (a, rest...) do
+    if rest.len == 0 then fun b do core(a, b) end
+    else if rest.len == 1 then core(a, rest[0])
+    else core(a, rest...) end end
+  end
+end
+
+-- `dst:slice(src, off, len)`, `dst:slice(src, off) len`, and `dst:slice src off len`
+fun method3 core =
+  fun (self, a, rest...) do
+    if rest.len == 0 then
+      fun (b, more...) do
+        if more.len == 0 then fun c do core(self, a, b, c) end
+        else core(self, a, b, more...) end
+      end
+    else if rest.len == 1 then fun c do core(self, a, rest[0], c) end
+    else core(self, a, rest...) end end
+  end
+end
+
+string.sub       = method2 @core.string.sub
+string.find_from = method2 @core.string.find_from
+string.replace   = method2 @core.string.replace
+string.slice     = method3 @core.string.slice
+@io.open         = fn2 @core.io.open
+@io.popen        = fn2 @core.io.popen
+@io.write_file   = fn2 @core.io.write_file
+@fs.rename       = fn2 @core.fs.rename
+(meta.of @io.stdin).seek_from = method2 @core.File.seek_from

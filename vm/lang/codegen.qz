@@ -157,6 +157,30 @@ fun emit_lang_codegen () = c.within do
 
   fun var_dst v = c.within do var_vreg (i32 v) end
 
+  fun small nid = c.within do
+    int (nd(nid).k == N_INT and nd(nid).i >= i64 (-128) and nd(nid).i <= i64 127)
+  end
+
+  static fun is_atom_push(nid: i32): int =
+    var i32 cur_n = nid
+    for cur_n != NO_ID do
+      let np = nd cur_n
+      switch (np.k):
+        case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_CONST, N_META_ROOT) do fallthrough () end
+        case(N_TEMP, N_VAR, N_UPV) do return 1 end
+        case(N_FN) do return int (fn_of(np.proto).upvs.len == i32 0) end
+        case(N_GETF, N_NEG, N_BNOT) do cur_n = np.a end
+        case(N_NOT) do if L.hk_not != 0 then return 0 end; cur_n = np.a end
+        case(N_BIN):
+          if np.op <= B_MUL and np.op != B_DIV and small (np.b) != 0 then cur_n = np.a
+          else return 0 end
+        end
+        default do return 0 end
+      end
+    end
+    0
+  end
+
   static fun in_place(aid: i32, d: i32, k: ptr int): int =
     if d < i32 0 or aid == NO_ID then return 0 end
     let ap = nd aid
@@ -199,10 +223,6 @@ fun emit_lang_codegen () = c.within do
   static fun store_var(f: i32, v: i32, init: i32): void =
     let vp = vr v
     if vp.kind == V_NONE then return end
-    if vp.kind == V_LOCAL and is_float_expr init != 0 then
-      vp.is_float = u8 1
-      VB.vregs[var_vreg v].is_float = u8 1
-    end
     if vp.boxed != 0 and vp.selfref != 0 then
       bc_op(f, BC_NEWOBJ); push f
       bc_vreg(f, BC_POP_R, var_vreg v, 0)
@@ -211,9 +231,9 @@ fun emit_lang_codegen () = c.within do
       return
     end
     if vp.boxed != 0 then
-      if has_call init != 0 or need init > 1 then
+      if is_atom_push init == 0 then
         let t = vtemp ()
-        gen(f, init, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
+        store_v_expr(f, t, init)
         bc_op(f, BC_NEWOBJ); push f; bc_op(f, BC_DUP); push f; bc_vreg(f, BC_PUSH_R, t, 0); push f
         bc_setf(f, FSYM_BOX_V); pop(f, 2)
       else
@@ -413,8 +433,7 @@ fun emit_lang_codegen () = c.within do
 
   static fun mk_temp_node(t: i32): i32 =
     let n = mk(N_TEMP, 0)
-    let np = nd n
-    np.i = i64 t; np.hc = i8 0; np.nd = i8 1; np.eff = i8 0
+    nd(n).i = i64 t
     n
   end
 
@@ -457,76 +476,14 @@ fun emit_lang_codegen () = c.within do
   end
 
   static fun gen_pair(f: i32, l: i32, r: i32): void =
-    let nl = need l; let nr = need r
-    let fp = fn_of f
-    if fp.sd + nl <= 3 and fp.sd + 1 + nr <= 3 and has_call r == 0 and (has_call l == 0 or fp.sd == 0) then
+    if is_atom_push r != 0 then
       gen(f, l, 1); gen(f, r, 1); return
     end
-    if has_eff l == 0 and has_eff r == 0 and has_call l == 0 and has_call r == 0 and fp.sd + nr <= 3 and fp.sd + 1 + nl <= 3 then
-      gen(f, r, 1); gen(f, l, 1); bc_op(f, BC_SWAP); return
-    end
-    if (has_call l != 0 or has_call r != 0) and fp.sd != 0 then
-      fprintf(stderr, "internal: call at depth %d in %s\n", fp.sd, fp.name); exit 3
-    end
-    let t = vtemp_f (is_float_expr l)
-    gen(f, l, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
-    gen(f, r, 1); bc_vreg(f, BC_PUSH_R, t, 0); push f; bc_op(f, BC_SWAP)
-  end
-
-  static fun var_pure(nid: i32): int =
-    if nid == NO_ID then return 1 end
-    let np = nd nid
-    switch (np.k):
-      case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_META_ROOT, N_FN) do fallthrough () end
-      case(N_CONST) do return 1 end
-      case(N_VAR) do return int (vr(np.vr).is_var == 0) end
-      case(N_UPV) do return int (not (np.vr != NO_ID and vr(np.vr).is_var != 0)) end
-      case(N_NEG, N_NOT, N_BNOT) do return var_pure (np.a) end
-      case(N_BIN, N_LETIN) do return int (var_pure (np.a) != 0 and var_pure (np.b) != 0) end
-      case(N_IF) do return int (var_pure (np.a) != 0 and var_pure (np.b) != 0 and var_pure (np.c_) != 0) end
-      case(N_SEQ):
-        for i in range(0, np.n) do if var_pure (L.kids[np.koff + i]) == 0 then return 0 end end
-        return 1
-      end
-      default do return 0 end
-    end
-    0
-  end
-
-  static fun var_at_dst(v: i32, d: i32): int =
-    if v == NO_ID or d < i32 0 then return 0 end
-    let vp = vr v
-    if vp.kind != V_LOCAL or vp.vreg == NO_ID then return 0 end
-    int (vp.vreg == d)
-  end
-
-  static fun reads_dst(nid: i32, d: i32): int =
-    if nid == NO_ID then return 0 end
-    let np = nd nid
-    if np.k == N_VAR then return var_at_dst(np.vr, d) end
-    if np.k == N_FN then
-      let p = fn_of (np.proto)
-      for i in range(i32 0, p.upvs.len) do
-        if p.upvs[i].in_local != 0 and var_at_dst(p.upvs[i].src_var, d) != 0 then return 1 end
-      end
-      return 0
-    end
-    each_child_id(nid, do(ch) if reads_dst(ch, d) != 0 then return 1 end)
-    0
-  end
-
-  static fun writes_dst(nid: i32, d: i32): int =
-    if nid == NO_ID or nd(nid).k == N_FN then return 0 end
-    let np = nd nid
-    if (np.k == N_LET or np.k == N_LETIN or (np.k == N_ASSIGN and np.op == 0)) and var_at_dst(np.vr, d) != 0 then return 1 end
-    if np.k == N_MLET or np.k == N_MLETIN or np.k == N_LOOP then
-      for i in range(0, np.nvars) do if var_at_dst(L.vids[np.voff + i], d) != 0 then return 1 end end
-      for i in range(0, np.nivars) do if var_at_dst(L.vids[np.ivoff + i], d) != 0 then return 1 end end
-      if var_at_dst(np.step_var, d) != 0 then return 1 end
-      if var_at_dst(np.st_var, d) != 0 then return 1 end
-    end
-    each_child_id(nid, do(ch) if writes_dst(ch, d) != 0 then return 1 end)
-    0
+    let t = vtemp ()
+    store_v_expr(f, t, l)
+    gen(f, r, 1)
+    bc_vreg(f, BC_PUSH_R, t, 0); push f
+    bc_op(f, BC_SWAP)
   end
 
   static fun eval_into_all(f: i32, a: ptr i32, n: int, dst: ptr (const i32)): void =
@@ -534,52 +491,9 @@ fun emit_lang_codegen () = c.within do
       if dst[0] >= i32 0 then store_v_expr(f, dst[0], a[0]) else gen(f, a[0], 0) end
       return
     end
-    var (arr int 8) ord = zero
-    for i in range(0, n) do ord[i] = i end
-    var int nc = 0; var int ci = -1; var int rest_ok = 1
-    for i in range(0, n) do
-      if has_call (a[i]) != 0 then nc = nc + 1; ci = i else rest_ok = rest_ok & var_pure (a[i]) end
-    end
-    if nc == 1 and rest_ok != 0 and n > 1 then
-      var int clash = 0
-      for i in range(0, n) do
-        if i != ci then clash = clash | int (reads_dst(a[i], dst[ci]) != 0 or writes_dst(a[i], dst[ci]) != 0) end
-      end
-      if clash == 0 then
-        gen(f, a[ci], 1); store_dst(f, dst[ci])
-        var (arr i32 8) r = zero; var (arr i32 8) rd = zero; var int m = 0
-        for i in range(0, n) do if i != ci then r[m] = a[i]; rd[m] = dst[i]; m = m + 1 end end
-        eval_into_all(f, r, m, rd)
-        return
-      end
-    end
-    if n <= 3 then
-      var int pure = 1
-      for i in range(0, n) do pure = pure & int (has_eff (a[i]) == 0 and has_call (a[i]) == 0) end
-      if pure != 0 then
-        for i in range(0, n) do
-          for j in range(i + 1, n) do
-            if need (a[ord[j]]) > need (a[ord[i]]) then
-              let t = ord[i]; ord[i] = ord[j]; ord[j] = t
-            end
-          end
-        end
-      end
-      var int ok = 1
-      for i in range(0, n) do
-        ok = ok & int (i + need (a[ord[i]]) <= 3)
-        if has_call (a[ord[i]]) != 0 and i != 0 then ok = 0 end
-      end
-      if ok != 0 then
-        for i in range(0, n) do gen(f, a[ord[i]], 1) end
-        var int i = n - 1
-        for i >= 0 do store_dst(f, dst[ord[i]]); i = i - 1 end
-        return
-      end
-    end
     var (arr i32 8) tv = zero
     for i in range(0, n - 1) do
-      tv[i] = vtemp_f (is_float_expr (a[i]))
+      tv[i] = vtemp ()
       store_v_expr(f, tv[i], a[i])
     end
     if dst[n - 1] >= i32 0 then store_v_expr(f, dst[n - 1], a[n - 1]) else gen(f, a[n - 1], 0) end
@@ -615,9 +529,9 @@ fun emit_lang_codegen () = c.within do
     if n == 0 then return end
     var (arr i32 8) tv = zero
     for i in range(0, n) do
-      tv[i] = vtemp_f (is_float_expr (a[i]))
+      tv[i] = vtemp ()
+      store_v_expr(f, tv[i], a[i])
     end
-    eval_into(f, a, n, tv)
     for i in range(0, n) do
       bc_v2p(f, pr[i], tv[i])
     end
@@ -717,14 +631,14 @@ fun emit_lang_codegen () = c.within do
       end
       return
     end
-    if simple_callee (np.a) != 0 and has_call (np.a) == 0 then
+    if simple_callee (np.a) != 0 then
       eval_args(f, np.koff, np.n)
       gen(f, np.a, 1)
       if is_tail != 0 then bc_tailcall_s(f, np.n) else bc_opa(f, BC_CALL_S, np.n) end
       pop(f, 1)
     else
       let t = vtemp ()
-      gen(f, np.a, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
+      store_v_expr(f, t, np.a)
       eval_args(f, np.koff, np.n)
       bc_vreg(f, BC_PUSH_R, t, 0)
       if is_tail != 0 then bc_tailcall_s(f, np.n) else bc_opa(f, BC_CALL_S, np.n) end
@@ -733,7 +647,7 @@ fun emit_lang_codegen () = c.within do
 
   static fun gen_check_top(f: i32, ty: i32): void =
     if ty == NO_ID then return end
-    if has_call ty != 0 or fn_of(f).sd + need ty > 3 then
+    if is_atom_push ty == 0 then
       let t = vtemp ()
       bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
       gen(f, ty, 1)
@@ -1007,7 +921,7 @@ fun emit_lang_codegen () = c.within do
     var (arr i32 32) tv = zero
     for i in range(0, total) do
       let a = select(i < 7, L.kids[np.koff + i], L.kids[lp.koff + i - 7])
-      tv[i] = vtemp_f (is_float_expr a)
+      tv[i] = vtemp ()
       store_v_expr(f, tv[i], a)
     end
     for i in range(0, total) do
@@ -1085,9 +999,7 @@ fun emit_lang_codegen () = c.within do
             var (arr i32 8) vp = zero
             for i in range(0, m) do
               let vn = mk(N_VAR, np.line)
-              let vnp = nd vn
-              vnp.vr = L.vids[np.voff + i]
-              vnp.hc = i8 0; vnp.nd = i8 1; vnp.eff = i8 0
+              nd(vn).vr = L.vids[np.voff + i]
               vp[i] = vn
             end
             eval_into(f, vp, m, dsts)
@@ -1255,9 +1167,9 @@ fun emit_lang_codegen () = c.within do
     if np.n > 256 then lerr(np.line, "more than 256 elements in one grow literal") end
     for i in range(0, np.n) do
       let ch = L.kids[np.koff + i]
-      if has_call ch != 0 or need ch > 1 then
-        let t = vtemp_f (is_float_expr ch)
-        gen(f, ch, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
+      if is_atom_push ch == 0 then
+        let t = vtemp ()
+        store_v_expr(f, t, ch)
         heavy[i] = int t + 1
       end
     end
@@ -1294,9 +1206,9 @@ fun emit_lang_codegen () = c.within do
       for i in range(0, np.n) do if L.names[np.noff + i][0] == char 0 then last_sp = i end end
       for i in range(0, np.n) do
         let ch = L.kids[np.koff + i]
-        if i <= last_sp or has_call ch != 0 or need ch > 1 then
-          let t = vtemp_f (is_float_expr ch)
-          gen(f, ch, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
+        if i <= last_sp or is_atom_push ch == 0 then
+          let t = vtemp ()
+          store_v_expr(f, t, ch)
           heavy[i] = int t + 1
         end
       end
@@ -1325,9 +1237,9 @@ fun emit_lang_codegen () = c.within do
     end
     for i in range(0, np.n) do
       let ch = L.kids[np.koff + i]
-      if has_call ch != 0 or need ch > 1 then
-        let t = vtemp_f (is_float_expr ch)
-        gen(f, ch, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
+      if is_atom_push ch == 0 then
+        let t = vtemp ()
+        store_v_expr(f, t, ch)
         heavy[i] = int t + 1
       end
     end
@@ -1364,7 +1276,6 @@ fun emit_lang_codegen () = c.within do
     let np = nd nid
     if fp.sd != 0 then lerr(np.line, "`return` is a statement") end
     let empty = mk(N_SEQ, np.line)
-    nd(empty).hc = i8 0; nd(empty).nd = i8 1; nd(empty).eff = i8 0
     var (arr int 32) labels = zero
     var int k = fp.nhk - 1
     for k >= 0 do
@@ -1396,30 +1307,33 @@ fun emit_lang_codegen () = c.within do
       on_exit do asm_set_span prev end
       let fp = fn_of f
       let np = nd nid
-      if want == 0 and has_eff nid == 0 and np.k != N_LET and np.k != N_MLET then return end
       switch (np.k):
         case(N_INT, N_NUM):
+          if want == 0 then return end
           if small nid != 0 then bc_opa(f, BC_PUSH_I, i32 (np.i))
           else bc_const_k(f, BC_PUSH_K, lit_val nid) end
           push f; return
         end
-        case(N_NIL) do bc_op(f, BC_PUSH_NIL); push f; return end
-        case(N_TRUE) do bc_op(f, BC_PUSH_TRUE); push f; return end
-        case(N_FALSE) do bc_op(f, BC_PUSH_FALSE); push f; return end
+        case(N_NIL)   do if want != 0 then bc_op(f, BC_PUSH_NIL); push f end; return end
+        case(N_TRUE)  do if want != 0 then bc_op(f, BC_PUSH_TRUE); push f end; return end
+        case(N_FALSE) do if want != 0 then bc_op(f, BC_PUSH_FALSE); push f end; return end
         case(N_STR):
+          if want == 0 then return end
           bc_const_k(f, BC_PUSH_K, mk_ptr (grow_from_str(np.str, np.slen, null)))
           push f; return
         end
-        case(N_CONST) do bc_const_k(f, BC_PUSH_K, np.val); push f; return end
-        case(N_META_ROOT) do bc_opa(f, BC_GETG, 0); push f; return end
+        case(N_CONST) do if want != 0 then bc_const_k(f, BC_PUSH_K, np.val); push f end; return end
+        case(N_META_ROOT) do if want != 0 then bc_opa(f, BC_GETG, 0); push f end; return end
         case(N_UNIT) do lerr(np.line, "() stands only for \"no arguments\"") end
-        case(N_VAR) do load_var(f, np.vr); return end
+        case(N_VAR) do if want != 0 then load_var(f, np.vr) end; return end
         case(N_UPV):
+          if want == 0 then return end
           bc_opa(f, BC_GETU, int (np.i)); push f
           if np.vr != NO_ID and vr(np.vr).boxed != 0 then bc_getf(f, FSYM_BOX_V) end
           return
         end
         case(N_FN):
+          if want == 0 then return end
           let p = np.proto
           let pp = fn_of p
           if pp.upvs.len == i32 0 then bc_const_fn(f, BC_PUSH_K, pp.name); push f; return end
@@ -1492,15 +1406,15 @@ fun emit_lang_codegen () = c.within do
         end
         case(N_GETI) do gen_pair(f, np.a, np.b); bc_op(f, BC_GETI); pop(f, 1) end
         case(N_SETI):
-          if fp.sd == 0 and has_call (np.b) == 0 and has_call (np.c_) == 0 and need (np.a) <= 3 and 1 + need (np.b) <= 3 and 2 + need (np.c_) <= 3 then
+          if is_atom_push (np.b) != 0 and is_atom_push (np.c_) != 0 then
             gen(f, np.a, 1); gen(f, np.b, 1); gen(f, np.c_, 1)
           else
-            let t1 = vtemp_f (is_float_expr (np.a)); let t2 = vtemp_f (is_float_expr (np.b))
-            gen(f, np.a, 1); bc_vreg(f, BC_POP_R, t1, 0); pop(f, 1)
-            gen(f, np.b, 1); bc_vreg(f, BC_POP_R, t2, 0); pop(f, 1)
-            if has_call (np.c_) != 0 or need (np.c_) > 1 then
-              let t3 = vtemp_f (is_float_expr (np.c_))
-              gen(f, np.c_, 1); bc_vreg(f, BC_POP_R, t3, 0); pop(f, 1)
+            let t1 = vtemp (); let t2 = vtemp ()
+            store_v_expr(f, t1, np.a)
+            store_v_expr(f, t2, np.b)
+            if is_atom_push (np.c_) == 0 then
+              let t3 = vtemp ()
+              store_v_expr(f, t3, np.c_)
               bc_vreg(f, BC_PUSH_R, t1, 0); push f; bc_vreg(f, BC_PUSH_R, t2, 0); push f; bc_vreg(f, BC_PUSH_R, t3, 0); push f
             else
               bc_vreg(f, BC_PUSH_R, t1, 0); push f; bc_vreg(f, BC_PUSH_R, t2, 0); push f; gen(f, np.c_, 1)
@@ -1518,10 +1432,18 @@ fun emit_lang_codegen () = c.within do
         case(N_CHECK) do gen_pair(f, np.a, np.b); bc_op(f, BC_CHECK); pop(f, 1) end
         case(N_IS) do    gen_pair(f, np.a, np.b); bc_op(f, BC_IS); pop(f, 1) end
         case(N_ARR) do
+          if want == 0 then
+            for i in range(0, np.n) do gen(f, L.kids[np.koff + i], 0) end
+            return
+          end
           if obs_active () != 0 and np.span != u64 0 then obs_add_sa(np.span, u8 (select(np.sa_k != u8 0, np.sa_k, 3))) end
           gen_arr(f, nid)
         end
         case(N_OBJ) do
+          if want == 0 and np.op == 0 then
+            for i in range(0, np.n) do gen(f, L.kids[np.koff + i], 0) end
+            return
+          end
           if obs_active () != 0 and np.span != u64 0 then obs_add_sa(np.span, u8 (select(np.sa_k != u8 0, np.sa_k, 3))) end
           gen_obj(f, nid)
         end
@@ -1535,19 +1457,13 @@ fun emit_lang_codegen () = c.within do
         end
         case(N_TUPLE):
           if want != 0 then
-            var int spill0 = 0
-            for i in range(1, np.n) do
-              let ch = L.kids[np.koff + i]
-              if has_call ch != 0 or fp.sd + 1 + need ch > 3 then spill0 = 1 end
-            end
-            if spill0 != 0 then
-              let t = vtemp_f (is_float_expr (L.kids[np.koff]))
-              gen(f, L.kids[np.koff], 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
+            if np.n > 1 then
+              let t = vtemp ()
+              store_v_expr(f, t, L.kids[np.koff])
               for i in range(1, np.n) do gen(f, L.kids[np.koff + i], 0) end
               bc_vreg(f, BC_PUSH_R, t, 0); push f
             else
               gen(f, L.kids[np.koff], 1)
-              for i in range(1, np.n) do gen(f, L.kids[np.koff + i], 0) end
             end
           else for i in range(0, np.n) do gen(f, L.kids[np.koff + i], 0) end end
           return
@@ -1562,7 +1478,7 @@ fun emit_lang_codegen () = c.within do
         end
         case(N_LET) do store_let(f, np.vr, np.a); if want != 0 then bc_op(f, BC_PUSH_NIL); push f end; return end
         case(N_LETIN) do store_let(f, np.vr, np.a); gen(f, np.b, want); return end
-        case(N_TEMP) do bc_vreg(f, BC_PUSH_R, i32 (np.i), 0); push f; return end
+        case(N_TEMP) do if want != 0 then bc_vreg(f, BC_PUSH_R, i32 (np.i), 0); push f end; return end
         case(N_HASSIGN):
           let te = vtemp (); let tx = vtemp (); let lst = label (); let lend = label ()
           gen(f, np.b, 1); bc_vreg(f, BC_POP_R, te, 0); pop(f, 1)
@@ -1586,9 +1502,9 @@ fun emit_lang_codegen () = c.within do
         case(N_RETURN) do gen_return_node(f, nid, want); return end
         case(N_ASSIGN):
           if np.op != 0 or vr(np.vr).boxed != 0 then
-            if has_call (np.a) != 0 or fp.sd + 1 + need (np.a) > 3 then
+            if is_atom_push (np.a) == 0 then
               let t = vtemp ()
-              gen(f, np.a, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
+              store_v_expr(f, t, np.a)
               if np.op != 0 then bc_opa(f, BC_GETU, int (np.i)); push f else load_cell(f, np.vr) end
               bc_vreg(f, BC_PUSH_R, t, 0); push f; bc_setf(f, FSYM_BOX_V); pop(f, 2)
             else
@@ -1617,18 +1533,7 @@ fun emit_lang_codegen () = c.within do
   end
 
   static fun ret_top(f: i32): void =
-    let fp = fn_of f
-    if fp.ret_type != NO_ID then
-      if has_call (fp.ret_type) != 0 or need (fp.ret_type) > 2 then
-        let t = vtemp ()
-        bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
-        gen(f, fp.ret_type, 1)
-        bc_vreg(f, BC_PUSH_R, t, 0); push f; bc_op(f, BC_SWAP)
-        bc_op(f, BC_CHECK); pop(f, 1)
-      else
-        gen(f, fp.ret_type, 1); bc_op(f, BC_CHECK); pop(f, 1)
-      end
-    end
+    gen_check_top(f, fn_of(f).ret_type)
     bc_opr(f, BC_POP_R, 0, 0); pop(f, 1); bc_ret f
   end
 
@@ -1705,9 +1610,7 @@ fun emit_lang_codegen () = c.within do
             for i in range(0, np.nvars) do
               d[i] = i
               let vn = mk(N_VAR, np.line)
-              let vnp = nd vn
-              vnp.vr = L.vids[np.voff + i]
-              vnp.hc = i8 0; vnp.nd = i8 1; vnp.eff = i8 0
+              nd(vn).vr = L.vids[np.voff + i]
               vp[i] = vn
             end
             eval_into_phys(f, vp, np.nvars, d)
@@ -1764,14 +1667,8 @@ fun emit_lang_codegen () = c.within do
       if pty == NO_ID then continue () end
       let prev_sp = asm_get_span ()
       if nd(pty).span != u64 0 then asm_set_span (nd(pty).span) end
-      if has_call pty != 0 or need pty > 2 then
-        let t = vtemp ()
-        gen(f, pty, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
-        load_var(f, pv); bc_vreg(f, BC_PUSH_R, t, 0); push f
-      else
-        load_var(f, pv); gen(f, pty, 1)
-      end
-      bc_op(f, BC_CHECK); pop(f, 1)
+      load_var(f, pv)
+      gen_check_top(f, pty)
       bc_op(f, BC_DROP); pop(f, 1)
       asm_set_span prev_sp
     end

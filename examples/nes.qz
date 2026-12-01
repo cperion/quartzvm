@@ -1,0 +1,72 @@
+-- nes.qz — a NES in Quartz: lib/nes.qz (6502 + PPU) drawn and driven through lib/sdl.qz activities
+--
+-- Keys: arrows = D-pad, z = A, x = B, right shift = Select, enter = Start, escape = quit.
+--
+-- Try:
+--   ./quartz examples/nes.qz rom.nes                     -- play (NROM cartridges)
+--   ./quartz examples/nes.qz rom.nes --shot 60 out.ppm   -- headless: run 60 frames, save a screenshot
+
+import lib.sdl
+import lib.nes
+
+let args = @.args
+let rom = if args.len >= 1 then args[0] else "/tmp/nes/nestest.nes" end
+let m = nes.machine rom
+
+-- the controller byte from the keys held right now
+fun buttons held =
+  (if held sdl.Key.z then 1 else 0 end) |
+  (if held sdl.Key.x then 2 else 0 end) |
+  (if held sdl.Key.rshift then 4 else 0 end) |
+  (if held sdl.Key.enter then 8 else 0 end) |
+  (if held sdl.Key.up then 16 else 0 end) |
+  (if held sdl.Key.down then 32 else 0 end) |
+  (if held sdl.Key.left then 64 else 0 end) |
+  (if held sdl.Key.right then 128 else 0 end)
+end
+
+-- a binary PPM of an ARGB framebuffer
+fun save_ppm(path, pixels, w, h) =
+  let out = string:new (w * h * 3 + 32)
+  out:put ("P6\n" .. str w .. " " .. str h .. "\n255\n")
+  for argb in pixels:
+    out:byte ((argb >> 16) & 255)
+    out:byte ((argb >> 8) & 255)
+    out:byte (argb & 255)
+  end
+  (@io.write_file path out) def
+    fun Ok _ = nil
+    fun Err e = @.error ("cannot write " .. path)
+  end
+end
+
+if args.len >= 4 and args[1] == "--shot" then
+  let frames = (args[2]):to_int ()
+  let pixels = grow.i32 61440
+  var f = 0
+  let t0 = @sys.clock ()
+  for f < frames:
+    m.run_frame(pixels, 0)
+    f = f + 1
+  end
+  let dt = @sys.clock () - t0
+  save_ppm(args[3], pixels, 256, 240)
+  print (str frames .. " frames in " .. str (int (dt * 1000.0)) .. " ms (" .. str (int (dbl frames / dt)) .. " fps), saved " .. args[3])
+else
+  sdl.vsync:
+  scale 3:
+  title_fps:
+  window "Quartz NES" 256 240:
+    frames:
+      for ev in events () do
+        ev def
+          fun Quit ()   = stop ()
+          fun KeyDown k = if k == Key.escape then stop () end
+          fun KeyUp k   = nil
+          fun Other ()  = nil
+        end
+      end
+      m.run_frame(pixels, buttons held)
+    end
+  end end end end                  -- window, title_fps, scale, vsync (`endall` would also close the `if`)
+end

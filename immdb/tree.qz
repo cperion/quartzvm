@@ -1,0 +1,1539 @@
+-- immdb/tree.qz — Layer 2a: Persistent Composite-Key B+Tree + Full Rebalancing
+--                 + Forward/Reverse Pull Cursors + O(changed) Structural Diff
+
+import immdb.value
+
+fun immdb_tree_mod V =
+  let H = V.H
+  let B = H.B
+  let ptr_add = B.ptr_add
+  let r_i32   = B.r_i32
+  let w_i32   = B.w_i32
+  let memcpy  = B.memcpy
+  let memmove = B.memmove
+
+  let SUB_BT_LEAF = V.SUB_BT_LEAF
+  let SUB_BT_INT  = V.SUB_BT_INT
+  let TAG_REF     = V.TAG_REF
+
+  let BT_MAX       = 64
+  let BT_HALF      = 32
+  let BT_MIN       = 16
+  let BT_CAP_SLOTS = 130   -- fits 64-entry leaf (128 slots) or internal (129 slots) in S_tx
+
+  union Found = def
+    Hit  = val
+    Miss = void
+  end
+
+  union DiffOp = def
+    Added   = table
+    Removed = table
+    Changed = table
+  end
+
+  fun alloc_bt_node(h, sub, nslots) =
+    H.tx_alloc_slots_cap(h, sub, nslots, BT_CAP_SLOTS)
+  end
+
+  fun cow_bt_node(h, node) =
+    if node < 0 then return node end
+    H.tx_cow_slots(h, node, BT_CAP_SLOTS)
+  end
+
+  fun copy_slots(dst, doff, src, soff, nslots) =
+    if nslots > 0 then
+      memcpy(ptr_add(dst, doff), ptr_add(src, soff), nslots * 8)
+    end
+  end
+
+  -- ── Binary Search Inside Leaf & Internal Nodes ────────────────────────────
+  fun leaf_find(h, lp, cnt, key) =
+    var lo = 0
+    var hi = 0 + cnt
+    for lo < hi do
+      let mid = (lo + hi) >> 1
+      if V.cmp_key_slot(h, key, lp, 8 + mid * 16) > 0 then lo = mid + 1 else hi = mid end
+    end
+    let eq = if lo < cnt then V.cmp_key_slot(h, key, lp, 8 + lo * 16) == 0 else false end
+    return lo, eq
+  end
+
+  fun int_child_idx(h, ip, cnt, key) =
+    var lo = 0
+    var hi = 0 + cnt
+    let kbase = 8 + (cnt + 1) * 8
+    for lo < hi do
+      let mid = (lo + hi) >> 1
+      if V.cmp_key_slot(h, key, ip, kbase + mid * 8) >= 0 then lo = mid + 1 else hi = mid end
+    end
+    lo
+  end
+
+  -- ── Point Lookup (`bt_get`, `bt_get_ref`, `bt_get_slot`) ──────────────────
+  fun bt_get_slot(h, root, key) =
+    var cur = 0 + root
+    for cur != 0 do
+      let p = H.ref_ptr(h, cur)
+      let sub = r_i32(p, 0) & 255
+      let len = r_i32(p, 4)
+      if sub == SUB_BT_LEAF then
+        let cnt = len >> 1
+        let pos, eq = leaf_find(h, p, cnt, key)
+        if eq then
+          let voff = 8 + pos * 16 + 8
+          return true, r_i32(p, voff), r_i32(p, voff + 4), p, voff
+        end
+        return false, 0, 0, B.NULL_P, 0
+      else
+        let cnt = (len - 1) >> 1
+        let idx = int_child_idx(h, p, cnt, key)
+        cur = r_i32(p, 8 + idx * 8)
+      end
+    end
+    return false, 0, 0, B.NULL_P, 0
+  end
+
+  fun bt_get(h, root, key) =
+    let ok, _, _, p, voff = bt_get_slot(h, root, key)
+    if ok then return true, V.read_slot_val(h, p, voff) end
+    return false, nil
+  end
+
+  fun bt_get_ref(h, root, key) =
+    let ok, lo, hi, _, _ = bt_get_slot(h, root, key)
+    if ok and hi == TAG_REF then return true, lo end
+    return false, 0
+  end
+
+  -- ── Insert / Update (`bt_put_raw`, `bt_put`, `bt_put_ref`) ────────────────
+  fun make_int(h, ch, sep_lo, sep_hi, c_from, k_from, k_cnt) =
+    let r = alloc_bt_node(h, SUB_BT_INT, k_cnt * 2 + 1)
+    let p = H.ref_ptr(h, r)
+    var i = 0
+    for i <= k_cnt do
+      V.write_slot_ref(p, 8 + i * 8, ch[c_from + i])
+      i = i + 1
+    end
+    let kbase = 8 + (k_cnt + 1) * 8
+    i = 0
+    for i < k_cnt do
+      V.write_slot_raw(p, kbase + i * 8, sep_lo[k_from + i], sep_hi[k_from + i])
+      i = i + 1
+    end
+    r
+  end
+
+  fun bt_put_leaf(h, node, key, vlo, vhi) =
+    let p0 = H.ref_ptr(h, node)
+    let cnt = r_i32(p0, 4) >> 1
+    let pos, eq = leaf_find(h, p0, cnt, key)
+    if eq then
+      if node < 0 then
+        V.write_slot_raw(p0, 8 + pos * 16 + 8, vlo, vhi)
+        return false, node, 0, 0, 0, false
+      end
+      let nr = alloc_bt_node(h, SUB_BT_LEAF, cnt * 2)
+      let np = H.ref_ptr(h, nr)
+      copy_slots(np, 8, p0, 8, cnt * 2)
+      V.write_slot_raw(np, 8 + pos * 16 + 8, vlo, vhi)
+      return false, nr, 0, 0, 0, false
+    end
+
+    let klo, khi = V.pack_val_raw(h, key)
+    if cnt < BT_MAX then
+      if node < 0 then
+        if pos < cnt then
+          memmove(ptr_add(p0, 8 + (pos + 1) * 16), ptr_add(p0, 8 + pos * 16), (cnt - pos) * 16)
+        end
+        let ins = 8 + pos * 16
+        V.write_slot_raw(p0, ins, klo, khi)
+        V.write_slot_raw(p0, ins + 8, vlo, vhi)
+        w_i32(p0, 4, (cnt + 1) * 2)
+        return false, node, 0, 0, 0, true
+      end
+      let nr = alloc_bt_node(h, SUB_BT_LEAF, (cnt + 1) * 2)
+      let np = H.ref_ptr(h, nr)
+      copy_slots(np, 8, p0, 8, pos * 2)
+      let ins = 8 + pos * 16
+      V.write_slot_raw(np, ins, klo, khi)
+      V.write_slot_raw(np, ins + 8, vlo, vhi)
+      copy_slots(np, ins + 16, p0, 8 + pos * 16, (cnt - pos) * 2)
+      return false, nr, 0, 0, 0, true
+    end
+
+    -- Leaf split (`cnt == 64` -> `left` has 32, `right` has 33)
+    let rcnt = (cnt + 1) - BT_HALF
+    let left = alloc_bt_node(h, SUB_BT_LEAF, BT_HALF * 2)
+    let right = alloc_bt_node(h, SUB_BT_LEAF, rcnt * 2)
+    let lp = H.ref_ptr(h, left)
+    let rp = H.ref_ptr(h, right)
+    if pos < BT_HALF then
+      copy_slots(lp, 8, p0, 8, pos * 2)
+      let ins = 8 + pos * 16
+      V.write_slot_raw(lp, ins, klo, khi)
+      V.write_slot_raw(lp, ins + 8, vlo, vhi)
+      copy_slots(lp, ins + 16, p0, 8 + pos * 16, (BT_HALF - 1 - pos) * 2)
+      copy_slots(rp, 8, p0, 8 + (BT_HALF - 1) * 16, rcnt * 2)
+    else
+      copy_slots(lp, 8, p0, 8, BT_HALF * 2)
+      let rpos = pos - BT_HALF
+      copy_slots(rp, 8, p0, 8 + BT_HALF * 16, rpos * 2)
+      let ins = 8 + rpos * 16
+      V.write_slot_raw(rp, ins, klo, khi)
+      V.write_slot_raw(rp, ins + 8, vlo, vhi)
+      copy_slots(rp, ins + 16, p0, 8 + pos * 16, (cnt - pos) * 2)
+    end
+    return true, left, r_i32(rp, 8), r_i32(rp, 12), right, true
+  end
+
+  fun bt_put_node(h, node, key, vlo, vhi) =
+    let p0 = H.ref_ptr(h, node)
+    let sub = r_i32(p0, 0) & 255
+    if sub == SUB_BT_LEAF then
+      let sp, a0, b0, c0, d0, ad0 = bt_put_leaf(h, node, key, vlo, vhi)
+      return sp, a0, b0, c0, d0, ad0
+    end
+    let len = r_i32(p0, 4)
+    let cnt = (len - 1) >> 1
+    let idx = int_child_idx(h, p0, cnt, key)
+    let child = r_i32(p0, 8 + idx * 8)
+    let split, a, b, c, d, added = bt_put_node(h, child, key, vlo, vhi)
+    let kbase = 8 + (cnt + 1) * 8
+    if not split then
+      if a == child then return false, node, 0, 0, 0, added end
+      if node < 0 then
+        V.write_slot_ref(p0, 8 + idx * 8, a)
+        return false, node, 0, 0, 0, added
+      end
+      let nr = alloc_bt_node(h, SUB_BT_INT, cnt * 2 + 1)
+      let np = H.ref_ptr(h, nr)
+      copy_slots(np, 8, p0, 8, cnt * 2 + 1)
+      V.write_slot_ref(np, 8 + idx * 8, a)
+      return false, nr, 0, 0, 0, added
+    end
+
+    if cnt < BT_MAX then
+      if node < 0 then
+        let nkbase = kbase + 8
+        if idx < cnt then
+          memmove(ptr_add(p0, nkbase + (idx + 1) * 8), ptr_add(p0, kbase + idx * 8), (cnt - idx) * 8)
+        end
+        if idx > 0 then
+          memmove(ptr_add(p0, nkbase), ptr_add(p0, kbase), idx * 8)
+        end
+        V.write_slot_raw(p0, nkbase + idx * 8, b, c)
+        if idx < cnt then
+          memmove(ptr_add(p0, 8 + (idx + 2) * 8), ptr_add(p0, 8 + (idx + 1) * 8), (cnt - idx) * 8)
+        end
+        V.write_slot_ref(p0, 8 + idx * 8, a)
+        V.write_slot_ref(p0, 8 + (idx + 1) * 8, d)
+        w_i32(p0, 4, (cnt + 1) * 2 + 1)
+        return false, node, 0, 0, 0, added
+      end
+      let nr = alloc_bt_node(h, SUB_BT_INT, (cnt + 1) * 2 + 1)
+      let np = H.ref_ptr(h, nr)
+      copy_slots(np, 8, p0, 8, idx)
+      V.write_slot_ref(np, 8 + idx * 8, a)
+      V.write_slot_ref(np, 8 + (idx + 1) * 8, d)
+      copy_slots(np, 8 + (idx + 2) * 8, p0, 8 + (idx + 1) * 8, cnt - idx)
+      let nkbase = 8 + (cnt + 2) * 8
+      copy_slots(np, nkbase, p0, kbase, idx)
+      V.write_slot_raw(np, nkbase + idx * 8, b, c)
+      copy_slots(np, nkbase + (idx + 1) * 8, p0, kbase + idx * 8, cnt - idx)
+      return false, nr, 0, 0, 0, added
+    end
+
+    -- Internal split
+    let ch = grow.i32 (cnt + 2)
+    let sep_lo = grow.i32 (cnt + 1)
+    let sep_hi = grow.i32 (cnt + 1)
+    var i = 0
+    for i < idx do ch[i] = r_i32(p0, 8 + i * 8); i = i + 1 end
+    ch[idx] = a
+    ch[idx + 1] = d
+    i = idx + 1
+    for i <= cnt do ch[i + 1] = r_i32(p0, 8 + i * 8); i = i + 1 end
+    i = 0
+    for i < idx do
+      sep_lo[i] = r_i32(p0, kbase + i * 8)
+      sep_hi[i] = r_i32(p0, kbase + i * 8 + 4)
+      i = i + 1
+    end
+    sep_lo[idx] = b
+    sep_hi[idx] = c
+    i = idx
+    for i < cnt do
+      sep_lo[i + 1] = r_i32(p0, kbase + i * 8)
+      sep_hi[i + 1] = r_i32(p0, kbase + i * 8 + 4)
+      i = i + 1
+    end
+    let left_int = make_int(h, ch, sep_lo, sep_hi, 0, 0, BT_HALF)
+    let right_int = make_int(h, ch, sep_lo, sep_hi, BT_HALF + 1, BT_HALF + 1, cnt - BT_HALF)
+    return true, left_int, sep_lo[BT_HALF], sep_hi[BT_HALF], right_int, added
+  end
+
+  fun bt_put_raw(h, root, key, vlo, vhi) =
+    if root == 0 then
+      let klo, khi = V.pack_val_raw(h, key)
+      let nr = alloc_bt_node(h, SUB_BT_LEAF, 2)
+      let np = H.ref_ptr(h, nr)
+      V.write_slot_raw(np, 8, klo, khi)
+      V.write_slot_raw(np, 16, vlo, vhi)
+      return nr, true
+    end
+    let split, a, b, c, d, added = bt_put_node(h, root, key, vlo, vhi)
+    if not split then return a, added end
+    let nr = alloc_bt_node(h, SUB_BT_INT, 3)
+    let np = H.ref_ptr(h, nr)
+    V.write_slot_ref(np, 8, a)
+    V.write_slot_ref(np, 16, d)
+    V.write_slot_raw(np, 24, b, c)
+    return nr, added
+  end
+
+  fun bt_put(h, root, key, val) =
+    let vlo, vhi = V.pack_val_raw(h, val)
+    bt_put_raw(h, root, key, vlo, vhi)
+  end
+
+  fun bt_put_ref(h, root, key, r: int) =
+    if r == 0 then
+      let nr, ad = bt_put_raw(h, root, key, 0, V.TAG_NIL)
+      return nr, ad
+    end
+    bt_put_raw(h, root, key, r, TAG_REF)
+  end
+
+  -- ── Delete with Full Sibling Borrow & Merge Rebalancing ───────────────────
+  fun int_remove_child_and_sep(p, cnt, ch_rm, sep_rm) =
+    let kbase = 8 + (cnt + 1) * 8
+    let nkbase = 8 + cnt * 8
+    if ch_rm < cnt then
+      memmove(ptr_add(p, 8 + ch_rm * 8), ptr_add(p, 8 + (ch_rm + 1) * 8), (cnt - ch_rm) * 8)
+    end
+    if sep_rm > 0 then
+      memmove(ptr_add(p, nkbase), ptr_add(p, kbase), sep_rm * 8)
+    end
+    if sep_rm < cnt - 1 then
+      memmove(ptr_add(p, nkbase + sep_rm * 8), ptr_add(p, kbase + (sep_rm + 1) * 8), (cnt - 1 - sep_rm) * 8)
+    end
+    w_i32(p, 4, (cnt - 1) * 2 + 1)
+  end
+
+  fun rebalance_child(h, parent, idx, child) =
+    -- Parent is guaranteed mutable (`parent < 0`)
+    let pp = H.ref_ptr(h, parent)
+    let cnt = (r_i32(pp, 4) - 1) >> 1
+    let kbase = 8 + (cnt + 1) * 8
+    let cp0 = H.ref_ptr(h, child)
+    let csub = r_i32(cp0, 0) & 255
+    let clen = r_i32(cp0, 4)
+    let ccnt = if csub == SUB_BT_LEAF then clen >> 1 else (clen - 1) >> 1 end
+    if ccnt >= BT_MIN then
+      V.write_slot_ref(pp, 8 + idx * 8, child)
+      return parent
+    end
+
+    if csub == SUB_BT_LEAF then
+      -- 1. Try borrow from left leaf sibling
+      if idx > 0 then
+        let lref = r_i32(pp, 8 + (idx - 1) * 8)
+        let lcnt = r_i32(H.ref_ptr(h, lref), 4) >> 1
+        if lcnt > BT_MIN then
+          let lm = cow_bt_node(h, lref)
+          let cm = cow_bt_node(h, child)
+          let lp = H.ref_ptr(h, lm)
+          let cp = H.ref_ptr(h, cm)
+          let loff = 8 + (lcnt - 1) * 16
+          let klo = r_i32(lp, loff); let khi = r_i32(lp, loff + 4)
+          let vlo = r_i32(lp, loff + 8); let vhi = r_i32(lp, loff + 12)
+          w_i32(lp, 4, (lcnt - 1) * 2)
+          if ccnt > 0 then
+            memmove(ptr_add(cp, 24), ptr_add(cp, 8), ccnt * 16)
+          end
+          V.write_slot_raw(cp, 8, klo, khi)
+          V.write_slot_raw(cp, 16, vlo, vhi)
+          w_i32(cp, 4, (ccnt + 1) * 2)
+          V.write_slot_ref(pp, 8 + (idx - 1) * 8, lm)
+          V.write_slot_ref(pp, 8 + idx * 8, cm)
+          V.write_slot_raw(pp, kbase + (idx - 1) * 8, klo, khi)
+          return parent
+        end
+      end
+      -- 2. Try borrow from right leaf sibling
+      if idx < cnt then
+        let rref = r_i32(pp, 8 + (idx + 1) * 8)
+        let rcnt = r_i32(H.ref_ptr(h, rref), 4) >> 1
+        if rcnt > BT_MIN then
+          let rm = cow_bt_node(h, rref)
+          let cm = cow_bt_node(h, child)
+          let rp = H.ref_ptr(h, rm)
+          let cp = H.ref_ptr(h, cm)
+          let klo = r_i32(rp, 8); let khi = r_i32(rp, 12)
+          let vlo = r_i32(rp, 16); let vhi = r_i32(rp, 20)
+          memmove(ptr_add(rp, 8), ptr_add(rp, 24), (rcnt - 1) * 16)
+          w_i32(rp, 4, (rcnt - 1) * 2)
+          let coff = 8 + ccnt * 16
+          V.write_slot_raw(cp, coff, klo, khi)
+          V.write_slot_raw(cp, coff + 8, vlo, vhi)
+          w_i32(cp, 4, (ccnt + 1) * 2)
+          V.write_slot_ref(pp, 8 + idx * 8, cm)
+          V.write_slot_ref(pp, 8 + (idx + 1) * 8, rm)
+          V.write_slot_raw(pp, kbase + idx * 8, r_i32(rp, 8), r_i32(rp, 12))
+          return parent
+        end
+      end
+      -- 3. Merge leaf with left (or right if idx == 0)
+      if idx > 0 then
+        let lref = r_i32(pp, 8 + (idx - 1) * 8)
+        let lm = cow_bt_node(h, lref)
+        let lp = H.ref_ptr(h, lm)
+        let lcnt = r_i32(lp, 4) >> 1
+        copy_slots(lp, 8 + lcnt * 16, cp0, 8, ccnt * 2)
+        w_i32(lp, 4, (lcnt + ccnt) * 2)
+        V.write_slot_ref(pp, 8 + (idx - 1) * 8, lm)
+        int_remove_child_and_sep(pp, cnt, idx, idx - 1)
+        return parent
+      else
+        let rref = r_i32(pp, 8 + 8)
+        let rp0 = H.ref_ptr(h, rref)
+        let rcnt = r_i32(rp0, 4) >> 1
+        let cm = cow_bt_node(h, child)
+        let cp = H.ref_ptr(h, cm)
+        copy_slots(cp, 8 + ccnt * 16, rp0, 8, rcnt * 2)
+        w_i32(cp, 4, (ccnt + rcnt) * 2)
+        V.write_slot_ref(pp, 8, cm)
+        int_remove_child_and_sep(pp, cnt, 1, 0)
+        return parent
+      end
+    end
+
+    -- Internal node rebalancing
+    -- 1. Try borrow from left internal sibling
+    if idx > 0 then
+      let lref = r_i32(pp, 8 + (idx - 1) * 8)
+      let lcnt = (r_i32(H.ref_ptr(h, lref), 4) - 1) >> 1
+      if lcnt > BT_MIN then
+        let lm = cow_bt_node(h, lref)
+        let cm = cow_bt_node(h, child)
+        let lp = H.ref_ptr(h, lm)
+        let cp = H.ref_ptr(h, cm)
+        let lkbase = 8 + (lcnt + 1) * 8
+        let move_ch = r_i32(lp, 8 + lcnt * 8)
+        let up_lo = r_i32(lp, lkbase + (lcnt - 1) * 8)
+        let up_hi = r_i32(lp, lkbase + (lcnt - 1) * 8 + 4)
+        -- Shrink left internal node: shift its keys left by 1 slot (since child count shrinks by 1)
+        let nlkbase = 8 + lcnt * 8
+        if lcnt - 1 > 0 then
+          memmove(ptr_add(lp, nlkbase), ptr_add(lp, lkbase), (lcnt - 1) * 8)
+        end
+        w_i32(lp, 4, (lcnt - 1) * 2 + 1)
+        -- Grow `cm` at front: pull down `sep[idx - 1]`, prepend `move_ch`
+        let ckbase = 8 + (ccnt + 1) * 8
+        let nckbase = 8 + (ccnt + 2) * 8
+        if ccnt > 0 then
+          memmove(ptr_add(cp, nckbase + 8), ptr_add(cp, ckbase), ccnt * 8)
+        end
+        V.write_slot_raw(cp, nckbase, r_i32(pp, kbase + (idx - 1) * 8), r_i32(pp, kbase + (idx - 1) * 8 + 4))
+        memmove(ptr_add(cp, 16), ptr_add(cp, 8), (ccnt + 1) * 8)
+        V.write_slot_ref(cp, 8, move_ch)
+        w_i32(cp, 4, (ccnt + 1) * 2 + 1)
+        V.write_slot_ref(pp, 8 + (idx - 1) * 8, lm)
+        V.write_slot_ref(pp, 8 + idx * 8, cm)
+        V.write_slot_raw(pp, kbase + (idx - 1) * 8, up_lo, up_hi)
+        return parent
+      end
+    end
+    -- 2. Try borrow from right internal sibling
+    if idx < cnt then
+      let rref = r_i32(pp, 8 + (idx + 1) * 8)
+      let rcnt = (r_i32(H.ref_ptr(h, rref), 4) - 1) >> 1
+      if rcnt > BT_MIN then
+        let rm = cow_bt_node(h, rref)
+        let cm = cow_bt_node(h, child)
+        let rp = H.ref_ptr(h, rm)
+        let cp = H.ref_ptr(h, cm)
+        let rkbase = 8 + (rcnt + 1) * 8
+        let move_ch = r_i32(rp, 8)
+        let up_lo = r_i32(rp, rkbase)
+        let up_hi = r_i32(rp, rkbase + 4)
+        -- Shrink right internal node
+        memmove(ptr_add(rp, 8), ptr_add(rp, 16), rcnt * 8)
+        let nrkbase = 8 + rcnt * 8
+        if rcnt - 1 > 0 then
+          memmove(ptr_add(rp, nrkbase), ptr_add(rp, rkbase + 8), (rcnt - 1) * 8)
+        end
+        w_i32(rp, 4, (rcnt - 1) * 2 + 1)
+        -- Append `move_ch` and pulled-down `sep[idx]` to `cm`
+        let ckbase = 8 + (ccnt + 1) * 8
+        let nckbase = 8 + (ccnt + 2) * 8
+        if ccnt > 0 then
+          memmove(ptr_add(cp, nckbase), ptr_add(cp, ckbase), ccnt * 8)
+        end
+        V.write_slot_raw(cp, nckbase + ccnt * 8, r_i32(pp, kbase + idx * 8), r_i32(pp, kbase + idx * 8 + 4))
+        V.write_slot_ref(cp, 8 + (ccnt + 1) * 8, move_ch)
+        w_i32(cp, 4, (ccnt + 1) * 2 + 1)
+        V.write_slot_ref(pp, 8 + idx * 8, cm)
+        V.write_slot_ref(pp, 8 + (idx + 1) * 8, rm)
+        V.write_slot_raw(pp, kbase + idx * 8, up_lo, up_hi)
+        return parent
+      end
+    end
+    -- 3. Merge two internal siblings pulling down separator between them
+    let left_idx = if idx > 0 then idx - 1 else 0 end
+    let lref = r_i32(pp, 8 + left_idx * 8)
+    let rref = r_i32(pp, 8 + (left_idx + 1) * 8)
+    let lp = H.ref_ptr(h, lref)
+    let rp = H.ref_ptr(h, rref)
+    let lcnt = (r_i32(lp, 4) - 1) >> 1
+    let rcnt = (r_i32(rp, 4) - 1) >> 1
+    let ncnt = lcnt + 1 + rcnt
+    let mref = alloc_bt_node(h, SUB_BT_INT, ncnt * 2 + 1)
+    let mp = H.ref_ptr(h, mref)
+    -- Children: left's (lcnt+1) then right's (rcnt+1)
+    copy_slots(mp, 8, lp, 8, lcnt + 1)
+    copy_slots(mp, 8 + (lcnt + 1) * 8, rp, 8, rcnt + 1)
+    -- Separators: left's lcnt, pulled-down sep[left_idx], right's rcnt
+    let mkbase = 8 + (ncnt + 1) * 8
+    copy_slots(mp, mkbase, lp, 8 + (lcnt + 1) * 8, lcnt)
+    V.write_slot_raw(mp, mkbase + lcnt * 8, r_i32(pp, kbase + left_idx * 8), r_i32(pp, kbase + left_idx * 8 + 4))
+    copy_slots(mp, mkbase + (lcnt + 1) * 8, rp, 8 + (rcnt + 1) * 8, rcnt)
+    V.write_slot_ref(pp, 8 + left_idx * 8, mref)
+    int_remove_child_and_sep(pp, cnt, left_idx + 1, left_idx)
+    parent
+  end
+
+  fun bt_del_node(h, node, key) =
+    if node == 0 then return 0, false end
+    let p0 = H.ref_ptr(h, node)
+    let sub = r_i32(p0, 0) & 255
+    let len = r_i32(p0, 4)
+    if sub == SUB_BT_LEAF then
+      let cnt = len >> 1
+      let pos, eq = leaf_find(h, p0, cnt, key)
+      if not eq then return node, false end
+      if cnt == 1 then return 0, true end
+      if node < 0 then
+        if pos < cnt - 1 then
+          memmove(ptr_add(p0, 8 + pos * 16), ptr_add(p0, 8 + (pos + 1) * 16), (cnt - 1 - pos) * 16)
+        end
+        w_i32(p0, 4, (cnt - 1) * 2)
+        return node, true
+      end
+      let nr = alloc_bt_node(h, SUB_BT_LEAF, (cnt - 1) * 2)
+      let np = H.ref_ptr(h, nr)
+      copy_slots(np, 8, p0, 8, pos * 2)
+      copy_slots(np, 8 + pos * 16, p0, 8 + (pos + 1) * 16, (cnt - 1 - pos) * 2)
+      return nr, true
+    end
+
+    let cnt = (len - 1) >> 1
+    let idx = int_child_idx(h, p0, cnt, key)
+    let child = r_i32(p0, 8 + idx * 8)
+    let cnode, deleted = bt_del_node(h, child, key)
+    if not deleted then return node, false end
+
+    if cnode == 0 then
+      -- Child became completely empty (only possible if child had 1 key before merge)
+      if cnt == 1 then
+        return r_i32(p0, 8 + (1 - idx) * 8), true
+      end
+      let pm = cow_bt_node(h, node)
+      let pp = H.ref_ptr(h, pm)
+      let sep_rm = if idx == 0 then 0 else idx - 1 end
+      int_remove_child_and_sep(pp, cnt, idx, sep_rm)
+      return pm, true
+    end
+
+    -- Check if child needs rebalancing (< BT_MIN)
+    let cp = H.ref_ptr(h, cnode)
+    let csub = r_i32(cp, 0) & 255
+    let clen = r_i32(cp, 4)
+    let ccnt = if csub == SUB_BT_LEAF then clen >> 1 else (clen - 1) >> 1 end
+    if ccnt >= BT_MIN then
+      if cnode == child then return node, true end
+      let pm = cow_bt_node(h, node)
+      V.write_slot_ref(H.ref_ptr(h, pm), 8 + idx * 8, cnode)
+      return pm, true
+    end
+
+    let pm = cow_bt_node(h, node)
+    let res = rebalance_child(h, pm, idx, cnode)
+    return res, true
+  end
+
+  fun bt_del(h, root, key) =
+    let nr, deleted = bt_del_node(h, root, key)
+    if not deleted or nr == 0 then return nr, deleted end
+    -- Collapse root if it is an internal node with 0 separators (1 remaining child)
+    let p = H.ref_ptr(h, nr)
+    if (r_i32(p, 0) & 255) == SUB_BT_INT and r_i32(p, 4) == 1 then
+      return r_i32(p, 8), true
+    end
+    return nr, true
+  end
+
+  -- ── Forward & Reverse Pull Cursor Engine ──────────────────────────────────
+  -- `mode`: 0 = (k, v), 1 = k, 2 = v, 3 = (k, ref), 4 = ref
+  fun bt_cursor_init_fwd(h, root, lo, pfx) =
+    let nodes = grow.i32 16
+    let idxs = grow.i32 16
+    var top = -1
+    var cur = 0 + root
+    let seek = if lo != nil then lo else if pfx != nil then pfx else nil end end
+    var leaf = 0
+    var lp = B.NULL_P
+    var cnt = 0
+    var pos = 0
+    for cur != 0 do
+      let p = H.ref_ptr(h, cur)
+      let sub = r_i32(p, 0) & 255
+      let len = r_i32(p, 4)
+      if sub == SUB_BT_LEAF then
+        cnt = len >> 1
+        if seek != nil then
+          let p0, _ = leaf_find(h, p, cnt, seek)
+          pos = p0
+        else
+          pos = 0
+        end
+        leaf = cur
+        lp = p
+        cur = 0
+      else
+        let icnt = (len - 1) >> 1
+        let idx = if seek != nil then int_child_idx(h, p, icnt, seek) else 0 end
+        top = top + 1
+        nodes[top] = cur
+        idxs[top] = idx
+        cur = r_i32(p, 8 + idx * 8)
+      end
+    end
+    return nodes, idxs, top, leaf, lp, cnt, pos
+  end
+
+  fun bt_cursor_init_rev(h, root, hi) =
+    let nodes = grow.i32 16
+    let idxs = grow.i32 16
+    var top = -1
+    var cur = 0 + root
+    var leaf = 0
+    var lp = B.NULL_P
+    var cnt = 0
+    var pos = -1
+    for cur != 0 do
+      let p = H.ref_ptr(h, cur)
+      let sub = r_i32(p, 0) & 255
+      let len = r_i32(p, 4)
+      if sub == SUB_BT_LEAF then
+        cnt = len >> 1
+        if hi != nil then
+          let p0, eq = leaf_find(h, p, cnt, hi)
+          pos = if eq then p0 else p0 - 1 end
+        else
+          pos = cnt - 1
+        end
+        leaf = cur
+        lp = p
+        cur = 0
+      else
+        let icnt = (len - 1) >> 1
+        let idx = if hi != nil then int_child_idx(h, p, icnt, hi) else icnt end
+        top = top + 1
+        nodes[top] = cur
+        idxs[top] = idx
+        cur = r_i32(p, 8 + idx * 8)
+      end
+    end
+    return nodes, idxs, top, leaf, lp, cnt, pos
+  end
+
+  fun bt_advance_leaf_fwd(h, nodes, idxs, top_in) =
+    var top = top_in
+    for top >= 0 do
+      let ip = H.ref_ptr(h, nodes[top])
+      let icnt = (r_i32(ip, 4) - 1) >> 1
+      let next_idx = idxs[top] + 1
+      if next_idx <= icnt then
+        idxs[top] = next_idx
+        var c = r_i32(ip, 8 + next_idx * 8)
+        for true do
+          let cp = H.ref_ptr(h, c)
+          if (r_i32(cp, 0) & 255) == SUB_BT_LEAF then
+            return true, top, c, cp, r_i32(cp, 4) >> 1
+          end
+          top = top + 1
+          nodes[top] = c
+          idxs[top] = 0
+          c = r_i32(cp, 8)
+        end
+      else
+        top = top - 1
+      end
+    end
+    return false, -1, 0, B.NULL_P, 0
+  end
+
+  fun bt_advance_leaf_rev(h, nodes, idxs, top_in) =
+    var top = top_in
+    for top >= 0 do
+      let ip = H.ref_ptr(h, nodes[top])
+      let prev_idx = idxs[top] - 1
+      if prev_idx >= 0 then
+        idxs[top] = prev_idx
+        var c = r_i32(ip, 8 + prev_idx * 8)
+        for true do
+          let cp = H.ref_ptr(h, c)
+          let len = r_i32(cp, 4)
+          if (r_i32(cp, 0) & 255) == SUB_BT_LEAF then
+            return true, top, c, cp, len >> 1
+          end
+          let icnt = (len - 1) >> 1
+          top = top + 1
+          nodes[top] = c
+          idxs[top] = icnt
+          c = r_i32(cp, 8 + icnt * 8)
+        end
+      else
+        top = top - 1
+      end
+    end
+    return false, -1, 0, B.NULL_P, 0
+  end
+
+  fun read_val_or_ref(h, p, off, as_ref) =
+    if as_ref then return V.slot_ref(p, off) end
+    V.read_slot_val(h, p, off)
+  end
+
+  fun bt_make_pull(h, root, lo, hi, pfx, mode, is_rev) =
+    let is_pair = mode == 0 or mode == 3
+    if root == 0 then
+      if is_pair then return fun () do return false, nil, nil end end
+      return fun () do return false, nil end
+    end
+
+    if not is_rev then
+      let nodes, idxs, top0, _, p0, cnt0, i0 = bt_cursor_init_fwd(h, root, lo, pfx)
+      var top = top0
+      var cur_p = p0
+      var cur_cnt = cnt0
+      var cur_i = i0
+      let as_ref = mode == 3 or mode == 4
+      if is_pair then
+        return fun () do
+          for cur_i >= cur_cnt do
+            let ok, ntop, _, np, ncnt = bt_advance_leaf_fwd(h, nodes, idxs, top)
+            if not ok then cur_cnt = 0; top = -1; return false, nil, nil end
+            top = ntop; cur_p = np; cur_cnt = ncnt; cur_i = 0
+          end
+          let off = 8 + cur_i * 16
+          if hi != nil and V.cmp_key_slot(h, hi, cur_p, off) < 0 then
+            cur_i = cur_cnt; top = -1; return false, nil, nil
+          end
+          if pfx != nil and not V.has_prefix_slot(h, pfx, cur_p, off) then
+            cur_i = cur_cnt; top = -1; return false, nil, nil
+          end
+          cur_i = cur_i + 1
+          return true, V.read_slot_val(h, cur_p, off), read_val_or_ref(h, cur_p, off + 8, as_ref)
+        end
+      end
+      return fun () do
+        for cur_i >= cur_cnt do
+          let ok, ntop, _, np, ncnt = bt_advance_leaf_fwd(h, nodes, idxs, top)
+          if not ok then cur_cnt = 0; top = -1; return false, nil end
+          top = ntop; cur_p = np; cur_cnt = ncnt; cur_i = 0
+        end
+        let off = 8 + cur_i * 16
+        if hi != nil and V.cmp_key_slot(h, hi, cur_p, off) < 0 then
+          cur_i = cur_cnt; top = -1; return false, nil
+        end
+        if pfx != nil and not V.has_prefix_slot(h, pfx, cur_p, off) then
+          cur_i = cur_cnt; top = -1; return false, nil
+        end
+        cur_i = cur_i + 1
+        if mode == 1 then return true, V.read_slot_val(h, cur_p, off) end
+        return true, read_val_or_ref(h, cur_p, off + 8, as_ref)
+      end
+    end
+
+    -- Reverse cursor (`hi` down to `lo`)
+    let nodes, idxs, top0, _, p0, cnt0, i0 = bt_cursor_init_rev(h, root, hi)
+    var top = top0
+    var cur_p = p0
+    var cur_i = i0
+    let as_ref = mode == 3 or mode == 4
+    if is_pair then
+      return fun () do
+        for cur_i < 0 do
+          let ok, ntop, _, np, ncnt = bt_advance_leaf_rev(h, nodes, idxs, top)
+          if not ok then cur_i = -1; top = -1; return false, nil, nil end
+          top = ntop; cur_p = np; cur_i = ncnt - 1
+        end
+        let off = 8 + cur_i * 16
+        if lo != nil and V.cmp_key_slot(h, lo, cur_p, off) > 0 then
+          cur_i = -1; top = -1; return false, nil, nil
+        end
+        if pfx != nil and not V.has_prefix_slot(h, pfx, cur_p, off) then
+          -- In reverse mode, skip entries > pfx until hitting pfx, then stop once below pfx
+          if V.cmp_key_slot(h, pfx, cur_p, off) > 0 then
+            cur_i = -1; top = -1; return false, nil, nil
+          end
+          -- Keep stepping down into prefix range
+          for true do
+            cur_i = cur_i - 1
+            for cur_i < 0 do
+              let ok, ntop, _, np, ncnt = bt_advance_leaf_rev(h, nodes, idxs, top)
+              if not ok then cur_i = -1; top = -1; return false, nil, nil end
+              top = ntop; cur_p = np; cur_i = ncnt - 1
+            end
+            let off2 = 8 + cur_i * 16
+            if lo != nil and V.cmp_key_slot(h, lo, cur_p, off2) > 0 then
+              cur_i = -1; top = -1; return false, nil, nil
+            end
+            if V.has_prefix_slot(h, pfx, cur_p, off2) then
+              cur_i = cur_i - 1
+              return true, V.read_slot_val(h, cur_p, off2), read_val_or_ref(h, cur_p, off2 + 8, as_ref)
+            end
+            if V.cmp_key_slot(h, pfx, cur_p, off2) > 0 then
+              cur_i = -1; top = -1; return false, nil, nil
+            end
+          end
+        end
+        cur_i = cur_i - 1
+        return true, V.read_slot_val(h, cur_p, off), read_val_or_ref(h, cur_p, off + 8, as_ref)
+      end
+    end
+    fun () do
+      for cur_i < 0 do
+        let ok, ntop, _, np, ncnt = bt_advance_leaf_rev(h, nodes, idxs, top)
+        if not ok then cur_i = -1; top = -1; return false, nil end
+        top = ntop; cur_p = np; cur_i = ncnt - 1
+      end
+      let off = 8 + cur_i * 16
+      if lo != nil and V.cmp_key_slot(h, lo, cur_p, off) > 0 then
+        cur_i = -1; top = -1; return false, nil
+      end
+      if pfx != nil and not V.has_prefix_slot(h, pfx, cur_p, off) then
+        if V.cmp_key_slot(h, pfx, cur_p, off) > 0 then
+          cur_i = -1; top = -1; return false, nil
+        end
+        for true do
+          cur_i = cur_i - 1
+          for cur_i < 0 do
+            let ok, ntop, _, np, ncnt = bt_advance_leaf_rev(h, nodes, idxs, top)
+            if not ok then cur_i = -1; top = -1; return false, nil end
+            top = ntop; cur_p = np; cur_i = ncnt - 1
+          end
+          let off2 = 8 + cur_i * 16
+          if lo != nil and V.cmp_key_slot(h, lo, cur_p, off2) > 0 then
+            cur_i = -1; top = -1; return false, nil
+          end
+          if V.has_prefix_slot(h, pfx, cur_p, off2) then
+            cur_i = cur_i - 1
+            if mode == 1 then return true, V.read_slot_val(h, cur_p, off2) end
+            return true, read_val_or_ref(h, cur_p, off2 + 8, as_ref)
+          end
+          if V.cmp_key_slot(h, pfx, cur_p, off2) > 0 then
+            cur_i = -1; top = -1; return false, nil
+          end
+        end
+      end
+      cur_i = cur_i - 1
+      if mode == 1 then return true, V.read_slot_val(h, cur_p, off) end
+      return true, read_val_or_ref(h, cur_p, off + 8, as_ref)
+    end
+  end
+
+  -- Direct `@iter` step closure: yields `nil, k, v` (or `nil, x`) and returns 0 values at end.
+  -- Eliminates the 2-closure wrapper overhead on `for ... in ...` over raw cursors & trees.
+  fun bt_make_step(h, root, lo, hi, pfx, mode, is_rev) =
+    if root == 0 then return fun _ do end end
+    let as_ref = mode == 3 or mode == 4
+    let is_pair = mode == 0 or mode == 3
+
+    if not is_rev then
+      let nodes, idxs, top0, _, p0, cnt0, i0 = bt_cursor_init_fwd(h, root, lo, pfx)
+      var top = top0
+      var cur_p = p0
+      var cur_cnt = cnt0
+      var cur_i = i0
+      -- Fast unbounded forward scan (no per-row hi/pfx checks!)
+      if hi == nil and pfx == nil then
+        if mode == 4 then
+          return fun _ do
+            for cur_i >= cur_cnt do
+              let ok, ntop, _, np, ncnt = bt_advance_leaf_fwd(h, nodes, idxs, top)
+              if not ok then cur_cnt = 0; top = -1; return end
+              top = ntop; cur_p = np; cur_cnt = ncnt; cur_i = 0
+            end
+            let off = 8 + cur_i * 16
+            cur_i = cur_i + 1
+            return nil, V.slot_ref(cur_p, off + 8)
+          end
+        end
+        if mode == 3 then
+          return fun _ do
+            for cur_i >= cur_cnt do
+              let ok, ntop, _, np, ncnt = bt_advance_leaf_fwd(h, nodes, idxs, top)
+              if not ok then cur_cnt = 0; top = -1; return end
+              top = ntop; cur_p = np; cur_cnt = ncnt; cur_i = 0
+            end
+            let off = 8 + cur_i * 16
+            cur_i = cur_i + 1
+            return nil, V.read_slot_val(h, cur_p, off), V.slot_ref(cur_p, off + 8)
+          end
+        end
+        if mode == 0 then
+          return fun _ do
+            for cur_i >= cur_cnt do
+              let ok, ntop, _, np, ncnt = bt_advance_leaf_fwd(h, nodes, idxs, top)
+              if not ok then cur_cnt = 0; top = -1; return end
+              top = ntop; cur_p = np; cur_cnt = ncnt; cur_i = 0
+            end
+            let off = 8 + cur_i * 16
+            cur_i = cur_i + 1
+            return nil, V.read_slot_val(h, cur_p, off), V.read_slot_val(h, cur_p, off + 8)
+          end
+        end
+        return fun _ do
+          for cur_i >= cur_cnt do
+            let ok, ntop, _, np, ncnt = bt_advance_leaf_fwd(h, nodes, idxs, top)
+            if not ok then cur_cnt = 0; top = -1; return end
+            top = ntop; cur_p = np; cur_cnt = ncnt; cur_i = 0
+          end
+          let off = 8 + cur_i * 16
+          cur_i = cur_i + 1
+          if mode == 1 then return nil, V.read_slot_val(h, cur_p, off) end
+          return nil, V.read_slot_val(h, cur_p, off + 8)
+        end
+      end
+
+      -- Bounded forward scan (`hi != nil` or `pfx != nil`)
+      if is_pair then
+        return fun _ do
+          for cur_i >= cur_cnt do
+            let ok, ntop, _, np, ncnt = bt_advance_leaf_fwd(h, nodes, idxs, top)
+            if not ok then cur_cnt = 0; top = -1; return end
+            top = ntop; cur_p = np; cur_cnt = ncnt; cur_i = 0
+          end
+          let off = 8 + cur_i * 16
+          if hi != nil and V.cmp_key_slot(h, hi, cur_p, off) < 0 then
+            cur_i = cur_cnt; top = -1; return
+          end
+          if pfx != nil and not V.has_prefix_slot(h, pfx, cur_p, off) then
+            cur_i = cur_cnt; top = -1; return
+          end
+          cur_i = cur_i + 1
+          return nil, V.read_slot_val(h, cur_p, off), read_val_or_ref(h, cur_p, off + 8, as_ref)
+        end
+      end
+      return fun _ do
+        for cur_i >= cur_cnt do
+          let ok, ntop, _, np, ncnt = bt_advance_leaf_fwd(h, nodes, idxs, top)
+          if not ok then cur_cnt = 0; top = -1; return end
+          top = ntop; cur_p = np; cur_cnt = ncnt; cur_i = 0
+        end
+        let off = 8 + cur_i * 16
+        if hi != nil and V.cmp_key_slot(h, hi, cur_p, off) < 0 then
+          cur_i = cur_cnt; top = -1; return
+        end
+        if pfx != nil and not V.has_prefix_slot(h, pfx, cur_p, off) then
+          cur_i = cur_cnt; top = -1; return
+        end
+        cur_i = cur_i + 1
+        if mode == 1 then return nil, V.read_slot_val(h, cur_p, off) end
+        return nil, read_val_or_ref(h, cur_p, off + 8, as_ref)
+      end
+    end
+
+    -- Reverse direct step closure
+    let nodes, idxs, top0, _, p0, _, i0 = bt_cursor_init_rev(h, root, hi)
+    var top = top0
+    var cur_p = p0
+    var cur_i = i0
+    if is_pair then
+      return fun _ do
+        for cur_i < 0 do
+          let ok, ntop, _, np, ncnt = bt_advance_leaf_rev(h, nodes, idxs, top)
+          if not ok then cur_i = -1; top = -1; return end
+          top = ntop; cur_p = np; cur_i = ncnt - 1
+        end
+        let off = 8 + cur_i * 16
+        if lo != nil and V.cmp_key_slot(h, lo, cur_p, off) > 0 then
+          cur_i = -1; top = -1; return
+        end
+        if pfx != nil and not V.has_prefix_slot(h, pfx, cur_p, off) then
+          if V.cmp_key_slot(h, pfx, cur_p, off) > 0 then cur_i = -1; top = -1; return end
+          for true do
+            cur_i = cur_i - 1
+            for cur_i < 0 do
+              let ok, ntop, _, np, ncnt = bt_advance_leaf_rev(h, nodes, idxs, top)
+              if not ok then cur_i = -1; top = -1; return end
+              top = ntop; cur_p = np; cur_i = ncnt - 1
+            end
+            let off2 = 8 + cur_i * 16
+            if lo != nil and V.cmp_key_slot(h, lo, cur_p, off2) > 0 then cur_i = -1; top = -1; return end
+            if V.has_prefix_slot(h, pfx, cur_p, off2) then
+              cur_i = cur_i - 1
+              return nil, V.read_slot_val(h, cur_p, off2), read_val_or_ref(h, cur_p, off2 + 8, as_ref)
+            end
+            if V.cmp_key_slot(h, pfx, cur_p, off2) > 0 then cur_i = -1; top = -1; return end
+          end
+        end
+        cur_i = cur_i - 1
+        return nil, V.read_slot_val(h, cur_p, off), read_val_or_ref(h, cur_p, off + 8, as_ref)
+      end
+    end
+    fun _ do
+      for cur_i < 0 do
+        let ok, ntop, _, np, ncnt = bt_advance_leaf_rev(h, nodes, idxs, top)
+        if not ok then cur_i = -1; top = -1; return end
+        top = ntop; cur_p = np; cur_i = ncnt - 1
+      end
+      let off = 8 + cur_i * 16
+      if lo != nil and V.cmp_key_slot(h, lo, cur_p, off) > 0 then
+        cur_i = -1; top = -1; return
+      end
+      if pfx != nil and not V.has_prefix_slot(h, pfx, cur_p, off) then
+        if V.cmp_key_slot(h, pfx, cur_p, off) > 0 then cur_i = -1; top = -1; return end
+        for true do
+          cur_i = cur_i - 1
+          for cur_i < 0 do
+            let ok, ntop, _, np, ncnt = bt_advance_leaf_rev(h, nodes, idxs, top)
+            if not ok then cur_i = -1; top = -1; return end
+            top = ntop; cur_p = np; cur_i = ncnt - 1
+          end
+          let off2 = 8 + cur_i * 16
+          if lo != nil and V.cmp_key_slot(h, lo, cur_p, off2) > 0 then cur_i = -1; top = -1; return end
+          if V.has_prefix_slot(h, pfx, cur_p, off2) then
+            cur_i = cur_i - 1
+            if mode == 1 then return nil, V.read_slot_val(h, cur_p, off2) end
+            return nil, read_val_or_ref(h, cur_p, off2 + 8, as_ref)
+          end
+          if V.cmp_key_slot(h, pfx, cur_p, off2) > 0 then cur_i = -1; top = -1; return end
+        end
+      end
+      cur_i = cur_i - 1
+      if mode == 1 then return nil, V.read_slot_val(h, cur_p, off) end
+      return nil, read_val_or_ref(h, cur_p, off + 8, as_ref)
+    end
+  end
+
+  -- ── Pull Stream Prototypes (`Seq` and `Cursor`) ───────────────────────────
+  meta Seq = def
+    fun @iter self =
+      if self._step_fn != nil then return (self._step_fn) (), nil end
+      let next = (self._pull) ()
+      fun _ do
+        let ok, item = next ()
+        if ok then return nil, item end
+      end, nil
+    end
+
+    fun filter(self, pred) =
+      let mk = self._pull
+      Seq [
+        _pull = fun () do
+          let next = mk ()
+          fun () do
+            for true do
+              let ok, x = next ()
+              if not ok then return false, nil end
+              if pred x then return true, x end
+            end
+            return false, nil
+          end
+        end
+      ]
+    end
+
+    fun map(self, f) =
+      let mk = self._pull
+      Seq [
+        _pull = fun () do
+          let next = mk ()
+          fun () do
+            let ok, x = next ()
+            if ok then return true, f x end
+            return false, nil
+          end
+        end
+      ]
+    end
+
+    fun take(self, n: int) =
+      let mk = self._pull
+      Seq [
+        _pull = fun () do
+          let next = mk ()
+          var rem = n
+          fun () do
+            if rem <= 0 then return false, nil end
+            let ok, x = next ()
+            if not ok then return false, nil end
+            rem = rem - 1
+            return true, x
+          end
+        end
+      ]
+    end
+
+    fun drop(self, n: int) =
+      let mk = self._pull
+      Seq [
+        _pull = fun () do
+          let next = mk ()
+          var rem = n
+          var alive = true
+          fun () do
+            for rem > 0 and alive do
+              let ok, _ = next ()
+              if ok then rem = rem - 1 else alive = false end
+            end
+            if not alive then return false, nil end
+            next ()
+          end
+        end
+      ]
+    end
+
+    fun take_while(self, pred) =
+      let mk = self._pull
+      Seq [
+        _pull = fun () do
+          let next = mk ()
+          var done = false
+          fun () do
+            if done then return false, nil end
+            let ok, x = next ()
+            if ok and pred x then return true, x end
+            done = true
+            return false, nil
+          end
+        end
+      ]
+    end
+
+    fun fold(self, init) f =
+      var acc = init
+      for x in self do acc = f(acc, x) end
+      acc
+    end
+
+    fun count self =
+      var n = 0
+      for _ in self do n = n + 1 end
+      n
+    end
+
+    fun first self =
+      let next = (self._pull) ()
+      let ok, x = next ()
+      if ok then Found.Hit x else Found.Miss () end
+    end
+
+    fun collect self =
+      let out = grow ()
+      for x in self do out:push x end
+      out
+    end
+
+    fun pull self = (self._pull) ()
+  end
+
+  meta Cursor = def
+    fun @iter self =
+      if self._raw != nil then
+        let r = self._raw
+        return bt_make_step(r.h, r.root, r.lo, r.hi, r.pfx, r.mode, r.rev), nil
+      end
+      let next = (self._pull) ()
+      fun _ do
+        let ok, k, v = next ()
+        if ok then return nil, k, v end
+      end, nil
+    end
+
+    fun rev self =
+      if self._raw == nil then @.error "immdb: rev() must be applied to a raw tree cursor before combinators" end
+      let r = self._raw
+      let nr = not r.rev
+      Cursor [
+        _raw = [ ..r, rev = nr ],
+        _pull = fun () do bt_make_pull(r.h, r.root, r.lo, r.hi, r.pfx, r.mode, nr) end
+      ]
+    end
+
+    fun refs self =
+      if self._raw == nil then @.error "immdb: refs() must be applied to a raw tree cursor" end
+      let r = self._raw
+      Cursor [
+        _raw = [ ..r, mode = 3 ],
+        _pull = fun () do bt_make_pull(r.h, r.root, r.lo, r.hi, r.pfx, 3, r.rev) end
+      ]
+    end
+
+    fun filter(self, pred) =
+      let mk = self._pull
+      Cursor [
+        _raw = nil,
+        _pull = fun () do
+          let next = mk ()
+          fun () do
+            for true do
+              let ok, k, v = next ()
+              if not ok then return false, nil, nil end
+              if pred(k, v) then return true, k, v end
+            end
+            return false, nil, nil
+          end
+        end
+      ]
+    end
+
+    fun take(self, n: int) =
+      let mk = self._pull
+      Cursor [
+        _raw = nil,
+        _pull = fun () do
+          let next = mk ()
+          var rem = n
+          fun () do
+            if rem <= 0 then return false, nil, nil end
+            let ok, k, v = next ()
+            if not ok then return false, nil, nil end
+            rem = rem - 1
+            return true, k, v
+          end
+        end
+      ]
+    end
+
+    fun drop(self, n: int) =
+      let mk = self._pull
+      Cursor [
+        _raw = nil,
+        _pull = fun () do
+          let next = mk ()
+          var rem = n
+          var alive = true
+          fun () do
+            for rem > 0 and alive do
+              let ok, _, _ = next ()
+              if ok then rem = rem - 1 else alive = false end
+            end
+            if not alive then return false, nil, nil end
+            next ()
+          end
+        end
+      ]
+    end
+
+    fun take_while(self, pred) =
+      let mk = self._pull
+      Cursor [
+        _raw = nil,
+        _pull = fun () do
+          let next = mk ()
+          var done = false
+          fun () do
+            if done then return false, nil, nil end
+            let ok, k, v = next ()
+            if ok and pred(k, v) then return true, k, v end
+            done = true
+            return false, nil, nil
+          end
+        end
+      ]
+    end
+
+    fun map(self, f) =
+      let mk = self._pull
+      Seq [
+        _pull = fun () do
+          let next = mk ()
+          fun () do
+            let ok, k, v = next ()
+            if ok then return true, f(k, v) end
+            return false, nil
+          end
+        end
+      ]
+    end
+
+    fun keys self =
+      if self._raw != nil then
+        let r = self._raw
+        return Seq [
+          _step_fn = fun () do bt_make_step(r.h, r.root, r.lo, r.hi, r.pfx, 1, r.rev) end,
+          _pull = fun () do bt_make_pull(r.h, r.root, r.lo, r.hi, r.pfx, 1, r.rev) end
+        ]
+      end
+      let mk = self._pull
+      Seq [
+        _step_fn = nil,
+        _pull = fun () do
+          let next = mk ()
+          fun () do
+            let ok, k, _ = next ()
+            if ok then return true, k end
+            return false, nil
+          end
+        end
+      ]
+    end
+
+    fun values self =
+      if self._raw != nil then
+        let r = self._raw
+        let m = if r.mode == 3 then 4 else 2 end
+        return Seq [
+          _step_fn = fun () do bt_make_step(r.h, r.root, r.lo, r.hi, r.pfx, m, r.rev) end,
+          _pull = fun () do bt_make_pull(r.h, r.root, r.lo, r.hi, r.pfx, m, r.rev) end
+        ]
+      end
+      let mk = self._pull
+      Seq [
+        _step_fn = nil,
+        _pull = fun () do
+          let next = mk ()
+          fun () do
+            let ok, _, v = next ()
+            if ok then return true, v end
+            return false, nil
+          end
+        end
+      ]
+    end
+
+    fun fold(self, init) f =
+      var acc = init
+      for k, v in self do acc = f(acc, k, v) end
+      acc
+    end
+
+    fun count self =
+      var n = 0
+      for _, _ in self do n = n + 1 end
+      n
+    end
+
+    fun first self =
+      let next = (self._pull) ()
+      let ok, k, v = next ()
+      if ok then Found.Hit [ key = k, val = v ] else Found.Miss () end
+    end
+
+    fun collect self =
+      let out = grow ()
+      for k, v in self do out:push [ key = k, val = v ] end
+      out
+    end
+
+    fun pull self = (self._pull) ()
+  end
+
+  fun make_cursor(h, root, lo, hi, pfx) =
+    Cursor [
+      _raw = [ h = h, root = root, lo = lo, hi = hi, pfx = pfx, mode = 0, rev = false ],
+      _pull = fun () do bt_make_pull(h, root, lo, hi, pfx, 0, false) end
+    ]
+  end
+
+  -- ── O(changed) Structural-Sharing Diff (`bt_diff`) ────────────────────────
+  -- Skips identical subtree Refs (`na == nb`) in O(1) without descending!
+  fun bt_diff(h, root_a, root_b) =
+    let out = grow ()
+    if root_a == root_b then
+      return Seq [ _pull = fun () do fun () do return false, nil end end ]
+    end
+
+    -- Helper: push all entries in a single subtree as Added or Removed
+    fun emit_subtree(root, is_added) =
+      if root == 0 then return end
+      let next = bt_make_pull(h, root, nil, nil, nil, 0, false)
+      for true do
+        let ok, k, v = next ()
+        if not ok then return end
+        if is_added then out:push (DiffOp.Added [ key = k, val = v ])
+        else out:push (DiffOp.Removed [ key = k, val = v ]) end
+      end
+    end
+
+    -- Tree-aware lockstep stepper with O(1) subtree skip when `cur_node_a == cur_node_b`
+    fun make_stepper root =
+      let st = [ nodes = grow.i32 16, idxs = grow.i32 16, top = -1, leaf = 0, lp = B.NULL_P, cnt = 0, pos = 0, done = false ]
+      if root == 0 then st.done = true; return st end
+      st.top = 0
+      st.nodes[0] = root
+      st.idxs[0] = -1 -- -1 means node itself not yet expanded
+      st
+    end
+
+    fun step_to_leaf(st, skip_ref) =
+      for not st.done do
+        if st.leaf != 0 and st.pos < st.cnt then return true end
+        st.leaf = 0
+        if st.top < 0 then st.done = true; return false end
+        let cur = st.nodes[st.top]
+        let ci = st.idxs[st.top]
+        if ci == -1 then
+          if skip_ref != 0 and cur == skip_ref then
+            -- Identical subtree skipped!
+            st.top = st.top - 1
+            return false
+          end
+          let p = H.ref_ptr(h, cur)
+          let sub = r_i32(p, 0) & 255
+          let len = r_i32(p, 4)
+          if sub == SUB_BT_LEAF then
+            st.top = st.top - 1
+            st.leaf = cur
+            st.lp = p
+            st.cnt = len >> 1
+            st.pos = 0
+            if st.cnt > 0 then return true end
+          else
+            st.idxs[st.top] = 0
+            let ch0 = r_i32(p, 8)
+            st.top = st.top + 1
+            st.nodes[st.top] = ch0
+            st.idxs[st.top] = -1
+          end
+        else
+          let p = H.ref_ptr(h, cur)
+          let icnt = (r_i32(p, 4) - 1) >> 1
+          let ni = ci + 1
+          if ni <= icnt then
+            st.idxs[st.top] = ni
+            let ch = r_i32(p, 8 + ni * 8)
+            st.top = st.top + 1
+            st.nodes[st.top] = ch
+            st.idxs[st.top] = -1
+          else
+            st.top = st.top - 1
+          end
+        end
+      end
+      false
+    end
+
+    if root_a == 0 then
+      emit_subtree(root_b, true)
+    else if root_b == 0 then
+      emit_subtree(root_a, false)
+    else
+      let sa = make_stepper root_a
+      let sb = make_stepper root_b
+      for not sa.done or not sb.done do
+        -- O(1) subtree skip whenever both stacks sit at the same unexpanded node Ref!
+        if sa.leaf == 0 and sb.leaf == 0 and sa.top >= 0 and sb.top >= 0 and
+           sa.idxs[sa.top] == -1 and sb.idxs[sb.top] == -1 and
+           sa.nodes[sa.top] == sb.nodes[sb.top] then
+          sa.top = sa.top - 1
+          sb.top = sb.top - 1
+        else
+          let ha = step_to_leaf(sa, 0)
+          let hb = step_to_leaf(sb, 0)
+          if ha and hb then
+            -- O(1) identical leaf skip!
+            if sa.leaf == sb.leaf and sa.pos == 0 and sb.pos == 0 then
+              sa.pos = sa.cnt
+              sb.pos = sb.cnt
+            else
+              let oa = 8 + sa.pos * 16
+              let ob = 8 + sb.pos * 16
+              let c = V.cmp_slot_slot(h, sa.lp, oa, sb.lp, ob)
+              if c < 0 then
+                out:push (DiffOp.Removed [ key = V.read_slot_val(h, sa.lp, oa), val = V.read_slot_val(h, sa.lp, oa + 8) ])
+                sa.pos = sa.pos + 1
+              else if c > 0 then
+                out:push (DiffOp.Added [ key = V.read_slot_val(h, sb.lp, ob), val = V.read_slot_val(h, sb.lp, ob + 8) ])
+                sb.pos = sb.pos + 1
+              else
+                let valo = r_i32(sa.lp, oa + 8); let vahi = r_i32(sa.lp, oa + 12)
+                let vblo = r_i32(sb.lp, ob + 8); let vbhi = r_i32(sb.lp, ob + 12)
+                if valo != vblo or vahi != vbhi then
+                  let va = V.read_slot_val(h, sa.lp, oa + 8)
+                  let vb = V.read_slot_val(h, sb.lp, ob + 8)
+                  if va != vb then
+                    out:push (DiffOp.Changed [ key = V.read_slot_val(h, sa.lp, oa), old = va, new = vb ])
+                  end
+                end
+                sa.pos = sa.pos + 1
+                sb.pos = sb.pos + 1
+              end end
+            end
+          else if ha then
+            let oa = 8 + sa.pos * 16
+            out:push (DiffOp.Removed [ key = V.read_slot_val(h, sa.lp, oa), val = V.read_slot_val(h, sa.lp, oa + 8) ])
+            sa.pos = sa.pos + 1
+          else if hb then
+            let ob = 8 + sb.pos * 16
+            out:push (DiffOp.Added [ key = V.read_slot_val(h, sb.lp, ob), val = V.read_slot_val(h, sb.lp, ob + 8) ])
+            sb.pos = sb.pos + 1
+          end end end
+        end
+      end
+    end end
+
+    Seq [
+      _pull = fun () do
+        var idx = 0
+        fun () do
+          if idx < out.len then
+            let item = out[idx]
+            idx = idx + 1
+            return true, item
+          end
+          return false, nil
+        end
+      end
+    ]
+  end
+
+  fun bt_count(h, root) =
+    if root == 0 then return 0 end
+    var total = 0
+    let work = grow.i32 0
+    work:push root
+    for work.len > 0 do
+      let cur = grow.pop work
+      let p = H.ref_ptr(h, cur)
+      let sub = r_i32(p, 0) & 255
+      let len = r_i32(p, 4)
+      if sub == SUB_BT_LEAF then
+        total = total + (len >> 1)
+      else
+        let icnt = (len - 1) >> 1
+        var i = 0
+        for i <= icnt do
+          work:push (r_i32(p, 8 + i * 8))
+          i = i + 1
+        end
+      end
+    end
+    total
+  end
+
+  def
+    V = V
+    Found = Found
+    DiffOp = DiffOp
+    Seq = Seq
+    Cursor = Cursor
+    get = bt_get
+    get_ref = bt_get_ref
+    get_slot = bt_get_slot
+    put = bt_put
+    put_ref = bt_put_ref
+    put_raw = bt_put_raw
+    del = bt_del
+    cursor = make_cursor
+    step = bt_make_step
+    diff = bt_diff
+    count = bt_count
+  end
+end

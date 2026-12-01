@@ -1257,6 +1257,35 @@ c.unit bc_qasm = do
     nil
   end
 
+  -- Assemble the runtime prelude into the unit being begun: protos, data (immortal), and links, without
+  -- finishing a program. The caller drops the prelude's assembler-level names afterwards.
+  export fun asm_prelude(text: cstr): void =
+    scoped S0 S1:
+      var QParseCtx ctx = zero
+      ctx.t        = grow_on S1 QToks 256
+      ctx.ddecls   = grow_on S1 DataDecls 16
+      ctx.dsets    = grow_on S1 DataSets 16
+      ctx.set_lits = grow_on S1 QLits 16
+      ctx.gbs      = grow_on S1 GBinds 16
+      snprintf(ctx.entry_name, sizeof (ctx.entry_name), "main")
+      let first = parse_str(ref ctx, text)
+      let nfns = asm_nfns ()
+      for i in range(first, nfns) do asm_fn_make_proto i end
+      init_loaded_data (ref ctx)
+      if ctx.gbs.len != i32 0 then asm_die "prelude: top-level global bindings are not supported" end
+      asm_set_loc(null, 0)
+      for i in range(first, nfns) do asm_fn_link i end
+      -- runtime-resident like the C builtins: an `@` name keeps them out of every `emit` dump
+      for i in range(first, nfns) do
+        let q = asm_fn_proto i
+        var (arr char 40) nm = zero
+        snprintf(nm, sizeof nm, "@%s", q.name)
+        memcpy(q.name, nm, sizeof nm)
+      end
+    end
+    nil
+  end
+
   export fun asm_load(path: cstr): ptr Program =
     asm_begin path
     var (ptr Program) res = null

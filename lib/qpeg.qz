@@ -1,0 +1,5 @@
+-- lib/qpeg.qz — Re-export of the LPeg-style PEG Parsing VM (`lbbv/peg.qz`)
+--
+-- Also available as `lbbv.peg` via `import lbbv.lbbv` (or `import lib.lbbv`).
+
+import lbbv.peg

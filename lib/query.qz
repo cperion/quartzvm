@@ -1,7 +1,10 @@
--- lib/query.qz — Staged Columnar Query Compiler over `lib/immdb.qz` + `lib/staged.qz`
+-- lib/query.qz — Staged Columnar Query Compiler over `immdb` + `lib/staged.qz`
 --
 -- Pure-Quartz DSL (zero SQL strings, zero custom expression AST):
---   - Persists columnar tables in `immdb` across `CHUNK_ROWS = 2048` typed `grow.f64`/`grow.i32` stripes.
+--   - Persists each column natively as a typed 32-way radix `Vec` root (`vec_f64`/`vec_i32`,
+--     `CHUNK_ROWS = 2048` stripes) directly in `immdb`'s persistent catalog.
+--   - Supports O(1) time-travel queries across branches & tags (`tbl:at "v1"`) and
+--     incremental appends (`tbl:append_cols`) without rewriting existing stripes.
 --   - Evaluates ordinary Quartz query functions (`where`, `agg`, `group_by`, `select`) over
 --     `lib/staged.qz` symbolic values (`TM`), automatically pruning unused columns and hoisting
 --     parameters out of inner loops.
@@ -34,19 +37,22 @@ fun query_module () =
     else fail "schema column types must be `dbl` or `int`" end end
   end
 
-  fun col_key(tname, cname, cidx) =
-    "q:" .. tname .. ":" .. cname .. ":" .. str cidx
+  fun col_root(tname, cname) =
+    "col:" .. tname .. ":" .. cname
   end
-
-  fun meta_key tname = "q:" .. tname .. ":m"
 
   fun empty_col(ty, n) =
     if ty == "dbl" then grow.f64 n else grow.i32 n end
   end
 
-  -- ── Chunked Columnar Storage (`meta Table`) ─────────────────────────────────
-  fun make_table(db: Db, name: str, schema_spec: table): Table =
-    if db.closed then fail "database is closed" end
+  fun read_table_snap(tbl, body) =
+    let st = tbl.store
+    if tbl.target != nil then st:at (tbl.target) body else st:read body end
+  end
+
+  -- ── Native Persistent Columnar Storage (`meta Table` over `immdb` Vec roots) ─
+  fun make_table(store: Store, name: str, schema_spec: table): Table =
+    if (store:stats).closed then fail "store is closed" end
     let cols = grow ()
     let types = []
     for f in @.fields schema_spec do
@@ -55,7 +61,17 @@ fun query_module () =
       types[f.name] = t
     end
     if cols.len == 0 then fail "table schema must have at least one column" end
-    Table [ db = db, name = name, cols = cols, types = types, _txid = -1, _chunks = nil ]
+    Table [
+      store = store, name = name, cols = cols, types = types, target = nil,
+      _tx_lo = -1, _tx_hi = -1, _chunks = nil
+    ]
+  end
+
+  Table.at = fun (self, target) do
+    Table [
+      store = self.store, name = self.name, cols = self.cols, types = self.types,
+      target = target, _tx_lo = -1, _tx_hi = -1, _chunks = nil
+    ]
   end
 
   Table.schema = fun self do
@@ -65,113 +81,102 @@ fun query_module () =
   end
 
   Table.nrows = fun self do
-    let tdb = self.db
-    let mk = meta_key (self.name)
-    let m = tdb:get mk
-    if m == nil then 0 else m.nrows end
+    let rname = col_root(self.name, self.cols[0])
+    read_table_snap(self, do (vec rname):len end)
   end
 
   Table.nchunks = fun self do
-    let tdb = self.db
-    let mk = meta_key (self.name)
-    let m = tdb:get mk
-    if m == nil then 0 else m.nchunks end
+    let rname = col_root(self.name, self.cols[0])
+    read_table_snap(self, do (vec rname):nchunks end)
   end
 
-  Table.write_cols = fun (self, data: table) do
-    let db = self.db
-    let tname = self.name
-    let cols = self.cols
-    let types = self.types
+  fun validate_col_data(cols, data, verb) =
     var nrows = -1
     for c in cols do
       let col_buf = data[c]
-      if not (col_buf is grow) then fail ("write_cols: column '" .. c .. "' must be a grow buffer") end
+      if not (col_buf is grow) then fail (verb .. ": column '" .. c .. "' must be a grow buffer") end
       if nrows < 0 then nrows = col_buf.len
-      else if col_buf.len != nrows then fail ("write_cols: column '" .. c .. "' length mismatch") end end
+      else if col_buf.len != nrows then fail (verb .. ": column '" .. c .. "' length mismatch") end end
     end
-    let nchunks = if nrows == 0 then 0 else int ((nrows + CHUNK_ROWS - 1) / CHUNK_ROWS) end
-    let old_m = db:get (meta_key tname)
-    let old_nchunks = if old_m != nil then old_m.nchunks else 0 end
-    let mk_ck = col_key
-    let mk_mk = meta_key
-    let mk_f64 = grow.f64
-    let mk_i32 = grow.i32
-    db:tx:
-      var k = 0
-      for k < nchunks do
-        let lo = k * CHUNK_ROWS
-        let rem = nrows - lo
-        let clen = if rem < CHUNK_ROWS then rem else CHUNK_ROWS end
-        for c in cols do
-          let src = data[c]
-          let ty = types[c]
-          let stripe = if ty == "dbl" then mk_f64 clen else mk_i32 clen end
-          var i = 0
-          for i < clen do
-            stripe[i] = src[lo + i]
-            i = i + 1
-          end
-          put (mk_ck(tname, c, k)) stripe
-        end
-        k = k + 1
+    nrows
+  end
+
+  Table.write_cols = fun (self, data: table) do
+    let store = self.store
+    let tname = self.name
+    let cols = self.cols
+    let types = self.types
+    let nrows = validate_col_data(cols, data, "write_cols")
+    let mk_cr = col_root
+    store:tx:
+      for c in cols do
+        let rname = mk_cr(tname, c)
+        drop_root rname
+        let ty = types[c]
+        let v = if ty == "dbl" then vec_f64 rname else vec_i32 rname end
+        v:extend (data[c])
       end
-      var dk = nchunks
-      for dk < old_nchunks do
-        for c in cols do let _ = del (mk_ck(tname, c, dk)) end
-        dk = dk + 1
+    end
+    nrows
+  end
+
+  Table.append_cols = fun (self, data: table) do
+    let store = self.store
+    let tname = self.name
+    let cols = self.cols
+    let types = self.types
+    let nrows = validate_col_data(cols, data, "append_cols")
+    if nrows == 0 then return 0 end
+    let mk_cr = col_root
+    store:tx:
+      for c in cols do
+        let rname = mk_cr(tname, c)
+        let ty = types[c]
+        let v = if ty == "dbl" then vec_f64 rname else vec_i32 rname end
+        v:extend (data[c])
       end
-      put (mk_mk tname) [ nrows = nrows, nchunks = nchunks, chunk_size = CHUNK_ROWS ]
     end
     nrows
   end
 
   Table.load_chunk = fun (self, chunk_idx: int, need_cols) do
-    let db = self.db
     let tname = self.name
-    let out = []
-    var clen = -1
-    for c in need_cols do
-      let ck = col_key(tname, c, chunk_idx)
-      let arr = db:get ck
-      if arr == nil then fail ("missing stripe '" .. c .. "' #" .. str chunk_idx) end
-      if clen < 0 then clen = arr.len end
-      out[c] = arr
-    end
-    if clen < 0 then
-      let mk = meta_key tname
-      let m = db:get mk
-      if m == nil or chunk_idx >= m.nchunks then
-        clen = 0
-      else
-        let rem = m.nrows - chunk_idx * CHUNK_ROWS
-        clen = if rem < CHUNK_ROWS then rem else CHUNK_ROWS end
+    let first_r = col_root(tname, self.cols[0])
+    let mk_cr = col_root
+    read_table_snap(self, fun snap do
+      let out = []
+      var clen = -1
+      for c in need_cols do
+        let v = snap.vec (mk_cr(tname, c))
+        let arr = v:chunk_grow chunk_idx
+        if clen < 0 then clen = arr.len end
+        out[c] = arr
       end
-    end
-    out._n = clen
-    out
+      if clen < 0 then
+        let v0 = snap.vec first_r
+        let nrows = v0:len
+        let nc = v0:nchunks
+        if chunk_idx >= nc then
+          clen = 0
+        else
+          let rem = nrows - chunk_idx * CHUNK_ROWS
+          clen = if rem < CHUNK_ROWS then rem else CHUNK_ROWS end
+        end
+      end
+      out._n = clen
+      out
+    end)
   end
 
   Table.drop = fun self do
-    let db = self.db
+    let store = self.store
     let tname = self.name
     let cols = self.cols
-    let mk = meta_key tname
-    let m = db:get mk
-    let nc = if m != nil then m.nchunks else 0 end
-    let mk_ck = col_key
-    let mk_mk = meta_key
-    db:tx:
-      var k = 0
-      for k < nc do
-        for c in cols do
-          let ck = mk_ck(tname, c, k)
-          let _ = del ck
-        end
-        k = k + 1
+    let mk_cr = col_root
+    store:tx:
+      for c in cols do
+        drop_root (mk_cr(tname, c))
       end
-      let rmk = mk_mk tname
-      let _ = del rmk
     end
     nil
   end
@@ -874,35 +879,48 @@ fun query_module () =
     p
   end
 
-  -- Stripes are immutable for a given txid: a Table keeps the ones its queries touched and
-  -- drops them all when the database moves to a newer commit.
+  -- Stripes are immutable for a given `(tx_lo, tx_hi)`: a Table keeps the ones its queries
+  -- touched and drops them all when the store moves to a newer commit.
   fun table_chunks tbl =
-    let db = tbl.db
-    let txid = db:refresh
-    if tbl._txid != txid then
-      let m = db:get (meta_key (tbl.name))
+    let st = tbl.store
+    let tlo, thi = st:refresh
+    if tbl._tx_lo != tlo or tbl._tx_hi != thi then
+      let first_r = col_root(tbl.name, tbl.cols[0])
       let chunks = grow ()
-      if m != nil then
+      read_table_snap(tbl, fun snap do
+        let v0 = snap.vec first_r
+        let nrows = v0:len
+        let nc = v0:nchunks
         var k = 0
-        for k < m.nchunks do
-          let rem = m.nrows - k * CHUNK_ROWS
+        for k < nc do
+          let rem = nrows - k * CHUNK_ROWS
           chunks:push [ _n = if rem < CHUNK_ROWS then rem else CHUNK_ROWS end ]
           k = k + 1
         end
-      end
+      end)
       tbl._chunks = chunks
-      tbl._txid = txid
+      tbl._tx_lo = tlo
+      tbl._tx_hi = thi
     end
     tbl._chunks
   end
 
   fun chunk_cols(tbl, k, chunk, need) =
+    var missing = false
     for c in need do
-      if chunk[c] == nil then
-        let arr = (tbl.db):get (col_key(tbl.name, c, k))
-        if arr == nil then fail ("missing stripe '" .. c .. "' #" .. str k) end
-        chunk[c] = arr
-      end
+      if chunk[c] == nil then missing = true end
+    end
+    if missing then
+      let tname = tbl.name
+      let mk_cr = col_root
+      read_table_snap(tbl, fun snap do
+        for c in need do
+          if chunk[c] == nil then
+            let v = snap.vec (mk_cr(tname, c))
+            chunk[c] = v:chunk_grow k
+          end
+        end
+      end)
     end
     chunk
   end

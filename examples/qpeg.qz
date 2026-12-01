@@ -1,0 +1,343 @@
+-- examples/qpeg.qz — LPeg-style PEG VM on LBBV (`lib/qpeg.qz`) Showcase & Benchmarks
+--
+-- Three runnable grammars built with Quartz's declaration sugar (`rule`, `forward`) and
+-- subject-first combinators, executed by both `qpeg.interpret` (bytecode oracle) and
+-- `qpeg.compile` (8-register LBBV JIT):
+--
+--   1. Recursive JSON parser      — `qpeg.interpret` vs `qpeg.compile` (LBBV) vs hand-written `lib/json.qz`
+--   2. Recursive arithmetic calc  — precedence grammar + `:group` + `:fold` left-associative eval
+--   3. Structured log parser      — reusable `Tokens` vocabulary (`let ..Tokens`), `Span` + `TestChar`
+--
+-- Try:
+--   ./quartz examples/qpeg.qz          -- run all showcases & benchmarks
+--   ./quartz examples/qpeg.qz show     -- also dump bytecode & generated LBBV versions for the calc
+
+import lib.qpeg
+import lib.json
+
+let SHOW = @.args.len >= 1 and @.args[0] == "show"
+
+fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
+
+fun fmt_speedup(slow, fast) =
+  let denom = if fast <= 0.00001 then 0.00001 else fast end
+  str (int (slow / denom * 10.0) / 10.0) .. "x"
+end
+
+-- ── Shared Reusable Token Vocabulary (`DESIGN.md §3.1`) ─────────────────────
+let Tokens = let ..qpeg.patterns in def
+  ws     = chars " \t\n\r":star
+  digit  = range("0", "9")
+  digits = range("0", "9"):plus
+  ident  = (ranges("az", "AZ") + text "_") * (ranges("az", "AZ", "09") + text "_"):star
+end end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 1. Recursive JSON Parser (Interpreter vs LBBV JIT vs hand-written `lib/json.qz`)
+-- ════════════════════════════════════════════════════════════════════════════
+fun parse_json_num(s: str) =
+  var i = 0
+  let n = s.len
+  var neg = false
+  if i < n and s[i] == 45 then neg = true; i = i + 1 end
+  var iv = 0
+  var dv = 0.0
+  var is_flt = false
+  for i < n and s[i] >= 48 and s[i] <= 57:
+    let d = s[i] - 48
+    if not is_flt and iv <= 214748364 and (iv < 214748364 or d <= 7) then
+      iv = iv * 10 + d
+    else
+      if not is_flt then dv = dbl iv; is_flt = true end
+      dv = dv * 10.0 + dbl d
+    end
+    i = i + 1
+  end
+  if i < n and s[i] == 46 then
+    if not is_flt then dv = dbl iv; is_flt = true end
+    i = i + 1
+    var place = 0.1
+    for i < n and s[i] >= 48 and s[i] <= 57:
+      dv = dv + dbl (s[i] - 48) * place
+      place = place * 0.1
+      i = i + 1
+    end
+  end
+  if i < n and (s[i] == 101 or s[i] == 69) then
+    if not is_flt then dv = dbl iv; is_flt = true end
+    i = i + 1
+    var eneg = false
+    if i < n and (s[i] == 43 or s[i] == 45) then
+      eneg = s[i] == 45
+      i = i + 1
+    end
+    var exp = 0
+    for i < n and s[i] >= 48 and s[i] <= 57:
+      if exp < 1000 then exp = exp * 10 + (s[i] - 48) end
+      i = i + 1
+    end
+    var p10 = 1.0
+    var base = 10.0
+    var e = exp
+    for e > 0:
+      if (e & 1) != 0 then p10 = p10 * base end
+      base = base * base
+      e = e >> 1
+    end
+    if eneg then dv = dv / p10 else dv = dv * p10 end
+  end
+  if is_flt then
+    if neg then -dv else dv end
+  else
+    if neg then -iv else iv end
+  end
+end
+
+fun unescape_json_str(s: str) =
+  -- Fast path: if no backslash, return as is
+  var has_bs = false
+  var i = 0
+  for i < s.len:
+    if s[i] == 92 then has_bs = true end
+    i = i + 1
+  end
+  if not has_bs then return s end
+  let out = string:new (s.len)
+  var j = 0
+  for j < s.len:
+    let b = s[j]
+    if b == 92 and j + 1 < s.len then
+      let nxt = s[j + 1]
+      if nxt == 34 then out:byte 34
+      else if nxt == 92 then out:byte 92
+      else if nxt == 47 then out:byte 47
+      else if nxt == 110 then out:byte 10
+      else if nxt == 114 then out:byte 13
+      else if nxt == 116 then out:byte 9
+      else out:byte nxt end end end end end end
+      j = j + 2
+    else
+      out:byte b
+      j = j + 1
+    end
+  end
+  out
+end
+
+fun put_member(obj, k, v) =
+  obj[k] = v
+  obj
+end
+
+let json_grammar = qpeg.grammar:
+  let ..Tokens
+  let sign      = text "-":opt
+  let frac      = (text "." * digits):opt
+  let expo      = (chars "eE" * chars "+-":opt * digits):opt
+  let esc       = text "\\" * chars "\"\\/bfnrt"
+  let str_body  = ((any - chars "\"\\") - range(0, 31)):star
+  let str_inner = (str_body * (esc * str_body):star):capture:map unescape_json_str
+
+  forward value = ()
+
+  rule j_str  = text "\"" * str_inner * text "\"" * ws
+  rule j_num  = (sign * digits * frac * expo):capture:map parse_json_num * ws
+  rule j_lit  = text "true":as true * ws +
+                text "false":as false * ws +
+                text "null":as nil * ws
+  rule j_arr  = text "[" * ws * value:sep_by (text "," * ws):opt:collect * text "]" * ws
+  rule member = (j_str * text ":" * ws * value):group
+  rule j_obj  = text "{" * ws * member:sep_by (text "," * ws):opt:fold_from(do() [], put_member) * text "}" * ws
+
+  define value (j_obj + j_arr + j_str + j_num + j_lit)
+  rule doc = ws * value * eof
+  start doc
+end
+
+let json_prog = qpeg.lower json_grammar
+let json_jit = qpeg.cap 8:
+fuse 16:
+compile json_prog
+endall
+
+-- Build a realistic multi-record JSON payload (~18 KB)
+fun build_json_payload(n_items: int): str =
+  let b = string:new 20000
+  b:put "{\"service\":\"quartz-qpeg\",\"version\":2,\"active\":true,\"meta\":null,\"items\":["
+  var i = 0
+  for i < n_items:
+    if i > 0 then b:put "," end
+    b:put ("{\"id\":" .. str i .. ",\"name\":\"item_" .. str i .. "\",\"score\":" ..
+           str (i * 1.25) .. ",\"ok\":" .. (if (i & 1) == 0 then "true" else "false" end) ..
+           ",\"tags\":[\"alpha\",\"beta\",\"" .. str (i % 7) .. "\"],\"extra\":null}")
+    i = i + 1
+  end
+  b:put "]}"
+  b
+end
+
+let payload = build_json_payload 120
+
+fun unwrap_ok(m, label: str) =
+  m def
+    fun Ok(pos, val) = val
+    fun Fail()       = @.error (label .. ": unexpected match failure")
+  end
+end
+
+let t0 = @sys.clock ()
+let r_interp = unwrap_ok(qpeg.interpret(json_prog, payload), "json interpret")
+let dt_interp = @sys.clock () - t0
+
+let t1 = @sys.clock ()
+let r_cold = unwrap_ok(json_jit:parse payload, "json jit cold")
+let dt_cold = @sys.clock () - t1
+
+let REPS = 20
+let t2 = @sys.clock ()
+var r_warm = nil
+var k = 0
+for k < REPS:
+  r_warm = unwrap_ok(json_jit:parse payload, "json jit warm")
+  k = k + 1
+end
+let dt_warm = (@sys.clock () - t2) / dbl REPS
+
+let t3 = @sys.clock ()
+var r_hand = nil
+k = 0
+for k < REPS:
+  r_hand = json.decode payload
+  k = k + 1
+end
+let dt_hand = (@sys.clock () - t3) / dbl REPS
+
+let ok_match = r_interp.service == r_warm.service and
+               r_warm.service == r_hand.service and
+               r_warm.items.len == 120 and
+               r_hand.items.len == 120 and
+               r_warm.items[119].id == 119 and
+               r_warm.items[119].tags[2] == r_hand.items[119].tags[2] and
+               r_warm.meta == nil
+
+print ("=== 1. JSON Parser (" .. str payload.len .. " bytes, 120 objects) ===")
+print ("  verified vs lib/json.qz: " .. str ok_match .. " (items=" .. str (r_warm.items.len) .. ")")
+print ("  qpeg.interpret           " .. fmt_ms dt_interp)
+print ("  qpeg.compile (cold)      " .. fmt_ms dt_cold .. "   (compiled " .. str (json_jit.stats.versions) .. " LBBV versions)")
+print ("  qpeg.compile (warm)      " .. fmt_ms dt_warm .. "   (" .. fmt_speedup(dt_interp, dt_warm) .. " interpreter)")
+print ("  hand-written lib/json    " .. fmt_ms dt_hand)
+print ("  stats: ops=" .. str (json_prog.code.len) .. " | versions=" .. str (json_jit.stats.versions) ..
+       " | self_loops=" .. str (json_jit.stats.self_loops) .. " | fused=" .. str (json_jit.stats.fused) ..
+       " | bytes=" .. str (json_jit.stats.bytes))
+
+-- Pure JSON validator (zero captures — measures raw LBBV matching throughput)
+let json_val_grammar = qpeg.grammar:
+  let ..Tokens
+  let sign     = text "-":opt
+  let frac     = (text "." * digits):opt
+  let expo     = (chars "eE" * chars "+-":opt * digits):opt
+  let esc      = text "\\" * chars "\"\\/bfnrt"
+  let str_body = ((any - chars "\"\\") - range(0, 31)):star
+  forward value = ()
+  rule j_str  = text "\"" * str_body * (esc * str_body):star * text "\"" * ws
+  rule j_num  = sign * digits * frac * expo * ws
+  rule j_lit  = text "true" * ws + text "false" * ws + text "null" * ws
+  rule j_arr  = text "[" * ws * value:sep_by (text "," * ws):opt * text "]" * ws
+  rule member = j_str * text ":" * ws * value
+  rule j_obj  = text "{" * ws * member:sep_by (text "," * ws):opt * text "}" * ws
+  define value (j_obj + j_arr + j_str + j_num + j_lit)
+  rule doc = ws * value * eof
+  start doc
+end
+
+let json_val_jit = qpeg.cap 8:
+fuse 16:
+compile json_val_grammar
+endall
+
+let ok_val = json_val_jit:matches payload
+let tv0 = @sys.clock ()
+k = 0
+for k < REPS:
+  json_val_jit:matches payload
+  k = k + 1
+end
+let dt_val = (@sys.clock () - tv0) / dbl REPS
+let mbps = str (int ((dbl payload.len / (if dt_val <= 0.000001 then 0.000001 else dt_val end)) / 100000.0) / 10.0)
+print ("  JSON validator (0 caps)  " .. fmt_ms dt_val .. "   (~" .. mbps .. " MB/s, ok=" .. str ok_val .. ")")
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 2. Recursive Arithmetic Expression Evaluator (precedence + `:group` + `:fold`)
+-- ════════════════════════════════════════════════════════════════════════════
+fun apply_add(a, op, b) = if op == "+" then a + b else a - b end
+fun apply_mul(a, op, b) =
+  if op == "*" then a * b
+  else if op == "/" then int (a / dbl b)
+  else a % b end end
+end
+
+let calc_grammar = qpeg.grammar:
+  let ..Tokens
+  forward expr = ()
+
+  rule number = digits:capture:map (do(s) s:to_int ()) * ws
+  rule factor = text "(" * ws * expr * text ")" * ws +
+                (text "-" * ws * (text "(" * ws * expr * text ")" * ws + number)):map (do(x) -x) +
+                number
+  rule term   = (factor * (chars "*/%":capture * ws * factor):group:star):fold apply_mul
+  define expr   ((term * (chars "+-":capture * ws * term):group:star):fold apply_add)
+  rule top    = ws * expr * eof
+  start top
+end
+
+let calc_jit = qpeg.compile calc_grammar
+
+let exprs = [
+  "1 + 2 * 3",
+  "(1 + 2) * (3 + 4)",
+  "100 - 30 - 20 + 5 * 4 / 2",
+  "-(10 + 2 * (3 + 4)) + 50",
+  "17 % 5 + 3 * (2 + 4 * (1 + 1))"
+]
+
+print "\n=== 2. Recursive Arithmetic Evaluator ==="
+for ex in exprs:
+  let vi = unwrap_ok(qpeg.interpret(calc_grammar, ex), "calc interp")
+  let vj = unwrap_ok(calc_jit:parse ex, "calc jit")
+  print ("  " .. ex .. "  =  " .. str vj .. "  (interp=" .. str vi .. ", match=" .. str (vi == vj) .. ")")
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 3. Structured Log Line Scanner (`Span` + `TestChar` + reusable `Tokens`)
+-- ════════════════════════════════════════════════════════════════════════════
+let log_grammar = qpeg.grammar:
+  let ..Tokens
+  let hsp   = chars " \t":star
+  let level = text "INFO":as "INFO" + text "WARN":as "WARN" + text "ERROR":as "ERROR"
+  let num   = digits:capture:map (do(s) s:to_int ())
+  let val_s = (any - chars " \t\n\r"):plus:capture
+  let kv    = (ident:capture * text "=" * (num + val_s)):group
+  let attrs = kv:sep_by (chars " \t":plus):opt:fold_from(do() [], put_member)
+  rule entry = (text "[" * level * text "]" * hsp * ident:capture * hsp * attrs * hsp):collect
+  rule log   = entry:sep_by (text "\n"):opt:collect * text "\n":opt * eof
+  start log
+end
+
+let log_jit = qpeg.compile log_grammar
+let sample_log =
+  "[INFO] auth user=alice status=200 ms=14\n" ..
+  "[WARN] cache key=session_9 hit=0 ms=3\n" ..
+  "[ERROR] db host=pg1 retries=3 code=503\n"
+
+let rows = unwrap_ok(log_jit:parse sample_log, "log jit")
+print ("\n=== 3. Structured Log Scanner (" .. str rows.len .. " lines, " .. str (log_jit.stats.versions) .. " LBBV versions) ===")
+for row in rows:
+  print ("  level=" .. row[0] .. " service=" .. row[1] .. " keys=" .. str ((@.fields (row[2])).len))
+end
+
+if SHOW then
+  print "\n=== Calc Bytecode Disassembly ==="
+  print (calc_jit:disasm)
+  print "=== Calc Generated LBBV Versions ==="
+  calc_jit:show
+end

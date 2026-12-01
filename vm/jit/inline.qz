@@ -1,9 +1,4 @@
--- vm/jit/inline.qz — Unified Inline Frame & Call Epilogue Builders, Meta Hooks & Dynamic Calls
---
--- Unifies inline-frame prologues (`try_inline_meta`, `try_inline_call`),
--- direct calls (`emit_call_direct`, with fixed/vararg/`VObj` forwarding),
--- and call epilogues (`emit_call_epilogue`), using `for_each_mem_slot`
--- and `with_code_buf:`.
+-- vm/jit/inline.qz — Unified Continuation Inlining, Lazy-Spill Calls & ONE `emit_abi_moves` Pipeline
 
 import lib.c
 import vm.spec.abi
@@ -13,278 +8,246 @@ import vm.jit.emit
 import vm.jit.state
 
 fun emit_inline () = c.within do
-  fun can_inline_args(js, q, nrest) = c.within do
+  fun can_inline_args(js, q, nrest, is_tail) = c.within do
     var int res = 0
-    let nr = nrest
+    let nr = nrest; let tail_f = is_tail
+    let self_tail = int (tail_f != 0 and js.proto == q and js.idepth > u8 0)
     if jit_nofacts == 0 and q.cfunc == null and
        (q.vararg == u8 0 or (nr >= 0 and nr <= MAX_VOBJ_SLOTS and js.nvobjs < u8 MAX_VOBJS)) and
-       js.idepth < u8 MAX_INLINE_DEPTH and q.ncode <= u32 MAX_INLINE_WORDS then
-      var int self_n = int (js.proto == q)
-      for i in range(0, int (js.idepth)) do self_n = self_n + int (js.istack[i].proto == q) end
-      let nv = int ((vcount(js, js.pc))[0])
-      let sh = int (js.idepth) + select(self_n > 0, 2, 0) + int (nv >= 4) + int (nv >= 16)
-      let lim = select(sh >= 8, u32 0, u32 MAX_INLINE_WORDS >> u32 sh)
-      if self_n < jit_self_inline and q.ncode <= lim then
+       q.ncode <= u32 MAX_INLINE_WORDS then
+      if self_tail != 0 then
+        -- Self tail-recursion jumps back to `(q, 0)` with zero code growth.
         res = int (extent js + u32 24 + u32 (q.nlocals) + u32 nr <= u32 240)
-        if res != 0 and int (js.proto.nlocals) > INLOC then
-          let hi = select(int (js.proto.nlocals) < NLOC, int (js.proto.nlocals), NLOC)
-          for l in range(INLOC, hi) do
-            if js.loc[l].kind == u8 K_VOBJ or js.loc[l].kind == u8 K_VVIEW then res = 0; break () end
+      else if tail_f != 0 and js.idepth > u8 0 then
+        -- A tail call inside an inlined frame returns to that frame's continuation: inline the callee by
+        -- replacing the frame (no depth growth), at most MAX_TAIL_HOPS times per frame (mutual tail recursion).
+        let top_f = ref (js.istack[int (js.idepth) - 1])
+        if top_f.tail_hops < u8 MAX_TAIL_HOPS then
+          let tnv = int ((vcount(js, js.pc))[0])
+          let tsh = int (js.idepth) + int (tnv >= 4) + int (tnv >= 16)
+          let tlim = select(tsh >= 8, u32 0, u32 MAX_INLINE_WORDS >> u32 tsh)
+          if q.ncode <= tlim then res = int (extent js + u32 24 + u32 (q.nlocals) + u32 nr <= u32 240) end
+        end
+      else if tail_f == 0 and js.idepth < u8 MAX_INLINE_DEPTH then
+        var int self_n = int (js.proto == q)
+        for i in range(0, int (js.idepth)) do self_n = self_n + int (js.istack[i].proto == q) end
+        let nv = int ((vcount(js, js.pc))[0])
+        let sh = int (js.idepth) + select(self_n > 0, 2, 0) + int (nv >= 4) + int (nv >= 16)
+        let lim = select(sh >= 8, u32 0, u32 MAX_INLINE_WORDS >> u32 sh)
+        if self_n < jit_self_inline and q.ncode <= lim then
+          res = int (extent js + u32 24 + u32 (q.nlocals) + u32 nr <= u32 240)
+          if res != 0 and int (js.proto.nlocals) > INLOC then
+            let hi = select(int (js.proto.nlocals) < NLOC, int (js.proto.nlocals), NLOC)
+            for l in range(INLOC, hi) do
+              if js.loc[l].loc == u8 LOC_VOBJ or js.loc[l].loc == u8 LOC_VVIEW then res = 0; break () end
+            end
           end
         end
-      end
+      end end end
     end
     res
   end
 
-  fun can_inline(js, q) = c.within do
-    can_inline_args(js, q, 0)
-  end
+  fun can_inline(js, q) = can_inline_args(js, q, 0, 0)
 
-  fun entry_key(k, q, from) = c.within do
+  static fun entry_key(k: ptr JitState, q: ptr Proto, from: ptr (const JitState)): void =
     memset(k, 0, offsetof (JitState.loc))
-    k.entry = u8 1; k.clo_slot = u8 255; k.clo_vobj = i8 (-1); k.last_nrets = i8 (-1); k.proto = q; k.pc = u32 0
-    let nloc = proto_nloc(q, NLOC)
-    if nloc > 0 then memset(k.loc, 0, usize nloc * sizeof Slot) end
-    for i in range(0, int NREGS) do k.s[i] = dead () end
-    for i in range(0, 8) do k.v[i] = dead (); k.home[i] = u8 i end
+    for v in range(0, MAX_VOBJS) do k.vobjs[v].used = u8 0 end
+    k.entry = u8 1; k.last_nrets = i8 (-1); k.proto = q; k.pc = u32 0
+    let nl = js_nloc k
+    if nl > 0 then memset(k.loc, 0, usize nl * sizeof VVal) end
     for i in range(0, int (q.nargs)) do
-      if from == null or jit_nofacts != 0 then k.s[i] = dyn (); k.v[i] = alias i; continue () end
-      let f = fact(from, i)
-      k.s[i] = select(f.kind == u8 K_SHAPE or f.kind == u8 K_CLOSURE, deref f, typed (slot_tag f))
-      k.s[i].rep = select(f.kind == u8 K_DYN, u8 REP_BOX, f.rep)
-      k.v[i] = alias i
+      if from == null or jit_nofacts != 0 then
+        k.phys[i].rep = u8 REP_BOX
+        vval_set(k, ref (k.v[i]), v_reg(i, fk_any ()))
+      else
+        let f = vfact(from, i)
+        let rep = select(from.v[i].loc == u8 LOC_REG, from.phys[int (from.v[i].reg)].rep, u8 REP_BOX)
+        k.phys[i].rep = select(f.kind == u8 FK_ANY, u8 REP_BOX, rep)
+        let nf = select(f.kind == u8 FK_SHAPE or f.kind == u8 FK_CLOSURE, f, fk_typed (vtag(from, i)))
+        vval_set(k, ref (k.v[i]), v_reg(i, nf))
+      end
     end
     normalize k
-    nil
   end
 
-  fun ret_key(k, js, next) = c.within do
+  static fun ret_key(k: ptr JitState, js: ptr (const JitState), next: u32): void =
     js_copy(k, js); k.pc = next; k.depth = u8 0
-    for i in range(0, 8) do k.home[i] = u8 i end
-    for i in range(8, int NREGS) do k.s[i] = dead () end
-    k.s[0] = dyn (); k.v[0] = alias 0; clear_vrets k; normalize k
-    nil
+    for s in range(int REG_T0, int NREGS) do vval_set(k, ref (k.v[s]), v_dead ()) end
+    k.phys[0].rep = u8 REP_BOX
+    vval_set(k, ref (k.v[0]), v_reg(0, fk_any ()))
+    clear_vrets k; normalize k
   end
 
-  fun prep_call_regs_keep(js, nargs, boxed, keep_vobj) = c.within do
-    let kv = keep_vobj
-    for i in range(0, nargs) do
-      if js.v[i].kind == u8 K_VOBJ and (u32 kv & (u32 1 << i)) == u32 0 then vmat_slot(js, i) end
-    end
-    flush_to_id js
-    for i in range(0, int NREGS) do js.s[i].fresh = u8 0 end
-    for i in range(0, nargs) do
-      if boxed != 0 then
-        if js.v[i].kind == u8 K_CONST then
-          let cv = js.v[i].u.val
-          prep_write(js, i); materialize_const_val(js, i, cv, 1); js.v[i] = alias i
-        else box_reg(js, i) end
-      else
-        if js.v[i].kind == u8 K_CONST then
-          let cv = js.v[i].u.val
-          prep_write(js, i); materialize_const_val(js, i, cv, 0); js.v[i] = alias i
-        else if js.s[i].kind == u8 K_VVIEW then materialize_view(js, i) end end
-      end
-    end
-    nil
-  end
-
-  fun prep_call_regs(js, nargs, boxed) = c.within do
-    prep_call_regs_keep(js, nargs, boxed, u8 0)
-  end
-
-  fun save_window(js, base, only, smask, sslot, r0_too) = c.within do
-    var int n = 0; smask[0] = u8 0
-    for k in range(select(r0_too != 0, 0, 1), 8) do
-      -- `only` describes bytecode values. A constant or virtual object does not own r[k].
-      if (u32 only & (u32 1 << k)) == u32 0 or js.v[k].kind != u8 K_ALIAS or int (js.v[k].src) != k then continue () end
-      if is_live (ref (js.s[k])) == 0 and js.s[k].kind != u8 K_VVIEW then continue () end
-      js.s[k].fresh = u8 0
-      let sl = base + u32 n
-      if js.s[k].kind == u8 K_VVIEW then tA (U1 UOP_STORE_FP k) (lit(u64, "8ull") * u64 sl)
-      else store_fp_rep js k (lit(u64, "8ull") * u64 sl) end
-      let ss = (ptr u8) sslot
-      if ss != null then ss[k] = u8 sl end
-      smask[0] = smask[0] | u8 (u32 1 << k); n = n + 1
-    end
-    n
-  end
-
-  static fun compute_callee_home(js: ptr JitState, q: ptr (const Proto)): void =
-    var u32 pinned = u32 0
-    for fi in range(0, int (js.idepth)) do
-      let fr = (ptr (const IFrame)) (ref (js.istack[fi]))
-      for k in range(0, 8) do
-        if (u32 (fr.vmask) & (u32 1 << k)) != u32 0 and fr.saved[k].kind == u8 K_ALIAS then
-          pinned = pinned | (u32 1 << int (fr.saved[k].src))
-        end
-      end
-    end
-    var u32 taken = u32 0
-    var (arr i8 8) hm = [ -1, -1, -1, -1, -1, -1, -1, -1 ]
-    let nar = select(int (q.nargs) <= 8, int (q.nargs), 8)
-    for b in range(0, nar) do
-      if js.v[b].kind == u8 K_ALIAS then
-        let p = int (js.v[b].src)
-        if ((u32 (q.wmask) & (u32 1 << b)) == u32 0 or (pinned & (u32 1 << p)) == u32 0) and (taken & (u32 1 << p)) == u32 0 then
-          hm[b] = i8 p; taken = taken | (u32 1 << p)
-        end
-      end
-    end
-    for b in down(8, 0) do
-      if hm[b] < i8 0 and (u32 (q.wmask) & (u32 1 << b)) != u32 0 then
-        if ((pinned | taken) & (u32 1 << b)) == u32 0 then hm[b] = i8 b; taken = taken | (u32 1 << b)
-        else
-          for p in range(0, 8) do
-            if ((pinned | taken) & (u32 1 << p)) == u32 0 then hm[b] = i8 p; taken = taken | (u32 1 << p); break () end
-          end
-        end
-      end
-    end
-    for b in range(0, 8) do
-      if hm[b] < i8 0 then
-        if (taken & (u32 1 << b)) == u32 0 then hm[b] = i8 b; taken = taken | (u32 1 << b)
-        else
-          for p in range(0, 8) do
-            if (taken & (u32 1 << p)) == u32 0 then hm[b] = i8 p; taken = taken | (u32 1 << p); break () end
-          end
-        end
-      end
-      js.home[b] = u8 (hm[b])
-    end
-  end
-
-  static fun capture_stk_arg(js: ptr JitState, b: int, sidx: int, avoid: u32): Slot =
-    let s = js.s[sidx]
-    if jit_nofacts == 0 and (s.kind == u8 K_CONST or s.kind == u8 K_VOBJ) then return s end
-    if jit_nofacts == 0 and s.kind == u8 K_ALIAS and int (s.src) < 8 then return alias (int (s.src)) end
-    let sp = phys(js, sidx)
-    let d = valloc_phys(js, b, int (jit_nofacts == 0 and js.s[sp].rep == u8 REP_F), avoid)
-    copy_reg(js, d, sp)
-    if jit_nofacts != 0 then js.s[d].kind = u8 K_DYN end
-    alias d
-  end
-
-  fun emit_inline_enter cx q cfg = c.within do
-    let js = cx.js; let P = js.proto
-    let after = u8 (u32 (P.live[cfg.next]) & select(cfg.r0_too != 0, u32 255, u32 254))
-    let const_imm = cfg.const_imm
-    let need_clo  = cfg.need_clo
-    if extent js + u32 24 + select(need_clo != 0, u32 1, u32 0) + u32 (q.nlocals) + u32 (cfg.extra_ext) > u32 240 then
-      cfg.on_fail ()
-    end
-    clear_vrets js
-    var (arr Slot 8) caller_v = zero; memcpy(caller_v, js.v, sizeof caller_v)
-    let base = extent js
-    let f = ref (js.istack[js.idepth]); js.idepth = js.idepth + u8 1; memset(f, 0, sizeof IFrame)
-    f.ret_pc = cfg.next; f.call_pc = js.pc; f.proto = P; f.bias = js.bias; f.clo_slot = js.clo_slot; f.vspill = js.vspill
-    f.clo_vobj = js.clo_vobj; f.clo_const = js.clo_const
-    f.ret_dst = i8 (cfg.ret_dst); f.ret_depth = u8 (cfg.ret_depth)
-    memcpy(f.home, js.home, usize 8)
-    let pnl = proto_nloc(P, INLOC)
-    if pnl > 0 then memcpy(f.loc, js.loc, usize pnl * sizeof Slot) end
-    for k in range(cfg.start_k, 8) do
-      if (u32 after & (u32 1 << k)) != u32 0 and caller_v[k].kind != u8 K_DEAD then
-        f.saved[k] = caller_v[k]
-        f.vmask = f.vmask | u8 (u32 1 << k)
-      end
-    end
-    cfg.store_clo js base need_clo
-    js.clo_slot = select(need_clo != 0, u8 base, u8 255)
-    js.clo_vobj = i8 (cfg.vobj_id)
-    js.clo_const = select(const_imm != 0, mk_ptr (cfg.clo_ptr), u64 0)
-    js.bias = u8 (base + select(need_clo != 0, u32 1, u32 0))
-    js.vspill = u8 0; js.proto = q; js.pc = u32 0
-    for k in range(0, 8) do js.v[k] = dead () end
-    cfg.setup_args js caller_v
-    compute_callee_home(js, q)
-    gc_phys js; vobj_rewind_spill js
-    for i in range(u32 0, u32 (q.nlocals)) do tAK UOP_STORE_FP_IMM (fpoff(js, i)) V_NIL end
-    slot_init_locals(js.loc, u32 (q.nlocals)); clear_sloc js
-    cx.jumped = 1; cx.block_start = 0; g_jit.st.inlined = g_jit.st.inlined + u64 1
-    nil
-  end
-
-  fun reloaded(was, keep_shape) = c.within do
-    var Slot s =
-      select(was.kind == u8 K_SHAPE, select(keep_shape != 0 or JIT_SPEC.is_eternal_shape was, mk(K_SHAPE, int (was.tag), was.u.shape, u64 0), typed (int (was.tag))),
-      select(was.kind == u8 K_CLOSURE, mk(K_CLOSURE, TG_CLOSURE, was.u.shape, u64 0),
-      select(was.kind == u8 K_TYPED, typed (int (was.tag)), dyn ())))
-    s.rep = u8 REP_BOX; s
-  end
-
-  -- A real call invalidates its caller-saved physical slots, not live virtual values.
-  static fun reset_call_window(js: ptr JitState, after: u8, clobber_from: int): void =
-    js.depth = u8 0
-    js.v[0] = alias 0
-    for k in range(1, 8) do
-      if (u32 after & (u32 1 << k)) == u32 0 then
-        js.s[k] = dead (); js.v[k] = dead ()
-      else if k >= clobber_from then
-        js.s[k] = dead ()
-        if js.v[k].kind == u8 K_ALIAS then js.v[k] = dead () end
-      end end
-    end
-    for k in range(8, int NREGS) do js.s[k] = dead () end
-  end
-
-  -- Destinations have already been invalidated. There is nothing to evacuate.
-  static fun restore_call_window(js: ptr JitState, base: u32, smask: u8, was: ptr (const Slot), keep_shape: int): void =
-    var u32 sl = base
-    for k in range(1, 8) do
-      if (u32 smask & (u32 1 << k)) == u32 0 then continue () end
-      if jit_nofacts == 0 and was[k].kind == u8 K_VVIEW then
-        tA (U1 UOP_LOAD_FP k) (lit(u64, "8ull") * u64 sl)
-        js.s[k] = was[k]; js.s[k].fresh = u8 0; js.s[k].sloc = u8 0
-      else if jit_nofacts == 0 and was[k].rep == u8 REP_PTR and (was[k].kind == u8 K_SHAPE or was[k].kind == u8 K_TYPED or was[k].kind == u8 K_CLOSURE) then
-        tA (U1 UOP_LOAD_FP_P k) (lit(u64, "8ull") * u64 sl)
-        js.s[k] = reloaded(ref (was[k]), keep_shape); js.s[k].rep = u8 REP_PTR
-      else if jit_nofacts == 0 and was[k].rep == u8 REP_F and FHOME[k] >= i8 0 and was[k].kind == u8 K_TYPED and was[k].tag == u8 TG_DBL then
-        tA (U1 UOP_LOAD_FP_F (int (FHOME[k]))) (lit(u64, "8ull") * u64 sl)
-        js.s[k] = typed TG_DBL; js.s[k].rep = u8 REP_F
-      else
-        tA (U1 UOP_LOAD_FP k) (lit(u64, "8ull") * u64 sl)
-        if jit_nofacts != 0 then js.s[k] = dyn () else js.s[k] = reloaded(ref (was[k]), keep_shape) end
-      end end end
-      js.v[k] = alias k
-      sl = sl + u32 1
-    end
-  end
-
-  fun has_surviving_shapes(js, sm, was) = c.within do
-    var int hit = 0
-    if js.nksh > u8 0 then
-      hit = 1
+  fun return_edge(cx, next) = c.within do
+    var JitState rk = undef; ret_key(ref rk, cx.js, next)
+    let ve = vlookup_entry (ref rk)
+    if ve != null then
+      var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
+      emit_state_transition(ref rk, ref vjs)
+      void (emit_jmp (ve.code))
     else
-      for k in range(1, 8) do if (u32 sm & (u32 1 << k)) != u32 0 and JIT_SPEC.is_mut_shape (ref (was[k])) then hit = 1; break () end end
-      if hit == 0 then for_each_mem_slot js (fun (sl) do if JIT_SPEC.is_mut_shape sl then hit = 1 end end) end
+      stub_site(new_stub(SK_RETURN, ref rk), emit_jmp null)
+    end
+    cx.ended = 1; touch_state cx
+    nil
+  end
+
+  fun has_surviving_shapes js = c.within do
+    var int hit = int (js.nksh > u8 0)
+    if hit == 0 then
+      each_vval js (fun (vp) do if JIT_SPEC.is_mut_shape (vp.fact) then hit = 1 end end)
     end
     hit
   end
 
   fun check_epoch_after_call(js, ep_slot, next) = c.within do
     var JitState wk = undef
-    js_copy(ref wk, js); widen_shapes(ref wk, -1); ret_key(ref wk, ref wk, next)
+    js_copy(ref wk, js); widen_saved (ref wk); ret_key(ref wk, ref wk, next)
     tA UOP_CHECK_EPOCH_FP (lit(u64, "8ull") * u64 ep_slot)
     bind_edge (ref wk) BAIL
     nil
   end
 
   fun check_meta_hook(cx, m, sym, out) = c.within do
-    let ms = m.h.aux
-    guard_shape_k(cx, m, ms)
-    let idx = shape_find(ms, sym)
-    var int res = -1
-    if idx < 0 then
-      res = 0
-    else
-      var Val hv = 0
-      if shape_field_const(ms, idx, ref hv) != 0 and val_tag hv == TG_CLOSURE then
-        out[0] = as_ptr ObjClosure hv; res = 1
+    var int res = 0
+    if m != null then
+      let ms = m.h.aux
+      guard_shape_k(cx, m, ms)
+      let idx = shape_find(ms, sym)
+      if idx >= 0 then
+        res = -1
+        var Val hv = 0
+        if shape_field_const(ms, idx, ref hv) != 0 and val_tag hv == TG_CLOSURE then
+          out[0] = as_ptr ObjClosure hv; res = 1
+        end
       end
     end
     res
+  end
+
+  fun prep_stk_arg_for_bank(cx, s) = c.within do
+    let js = cx.js
+    clear_fresh(js, s)
+    if vval_uses_reg (ref (js.v[s])) != 0 and int (js.v[s].reg) >= int REG_T0 then
+      let sr = int (js.v[s].reg)
+      let d = pick_free_bank_gpr(js, -1, int (js.phys[sr].rep == u8 REP_F), u32 0)
+      if d >= 0 then copy_phys_to_slot(cx, s, d) else spill_reg_to_fp(cx, sr) end
+    end
+    nil
+  end
+
+  -- ── Unified Inlined Call / Tail Call / Return Continuation Transitions ──────
+  -- Plain curried Quartz `fun`: zero C-arity hacks, zero packed flags!
+  fun enter_inlined_frame cx q cal_clo cal_v need_clo_fp clo_ptr clo_reg clo_is_ptr is_tail next start_k r0_too ret_dst ret_depth = c.within do
+    let js = cx.js; let P = js.proto
+    let base_caller = extent js
+
+    if vval_uses_reg (ref cal_clo) != 0 then js.phys[int (cal_clo.reg)].refs = js.phys[int (cal_clo.reg)].refs + u8 1 end
+    var int cr_pin = clo_reg
+    if need_clo_fp != 0 and clo_ptr == null and cr_pin >= 0 then
+      js.phys[cr_pin].refs = js.phys[cr_pin].refs + u8 1
+    end
+    for k in range(0, 8) do
+      if vval_uses_reg (ref (cal_v[k])) != 0 then js.phys[int (cal_v[k].reg)].refs = js.phys[int (cal_v[k].reg)].refs + u8 1 end
+    end
+
+    if is_tail == 0 then
+      let after = u8 (u32 (P.live[next]) & select(r0_too != 0, u32 255, u32 254))
+      let f = ref (js.istack[js.idepth]); js.idepth = js.idepth + u8 1
+      f.ret_pc = next; f.call_pc = js.pc; f.proto = P; f.bias = js.bias; f.vspill = js.vspill
+      f.ret_dst = i8 ret_dst; f.ret_depth = ret_depth; f.tail_hops = u8 0
+      f.clo = v_dead ()
+      vval_set(js, ref (f.clo), js.clo)
+      for k in range(0, 8) do f.saved[k] = v_dead () end
+      for k in range(start_k, 8) do
+        if (u32 after & (u32 1 << k)) != u32 0 and js.v[k].loc != u8 LOC_DEAD then
+          vval_set(js, ref (f.saved[k]), js.v[k])
+        end
+      end
+      let pnl = proto_nloc(P, INLOC)
+      for l in range(0, pnl) do f.loc[l] = v_dead (); vval_set(js, ref (f.loc[l]), js.loc[l]) end
+    end
+
+    for i in range(0, int NREGS) do vval_set(js, ref (js.v[i]), v_dead ()) end
+    vval_set(js, ref (js.clo), v_dead ())
+    for l in range(0, js_nloc js) do vval_set(js, ref (js.loc[l]), v_dead ()) end
+
+    for k in range(0, 8) do
+      vval_set(js, ref (js.v[k]), cal_v[k])
+      if vval_uses_reg (ref (cal_v[k])) != 0 then js.phys[int (cal_v[k].reg)].refs = js.phys[int (cal_v[k].reg)].refs - u8 1 end
+    end
+    if need_clo_fp == 0 then
+      vval_set(js, ref (js.clo), cal_clo)
+      if vval_uses_reg (ref cal_clo) != 0 then js.phys[int (cal_clo.reg)].refs = js.phys[int (cal_clo.reg)].refs - u8 1 end
+    end
+
+    var u32 base = base_caller
+    if is_tail != 0 then
+      let top_f = ref (js.istack[int (js.idepth) - 1])
+      let min_b = u32 (top_f.bias) + u32 (top_f.proto.nlocals) + u32 (top_f.vspill)
+      if js.proto != q then top_f.tail_hops = top_f.tail_hops + u8 1 end
+      -- Reclaim any spill slots above the outer caller frame so tail-recursion keeps `js.bias` constant!
+      js.bias = u8 min_b; js.proto = q; js.vspill = u8 0
+      rewind_spill js
+      if extent js > min_b + u32 (q.nlocals) then compact_spills(cx, min_b) end
+      base = min_b
+      each_vval js (fun (vp) do
+        if (vp.loc == u8 LOC_FP or vp.loc == u8 LOC_VVIEW) and u32 (vp.fp_slot) + u32 1 > base then
+          base = u32 (vp.fp_slot) + u32 1
+        end
+      end)
+    end
+
+    if need_clo_fp != 0 then
+      let off = lit(u64, "8ull") * u64 base
+      touch_state cx
+      if clo_ptr != null then
+        tAK UOP_STORE_FP_IMM off (mk_ptr clo_ptr)
+      else
+        tA (U1 (select(clo_is_ptr != 0, UOP_STORE_FP_P, UOP_STORE_FP)) cr_pin) off
+        if cr_pin >= 0 and js.phys[cr_pin].refs > u8 0 then
+          js.phys[cr_pin].refs = js.phys[cr_pin].refs - u8 1
+        end
+      end
+      if vval_uses_reg (ref cal_clo) != 0 then js.phys[int (cal_clo.reg)].refs = js.phys[int (cal_clo.reg)].refs - u8 1 end
+      vval_set(js, ref (js.clo), v_fp(u8 base, fk_clo (u32 (q.id))))
+    end
+
+    js.bias = u8 (base + u32 need_clo_fp)
+    js.vspill = u8 0; js.depth = u8 0; js.proto = q; js.pc = u32 0
+    for i in range(u32 0, u32 (q.nlocals)) do
+      touch_state cx
+      tAK UOP_STORE_FP_IMM (fpoff(js, i)) V_NIL
+    end
+    init_frame_locals(js, u32 (q.nlocals))
+    sweep_vobjs js; rewind_spill js; clear_sloc js; recount_phys js
+    verify_js(js, "enter_inlined_frame")
+    g_jit.st.inlined = g_jit.st.inlined + u64 1
+    -- Route self-tail-inlined calls through `jump_to(cx, 0, 1)` so tail recursion compiles into a native loop!
+    if is_tail != 0 then
+      jump_to(cx, u32 0, 1)
+    else
+      var int has_tc = 0
+      var u32 tpc = u32 0
+      for tpc < q.ncode do
+        let tins = bc_decode(q.code, tpc)
+        let tcls = int (bc_info[tins.op].cls)
+        if tcls == CLS_TAILCALL_STATIC or tcls == CLS_TAILCALL_S then has_tc = 1; break () end
+        tpc = tpc + u32 (tins.len)
+      end
+      if has_tc != 0 then
+        cx.jumped = 1; cx.block_start = 1; touch_state cx
+        normalize js
+        if vlookup_entry js == null then
+          ubuf_flush ()
+          void (vinsert_entry(js, deref (g_jit.ecur)))
+        end
+      else
+        cx.jumped = 1; cx.block_start = 0; touch_state cx
+      end
+    end
+    nil
   end
 
   static fun try_inline_meta(c: ptr Ctx, hook: ptr ObjClosure, args: ptr (const int), nargs: int, ret_dst: int, ret_depth: u8, next: u32): int =
@@ -293,32 +256,21 @@ fun emit_inline () = c.within do
     if not (ret_depth == u8 0 or (ret_depth == u8 1 and ret_dst == int REG_T0)) then return 0 end
     let const_imm = int (q.nupv > u8 0 and g_prog.upv_immutable != u8 0)
     let need_clo  = int (q.nupv > u8 0 and const_imm == 0)
-    emit_inline_enter c q [
-      next = next, start_k = 0, r0_too = 1, ret_dst = ret_dst, ret_depth = ret_depth, extra_ext = u32 0,
-      const_imm = const_imm, need_clo = need_clo, vobj_id = -1, clo_ptr = hook,
-      on_fail = fun () do return 0 end,
-      store_clo = fun j base ncl do
-        if ncl != 0 then tAK UOP_STORE_FP_IMM (lit(u64, "8ull") * u64 base) (mk_ptr hook) end
-      end,
-      setup_args = fun j _cv do
-        var u32 avoid = u32 0
-        for i in range(0, nargs) do
-          let a = args[i]
-          if j.s[a].kind == u8 K_ALIAS and int (j.s[a].src) < 8 then avoid = avoid | (u32 1 << int (j.s[a].src)) end
-        end
-        for i in range(0, nargs) do
-          let s = capture_stk_arg(j, i, args[i], avoid)
-          j.v[i] = s
-          if s.kind == u8 K_ALIAS then avoid = avoid | (u32 1 << int (s.src)) end
-        end
-        j.depth = u8 0; scrub_above j
-      end
-    ]
+    if extent js + u32 24 + u32 need_clo + u32 (q.nlocals) > u32 240 then return 0 end
+    clear_vrets js
+    for i in range(0, nargs) do prep_stk_arg_for_bank(c, args[i]) end
+    var (arr VVal 8) cal_v = zero
+    for i in range(0, nargs) do
+      let av = js.v[args[i]]
+      cal_v[i] = select(av.loc == u8 LOC_DEAD, v_const V_NIL, av)
+    end
+    let cal_clo = select(const_imm != 0, v_const (mk_ptr hook), v_dead ())
+    enter_inlined_frame c q cal_clo cal_v need_clo hook -1 0 0 next 0 1 ret_dst ret_depth
     1
   end
 
-  -- `mode`: >= 0 = callee closure in reg `mode`; -1 = `const_clo`; -2 = @call hook `const_clo` with self at `TOS 0`.
-  static fun try_inline_call(c: ptr Ctx, const_clo: ptr ObjClosure, q: ptr Proto, mode: int, nargs: int, next: u32): int =
+  -- `mode`: >= 0 = callee closure in slot `mode`; -1 = `const_clo`; -2 = @call hook `const_clo` with self at `TOS 0`.
+  static fun try_inline_call(c: ptr Ctx, const_clo: ptr ObjClosure, q: ptr Proto, mode: int, nargs: int, next: u32, is_tail: int): int =
     let js = c.js
     let self_first = int (mode == -2)
     let self_slot = select(self_first != 0, (TOS js 0), -1)
@@ -331,275 +283,138 @@ fun emit_inline () = c.within do
       if m != int (q.nargs) then return 0 end
     else
       if m < fixed or nrest > MAX_VOBJ_SLOTS then return 0 end
-      if js.nvobjs >= u8 MAX_VOBJS then vobj_sweep_dead js end
+      if js.nvobjs >= u8 MAX_VOBJS then sweep_vobjs js end
       if js.nvobjs >= u8 MAX_VOBJS then return 0 end
     end
-    if can_inline_args(js, q, nrest) == 0 then return 0 end
-    let vobj_id = select(cr >= 0 and js.s[cr].kind == u8 K_VOBJ, int (js.s[cr].u.shape), -1)
+    if can_inline_args(js, q, nrest, is_tail) == 0 then return 0 end
+
+    let vobj_id = select(cr >= 0 and js.v[cr].loc == u8 LOC_VOBJ, int (js.v[cr].reg), -1)
     let const_imm = int (const_clo != null and q.nupv > u8 0 and g_prog.upv_immutable != u8 0)
     let need_clo  = int (q.nupv > u8 0 and vobj_id < 0 and const_imm == 0)
-    emit_inline_enter c q [
-      next = next, start_k = 1, r0_too = 0, ret_dst = -1, ret_depth = 0,
-      extra_ext = select(is_va != 0, u32 17, u32 0),
-      const_imm = const_imm, need_clo = need_clo, vobj_id = vobj_id, clo_ptr = const_clo,
-      on_fail = fun () do return 0 end,
-      store_clo = fun j base ncl do
-        if ncl != 0 then
-          let off = lit(u64, "8ull") * u64 base
-          if const_clo != null then tAK UOP_STORE_FP_IMM off (mk_ptr const_clo)
-          else
-            let pc_ = phys(j, cr)
-            tA (U1 (select(j.s[pc_].rep == u8 REP_PTR, UOP_STORE_FP_P, UOP_STORE_FP)) pc_) off
-          end
-        end
-      end,
-      setup_args = fun j caller_v do
-        let arg_cnt = select(self_first != 0, nargs, m)
-        var u32 avoid = u32 0
-        for k in range(0, arg_cnt) do
-          if caller_v[k].kind == u8 K_ALIAS then avoid = avoid | (u32 1 << int (caller_v[k].src)) end
-        end
-        var Slot self_v = dead ()
-        if self_first != 0 then
-          self_v = capture_stk_arg(j, 0, self_slot, avoid)
-          if self_v.kind == u8 K_ALIAS and j.s[int (self_v.src)].kind == u8 K_VVIEW and is_va != 0 and fixed == 0 then
-            materialize_view(j, int (self_v.src))
-          end
-        end
-        if is_va != 0 then
-          -- Virtual arguments in caller_v are temporarily absent from the root set.
-          let vid = vobj_alloc(j, u8 VK_LIST, u16 0, u8 nrest, 0)
-          for k in range(0, nrest) do
-            if self_first != 0 and fixed + k == 0 then
-              j.vobjs[vid].el[k] = self_v
-            else
-              let cv = caller_v[fixed + k - self_first]
-              if cv.kind == u8 K_ALIAS and j.s[int (cv.src)].kind == u8 K_VVIEW then materialize_view(j, int (cv.src)) end
-              j.vobjs[vid].el[k] = select(cv.kind == u8 K_DEAD, cnst V_NIL, cv)
-            end
-          end
-          if self_first != 0 then
-            if fixed >= 1 then
-              j.v[0] = self_v
-              for k in range(1, fixed) do j.v[k] = caller_v[k - 1] end
-            end
-          else
-            for k in range(0, fixed) do j.v[k] = caller_v[k] end
-          end
-          j.v[fixed] = mk_vlist (u32 vid)
-          if cr >= 0 or self_first != 0 then pop_slot j end
-        else if self_first != 0 then
-          j.v[0] = self_v
-          for k in range(1, nargs + 1) do j.v[k] = caller_v[k - 1] end
-          pop_slot j
-        else
-          for k in range(0, m) do j.v[k] = caller_v[k] end
-          if cr >= 0 then pop_slot j end
-        end end
+    let extra_ext = select(is_va != 0, u32 17, u32 0)
+    if extent js + u32 24 + u32 need_clo + u32 (q.nlocals) + extra_ext > u32 240 then return 0 end
+
+    clear_vrets js
+    if self_first != 0 then prep_stk_arg_for_bank(c, self_slot) end
+
+    if is_va != 0 then
+      for k in range(0, nrest) do
+        let sidx = select(self_first != 0 and fixed + k == 0, self_slot, fixed + k - self_first)
+        if js.v[sidx].loc == u8 LOC_VVIEW then materialize_view_reg(c, int (js.v[sidx].reg)) end
       end
-    ]
-    1
-  end
+    end
 
-  fun return_edge(cx, next) = c.within do
-    var JitState rk = undef; ret_key(ref rk, cx.js, next)
-    let v = vlookup (ref rk)
-    let s = emit_jmp v
-    if v == null then stub_site(new_stub(SK_RETURN, ref rk), s) end
-    cx.ended = 1
-    nil
-  end
+    var int clo_reg = -1; var int clo_is_ptr = 0
+    if need_clo != 0 and const_clo == null then
+      clo_reg = ensure_gpr(c, cr, 0, u32 0)
+      clo_is_ptr = int (js.phys[clo_reg].rep == u8 REP_PTR)
+    end
 
-  static fun reload_iframe_slot(js: ptr JitState, d: int, sl: u32, was_k: ptr (const Slot)): void =
-    let off = lit(u64, "8ull") * u64 sl
-    if jit_nofacts == 0 and was_k.kind == u8 K_VVIEW then
-      tA (U1 UOP_LOAD_FP d) off
-      js.s[d] = deref was_k; js.s[d].fresh = u8 0; js.s[d].sloc = u8 0
-    else if jit_nofacts == 0 and was_k.rep == u8 REP_PTR and (was_k.kind == u8 K_SHAPE or was_k.kind == u8 K_TYPED or was_k.kind == u8 K_CLOSURE) then
-      tA (U1 UOP_LOAD_FP_P d) off
-      js.s[d] = reloaded(was_k, 1); js.s[d].rep = u8 REP_PTR
-    else if jit_nofacts == 0 and was_k.rep == u8 REP_F and FHOME[d] >= i8 0 and was_k.kind == u8 K_TYPED and was_k.tag == u8 TG_DBL then
-      tA (U1 UOP_LOAD_FP_F (int (FHOME[d]))) off
-      js.s[d] = typed TG_DBL; js.s[d].rep = u8 REP_F
+    let arg_cnt = select(self_first != 0, nargs, m)
+    for k in range(0, arg_cnt) do clear_fresh(js, k) end
+
+    var (arr VVal 8) cal_v = zero
+    if is_va != 0 then
+      let vid = vobj_alloc(js, u8 VK_LIST, u16 0, u8 nrest, 0)
+      if vid < 0 then return 0 end
+      for k in range(0, nrest) do
+        let sidx = select(self_first != 0 and fixed + k == 0, self_slot, fixed + k - self_first)
+        let ev = select(js.v[sidx].loc == u8 LOC_DEAD, v_const V_NIL, js.v[sidx])
+        vval_set(js, ref (js.vobjs[vid].el[k]), ev)
+      end
+      if self_first != 0 then
+        if fixed >= 1 then
+          cal_v[0] = select(js.v[self_slot].loc == u8 LOC_DEAD, v_const V_NIL, js.v[self_slot])
+          for k in range(1, fixed) do cal_v[k] = js.v[k - 1] end
+        end
+      else
+        for k in range(0, fixed) do cal_v[k] = js.v[k] end
+      end
+      cal_v[fixed] = v_vlist (u32 vid)
+    else if self_first != 0 then
+      cal_v[0] = select(js.v[self_slot].loc == u8 LOC_DEAD, v_const V_NIL, js.v[self_slot])
+      for k in range(1, nargs + 1) do cal_v[k] = js.v[k - 1] end
     else
-      tA (U1 UOP_LOAD_FP d) off
-      if jit_nofacts != 0 then js.s[d] = dyn () else js.s[d] = reloaded(was_k, 1) end
-    end end end
+      for k in range(0, m) do cal_v[k] = js.v[k] end
+    end end
+
+    let cal_clo = select(vobj_id >= 0, v_vclo (u32 vobj_id), select(const_imm != 0, v_const (mk_ptr const_clo), v_dead ()))
+    enter_inlined_frame c q cal_clo cal_v need_clo const_clo clo_reg clo_is_ptr is_tail next 1 0 -1 (u8 0)
+    1
   end
 
   static fun inline_ret(cx: ptr Ctx, is_pass: int, nr: int): void =
     let js = cx.js; let f = ref (js.istack[int (js.idepth) - 1])
-    var (arr Slot 8) was = zero; memcpy(was, f.saved, sizeof was)
-    var (arr u8 8) sslot = zero; memcpy(sslot, f.sslot, sizeof sslot)
-    let smask = f.smask; let vmask = f.vmask
     let rdst = int (f.ret_dst); let rdep = f.ret_depth
     let rlive = f.proto.ret_live[f.ret_pc]
+    let caller_vspill = f.vspill
+
     if is_pass == 0 then
       clear_vrets js
       if rlive != u8 0 then
         js.last_nrets = i8 nr
         for j in range(1, nr) do
-          if (u32 rlive & (u32 1 << j)) == u32 0 then js.ret[j] = cnst V_NIL; continue () end
-          js.ret[j] = capture_vreg(js, j)
+          if (u32 rlive & (u32 1 << j)) == u32 0 then
+            vval_set(js, ref (js.ret[j]), v_const V_NIL)
+          else
+            vval_set(js, ref (js.ret[j]), capture_vval(cx, j))
+          end
         end
-        if jit_nofacts != 0 then flush_vrets js; clear_vrets js end
+        if jit_nofacts != 0 then flush_vrets cx; clear_vrets js end
       end
     else
       scrub_vrets(js, rlive)
     end
-    var Slot ret0 = select(is_pass == 0 and nr == 0, cnst V_NIL, select(js.v[0].kind == u8 K_DEAD, cnst V_NIL, js.v[0]))
-    if jit_nofacts != 0 and ret0.kind == u8 K_CONST then
-      let d0 = valloc_phys(js, 0, 0, u32 0)
-      emit_movimm(d0, ret0.u.val); js.s[d0] = dyn (); ret0 = alias d0
-    end
-    -- Pin `ret0` on `s[REG_T0]` while restoring caller virtual bank and any spilled `smask` slots:
+
+    clear_fresh(js, 0)
+    let ret0 = select(is_pass == 0 and nr == 0, v_const V_NIL, select(js.v[0].loc == u8 LOC_DEAD, v_const V_NIL, js.v[0]))
+    vval_set(js, ref (js.v[REG_T0]), ret0)
+    for s in range(int REG_T0 + 1, int NREGS) do vval_set(js, ref (js.v[s]), v_dead ()) end
     js.depth = u8 1
-    for p in range(1, 3) do js.s[int REG_T0 + p] = dead () end
-    js.s[REG_T0] = ret0
 
-    for k in range(0, 8) do
-      if (u32 vmask & (u32 1 << k)) != u32 0 then js.v[k] = was[k] else js.v[k] = dead () end
+    for k in range(0, 8) do vval_set(js, ref (js.v[k]), f.saved[k]) end
+    vval_set(js, ref (js.clo), f.clo)
+    for l in range(0, js_nloc js) do vval_set(js, ref (js.loc[l]), v_dead ()) end
+
+    let ret_pc = f.ret_pc
+    js.proto = f.proto; js.pc = ret_pc; js.bias = f.bias
+    let caller_nl = proto_nloc(js.proto, NLOC)
+    for l in range(0, caller_nl) do js.loc[l] = v_dead () end
+    let fnl = proto_nloc(js.proto, INLOC)
+    for l in range(0, fnl) do vval_set(js, ref (js.loc[l]), f.loc[l]) end
+    for l in range(INLOC, caller_nl) do
+      js.loc[l] = v_fp(u8 (u32 (js.bias) + u32 l), fk_any ())
     end
-    memcpy(js.home, f.home, usize 8)
+
+    vval_set(js, ref (f.clo), v_dead ())
+    for k in range(0, 8) do vval_set(js, ref (f.saved[k]), v_dead ()) end
+    for l in range(0, fnl) do vval_set(js, ref (f.loc[l]), v_dead ()) end
     js.idepth = js.idepth - u8 1
-    js.proto = f.proto; js.pc = f.ret_pc; js.bias = f.bias; js.clo_slot = f.clo_slot; js.vspill = f.vspill
-    js.clo_vobj = f.clo_vobj; js.clo_const = f.clo_const
-    let fnl = proto_nloc(f.proto, INLOC)
-    if fnl > 0 then memcpy(js.loc, f.loc, usize fnl * sizeof Slot) end
-    for l in range(INLOC, proto_nloc(f.proto, NLOC)) do js.loc[l] = dyn () end
-    clear_sloc js
-    memset(f, 0, sizeof IFrame)
-    gc_phys js
 
-    if smask != u8 0 then
-      for k in range(0, 8) do
-        if (u32 smask & (u32 1 << k)) == u32 0 then continue () end
-        let d = valloc_phys(js, k, int (jit_nofacts == 0 and was[k].rep == u8 REP_F), u32 0)
-        reload_iframe_slot(js, d, u32 (sslot[k]), ref (was[k]))
-        js.v[k] = alias d
-      end
-    end
-
-    -- Compact any outer spill slots stranded above the popped callee frame so sibling inlines never ratchet `vspill`:
-    let pre_callee_ext = u32 (js.bias) + u32 (js.proto.nlocals) + u32 (js.vspill)
-    vobj_sweep_dead js; vobj_rewind_spill js
-    if extent js > pre_callee_ext then
-      let scratch = int REG_T0 + 2
-      fun relocate_spill old_sl =
-        let new_sl = alloc_spill_slot js
-        if u32 new_sl < old_sl then
-          tA (U1 UOP_LOAD_FP scratch) (lit(u64, "8ull") * u64 old_sl)
-          tA (U1 UOP_STORE_FP scratch) (lit(u64, "8ull") * u64 (u32 new_sl))
-          for r0 in range(0, int NREGS) do
-            if js.s[r0].kind == u8 K_VVIEW and js.s[r0].src == u8 old_sl then js.s[r0].src = new_sl end
-          end
-          for l0 in range(0, js_nloc js) do
-            if js.loc[l0].kind == u8 K_VVIEW and js.loc[l0].src == u8 old_sl then js.loc[l0].src = new_sl end
-          end
-          if js.last_nrets >= i8 2 then
-            for j0 in range(1, int (js.last_nrets)) do
-              if js.ret[j0].kind == u8 K_VVIEW and js.ret[j0].src == u8 old_sl then js.ret[j0].src = new_sl end
-            end
-          end
-          for fi2 in range(0, int (js.idepth)) do
-            let fr2 = ref (js.istack[fi2])
-            if fr2.clo_slot == u8 old_sl then fr2.clo_slot = new_sl end
-            for l2 in range(0, proto_nloc(fr2.proto, INLOC)) do
-              if fr2.loc[l2].kind == u8 K_VVIEW and fr2.loc[l2].src == u8 old_sl then fr2.loc[l2].src = new_sl end
-            end
-            for r2 in range(0, 8) do
-              if (u32 (fr2.smask) & (u32 1 << r2)) != u32 0 then
-                if fr2.sslot[r2] == u8 old_sl then fr2.sslot[r2] = new_sl end
-                if fr2.saved[r2].kind == u8 K_VVIEW and fr2.saved[r2].src == u8 old_sl then fr2.saved[r2].src = new_sl end
-              end
-            end
-          end
-          if js.clo_slot == u8 old_sl then js.clo_slot = new_sl end
-          if js.nvobjs != u8 0 then
-            for v in range(0, MAX_VOBJS) do
-              if js.vobjs[v].used != u8 0 then
-                for i in range(0, int (js.vobjs[v].n)) do
-                  let up = ref (js.vobjs[v].el[i])
-                  if (is_live up != 0 or up.kind == u8 K_VVIEW) and up.src == u8 old_sl then up.src = new_sl end
-                end
-              end
-            end
-          end
-        end
-        vobj_rewind_spill js
-      end
-      for fi in range(0, int (js.idepth)) do
-        let fr = ref (js.istack[fi])
-        if fr.clo_slot != u8 255 and u32 (fr.clo_slot) >= pre_callee_ext then relocate_spill (u32 (fr.clo_slot)) end
-        for r in range(0, 8) do
-          if (u32 (fr.smask) & (u32 1 << r)) != u32 0 and u32 (fr.sslot[r]) >= pre_callee_ext then
-            relocate_spill (u32 (fr.sslot[r]))
-          end
-        end
-      end
-      if js.nvobjs != u8 0 then
-        for v in range(0, MAX_VOBJS) do
-          if js.vobjs[v].used != u8 0 then
-            for i in range(0, int (js.vobjs[v].n)) do
-              let up = ref (js.vobjs[v].el[i])
-              if (is_live up != 0 or up.kind == u8 K_VVIEW) and u32 (up.src) >= pre_callee_ext then
-                relocate_spill (u32 (up.src))
-              end
-            end
-          end
-        end
-      end
-    end
-
-    let pinned_ret = js.s[REG_T0]
     if rdst >= 0 then
-      js.depth = rdep
       if rdep == u8 0 then
-        js.s[REG_T0] = dead ()
-      else if jit_nofacts != 0 and pinned_ret.kind == u8 K_ALIAS then
-        let sp = int (pinned_ret.src)
-        js.s[REG_T0] = dead (); copy_reg(js, rdst, sp); js.s[rdst].kind = u8 K_DYN
+        vval_set(js, ref (js.v[REG_T0]), v_dead ()); js.depth = u8 0
       else
-        js.s[rdst] = pinned_ret
-      end end
-      scrub_above js
+        if jit_nofacts != 0 then
+          let r = to_box(cx, int REG_T0, u32 0)
+          vval_set(js, ref (js.v[REG_T0]), v_reg(r, fk_any ()))
+        end
+        js.depth = rdep
+      end
     else
-      -- Reloading a caller register can evacuate the return value into t0 itself.
-      -- A bytecode register needs a bank alias, not t0's physical fact.
-      if is_live (ref pinned_ret) != 0 or pinned_ret.kind == u8 K_VVIEW then vstore_slot(js, 0, int REG_T0)
-      else vset(js, 0, pinned_ret) end
-      js.s[REG_T0] = dead (); js.depth = u8 0; scrub_above js
+      load_vval(cx, 0, js.v[REG_T0])
+      vval_set(js, ref (js.v[REG_T0]), v_dead ())
+      js.depth = u8 0
     end
-    gc_phys js; vobj_sweep_dead js; vobj_rewind_spill js
-    cx.jumped = 1; cx.block_start = 0
-  end
 
-  fun emit_call_after_save cx sm was ns cfg = c.within do
-    let js = cx.js
-    let save_ep = int (cfg.is_tail == 0 and jit_nofacts == 0 and cfg.shape_pure == 0 and
-                       has_surviving_shapes(js, sm, was) != 0 and extent js + u32 ns + u32 1 < u32 255)
-    let ep_slot = extent js + u32 ns
-    if save_ep != 0 then tA UOP_SAVE_EPOCH_FP (lit(u64, "8ull") * u64 ep_slot) end
-    let tail_inl = int (cfg.is_tail != 0 and js.idepth > u8 0)
-    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 1 end
-    cfg.emit_call (ep_slot + u32 save_ep)
-    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 0 end
-    js.s[0] = dyn ()
-    reset_call_window(js, cfg.after, 1)
-    if cfg.shape_pure == 0 and save_ep == 0 then widen_saved js end
-    restore_call_window(js, extent js, sm, was, int (cfg.shape_pure != 0 or save_ep != 0))
-    if cfg.post_reload != nil then cfg.post_reload js end
-    if cfg.is_tail != 0 then clear_vrets js; inline_ret(cx, 1, -1); return end
-    if save_ep != 0 then check_epoch_after_call(js, ep_slot, cfg.next) end
-    return_edge(cx, cfg.next)
-  end
-
-  fun emit_call_epilogue cx cfg = c.within do
-    let js = cx.js
-    var u8 sm = 0; var (arr Slot 8) was = zero; memcpy(was, js.s, sizeof was)
-    var int ns = 0
-    if cfg.save_win != 0 then ns = save_window(js, extent js, u8 (u32 254 & u32 (cfg.after)), ref sm, null, 0) end
-    emit_call_after_save cx sm was ns cfg
+    compact_spills(cx, u32 (js.bias) + u32 (js.proto.nlocals) + u32 caller_vspill)
+    clear_sloc js
+    verify_js(js, "inline_ret")
+    if g_jit.ecur != ref (g_jit.code_cur) or js.proto.leader[ret_pc] != u8 0 then
+      jump_to(cx, ret_pc, 0)
+    else
+      cx.jumped = 1; cx.block_start = 0; touch_state cx
+    end
   end
 
   fun finish_tail_val(cx, is_pass) = c.within do
@@ -607,107 +422,201 @@ fun emit_inline () = c.within do
     if js.idepth > u8 0 then
       inline_ret(cx, is_pass, 1)
     else
-      if js.v[0].kind == u8 K_VOBJ then vmat_slot(js, 0) end
-      flush_to_id js
-      if js.v[0].kind == u8 K_CONST then
-        let cv = js.v[0].u.val
-        prep_write(js, 0); materialize_const_val(js, 0, cv, 1); js.v[0] = alias 0
-      else if js.v[0].kind == u8 K_DEAD then
-        prep_write(js, 0); materialize_const_val(js, 0, V_NIL, 1); js.v[0] = alias 0
-      end end
-      if is_pass != 0 then
-        if js.last_nrets >= i8 0 then flush_vrets js end
-        box_reg(js, 0); t0 UOP_RET_PASS
-      else
-        box_reg(js, 0); t0 UOP_RET
-      end
+      if is_pass != 0 and js.last_nrets >= i8 0 then flush_vrets cx end
+      if js.v[0].loc == u8 LOC_VOBJ then materialize_vobj_slot(cx, 0, u32 0) end
+      if js.v[0].loc == u8 LOC_VVIEW then materialize_view_reg(cx, int (js.v[0].reg)) end
+      var (arr MoveItem 1) item = zero
+      item[0] = MoveItem [
+        dst = u8 0,
+        rep = select(js.v[0].loc == u8 LOC_REG, js.phys[int (js.v[0].reg)].rep, u8 REP_BOX),
+        want_box = u8 1, _pad = u8 0, val = js.v[0]
+      ]
+      emit_abi_moves(cx, item, 1, lit(u64, "8ull") * u64 (extent js), null)
+      t0 (select(is_pass != 0, UOP_RET_PASS, UOP_RET))
       cx.ended = 1
     end
     nil
   end
 
-  -- Whether VObj `vid` has no nested VObjs so its slots fit cleanly into spare entry-key registers.
-  static fun vobj_can_pass(js: ptr (const JitState), vid: int): int =
-    if js.vobjs[vid].used == u8 0 then return 0 end
-    for i in range(0, int (js.vobjs[vid].n)) do
-      if js.vobjs[vid].el[i].kind == u8 K_VOBJ then return 0 end
+  -- ── Non-Overlapping Caller Spill & Unified `emit_abi_moves` Call Pipeline ───
+  -- Spills surviving caller values to fresh slots `>= pre_ext` (preserving any `LOC_FP`
+  -- argument slots `< pre_ext` and leaving ALL hardware registers intact for `emit_abi_moves`!).
+  static fun spill_caller_for_call(cx: ptr Ctx, after: u8, clobber_from: int): u32 =
+    let js = cx.js
+    let pre_ext = extent js
+    vval_set(js, ref (js.v[0]), v_dead ())
+    for k in range(1, 8) do
+      if (u32 after & (u32 1 << k)) == u32 0 then vval_set(js, ref (js.v[k]), v_dead ()) end
     end
-    1
+    for s in range(int REG_T0, int NREGS) do vval_set(js, ref (js.v[s]), v_dead ()) end
+    js.depth = u8 0
+    sweep_vobjs js
+
+    var u32 next_sl = pre_ext
+    fun spill_above p =
+      if js.phys[p].refs > u8 0 then
+        if next_sl >= u32 255 then fatal "spill slot overflow" end
+        let sl = u8 next_sl; next_sl = next_sl + u32 1
+        store_fp_rep cx p (lit(u64, "8ull") * u64 (u32 sl))
+        each_vval js (fun (vp) do
+          if vp.loc == u8 LOC_REG and int (vp.reg) == p then
+            vp[0] = v_fp(sl, select(jit_nofacts != 0, fk_any (), vp.fact))
+          end
+        end)
+        js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+      end
+    end
+
+    spill_above 0
+    if clobber_from > 1 then
+      for p in range(1, clobber_from) do
+        if js.phys[p].refs > u8 0 and js.phys[p].rep == u8 REP_F then box_phys_reg(cx, p) end
+      end
+    end
+    for p in range(clobber_from, int NREGS) do spill_above p end
+
+    let base = u32 (js.bias) + u32 (js.proto.nlocals)
+    js.vspill = select(next_sl > base, u8 (next_sl - base), u8 0)
+    next_sl
   end
 
-  -- Linear ownership check for passing a mutable VK_LIST virtually across a non-inlined call:
-  -- safe iff this call is the sole remaining reference (only 1 arg use, and no caller survive/local/frame/vobj holds `vid`).
+  -- Place boxed arguments `0..nargs-1` (plus optional `cr_slot` into `REG_T0`) for calls that
+  -- preserve `r1..t2` (`CALL_META`, `CALL_CFUNC`), keeping `js` strictly synchronized.
+  static fun place_preserved_call_args(cx: ptr Ctx, nargs: int, cr_slot: int): void =
+    let js = cx.js
+    for r in range(0, int NREGS) do materialize_view_reg(cx, r) end
+    for i in range(0, nargs) do
+      if js.v[i].loc == u8 LOC_VOBJ then materialize_vobj_slot(cx, i, u32 0) end
+      clear_fresh(js, i)
+    end
+    if cr_slot >= 0 then
+      if js.v[cr_slot].loc == u8 LOC_VOBJ then materialize_vobj_slot(cx, cr_slot, u32 0) end
+      clear_fresh(js, cr_slot)
+    end
+
+    var (arr MoveItem 9) items = zero
+    var int nitems = 0
+    for i in range(0, nargs) do
+      let v = js.v[i]
+      items[nitems] = MoveItem [
+        dst = u8 i, rep = select(v.loc == u8 LOC_REG, js.phys[int (v.reg)].rep, u8 REP_BOX),
+        want_box = u8 1, _pad = u8 0, val = v
+      ]
+      nitems = nitems + 1
+    end
+    if cr_slot >= 0 then
+      let cv = js.v[cr_slot]
+      items[nitems] = MoveItem [
+        dst = u8 REG_T0, rep = select(cv.loc == u8 LOC_REG, js.phys[int (cv.reg)].rep, u8 REP_BOX),
+        want_box = u8 1, _pad = u8 0, val = cv
+      ]
+      nitems = nitems + 1
+    end
+
+    -- Detach arg/cr slots before spilling any surviving caller values sitting in `dst` registers!
+    for i in range(0, nargs) do vval_set(js, ref (js.v[i]), v_dead ()) end
+    if nargs == 0 then vval_set(js, ref (js.v[0]), v_dead ()) end
+    if cr_slot >= 0 then vval_set(js, ref (js.v[cr_slot]), v_dead ()) end
+
+    var u32 next_sl = extent js
+    fun spill_dst p =
+      if js.phys[p].refs > u8 0 then
+        if next_sl >= u32 255 then fatal "spill slot overflow" end
+        let sl = u8 next_sl; next_sl = next_sl + u32 1
+        store_fp_rep cx p (lit(u64, "8ull") * u64 (u32 sl))
+        each_vval js (fun (vp) do
+          if vp.loc == u8 LOC_REG and int (vp.reg) == p then
+            vp[0] = v_fp(sl, select(jit_nofacts != 0, fk_any (), vp.fact))
+          end
+        end)
+        js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+      end
+    end
+    if nargs == 0 then spill_dst 0 end
+    for i in range(0, nargs) do spill_dst i end
+    if cr_slot >= 0 then spill_dst (int REG_T0) end
+
+    let base = u32 (js.bias) + u32 (js.proto.nlocals)
+    js.vspill = select(next_sl > base, u8 (next_sl - base), u8 0)
+    emit_abi_moves(cx, items, nitems, lit(u64, "8ull") * u64 next_sl, null)
+
+    for i in range(0, nargs) do
+      js.phys[i].rep = u8 REP_BOX; js.phys[i].sloc = u8 0
+      vval_set(js, ref (js.v[i]), v_reg(i, items[i].val.fact))
+    end
+    if cr_slot >= 0 then
+      js.phys[REG_T0].rep = u8 REP_BOX; js.phys[REG_T0].sloc = u8 0
+      vval_set(js, ref (js.v[cr_slot]), v_reg(int REG_T0, items[nitems - 1].val.fact))
+    end
+    rewind_spill js
+  end
+
+  fun emit_postcall_continuation cx after shape_pure is_tail next emit_call_fn = c.within do
+    let js = cx.js
+    let save_ep = int (is_tail == 0 and jit_nofacts == 0 and shape_pure == 0 and
+                       has_surviving_shapes js != 0 and extent js + u32 1 < u32 255)
+    let ep_slot = extent js
+    if save_ep != 0 then touch_state cx; tA UOP_SAVE_EPOCH_FP (lit(u64, "8ull") * u64 ep_slot) end
+    let tail_inl = int (is_tail != 0 and js.idepth > u8 0)
+    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 1 end
+    emit_call_fn (ep_slot + u32 save_ep)
+    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 0 end
+    touch_state cx
+    js.phys[0].rep = u8 REP_BOX; js.phys[0].sloc = u8 0
+    vval_set(js, ref (js.v[0]), v_reg(0, fk_any ()))
+    if shape_pure == 0 and save_ep == 0 then widen_saved js end
+    if is_tail != 0 then clear_vrets js; inline_ret(cx, 1, -1)
+    else
+      if save_ep != 0 then check_epoch_after_call(js, ep_slot, next) end
+      return_edge(cx, next)
+    end
+    nil
+  end
+
+  fun vobj_can_pass(js, vid) = c.within do
+    var int ok = int (js.vobjs[vid].used != u8 0)
+    if ok != 0 then
+      for i in range(0, int (js.vobjs[vid].n)) do
+        if js.vobjs[vid].el[i].loc == u8 LOC_VOBJ then ok = 0; break () end
+      end
+    end
+    ok
+  end
+
   static fun vobj_sole_use_for_call(js: ptr (const JitState), vid: int, after: u8, next: u32, real_tail: int, is_tail: int, arg_uses: int): int =
     if arg_uses != 1 then return 0 end
     if real_tail != 0 then return 1 end
     for k in range(1, 8) do
-      if (u32 after & (u32 1 << k)) != u32 0 and js.v[k].kind == u8 K_VOBJ and js.v[k].u.shape == u32 vid then return 0 end
+      if (u32 after & (u32 1 << k)) != u32 0 and js.v[k].loc == u8 LOC_VOBJ and int (js.v[k].reg) == vid then return 0 end
     end
     if is_tail == 0 and js.proto != null then
       let nloc = select(int (js.proto.nlocals) < NLOC, int (js.proto.nlocals), NLOC)
       let ll = select(js.proto.loc_live != null, js.proto.loc_live[next], lit(u64, "~0ULL"))
       for l in range(0, nloc) do
-        if (ll & (u64 1 << u64 l)) != u64 0 and js.loc[l].kind == u8 K_VOBJ and js.loc[l].u.shape == u32 vid then return 0 end
+        if (ll & (u64 1 << u64 l)) != u64 0 and js.loc[l].loc == u8 LOC_VOBJ and int (js.loc[l].reg) == vid then return 0 end
       end
     end
     for fi in range(0, int (js.idepth)) do
       let fr = (ptr (const IFrame)) (ref (js.istack[fi]))
-      if fr.clo_vobj == i8 vid then return 0 end
-      for l in range(0, proto_nloc(fr.proto, INLOC)) do if fr.loc[l].kind == u8 K_VOBJ and fr.loc[l].u.shape == u32 vid then return 0 end end
+      if fr.clo.loc == u8 LOC_VOBJ and int (fr.clo.reg) == vid then return 0 end
+      for l in range(0, proto_nloc(fr.proto, INLOC)) do
+        if fr.loc[l].loc == u8 LOC_VOBJ and int (fr.loc[l].reg) == vid then return 0 end
+      end
       for k in range(0, 8) do
-        if (u32 (fr.vmask) & (u32 1 << k)) != u32 0 and fr.saved[k].kind == u8 K_VOBJ and fr.saved[k].u.shape == u32 vid then return 0 end
+        if fr.saved[k].loc == u8 LOC_VOBJ and int (fr.saved[k].reg) == vid then return 0 end
       end
     end
     for v in range(0, MAX_VOBJS) do
       if v != vid and js.vobjs[v].used != u8 0 then
         for i in range(0, int (js.vobjs[v].n)) do
-          if js.vobjs[v].el[i].kind == u8 K_VOBJ and js.vobjs[v].el[i].u.shape == u32 vid then return 0 end
+          if js.vobjs[v].el[i].loc == u8 LOC_VOBJ and int (js.vobjs[v].el[i].reg) == vid then return 0 end
         end
       end
     end
     1
   end
 
-  static fun move_ek_reg(js: ptr JitState, ek: ptr JitState, d: int, src: int): void =
-    let sf = fact(js, src)
-    if d < int (ek.proto.nargs) then ek.v[d] = alias d end
-    if jit_nofacts != 0 then
-      ek.s[d] = dyn ()
-      if d != src then emit_mov(d, src) end
-      return
-    end
-    ek.s[d] = select(sf.kind == u8 K_SHAPE or sf.kind == u8 K_CLOSURE, deref sf, typed (slot_tag sf))
-    ek.s[d].rep = select(sf.kind == u8 K_DYN, u8 REP_BOX, sf.rep)
-    if d != src then
-      if sf.rep == u8 REP_F then
-        if FHOME[d] >= i8 0 then emit_fmov(int (FHOME[d]), int (FHOME[src]))
-        else emit_f2g(d, int (FHOME[src])); ek.s[d].rep = u8 REP_BOX end
-      else
-        emit_mov(d, src)
-      end
-    end
-  end
-
-  static fun load_ek_slot(ek: ptr JitState, d: int, u: Slot): void =
-    if u.kind == u8 K_CONST then
-      let v = u.u.val; let t = val_tag v
-      if t == TG_INT then
-        emit_movimm(d, u64 (u32 (as_int v))); ek.s[d] = typed TG_INT; ek.s[d].rep = u8 REP_INT
-      else if t == TG_DBL and FHOME[d] >= i8 0 then
-        emit_fimm(int (FHOME[d]), v); ek.s[d] = typed TG_DBL; ek.s[d].rep = u8 REP_F
-      else
-        emit_movimm(d, v)
-        if t == TG_CLOSURE then ek.s[d] = mk(K_CLOSURE, TG_CLOSURE, u32 (((ptr Proto) ((as_ptr ObjClosure v).proto)).id), u64 0)
-        else ek.s[d] = typed t end
-      end end
-    else
-      tA (U1 UOP_LOAD_FP d) (lit(u64, "8ull") * u64 (u32 (u.src)))
-      ek.s[d] = u; ek.s[d].src = u8 0; ek.s[d].rep = u8 REP_BOX
-    end
-  end
-
-  -- Unified direct call emitter (fixed Quartz, fixed C builtin, variadic Quartz, @call table hook, and VObj forwarding).
-  -- Pass `nargs < 0` for `CLS_CALL_STATIC`; `mode` >= 0 is callee reg, -1 is `const_clo`, -2 is @call with self at TOS 0.
+  -- Unified direct call emitter: ONE `MoveItem[]` plan -> `spill_caller_for_call` -> ONE `emit_abi_moves` -> `CALL_*`.
   static fun emit_call_direct(c: ptr Ctx, const_clo: ptr ObjClosure, q: ptr Proto, mode: int, nargs: int, next: u32, is_tail: int): void =
     let js = c.js
     let real_tail = int (is_tail != 0 and js.idepth == u8 0)
@@ -717,25 +626,37 @@ fun emit_inline () = c.within do
     if q.cfunc != null then
       clear_vrets js
       if const_clo == null then const_clo = q.closure; pop_slot js end
-      prep_call_regs(js, int (q.nargs), 1)
-      evict_vobjs_all_regs js
+      for r in range(0, int NREGS) do materialize_view_reg(c, r) end
+      let na = int (q.nargs)
+      for i in range(0, na) do
+        if js.v[i].loc == u8 LOC_VOBJ then materialize_vobj_slot(c, i, u32 0) end
+        clear_fresh(js, i)
+      end
+      var (arr MoveItem 8) items = zero
+      for i in range(0, na) do
+        let v = js.v[i]
+        items[i] = MoveItem [
+          dst = u8 i, rep = select(v.loc == u8 LOC_REG, js.phys[int (v.reg)].rep, u8 REP_BOX),
+          want_box = u8 1, _pad = u8 0, val = v
+        ]
+      end
+      var u32 scratch_sl = extent js
+      if real_tail == 0 then scratch_sl = spill_caller_for_call(c, after, 1) end
+      emit_abi_moves(c, items, na, lit(u64, "8ull") * u64 scratch_sl, null)
+      rewind_spill js
       if real_tail != 0 then
         tile(UOP_TAILCALL_STATIC, u64 0, u64 0, u64 0, u64 0, u64 (uintptr const_clo))
         bind_code TARGET (q.entry); ubuf_flush (); c.ended = 1; return
       end
-      emit_call_epilogue c [
-        after = after, is_tail = is_tail, shape_pure = q.shape_pure, save_win = 1, next = next,
-        emit_call = fun ep do
-          tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr const_clo))
-          bind_stub BAIL (new_stub(SK_ERR_STACK, js))
-          bind_code TARGET (q.entry); ubuf_flush ()
-        end,
-        post_reload = nil
-      ]
+      emit_postcall_continuation c after (int (q.shape_pure)) is_tail next (fun ep do
+        tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr const_clo))
+        bind_stub BAIL (new_stub(SK_ERR_STACK, js))
+        bind_code TARGET (q.entry); ubuf_flush ()
+      end)
       return
     end
 
-    if is_tail == 0 and try_inline_call(c, const_clo, q, mode, nargs, next) != 0 then return end
+    if try_inline_call(c, const_clo, q, mode, nargs, next, is_tail) != 0 then return end
 
     let self_first = int (mode == -2)
     let self_slot = select(self_first != 0, (TOS js 0), -1)
@@ -745,26 +666,23 @@ fun emit_inline () = c.within do
     let m = select(nargs < 0, pcount, nargs + self_first)
     let fixed = select(is_va != 0, pcount - 1, m)
     let nrest = select(is_va != 0, m - fixed, 0)
-    let arg_n = select(nargs < 0, pcount, nargs)
     clear_vrets js
     if cr >= 0 and q.nupv == u8 0 then const_clo = q.closure; pop_slot js; cr = -1 end
     let clo = select(const_clo != null, const_clo, q.closure)
 
-    -- Plan virtual objects (`VK_CLO` and sole-use `VK_LIST` args + `VK_CLO` callee) to forward in spare registers `r[spare..7]`
+    -- Plan virtual objects (`VK_CLO` and sole-use `VK_LIST` args + `VK_CLO` callee) to forward in spare registers `r[pcount+nrest..7]`
     var int spare = pcount + nrest
     var int ek_nv = is_va
-    var u8 keep_vobj = u8 0
-    var u8 seen_vobj = u8 0
+    var u8 keep_vobj = u8 0; var u8 seen_vobj = u8 0
     var int pass_clo_vobj = 0
-    var (arr i8 8) arg_vid = zero
+    var (arr i8 8) arg_vid = [ -1, -1, -1, -1, -1, -1, -1, -1 ]
     var (arr i8 8) arg_uses = zero
     var u8 rest_vobj = u8 0
-    for j in range(0, 8) do arg_vid[j] = i8 (-1) end
     if jit_nofacts == 0 and extent js + u32 16 < u32 255 then
       for j in range(0, m) do
-        let sl = select(self_first != 0 and j == 0, js.s[self_slot], js.v[j - self_first])
-        if sl.kind == u8 K_VOBJ then
-          let vid = int (sl.u.shape)
+        let sl = select(self_first != 0 and j == 0, js.v[self_slot], js.v[j - self_first])
+        if sl.loc == u8 LOC_VOBJ then
+          let vid = int (sl.reg)
           arg_uses[vid] = arg_uses[vid] + i8 1
           if j >= fixed then rest_vobj = rest_vobj | u8 (u32 1 << vid)
           else arg_vid[j] = i8 vid end
@@ -786,8 +704,8 @@ fun emit_inline () = c.within do
           spare = spare + nslots; ek_nv = ek_nv + 1
         end end
       end
-      if cr >= 0 and js.s[cr].kind == u8 K_VOBJ and q.nupv > u8 0 then
-        let cid = int (js.s[cr].u.shape)
+      if cr >= 0 and js.v[cr].loc == u8 LOC_VOBJ and q.nupv > u8 0 then
+        let cid = int (js.v[cr].reg)
         if vobj_can_pass(js, cid) != 0 and (u32 rest_vobj & (u32 1 << cid)) == u32 0 then
           if (u32 seen_vobj & (u32 1 << cid)) != u32 0 then
             pass_clo_vobj = 1
@@ -802,104 +720,149 @@ fun emit_inline () = c.within do
       end
     end
 
-    let keep_arg_mask = u8 ((u32 keep_vobj >> self_first) & u32 255)
-    if cr >= 0 and pass_clo_vobj == 0 and js.s[cr].kind == u8 K_VOBJ then materialize_slot(js, cr) end
-    if self_first != 0 then
-      if js.s[self_slot].kind == u8 K_CONST then materialize_const(js, self_slot, 1) else materialize(js, self_slot) end
+    -- Materialize all `VView`s and non-forwarded `VObj`s while `js` is 100% consistent!
+    for r in range(0, int NREGS) do materialize_view_reg(c, r) end
+    if cr >= 0 and pass_clo_vobj == 0 and js.v[cr].loc == u8 LOC_VOBJ then materialize_vobj_slot(c, cr, u32 0) end
+    if self_first != 0 and (u32 keep_vobj & u32 1) == u32 0 and js.v[self_slot].loc == u8 LOC_VOBJ then
+      materialize_vobj_slot(c, self_slot, u32 0)
     end
-    prep_call_regs_keep(js, arg_n, 0, keep_arg_mask)
-    if cr >= 0 and pass_clo_vobj == 0 then box_reg(js, cr) end
-    evict_vobjs_all_regs js
-
-    var (arr VObj 8) svobj = zero
-    if seen_vobj != u8 0 then memcpy(svobj, js.vobjs, sizeof svobj) end
-    var int clo_vid = -1
-    if pass_clo_vobj != 0 then
-      clo_vid = int (js.s[cr].u.shape)
-      pop_slot js; cr = -1
+    for j in range(0, m) do
+      if (u32 keep_vobj & (u32 1 << j)) == u32 0 and not (self_first != 0 and j == 0) then
+        let aidx = j - self_first
+        if js.v[aidx].loc == u8 LOC_VOBJ then materialize_vobj_slot(c, aidx, u32 0) end
+      end
     end
+    for i in range(0, int NREGS) do clear_fresh(js, i) end
 
-    var u8 sm = 0; var (arr Slot 8) was = zero; memcpy(was, js.s, sizeof was)
-    var int ns = 0
-    if real_tail == 0 then ns = save_window(js, extent js, u8 (u32 254 & u32 after), ref sm, null, 0) end
+    -- Build ONE flat `MoveItem[]` list for ALL call args + forwarded VObj elements + dynamic closure!
+    var (arr MoveItem 10) items = zero
+    var (arr i8 10) item_ek_vobj = [ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 ]
+    var (arr i8 10) item_ek_el   = [ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 ]
+    var (arr u8 10) item_is_arg  = zero
+    var int nitems = 0
 
     var JitState ek = undef; entry_key(ref ek, q, null)
+    for i in range(0, pcount) do vval_set(ref ek, ref (ek.v[i]), v_dead ()) end
     var int nxt_ek_vobj = 0
     if is_va != 0 then
-      ek.s[fixed] = dead (); ek.v[fixed] = mk_vlist (u32 0)
+      vval_set(ref ek, ref (ek.v[fixed]), v_vlist (u32 0))
+      memset(ref (ek.vobjs[0]), 0, sizeof VObj)
       ek.vobjs[0].kind = u8 VK_LIST; ek.vobjs[0].n = u8 nrest; ek.vobjs[0].used = u8 1
-      for i in range(0, nrest) do ek.vobjs[0].el[i] = alias (fixed + 1 + i) end
       nxt_ek_vobj = 1
     end
-    var int j = m - 1
-    for j >= 0 do
-      if (u32 keep_vobj & (u32 1 << j)) == u32 0 then
-        let src = select(self_first != 0 and j == 0, self_slot, j - self_first)
-        let d = j + int (is_va != 0 and j >= fixed)
-        move_ek_reg(js, ref ek, d, src)
-      end
-      j = j - 1
+
+    fun push_move dst_r v want_b =
+      let idx = nitems; nitems = nitems + 1
+      let r = select(v.loc == u8 LOC_REG, js.phys[int (v.reg)].rep, u8 REP_BOX)
+      items[idx] = MoveItem [ dst = u8 dst_r, rep = r, want_box = u8 want_b, _pad = u8 0, val = v ]
+      idx
     end
 
+    -- 1. Forwarded VObj elements into distinct spare regs `pcount+nrest .. 7`
+    var int clo_vid = select(pass_clo_vobj != 0, int (js.v[cr].reg), -1)
     if seen_vobj != u8 0 then
       var int next_sp = pcount + nrest
-      var (arr i8 8) vmap = zero
-      for i in range(0, MAX_VOBJS) do vmap[i] = i8 (-1) end
-      fun unpack_vobj ovid =
+      var (arr i8 8) vmap = [ -1, -1, -1, -1, -1, -1, -1, -1 ]
+      fun plan_vobj ovid =
         var int eid = int (vmap[ovid])
         if eid < 0 then
           eid = nxt_ek_vobj; nxt_ek_vobj = nxt_ek_vobj + 1; vmap[ovid] = i8 eid
-          let sv = ref (svobj[ovid])
-          let ev = ref (ek.vobjs[eid])
+          let sv = ref (js.vobjs[ovid]); let ev = ref (ek.vobjs[eid])
+          memset(ev, 0, sizeof VObj)
           ev.kind = sv.kind; ev.proto_id = sv.proto_id; ev.n = sv.n; ev.stk = sv.stk; ev.used = u8 1
           for k in range(0, int (sv.n)) do
             let ur = next_sp; next_sp = next_sp + 1
-            load_ek_slot(ref ek, ur, sv.el[k])
-            ev.el[k] = alias ur
+            let mi = push_move ur (sv.el[k]) 0
+            item_ek_vobj[mi] = i8 eid; item_ek_el[mi] = i8 k
           end
         end
         eid
       end
       for i in range(0, fixed) do
         if (u32 keep_vobj & (u32 1 << i)) != u32 0 then
-          let eid = unpack_vobj (int (arg_vid[i]))
-          ek.s[i] = dead ()
-          ek.v[i] = select(svobj[arg_vid[i]].kind == u8 VK_LIST, mk_vlist (u32 eid), mk_vclo (u32 eid))
+          let eid = plan_vobj (int (arg_vid[i]))
+          vval_set(ref ek, ref (ek.v[i]), select(js.vobjs[arg_vid[i]].kind == u8 VK_LIST, v_vlist (u32 eid), v_vclo (u32 eid)))
         end
       end
-      if clo_vid >= 0 then ek.clo_vobj = i8 (unpack_vobj clo_vid) end
+      if clo_vid >= 0 then
+        let ceid = plan_vobj clo_vid
+        vval_set(ref ek, ref (ek.clo), v_vclo (u32 ceid))
+      end
+    end
+
+    -- 2. Regular & variadic rest arguments into `0..pcount+nrest-1`
+    for j in range(0, m) do
+      if (u32 keep_vobj & (u32 1 << j)) == u32 0 then
+        let d = j + int (is_va != 0 and j >= fixed)
+        let sv = select(self_first != 0 and j == 0, js.v[self_slot], js.v[j - self_first])
+        let mi = push_move d sv (int (jit_nofacts != 0))
+        item_is_arg[mi] = u8 1
+        if is_va != 0 and j >= fixed then
+          item_ek_vobj[mi] = i8 0; item_ek_el[mi] = i8 (j - fixed)
+        end
+      end
+    end
+
+    -- 3. Dynamic closure (when needed) into `REG_T0` (`8`, distinct from all `0..7`!)
+    let cr_reg = select(cr >= 0 and pass_clo_vobj == 0, int REG_T0, -1)
+    if cr_reg >= 0 then void (push_move cr_reg (js.v[cr]) 1) end
+
+    -- Spill surviving caller state without clobbering any `LOC_FP` arg slot or hardware register, then run ONE `emit_abi_moves`!
+    var u32 scratch_sl = extent js
+    if real_tail == 0 then scratch_sl = spill_caller_for_call(c, after, 1) end
+    var (arr u8 10) out_reps = zero
+    emit_abi_moves(c, items, nitems, lit(u64, "8ull") * u64 scratch_sl, out_reps)
+    rewind_spill js
+
+    -- Populate `ek` from `items` + `out_reps`!
+    for i in range(0, nitems) do
+      let d = int (items[i].dst)
+      if d >= 8 then continue () end
+      let sv = items[i].val
+      let sf = select(sv.loc == u8 LOC_CONST, fk_typed (val_tag (sv.kval)), sv.fact)
+      let nf = select(jit_nofacts != 0, fk_any (),
+               select(sf.kind == u8 FK_SHAPE or sf.kind == u8 FK_CLOSURE, sf,
+                      fk_typed (select(sf.kind == u8 FK_CLOSURE, TG_CLOSURE, int (sf.tag)))))
+      ek.phys[d].rep = select(nf.kind == u8 FK_ANY, u8 REP_BOX, out_reps[i])
+      if item_ek_vobj[i] >= i8 0 then
+        vval_set(ref ek, ref (ek.vobjs[item_ek_vobj[i]].el[item_ek_el[i]]), v_reg(d, nf))
+      else if item_is_arg[i] != u8 0 and d < pcount then
+        vval_set(ref ek, ref (ek.v[d]), v_reg(d, nf))
+      end end
     end
     ek.nvobjs = u8 nxt_ek_vobj
     normalize (ref ek)
 
     let target_clo = select(clo_vid >= 0, q.closure, clo)
     if real_tail != 0 then
-      if cr >= 0 then t0 (U1 UOP_TAILCALL_CLO cr) else tile(UOP_TAILCALL_STATIC, u64 0, u64 0, u64 0, u64 0, u64 (uintptr target_clo)) end
+      if cr_reg >= 0 then t0 (U1 UOP_TAILCALL_CLO cr_reg)
+      else tile(UOP_TAILCALL_STATIC, u64 0, u64 0, u64 0, u64 0, u64 (uintptr target_clo)) end
       bind_edge (ref ek) TARGET; ubuf_flush (); c.ended = 1; return
     end
-    emit_call_after_save c sm was ns [
-      after = after, is_tail = is_tail, shape_pure = q.shape_pure, next = next,
-      emit_call = fun ep do
-        if cr >= 0 then tA (U1 UOP_CALL_CLO cr) (lit(u64, "8ull") * u64 ep)
-        else tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr target_clo)) end
-        bind_stub BAIL (new_stub(SK_ERR_STACK, js)); bind_edge (ref ek) TARGET; ubuf_flush ()
-      end,
-      post_reload = fun j do if seen_vobj != u8 0 then vobj_sweep_dead j; vobj_rewind_spill j end end
-    ]
+
+    emit_postcall_continuation c after (int (q.shape_pure)) is_tail next (fun ep do
+      if cr_reg >= 0 then tA (U1 UOP_CALL_CLO cr_reg) (lit(u64, "8ull") * u64 ep)
+      else tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr target_clo)) end
+      bind_stub BAIL (new_stub(SK_ERR_STACK, js)); bind_edge (ref ek) TARGET; ubuf_flush ()
+    end)
   end
 
   fun call_meta_dyn(cx, nargs, next, is_tail) = c.within do
     raw.stmt "(void)next;"
     let js = cx.js; let top = (TOS js 0)
     clear_vrets js
-    if js.s[top].kind == u8 K_VOBJ then materialize_slot(js, top) end
-    prep_call_regs(js, nargs, 1); box_reg(js, top); evict_vobjs(js, 0, -1)
-    let cr = top; let lm = livemask js; let rm = rawmask js
+    place_preserved_call_args(cx, nargs, top)
+    let lm = livemask js; let rm = rawmask js
     let tail_inl = int (is_tail != 0 and js.idepth > u8 0)
     if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 1 end
-    tile((U1 UOP_CALL_META cr), u64 nargs, u64 (extent js), u64 lm, u64 rm, u64 0)
+    touch_state cx
+    tile((U1 UOP_CALL_META (int REG_T0)), u64 nargs, u64 (extent js), u64 lm, u64 rm, u64 0)
     if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 0 end
-    js.depth = u8 0; scrub_above js; widen_shapes(js, -1); js.s[0] = dyn (); js.v[0] = alias 0; clear_vrets js
+    pop_slot js
+    widen_shapes(js, -1)
+    js.phys[0].rep = u8 REP_BOX; js.phys[0].sloc = u8 0
+    vval_set(js, ref (js.v[0]), v_reg(0, fk_any ()))
+    clear_vrets js
     if is_tail != 0 then finish_tail_val(cx, 1) end
     nil
   end
@@ -914,81 +877,130 @@ fun emit_inline () = c.within do
     entry
   end
 
-  fun emit_meta_call_stub(js, cr, nargs, next, after) = c.within do
+  fun emit_meta_dyn_stub(cr, nargs, ext, lm, rm, ret_target, ret_stub) = c.within do
     var (ptr u8) entry = null
-    var JitState wk = undef; js_copy(ref wk, js)
-    wk.depth = u8 0
-    for k in range(1, 8) do
-      if (u32 after & (u32 1 << k)) == u32 0 then
-        wk.s[k] = dead (); wk.v[k] = dead ()
-      else if is_live (ref (wk.s[k])) == 0 and wk.s[k].kind != u8 K_VVIEW then
-        wk.s[k] = dead ()
-      end end
-    end
-    widen_shapes(ref wk, -1)
-    ret_key(ref wk, ref wk, next)
-    let lm = livemask js; let rm = rawmask js; let ext = extent js
-    let tv = vlookup (ref wk)
-    let tsi = select(tv != null, (ptr StubInfo) null, new_stub(SK_RETURN, ref wk))
     with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
       entry = deref (g_jit.ecur)
       tile((U1 UOP_CALL_META cr), u64 nargs, u64 ext, u64 lm, u64 rm, u64 0)
-      let j = emit_jmp tv
-      if tsi != null then stub_site(tsi, j) end
+      if ret_target != null then void (emit_jmp ret_target) else stub_site(ret_stub, emit_jmp null) end
     end
     entry
   end
 
   static fun call_dyn(c: ptr Ctx, nargs: int, next: u32, is_tail: int): void =
-    let js = c.js; let real_tail = int (is_tail != 0 and js.idepth == u8 0)
-    let top = (TOS js 0); let tg = slot_tag (fact(js, top))
+    let js = c.js; let top = (TOS js 0)
+    let real_tail = int (is_tail != 0 and js.idepth == u8 0)
+    let has_meta_call = int (g_prog.has_meta != u8 0 or g_prog.has_meta_root != u8 0)
+    let tg = vtag(js, top)
     if tg == TG_TABLE or tg == TG_GROW or tg == TG_ACTOR or
        (g_prog.has_vararg != u8 0 and is_tail != 0 and js.idepth > u8 0) or
-       (real_tail == 0 and (g_prog.has_meta != u8 0 or g_prog.has_meta_root != u8 0) and tg != TG_CLOSURE) then
+       (real_tail == 0 and has_meta_call != 0 and tg != TG_CLOSURE) then
       call_meta_dyn(c, nargs, next, is_tail); return
-    end
-    clear_vrets js
-    if js.s[top].kind == u8 K_VOBJ then materialize_slot(js, top) end
-    prep_call_regs(js, nargs, 1); box_reg(js, top); evict_vobjs_all_regs js
-    let cr = top
-    if slot_tag (ref (js.s[cr])) != TG_CLOSURE then
-      if real_tail != 0 and (g_prog.has_meta != u8 0 or g_prog.has_meta_root != u8 0) then
-        let ms = emit_meta_tail_stub(cr, nargs, extent js, livemask js, rawmask js)
-        t0 (U1 UOP_GUARD_CLOSURE cr); bind_code BAIL ms
-      else
-        t0 (U1 UOP_GUARD_CLOSURE cr)
-        let e = new_stub(SK_ERR_CALL, js); e.aux = u8 cr; bind_stub BAIL e
-      end
     end
     var u8 after = u8 0
     if is_tail == 0 then after = live_mask(js, next) end
-    if g_prog.has_vararg != u8 0 then
-      var (ptr u8) ms = null
-      if real_tail != 0 then ms = emit_meta_tail_stub(cr, nargs, extent js, livemask js, rawmask js)
-      else ms = emit_meta_call_stub(js, cr, nargs, next, after) end
-      tA (U1 UOP_GUARD_ARITY cr) nargs; bind_code BAIL ms
-    else
-      tA (U1 UOP_GUARD_ARITY cr) nargs
-      let ea = new_stub(SK_ERR_ARITY, js); ea.aux = u8 cr; ea.aux2 = u8 nargs; bind_stub BAIL ea
+    clear_vrets js
+    for r in range(0, int NREGS) do materialize_view_reg(c, r) end
+    for i in range(0, nargs) do
+      if js.v[i].loc == u8 LOC_VOBJ then materialize_vobj_slot(c, i, u32 0) end
+      clear_fresh(js, i)
     end
-    js.depth = u8 0
-    if real_tail != 0 then t0 (U1 UOP_TAILCALL_DYN cr); ubuf_flush (); c.ended = 1; return end
-    emit_call_epilogue c [
-      after = after, is_tail = is_tail, shape_pure = 0, save_win = 1, next = next,
-      emit_call = fun ep do
-        tA (U1 UOP_CALL_DYN cr) (lit(u64, "8ull") * u64 ep)
-        bind_stub BAIL (new_stub(SK_ERR_STACK, js))
-      end,
-      post_reload = nil
-    ]
+    if js.v[top].loc == u8 LOC_VOBJ then materialize_vobj_slot(c, top, u32 0) end
+    clear_fresh(js, top)
+
+    var (arr MoveItem 9) items = zero
+    for i in range(0, nargs) do
+      let v = js.v[i]
+      items[i] = MoveItem [ dst = u8 i, rep = select(v.loc == u8 LOC_REG, js.phys[int (v.reg)].rep, u8 REP_BOX), want_box = u8 1, _pad = u8 0, val = v ]
+    end
+    let tv = js.v[top]
+    items[nargs] = MoveItem [ dst = u8 REG_T0, rep = select(tv.loc == u8 LOC_REG, js.phys[int (tv.reg)].rep, u8 REP_BOX), want_box = u8 1, _pad = u8 0, val = tv ]
+
+    var u32 scratch_sl = extent js
+    if real_tail == 0 then scratch_sl = spill_caller_for_call(c, after, 1) end
+    emit_abi_moves(c, items, nargs + 1, lit(u64, "8ull") * u64 scratch_sl, null)
+    rewind_spill js
+
+    let lm = select(nargs > 0, (u32 1 << nargs) - u32 1, u32 0) | (u32 1 << int REG_T0)
+    let rm = u32 0
+    let arity_to_meta = int (g_prog.has_vararg != u8 0 or (real_tail != 0 and has_meta_call != 0))
+    fun emit_dyn_guards meta_st =
+      if has_meta_call != 0 then
+        t0 (U1 UOP_GUARD_CLOSURE (int REG_T0)); bind_code BAIL meta_st
+      else
+        vval_set(js, ref (js.v[REG_T0]), v_reg(int REG_T0, fk_any ()))
+        t0 (U1 UOP_GUARD_CLOSURE (int REG_T0))
+        let ec = new_stub(SK_ERR_CALL, js); ec.aux = u8 (int REG_T0); bind_stub BAIL ec
+        vval_set(js, ref (js.v[REG_T0]), v_dead ())
+      end
+      if arity_to_meta != 0 then
+        tA (U1 UOP_GUARD_ARITY (int REG_T0)) (u64 nargs); bind_code BAIL meta_st
+      else
+        vval_set(js, ref (js.v[REG_T0]), v_reg(int REG_T0, fk_any ()))
+        tA (U1 UOP_GUARD_ARITY (int REG_T0)) (u64 nargs)
+        let ea = new_stub(SK_ERR_ARITY, js); ea.aux = u8 (int REG_T0); ea.aux2 = u8 nargs; bind_stub BAIL ea
+        vval_set(js, ref (js.v[REG_T0]), v_dead ())
+      end
+    end
+
+    if real_tail != 0 then
+      var (ptr u8) meta_st = null
+      if has_meta_call != 0 or arity_to_meta != 0 then
+        meta_st = emit_meta_tail_stub(int REG_T0, nargs, extent js, lm, rm)
+      end
+      emit_dyn_guards meta_st
+      t0 (U1 UOP_TAILCALL_DYN (int REG_T0))
+      ubuf_flush (); c.ended = 1; return
+    end
+
+    let ext_now = extent js
+    let save_ep = int (is_tail == 0 and jit_nofacts == 0 and has_surviving_shapes js != 0 and ext_now + u32 1 < u32 255)
+    let ep_slot = ext_now
+    if save_ep != 0 then tA UOP_SAVE_EPOCH_FP (lit(u64, "8ull") * u64 ep_slot) end
+
+    var (ptr u8) meta_st = null
+    if has_meta_call != 0 or arity_to_meta != 0 then
+      if is_tail != 0 then
+        var JitState mk = undef; js_copy(ref mk, js)
+        mk.phys[0].rep = u8 REP_BOX; mk.phys[0].sloc = u8 0
+        vval_set(ref mk, ref (mk.v[0]), v_reg(0, fk_any ()))
+        widen_saved (ref mk); clear_vrets (ref mk)
+        var (ptr u8) ret_code = null
+        with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
+          ret_code = deref (g_jit.ecur)
+          var Ctx mc = zero; mc.js = ref mk
+          inline_ret(ref mc, 1, -1)
+        end
+        meta_st = emit_meta_dyn_stub(int REG_T0, nargs, ep_slot + u32 save_ep, lm, rm, ret_code, null)
+      else
+        var JitState rk = undef; js_copy(ref rk, js); widen_saved (ref rk); ret_key(ref rk, ref rk, next)
+        let ve = vlookup_entry (ref rk)
+        let rtarget = select(ve != null, emit_edge_adapter(ref rk, ve), (ptr u8) null)
+        let rstub   = select(ve == null, new_stub(SK_RETURN, ref rk), (ptr StubInfo) null)
+        meta_st = emit_meta_dyn_stub(int REG_T0, nargs, ep_slot + u32 save_ep, lm, rm, rtarget, rstub)
+      end
+    end
+
+    let tail_inl = int (is_tail != 0 and js.idepth > u8 0)
+    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 1 end
+    emit_dyn_guards meta_st
+    tA (U1 UOP_CALL_DYN (int REG_T0)) (lit(u64, "8ull") * u64 (ep_slot + u32 save_ep))
+    bind_stub BAIL (new_stub(SK_ERR_STACK, js)); ubuf_flush ()
+    if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 0 end
+
+    js.phys[0].rep = u8 REP_BOX; js.phys[0].sloc = u8 0
+    vval_set(js, ref (js.v[0]), v_reg(0, fk_any ()))
+    if save_ep == 0 then widen_saved js end
+    if is_tail != 0 then clear_vrets js; inline_ret(c, 1, -1)
+    else
+      if save_ep != 0 then check_epoch_after_call(js, ep_slot, next) end
+      return_edge(c, next)
+    end
   end
 
   use [
-    can_inline_args = can_inline_args, can_inline = can_inline, entry_key = entry_key, ret_key = ret_key,
-    prep_call_regs_keep = prep_call_regs_keep, prep_call_regs = prep_call_regs,
-    save_window = save_window, reloaded = reloaded, reset_call_window = reset_call_window, restore_call_window = restore_call_window
-    has_surviving_shapes = has_surviving_shapes, check_epoch_after_call = check_epoch_after_call,
-    check_meta_hook = check_meta_hook, return_edge = return_edge,
-    finish_tail_val = finish_tail_val, call_meta_dyn = call_meta_dyn, emit_meta_tail_stub = emit_meta_tail_stub
+    can_inline_args = can_inline_args, can_inline = can_inline,
+    check_meta_hook = check_meta_hook, finish_tail_val = finish_tail_val,
+    call_meta_dyn = call_meta_dyn
   ]
 end

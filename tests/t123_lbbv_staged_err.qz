@@ -1,0 +1,14 @@
+-- A `staged` arg is folded into the plan key, so it must be a scalar: a table arg is an error
+-- (it used to share one key across all tables and reuse the first table's compiled plan)
+import lbbv.lbbv
+let staged = lbbv.staged
+lbbv.object S = def
+  fields = [ v = 0 ]
+  fun set_to k = staged do const(v, k) end
+  fun set_from t = staged do const(v, t.n) end
+end
+let s = S []
+s:set_to 10
+print s.v
+s:set_from [ n = 20 ]
+print s.v

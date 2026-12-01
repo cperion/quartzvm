@@ -1,0 +1,985 @@
+-- immdb/value.qz — Layer 1: NaN-Boxed Codec, Seamless LOS Values,
+--                  Composite Key Ordering, Interned Shapes & @named Record Schemas
+
+import immdb.heap
+
+fun immdb_value_mod H =
+  let B = H.B
+  let ptr_add = B.ptr_add
+  let r_u8    = B.r_u8
+  let r_i32   = B.r_i32
+  let r_f64   = B.r_f64
+  let w_u8    = B.w_u8
+  let w_i32   = B.w_i32
+  let w_f64   = B.w_f64
+  let memcpy  = B.memcpy
+  let memcmp  = B.memcmp
+
+  let K_BYTES     = H.K_BYTES
+  let K_SLOTS     = H.K_SLOTS
+  let K_LOS_BYTES = H.K_LOS_BYTES
+  let K_LOS_SLOTS = H.K_LOS_SLOTS
+
+  -- Object subtypes (1..63)
+  let SUB_STR      = 1
+  let SUB_F64      = 2
+  let SUB_I32      = 3
+  let SUB_U8       = 4
+  let SUB_ARR      = 5
+  let SUB_TBL      = 6
+  let SUB_SHAPE    = 7
+  let SUB_REC      = 8
+  let SUB_BT_LEAF  = 9
+  let SUB_BT_INT   = 10
+  let SUB_VEC_NODE = 11
+  let SUB_VEC_HDR  = 12
+  let SUB_CATALOG  = 13
+  let SUB_COMMIT   = 14
+
+  -- 8-byte NaN-boxed slot tags
+  let TAG_MASK      = 2146959360 -- 0x7ff80000
+  let TAG_NIL       = 2147024896 -- 0x7ff90000
+  let TAG_BOOL      = 2147090432 -- 0x7ffa0000
+  let TAG_INT       = 2147155968 -- 0x7ffb0000
+  let TAG_REF       = 2147221504 -- 0x7ffc0000
+  let TAG_ISTR_BASE = -458752    -- 0xfff90000 (inline strings 0..6 bytes)
+
+  -- Explicit DAG pointer handle (`immdb.ptr r`) & typed schema Ref descriptor (`immdb.Ref T`)
+  meta Ptr = def
+    fun @str self = "Ptr(" .. str (self.ref) .. ")"
+    fun @eq(a, b) = (b is Ptr) and a.ref == b.ref
+  end
+
+  meta RefType = def
+    fun @str self = "Ref"
+  end
+
+  meta RecordSchema = def
+    fun @str self = "Record(" .. self._meta.name .. ")"
+    fun schema_name self = self._meta.name
+    fun fields self = self._meta.fields
+    fun pack(self, target, rec: table): int = (self._meta.pack)(target, rec)
+    fun unpack(self, target, r: int) = (self._meta.unpack)(target, r)
+    fun with(self, target, r: int, patch: table): int = (self._meta.with)(target, r, patch)
+    fun bind(self, target) = (self._meta.bind) target
+    fun read_idx(self, target, r: int, idx: int) = (self._meta.read_idx)(target, r, idx)
+  end
+
+  fun make_ptr(r: int): Ptr = Ptr [ ref = r ]
+  fun make_ref_type target = RefType [ target = target ]
+
+  -- ── Low-Level Slot Helpers ────────────────────────────────────────────────
+  fun write_slot_raw(p, off, lo, hi) =
+    w_i32(p, off, lo)
+    w_i32(p, off + 4, hi)
+  end
+
+  fun write_slot_ref(p, off, r) =
+    if r == 0 then write_slot_raw(p, off, 0, TAG_NIL)
+    else write_slot_raw(p, off, r, TAG_REF) end
+  end
+
+  fun is_inline_str_hi hi =
+    (hi & TAG_MASK) == TAG_MASK and hi < 0 and hi >= TAG_ISTR_BASE
+  end
+
+  fun inline_str_len hi = ((hi >> 16) & 7) - 1
+
+  fun slot_ref(p, off) =
+    if r_i32(p, off + 4) == TAG_REF then r_i32(p, off) else 0 end
+  end
+
+  fun slot_raw_str_ptr_len(h, r) =
+    let p, kind, _, len = H.obj_hdr(h, r)
+    ptr_add(p, H.payload_off kind), len
+  end
+
+  -- ── String Packing & Unpacking (inline 0..6 B + small + LOS!) ─────────────
+  fun pack_str_heap(h, s) =
+    let n = s.len
+    let r = H.tx_alloc_bytes(h, SUB_STR, n)
+    if n > 0 then
+      memcpy(H.obj_payload_ptr(h, r), s, n)
+    end
+    r
+  end
+
+  fun pack_str_slot(h, s) =
+    let n = s.len
+    if n <= 6 then
+      var lo = 0
+      var b45 = 0
+      if n > 0 then lo = s[0] end
+      if n > 1 then lo = lo | (s[1] << 8) end
+      if n > 2 then lo = lo | (s[2] << 16) end
+      if n > 3 then lo = lo | (s[3] << 24) end
+      if n > 4 then b45 = s[4] end
+      if n > 5 then b45 = b45 | (s[5] << 8) end
+      return lo, (TAG_ISTR_BASE + (n << 16)) | b45
+    end
+    return pack_str_heap(h, s), TAG_REF
+  end
+
+  fun unpack_str_ref(h, r) =
+    let ptr, n = slot_raw_str_ptr_len(h, r)
+    let g = grow.u8 n
+    if n > 0 then memcpy(g, ptr, n) end
+    string g
+  end
+
+  fun unpack_inline_str(lo, hi) =
+    let n = inline_str_len hi
+    let g = grow.u8 n
+    if n > 0 then g[0] = lo & 255 end
+    if n > 1 then g[1] = (lo >> 8) & 255 end
+    if n > 2 then g[2] = (lo >> 16) & 255 end
+    if n > 3 then g[3] = (lo >> 24) & 255 end
+    if n > 4 then g[4] = hi & 255 end
+    if n > 5 then g[5] = (hi >> 8) & 255 end
+    string g
+  end
+
+  fun unpack_slot_str(h, p, off) =
+    let hi = r_i32(p, off + 4)
+    if hi == TAG_REF then return unpack_str_ref(h, r_i32(p, off)) end
+    unpack_inline_str(r_i32(p, off), hi)
+  end
+
+  -- ── Shape Cache (lives on Heap instance, never module-global) ─────────────
+  fun ensure_shape_cache h =
+    if h.shape_by_sig == nil then
+      h.shape_by_sig = []
+      h.unp_refs = grow.i32 0
+      h.unp_lists = grow ()
+      h.last_shape_ref = 0
+      h.last_shape_names = nil
+      h.last_unp_ref = 0
+      h.last_unp_names = nil
+    end
+  end
+
+  fun clear_shape_cache h =
+    h.shape_by_sig = []
+    h.unp_refs = grow.i32 0
+    h.unp_lists = grow ()
+    h.last_shape_ref = 0
+    h.last_shape_names = nil
+    h.last_unp_ref = 0
+    h.last_unp_names = nil
+  end
+
+  fun get_shape_names(h, sr) =
+    ensure_shape_cache h
+    if h.last_unp_ref == sr then return h.last_unp_names end
+    let ur = h.unp_refs
+    var i = 0
+    for i < ur.len do
+      if ur[i] == sr then
+        let ns = h.unp_lists[i]
+        h.last_unp_ref = sr
+        h.last_unp_names = ns
+        return ns
+      end
+      i = i + 1
+    end
+    let sp, sk, sub, n = H.obj_hdr(h, sr)
+    if sub != SUB_SHAPE then @.error "immdb: corrupt table shape reference" end
+    let base = H.payload_off sk
+    let names = grow ()
+    i = 0
+    for i < n do
+      names:push (unpack_slot_str(h, sp, base + i * 8))
+      i = i + 1
+    end
+    if sr > 0 then
+      h.unp_refs:push sr
+      h.unp_lists:push names
+      h.last_unp_ref = sr
+      h.last_unp_names = names
+    end
+    names
+  end
+
+  fun intern_shape_names(h, names) =
+    ensure_shape_cache h
+    let n = names.len
+    if h.last_shape_ref != 0 and h.last_shape_names.len == n then
+      let ln = h.last_shape_names
+      var ok = true
+      var i = 0
+      for i < n and ok do
+        if names[i] != ln[i] then ok = false end
+        i = i + 1
+      end
+      if ok then return h.last_shape_ref end
+    end
+    var sig = ""
+    var i = 0
+    for i < n do
+      if i > 0 then sig = sig .. "\0" .. names[i] else sig = names[i] end
+      i = i + 1
+    end
+    let cached = h.shape_by_sig[sig]
+    if cached != nil then
+      -- Only reuse committed shapes across transactions; S_tx shapes valid within current tx
+      if cached > 0 or h.in_tx then
+        h.last_shape_ref = cached
+        h.last_shape_names = names
+        return cached
+      end
+    end
+    let sr = H.tx_alloc_slots_cap(h, SUB_SHAPE, n, n)
+    let sp = H.ref_ptr(h, sr)
+    let base = H.payload_off ((r_i32(sp, 0) >> 8) & 255)
+    i = 0
+    for i < n do
+      let klo, khi = pack_str_slot(h, names[i])
+      write_slot_raw(sp, base + i * 8, klo, khi)
+      i = i + 1
+    end
+    h.shape_by_sig[sig] = sr
+    h.last_shape_ref = sr
+    h.last_shape_names = names
+    sr
+  end
+
+  -- ── Recursive Value Pack / Unpack (Pure Lexical Recursion, 100% PE-Safe) ──
+  fun read_slot_with(h, p, off, unp_fn) =
+    let hi = r_i32(p, off + 4)
+    if (hi & TAG_MASK) == TAG_MASK then
+      if hi < 0 and hi >= TAG_ISTR_BASE then return unpack_inline_str(r_i32(p, off), hi) end
+      if hi == TAG_NIL  then return nil end
+      if hi == TAG_BOOL then return r_i32(p, off) != 0 end
+      if hi == TAG_INT  then return r_i32(p, off) end
+      if hi == TAG_REF  then return unp_fn(h, r_i32(p, off)) end
+      return r_f64(p, off)
+    end
+    r_f64(p, off)
+  end
+
+  fun unpack_ref(h, r) =
+    let p, kind, sub, len = H.obj_hdr(h, r)
+    let base = H.payload_off kind
+    if sub == SUB_STR then
+      let g = grow.u8 len
+      if len > 0 then memcpy(g, ptr_add(p, base), len) end
+      return string g
+    end
+    if sub == SUB_REC then
+      let sr = r_i32(p, base)
+      let names = get_shape_names(h, sr)
+      let t = []
+      let n = names.len
+      var i = 0
+      for i < n do
+        t[names[i]] = read_slot_with(h, p, base + 8 + i * 8, unpack_ref)
+        i = i + 1
+      end
+      return t
+    end
+    if sub == SUB_F64 then
+      let n = len >> 3
+      let g = grow.f64 n
+      if len > 0 then memcpy(g, ptr_add(p, base), len) end
+      return g
+    end
+    if sub == SUB_I32 then
+      let n = len >> 2
+      let g = grow.i32 n
+      if len > 0 then memcpy(g, ptr_add(p, base), len) end
+      return g
+    end
+    if sub == SUB_U8 then
+      let g = grow.u8 len
+      if len > 0 then memcpy(g, ptr_add(p, base), len) end
+      return g
+    end
+    if sub == SUB_ARR then
+      let g = grow ()
+      var i = 0
+      for i < len do
+        g:push (read_slot_with(h, p, base + i * 8, unpack_ref))
+        i = i + 1
+      end
+      return g
+    end
+    if sub == SUB_TBL then
+      let t = []
+      let pairs = len >> 1
+      var i = 0
+      for i < pairs do
+        let ko = base + (i * 2) * 8
+        let k = unpack_slot_str(h, p, ko)
+        t[k] = read_slot_with(h, p, ko + 8, unpack_ref)
+        i = i + 1
+      end
+      return t
+    end
+    -- Opaque persistent object (custom user Ref, Commit, Tree, Vec): return as Ptr handle
+    make_ptr r
+  end
+
+  fun read_slot_val(h, p, off) = read_slot_with(h, p, off, unpack_ref)
+
+  fun all_dbl v =
+    if v.len == 0 then return false end
+    var i = 0
+    for i < v.len do
+      if not (v[i] is dbl) then return false end
+      i = i + 1
+    end
+    true
+  end
+
+  fun all_int v =
+    if v.len == 0 then return false end
+    var i = 0
+    for i < v.len do
+      if not (v[i] is int) then return false end
+      i = i + 1
+    end
+    true
+  end
+
+  fun set_slot_with(h, dst_ref, slot_idx, v, pack_fn) =
+    let lo, hi = pack_fn(h, v)
+    let dp = H.ref_ptr(h, dst_ref)
+    let base = H.payload_off ((r_i32(dp, 0) >> 8) & 255)
+    write_slot_raw(dp, base + slot_idx * 8, lo, hi)
+  end
+
+  fun pack_grow_with(h, v, pack_fn) =
+    let n = v.len
+    if all_dbl v then
+      let r = H.tx_alloc_bytes(h, SUB_F64, n * 8)
+      let dp = H.obj_payload_ptr(h, r)
+      var i = 0
+      for i < n do w_f64(dp, i * 8, v[i]); i = i + 1 end
+      return r
+    end
+    if all_int v then
+      let r = H.tx_alloc_bytes(h, SUB_I32, n * 4)
+      let dp = H.obj_payload_ptr(h, r)
+      var i = 0
+      for i < n do w_i32(dp, i * 4, v[i]); i = i + 1 end
+      return r
+    end
+    let r = H.tx_alloc_slots_cap(h, SUB_ARR, n, n)
+    var i = 0
+    for i < n do set_slot_with(h, r, i, v[i], pack_fn); i = i + 1 end
+    r
+  end
+
+  fun pack_table_with(h, v, pack_fn) =
+    let fs = @.fields v
+    let n = fs.len
+    if n == 0 then return H.tx_alloc_slots_cap(h, SUB_TBL, 0, 0) end
+    let names = grow ()
+    var i = 0
+    for i < n do names:push (fs[i].name); i = i + 1 end
+    let sr = intern_shape_names(h, names)
+    let r = H.tx_alloc_slots_cap(h, SUB_REC, n + 1, n + 1)
+    let rp = H.ref_ptr(h, r)
+    let base = H.payload_off ((r_i32(rp, 0) >> 8) & 255)
+    write_slot_ref(rp, base, sr)
+    i = 0
+    for i < n do
+      set_slot_with(h, r, i + 1, fs[i].val, pack_fn)
+      i = i + 1
+    end
+    r
+  end
+
+  fun pack_val_raw(h, v) =
+    if v == nil then return 0, TAG_NIL end
+    if v is bool then return (if v then 1 else 0 end), TAG_BOOL end
+    if v is int  then return v, TAG_INT end
+    if v is dbl then
+      if v != v then return 0, TAG_MASK end
+      let dv = if v == 0.0 then 0.0 else v end
+      w_f64(h.scratch8, 0, dv)
+      return r_i32(h.scratch8, 0), r_i32(h.scratch8, 4)
+    end
+    if v is string then
+      let slo, shi = pack_str_slot(h, v)
+      return slo, shi
+    end
+    if v is Ptr then
+      if v.ref == 0 then return 0, TAG_NIL end
+      return v.ref, TAG_REF
+    end
+    if v is grow  then return pack_grow_with(h, v, pack_val_raw), TAG_REF end
+    if v is table then return pack_table_with(h, v, pack_val_raw), TAG_REF end
+    @.error "immdb: unsupported value type"
+  end
+
+  fun set_slot_val(h, dst_ref, slot_idx, v) = set_slot_with(h, dst_ref, slot_idx, v, pack_val_raw)
+
+  -- Pack any value explicitly as a heap Ref (returns unboxed `int` Ref)
+  fun pack_to_ref(h, v) =
+    if v is Ptr    then return v.ref end
+    if v is string then return pack_str_heap(h, v) end
+    if v is grow   then return pack_grow_with(h, v, pack_val_raw) end
+    if v is table  then return pack_table_with(h, v, pack_val_raw) end
+    -- Scalar wrapped in 1-slot SUB_ARR if forced to Ref
+    let r = H.tx_alloc_slots_cap(h, SUB_ARR, 1, 1)
+    set_slot_val(h, r, 0, v)
+    r
+  end
+
+  -- ── Total Composite Key Ordering (Zero-Unpack Against mmap / S_tx!) ───────
+  -- Order: nil (0) < bool (1) < number (2) < str (3) < tuple/grow (4) < ptr (5)
+  fun qval_rank v =
+    if v == nil    then 0
+    else if v is bool   then 1
+    else if v is int or v is dbl then 2
+    else if v is string then 3
+    else if v is grow   then 4
+    else if v is Ptr    then 5
+    else @.error "immdb: unsupported B+Tree key type" end end end end end end
+  end
+
+  fun slot_rank(h, p, off) =
+    let hi = r_i32(p, off + 4)
+    if (hi & TAG_MASK) == TAG_MASK then
+      if hi < 0 and hi >= TAG_ISTR_BASE then return 3 end
+      if hi == TAG_NIL  then return 0 end
+      if hi == TAG_BOOL then return 1 end
+      if hi == TAG_INT  then return 2 end
+      if hi == TAG_REF then
+        let r = r_i32(p, off)
+        let rp = H.ref_ptr(h, r)
+        let sub = r_i32(rp, 0) & 255
+        if sub == SUB_STR then return 3 end
+        if sub == SUB_ARR or sub == SUB_I32 or sub == SUB_F64 or sub == SUB_U8 then return 4 end
+        return 5
+      end
+      return 2 -- NaN
+    end
+    2 -- f64
+  end
+
+  fun cmp_dbl(a, b) =
+    let a_nan = a != a
+    let b_nan = b != b
+    if a_nan and b_nan then return 0 end
+    if a_nan then return 1 end
+    if b_nan then return -1 end
+    if a < b then -1 else if a > b then 1 else 0 end end
+  end
+
+  fun cmp_str_with_slot(h, s, p, off) =
+    let hi = r_i32(p, off + 4)
+    if hi == TAG_REF then
+      let ptr, klen = slot_raw_str_ptr_len(h, r_i32(p, off))
+      let m = if s.len < klen then s.len else klen end
+      let c = if m > 0 then memcmp(s, ptr, m) else 0 end
+      return if c != 0 then c else s.len - klen end
+    end
+    let lo = r_i32(p, off)
+    let klen = inline_str_len hi
+    let slen = s.len
+    let m = if slen < klen then slen else klen end
+    var i = 0
+    for i < m do
+      let kb = if i < 4 then (lo >> (i * 8)) & 255 else (hi >> ((i - 4) * 8)) & 255 end
+      let d = s[i] - kb
+      if d != 0 then return d end
+      i = i + 1
+    end
+    slen - klen
+  end
+
+  fun slot_str_byte(h, p, off, idx) =
+    let hi = r_i32(p, off + 4)
+    if hi == TAG_REF then
+      let ptr, _ = slot_raw_str_ptr_len(h, r_i32(p, off))
+      return r_u8(ptr, idx)
+    end
+    let lo = r_i32(p, off)
+    if idx < 4 then (lo >> (idx * 8)) & 255 else (hi >> ((idx - 4) * 8)) & 255 end
+  end
+
+  fun slot_str_len(h, p, off) =
+    let hi = r_i32(p, off + 4)
+    if hi == TAG_REF then
+      let _, n = slot_raw_str_ptr_len(h, r_i32(p, off))
+      return n
+    end
+    inline_str_len hi
+  end
+
+  fun cmp_str_slot_slot(h, pa, oa, pb, ob) =
+    let hia = r_i32(pa, oa + 4)
+    let hib = r_i32(pb, ob + 4)
+    if hia == TAG_REF and hib == TAG_REF then
+      let ra = r_i32(pa, oa)
+      let rb = r_i32(pb, ob)
+      if ra == rb then return 0 end
+      let ptr_a, la = slot_raw_str_ptr_len(h, ra)
+      let ptr_b, lb = slot_raw_str_ptr_len(h, rb)
+      let m = if la < lb then la else lb end
+      let c = if m > 0 then memcmp(ptr_a, ptr_b, m) else 0 end
+      return if c != 0 then c else la - lb end
+    end
+    let la = slot_str_len(h, pa, oa)
+    let lb = slot_str_len(h, pb, ob)
+    let m = if la < lb then la else lb end
+    var i = 0
+    for i < m do
+      let d = slot_str_byte(h, pa, oa, i) - slot_str_byte(h, pb, ob, i)
+      if d != 0 then return d end
+      i = i + 1
+    end
+    la - lb
+  end
+
+  fun cmp_qval_with_num_elem(q, num_v) =
+    let rq = qval_rank q
+    if rq != 2 then return rq - 2 end
+    if q is int and num_v is int then
+      return if q < num_v then -1 else if q > num_v then 1 else 0 end end
+    end
+    cmp_dbl(dbl q, dbl num_v)
+  end
+
+  fun cmp_key_slot(h, key, p, off) =
+    let rk = qval_rank key
+    let rs = slot_rank(h, p, off)
+    if rk != rs then return rk - rs end
+    if rk == 0 then return 0 end
+    if rk == 1 then
+      let kb = if key then 1 else 0 end
+      let sb = if r_i32(p, off) != 0 then 1 else 0 end
+      return kb - sb
+    end
+    if rk == 2 then
+      let hi = r_i32(p, off + 4)
+      if key is int and hi == TAG_INT then
+        let sv = r_i32(p, off)
+        return if key < sv then -1 else if key > sv then 1 else 0 end end
+      end
+      let sv = if hi == TAG_INT then dbl (r_i32(p, off)) else r_f64(p, off) end
+      return cmp_dbl(dbl key, sv)
+    end
+    if rk == 3 then
+      return cmp_str_with_slot(h, key, p, off)
+    end
+    if rk == 4 then
+      let r = r_i32(p, off)
+      let rp, rkind, rsub, rlen = H.obj_hdr(h, r)
+      let base = H.payload_off rkind
+      let klen = key.len
+      if rsub == SUB_ARR then
+        let m = if klen < rlen then klen else rlen end
+        var i = 0
+        for i < m do
+          let c = cmp_key_slot(h, key[i], rp, base + i * 8)
+          if c != 0 then return c end
+          i = i + 1
+        end
+        return klen - rlen
+      end
+      if rsub == SUB_I32 then
+        let slen = rlen >> 2
+        let m = if klen < slen then klen else slen end
+        var i = 0
+        for i < m do
+          let c = cmp_qval_with_num_elem(key[i], r_i32(rp, base + i * 4))
+          if c != 0 then return c end
+          i = i + 1
+        end
+        return klen - slen
+      end
+      if rsub == SUB_F64 then
+        let slen = rlen >> 3
+        let m = if klen < slen then klen else slen end
+        var i = 0
+        for i < m do
+          let c = cmp_qval_with_num_elem(key[i], r_f64(rp, base + i * 8))
+          if c != 0 then return c end
+          i = i + 1
+        end
+        return klen - slen
+      end
+      if rsub == SUB_U8 then
+        let m = if klen < rlen then klen else rlen end
+        var i = 0
+        for i < m do
+          let c = cmp_qval_with_num_elem(key[i], r_u8(rp, base + i))
+          if c != 0 then return c end
+          i = i + 1
+        end
+        return klen - rlen
+      end
+      return 0
+    end
+    -- rk == 5: Ptr
+    let ra = key.ref
+    let rb = r_i32(p, off)
+    if ra < rb then -1 else if ra > rb then 1 else 0 end end
+  end
+
+  fun cmp_slot_slot(h, pa, oa, pb, ob) =
+    let loa = r_i32(pa, oa); let hia = r_i32(pa, oa + 4)
+    let lob = r_i32(pb, ob); let hib = r_i32(pb, ob + 4)
+    if loa == lob and hia == hib then return 0 end
+    let ra = slot_rank(h, pa, oa)
+    let rb = slot_rank(h, pb, ob)
+    if ra != rb then return ra - rb end
+    if ra == 0 then return 0 end
+    if ra == 1 then
+      return (if loa != 0 then 1 else 0 end) - (if lob != 0 then 1 else 0 end)
+    end
+    if ra == 2 then
+      if hia == TAG_INT and hib == TAG_INT then
+        return if loa < lob then -1 else if loa > lob then 1 else 0 end end
+      end
+      let da = if hia == TAG_INT then dbl loa else r_f64(pa, oa) end
+      let db = if hib == TAG_INT then dbl lob else r_f64(pb, ob) end
+      return cmp_dbl(da, db)
+    end
+    if ra == 3 then
+      return cmp_str_slot_slot(h, pa, oa, pb, ob)
+    end
+    if ra == 4 then
+      -- Compare persistent tuple/array slots via unpacked left key for full uniformity
+      let ka = unpack_ref(h, loa)
+      return cmp_key_slot(h, ka, pb, ob)
+    end
+    if loa < lob then -1 else if loa > lob then 1 else 0 end end
+  end
+
+  -- Prefix check supporting BOTH string prefixes AND composite tuple prefixes!
+  fun has_prefix_slot(h, pfx, p, off) =
+    if pfx is string then
+      let plen = pfx.len
+      if plen == 0 then return true end
+      if slot_rank(h, p, off) != 3 then return false end
+      let hi = r_i32(p, off + 4)
+      if hi == TAG_REF then
+        let ptr, klen = slot_raw_str_ptr_len(h, r_i32(p, off))
+        if klen < plen then return false end
+        return memcmp(pfx, ptr, plen) == 0
+      end
+      let klen = inline_str_len hi
+      if klen < plen then return false end
+      let lo = r_i32(p, off)
+      var i = 0
+      for i < plen do
+        let kb = if i < 4 then (lo >> (i * 8)) & 255 else (hi >> ((i - 4) * 8)) & 255 end
+        if pfx[i] != kb then return false end
+        i = i + 1
+      end
+      return true
+    end
+    if pfx is grow then
+      let plen = pfx.len
+      if plen == 0 then return true end
+      if slot_rank(h, p, off) != 4 then return false end
+      let r = r_i32(p, off)
+      let rp, rkind, rsub, rlen = H.obj_hdr(h, r)
+      let base = H.payload_off rkind
+      if rsub == SUB_ARR then
+        if rlen < plen then return false end
+        var i = 0
+        for i < plen do
+          if cmp_key_slot(h, pfx[i], rp, base + i * 8) != 0 then return false end
+          i = i + 1
+        end
+        return true
+      end
+      if rsub == SUB_I32 then
+        if (rlen >> 2) < plen then return false end
+        var i = 0
+        for i < plen do
+          if cmp_qval_with_num_elem(pfx[i], r_i32(rp, base + i * 4)) != 0 then return false end
+          i = i + 1
+        end
+        return true
+      end
+      if rsub == SUB_F64 then
+        if (rlen >> 3) < plen then return false end
+        var i = 0
+        for i < plen do
+          if cmp_qval_with_num_elem(pfx[i], r_f64(rp, base + i * 8)) != 0 then return false end
+          i = i + 1
+        end
+        return true
+      end
+      if rsub == SUB_U8 then
+        if rlen < plen then return false end
+        var i = 0
+        for i < plen do
+          if cmp_qval_with_num_elem(pfx[i], r_u8(rp, base + i)) != 0 then return false end
+          i = i + 1
+        end
+        return true
+      end
+      return false
+    end
+    cmp_key_slot(h, pfx, p, off) == 0
+  end
+
+  -- ── @named Persistent Record Schemas (0-Alloc Field Access + S0/S1 Unpack) ─
+  fun unwrap_heap x =
+    if x is table and x._heap != nil then x._heap else x end
+  end
+
+  fun make_record_schema(rname: str, spec: table) =
+    let fs = @.fields spec
+    let n = fs.len
+    if n == 0 then @.error ("immdb.Record " .. rname .. ": schema must have at least one field") end
+    let field_names = grow ()
+    let field_types = grow ()
+    let is_ref_col  = grow.u8 n
+    let slot_of     = []
+    var i = 0
+    for i < n do
+      let fnm = fs[i].name
+      let fty = fs[i].val
+      field_names:push fnm
+      field_types:push fty
+      is_ref_col[i] = if fty is RefType then 1 else 0 end
+      slot_of[fnm] = i
+      i = i + 1
+    end
+
+    fun check_field(idx, v) =
+      let fty = field_types[idx]
+      if fty == val then return true end
+      if fty is RefType then
+        if v == nil or (v is int) or (v is Ptr) then return true end
+        @.error ("immdb.Record " .. rname .. "." .. field_names[idx] .. ": expected Ref/int/Ptr/nil")
+      end
+      if not (v is fty) then
+        @.error ("immdb.Record " .. rname .. "." .. field_names[idx] .. ": type mismatch")
+      end
+      true
+    end
+
+    fun write_field_slot(h, r, idx, v) =
+      let _ = check_field(idx, v)
+      let p = H.ref_ptr(h, r)
+      let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+      let soff = base + 8 + idx * 8
+      if is_ref_col[idx] != 0 then
+        let rr = if v == nil then 0 else if v is Ptr then v.ref else v end end
+        write_slot_ref(p, soff, rr)
+      else
+        let lo, hi = pack_val_raw(h, v)
+        write_slot_raw(p, soff, lo, hi)
+      end
+    end
+
+    fun pack(target, rec: table): int =
+      let h = unwrap_heap target
+      let sr = intern_shape_names(h, field_names)
+      let r = H.tx_alloc_slots_cap(h, SUB_REC, n + 1, n + 1)
+      let p = H.ref_ptr(h, r)
+      let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+      write_slot_ref(p, base, sr)
+      var k = 0
+      for k < n do
+        write_field_slot(h, r, k, rec[field_names[k]])
+        k = k + 1
+      end
+      r
+    end
+
+    -- CoW update of fields on an existing record Ref (in-place if `r < 0`, else S_tx copy)
+    fun with_patch(target, r: int, patch: table): int =
+      let h = unwrap_heap target
+      let nr = if r < 0 then r else H.tx_cow_slots(h, r, n + 1) end
+      for f in @.fields patch do
+        let idx = slot_of[f.name]
+        if idx == nil then
+          @.error ("immdb.Record " .. rname .. ": unknown field '" .. f.name .. "'")
+        end
+        write_field_slot(h, nr, idx, f.val)
+      end
+      nr
+    end
+
+    -- S0/S1 destination-friendly plain-table unpack (no metatable!)
+    fun unpack(target, r: int) =
+      let h = unwrap_heap target
+      let p = H.ref_ptr(h, r)
+      let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+      let out = []
+      var k = 0
+      for k < n do
+        let soff = base + 8 + k * 8
+        if is_ref_col[k] != 0 then
+          out[field_names[k]] = slot_ref(p, soff)
+        else
+          out[field_names[k]] = read_slot_val(h, p, soff)
+        end
+        k = k + 1
+      end
+      out
+    end
+
+    -- Zero-allocation direct field reader by slot index
+    fun read_idx(target, r: int, idx: int) =
+      let h = unwrap_heap target
+      let p = H.ref_ptr(h, r)
+      let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+      let soff = base + 8 + idx * 8
+      if is_ref_col[idx] != 0 then return slot_ref(p, soff) end
+      read_slot_val(h, p, soff)
+    end
+
+    -- Build `bind(view)` vocabulary so loops write `U.score r` with 1 arg & 0 allocs!
+    fun bind_fn target =
+      let h = unwrap_heap target
+      let bv = [
+        pack   = fun rec do pack(h, rec) end,
+        unpack = fun r do unpack(h, r) end,
+        with   = fun (r, patch) do with_patch(h, r, patch) end
+      ]
+      var k = 0
+      for k < n do
+        let idx = k
+        let is_ref = is_ref_col[k] != 0
+        let fty = field_types[k]
+        let fnm = field_names[k]
+        if is_ref then
+          bv[fnm] = fun r do
+            let p = H.ref_ptr(h, r)
+            let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+            slot_ref(p, base + 8 + idx * 8)
+          end
+        else if fty == dbl then
+          bv[fnm] = fun r do
+            let p = H.ref_ptr(h, r)
+            let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+            r_f64(p, base + 8 + idx * 8)
+          end
+        else if fty == int then
+          bv[fnm] = fun r do
+            let p = H.ref_ptr(h, r)
+            let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+            r_i32(p, base + 8 + idx * 8)
+          end
+        else
+          bv[fnm] = fun r do
+            let p = H.ref_ptr(h, r)
+            let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+            read_slot_val(h, p, base + 8 + idx * 8)
+          end
+        end end end
+        k = k + 1
+      end
+      bv
+    end
+
+    -- Own fields on `schema` are strictly the per-field zero-copy accessors (`User.name(view, r)`),
+    -- while schema metadata & methods live on `_meta` / `meta RecordSchema` (zero collisions!).
+    let schema = [
+      _meta = [
+        name = rname,
+        fields = field_names,
+        types = field_types,
+        slot_of = slot_of,
+        pack = pack,
+        unpack = unpack,
+        with = with_patch,
+        bind = bind_fn,
+        read_idx = read_idx
+      ]
+    ]
+
+    i = 0
+    for i < n do
+      let idx = i
+      let is_ref = is_ref_col[i] != 0
+      let fty = field_types[i]
+      let fnm = field_names[i]
+      if is_ref then
+        schema[fnm] = fun (target, r: int) do
+          let h = unwrap_heap target
+          let p = H.ref_ptr(h, r)
+          let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+          slot_ref(p, base + 8 + idx * 8)
+        end
+      else if fty == dbl then
+        schema[fnm] = fun (target, r: int) do
+          let h = unwrap_heap target
+          let p = H.ref_ptr(h, r)
+          let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+          r_f64(p, base + 8 + idx * 8)
+        end
+      else if fty == int then
+        schema[fnm] = fun (target, r: int) do
+          let h = unwrap_heap target
+          let p = H.ref_ptr(h, r)
+          let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+          r_i32(p, base + 8 + idx * 8)
+        end
+      else
+        schema[fnm] = fun (target, r: int) do
+          let h = unwrap_heap target
+          let p = H.ref_ptr(h, r)
+          let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
+          read_slot_val(h, p, base + 8 + idx * 8)
+        end
+      end end end
+      i = i + 1
+    end
+    RecordSchema schema
+  end
+
+  -- `@named` word for `immdb.Record User = [ ... ]`
+  let RecordWord = meta [
+    @named = fun (self, name) do fun spec do make_record_schema(name, spec) end end,
+    @call  = fun (self, name) do fun spec do make_record_schema(name, spec) end end
+  ] []
+
+  def
+    H = H
+    SUB_STR = SUB_STR
+    SUB_F64 = SUB_F64
+    SUB_I32 = SUB_I32
+    SUB_U8  = SUB_U8
+    SUB_ARR = SUB_ARR
+    SUB_TBL = SUB_TBL
+    SUB_SHAPE = SUB_SHAPE
+    SUB_REC = SUB_REC
+    SUB_BT_LEAF = SUB_BT_LEAF
+    SUB_BT_INT  = SUB_BT_INT
+    SUB_VEC_NODE = SUB_VEC_NODE
+    SUB_VEC_HDR  = SUB_VEC_HDR
+    SUB_CATALOG  = SUB_CATALOG
+    SUB_COMMIT   = SUB_COMMIT
+    TAG_MASK = TAG_MASK
+    TAG_NIL  = TAG_NIL
+    TAG_BOOL = TAG_BOOL
+    TAG_INT  = TAG_INT
+    TAG_REF  = TAG_REF
+    TAG_ISTR_BASE = TAG_ISTR_BASE
+    Ptr = Ptr
+    RefType = RefType
+    RecordSchema = RecordSchema
+    ptr = make_ptr
+    Ref = make_ref_type
+    Record = RecordWord
+    .write_slot_raw
+    .write_slot_ref
+    .slot_ref
+    .pack_str_slot
+    .pack_str_heap
+    .unpack_str_ref
+    .unpack_slot_str
+    .pack_val_raw
+    .pack_to_ref
+    .set_slot_val
+    .read_slot_val
+    .unpack_ref
+    .clear_shape_cache
+    .cmp_key_slot
+    .cmp_slot_slot
+    .has_prefix_slot
+    .make_record_schema
+  end
+end

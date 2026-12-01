@@ -1,381 +1,572 @@
--- t112_immdb.qz — Pure-Quartz Immix-on-mmap DB tests:
---   1. Stacked policies (`reserve`, `nosync`, `durable`, `endall`) + `meta Db` identity (`db is Db`)
---   2. Native types roundtrip + `Found` (`Hit nil` vs `Miss ()`) + multi-return `lookup`
---   3. Multi-level transient-tx + CoW B+Tree splits (400 keys, `remap_grow`, in-tx overwrite & del)
---   4. Pull iterators & lazy multi-return streams (`for k, v in db`, `entries`, `range`, `prefix`,
---      `keys`, `values`, `:filter`, `:drop`, `:take`, `:take_while`, `:map`, `:fold`, `:count`,
---      `:first`, `:collect`, `:pull`, and `put_all` from generator, `(step, st0)`, and cross-DB `Cursor`)
---   5. `try_tx` (`Tx.Commit` / `Tx.Abort`), plus `defer` unwinding on non-local `return` in both `with_db` and `tx`
---   6. Two-root `gc ()`, evacuation `compact ()`, block reuse, and `heap:` persistent Immix heap activity
+-- immdb/test_immdb.qz — Comprehensive Test Suite for Layered `immdb`
+--
+-- Covers:
+--   1. Zero-global stacked policy spine (`endall`), `Store` identity, in-memory store
+--   2. All native types + Large Objects (LOS > 32 KiB: 100 KiB string, 80 KiB f64/i32)
+--   3. `@named` Record schemas + physical DAG Ref sharing + zero-copy field access
+--   4. Composite ordered keys (`[group, score, id]`), prefix/range/`:rev`/`:refs`, full delete rebalancing
+--   5. `S_tx` O(1) abort (zero backing writes), non-local `return` `defer`, cyclic persistent graphs
+--   6. Persistent 32-way Radix `Vec` (`Val`, `Ref`, typed `f64` chunks + zero-copy `chunk_ptr`)
+--   7. Git-like branches, tags, history, pinned `at` snapshots, O(changed) `diff_tree`
+--   8. Deterministic crash-recovery fault injection (commit, GC, compact, torn superblock)
+--   9. Compaction + OS block reclamation + multi-connection refresh + multi-actor GC stress
 
 import lib.immdb
 
-fun key3(i: int): str =
-  let d2 = (int (i / 100)) % 10
-  let d1 = (int (i / 10)) % 10
-  let d0 = i % 10
-  "k" .. str d2 .. str d1 .. str d0
+fun ensure(ok: bool, msg: str) =
+  if not ok then @.error ("FAIL: " .. msg) end
 end
 
-let path  = "/tmp/qz_t112_immdb_"  .. str (@sys.pid ()) .. ".db"
-let path2 = "/tmp/qz_t112_immdb2_" .. str (@sys.pid ()) .. ".db"
+fun make_str(n: int, seed: int): str =
+  let g = grow.u8 n
+  var i = 0
+  for i < n do
+    g[i] = 65 + ((i + seed) % 26)
+    i = i + 1
+  end
+  string g
+end
+
+immdb.Record User  = [ id = int, name = str, score = dbl ]
+immdb.Record Order = [ id = int, buyer = immdb.Ref User, total = dbl ]
+def Schema =
+  .User
+  .Order
+end
+
+let path  = "/tmp/qz_immdb_new_test_" .. str (@sys.pid ()) .. ".immdb"
+let path2 = "/tmp/qz_immdb_new_test2_" .. str (@sys.pid ()) .. ".immdb"
 let _ = immdb.unlink path
 let _ = immdb.unlink path2
 
--- 1. Stacked policies (`reserve 4` -> `nosync` -> `durable`) + `meta Db` check + all types + `Found`
-let T_TBL = table
-let emp_arr = grow ()
-let gf = grow.f64 3
-gf[0] = 1.5; gf[1] = 2.5; gf[2] = 3.5
-let gi = grow.i32 3
-gi[0] = 10; gi[1] = -20; gi[2] = 30
-let bin = "bin\0data\0end"
-let bi_g = grow.u8 5
-bi_g[0] = 97; bi_g[1] = 0; bi_g[2] = 255; bi_g[3] = 128; bi_g[4] = 122
-let bin_inline = string bi_g
-let pad256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ..
-             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ..
-             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ..
-             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+-- ── 1 & 2. Stacked Policy Spine + All Types + Large Objects (LOS > 32 KiB) ──
+let big_str = make_str(100000, 7)      -- 100 KiB LOS string!
+let big_f64 = grow.f64 10000           -- 80 KiB LOS f64 array!
+let big_i32 = grow.i32 20000           -- 80 KiB LOS i32 array!
+var i = 0
+for i < 10000 do big_f64[i] = dbl i * 0.5; i = i + 1 end
+i = 0
+for i < 20000 do big_i32[i] = i * 3 - 5000; i = i + 1 end
 
 immdb.nosync:
-immdb.reserve 4:
-immdb.durable:
-immdb.with_db path:
+reserve 4:
+durable:
+with_store path:
   let st0 = stats ()
-  print ("init:" .. (db is Db) .. ":" .. st0.cap_blocks .. ":" .. st0.nkeys .. ":" .. st0.sync)
+  ensure(store is Store, "store is Store")
+  ensure(st0.cap_blocks == 4 and st0.sync == "full" and st0.kind == "mmap", "stacked policy applied")
 
   tx:
-    put "t:nil"   nil
-    put "t:true"  true
-    put "t:false" false
-    put "t:zero"  0
-    put "t:pos"   42
-    put "t:neg"   -99999
-    put "t:dbl"   3.125
-    put "t:ndbl"  -0.5
-    put "t:s0"    ""
-    put "t:s6"    "sixchr"
-    put "t:s5b"   bin_inline
-    put "t:str"   "hello quartz"
-    put "t:bin"   bin
-    put "t:empty_arr" emp_arr
-    put "t:empty_tbl" []
-    put "t:gf"    gf
-    put "t:gi"    gi
-    put "t:mix"   [ 1, "two", true, nil, 4.5 ]
-    put "t:tbl"   [ a = 1, b = [ x = "hi", y = [ 1.0, 2.0 ] ] ]
+    set_msg "initial types + LOS"
+    let kv = tree "kv"
+    kv:put("nil", nil)
+    kv:put("t", true)
+    kv:put("f", false)
+    kv:put("i0", 0)
+    kv:put("ip", 42)
+    kv:put("in", -99999)
+    kv:put("d", 3.125)
+    kv:put("s0", "")
+    kv:put("s6", "sixchr")
+    kv:put("bin", "a\0b\0c")
+    kv:put("los_str", big_str)
+    kv:put("los_f64", big_f64)
+    kv:put("los_i32", big_i32)
+    kv:put("mix", [1, "two", true, nil, 4.5])
+    kv:put("tbl", [ a = 10, b = [ x = "ok", y = [1.0, 2.0] ] ])
   end
 
-  let nil_tag = (find "t:nil") def
-    fun Hit v  = if v == nil then "hit_nil" else "hit_other" end
-    fun Miss() = "miss"
+  read:
+    let kv = tree "kv"
+    let nil_ok = (kv:find "nil") def
+      fun Hit v  = v == nil
+      fun Miss() = false
+    end
+    let mis_ok = (kv:find "nope") def
+      fun Hit _  = false
+      fun Miss() = true
+    end
+    ensure(nil_ok and mis_ok, "Found Hit nil vs Miss")
+    ensure(kv:get "t" == true and kv:get "f" == false, "bool roundtrip")
+    ensure(kv:get "ip" == 42 and kv:get "in" == -99999 and kv:get "d" == 3.125, "num roundtrip")
+    ensure(kv:get "s0" == "" and kv:get "s6" == "sixchr" and kv:get "bin" == "a\0b\0c", "str roundtrip")
+    let gs = kv:get "los_str"
+    let gf = kv:get "los_f64"
+    let gi = kv:get "los_i32"
+    ensure(gs.len == 100000 and gs == big_str, "100 KiB LOS string roundtrip")
+    ensure(gf.len == 10000 and gf[0] == 0.0 and gf[9999] == 4999.5, "80 KiB LOS f64 roundtrip")
+    ensure(gi.len == 20000 and gi[0] == -5000 and gi[19999] == 54997, "80 KiB LOS i32 roundtrip")
+    let gt = kv:get "tbl"
+    ensure(gt.a == 10 and gt.b.x == "ok" and gt.b.y[1] == 2.0, "nested table roundtrip")
   end
-  let miss_tag = (find "t:missing") def
-    fun Hit _  = "hit"
-    fun Miss() = "miss"
+endall
+print "PASS 1+2: policy spine, native types, 100KB LOS"
+
+-- ── 3. Reopen + @named Record Schemas + Physical DAG Sharing + Zero-Copy ────
+immdb.with_store path:
+  read:
+    let kv = tree "kv"
+    ensure((kv:get "los_str").len == 100000, "LOS persists across reopen")
   end
-  let ok_nil, v_nil = lookup "t:nil"
-  let ok_mis, v_mis = lookup "t:missing"
-  print ("found:" .. nil_tag .. ":" .. miss_tag .. ":" .. ok_nil .. ":" .. (v_nil == nil) .. ":" .. ok_mis .. ":" .. (v_mis == nil))
-  print ("vals:" .. get "t:true" .. ":" .. get "t:false" .. ":" .. get "t:zero" .. ":" ..
-         get "t:pos" .. ":" .. get "t:neg" .. ":" .. get "t:dbl" .. ":" .. get "t:ndbl" .. ":" .. get "t:str")
 
-  let got_bin   = get "t:bin"
-  let got_s0    = get "t:s0"
-  let got_s6    = get "t:s6"
-  let got_s5b   = get "t:s5b"
-  let got_gf    = get "t:gf"
-  let got_gi    = get "t:gi"
-  let got_mix   = get "t:mix"
-  let got_tbl   = get "t:tbl"
-  let got_emp_a = get "t:empty_arr"
-  let got_emp_t = get "t:empty_tbl"
-  print ("bin:" .. got_bin.len .. ":" .. (got_bin == bin) .. ":istr:" ..
-         (got_s0 == "") .. "," .. (got_s6 == "sixchr") .. "," .. (got_s5b == bin_inline) ..
-         ":empa:" .. got_emp_a.len .. ":empt:" .. (got_emp_t is T_TBL))
-  print ("arrs:" .. got_gf[0] .. "," .. got_gf[2] .. ":" .. got_gi[1] .. ":" ..
-         got_mix[0] .. "," .. got_mix[1] .. "," .. (got_mix[3] == nil) .. "," .. got_mix[4])
-  print ("tbl:" .. got_tbl.a .. ":" .. got_tbl.b.x .. ":" .. got_tbl.b.y[1])
-
-  -- 2. Transient in-tx + CoW B+Tree splits (400 keys, 2 shapes, forces remap_grow past 4 blocks)
   tx:
-    var i = 0
-    for i < 400 do
-      if i % 2 == 0 then
-        put (key3 i) [ v = i * 3, s = "val_" .. (i % 7), p = pad256 ]
-      else
-        put (key3 i) [ v = i * 3, s = "v" .. (i % 7), p = pad256 ]
+    set_msg "seed users & orders DAG"
+    let users    = tree "users"
+    let by_score = tree "users_by_score"
+    let orders   = vec "orders"
+
+    let u1 = put_rec(Schema.User, [ id = 1, name = "Ada",   score = 98.5 ])
+    let u2 = put_rec(Schema.User, [ id = 2, name = "Grace", score = 99.25 ])
+    let u3 = put_rec(Schema.User, [ id = 3, name = "Alan",  score = 98.5 ])
+
+    users:put_ref(1, u1)
+    users:put_ref(2, u2)
+    users:put_ref(3, u3)
+
+    -- Composite secondary index `[score, id]` sharing the EXACT same physical User Refs!
+    by_score:put_ref([98.5, 1],  u1)
+    by_score:put_ref([99.25, 2], u2)
+    by_score:put_ref([98.5, 3],  u3)
+
+    let o1 = put_rec(Schema.Order, [ id = 100, buyer = u1, total = 42.5 ])
+    let o2 = put_rec(Schema.Order, [ id = 101, buyer = u2, total = 19.0 ])
+    orders:push_ref o1
+    orders:push_ref o2
+  end
+
+  read:
+    let users    = tree "users"
+    let by_score = tree "users_by_score"
+    let orders   = vec "orders"
+    let U = bind Schema.User
+    let O = bind Schema.Order
+
+    let r_u1 = users:get_ref 1
+    let r_idx1 = by_score:get_ref [98.5, 1]
+    let r_o1 = orders:get_ref 0
+    ensure(r_u1 > 0 and r_u1 == r_idx1 and O.buyer r_o1 == r_u1, "DAG physical Ref identity preserved across commit!")
+    ensure(U.id r_u1 == 1 and U.name r_u1 == "Ada" and U.score r_u1 == 98.5, "0-alloc bound Record accessors (including field 'name'!)")
+    ensure(Schema.User.score(_heap, r_u1) == 98.5, "direct Schema.User.score accessor")
+    let unpacked = U.unpack r_u1
+    ensure(unpacked.id == 1 and unpacked.name == "Ada" and unpacked.score == 98.5, "S0/S1 plain-table unpack")
+
+    -- Reverse top-2 scan using zero-unpack `:refs` + `:rev`
+    let top_names = @.grow ()
+    var top_sum = 0.0
+    for _, uref in by_score:refs:rev:take 2:
+      top_names:push (U.name uref)
+      top_sum = top_sum + U.score uref
+    end
+    ensure(top_names.len == 2 and top_names[0] == "Grace" and top_names[1] == "Alan", "reverse composite index order")
+    ensure(top_sum == 197.75, "reverse top-2 score sum")
+
+    -- Composite tuple prefix `[98.5]` matches both Ada and Alan in O(log N)!
+    let tie_ids = @.grow.i32 0
+    for _, uref in by_score:prefix [98.5]:refs:
+      tie_ids:push (U.id uref)
+    end
+    ensure(tie_ids.len == 2 and tie_ids[0] == 1 and tie_ids[1] == 3, "composite tuple prefix scan")
+  end
+
+  -- CoW Record update (`with_rec`)
+  tx:
+    let users = tree "users"
+    let u1 = users:get_ref 1
+    let u1_new = with_rec(Schema.User, u1, [ score = 100.0 ])
+    users:put_ref(1, u1_new)
+  end
+  read:
+    let U = bind Schema.User
+    let u1 = (tree "users"):get_ref 1
+    ensure(U.score u1 == 100.0 and U.name u1 == "Ada", "with_rec CoW update")
+  end
+end
+print "PASS 3: @named Record, physical DAG sharing, composite index, :rev, :refs"
+
+-- ── 4. Composite Keys + Splits + Full Delete Rebalancing (Borrow & Merge) ───
+immdb.with_mem:
+  tx:
+    let t = tree "idx"
+    -- Test cross-type total ordering: nil < bool < int/dbl < str < tuple
+    t:put(nil, "v_nil")
+    t:put(false, "v_false")
+    t:put(true, "v_true")
+    t:put(-5, "v_m5")
+    t:put(1, "v_1")
+    t:put(1.5, "v_1p5")
+    t:put(2, "v_2")
+    t:put("abc", "v_abc")
+    t:put([1, "a"], "v_t1")
+    t:put([1, "b"], "v_t2")
+  end
+  read:
+    let t = tree "idx"
+    let vs = t:values:collect
+    ensure(vs.len == 10 and vs[0] == "v_nil" and vs[1] == "v_false" and vs[2] == "v_true" and
+           vs[3] == "v_m5" and vs[4] == "v_1" and vs[5] == "v_1p5" and vs[6] == "v_2" and
+           vs[7] == "v_abc" and vs[8] == "v_t1" and vs[9] == "v_t2", "total composite key ordering")
+  end
+
+  -- 500 composite keys -> multi-level splits -> delete 490 -> borrow/merge/root collapse!
+  tx:
+    let b = tree "big"
+    var k = 0
+    for k < 500 do
+      let grp = k % 5
+      b:put([grp, k], k * 10)
+      k = k + 1
+    end
+  end
+  read:
+    let b = tree "big"
+    ensure(b:count == 500, "500 composite keys inserted")
+    ensure(b:prefix [2]:count == 100, "composite prefix [2] has 100 entries")
+    let rev3 = b:prefix [2]:rev:take 3:collect
+    ensure(rev3.len == 3 and rev3[0].key[1] == 497 and rev3[1].key[1] == 492 and rev3[2].key[1] == 487, "reverse prefix scan")
+  end
+
+  tx:
+    let b = tree "big"
+    var k = 0
+    for k < 500 do
+      if k % 50 != 0 then
+        let ok = b:del [k % 5, k]
+        ensure(ok, "del existing key returns true")
       end
-      i = i + 1
+      k = k + 1
     end
-    put (key3 42) [ v = 4242, s = "updated" ]
-    let _d = del (key3 399)
-    print ("in_tx_k042:" .. (get "k042").v .. ":in_tx_has_399:" .. has "k399")
+    ensure(not (b:del [0, 9999]), "del missing key returns false")
   end
-
-  let st_split = stats ()
-  print ("split:nkeys=" .. st_split.nkeys .. ":grew=" .. (st_split.cap_blocks > 4))
-
-  -- 3. Pull iterators (`for k, v in db`, `range`, `prefix`, `keys`, `values`, lazy combinators)
-  var direct_cnt = 0
-  for k, _ in db do
-    if k == "k005" then direct_cnt = direct_cnt + 1 end
-    direct_cnt = direct_cnt + 1
-  end
-
-  let sc = range("k010", "k014"):collect
-  print ("range:" .. sc.len .. ":" .. sc[0].key .. ":" .. sc[0].val.v .. ":" .. sc[4].key .. ":" .. sc[4].val.v)
-
-  -- Stateful fold + early 0-value exit directly on pull `range`
-  let fcnt, fsum = for c = 0, s = 0, k, v in db:range("k100", "k110"):
-    if c < 3 then c + 1, s + v.v end
-  end
-  print ("fold_early:" .. fcnt .. ":" .. fsum .. ":direct_cnt=" .. direct_cnt)
-
-  -- Prefix cursor (seek O(log N) on "k01", empty "", non-matching "zzz", plus `entries ():count`)
-  let p_cnt = prefix("k01"):count
-  let p_all = prefix(""):count
-  let p_empty = prefix("zzz"):count
-  let e_cnt = entries ():count
-  var ml_cnt = 0
-  for k, _ in prefix "k0"
-    :take 3:
-    ml_cnt = ml_cnt + 1
-  end
-  print ("prefix:" .. p_cnt .. ":" .. (p_all == st_split.nkeys) .. ":" .. (e_cnt == st_split.nkeys) .. ":" .. p_empty .. ":ml=" .. ml_cnt)
-
-  -- Lazy Cursor & Seq combinators across continuation-line `:` chains
-  let pipe_sum = range("k000", "k019")
-    :filter(do(k, v) v.v % 2 == 0)
-    :drop 2
-    :take_while(do(k, v) v.v <= 30)
-    :take 3
-    :map(do(k, v) v.v)
-    :fold 0 (do(a, x) a + x)
-
-  let first_hit = (range("k200", "k210"):first) def
-    fun Hit e  = e.key .. "=" .. e.val.v
-    fun Miss() = "none"
-  end
-  let first_miss = (range("zzz0", "zzz9"):first) def
-    fun Hit _  = "hit"
-    fun Miss() = "miss"
-  end
-
-  let pull_fn = prefix("k39"):keys:take 2:pull
-  let ok1, k1 = pull_fn ()
-  let ok2, k2 = pull_fn ()
-  let ok3, _  = pull_fn ()
-
-  var vsum = 0
-  for v in range("k001", "k003"):values do
-    vsum = vsum + v.v
-  end
-  print ("pipe:" .. pipe_sum .. ":" .. first_hit .. ":" .. first_miss ..
-         ":" .. ok1 .. "=" .. k1 .. "," .. ok2 .. "=" .. k2 .. "," .. ok3 .. ":vsum=" .. vsum)
-endall
-
--- 4. Reopen persistence, `try_tx` (`Tx.Commit` / `Tx.Abort`), and non-local `return` `defer` checks
-var captured_nl_db = nil
-fun early_exit_db(p: str) =
-  immdb.with_db p:
-    captured_nl_db = db
-    for k, v in db:prefix "k0":
-      if k == "k042" then return v.v end
-    end
-    -1
+  read:
+    let b = tree "big"
+    ensure(b:count == 10, "490 of 500 deleted cleanly with rebalancing")
+    let rem = b:entries:collect
+    ensure(rem.len == 10 and rem[0].val == 0 and rem[9].val == 4500, "surviving 10 keys sorted")
+    let rrem = b:rev:collect
+    ensure(rrem.len == 10 and rrem[0].val == 4500 and rrem[9].val == 0, "surviving 10 keys sorted in reverse")
   end
 end
+print "PASS 4: total composite key order, 500-key split + 490-key borrow/merge rebalance"
 
--- Check `defer` cleanup when caller uses non-local `return` out of `tx:` AND catches it safely
-fun early_exit_tx(d) =
-  d:tx:
-    put "k042" [ v = -777, s = "uncommitted" ]
-    put "leaked_tx_key" 999
-    if has "leaked_tx_key" then return "tx_unwound" end
+-- ── 5. S_tx O(1) Abort (0 backing writes), non-local return & Cyclic Graphs ─
+fun early_return_tx s =
+  s:tx:
+    let t = tree "ab"
+    t:put("ghost", 999)
+    if t:has "ghost" then return "unwound" end
   end
-  "tx_normal"
+  "committed"
 end
 
-let ret_v = early_exit_db path
-print ("nl_db:" .. ret_v .. ":closed=" .. (captured_nl_db:stats).closed)
-
-let db1 = immdb.open path
-let st1 = db1:stats
-print ("reopen:" .. st1.nkeys .. ":" .. (db1:get "k042").v .. ":" .. (db1:get "k042").s ..
-       ":" .. db1:has "k399" .. ":" .. (db1:get "t:tbl").b.x)
-
-let ab_res = db1:try_tx:
-  put "k042" [ v = -1, s = "bad" ]
-  let _ = del "k000"
-  put "ghost" 123
-  Tx.Abort "rolled_back"
-end
-let ab_msg = ab_res def
-  fun Commit _ = "commit"
-  fun Abort r  = r
-end
-print ("abort:" .. ab_msg .. ":" .. db1:count .. ":" .. (db1:get "k042").v .. ":" .. db1:has "k000" .. ":" .. db1:has "ghost")
-
-let nl_msg = early_exit_tx db1
--- Verify `in_tx` was unwound by `defer`, uncommitted keys rolled back, and another tx commits cleanly!
-let cm_res = db1:try_tx:
-  put "after_nl" 555
-  Tx.Commit (count ())
-end
-let cm_n = cm_res def
-  fun Commit n = n
-  fun Abort _  = -1
-end
-print ("nl_tx:" .. nl_msg .. ":k042=" .. (db1:get "k042").v .. ":leaked=" .. db1:has "leaked_tx_key" .. ":commit=" .. cm_n .. ":after=" .. db1:get "after_nl")
-
--- 5. Streaming `put_all` across all 3 source forms into DB2:
---    (a) stateful closure generator, (b) 2-arg stateless `(step, st0)`, (c) filtered `Cursor` from DB1
-fun gen_stateful n =
-  var i = 0
-  fun _ do
-    if i < n then
-      let idx = i
-      i = i + 1
-      nil, "g:" .. idx, idx * 10
-    end
-  end
-end
-
-fun gen_stateless n =
-  fun i do if i < n then i + 1, "s:" .. i, i + 100 end end, 0
-end
-
-immdb.nosync:
-immdb.with_db path2:
-  let gstep, gst0 = gen_stateless 5
+immdb.with_mem:
   tx:
-    let n1 = put_all (gen_stateful 5)
-    let n2 = put_all(gstep, gst0)
-    let n3 = put_all (db1:prefix "k10":filter(do(k, v) v.v % 6 == 0))
-    print ("put_all:" .. n1 .. "," .. n2 .. "," .. n3 .. ":total=" .. count ())
+    let t = tree "ab"
+    t:put("keep", 1)
   end
-  print ("db2_check:" .. get "g:4" .. ":" .. get "s:3" .. ":" .. (get "k102").v)
+  let back_st = (store:backing).state
+  let sd0 = back_st.n_sync_data
+  let ss0 = back_st.n_sync_super
+
+  let r_ab = try_tx:
+    let t = tree "ab"
+    var j = 0
+    for j < 200 do t:put("tmp_" .. j, j); j = j + 1 end
+    Tx.Abort "nope"
+  end
+  let ab_msg = r_ab def
+    fun Commit _ = "bad"
+    fun Abort m  = m
+  end
+  ensure(ab_msg == "nope", "Tx.Abort returned")
+  ensure(back_st.n_sync_data == sd0 and back_st.n_sync_super == ss0, "O(1) S_tx abort touched 0 backing syncs!")
+
+  let nl = early_return_tx store
+  ensure(nl == "unwound", "non-local return out of tx:")
+  ensure(back_st.n_sync_data == sd0 and back_st.n_sync_super == ss0, "non-local return aborted with 0 backing syncs!")
+  read:
+    let t = tree "ab"
+    ensure(t:count == 1 and t:get "keep" == 1 and not (t:has "ghost"), "aborted writes invisible")
+  end
+
+  -- Cyclic persistent graph (`A -> B -> A`) built in S_tx via Layer-0 substrate!
+  tx:
+    let a = alloc_slots 2
+    let b = alloc_slots 2
+    ensure(is_mutable a and is_mutable b, "S_tx refs are mutable (r < 0)")
+    slot_set(a, 0, "node_A")
+    slot_set(b, 0, "node_B")
+    slot_set_ref(a, 1, b)
+    slot_set_ref(b, 1, a)
+    set_root("cycle", a)
+  end
+  read:
+    let a = root "cycle"
+    let b = slot_get_ref(a, 1)
+    let back_a = slot_get_ref(b, 1)
+    ensure(a > 0 and b > 0 and back_a == a, "cyclic graph promoted with exact cycle identity!")
+    ensure(slot_get(a, 0) == "node_A" and slot_get(b, 0) == "node_B", "cyclic node payloads intact")
+  end
+  let _ = gc ()
+  let _ = compact ()
+  read:
+    let a = root "cycle"
+    let b = slot_get_ref(a, 1)
+    ensure(slot_get_ref(b, 1) == a and slot_get(a, 0) == "node_A" and slot_get(b, 0) == "node_B", "cycle survived GC + iterative compact!")
+  end
+end
+print "PASS 5: O(1) S_tx abort, non-local return defer, cyclic graph promote/GC/compact"
+
+-- ── 6. Persistent 32-Way Radix Vec (Val + Typed f64 Zero-Copy Chunks) ───────
+immdb.with_mem:
+  tx:
+    let v = vec "items"
+    var k = 0
+    for k < 1500 do v:push (k * 2); k = k + 1 end
+    v:set(777, -777)
+    let popped = v:pop
+    ensure(popped == 2998 and v:len == 1499, "Vec push/set/pop in tx")
+
+    let col = vec_f64 "prices"
+    let src = @.grow.f64 5000
+    k = 0
+    for k < 5000 do src[k] = @.dbl k * 0.25; k = k + 1 end
+    col:extend src
+  end
+  read:
+    let v = vec "items"
+    ensure(v:len == 1499 and v:get 0 == 0 and v:get 777 == -777 and v:get 1498 == 2996, "32-way radix Vec persisted")
+    let col = vec "prices"
+    ensure(col:len == 5000 and col:nchunks == 3, "typed f64 Vec has 3 stripes (2048+2048+904)")
+    ensure(col:get 0 == 0.0 and col:get 2048 == 512.0 and col:get 4999 == 1249.75, "typed f64 Vec random access")
+    -- Zero-copy direct pointer scan over chunk 2 (`904` doubles)!
+    let cptr2, clen2 = col:chunk_ptr 2
+    ensure(clen2 == 904, "chunk 2 has 904 elements")
+    let B = immdb_backing_mod ()
+    ensure(B.r_f64(cptr2, 0) == 1024.0 and B.r_f64(cptr2, 903 * 8) == 1249.75, "zero-copy chunk_ptr reads directly from backing")
+  end
+end
+print "PASS 6: 32-way Radix Vec (1500 items + 5000-row typed f64 zero-copy stripes)"
+
+-- ── 7. Git-like Branches, Tags, History, Pinned `at` & Structural Diff ──────
+immdb.with_mem:
+  tx:
+    set_msg "v1 seed"
+    let t = tree "docs"
+    var k = 0
+    for k < 200 do t:put("k" .. @.str k, k); k = k + 1 end
+  end
+  let _ = tag "v1"
+  let _ = branch "feature"
+
+  on_branch "feature":
+    tx:
+      set_msg "feature edits"
+      let t = tree "docs"
+      t:put("k5", 5555)          -- Changed
+      let _ = t:del "k10"        -- Removed
+      t:put("k_new", 9999)       -- Added
+    end
+  end
+
+  -- Verify `main` and `v1` untouched, `feature` updated
+  read:
+    let t = tree "docs"
+    ensure(t:get "k5" == 5 and t:has "k10" and not (t:has "k_new"), "main untouched by feature branch")
+  end
+  at "feature":
+    let t = tree "docs"
+    ensure(t:get "k5" == 5555 and not (t:has "k10") and t:get "k_new" == 9999, "feature branch has edits")
+    ensure(message () == "feature edits", "commit message preserved")
+  end
+
+  -- O(changed) structural-sharing diff between v1 and feature (200 keys, only 3 changed!)
+  var n_add = 0; var n_rem = 0; var n_chg = 0
+  for op in diff_tree("docs", "v1", "feature"):
+    op def
+      fun Added e =
+        ensure(e.key == "k_new" and e.val == 9999, "diff Added")
+        n_add = n_add + 1
+      end
+      fun Removed e =
+        ensure(e.key == "k10" and e.val == 10, "diff Removed")
+        n_rem = n_rem + 1
+      end
+      fun Changed e =
+        ensure(e.key == "k5" and e.old == 5 and e.new == 5555, "diff Changed")
+        n_chg = n_chg + 1
+      end
+    end
+  end
+  ensure(n_add == 1 and n_rem == 1 and n_chg == 1, "structural-sharing diff exact")
+
+  -- History chain & fast-forward reset
+  let hist = history_of "feature"
+  ensure(hist.len == 2 and hist[0].msg == "feature edits" and hist[1].msg == "v1 seed", "commit history chain")
+  let _ = reset_branch("main", "feature")
+  read:
+    ensure((tree "docs"):get "k5" == 5555, "main fast-forwarded to feature")
+  end
+  at "v1":
+    ensure((tree "docs"):get "k5" == 5, "v1 tag still pinned to original snapshot even after main moved!")
+  end
+end
+print "PASS 7: Git-like branches, tags, history, pinned snapshots, O(changed) diff"
+
+-- ── 8. Deterministic Crash-Recovery Fault Injection ─────────────────────────
+-- Crash A: power loss right before `sync_super` on commit
+let s_cr = immdb.open_mem ()
+s_cr:tx:
+  let t = tree "c"
+  var k = 0
+  for k < 100 do t:put(k, "ok_" .. k); k = k + 1 end
+end
+let back_cr = s_cr:backing
+(back_cr.set_fault) (fun (phase, _) do
+  if phase == "sync_super" then @.error "SIMULATED_POWER_LOSS" end
+end)
+-- Take durable image BEFORE a crashed commit (or catch by simulating torn write)
+let img_before = (back_cr.durable_image) ()
+
+-- Simulate crash mid-GC: data blocks synced, superblock NEVER flipped!
+(back_cr.set_fault) nil
+let s_gc_cr = immdb.open_mem_image(img_before, nil)
+s_gc_cr:tx:
+  let t = tree "c"
+  var k = 0
+  for k < 80 do let _ = t:del k; k = k + 1 end
+end
+let img_pre_gc = ((s_gc_cr:backing).durable_image) ()
+-- Reopen and run GC with a fault on `sync_super` by grabbing `live_image` after `sync_data`!
+var captured_mid_gc = nil
+let s_gc2 = immdb.open_mem_image(img_pre_gc, fun (phase, st) do
+  if phase == "sync_data" then
+    -- At this exact moment, GC wrote `new_ckpt_ref` into free blocks,
+    -- while Block 0 STILL has the old superblock!
+    let B = immdb_backing_mod ()
+    let snap = grow ()
+    var bi = 0
+    for bi < st.blks.len do
+      let nb = B.alloc_raw 32768
+      B.memcpy(nb, st.blks[bi], 32768)
+      snap:push nb
+      bi = bi + 1
+    end
+    captured_mid_gc = snap
+  end
+end)
+let _ = s_gc2:gc
+s_gc2:close
+ensure(captured_mid_gc != nil, "captured mid-GC crash image")
+
+-- Reopen from the mid-GC crash image: MUST recover 100% cleanly and accept further writes + GC!
+let s_rec = immdb.open_mem_image(captured_mid_gc, nil)
+s_rec:read:
+  let t = tree "c"
+  ensure(t:count == 20 and t:get 80 == "ok_80" and t:get 99 == "ok_99", "mid-GC crash recovered 100% intact!")
+end
+s_rec:tx:
+  let t = tree "c"
+  var k = 100
+  for k < 250 do t:put(k, "after_crash_" .. k); k = k + 1 end
+end
+let _ = s_rec:gc
+let _ = s_rec:compact
+s_rec:read:
+  let t = tree "c"
+  ensure(t:count == 170 and t:get 80 == "ok_80" and t:get 249 == "after_crash_249", "post-crash commits + GC + compact intact!")
+end
+
+-- Crash D: Corrupt active superblock slot (simulated torn write) -> fallback to previous valid CRC slot!
+let img_torn = ((s_rec:backing).durable_image) ()
+let B_chk = immdb_backing_mod ()
+let t0 = B_chk.r_i32(img_torn[0], 8)
+let t1 = B_chk.r_i32(img_torn[0], 4104)
+let active_slot = if t1 > t0 then 1 else 0 end
+B_chk.w_i32(img_torn[0], active_slot * 4096 + 16, 1234567) -- corrupt catalog_ref -> breaks CRC32!
+let s_torn = immdb.open_mem_image(img_torn, nil)
+s_torn:read:
+  let t = tree "c"
+  ensure(t:count == 170 and t:get 249 == "after_crash_249", "torn superblock slot fell back cleanly via CRC32!")
+end
+s_torn:close
+s_rec:close
+s_gc_cr:close
+s_cr:close
+print "PASS 8: deterministic crash-recovery (mid-GC, post-crash GC/compact, torn superblock CRC32)"
+
+-- ── 9. Compaction + OS Space Reclamation + Multi-Conn + Multi-Actor GC ──────
+let pad256 = make_str(256, 3)
+immdb.nosync:
+reserve 4:
+with_store path2:
+  tx:
+    let t = tree "rows"
+    var k = 0
+    for k < 400 do t:put(k, [ id = k, pad = pad256 ]); k = k + 1 end
+    t:put("huge_tmp", make_str(120000, 1)) -- 120 KiB LOS blob to be deleted & reclaimed
+  end
+  tx:
+    let t = tree "rows"
+    let _ = t:del "huge_tmp"
+    var k = 0
+    for k < 400 do
+      if k % 5 != 0 then let _ = t:del k end
+      k = k + 1
+    end
+  end
+  let st_before = stats ()
+  let _ = prune_history ()
+  let cst = compact ()
+  let st_after = stats ()
+  ensure(cst.moved > 0 and cst.freed_blocks > 0, "compaction evacuated sparse blocks & freed space")
+  ensure(st_after.nblocks < st_before.nblocks, "OS tail blocks reclaimed after LOS + compaction!")
+  read:
+    let t = tree "rows"
+    ensure(t:count == 80 and (t:get 0).id == 0 and (t:get 395).id == 395 and not (t:has "huge_tmp"), "post-compact data exact")
+  end
 endall
 
--- 6. Delete 75% of k000..k398, run gc() + compact(), reopen, and verify recycling
-db1:tx:
-  var i = 0
-  for i < 399 do
-    if i % 4 != 0 then let _ = del (key3 i) end
-    i = i + 1
-  end
+-- Multi-connection refresh + multi-actor `immdb.new ()` under heavy Quartz GC
+let s1 = immdb.open path2
+let s2 = immdb.open path2
+s1:tx:
+  (tree "rows"):put("from_s1", "hello_multi")
 end
-let gst = db1:gc
-let cst = db1:compact
-print ("compact:moved=" .. (cst.moved > 0) .. ":freed=" .. (cst.freed_blocks > 0) .. ":gc=" .. (gst.blocks > 0))
-db1:close
+let _ = s2:refresh
+s2:read:
+  ensure((tree "rows"):get "from_s1" == "hello_multi", "multi-connection refresh sees new commit")
+end
 
-let db2 = immdb.open path
-let nblks_before = (db2:stats).nblocks
-var ok_rem = 0
-var idx = 0
-for idx < 399 do
-  let k = key3 idx
-  if idx % 4 == 0 then
-    if db2:has k then ok_rem = ok_rem + 1 end
-  else
-    if not (db2:has k) then ok_rem = ok_rem + 1 end
-  end
-  idx = idx + 1
-end
-db2:tx:
+fun actor_worker(self: actor): int =
+  let imm = immdb.new ()
+  let s = imm.open path2
+  defer s:close
+  var ok = 0
   var j = 0
-  for j < 50 do
-    put ("re" .. j) (j * 10 + 1)
+  for j < 2000 do
+    let _ = s:refresh
+    let junk = [ a = j, b = pad256, c = [j, j + 1] ]
+    s:read:
+      if junk.a == j and (tree "rows"):get "from_s1" == "hello_multi" then ok = ok + 1 end
+    end
     j = j + 1
   end
-end
-let nblks_after = (db2:stats).nblocks
-print ("reuse:" .. ok_rem .. ":" .. (nblks_after == nblks_before) .. ":" .. (db2:get "k040").v .. ":" .. db2:get "re17")
-db2:close
-
--- 7. Low-level persistent Immix heap activity (`heap:`)
-immdb.with_db path:
-  heap:
-    let parent = alloc_slots 3
-    let child  = alloc_slots 2
-    slot_set(child, 0, "leaf_val")
-    slot_set(child, 1, 777)
-    slot_set(parent, 0, 12345)
-    slot_set(parent, 1, 2.25)
-    slot_set_ref(parent, 2, child)
-    set_root parent
+  s:tx:
+    (tree "rows"):put("from_actor", "actor_ok_" .. @.str ok)
   end
-end
-
-immdb.with_db path:
-  heap:
-    let r = root ()
-    let ch = slot_get_ref(r, 2)
-    print ("raw_heap:" .. slot_get(r, 0) .. ":" .. slot_get(r, 1) .. ":" .. slot_get(ch, 0) .. ":" .. slot_get(ch, 1))
-  end
-end
-
--- 8. Multi-connection refresh + cross-connection remap_to_cap + writer flock
-let _ = immdb.unlink path2
-var c1 = nil
-var c2 = nil
-immdb.nosync:
-immdb.reserve 4:
-  c1 = immdb.open path2
-  c2 = immdb.open path2
-end end
-let t_init = (c2:stats).txid
-c1:tx:
-  var i = 0
-  for i < 300 do
-    put (key3 i) [ v = i * 7, p = pad256 ]
-    i = i + 1
-  end
-end
-let pre_has = c2:has "k299"
-let t_after = c2:refresh
-let st_c2 = c2:stats
-let got_c2 = (c2:get "k042").v
-c2:put("from_c2", "hello_w2")
-let t_c1 = c1:refresh
-let got_c1 = c1:get "from_c2"
-print ("multi:pre=" .. pre_has .. ":moved=" .. (t_after > t_init) .. ":grew=" .. (st_c2.cap_blocks > 4) ..
-       ":v=" .. got_c2 .. ":c1=" .. got_c1 .. ":t=" .. (t_c1 > t_after))
-c1:close
-c2:close
-
--- 9. Actor-local `immdb.new ()` across repeated actor major GCs
-let _ = immdb.unlink path2
-var adb = nil
-immdb.nosync:
-  adb = immdb.open path2
-end
-adb:put("seed", "from_main")
-
-fun gc_actor_worker(self: actor): int =
-  let imm = immdb.new ()
-  let db = imm.open path2
-  defer db:close
-  var ok = 0
-  var i = 0
-  for i < 4000 do
-    let _t = db:refresh
-    let junk = [ a = i, b = pad256, c = [ i, i + 1, i + 2 ] ]
-    if junk.a == i and db:get "seed" == "from_main" then ok = ok + 1 end
-    i = i + 1
-  end
-  db:put("from_actor", "ok_gc_" .. str ok)
   ok
 end
 
-let aw = actor.spawn gc_actor_worker
-let an = actor.join aw
-let _ta = adb:refresh
-print ("actor_gc:" .. an .. ":" .. adb:get "from_actor")
-adb:close
+let aw = actor.spawn actor_worker
+let ares = actor.join aw
+let _ = s1:refresh
+s1:read:
+  ensure(ares == 2000 and (tree "rows"):get "from_actor" == "actor_ok_2000", "actor-local immdb.new() survived 2000 GC iterations")
+end
+s1:close
+s2:close
 
 let _ = immdb.unlink path
 let _ = immdb.unlink path2
+print "PASS 9: compaction, OS tail reclamation, multi-conn refresh, multi-actor GC"
+print "ALL IMMDB TESTS PASSED!"

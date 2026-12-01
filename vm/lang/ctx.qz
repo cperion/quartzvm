@@ -71,7 +71,7 @@ fun emit_lang_ctx () = c.within do
     vreg = i32, p_reg = i8, s_slot = i16,
     is_var = int, boxed = int, worded = int, selfref = int, is_open = u8,
     sfn = i32, cval = Val, decl_span = u64,
-    top = int, is_float = u8,
+    top = int,
     type = i32, gname = arr char 48, next = i32,
     seq = int, pv = i32,
     sa_gen = int, sa_sc = int, sa_head = i32, sa_ty = u8, sa_fn = i32
@@ -87,7 +87,6 @@ fun emit_lang_ctx () = c.within do
     voff = i32, nvars = int,
     ivoff = i32, nivars = int,
     step_var = i32, st_var = i32,
-    hc = i8, nd = i8, eff = i8,
     packed = u8,
     sa_gen = int, sa_site = u8, sa_k = u8, sa_esc = u8, sa_ret = u8, sa_out = u8, sa_tc = u8, sa_ty = u8, sa_bi = u8, sa_sc = int
   ]
@@ -338,7 +337,6 @@ fun emit_lang_ctx () = c.within do
     p.vr = NO_ID; p.proto = NO_ID
     p.a = NO_ID; p.b = NO_ID; p.c_ = NO_ID
     p.step_var = NO_ID; p.st_var = NO_ID
-    p.hc = i8 (-1); p.nd = i8 (-1); p.eff = i8 (-1)
     id
   end
 
@@ -598,7 +596,8 @@ fun emit_lang_ctx () = c.within do
         end
         ob = obp.parent
       end
-      if (nc == 0 or from_let[nc - 1] != 0) and is_builtin_name nm != 0 then
+      -- builtins are the last fallback behind every opened table (`let ..` or opened block)
+      if is_builtin_name nm != 0 then
         let g = mk(N_GETF, line); nd(g).a = mk(N_META_ROOT, line); snprintf(nd(g).name, 48, "%s", nm)
         term = g
       end

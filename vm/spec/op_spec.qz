@@ -1,0 +1,63 @@
+-- vm/spec/op_spec.qz — Shared Operation, Type-Tag, Fold & Intrinsic Descriptors
+--
+-- Single source of truth shared between Transition-1 PE (`vm/sym/ops.qz`) and
+-- the LBBV JIT (`vm/jit/ops.qz`): primitive type-to-tag mapping, nominal and
+-- structural table-type predicates, `@eq`/`@ne` fold guard, and inlined builtins.
+
+import lib.c
+
+let PRIM_TYPE_TAGS = [
+  [ ty = "TY_INT",   tg = "TG_INT"     ],
+  [ ty = "TY_DBL",   tg = "TG_DBL"     ],
+  [ ty = "TY_NIL",   tg = "TG_NIL"     ],
+  [ ty = "TY_BOOL",  tg = "TG_BOOL"    ],
+  [ ty = "TY_FN",    tg = "TG_CLOSURE" ],
+  [ ty = "TY_TABLE", tg = "TG_TABLE"   ],
+  [ ty = "TY_GROW",  tg = "TG_GROW"    ],
+  [ ty = "TY_ACTOR", tg = "TG_ACTOR"   ],
+  [ ty = "TY_CPTR",  tg = "TG_CPTR"    ]
+]
+
+fun emit_prim_type_to_tag tid = c.within do
+  var int res = 0
+  switch (tid):
+    for row in PRIM_TYPE_TAGS do
+      case (c.name (row.ty)) do res = c.name (row.tg) end
+    end
+    default do nil end
+  end
+  res
+end
+
+-- Nominal `meta`/`type` without a custom `@check` hook (`x is T` / `x: T` is pure metatable identity).
+fun is_nominal_meta_type tt = c.within do
+  g_meta_type != null and shape_meta (tt.h.aux) == g_meta_type and shape_find(tt.h.aux, u32 SYM_AT_CHECK) < 0
+end
+
+-- Plain structural record type (`[x = int, y = dbl]`): no metatable and no `@check` hook.
+fun is_structural_type tt = c.within do
+  shape_meta (tt.h.aux) == null and shape_find(tt.h.aux, u32 SYM_AT_CHECK) < 0
+end
+
+-- Skip compile-time `==`/`!=` folding when either operand carries a metatable (may define `@eq`/`@ne`).
+fun fold_skips_eq eq_ne ca cb va vb = c.within do
+  int (eq_ne != 0 and ca and cb and va != V_NIL and vb != V_NIL and
+       va != V_TRUE and va != V_FALSE and vb != V_TRUE and vb != V_FALSE and
+       (has_meta_val va != 0 or has_meta_val vb != 0))
+end
+
+-- Builtins lowered inline once a call resolves to them and each argument satisfies its contract.
+let INTRINSICS = [
+  [ fn = "gb_push_fn",        args = [ "any", "any" ],       ret = "nil",  lower = "push"      ],
+  [ fn = "io_append_byte_fn", args = [ "u8grow", "int" ],    ret = "arg0", lower = "push"      ],
+  [ fn = "io_append_fn",      args = [ "u8grow", "u8grow" ], ret = "arg0", lower = "append_u8" ]
+]
+
+let OP_SPEC = [
+  PRIM_TYPE_TAGS        = PRIM_TYPE_TAGS,
+  emit_prim_type_to_tag = emit_prim_type_to_tag,
+  is_nominal_meta_type  = is_nominal_meta_type,
+  is_structural_type    = is_structural_type,
+  fold_skips_eq         = fold_skips_eq,
+  INTRINSICS            = INTRINSICS
+]

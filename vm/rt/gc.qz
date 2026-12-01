@@ -79,6 +79,7 @@ c.unit gc = do
 
   export var int gc_enabled = 1
   export var int gc_stress = 0
+  tls var int t_gc_stress_n = 0
   export var int gc_audit = 0
   export var GcStats gc_stats = zero
   export var (ptr (fun (ptr (fun (Val): void)): void)) g_gc_extra_roots = null
@@ -349,8 +350,12 @@ c.unit gc = do
     let can_gc = gc_enabled != 0 and t_gc_disabled == 0
     var int collected = 0
     if roots != null and can_gc and gc_stress != 0 then
-      gc_collect roots
-      collected = 1
+      let tick = t_gc_stress_n
+      t_gc_stress_n = select(tick + 1 >= gc_stress, 0, tick + 1)
+      if tick == 0 then
+        gc_collect roots
+        collected = 1
+      end
     end
     if size > MEDIUM_MAX then
       if collected == 0 and roots != null and can_gc and due h then gc_collect roots end

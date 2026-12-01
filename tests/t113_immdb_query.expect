@@ -4,4 +4,4 @@ q2:fused_agg:cols=4:params=3:na=950:nb=377:eq=true
 q3:group_dense:grps=6:k0=0:626:24:eq=true
 q4:group_hash:grps=25:g0=0:200:g24=24:200:eq=true
 q5:select:len=7:r0=95.0,19,997.5:eq=true
-schema:833:after_drop=0
+schema:833:appended=1000:after=1833:at_v1=833:after_drop=0

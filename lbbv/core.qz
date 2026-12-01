@@ -1,0 +1,466 @@
+-- lib/lbbv.qz — Lazy Basic Block Versioning for any machine you can describe
+--
+-- Model a program as a machine taking instructions: positions (`pc`), hot state that fits in at most
+-- 8 registers, and the meaning of each instruction. `machine` is an activity: its opened block is the
+-- translator, run once per instruction being compiled, speaking a small vocabulary. The library does
+-- the rest, exactly as `examples/lbbv.qz` builds it by hand:
+--
+--   * a version is the block at `pc` compiled for one context (the constant facts known about the
+--     registers), keyed by (pc, context) and created lazily the first time execution reaches it;
+--   * each `pc` gets at most `cap` specialized versions, then arrivals use the generic context;
+--   * block exits are cells: a stub compiles the target version on first call and patches the cell;
+--     a jump to an existing version links directly; a jump back to the same version is a self tail
+--     call (a loop);
+--   * a fall-through successor that does not exist yet is translated inline (placement);
+--   * every version is a Quartz function over the registers g0..gN, compiled with `@loadstring`.
+--
+-- Usage:
+--   import lib.lbbv
+--   let m = lbbv.machine 4:            -- 4 registers of hot state (at most 8: they stay in r0..r7)
+--     let op = OP[pc]
+--     if op == ADDI then
+--       if known a then const(a, value a + b) else compute(a, operand a .. " + " .. str b) end
+--       advance ()
+--     else if op == JZ then
+--       branch(operand a .. " == 0", b)   -- leave for b when the test holds
+--       advance ()                       -- otherwise fall through to pc + 1
+--     ...
+--   end
+--   let run = m.entry 0                  -- the version for pc 0, nothing known
+--   run(0, 0, 0, 0)
+--
+-- Policies stack in front of `machine` (and close with `endall`):
+--   lbbv.cap 2:          at most 2 specialized versions per pc (default 3)
+--   lbbv.fuse 4:         at most 4 inline blocks per version (default 16)
+--   lbbv.nofuse:         one block per version
+--
+-- The translation vocabulary, for the instruction at `pc`:
+--   pc                   its position (int, string, or AST node ID)
+--   known r / value r    is register r a known constant / its value
+--   const(r, v)          register r now holds the constant v (no code; also infers its type tag)
+--   has_tag r / tag r    is register r's type/shape tag known / its tag (nil if unknown)
+--   set_tag(r, t)        record type/shape tag t for register r (no code)
+--   clear r              forget constant and type-tag facts for register r
+--   capped ()            true when pc has reached `cap` versions (emit generic fallback)
+--   operand r            Quartz text for r: its literal when known, else the name holding it
+--   compute(r, expr)     emit `let vN = expr`; register r now holds vN (clears const & tag)
+--   compute_as(r, t, e)  emit `let vN = e`; register r now holds vN with known type tag t
+--   move(dst, src)       alias register dst to src (SSA rename + facts; emits zero code)
+--   swap(a, b)           exchange registers a and b (SSA rename + facts; emits zero code)
+--   line text            emit one line of Quartz as is
+--   host v               name a host value (a grow, a table, a function) for use in emitted code
+--   branch(test, t)      emit `if test then <jump to t> end`; the instruction continues after it, and
+--                        its fall-through (`advance ()`) is a block boundary, decided like a jump
+--   branch_as(test, t) f like `branch`, but runs `f` on a copy of the context for the taken arm
+--                        (e.g. refining a register's type tag or constant on the exit edge)
+--   guard(test, t) f     like `branch_as`, for inline type/shape guards (does not mark `advance ()`
+--                        as a block boundary so the same instruction can continue emitting)
+-- and exactly one way to end the instruction:
+--   advance ()           continue with the instruction at pc + 1
+--   advance_to t         continue with the instruction at t (variable-length instructions)
+--   jump t               end the block with a jump to t (fuses inline when eligible)
+--   exit t               end the block with an explicit exit to t (never fuses; ideal for loop back-edges)
+--   halt expr            end the block; the machine returns expr
+--
+-- `@loadstring` is not available inside actors: build and run machines on the main thread.
+
+fun lbbv_core_module () =
+  fun make_machine(cfg, nreg, translate_ins) =
+    if nreg < 1 or nreg > 8 then @.error "lbbv.machine: 1..8 registers (they are the hot state, kept in r0..r7)" end
+    let CAP = cfg.cap
+    let FUSE = cfg.fuse
+
+    let versions = []                -- key -> compiled closure
+    let sources = []                 -- key -> generated Quartz source
+    let order = grow ()              -- keys in creation order
+    let per_pc = []                  -- str pc -> versions created
+    let stats = [ versions = 0, exits = 0, linked = 0, self_loops = 0, fused = 0, bytes = 0 ]
+    let params = string:new
+    var pi = 0
+    for pi < nreg:
+      if pi > 0 then params:put ", " end
+      params:put ("g" .. str pi)
+      pi = pi + 1
+    end
+
+    -- ── value literal & type-tag helpers ─────────────────────────────────────
+    fun infer_tag v =
+      if v == nil then "nil"
+      else if v is bool then "bool"
+      else if v is int then "int"
+      else if v is dbl then "dbl"
+      else if v is string then "str"
+      else nil end end end end end
+    end
+
+    fun quote_str s =
+      let out = string:new (s.len + 2)
+      out:byte 34
+      var i = 0
+      for i < s.len:
+        let b = s[i]
+        if b == 34 then out:put "\\\""
+        else if b == 92 then out:put "\\\\"
+        else if b == 10 then out:put "\\n"
+        else if b == 13 then out:put "\\r"
+        else if b == 9  then out:put "\\t"
+        else if b == 0  then out:put "\\0"
+        else out:byte b end end end end end end
+        i = i + 1
+      end
+      out:byte 34
+      out
+    end
+
+    fun lit_of v =
+      if v == nil then "nil"
+      else if v is bool then if v then "true" else "false" end
+      else if v is string then quote_str v
+      else str v end end end
+    end
+
+    -- ── contexts: constant + type/shape tag facts about each register ────────
+    fun ctx () = [ known = grow.i32 nreg, val = grow.val nreg, tag = grow.val nreg ]
+
+    fun ctx_copy x =
+      let y = ctx ()
+      var r = 0
+      for r < nreg:
+        y.known[r] = x.known[r]
+        y.val[r] = x.val[r]
+        y.tag[r] = x.tag[r]
+        r = r + 1
+      end
+      y
+    end
+
+    fun key_of(pc, x) =
+      let k = string:new
+      k:put (str pc)
+      var r = 0
+      for r < nreg:
+        if x.known[r] != 0 then k:put ("|" .. str r .. "=" .. str (x.val[r]))
+        else if x.tag[r] != nil then k:put ("|" .. str r .. ":" .. str (x.tag[r])) end end
+        r = r + 1
+      end
+      k
+    end
+
+    fun count_of pc =
+      let n = per_pc[str pc]
+      if n == nil then 0 else n end
+    end
+
+    -- the key a jump to (pc, x) will use: the exact version if it exists, the generic one past the cap
+    fun resolve(pc, x) =
+      let k = key_of(pc, x)
+      if versions[k] != nil or count_of pc < CAP then k else key_of(pc, ctx ()) end
+    end
+
+    fun ctx_mut_vocab cx =
+      def
+        fun const(q, v) =
+          cx.known[q] = 1
+          cx.val[q] = v
+          cx.tag[q] = infer_tag v
+        end
+        fun set_tag(q, t) =
+          if cx.known[q] != 0 and infer_tag (cx.val[q]) != t then cx.known[q] = 0 end
+          cx.tag[q] = t
+        end
+        fun clear q =
+          cx.known[q] = 0
+          cx.tag[q] = nil
+        end
+      end
+    end
+
+    let self_ref = [ version = nil ]
+
+    -- exit stubs take the registers as fixed parameters: one factory per machine
+    let make_stub = (@loadstring(
+      "fun make(cell, tpc, cx, R) =\n" ..
+      "  fun stub(" .. params .. ") =\n" ..
+      "    let target = R.version(tpc, cx)\n" ..
+      "    cell.f = target\n" ..
+      "    target(" .. params .. ")\n" ..
+      "  end\n" ..
+      "  stub\n" ..
+      "end\nmake\n", "lbbv_stub")) ()
+
+    -- ── translating one version ──────────────────────────────────────────────
+    fun translate(pc0, entry) =
+      let x = ctx_copy entry
+      let self_key = key_of(pc0, entry)
+      let name = grow ()
+      var r = 0
+      for r < nreg:
+        name:push ("g" .. str r)
+        r = r + 1
+      end
+      let src = string:new
+      src:put ("fun blk(" .. params .. ") =\n")
+      let env = []
+      let host_vals  = grow ()
+      let host_names = grow ()
+      let flow = [ pc = pc0, next = nil, goto = nil, nofuse = false, halted = false, branched = false ]
+      var nexit = 0
+      var nhost = 0
+      var ntmp = 0
+      var nfused = 0
+      var open_ifs = 0
+
+      fun operand_of q = if x.known[q] != 0 then lit_of (x.val[q]) else name[q] end
+      fun args () =
+        let a = string:new
+        a:put "("
+        var q = 0
+        for q < nreg:
+          if q > 0 then a:put ", " end
+          a:put (operand_of q)
+          q = q + 1
+        end
+        a:put ")"
+        a
+      end
+
+      -- a jump from here, with context `tx`: self-loop, direct link, or patching stub
+      fun exit_to_ctx(tpc, tx) =
+        let k = resolve(tpc, tx)
+        if k == self_key then
+          stats.self_loops = stats.self_loops + 1
+          return "blk" .. args ()
+        end
+        let cname = "X" .. str nexit
+        nexit = nexit + 1
+        stats.exits = stats.exits + 1
+        let target = versions[k]
+        if target != nil then
+          stats.linked = stats.linked + 1
+          env[cname] = target
+          return cname .. args ()
+        end
+        let cell = [ f = nil ]
+        cell.f = make_stub(cell, tpc, ctx_copy tx, self_ref)
+        env[cname] = cell
+        cname .. ".f" .. args ()
+      end
+
+      fun exit_to tpc = exit_to_ctx(tpc, x)
+
+      fun can_fuse tpc =
+        let k = resolve(tpc, x)
+        nfused < FUSE and versions[k] == nil and k != self_key
+      end
+
+      -- the vocabulary the translator speaks, one instruction at a time
+      let words = def
+        pc = pc0
+        entry_pc = pc0
+        fun known q = x.known[q] != 0
+        fun value q = x.val[q]
+        fun const(q, v) =
+          x.known[q] = 1
+          x.val[q] = v
+          x.tag[q] = infer_tag v
+        end
+        fun has_tag q = x.tag[q] != nil
+        fun tag q = x.tag[q]
+        fun set_tag(q, t) =
+          if x.known[q] != 0 and infer_tag (x.val[q]) != t then x.known[q] = 0 end
+          x.tag[q] = t
+        end
+        fun clear q =
+          x.known[q] = 0
+          x.tag[q] = nil
+        end
+        fun capped () = count_of (flow.pc) >= CAP
+        fun operand q = operand_of q
+        fun compute(q, expr) =
+          ntmp = ntmp + 1
+          let nm = "v" .. str ntmp
+          src:put ("  let " .. nm .. " = " .. expr .. "\n")
+          name[q] = nm
+          x.known[q] = 0
+          x.tag[q] = nil
+        end
+        fun compute_as(q, t, expr) =
+          ntmp = ntmp + 1
+          let nm = "v" .. str ntmp
+          src:put ("  let " .. nm .. " = " .. expr .. "\n")
+          name[q] = nm
+          x.known[q] = 0
+          x.tag[q] = t
+        end
+        fun move(dst, src_r) =
+          if dst != src_r then
+            name[dst] = name[src_r]
+            x.known[dst] = x.known[src_r]
+            x.val[dst] = x.val[src_r]
+            x.tag[dst] = x.tag[src_r]
+          end
+        end
+        fun swap(a, b) =
+          if a != b then
+            let tn = name[a]
+            name[a] = name[b]
+            name[b] = tn
+            let tk = x.known[a]
+            x.known[a] = x.known[b]
+            x.known[b] = tk
+            let tv = x.val[a]
+            x.val[a] = x.val[b]
+            x.val[b] = tv
+            let tt = x.tag[a]
+            x.tag[a] = x.tag[b]
+            x.tag[b] = tt
+          end
+        end
+        fun line text = src:put ("  " .. text .. "\n")
+        fun host v =
+          -- Reuse existing H-slot for identical reference values (tables without @eq, grows, functions)
+          if v is @.fn or v is grow or (v is table and meta.of v == nil) then
+            var hi = 0
+            for hi < host_vals.len:
+              if host_vals[hi] == v then return host_names[hi] end
+              hi = hi + 1
+            end
+          end
+          let nm = "H" .. str nhost
+          env[nm] = v
+          if v is @.fn or v is grow or (v is table and meta.of v == nil) then
+            host_vals:push v
+            host_names:push nm
+          end
+          nhost = nhost + 1
+          nm
+        end
+        fun branch(test, t) =
+          src:put ("  if " .. test .. " then " .. exit_to t .. " else\n")
+          open_ifs = open_ifs + 1
+          flow.branched = true
+        end
+        fun branch_as(test, t) refine =
+          let tx = ctx_copy x
+          refine (ctx_mut_vocab tx)
+          src:put ("  if " .. test .. " then " .. exit_to_ctx(t, tx) .. " else\n")
+          open_ifs = open_ifs + 1
+          flow.branched = true
+        end
+        fun guard(test, t) refine =
+          let tx = ctx_copy x
+          refine (ctx_mut_vocab tx)
+          src:put ("  if " .. test .. " then " .. exit_to_ctx(t, tx) .. " else\n")
+          open_ifs = open_ifs + 1
+        end
+        fun ret_if(test, expr) =
+          src:put ("  if " .. test .. " then " .. expr .. " else\n")
+          open_ifs = open_ifs + 1
+        end
+        fun advance () = flow.next = flow.pc + 1
+        fun advance_to t = flow.next = t
+        fun jump t = flow.goto = t
+        fun exit t =
+          flow.goto = t
+          flow.nofuse = true
+        end
+        fun halt expr =
+          src:put ("  " .. expr .. "\n")
+          flow.halted = true
+        end
+      end
+
+      var pc = pc0
+      for pc != nil:
+        flow.pc = pc
+        flow.next = nil
+        flow.goto = nil
+        flow.nofuse = false
+        flow.branched = false
+        words.pc = pc
+        translate_ins words
+        -- after a branch, falling through to pc + 1 crosses a block boundary, like a jump
+        if flow.branched and flow.next != nil and not flow.halted and flow.goto == nil then
+          flow.goto = flow.next
+          flow.next = nil
+        end
+        if flow.halted then
+          pc = nil
+        else if flow.goto != nil then
+          let t = flow.goto
+          if not flow.nofuse and can_fuse t then
+            nfused = nfused + 1
+            stats.fused = stats.fused + 1
+            pc = t
+          else
+            src:put ("  " .. exit_to t .. "\n")
+            pc = nil
+          end
+        else if flow.next != nil then
+          pc = flow.next
+        else
+          @.error ("lbbv: the instruction at pc " .. str pc .. " must end with advance (), jump t or halt expr")
+        end end end
+      end
+      for open_ifs > 0:
+        src:put "  end\n"
+        open_ifs = open_ifs - 1
+      end
+      src:put "end\nblk\n"
+      sources[self_key] = src
+      stats.bytes = stats.bytes + src.len
+      (@loadstring(src, "lbbv_" .. str pc0, env)) ()
+    end
+
+    -- ── the version table ────────────────────────────────────────────────────
+    fun version(pc, x) =
+      var cx = x
+      if versions[key_of(pc, x)] == nil and count_of pc >= CAP then cx = ctx () end
+      let k = key_of(pc, cx)
+      var clo = versions[k]
+      if clo == nil then
+        clo = translate(pc, cx)
+        versions[k] = clo
+        order:push k
+        per_pc[str pc] = count_of pc + 1
+        stats.versions = stats.versions + 1
+      end
+      clo
+    end
+    self_ref.version = version
+
+    fun show () =
+      for k in order:
+        print ("── version " .. k .. " ──")
+        print (sources[k])
+      end
+    end
+
+    [
+      entry = fun pc do version(pc, ctx ()) end,
+      version = version,
+      ctx = ctx,
+      stats = stats,
+      sources = sources,
+      order = order,
+      show = show
+    ]
+  end
+
+  -- ── policies, stacked in front of `machine` like immdb's ──────────────────
+  fun policy_vocab cfg =
+    def
+      cap = fun (n: int) body do
+        if n < 1 then @.error "lbbv.cap: at least 1 version per pc" end
+        body (policy_vocab [ ..cfg, cap = n ])
+      end
+      fuse = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
+      nofuse = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
+      machine = fun (nreg: int) translate_ins do make_machine(cfg, nreg, translate_ins) end
+    end
+  end
+
+  policy_vocab [ cap = 3, fuse = 16 ]
+end
+
+let lbbv_core = lbbv_core_module ()

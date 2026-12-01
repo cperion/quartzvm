@@ -1,0 +1,1549 @@
+-- immdb/heap.qz — Layer 0: Persistent Immix Object Heap + LOS + S_tx Nursery
+--
+-- Architecture:
+--   1. Dual-space 32-bit signed `Ref`:
+--        - `r == 0`: null
+--        - `r > 0`: committed immutable object `(blk << 12) | (boff >> 3)` (up to 16 GiB)
+--        - `r < 0`: transient `S_tx` mutable object (bit 30 = 0 slab, bit 30 = 1 LOS)
+--   2. 100% pure immutable 32 KiB data blocks (no mutable headers in data blocks).
+--      Out-of-band live-line bitset (`32 B/block`, 1 bit per 128 B line) persisted via
+--      immutable `mark_ckpt_ref` + `alloc_delta_ref` chain in Block 0 ping-pong superblocks.
+--   3. Large Object Space (LOS): objects > 32 KiB occupy contiguous whole blocks marked
+--      full (256/256 lines) in the same unified block pool.
+--   4. Compacting promote-on-commit (`S_tx` -> committed Immix/LOS) with forwarding pointers
+--      (iterative, preserves DAGs & cycles, packs nodes to exact size, O(1) abort rewind).
+--   5. Iterative non-recursive mark-sweep GC and 2-pass iterative evacuation compaction.
+
+import immdb.backing
+
+fun immdb_heap_mod B =
+  let BLK_SIZE        = B.BLK_SIZE       -- 32768
+  let LINE_SIZE       = 128
+  let LINES_PER_BLK   = 256
+  let MAX_SMALL_BYTES = 32760            -- 32768 - 8
+  let MAX_SMALL_SLOTS = 4095             -- (32768 - 8) / 8
+
+  let MAGIC           = 1229802803       -- "IMM3" (0x494D4D33)
+  let VERSION         = 3
+
+  -- Object kinds (stored in `(kind << 8) | sub` at header offset +0)
+  let K_BYTES         = 1
+  let K_SLOTS         = 2
+  let K_LOS_BYTES     = 3
+  let K_LOS_SLOTS     = 4
+
+  -- Internal heap subtypes (user/layer-1 subtypes start at 1..63; heap meta uses 240..255)
+  let SUB_CKPT        = 240
+  let SUB_DELTA       = 241
+  let SUB_DELTA_SPANS = 242
+
+  -- Sign/flag bit constants (int32 — note `1 << 31` stays int32 without dbl promotion!)
+  let TX_BIT          = 1 << 31          -- 0x80000000 (also FWD_BIT in S_tx headers)
+  let TX_LOS_BIT      = 1 << 30          -- 0x40000000
+  let TX_LOS_TAG      = TX_BIT | TX_LOS_BIT -- 0xC0000000
+  let TX_LOS_MASK     = 1073741823       -- 0x3FFFFFFF
+  let TX_SLAB_MASK    = 262143           -- 18 bits = 262,144 slabs (8 GiB S_tx)
+
+  -- NaN-box REF tag (shared with value.qz so GC traces TAG_REF slots directly)
+  let TAG_NIL         = 2147024896       -- 0x7ff90000
+  let TAG_REF         = 2147221504       -- 0x7ffc0000
+
+  -- Reader Pin Table in Block 0 (bytes 8192..32767)
+  let PIN_BASE        = 8192
+  let PIN_SIZE        = 16
+  let PIN_SLOTS       = 1536
+
+  -- GC / Compaction tunables
+  let EVAC_LIMIT      = 192              -- evacuate blocks < 75% live
+  let GC_SLACK        = 4096             -- lines (16 blocks) above live lines
+  let GC_MIN_BUDGET   = 6144             -- lines (24 blocks) minimum before auto-GC
+
+  let ptr_add = B.ptr_add
+  let r_u8    = B.r_u8
+  let r_i32   = B.r_i32
+  let w_u8    = B.w_u8
+  let w_i32   = B.w_i32
+  let memcpy  = B.memcpy
+  let memset  = B.memset
+
+  -- ── Popcount Table (0..255) ───────────────────────────────────────────────
+  let POPCNT = grow.u8 256
+  var pi = 0
+  for pi < 256 do
+    var x = pi
+    var c = 0
+    for x > 0 do
+      c = c + (x & 1)
+      x = x >> 1
+    end
+    POPCNT[pi] = c
+    pi = pi + 1
+  end
+
+  -- ── Fast Open-Addressed `int32` Set & Map (for GC & iterative compaction) ─
+  fun ref_hash(r, mask) =
+    ((((r & 32767) * 40503) ^ ((r >> 12) & 524287)) & mask)
+  end
+
+  fun refset_new cap0 =
+    let c = if cap0 < 64 then 64 else cap0 end
+    [ cap = c, mask = c - 1, cnt = 0, slots = grow.i32 c ]
+  end
+
+  fun refset_has(rs, r) =
+    if r == 0 then return false end
+    let slots = rs.slots
+    let mask = rs.mask
+    var h = ref_hash(r, mask)
+    for true do
+      let s = slots[h]
+      if s == r then return true end
+      if s == 0 then return false end
+      h = (h + 1) & mask
+    end
+    false
+  end
+
+  fun refset_ins_raw(slots, mask, r) =
+    var h = ref_hash(r, mask)
+    for true do
+      let s = slots[h]
+      if s == r then return false end
+      if s == 0 then slots[h] = r; return true end
+      h = (h + 1) & mask
+    end
+    false
+  end
+
+  fun refset_add(rs, r) =
+    if r == 0 then return false end
+    if (rs.cnt + 1) * 2 >= rs.cap then
+      let ncap = rs.cap * 2
+      let nmask = ncap - 1
+      let nslots = grow.i32 ncap
+      let oslots = rs.slots
+      var i = 0
+      for i < rs.cap do
+        let s = oslots[i]
+        if s != 0 then let _ = refset_ins_raw(nslots, nmask, s) end
+        i = i + 1
+      end
+      rs.cap = ncap
+      rs.mask = nmask
+      rs.slots = nslots
+    end
+    if refset_ins_raw(rs.slots, rs.mask, r) then
+      rs.cnt = rs.cnt + 1
+      return true
+    end
+    false
+  end
+
+  fun refmap_new cap0 =
+    let c = if cap0 < 128 then 128 else cap0 end
+    [ cap = c, mask = c - 1, cnt = 0, keys = grow.i32 c, vals = grow.i32 c ]
+  end
+
+  fun refmap_get(rm, r) =
+    let ks = rm.keys
+    let mask = rm.mask
+    var h = ref_hash(r, mask)
+    for true do
+      let k = ks[h]
+      if k == r then return rm.vals[h] end
+      if k == 0 then return 0 end
+      h = (h + 1) & mask
+    end
+    0
+  end
+
+  fun refmap_ins_raw(ks, vs, mask, r, v) =
+    var h = ref_hash(r, mask)
+    for true do
+      let k = ks[h]
+      if k == r then vs[h] = v; return false end
+      if k == 0 then ks[h] = r; vs[h] = v; return true end
+      h = (h + 1) & mask
+    end
+    false
+  end
+
+  fun refmap_set(rm, r, v) =
+    if (rm.cnt + 1) * 2 >= rm.cap then
+      let ncap = rm.cap * 2
+      let nmask = ncap - 1
+      let nks = grow.i32 ncap
+      let nvs = grow.i32 ncap
+      let oks = rm.keys
+      let ovs = rm.vals
+      var i = 0
+      for i < rm.cap do
+        let k = oks[i]
+        if k != 0 then let _ = refmap_ins_raw(nks, nvs, nmask, k, ovs[i]) end
+        i = i + 1
+      end
+      rm.cap = ncap
+      rm.mask = nmask
+      rm.keys = nks
+      rm.vals = nvs
+    end
+    if refmap_ins_raw(rm.keys, rm.vals, rm.mask, r, v) then
+      rm.cnt = rm.cnt + 1
+    end
+  end
+
+  -- ── 64-bit txid Helpers (`(lo, hi)` unsigned 32-bit halves) ───────────────
+  fun tx_inc(lo, hi) =
+    let nlo = lo + 1
+    if nlo == 0 then nlo, hi + 1 else nlo, hi end
+  end
+
+  fun u32_cmp(a, b) =
+    if a == b then return 0 end
+    let a_neg = a < 0
+    let b_neg = b < 0
+    if a_neg != b_neg then return if a_neg then 1 else -1 end end
+    if a < b then -1 else 1 end
+  end
+
+  fun tx_cmp(alo, ahi, blo, bhi) =
+    let ch = u32_cmp(ahi, bhi)
+    if ch != 0 then ch else u32_cmp(alo, blo) end
+  end
+
+  -- ── Ref & Object Header Helpers ───────────────────────────────────────────
+  fun is_mutable r = r < 0
+  fun is_committed r = r > 0
+  fun payload_off kind = if kind <= 2 then 8 else 16 end
+
+  fun committed_ptr(h, r) =
+    let b = r >> 12
+    let boff = (r & 4095) << 3
+    ptr_add((h.back.blk_ptr) b, boff)
+  end
+
+  fun ref_ptr(h, r) =
+    if r > 0 then
+      return committed_ptr(h, r)
+    end
+    if r < 0 then
+      if (r & TX_LOS_BIT) != 0 then
+        return h.tx_los[r & TX_LOS_MASK]
+      end
+      let slab = (r >> 12) & TX_SLAB_MASK
+      let off = (r & 4095) << 3
+      return ptr_add(h.tx_slabs[slab], off)
+    end
+    @.error "immdb: dereference of null Ref (0)"
+  end
+
+  fun obj_hdr(h, r) =
+    let p = ref_ptr(h, r)
+    let hdr = r_i32(p, 0)
+    let kind = (hdr >> 8) & 255
+    let sub = hdr & 255
+    let len = r_i32(p, 4)
+    p, kind, sub, len
+  end
+
+  fun obj_payload_ptr(h, r) =
+    let p = ref_ptr(h, r)
+    let kind = (r_i32(p, 0) >> 8) & 255
+    ptr_add(p, payload_off kind)
+  end
+
+  fun small_obj_bytes(kind, len) =
+    if kind == K_BYTES then ((8 + len) + 7) & -8 else 8 + len * 8 end
+  end
+
+  fun los_obj_blocks(kind, len) =
+    let bytes = if kind == K_LOS_BYTES then 16 + len else 16 + len * 8 end
+    (bytes + BLK_SIZE - 1) >> 15
+  end
+
+  -- ── Superblock I/O (Block 0 @ 0 and 4096) ─────────────────────────────────
+  fun write_super_slot(h, slot, tx_lo, tx_hi, cat_ref, nblocks, ckpt_ref, delta_ref, ckpt_nblks, flags) =
+    let p = ptr_add((h.back.blk_ptr) 0, slot * 4096)
+    w_i32(p, 0,  MAGIC)
+    w_i32(p, 4,  VERSION)
+    w_i32(p, 8,  tx_lo)
+    w_i32(p, 12, tx_hi)
+    w_i32(p, 16, cat_ref)
+    w_i32(p, 20, nblocks)
+    w_i32(p, 24, ckpt_ref)
+    w_i32(p, 28, delta_ref)
+    w_i32(p, 32, ckpt_nblks)
+    w_i32(p, 36, flags)
+    let crc = B.crc32(p, 40)
+    w_i32(p, 40, crc)
+  end
+
+  fun read_super_slot(h, slot) =
+    let p = ptr_add((h.back.blk_ptr) 0, slot * 4096)
+    let magic = r_i32(p, 0)
+    let ver   = r_i32(p, 4)
+    if magic != MAGIC or ver != VERSION then return nil end
+    let crc = r_i32(p, 40)
+    if crc != B.crc32(p, 40) then return nil end
+    let nblocks = r_i32(p, 20)
+    if nblocks < 1 then return nil end
+    [
+      tx_lo      = r_i32(p, 8),
+      tx_hi      = r_i32(p, 12),
+      catalog    = r_i32(p, 16),
+      nblocks    = nblocks,
+      ckpt_ref   = r_i32(p, 24),
+      delta_ref  = r_i32(p, 28),
+      ckpt_nblks = r_i32(p, 32),
+      flags      = r_i32(p, 36)
+    ]
+  end
+
+  -- ── Reader Pin Table (Block 0 @ 8192..32767) ──────────────────────────────
+  fun pin_ptr(h, i) = ptr_add((h.back.blk_ptr) 0, PIN_BASE + i * PIN_SIZE)
+
+  fun pin_write(h, i, pid, tx_lo, root_ref, flags) =
+    let p = pin_ptr(h, i)
+    w_i32(p, 4,  tx_lo)
+    w_i32(p, 8,  root_ref)
+    w_i32(p, 12, flags)
+    w_i32(p, 0,  pid)
+  end
+
+  fun pin_reap h =
+    let alive_fn = h.back.pid_alive
+    var i = 0
+    for i < PIN_SLOTS do
+      let p = pin_ptr(h, i)
+      let pid = r_i32(p, 0)
+      if pid != 0 and not (alive_fn pid) then
+        w_i32(p, 0, 0)
+      end
+      i = i + 1
+    end
+  end
+
+  fun pin_acquire(h, root_ref) =
+    pin_reap h
+    let my_pid = (h.back.my_pid) ()
+    var i = 0
+    for i < PIN_SLOTS and r_i32(pin_ptr(h, i), 0) != 0 do i = i + 1 end
+    if i == PIN_SLOTS then @.error "immdb: reader pin table full" end
+    pin_write(h, i, my_pid, h.tx_lo, root_ref, 0)
+    i
+  end
+
+  fun pin_update(h, slot, root_ref) =
+    if slot >= 0 then
+      pin_write(h, slot, (h.back.my_pid) (), h.tx_lo, root_ref, 0)
+    end
+  end
+
+  fun pin_release_slot(h, slot) =
+    if slot >= 0 and not ((h.back.is_closed) ()) then
+      w_i32(pin_ptr(h, slot), 0, 0)
+    end
+  end
+
+  fun collect_pinned_roots h =
+    let roots = grow.i32 0
+    if h.catalog != 0 then roots:push (h.catalog) end
+    if h.prev_catalog != 0 and h.prev_catalog != h.catalog then roots:push (h.prev_catalog) end
+    var i = 0
+    for i < PIN_SLOTS do
+      let p = pin_ptr(h, i)
+      if r_i32(p, 0) != 0 then
+        let rr = r_i32(p, 8)
+        if rr > 0 then roots:push rr end
+      end
+      i = i + 1
+    end
+    roots
+  end
+
+  -- ── Out-of-Band Live-Line Bitset (32 bytes per block = 256 bits) ──────────
+  fun bitset_ensure(bs, lcnt, need_blocks) =
+    let need_bytes = need_blocks << 5
+    for bs.len < need_bytes do bs:push 0 end
+    for lcnt.len < need_blocks do lcnt:push 0 end
+  end
+
+  fun bitset_set_span(bs, lcnt, b, l0, l1) =
+    bitset_ensure(bs, lcnt, b + 1)
+    let base = b << 5
+    var added = 0
+    var l = l0
+    for l <= l1 do
+      let idx = base + (l >> 3)
+      let bit = 1 << (l & 7)
+      let old = bs[idx]
+      if (old & bit) == 0 then
+        bs[idx] = old | bit
+        added = added + 1
+      end
+      l = l + 1
+    end
+    if added > 0 then lcnt[b] = lcnt[b] + added end
+    added
+  end
+
+  fun bitset_mark_full_block(bs, lcnt, b) =
+    bitset_ensure(bs, lcnt, b + 1)
+    let base = b << 5
+    var i = 0
+    var added = 0
+    for i < 32 do
+      let old = bs[base + i]
+      if old != 255 then
+        added = added + (8 - POPCNT[old])
+        bs[base + i] = 255
+      end
+      i = i + 1
+    end
+    if added > 0 then lcnt[b] = lcnt[b] + added end
+    added
+  end
+
+  fun bitset_line_used(bs, b, l) =
+    (bs[(b << 5) + (l >> 3)] & (1 << (l & 7))) != 0
+  end
+
+  -- Find contiguous run of `need_lines` free lines in block `b` starting at `start_l`.
+  -- Optionally avoids lines marked in `avoid_bs` too (used by crash-safe GC ckpt alloc).
+  fun find_free_hole(bs, avoid_bs, b, start_l, need_lines) =
+    let base = b << 5
+    let has_avoid = avoid_bs != nil and ((b + 1) << 5) <= avoid_bs.len
+    var l = 0 + start_l
+    let lim = 256 - need_lines
+    for l <= lim do
+      -- Fast byte skip when aligned to 8 lines and byte is completely full
+      if (l & 7) == 0 then
+        let byte_v = bs[base + (l >> 3)] | (if has_avoid then avoid_bs[base + (l >> 3)] else 0 end)
+        if byte_v == 255 then
+          l = l + 8
+        else
+          var run = 0
+          for run < need_lines do
+            let cl = l + run
+            let mask = 1 << (cl & 7)
+            let bidx = base + (cl >> 3)
+            let used = ((bs[bidx] | (if has_avoid then avoid_bs[bidx] else 0 end)) & mask) != 0
+            if used then
+              l = cl + 1
+              run = need_lines + 1
+            else
+              run = run + 1
+            end
+          end
+          if run == need_lines then return l end
+        end
+      else
+        let bidx = base + (l >> 3)
+        let mask = 1 << (l & 7)
+        let used = ((bs[bidx] | (if has_avoid then avoid_bs[bidx] else 0 end)) & mask) != 0
+        if used then
+          l = l + 1
+        else
+          var run = 1
+          for run < need_lines do
+            let cl = l + run
+            let cmask = 1 << (cl & 7)
+            let cbidx = base + (cl >> 3)
+            let cused = ((bs[cbidx] | (if has_avoid then avoid_bs[cbidx] else 0 end)) & cmask) != 0
+            if cused then
+              l = cl + 1
+              run = need_lines + 1
+            else
+              run = run + 1
+            end
+          end
+          if run == need_lines then return l end
+        end
+      end
+    end
+    -1
+  end
+
+  fun hole_end_line(bs, avoid_bs, b, start_l) =
+    let base = b << 5
+    let has_avoid = avoid_bs != nil and ((b + 1) << 5) <= avoid_bs.len
+    var l = 0 + start_l
+    for l < 256 do
+      let bidx = base + (l >> 3)
+      let mask = 1 << (l & 7)
+      if ((bs[bidx] | (if has_avoid then avoid_bs[bidx] else 0 end)) & mask) != 0 then
+        return l
+      end
+      l = l + 1
+    end
+    256
+  end
+
+  fun reset_alloc_cursor h =
+    h.cur_blk = -1
+    h.cur_pos = 0
+    h.cur_lim = 0
+  end
+
+  fun rebuild_recycle h =
+    let rec = grow.i32 0
+    let empties = grow.i32 0
+    let partials = grow.i32 0
+    let lcnt = h.live_cnt
+    var b = 1
+    for b < h.nblocks do
+      let lv = lcnt[b]
+      if lv == 0 then empties:push b
+      else if lv < 220 then partials:push b end end
+      b = b + 1
+    end
+    var i = empties.len - 1
+    for i >= 0 do rec:push (empties[i]); i = i - 1 end
+    i = partials.len - 1
+    for i >= 0 do rec:push (partials[i]); i = i - 1 end
+    h.recycle = rec
+  end
+
+  fun apply_delta_chain(h, head_ref, stop_ref) =
+    let chain = grow.i32 0
+    var cur = 0 + head_ref
+    for cur > 0 and cur != stop_ref do
+      chain:push cur
+      let dp = committed_ptr(h, cur)
+      let kind = (r_i32(dp, 0) >> 8) & 255
+      let base = payload_off kind
+      cur = if r_i32(dp, base + 4) == TAG_REF then r_i32(dp, base) else 0 end
+    end
+    var ci = chain.len - 1
+    for ci >= 0 do
+      let dp = committed_ptr(h, chain[ci])
+      let kind = (r_i32(dp, 0) >> 8) & 255
+      let base = payload_off kind
+      let sp_ref = if r_i32(dp, base + 12) == TAG_REF then r_i32(dp, base + 8) else 0 end
+      if sp_ref > 0 then
+        let sp = committed_ptr(h, sp_ref)
+        let sk = (r_i32(sp, 0) >> 8) & 255
+        let slen = r_i32(sp, 4)
+        let sbase = payload_off sk
+        let ntriples = int (slen / 12)
+        var ti = 0
+        for ti < ntriples do
+          let off = sbase + ti * 12
+          let blk = r_i32(sp, off)
+          let l0  = r_i32(sp, off + 4)
+          let l1  = r_i32(sp, off + 8)
+          if blk > 0 then
+            let _ = bitset_set_span(h.bitset, h.live_cnt, blk, l0, l1)
+          end
+          ti = ti + 1
+        end
+      end
+      ci = ci - 1
+    end
+  end
+
+  fun load_allocator_state h =
+    if h.bs_loaded and h.bs_ckpt_ref == h.ckpt_ref and h.bs_delta_ref == h.delta_ref then
+      return
+    end
+    let need_rebuild = (not h.bs_loaded) or (h.bs_ckpt_ref != h.ckpt_ref)
+    if need_rebuild then
+      let bs = grow.u8 (h.nblocks << 5)
+      let lcnt = grow.i32 (h.nblocks)
+      if h.ckpt_ref > 0 then
+        let cp = committed_ptr(h, h.ckpt_ref)
+        let ck = (r_i32(cp, 0) >> 8) & 255
+        let clen = r_i32(cp, 4)
+        let cbase = payload_off ck
+        let copy_n = if clen < bs.len then clen else bs.len end
+        if copy_n > 0 then
+          memcpy(bs, ptr_add(cp, cbase), copy_n)
+        end
+        var b = 0
+        let nb = copy_n >> 5
+        for b < nb do
+          var sum = 0
+          let off = b << 5
+          var j = 0
+          for j < 32 do sum = sum + POPCNT[bs[off + j]]; j = j + 1 end
+          lcnt[b] = sum
+          b = b + 1
+        end
+      end
+      h.bitset = bs
+      h.live_cnt = lcnt
+      h.bs_ckpt_ref = h.ckpt_ref
+      h.bs_delta_ref = 0
+      h.bs_loaded = true
+      apply_delta_chain(h, h.delta_ref, 0)
+    else
+      bitset_ensure(h.bitset, h.live_cnt, h.nblocks)
+      apply_delta_chain(h, h.delta_ref, h.bs_delta_ref)
+    end
+    h.bs_delta_ref = h.delta_ref
+    reset_alloc_cursor h
+    rebuild_recycle h
+  end
+
+  -- ── Committed Immix & LOS Allocator (used during Commit, GC & Compaction) ─
+  fun record_span(spans, b, l0, l1) =
+    if spans != nil then
+      spans:push b
+      spans:push l0
+      spans:push l1
+    end
+  end
+
+  -- Allocate a contiguous run of `need_blks` whole blocks for a Large Object (LOS)
+  fun commit_alloc_los_blocks(h, need_blks, skip_map, avoid_bs, spans) =
+    let bs = h.bitset
+    let lcnt = h.live_cnt
+    let has_avoid = avoid_bs != nil
+    -- 1. Scan for `need_blks` consecutive completely free blocks
+    var b = 1
+    var run = 0
+    var run_start = 1
+    for b < h.nblocks do
+      let blocked = lcnt[b] != 0 or
+        (skip_map != nil and b < skip_map.len and skip_map[b] != 0) or
+        (has_avoid and ((b + 1) << 5) <= avoid_bs.len and
+          (find_free_hole(avoid_bs, nil, b, 0, 256) != 0))
+      if blocked then
+        run = 0
+        run_start = b + 1
+      else
+        run = run + 1
+        if run == need_blks then
+          var k = 0
+          for k < need_blks do
+            let _ = bitset_mark_full_block(bs, lcnt, run_start + k)
+            record_span(spans, run_start + k, 0, 255)
+            k = k + 1
+          end
+          h.alloc_lines = h.alloc_lines + need_blks * 256
+          return run_start
+        end
+      end
+      b = b + 1
+    end
+    -- 2. Grow file at tail
+    let start_b = h.nblocks
+    let new_nb = start_b + need_blks
+    (h.back.grow_to) new_nb
+    h.nblocks = new_nb
+    bitset_ensure(bs, lcnt, new_nb)
+    var k = 0
+    for k < need_blks do
+      let _ = bitset_mark_full_block(bs, lcnt, start_b + k)
+      record_span(spans, start_b + k, 0, 255)
+      k = k + 1
+    end
+    h.alloc_lines = h.alloc_lines + need_blks * 256
+    start_b
+  end
+
+  -- Allocate small object space (`<= 32768 B`) in committed Immix blocks
+  fun commit_alloc_small(h, nbytes, skip_map, avoid_bs, spans) =
+    let abytes = (nbytes + 7) & -8
+    if abytes < 8 or abytes > BLK_SIZE then
+      @.error "immdb: small allocation size out of range"
+    end
+    -- 1. Fast sub-line bump in current hole
+    if h.cur_blk > 0 and h.cur_pos + abytes <= h.cur_lim and
+       (skip_map == nil or h.cur_blk >= skip_map.len or skip_map[h.cur_blk] == 0) and
+       avoid_bs == nil then
+      let pos = h.cur_pos
+      h.cur_pos = pos + abytes
+      return (h.cur_blk << 12) | (pos >> 3)
+    end
+    let need_lines = (abytes + 127) >> 7
+    let bs = h.bitset
+    let lcnt = h.live_cnt
+    -- 2. Next free hole in cur_blk
+    if h.cur_blk > 0 and
+       (skip_map == nil or h.cur_blk >= skip_map.len or skip_map[h.cur_blk] == 0) and
+       avoid_bs == nil then
+      let start_l = (h.cur_lim >> 7) + 1
+      if start_l <= 256 - need_lines then
+        let hl = find_free_hole(bs, nil, h.cur_blk, start_l, need_lines)
+        if hl >= 0 then
+          let end_l = hole_end_line(bs, nil, h.cur_blk, hl + need_lines)
+          let span = end_l - hl
+          let _ = bitset_set_span(bs, lcnt, h.cur_blk, hl, end_l - 1)
+          record_span(spans, h.cur_blk, hl, end_l - 1)
+          h.alloc_lines = h.alloc_lines + span
+          let pos = hl * LINE_SIZE
+          h.cur_pos = pos + abytes
+          h.cur_lim = end_l * LINE_SIZE
+          return (h.cur_blk << 12) | (pos >> 3)
+        end
+      end
+    end
+    -- 3. Pop/scan recyclable blocks
+    for h.recycle.len > 0 do
+      let b = grow.pop (h.recycle)
+      if skip_map == nil or b >= skip_map.len or skip_map[b] == 0 then
+        let hl = find_free_hole(bs, avoid_bs, b, 0, need_lines)
+        if hl >= 0 then
+          let end_l = hole_end_line(bs, avoid_bs, b, hl + need_lines)
+          let span = end_l - hl
+          let _ = bitset_set_span(bs, lcnt, b, hl, end_l - 1)
+          record_span(spans, b, hl, end_l - 1)
+          h.alloc_lines = h.alloc_lines + span
+          let pos = hl * LINE_SIZE
+          if avoid_bs == nil then
+            h.cur_blk = b
+            h.cur_pos = pos + abytes
+            h.cur_lim = end_l * LINE_SIZE
+          end
+          return (b << 12) | (pos >> 3)
+        end
+      end
+    end
+    -- 4. Allocate fresh block at tail
+    let b = h.nblocks
+    (h.back.grow_to) (b + 1)
+    h.nblocks = b + 1
+    let _ = bitset_mark_full_block(bs, lcnt, b)
+    record_span(spans, b, 0, 255)
+    h.alloc_lines = h.alloc_lines + 256
+    if avoid_bs == nil then
+      h.cur_blk = b
+      h.cur_pos = abytes
+      h.cur_lim = BLK_SIZE
+    end
+    (b << 12)
+  end
+
+  fun commit_alloc_bytes_ex(h, sub, nbytes, skip_map, avoid_bs, spans) =
+    if nbytes < 0 then @.error "immdb: negative byte allocation" end
+    if nbytes <= MAX_SMALL_BYTES then
+      let r = commit_alloc_small(h, 8 + nbytes, skip_map, avoid_bs, spans)
+      let p = committed_ptr(h, r)
+      w_i32(p, 0, (K_BYTES << 8) | sub)
+      w_i32(p, 4, nbytes)
+      return r
+    end
+    let need_blks = (16 + nbytes + BLK_SIZE - 1) >> 15
+    let b = commit_alloc_los_blocks(h, need_blks, skip_map, avoid_bs, spans)
+    let r = b << 12
+    let p = committed_ptr(h, r)
+    w_i32(p, 0, (K_LOS_BYTES << 8) | sub)
+    w_i32(p, 4, nbytes)
+    w_i32(p, 8, need_blks)
+    w_i32(p, 12, 0)
+    r
+  end
+
+  fun commit_alloc_slots_ex(h, sub, nslots, skip_map, avoid_bs, spans) =
+    if nslots < 0 then @.error "immdb: negative slots allocation" end
+    if nslots <= MAX_SMALL_SLOTS then
+      let r = commit_alloc_small(h, 8 + nslots * 8, skip_map, avoid_bs, spans)
+      let p = committed_ptr(h, r)
+      w_i32(p, 0, (K_SLOTS << 8) | sub)
+      w_i32(p, 4, nslots)
+      return r
+    end
+    let need_blks = (16 + nslots * 8 + BLK_SIZE - 1) >> 15
+    let b = commit_alloc_los_blocks(h, need_blks, skip_map, avoid_bs, spans)
+    let r = b << 12
+    let p = committed_ptr(h, r)
+    w_i32(p, 0, (K_LOS_SLOTS << 8) | sub)
+    w_i32(p, 4, nslots)
+    w_i32(p, 8, need_blks)
+    w_i32(p, 12, 0)
+    r
+  end
+
+  -- ── Pure-RAM `S_tx` Nursery Allocator (r < 0, O(1) rewind on abort!) ──────
+  fun tx_reset h =
+    h.tx_slab_idx = 0
+    h.tx_slab_pos = 0
+    h.tx_los = grow ()
+    -- Keep up to 16 warm 32 KiB slabs pooled across transactions; drop excess
+    for h.tx_slabs.len > 16 do let _ = grow.pop (h.tx_slabs) end
+  end
+
+  fun tx_alloc_small(h, nbytes) =
+    let abytes = (nbytes + 7) & -8
+    if abytes < 8 or abytes > BLK_SIZE then
+      @.error "immdb: S_tx small alloc out of range"
+    end
+    if h.tx_slabs.len == 0 then
+      h.tx_slabs:push (B.alloc_raw BLK_SIZE)
+      h.tx_slab_idx = 0
+      h.tx_slab_pos = 0
+    end
+    if h.tx_slab_pos + abytes > BLK_SIZE then
+      h.tx_slab_idx = h.tx_slab_idx + 1
+      h.tx_slab_pos = 0
+      if h.tx_slab_idx >= h.tx_slabs.len then
+        h.tx_slabs:push (B.alloc_raw BLK_SIZE)
+      end
+    end
+    let pos = h.tx_slab_pos
+    h.tx_slab_pos = pos + abytes
+    TX_BIT | (h.tx_slab_idx << 12) | (pos >> 3)
+  end
+
+  fun tx_alloc_bytes(h, sub, nbytes) =
+    if nbytes < 0 then @.error "immdb: negative byte allocation" end
+    if nbytes <= MAX_SMALL_BYTES then
+      let r = tx_alloc_small(h, 8 + nbytes)
+      let p = ref_ptr(h, r)
+      w_i32(p, 0, (K_BYTES << 8) | sub)
+      w_i32(p, 4, nbytes)
+      return r
+    end
+    let buf = B.alloc_raw (16 + nbytes)
+    let idx = h.tx_los.len
+    h.tx_los:push buf
+    let need_blks = (16 + nbytes + BLK_SIZE - 1) >> 15
+    w_i32(buf, 0, (K_LOS_BYTES << 8) | sub)
+    w_i32(buf, 4, nbytes)
+    w_i32(buf, 8, need_blks)
+    w_i32(buf, 12, 0)
+    TX_LOS_TAG | idx
+  end
+
+  -- Allocate slots in `S_tx` with optional extra `cap_slots` for in-place node growth.
+  -- On commit, `promote_tx` copies only the actual `len` slots to exact size in `mmap`!
+  fun tx_alloc_slots_cap(h, sub, nslots, cap_slots) =
+    let cap = if cap_slots > nslots then cap_slots else nslots end
+    if nslots < 0 or cap < 0 then @.error "immdb: negative slots allocation" end
+    if cap <= MAX_SMALL_SLOTS then
+      let r = tx_alloc_small(h, 8 + cap * 8)
+      let p = ref_ptr(h, r)
+      w_i32(p, 0, (K_SLOTS << 8) | sub)
+      w_i32(p, 4, nslots)
+      return r
+    end
+    let buf = B.alloc_raw (16 + cap * 8)
+    let idx = h.tx_los.len
+    h.tx_los:push buf
+    let need_blks = (16 + cap * 8 + BLK_SIZE - 1) >> 15
+    w_i32(buf, 0, (K_LOS_SLOTS << 8) | sub)
+    w_i32(buf, 4, nslots)
+    w_i32(buf, 8, need_blks)
+    w_i32(buf, 12, 0)
+    TX_LOS_TAG | idx
+  end
+
+  fun tx_alloc_slots_zero(h, sub, nslots) =
+    let r = tx_alloc_slots_cap(h, sub, nslots, nslots)
+    let p = ref_ptr(h, r)
+    let base = payload_off ((r_i32(p, 0) >> 8) & 255)
+    var i = 0
+    for i < nslots do
+      let off = base + i * 8
+      w_i32(p, off, 0)
+      w_i32(p, off + 4, TAG_NIL)
+      i = i + 1
+    end
+    r
+  end
+
+  fun tx_cow_slots(h, r, min_cap) =
+    if r < 0 then return r end
+    let p, kind, sub, len = obj_hdr(h, r)
+    let nr = tx_alloc_slots_cap(h, sub, len, min_cap)
+    let np = ref_ptr(h, nr)
+    let nkind = (r_i32(np, 0) >> 8) & 255
+    if len > 0 then
+      memcpy(ptr_add(np, payload_off nkind), ptr_add(p, payload_off kind), len * 8)
+    end
+    nr
+  end
+
+  fun tx_cow_bytes(h, r) =
+    if r < 0 then return r end
+    let p, kind, sub, len = obj_hdr(h, r)
+    let nr = tx_alloc_bytes(h, sub, len)
+    let np = ref_ptr(h, nr)
+    let nkind = (r_i32(np, 0) >> 8) & 255
+    if len > 0 then
+      memcpy(ptr_add(np, payload_off nkind), ptr_add(p, payload_off kind), len)
+    end
+    nr
+  end
+
+  -- ── Compacting Promote-on-Commit (`S_tx` -> Committed Immix/LOS) ──────────
+  fun promote_one(h, work, spans, r) =
+    if r >= 0 then return r end
+    let sp = ref_ptr(h, r)
+    let hdr = r_i32(sp, 0)
+    if (hdr & TX_BIT) != 0 then
+      return r_i32(sp, 4) -- already promoted (DAG / cycle forwarding pointer)
+    end
+    let kind = (hdr >> 8) & 255
+    let sub  = hdr & 255
+    let len  = r_i32(sp, 4)
+    let sbase = payload_off kind
+    if kind == K_BYTES or kind == K_LOS_BYTES then
+      let cr = commit_alloc_bytes_ex(h, sub, len, nil, nil, spans)
+      let dp = committed_ptr(h, cr)
+      let dbase = payload_off ((r_i32(dp, 0) >> 8) & 255)
+      if len > 0 then memcpy(ptr_add(dp, dbase), ptr_add(sp, sbase), len) end
+      w_i32(sp, 0, TX_BIT)
+      w_i32(sp, 4, cr)
+      return cr
+    end
+    let cr = commit_alloc_slots_ex(h, sub, len, nil, nil, spans)
+    let dp = committed_ptr(h, cr)
+    let dbase = payload_off ((r_i32(dp, 0) >> 8) & 255)
+    if len > 0 then memcpy(ptr_add(dp, dbase), ptr_add(sp, sbase), len * 8) end
+    w_i32(sp, 0, TX_BIT)
+    w_i32(sp, 4, cr)
+    work:push cr
+    cr
+  end
+
+  fun promote_tx_graph(h, root_ref, spans) =
+    if root_ref >= 0 then return root_ref end
+    let work = grow.i32 0
+    let new_root = promote_one(h, work, spans, root_ref)
+    for work.len > 0 do
+      let cr = grow.pop work
+      let dp = committed_ptr(h, cr)
+      let kind = (r_i32(dp, 0) >> 8) & 255
+      let len = r_i32(dp, 4)
+      let dbase = payload_off kind
+      var i = 0
+      for i < len do
+        let soff = dbase + i * 8
+        if r_i32(dp, soff + 4) == TAG_REF then
+          let child = r_i32(dp, soff)
+          if child < 0 then
+            let ccr = promote_one(h, work, spans, child)
+            w_i32(dp, soff, ccr)
+          end
+        end
+        i = i + 1
+      end
+    end
+    new_root
+  end
+
+  -- Append one immutable `SUB_DELTA` node recording every span claimed during a commit,
+  -- including the lines claimed by the delta node and its span array themselves!
+  fun persist_alloc_delta(h, prev_delta, spans) =
+    if spans.len == 0 then return prev_delta end
+    let base_triples = int (spans.len / 3)
+    let total_triples = base_triples + 2
+    let meta_spans = grow.i32 0
+    let sp_ref = commit_alloc_bytes_ex(h, SUB_DELTA_SPANS, total_triples * 12, nil, nil, meta_spans)
+    let d_ref  = commit_alloc_slots_ex(h, SUB_DELTA, 2, nil, nil, meta_spans)
+    -- Write delta node slots: [0] = prev_delta, [1] = sp_ref
+    let dp = committed_ptr(h, d_ref)
+    let dbase = payload_off ((r_i32(dp, 0) >> 8) & 255)
+    if prev_delta > 0 then
+      w_i32(dp, dbase, prev_delta)
+      w_i32(dp, dbase + 4, TAG_REF)
+    else
+      w_i32(dp, dbase, 0)
+      w_i32(dp, dbase + 4, TAG_NIL)
+    end
+    w_i32(dp, dbase + 8, sp_ref)
+    w_i32(dp, dbase + 12, TAG_REF)
+    -- Write all base spans + up to 2 meta spans into `sp_ref`
+    let sp = committed_ptr(h, sp_ref)
+    let sbase = payload_off ((r_i32(sp, 0) >> 8) & 255)
+    var i = 0
+    for i < base_triples do
+      let off = sbase + i * 12
+      w_i32(sp, off,     spans[i * 3])
+      w_i32(sp, off + 4, spans[i * 3 + 1])
+      w_i32(sp, off + 8, spans[i * 3 + 2])
+      i = i + 1
+    end
+    let mtriples = int (meta_spans.len / 3)
+    var j = 0
+    for j < 2 do
+      let off = sbase + (base_triples + j) * 12
+      if j < mtriples then
+        w_i32(sp, off,     meta_spans[j * 3])
+        w_i32(sp, off + 4, meta_spans[j * 3 + 1])
+        w_i32(sp, off + 8, meta_spans[j * 3 + 2])
+      else
+        w_i32(sp, off, 0)
+        w_i32(sp, off + 4, 0)
+        w_i32(sp, off + 8, 0)
+      end
+      j = j + 1
+    end
+    d_ref
+  end
+
+  -- ── Iterative Non-Recursive Mark-Sweep GC (Crash-Safe Out-of-Band Bitset) ─
+  fun mark_trace_into(h, roots, out_bs, out_lcnt) =
+    let work = grow.i32 0
+    let seen = refset_new 256
+    var ri = 0
+    for ri < roots.len do
+      let rr = roots[ri]
+      if rr > 0 then work:push rr end
+      ri = ri + 1
+    end
+    for work.len > 0 do
+      let r = grow.pop work
+      if refset_add(seen, r) then
+        let b = r >> 12
+        let boff = (r & 4095) << 3
+        if b <= 0 or b >= h.nblocks or boff < 0 or boff >= BLK_SIZE then
+          @.error "immdb: corrupt persistent Ref during GC"
+        end
+        let p = committed_ptr(h, r)
+        let hdr = r_i32(p, 0)
+        let kind = (hdr >> 8) & 255
+        let len = r_i32(p, 4)
+        if kind == K_LOS_BYTES or kind == K_LOS_SLOTS then
+          let nb = r_i32(p, 8)
+          var k = 0
+          for k < nb do
+            let _ = bitset_mark_full_block(out_bs, out_lcnt, b + k)
+            k = k + 1
+          end
+        else
+          let obytes = small_obj_bytes(kind, len)
+          let l0 = boff >> 7
+          let l1 = (boff + obytes - 1) >> 7
+          let _ = bitset_set_span(out_bs, out_lcnt, b, l0, l1)
+        end
+        if kind == K_SLOTS or kind == K_LOS_SLOTS then
+          let base = payload_off kind
+          var i = 0
+          for i < len do
+            let soff = base + i * 8
+            if r_i32(p, soff + 4) == TAG_REF then
+              let cr = r_i32(p, soff)
+              if cr > 0 and not refset_has(seen, cr) then
+                work:push cr
+              end
+            end
+            i = i + 1
+          end
+        end
+      end
+    end
+  end
+
+  fun gc_sweep h =
+    if h.in_tx then @.error "immdb: cannot run gc() mid-transaction" end
+    load_allocator_state h
+    pin_reap h
+    let roots = collect_pinned_roots h
+    let old_bs = h.bitset
+
+    -- 1. Trace live objects into a fresh in-RAM bitset (zero mutation to disk!)
+    let new_bs = grow.u8 (h.nblocks << 5)
+    let new_lcnt = grow.i32 (h.nblocks)
+    mark_trace_into(h, roots, new_bs, new_lcnt)
+
+    -- 2. Allocate `new_ckpt_ref` strictly outside `old_bs | new_bs` so a crash
+    --    before superblock flip NEVER overwrites any old live object or old checkpoint!
+    h.bitset = new_bs
+    h.live_cnt = new_lcnt
+    reset_alloc_cursor h
+    rebuild_recycle h
+    -- Reserve enough bytes to cover `h.nblocks` + any blocks the checkpoint LOS itself needs
+    let ckpt_extra = ((16 + (h.nblocks << 5) + BLK_SIZE - 1) >> 15) + 2
+    let est_blks = h.nblocks + ckpt_extra
+    let ckpt_bytes = est_blks << 5
+    let new_ckpt = commit_alloc_bytes_ex(h, SUB_CKPT, ckpt_bytes, nil, old_bs, nil)
+    -- Ensure new_bs matches `est_blks` (which >= h.nblocks after ckpt alloc) and copy it
+    bitset_ensure(h.bitset, h.live_cnt, est_blks)
+    let cp = committed_ptr(h, new_ckpt)
+    let cbase = payload_off ((r_i32(cp, 0) >> 8) & 255)
+    memcpy(ptr_add(cp, cbase), h.bitset, ckpt_bytes)
+
+    -- 3. Compute active block count (`max_live_b` trims trailing completely-empty blocks)
+    var max_live_b = 1
+    var live_blks = 0
+    var live_lines = 0
+    var b = 1
+    for b < h.nblocks do
+      let lv = h.live_cnt[b]
+      if lv > 0 then
+        live_blks = live_blks + 1
+        live_lines = live_lines + lv
+        max_live_b = b + 1
+      end
+      b = b + 1
+    end
+
+    -- 4. Sync new checkpoint, then atomically flip superblock (`delta_ref = 0`, `nblocks = max_live_b`)
+    (h.back.sync_data) ()
+    let nlo, nhi = tx_inc(h.tx_lo, h.tx_hi)
+    write_super_slot(h, nlo & 1, nlo, nhi, h.catalog, max_live_b, new_ckpt, 0, est_blks, 0)
+    (h.back.sync_super) ()
+
+    h.tx_lo = nlo
+    h.tx_hi = nhi
+    h.prev_catalog = h.catalog
+    h.ckpt_ref = new_ckpt
+    h.ckpt_nblks = est_blks
+    h.delta_ref = 0
+    h.bs_ckpt_ref = new_ckpt
+    h.bs_delta_ref = 0
+    pin_update(h, h.pin_slot, h.catalog)
+
+    -- Safe to truncate tail AFTER `sync_super` committed `nblocks = max_live_b`
+    if max_live_b < h.nblocks then
+      h.nblocks = max_live_b
+      (h.back.reclaim_tail) max_live_b
+    end
+    reset_alloc_cursor h
+    rebuild_recycle h
+    h.gc_budget = live_lines + GC_SLACK
+    if h.gc_budget < GC_MIN_BUDGET then h.gc_budget = GC_MIN_BUDGET end
+    h.alloc_lines = 0
+    h.gc_count = h.gc_count + 1
+    [
+      blocks = h.nblocks,
+      live_blocks = live_blks,
+      free_blocks = h.nblocks - 1 - live_blks,
+      live_lines = live_lines,
+      gc_count = h.gc_count
+    ]
+  end
+
+  -- ── 2-Pass Iterative Evacuation Compaction (handles DAGs & cycles!) ───────
+  fun compact_heap h =
+    if h.in_tx then @.error "immdb: cannot run compact() mid-transaction" end
+    -- Advance second superblock slot to `h.catalog` so `prev_catalog` doesn't pin
+    -- superseded objects from the immediately preceding commit during compaction.
+    if h.prev_catalog != h.catalog then
+      load_allocator_state h
+      let nlo, nhi = tx_inc(h.tx_lo, h.tx_hi)
+      write_super_slot(h, nlo & 1, nlo, nhi, h.catalog, h.nblocks, h.ckpt_ref, h.delta_ref, h.ckpt_nblks, 0)
+      (h.back.sync_super) ()
+      h.tx_lo = nlo
+      h.tx_hi = nhi
+      h.prev_catalog = h.catalog
+      pin_update(h, h.pin_slot, h.catalog)
+    end
+    let st0 = gc_sweep h
+    let evac = grow.u8 (h.nblocks)
+    var n_sparse = 0
+    var before_live = 0
+    var b = 1
+    for b < h.nblocks do
+      let lv = h.live_cnt[b]
+      if lv > 0 then
+        before_live = before_live + 1
+        if lv < EVAC_LIMIT then
+          evac[b] = 1
+          n_sparse = n_sparse + 1
+        end
+      end
+      b = b + 1
+    end
+    if n_sparse < 2 or h.catalog == 0 then
+      return [ moved = 0, freed_blocks = 0, live_blocks = st0.live_blocks, nblocks = h.nblocks ]
+    end
+
+    -- Pass 1: BFS discover graph from `h.catalog`, record reverse parent edges
+    --         and identify every object in an `evac` block.
+    let order = grow.i32 0
+    let idx_map = refmap_new 256      -- ref -> 1-based index into `order`
+    let par_head = grow.i32 0         -- linked-list head of parent indices per node
+    let edge_par = grow.i32 0         -- parent node index
+    let edge_nxt = grow.i32 0         -- next edge index (-1 end)
+    let dirty = grow.u8 0
+    let dwork = grow.i32 0
+
+    fun ensure_node r =
+      let ex = refmap_get(idx_map, r)
+      if ex != 0 then return ex - 1 end
+      let id = order.len
+      order:push r
+      par_head:push -1
+      let rb = r >> 12
+      let is_ev = if rb < evac.len and evac[rb] != 0 then 1 else 0 end
+      dirty:push is_ev
+      if is_ev != 0 then dwork:push id end
+      refmap_set(idx_map, r, id + 1)
+      id
+    end
+
+    let _ = ensure_node (h.catalog)
+    var qi = 0
+    for qi < order.len do
+      let r = order[qi]
+      let p = committed_ptr(h, r)
+      let hdr = r_i32(p, 0)
+      let kind = (hdr >> 8) & 255
+      if kind == K_SLOTS or kind == K_LOS_SLOTS then
+        let len = r_i32(p, 4)
+        let base = payload_off kind
+        var i = 0
+        for i < len do
+          let soff = base + i * 8
+          if r_i32(p, soff + 4) == TAG_REF then
+            let cr = r_i32(p, soff)
+            if cr > 0 then
+              let cid = ensure_node cr
+              let eid = edge_par.len
+              edge_par:push qi
+              edge_nxt:push (par_head[cid])
+              par_head[cid] = eid
+            end
+          end
+          i = i + 1
+        end
+      end
+      qi = qi + 1
+    end
+
+    -- Propagate `dirty` upward along reverse parent edges to fixed point
+    for dwork.len > 0 do
+      let nid = grow.pop dwork
+      var e = par_head[nid]
+      for e >= 0 do
+        let pid = edge_par[e]
+        if dirty[pid] == 0 then
+          dirty[pid] = 1
+          dwork:push pid
+        end
+        e = edge_nxt[e]
+      end
+    end
+
+    -- Pass 2a: Allocate new locations (strictly outside `evac`) for every dirty node
+    reset_alloc_cursor h
+    let remap = refmap_new 256
+    let spans = grow.i32 0
+    var moved = 0
+    var ni = 0
+    for ni < order.len do
+      if dirty[ni] != 0 then
+        let r = order[ni]
+        let p = committed_ptr(h, r)
+        let hdr = r_i32(p, 0)
+        let kind = (hdr >> 8) & 255
+        let sub  = hdr & 255
+        let len  = r_i32(p, 4)
+        let nr = if kind == K_BYTES or kind == K_LOS_BYTES then
+          commit_alloc_bytes_ex(h, sub, len, evac, nil, spans)
+        else
+          commit_alloc_slots_ex(h, sub, len, evac, nil, spans)
+        end
+        refmap_set(remap, r, nr)
+        moved = moved + 1
+      end
+      ni = ni + 1
+    end
+
+    if moved == 0 then
+      return [ moved = 0, freed_blocks = 0, live_blocks = st0.live_blocks, nblocks = h.nblocks ]
+    end
+
+    -- Pass 2b: Copy payloads and rewrite any moved child `TAG_REF`s
+    ni = 0
+    for ni < order.len do
+      if dirty[ni] != 0 then
+        let r = order[ni]
+        let nr = refmap_get(remap, r)
+        let sp = committed_ptr(h, r)
+        let dp = committed_ptr(h, nr)
+        let hdr = r_i32(sp, 0)
+        let kind = (hdr >> 8) & 255
+        let len  = r_i32(sp, 4)
+        let sbase = payload_off kind
+        let dbase = payload_off ((r_i32(dp, 0) >> 8) & 255)
+        if kind == K_BYTES or kind == K_LOS_BYTES then
+          if len > 0 then memcpy(ptr_add(dp, dbase), ptr_add(sp, sbase), len) end
+        else
+          if len > 0 then memcpy(ptr_add(dp, dbase), ptr_add(sp, sbase), len * 8) end
+          var i = 0
+          for i < len do
+            let soff = dbase + i * 8
+            if r_i32(dp, soff + 4) == TAG_REF then
+              let cr = r_i32(dp, soff)
+              if cr > 0 then
+                let ncr = refmap_get(remap, cr)
+                if ncr != 0 then w_i32(dp, soff, ncr) end
+              end
+            end
+            i = i + 1
+          end
+        end
+      end
+      ni = ni + 1
+    end
+
+    let new_cat = refmap_get(remap, h.catalog)
+    let new_delta = persist_alloc_delta(h, h.delta_ref, spans)
+    (h.back.sync_data) ()
+    let nlo, nhi = tx_inc(h.tx_lo, h.tx_hi)
+    write_super_slot(h, nlo & 1, nlo, nhi, new_cat, h.nblocks, h.ckpt_ref, new_delta, h.ckpt_nblks, 0)
+    (h.back.sync_super) ()
+    h.tx_lo = nlo
+    h.tx_hi = nhi
+    h.catalog = new_cat
+    h.prev_catalog = new_cat
+    h.delta_ref = new_delta
+    h.bs_delta_ref = new_delta
+    pin_update(h, h.pin_slot, new_cat)
+
+    -- Final GC sweep reclaims evacuated blocks and trims/punches freed space
+    let st1 = gc_sweep h
+    -- Punch freed holes inside the file (best-effort OS space reclamation)
+    b = 1
+    for b < h.nblocks do
+      if b < evac.len and evac[b] != 0 and h.live_cnt[b] == 0 then
+        (h.back.punch_block) b
+      end
+      b = b + 1
+    end
+    [
+      moved = moved,
+      freed_blocks = before_live - st1.live_blocks,
+      live_blocks = st1.live_blocks,
+      nblocks = st1.blocks
+    ]
+  end
+
+  -- ── Refresh & Commit ──────────────────────────────────────────────────────
+  fun load_latest(h, for_write) =
+    var s0 = nil
+    var s1 = nil
+    var tries = 0
+    for tries < 8 do
+      s0 = read_super_slot(h, 0)
+      s1 = read_super_slot(h, 1)
+      if s0 != nil or s1 != nil then tries = 8 else tries = tries + 1 end
+    end
+    if s0 == nil and s1 == nil then return h.tx_lo, h.tx_hi end
+    var cur = s0
+    var bak = s1
+    if s0 == nil or (s1 != nil and tx_cmp(s1.tx_lo, s1.tx_hi, s0.tx_lo, s0.tx_hi) > 0) then
+      cur = s1
+      bak = s0
+    end
+    if cur.tx_lo == h.tx_lo and cur.tx_hi == h.tx_hi then
+      if for_write then load_allocator_state h end
+      return h.tx_lo, h.tx_hi
+    end
+    if cur.nblocks > (h.back.cap) () then
+      (h.back.sync_cap) (cur.nblocks)
+    end
+    h.tx_lo = cur.tx_lo
+    h.tx_hi = cur.tx_hi
+    h.prev_catalog = if bak != nil then bak.catalog else cur.catalog end
+    h.catalog = cur.catalog
+    h.nblocks = cur.nblocks
+    h.ckpt_ref = cur.ckpt_ref
+    h.ckpt_nblks = cur.ckpt_nblks
+    h.delta_ref = cur.delta_ref
+    pin_update(h, h.pin_slot, h.catalog)
+    if for_write then load_allocator_state h end
+    h.tx_lo, h.tx_hi
+  end
+
+  fun refresh(h, for_write) =
+    if (h.back.is_closed) () then @.error "immdb: store is closed" end
+    let p0 = (h.back.blk_ptr) 0
+    let t0_lo = r_i32(p0, 8)
+    let t0_hi = r_i32(p0, 12)
+    let t1_lo = r_i32(p0, 4104)
+    let t1_hi = r_i32(p0, 4108)
+    let use1 = tx_cmp(t1_lo, t1_hi, t0_lo, t0_hi) > 0
+    let l_lo = if use1 then t1_lo else t0_lo end
+    let l_hi = if use1 then t1_hi else t0_hi end
+    if l_lo == h.tx_lo and l_hi == h.tx_hi then
+      if for_write then load_allocator_state h end
+      return h.tx_lo, h.tx_hi
+    end
+    if for_write or h.back.state.lock_depth > 0 then
+      let rlo, rhi = load_latest(h, for_write)
+      return rlo, rhi
+    end
+    (h.back.lock_sh) ()
+    defer (h.back.unlock) ()
+    load_latest(h, false)
+  end
+
+  fun maybe_auto_gc h =
+    if not h.in_tx and h.alloc_lines >= h.gc_budget then
+      let _ = gc_sweep h
+    end
+  end
+
+  fun commit_catalog(h, new_cat_ref) =
+    load_allocator_state h
+    let spans = grow.i32 0
+    let committed_cat = promote_tx_graph(h, new_cat_ref, spans)
+    let new_delta = persist_alloc_delta(h, h.delta_ref, spans)
+    (h.back.sync_data) ()
+    let nlo, nhi = tx_inc(h.tx_lo, h.tx_hi)
+    write_super_slot(h, nlo & 1, nlo, nhi, committed_cat, h.nblocks, h.ckpt_ref, new_delta, h.ckpt_nblks, 0)
+    (h.back.sync_super) ()
+    h.prev_catalog = h.catalog
+    h.catalog = committed_cat
+    h.tx_lo = nlo
+    h.tx_hi = nhi
+    h.delta_ref = new_delta
+    h.bs_delta_ref = new_delta
+    pin_update(h, h.pin_slot, committed_cat)
+    tx_reset h
+    committed_cat
+  end
+
+  -- ── Open & Close Heap over any `Backing` ──────────────────────────────────
+  fun open_heap back =
+    -- Caller (`open_mmap`/`open_mem`) holds initial `LOCK_EX` (lock_depth == 1)
+    defer (back.unlock) ()
+    let h = [
+      back = back,
+      tx_lo = 1,
+      tx_hi = 0,
+      catalog = 0,
+      prev_catalog = 0,
+      nblocks = 1,
+      ckpt_ref = 0,
+      ckpt_nblks = 0,
+      delta_ref = 0,
+      -- Out-of-band live-line bitset (lazily loaded for writers)
+      bs_loaded = false,
+      bs_ckpt_ref = -1,
+      bs_delta_ref = -1,
+      bitset = grow.u8 32,
+      live_cnt = grow.i32 1,
+      cur_blk = -1,
+      cur_pos = 0,
+      cur_lim = 0,
+      recycle = grow.i32 0,
+      alloc_lines = 0,
+      gc_budget = GC_MIN_BUDGET,
+      gc_count = 0,
+      -- Pure-RAM `S_tx` nursery
+      in_tx = false,
+      tx_slabs = grow (),
+      tx_slab_idx = 0,
+      tx_slab_pos = 0,
+      tx_los = grow (),
+      -- Pins & scratch
+      pin_slot = -1,
+      scratch8 = B.alloc_raw 8
+    ]
+    if (back.is_new) () then
+      memset((back.blk_ptr) 0, 0, BLK_SIZE)
+      write_super_slot(h, 0, 1, 0, 0, 1, 0, 0, 0, 0)
+      write_super_slot(h, 1, 1, 0, 0, 1, 0, 0, 0, 0)
+      (back.sync_super) ()
+      h.bs_loaded = true
+      h.bs_ckpt_ref = 0
+      h.bs_delta_ref = 0
+    else
+      let s0 = read_super_slot(h, 0)
+      let s1 = read_super_slot(h, 1)
+      if s0 == nil and s1 == nil then
+        (back.close) ()
+        @.error "immdb: corrupt superblock (both slots failed CRC)"
+      end
+      var cur = s0
+      var bak = s1
+      if s0 == nil or (s1 != nil and tx_cmp(s1.tx_lo, s1.tx_hi, s0.tx_lo, s0.tx_hi) > 0) then
+        cur = s1
+        bak = s0
+      end
+      h.tx_lo = cur.tx_lo
+      h.tx_hi = cur.tx_hi
+      h.catalog = cur.catalog
+      h.prev_catalog = if bak != nil then bak.catalog else cur.catalog end
+      h.nblocks = cur.nblocks
+      h.ckpt_ref = cur.ckpt_ref
+      h.ckpt_nblks = cur.ckpt_nblks
+      h.delta_ref = cur.delta_ref
+      if h.nblocks > (back.cap) () then (back.sync_cap) (h.nblocks) end
+    end
+    h.pin_slot = pin_acquire(h, h.catalog)
+    h
+  end
+
+  fun close_heap h =
+    if not ((h.back.is_closed) ()) then
+      if h.pin_slot >= 0 then
+        (h.back.lock_ex) ()
+        pin_release_slot(h, h.pin_slot)
+        h.pin_slot = -1
+        (h.back.unlock) ()
+      end
+      (h.back.close) ()
+    end
+  end
+
+  fun heap_stats h =
+    var live_blks = 0
+    var live_lines = 0
+    if not ((h.back.is_closed) ()) then
+      if not h.bs_loaded then
+        (h.back.lock_sh) ()
+        defer (h.back.unlock) ()
+        load_allocator_state h
+      end
+      var b = 1
+      for b < h.nblocks do
+        let lv = h.live_cnt[b]
+        if lv > 0 then
+          live_blks = live_blks + 1
+          live_lines = live_lines + lv
+        end
+        b = b + 1
+      end
+    end
+    [
+      tx_lo = h.tx_lo,
+      tx_hi = h.tx_hi,
+      catalog = h.catalog,
+      nblocks = h.nblocks,
+      cap_blocks = (h.back.cap) (),
+      live_blocks = live_blks,
+      free_blocks = if (h.back.is_closed) () then 0 else h.nblocks - 1 - live_blks end,
+      live_lines = live_lines,
+      gc_count = h.gc_count,
+      closed = (h.back.is_closed) (),
+      sync = (h.back.sync_mode) (),
+      kind = h.back.kind
+    ]
+  end
+
+  def
+    B = B
+    BLK_SIZE = BLK_SIZE
+    MAX_SMALL_BYTES = MAX_SMALL_BYTES
+    MAX_SMALL_SLOTS = MAX_SMALL_SLOTS
+    K_BYTES = K_BYTES
+    K_SLOTS = K_SLOTS
+    K_LOS_BYTES = K_LOS_BYTES
+    K_LOS_SLOTS = K_LOS_SLOTS
+    TAG_NIL = TAG_NIL
+    TAG_REF = TAG_REF
+    .is_mutable
+    .is_committed
+    .payload_off
+    .committed_ptr
+    .ref_ptr
+    .obj_hdr
+    .obj_payload_ptr
+    .tx_reset
+    .tx_alloc_bytes
+    .tx_alloc_slots_cap
+    .tx_alloc_slots_zero
+    .tx_cow_slots
+    .tx_cow_bytes
+    .pin_acquire
+    .pin_update
+    .pin_release_slot
+    .refresh
+    .commit_catalog
+    .maybe_auto_gc
+    .gc_sweep
+    .compact_heap
+    .open_heap
+    .close_heap
+    .heap_stats
+    .tx_cmp
+  end
+end

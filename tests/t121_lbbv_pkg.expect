@@ -1,0 +1,6 @@
+1. kit.uid & spec helpers ok
+2. kit.dispatch ok
+3. tree walk & compile (break/continue/const/policies) ok
+4. end-to-end peg -> tree + kit.spec ok
+5. lbbv.activity (handlers = opened vocab) ok
+done
