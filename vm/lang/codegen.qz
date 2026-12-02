@@ -912,22 +912,17 @@ fun emit_lang_codegen () = c.within do
     end
   end
 
+  -- A self tail call with overflow parameters: the 7 register parameters and the new overflow record (its
+  -- 8th argument, which the JIT keeps virtual) are moved into place, then the loop skips the arity check.
   static fun gen_over_tail(f: i32, nid: i32): void =
     let fp = fn_of f
     let np = nd nid
-    let l = L.kids[np.koff + 7]
-    let lp = nd l
-    let total = 7 + lp.n
-    var (arr i32 32) tv = zero
-    for i in range(0, total) do
-      let a = select(i < 7, L.kids[np.koff + i], L.kids[lp.koff + i - 7])
+    var (arr i32 8) tv = zero
+    for i in range(0, 8) do
       tv[i] = vtemp ()
-      store_v_expr(f, tv[i], a)
+      store_v_expr(f, tv[i], L.kids[np.koff + i])
     end
-    for i in range(0, total) do
-      let v = select(i < 7, fp.params[i], fp.overs[i - 7])
-      bc_v2v(f, var_dst v, tv[i])
-    end
+    for i in range(0, 8) do bc_v2v(f, var_dst (fp.params[i]), tv[i]) end
     if fp.sa_nopen > 0 then
       sa_exit(f, fp.sa_open[0])
       vbuf_pinl(BC_SCOPE_ENTER, i32 (fp.sa_open[0] * 2 + sa_tstack f))
@@ -1624,7 +1619,7 @@ fun emit_lang_codegen () = c.within do
         case(N_CALL):
           if np.tail != 0 and fp.over_lbl != 0 and np.n == 8 then
             let arg7 = L.kids[np.koff + 7]
-            if nd(arg7).k == N_ARR and nd(arg7).packed != u8 0 and nd(arg7).n == int (fp.overs.len) then
+            if nd(arg7).k == N_OBJ and nd(arg7).packed != u8 0 then
               gen_over_tail(f, nid); return
             end
           end

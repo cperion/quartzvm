@@ -45,43 +45,21 @@ fun store_fp_rep cx r off        = emit_store_rep_names cx 0 r off OPS_STORE_FP 
 fun store_field_rep cx dst r off = emit_store_rep_names cx dst r off OPS_SET_FIELD true
 fun store_ret_rep cx r idx       = emit_store_rep_names cx 0 r idx OPS_STORE_RET false
 
--- Single source-of-truth visitor over EVERY active `VVal` in `JitState`.
+-- Single source-of-truth visitors over active `VVal`s in `JitState` (backed by `JIT_SPEC.visit_vvals`).
+fun jit_vval_env () = c.within do [
+  NREGS = NREGS, REG_T0 = REG_T0, MAX_VOBJS = MAX_VOBJS, INLOC = INLOC,
+  VVal = VVal, IFrame = IFrame, js_nloc = js_nloc, proto_nloc = proto_nloc
+] end
+
 fun each_vval js fn = c.within do
-  for i in range(0, int NREGS) do fn (ref (js.v[i])) end
-  fn (ref (js.clo))
-  for i in range(0, js_nloc js) do fn (ref (js.loc[i])) end
-  if js.last_nrets >= i8 2 then
-    for j in range(1, int (js.last_nrets)) do fn (ref (js.ret[j])) end
-  end
-  if js.nvobjs != u8 0 then
-    for v in range(0, MAX_VOBJS) do
-      if js.vobjs[v].used != u8 0 then
-        for i in range(0, int (js.vobjs[v].n)) do fn (ref (js.vobjs[v].el[i])) end
-      end
-    end
-  end
-  for fi in range(0, int (js.idepth)) do
-    let fr = ref (js.istack[fi])
-    fn (ref (fr.clo))
-    for k in range(0, 8) do fn (ref (fr.saved[k])) end
-    for l in range(0, proto_nloc(fr.proto, INLOC)) do fn (ref (fr.loc[l])) end
-  end
+  JIT_SPEC.visit_vvals js (jit_vval_env ()) [ const_ptr = false, include_vobjs = true, v_limit = "all", skip_entry_loc = false ] fn
 end
 
 -- Visitor over non-`vobjs` `VVal` roots (used by `sweep_vobjs` / `vobj_compact`).
 fun each_vobj_root js fn = c.within do
-  for i in range(0, int NREGS) do if js.v[i].loc == u8 LOC_VOBJ then fn (ref (js.v[i])) end end
-  if js.clo.loc == u8 LOC_VOBJ then fn (ref (js.clo)) end
-  for i in range(0, js_nloc js) do if js.loc[i].loc == u8 LOC_VOBJ then fn (ref (js.loc[i])) end end
-  if js.last_nrets >= i8 2 then
-    for j in range(1, int (js.last_nrets)) do if js.ret[j].loc == u8 LOC_VOBJ then fn (ref (js.ret[j])) end end
-  end
-  for fi in range(0, int (js.idepth)) do
-    let fr = ref (js.istack[fi])
-    if fr.clo.loc == u8 LOC_VOBJ then fn (ref (fr.clo)) end
-    for k in range(0, 8) do if fr.saved[k].loc == u8 LOC_VOBJ then fn (ref (fr.saved[k])) end end
-    for l in range(0, proto_nloc(fr.proto, INLOC)) do if fr.loc[l].loc == u8 LOC_VOBJ then fn (ref (fr.loc[l])) end end
-  end
+  JIT_SPEC.visit_vvals js (jit_vval_env ()) [ const_ptr = false, include_vobjs = false, v_limit = "all", skip_entry_loc = false ] (fun (vp) do
+    if vp.loc == u8 LOC_VOBJ then fn vp end
+  end)
 end
 
 fun need_tag(cx, idx, pin) = c.within do
@@ -101,7 +79,7 @@ end
 
 fun emit_state () = c.within do
   use [
-    store_fp_rep = store_fp_rep, store_field_rep = store_field_rep, store_ret_rep = store_ret_rep,
+    store_field_rep = store_field_rep, store_ret_rep = store_ret_rep,
     each_vval = each_vval, each_vobj_root = each_vobj_root,
     need_tag = need_tag, operand_meta = operand_meta,
     kind_in = kind_in,
@@ -142,6 +120,13 @@ fun emit_state () = c.within do
   end
   inline static fun v_vlist(vid: u32): VVal =
     v_vobj(vid, TG_GROW)
+  end
+  inline static fun v_vtable(vid: u32): VVal =
+    v_vobj(vid, TG_TABLE)
+  end
+  inline static fun vobj_mat_fact(vc: ptr (const VObj)): Fact =
+    select(vc.kind == u8 VK_LIST, fk_shape(TG_GROW, u32 GK_VAL),
+           select(vc.kind == u8 VK_OBJ, fk_shape(TG_TABLE, vc.aux), fk_clo (vc.aux)))
   end
   inline static fun v_reg(r: int, f: Fact): VVal =
     VVal [ loc = u8 LOC_REG, reg = u8 r, fp_slot = u8 0, flags = u8 0, _pad = u32 0, fact = f, kval = u64 0 ]
@@ -221,12 +206,26 @@ fun emit_state () = c.within do
         if js.vobjs[v].n > u8 MAX_VOBJ_SLOTS then
           fprintf(stderr, "verify_js(%s): vobjs[%d].n=%u > MAX_VOBJ_SLOTS\n", where, v, u32 (js.vobjs[v].n)); exit 3
         end
+        if js.vobjs[v].kind == u8 VK_OBJ and u32 (js.vobjs[v].n) != shape_nfields (js.vobjs[v].aux) then
+          fprintf(stderr, "verify_js(%s): VK_OBJ[%d] n=%u != shape_nfields=%u\n", where, v, u32 (js.vobjs[v].n), shape_nfields (js.vobjs[v].aux)); exit 3
+        end
+        for k in range(0, int (js.vobjs[v].n)) do
+          let el = ref (js.vobjs[v].el[k])
+          if (el.loc == u8 LOC_REG or el.loc == u8 LOC_VVIEW) and int (el.reg) >= 8 then
+            fprintf(stderr, "verify_js(%s): vobjs[%d].el[%d] holds temp reg %u\n", where, v, k, u32 (el.reg)); exit 3
+          end
+        end
       end
     end
     if live_vobj_cnt != js.nvobjs then
       fprintf(stderr, "verify_js(%s): nvobjs=%u != used=%u\n", where, u32 (js.nvobjs), u32 live_vobj_cnt); exit 3
     end
     let ext = u32 (js.bias) + u32 (js.proto.nlocals) + u32 (js.vspill)
+    if js.entry == u8 0 and u32 (js.fp_hwm) < ext then
+      c.call_list(fprintf, [ stderr, "verify_js(%s): fp_hwm=%u < extent=%u (%s pc=%u bias=%u nl=%u vspill=%u)\n",
+              where, u32 (js.fp_hwm), ext, js.proto.name, js.pc, u32 (js.bias), u32 (js.proto.nlocals), u32 (js.vspill) ])
+      exit 3
+    end
     each_vval js (fun (vp) do
       if vval_uses_reg vp != 0 then
         let r = int (vp.reg)
@@ -274,7 +273,7 @@ fun emit_state () = c.within do
     var Fact res = fk_any ()
     switch (int (v.loc)):
       case(LOC_CONST) do res = fk_typed (val_tag (v.kval)) end
-      case(LOC_VOBJ)  do res = fk_typed (int (v.fact.tag)) end
+      case(LOC_VOBJ)  do res = vobj_mat_fact (ref (js.vobjs[int (v.reg)])) end
       case(LOC_VVIEW, LOC_REG, LOC_FP, LOC_RET) do res = v.fact end
       default do nil end
     end
@@ -384,29 +383,90 @@ fun emit_state () = c.within do
     nil
   end
 
+  static fun fp_ensure_init(cx: ptr Ctx, upto: u32): void =
+    let js = cx.js
+    if js.entry != u8 0 then return end
+    if u32 (js.fp_hwm) < upto then
+      touch_state cx
+      for k in range(u32 (js.fp_hwm), upto) do
+        tAK UOP_STORE_FP_IMM (lit(u64, "8ull") * u64 k) V_NIL
+      end
+      js.fp_hwm = u8 upto
+    end
+  end
+
+  static fun fp_note_write(cx: ptr Ctx, slot: u32): void =
+    let js = cx.js
+    if js.entry != u8 0 then return end
+    if slot > u32 (js.fp_hwm) then fp_ensure_init(cx, slot) end
+    if slot == u32 (js.fp_hwm) then js.fp_hwm = u8 (slot + u32 1) end
+  end
+
+  static fun fp_clamp_hwm(js: ptr JitState): void =
+    if js.entry == u8 0 and js.proto != null and u32 (js.fp_hwm) > extent js then
+      js.fp_hwm = u8 (extent js)
+    end
+  end
+
+  static fun fp_check_extent(js: ptr JitState, where: cstr): void =
+    if js.entry == u8 0 and js.proto != null and u32 (js.fp_hwm) < extent js then
+      c.call_list(fprintf, [ stderr, "fp_check_extent(%s): fp_hwm=%u < extent=%u (%s pc=%u bias=%u nl=%u vspill=%u)\n",
+              where, u32 (js.fp_hwm), extent js, js.proto.name, js.pc, u32 (js.bias), u32 (js.proto.nlocals), u32 (js.vspill) ])
+      exit 3
+    end
+  end
+
+  fun store_fp_slot cx r slot = c.within do
+    let s = u32 slot
+    fp_note_write(cx, s)
+    store_fp_rep cx r (lit(u64, "8ull") * u64 s)
+  end
+
+  fun store_fp_imm_slot cx slot kv = c.within do
+    let s = u32 slot
+    touch_state cx
+    fp_note_write(cx, s)
+    tAK UOP_STORE_FP_IMM (lit(u64, "8ull") * u64 s) kv
+  end
+
   use [
     clear_sloc = clear_sloc, init_frame_locals = init_frame_locals,
     vfact = vfact, vtag = vtag, clear_fresh = clear_fresh,
     clear_vrets = clear_vrets, scrub_vrets = scrub_vrets,
     livemask = livemask, rawmask = rawmask, fbusy = fbusy, live_stk_mask = live_stk_mask,
-    extent = extent, fpoff = fpoff, push_slot = push_slot, pop_slot = pop_slot
+    extent = extent, fpoff = fpoff, push_slot = push_slot, pop_slot = pop_slot,
+    store_fp_slot = store_fp_slot, store_fp_imm_slot = store_fp_imm_slot
   ]
 
-  static fun spill_used_mask(js: ptr JitState, out_max: ptr int): u64 =
-    let base = int (js.bias) + int (js.proto.nlocals)
+  static fun spill_used_mask_from(js: ptr JitState, min_slot: u32, out_max: ptr int): u64 =
     var int max_sl = -1
     var u64 used = u64 0
     each_vval js (fun (vp) do
       if vp.loc == u8 LOC_FP or vp.loc == u8 LOC_VVIEW then
-        let sv = int (vp.fp_slot)
-        if sv >= base then
-          if sv > max_sl then max_sl = sv end
-          if sv - base < 64 then used = used | (lit(u64, "1ull") << u32 (sv - base)) end
+        let sv = u32 (vp.fp_slot)
+        if sv >= min_slot then
+          if int sv > max_sl then max_sl = int sv end
+          if sv - min_slot < u32 64 then used = used | (lit(u64, "1ull") << (sv - min_slot)) end
         end
       end
     end)
     if out_max != null then out_max[0] = max_sl end
     used
+  end
+
+  static fun spill_used_mask(js: ptr JitState, out_max: ptr int): u64 =
+    spill_used_mask_from(js, u32 (js.bias) + u32 (js.proto.nlocals), out_max)
+  end
+
+  static fun find_free_spill_slot(js: ptr JitState, min_slot: u32, max_excl: u32): int =
+    if max_excl <= min_slot then return -1 end
+    let used = spill_used_mask_from(js, min_slot, null)
+    for k in range(min_slot, max_excl) do
+      if k < min_slot + u32 64 and (used & (lit(u64, "1ull") << (k - min_slot))) == u64 0 then
+        return int k
+      end
+    end
+    -1
   end
 
   static fun rewind_spill(js: ptr JitState): void =
@@ -415,19 +475,29 @@ fun emit_state () = c.within do
       var int max_sl = -1
       void (spill_used_mask(js, ref max_sl))
       js.vspill = select(max_sl >= base, u8 (max_sl - base + 1), u8 0)
+      fp_clamp_hwm js
     end
   end
 
   static fun alloc_spill_slot(js: ptr JitState): u8 =
     let base = u32 (js.bias) + u32 (js.proto.nlocals)
-    let used = spill_used_mask(js, null)
-    var u32 bslot = extent js
-    for k in range(base, extent js) do
-      if k < base + u32 64 and (used & (lit(u64, "1ull") << (k - base))) == u64 0 then bslot = k; break () end
+    let ext = extent js
+    -- In an inlined frame, slots between the caller frame's end and this frame's base held what was passed in
+    -- (spilled arguments, a virtual closure's upvalues); every value there is a tracked VVal, so a free one is
+    -- reusable. A curried self-loop then spills its next first group into the slots of the closure it replaces.
+    if js.idepth > u8 0 then
+      let cf = ref (js.istack[int (js.idepth) - 1])
+      let lo = u32 (cf.bias) + u32 (cf.proto.nlocals)
+      if lo < u32 (js.bias) then
+        let fl = find_free_spill_slot(js, lo, u32 (js.bias))
+        if fl >= 0 then return u8 fl end
+      end
     end
-    if bslot >= u32 255 then fatal "spill slot overflow" end
-    if bslot == extent js then js.vspill = js.vspill + u8 1 end
-    u8 bslot
+    let f = find_free_spill_slot(js, base, ext)
+    if f >= 0 then return u8 f end
+    if ext >= u32 255 then fatal "spill slot overflow" end
+    js.vspill = js.vspill + u8 1
+    u8 ext
   end
 
   static fun vobj_live_mask(js: ptr JitState): u8 =
@@ -626,7 +696,7 @@ fun emit_state () = c.within do
     end
     materialize_view_reg(cx, p)
     let sl = alloc_spill_slot js
-    store_fp_rep cx p (lit(u64, "8ull") * u64 (u32 sl))
+    store_fp_slot cx p (u32 sl)
     each_vval js (fun (vp) do
       if vp.loc == u8 LOC_REG and int (vp.reg) == p then
         vp[0] = v_fp(sl, select(jit_nofacts != 0, fk_any (), vp.fact))
@@ -751,11 +821,10 @@ fun emit_state () = c.within do
   end
 
   -- Compact any `LOC_FP` / `LOC_VVIEW` spill slots stranded at or above `floor_ext`.
-  static fun compact_spills(cx: ptr Ctx, floor_ext: u32): void =
+  static fun compact_spills_into(cx: ptr Ctx, min_slot: u32, floor_ext: u32): void =
     let js = cx.js
     sweep_vobjs js
     rewind_spill js
-    if extent js <= floor_ext then return end
     var int scratch = -1
     for r in down(int NREGS, 0) do
       if js.phys[r].refs == u8 0 then scratch = r; break () end
@@ -764,18 +833,21 @@ fun emit_state () = c.within do
       var int hi_sl = -1
       each_vval js (fun (vp) do
         if (vp.loc == u8 LOC_FP or vp.loc == u8 LOC_VVIEW) and u32 (vp.fp_slot) >= floor_ext then
-          if hi_sl < 0 or int (vp.fp_slot) < hi_sl then hi_sl = int (vp.fp_slot) end
+          if int (vp.fp_slot) > hi_sl then hi_sl = int (vp.fp_slot) end
         end
       end)
       if hi_sl < 0 then break () end
-      let new_sl = alloc_spill_slot js
-      if int new_sl >= hi_sl then break () end
+      let free_sl = find_free_spill_slot(js, min_slot, u32 hi_sl)
+      if free_sl < 0 then break () end
+      let new_sl = u8 free_sl
       touch_state cx
+      fp_note_write(cx, u32 new_sl)
       if scratch >= 0 then
         tA (U1 UOP_LOAD_FP scratch) (lit(u64, "8ull") * u64 (u32 hi_sl))
         tA (U1 UOP_STORE_FP scratch) (lit(u64, "8ull") * u64 (u32 new_sl))
       else
-        let save_off = lit(u64, "8ull") * u64 (extent js)
+        let sc_slot = select(u32 (js.fp_hwm) > extent js, u32 (js.fp_hwm), extent js)
+        let save_off = lit(u64, "8ull") * u64 sc_slot
         tA (U1 UOP_STORE_FP 10) save_off
         tA (U1 UOP_LOAD_FP 10) (lit(u64, "8ull") * u64 (u32 hi_sl))
         tA (U1 UOP_STORE_FP 10) (lit(u64, "8ull") * u64 (u32 new_sl))
@@ -786,6 +858,11 @@ fun emit_state () = c.within do
       end)
       rewind_spill js
     end
+  end
+
+  static fun compact_spills(cx: ptr Ctx, floor_ext: u32): void =
+    let js = cx.js
+    compact_spills_into(cx, u32 (js.bias) + u32 (js.proto.nlocals), floor_ext)
   end
 
   -- ── Constant / FP / VObj / VRet Materialization ─────────────────────────────
@@ -856,7 +933,7 @@ fun emit_state () = c.within do
     materialize_const_into_reg(cx, d, v, 1, ref (js.v[idx]))
   end
 
-  static fun vobj_alloc(js: ptr JitState, kind: u8, pid: u16, n: u8, stk: int): int =
+  static fun vobj_alloc(js: ptr JitState, kind: u8, aux: u32, n: u8, stk: int): int =
     if jit_nofacts != 0 or n > u8 MAX_VOBJ_SLOTS then return -1 end
     var int id = -1
     for i in range(0, MAX_VOBJS) do if js.vobjs[i].used == u8 0 then id = i; break () end end
@@ -866,10 +943,33 @@ fun emit_state () = c.within do
     end
     if id < 0 then return -1 end
     let vc = ref (js.vobjs[id]); memset(vc, 0, sizeof VObj)
-    vc.proto_id = pid; vc.n = n; vc.used = u8 1; vc.kind = kind; vc.stk = u8 stk
+    vc.aux = aux; vc.n = n; vc.used = u8 1; vc.kind = kind; vc.stk = u8 stk
     js.nvobjs = js.nvobjs + u8 1
     g_jit.st.vobj_new = g_jit.st.vobj_new + u64 1
     id
+  end
+
+  static fun vobj_reaches(js: ptr (const JitState), root_vid: int, target_vid: int): int =
+    if root_vid < 0 or root_vid >= MAX_VOBJS then return 0 end
+    if root_vid == target_vid then return 1 end
+    var u8 m = u8 (u32 1 << root_vid)
+    var int changed = 1
+    for step in range(0, MAX_VOBJS) do
+      if changed == 0 then break () end
+      changed = 0
+      for v in range(0, MAX_VOBJS) do
+        if (u32 m & (u32 1 << v)) == u32 0 or js.vobjs[v].used == u8 0 then continue () end
+        for k in range(0, int (js.vobjs[v].n)) do
+          if js.vobjs[v].el[k].loc == u8 LOC_VOBJ then
+            let cid = int (js.vobjs[v].el[k].reg)
+            if cid == target_vid then return 1 end
+            let bit = u8 (u32 1 << cid)
+            if (m & bit) == u8 0 then m = m | bit; changed = 1 end
+          end
+        end
+      end
+    end
+    0
   end
 
   fun vobj_max_vlist_len js = c.within do
@@ -882,10 +982,6 @@ fun emit_state () = c.within do
       end
     end
     m
-  end
-
-  fun vobj_mat_fact vc = c.within do
-    select(vc.kind == u8 VK_LIST, fk_shape(TG_GROW, u32 GK_VAL), fk_clo (u32 (vc.proto_id)))
   end
 
   static fun box_phys_reg(cx: ptr Ctx, p: int): void =
@@ -904,12 +1000,12 @@ fun emit_state () = c.within do
   -- Every leaf `VObj` is materialized directly into `JitState` so `each_vval` and
   -- `alloc_spill_slot` always own 100% of live state.
 
-  -- Populate all upvalues of heap closure in GPR `p` from leaf `js.vobjs[id].el[]`.
-  fun fill_vclo_upvs(cx, p, id) = c.within do
-    let js = cx.js; let nupv = int (js.vobjs[id].n)
-    for k in range(0, nupv) do
+  -- Populate inline `Val` slots (`ObjClosure.upv` or `ObjTable.slot`) in GPR `p` from leaf `js.vobjs[id].el[]`.
+  fun fill_vobj_slots(cx, p, id, base_off) = c.within do
+    let js = cx.js; let nsl = int (js.vobjs[id].n); let bo = base_off
+    for k in range(0, nsl) do
       let u = js.vobjs[id].el[k]
-      let off = u64 (offsetof (ObjClosure.upv)) + lit(u64, "8ull") * u64 k
+      let off = bo + lit(u64, "8ull") * u64 k
       if u.loc == u8 LOC_CONST then
         if u.kval != V_NIL then tAK (U1 UOP_SET_FIELD_K p) off (u.kval) end
       else if u.loc == u8 LOC_REG then
@@ -921,10 +1017,14 @@ fun emit_state () = c.within do
     nil
   end
 
+  fun fill_vclo_upvs(cx, p, id) = fill_vobj_slots(cx, p, id, u64 (offsetof (ObjClosure.upv)))
+
   static fun materialize_leaf_vobj(cx: ptr Ctx, id: u32, pref_d: int, pin_mask: u32): void =
     let js = cx.js
     if js.vobjs[id].used == u8 0 then return end
-    let is_list = int (js.vobjs[id].kind == u8 VK_LIST)
+    let kind = js.vobjs[id].kind
+    let is_list = int (kind == u8 VK_LIST)
+    let is_obj_v = int (kind == u8 VK_OBJ)
     let mf = vobj_mat_fact (ref (js.vobjs[id]))
     let nupv = int (js.vobjs[id].n)
 
@@ -953,12 +1053,16 @@ fun emit_state () = c.within do
     touch_state cx
     if is_list != 0 then
       tGC (U1 UOP_ALLOC_GROW p) js (u64 GK_VAL) 0
+    else if is_obj_v != 0 then
+      let sk = js.vobjs[id].stk
+      let uop = select(sk == u8 1, UOP_ALLOC_TABLE_S0, select(sk == u8 2, UOP_ALLOC_TABLE_S1, UOP_ALLOC_TABLE))
+      tGC (U1 uop p) js 0 0
     else
-      let q = g_prog.protos[js.vobjs[id].proto_id]
+      let q = g_prog.protos[js.vobjs[id].aux]
       let sk = js.vobjs[id].stk
       let uop = select(sk == u8 1, UOP_ALLOC_CLOSURE_S0, select(sk == u8 2, UOP_ALLOC_CLOSURE_S1, UOP_ALLOC_CLOSURE))
       tGC (U1 uop p) js (uintptr q) (u64 (q.nupv))
-    end
+    end end
     -- Mark newly allocated `p` as a live `REP_PTR` AFTER `ALLOC_*` so subsequent `GROW_PUSH_VAL*` GCs root it.
     js.phys[p] = PhysReg [ rep = u8 REP_PTR, refs = u8 1, sloc = u8 0, _pad = u8 0 ]
     g_jit.st.vobj_mat = g_jit.st.vobj_mat + u64 1
@@ -978,9 +1082,13 @@ fun emit_state () = c.within do
           tGC (U1 UOP_GROW_PUSH_VAL_K p) js V_NIL 0
         end end end
       end
+    else if is_obj_v != 0 then
+      let sh = js.vobjs[id].aux
+      if sh != u32 0 then tA (U1 UOP_SET_SHAPE p) (u64 sh) end
+      fill_vobj_slots(cx, p, id, u64 (offsetof (ObjTable.slot)))
     else
       fill_vclo_upvs(cx, p, id)
-    end
+    end end
 
     -- Release temporary reservation and free `vobjs[id]` slot before attaching real `VVal` references.
     js.phys[p].refs = u8 0
@@ -1008,7 +1116,7 @@ fun emit_state () = c.within do
     end
     for l in range(0, js_nloc js) do
       if js.loc[l].loc == u8 LOC_VOBJ and u32 (js.loc[l].reg) == id then
-        store_fp_rep cx p (fpoff(js, u32 l))
+        store_fp_slot cx p (u32 (js.bias) + u32 l)
         vval_set(js, ref (js.loc[l]), v_fp(u8 (u32 (js.bias) + u32 l), mf))
       end
     end
@@ -1017,7 +1125,7 @@ fun emit_state () = c.within do
     fun ensure_mat_sp () =
       if mat_sp < 0 then
         mat_sp = int (alloc_spill_slot js)
-        store_fp_rep cx p (lit(u64, "8ull") * u64 (u32 mat_sp))
+        store_fp_slot cx p (u32 mat_sp)
       end
     end
     if js.clo.loc == u8 LOC_VOBJ and u32 (js.clo.reg) == id then
@@ -1030,7 +1138,7 @@ fun emit_state () = c.within do
       end
       for l in range(0, proto_nloc(fr.proto, INLOC)) do
         if fr.loc[l].loc == u8 LOC_VOBJ and u32 (fr.loc[l].reg) == id then
-          store_fp_rep cx p (lit(u64, "8ull") * u64 (u32 (fr.bias) + u32 l))
+          store_fp_slot cx p (u32 (fr.bias) + u32 l)
           vval_set(js, ref (fr.loc[l]), v_fp(u8 (u32 (fr.bias) + u32 l), mf))
         end
       end
@@ -1141,7 +1249,7 @@ fun emit_state () = c.within do
         end
         if pick < 0 then fatal "cyclic VObj graph" end
         let mf = vobj_mat_fact (ref (js.vobjs[pick]))
-        let q = g_prog.protos[js.vobjs[pick].proto_id]
+        let q = g_prog.protos[js.vobjs[pick].aux]
         let p = alloc_bank_gpr(cx, -1, 0, pin_mask)
         touch_state cx
         tGC (U1 UOP_ALLOC_CLOSURE p) js (uintptr q) (u64 (q.nupv))
@@ -1150,7 +1258,7 @@ fun emit_state () = c.within do
         var int sl = -1
         for l in range(0, js_nloc js) do
           if js.loc[l].loc == u8 LOC_VOBJ and int (js.loc[l].reg) == pick then
-            store_fp_rep cx p (fpoff(js, u32 l))
+            store_fp_slot cx p (u32 (js.bias) + u32 l)
             let lsl = u8 (u32 (js.bias) + u32 l)
             vval_set(js, ref (js.loc[l]), v_fp(lsl, mf))
             if sl < 0 then sl = int lsl end
@@ -1161,7 +1269,7 @@ fun emit_state () = c.within do
           for l in range(0, proto_nloc(fr.proto, INLOC)) do
             if fr.loc[l].loc == u8 LOC_VOBJ and int (fr.loc[l].reg) == pick then
               let lsl = u8 (u32 (fr.bias) + u32 l)
-              store_fp_rep cx p (lit(u64, "8ull") * u64 (u32 lsl))
+              store_fp_slot cx p (u32 lsl)
               vval_set(js, ref (fr.loc[l]), v_fp(lsl, mf))
               if sl < 0 then sl = int lsl end
             end
@@ -1169,7 +1277,7 @@ fun emit_state () = c.within do
         end
         if sl < 0 then
           sl = int (alloc_spill_slot js)
-          store_fp_rep cx p (lit(u64, "8ull") * u64 (u32 sl))
+          store_fp_slot cx p (u32 sl)
         end
         js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
         each_vval js (fun (vp) do
@@ -1354,8 +1462,14 @@ fun emit_state () = c.within do
     if v.loc == u8 LOC_VVIEW then materialize_view_reg(cx, int (v.reg)) end
     let p = int (js.v[idx].reg); let f = js.v[idx].fact
     if p < 8 then return v_reg(p, f) end
+    let want_f = int (jit_nofacts == 0 and js.phys[p].rep == u8 REP_F)
+    let d = pick_free_bank_gpr(js, -1, want_f, u32 1 << p)
+    if d >= 0 then
+      copy_phys_reg(cx, d, p)
+      return v_reg(d, f)
+    end
     let sl = alloc_spill_slot js
-    store_fp_rep cx p (lit(u64, "8ull") * u64 (u32 sl))
+    store_fp_slot cx p (u32 sl)
     v_fp(sl, select(jit_nofacts != 0, fk_any (), f))
   end
 
@@ -1452,16 +1566,14 @@ fun emit_state () = c.within do
     end
     let sv = js.v[src_idx]
     if jit_nofacts == 0 and sv.loc == u8 LOC_VOBJ and loc_idx < NLOC then
-      touch_state cx
-      tAK UOP_STORE_FP_IMM (fpoff(js, u32 loc_idx)) V_NIL
+      store_fp_imm_slot cx (u32 (js.bias) + u32 loc_idx) V_NIL
       vval_set(js, ref (js.loc[loc_idx]), sv)
       if do_pop != 0 then pop_slot js end
       return
     end
     if sv.loc == u8 LOC_CONST then
       let kv = sv.kval
-      touch_state cx
-      tAK UOP_STORE_FP_IMM (fpoff(js, u32 loc_idx)) kv
+      store_fp_imm_slot cx (u32 (js.bias) + u32 loc_idx) kv
       if loc_idx < NLOC then
         let sl = u8 (u32 (js.bias) + u32 loc_idx)
         vval_set(js, ref (js.loc[loc_idx]), select(jit_nofacts == 0, v_const kv, v_fp(sl, fk_any ())))
@@ -1477,10 +1589,11 @@ fun emit_state () = c.within do
     let cur_v = js.v[src_idx]
     if cur_v.loc == u8 LOC_VVIEW then
       touch_state cx
+      fp_note_write(cx, u32 (js.bias) + u32 loc_idx)
       tA (U1 UOP_STORE_FP ps) (fpoff(js, u32 loc_idx))
       if loc_idx < NLOC then vval_set(js, ref (js.loc[loc_idx]), v_vview(255, cur_v.fp_slot, cur_v.fact.aux)) end
     else
-      store_fp_rep cx ps (fpoff(js, u32 loc_idx))
+      store_fp_slot cx ps (u32 (js.bias) + u32 loc_idx)
       if loc_idx < NLOC then
         let sl = u8 (u32 (js.bias) + u32 loc_idx)
         vval_set(js, ref (js.loc[loc_idx]), v_fp(sl, select(jit_nofacts != 0, fk_any (), cur_v.fact)))
@@ -1665,8 +1778,8 @@ fun emit_state () = c.within do
     if (v.fact.kind == u8 FK_SHAPE or v.loc == u8 LOC_VVIEW) and int (v.fact.tag) == tag_const then
       out_aux[0] = v.fact.aux; return 1
     end
-    if v.loc == u8 LOC_VOBJ and int (v.fact.tag) == tag_const and tag_const == TG_GROW then
-      out_aux[0] = u32 GK_VAL; return 1
+    if v.loc == u8 LOC_VOBJ and int (v.fact.tag) == tag_const then
+      out_aux[0] = select(tag_const == TG_GROW, u32 GK_VAL, js.vobjs[int (v.reg)].aux); return 1
     end
     if v.loc == u8 LOC_CONST and val_tag (v.kval) == tag_const then
       let o = as_hdr (v.kval)

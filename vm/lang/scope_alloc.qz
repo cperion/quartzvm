@@ -428,10 +428,12 @@ fun emit_lang_scope_alloc () = c.within do
               sa_walk_kids nid; return
             end
             if np.sa_tc == u8 0 and rty == SAK_STR then
-              let no_esc_recv = int (strcmp(mn, "put") == 0 or strcmp(mn, "byte") == 0 or strcmp(mn, "slice") == 0 or
-                strcmp(mn, "clear") == 0 or strcmp(mn, "find") == 0 or strcmp(mn, "find_from") == 0 or
-                strcmp(mn, "starts_with") == 0 or strcmp(mn, "ends_with") == 0 or strcmp(mn, "hash") == 0 or
-                strcmp(mn, "to_int") == 0 or strcmp(mn, "cstr") == 0 or strcmp(mn, "pop") == 0)
+              let no_esc_recv = int (
+                (np.n == 1 and (strcmp(mn, "clear") == 0 or strcmp(mn, "hash") == 0 or strcmp(mn, "to_int") == 0 or strcmp(mn, "pop") == 0)) or
+                (np.n == 2 and (strcmp(mn, "put") == 0 or strcmp(mn, "byte") == 0 or strcmp(mn, "starts_with") == 0 or strcmp(mn, "ends_with") == 0 or strcmp(mn, "cstr") == 0)) or
+                ((np.n == 2 or np.n == 3) and strcmp(mn, "find") == 0) or
+                (np.n == 3 and strcmp(mn, "find_from") == 0) or
+                (np.n == 4 and strcmp(mn, "slice") == 0))
               if no_esc_recv != 0 then
                 let str_args_ok = int (strcmp(mn, "put") == 0 or strcmp(mn, "slice") == 0 or strcmp(mn, "find") == 0 or
                   strcmp(mn, "find_from") == 0 or strcmp(mn, "starts_with") == 0 or strcmp(mn, "ends_with") == 0)
@@ -443,7 +445,7 @@ fun emit_lang_scope_alloc () = c.within do
               end
             end
             if np.sa_tc == u8 0 and rty == SAK_GROW then
-              if strcmp(mn, "push") == 0 or strcmp(mn, "pop") == 0 or strcmp(mn, "clear") == 0 then
+              if (np.n == 2 and strcmp(mn, "push") == 0) or (np.n == 1 and (strcmp(mn, "pop") == 0 or strcmp(mn, "clear") == 0)) then
                 for i in range(1, np.n) do sa_esc(L.kids[np.koff + i]) end
                 sa_walk_kids nid; return
               end

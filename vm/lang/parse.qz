@@ -642,11 +642,9 @@ fun emit_lang_parse () = c.within do
         rec_err(nd(cid).span, nd(cid).line, DK_ARITY, "'%s' takes %d arguments, given %d", nm, total, nd(cid).n)
         arity_hole_replace cid; return
       end
-      let l = mk(N_ARR, nd(cid).line); nd(l).packed = 1; nd(l).n = nover
-      let lkoff = alloc_kids nover; nd(l).koff = lkoff
       let ckoff = nd(cid).koff
-      for i in range(0, nover) do L.kids[lkoff + i] = L.kids[ckoff + 7 + i] end
-      L.kids[ckoff + 7] = l; nd(cid).n = 8; nd(cid).packed = 1
+      let rec = over_chunk(ckoff + i32 7, 0, nover, 0, nover, nd(cid).line)
+      L.kids[ckoff + 7] = rec; nd(cid).n = 8; nd(cid).packed = 1
       return
     end
     if fn_of(p).vararg != 0 and nd(cid).packed == 0 then
@@ -1925,9 +1923,45 @@ fun emit_lang_parse () = c.within do
     no:push (fp.params[7])
     for i in range(i32 0, fp.overs.len) do no:push (fp.overs[i]) end
     fp.overs = no
-    fp.params[7] = bind_var(hidden_name "over", V_LOCAL)
+    let ov = bind_var(hidden_name "over", V_LOCAL)
+    fp.params[7] = ov
+    for i in range(i32 0, no.len) do
+      vr(no[i]).ovar = ov; vr(no[i]).oidx = int i + 1
+    end
   end
 
+  -- The overflow record for values `src + base ..` (`over_place` in ctx.qz gives the layout).
+  static fun over_chunk(src: i32, base: int, rem: int, lvl: int, nover: int, line: int): i32 =
+    let cap = select(lvl == 0, 7, 8)
+    let more = int (rem > cap)
+    let nvals = select(more != 0, cap - 1, rem)
+    let nf = nvals + int (lvl == 0) + more
+    let o = mk(N_OBJ, line); nd(o).n = nf; nd(o).packed = u8 1
+    let okoff = alloc_kids nf; nd(o).koff = okoff
+    let onoff = alloc_names nf; nd(o).noff = onoff
+    var int j = 0
+    if lvl == 0 then
+      L.names[onoff] = str_intern "_n"
+      let kn = mk(N_INT, line); nd(kn).i = i64 nover; L.kids[okoff] = kn
+      j = 1
+    end
+    var (arr char 8) fb = zero
+    for i in range(0, nvals) do
+      snprintf(fb, 8, "_%d", i)
+      L.names[onoff + j] = str_intern fb
+      L.kids[okoff + j] = L.kids[src + i32 (base + i)]
+      j = j + 1
+    end
+    if more != 0 then
+      L.names[onoff + j] = str_intern "_r"
+      let rest = over_chunk(src, base + nvals, rem - nvals, lvl + 1, nover, line)
+      L.kids[okoff + j] = rest
+    end
+    o
+  end
+
+  -- The callee's side of overflow parameters: `over` must be the record for exactly `nover` values; the
+  -- parameters themselves are read in place (`over._r.._k`, see `over_ref`), so nothing is unpacked into locals.
   static fun over_prologue(f: i32, line: int): void =
     let fp = fn_of f
     let nover = int (fp.overs.len)
@@ -1936,8 +1970,6 @@ fun emit_lang_parse () = c.within do
     let nm = select(fp.self != NO_ID, cstr (vr(fp.self).name), cstr (fp.name))
     var (arr char 160) msg = zero
     snprintf(msg, 160, "wrong number of arguments to %s (expected %d)", nm, 7 + nover)
-    let ln = mk(N_GETF, line); let rln = mk(N_VAR, line); nd(rln).vr = lv; nd(ln).a = rln; snprintf(nd(ln).name, 48, "len")
-    let k = mk(N_INT, line); nd(k).i = i64 nover
     let ms = mk(N_STR, line); nd(ms).str = str_intern msg; nd(ms).slen = u32 (strlen msg)
     let err = mk(N_CALL, line)
     let eh = mk(N_GETF, line); nd(eh).a = mk(N_META_ROOT, line); snprintf(nd(eh).name, 48, "error")
@@ -1945,35 +1977,41 @@ fun emit_lang_parse () = c.within do
     let ekoff = alloc_kids 1; nd(err).koff = ekoff; L.kids[ekoff] = ms
     let then_ = mk(N_SEQ, line); nd(then_).n = 1
     let tkoff = alloc_kids 1; nd(then_).koff = tkoff; L.kids[tkoff] = err
+    -- not (over is table) or over._n != nover
     let isl = mk(N_IS, line)
     let ris = mk(N_VAR, line); nd(ris).vr = lv; nd(isl).a = ris
-    let gty = mk(N_GETF, line); nd(gty).a = mk(N_META_ROOT, line); snprintf(nd(gty).name, 48, "grow")
+    let gty = mk(N_GETF, line); nd(gty).a = mk(N_META_ROOT, line); snprintf(nd(gty).name, 48, "table")
     nd(isl).b = gty
     let notl = mk(N_NOT, line); nd(notl).a = isl
-    let bad = mk(N_OR, line); nd(bad).a = notl; nd(bad).b = bin(B_NE, ln, k, line)
+    let gn = mk(N_GETF, line); let rgn = mk(N_VAR, line); nd(rgn).vr = lv; nd(gn).a = rgn; snprintf(nd(gn).name, 48, "_n")
+    let k = mk(N_INT, line); nd(k).i = i64 nover
+    let bad = mk(N_OR, line); nd(bad).a = notl; nd(bad).b = bin(B_NE, gn, k, line)
     let chk = mk(N_IF, line); nd(chk).a = bad; nd(chk).b = then_
+    -- typed overflow parameters are checked once, in place
+    var int ntyped = 0
+    for i in range(0, nover) do if vr(fp.overs[i]).type != NO_ID then ntyped = ntyped + 1 end end
     let old = fp.body
     let nold = select(old == NO_ID, 0, select(nd(old).k == N_SEQ, nd(old).n, 1))
-    let sq = mk(N_SEQ, line); nd(sq).n = 1 + nover + nold
+    let sq = mk(N_SEQ, line); nd(sq).n = 1 + ntyped + nold
     let skoff = alloc_kids (nd(sq).n); nd(sq).koff = skoff
     L.kids[skoff] = chk
+    fp.over_last = chk
+    var int j = 1
     for i in range(0, nover) do
       let v = fp.overs[i]
-      let g = mk(N_GETI, line)
-      let rv = mk(N_VAR, line); nd(rv).vr = lv; nd(g).a = rv
-      let ik = mk(N_INT, line); nd(ik).i = i64 i; nd(g).b = ik
-      var i32 init = g
-      if vr(v).type != NO_ID then let c2 = mk(N_CHECK, line); nd(c2).a = g; nd(c2).b = vr(v).type; init = c2 end
-      let l = mk(N_LET, line); nd(l).vr = v; nd(l).a = init
-      L.kids[skoff + 1 + i] = l
-      fp.over_last = l
+      if vr(v).type != NO_ID then
+        let c2 = mk(N_CHECK, line); nd(c2).a = over_ref(v, line); nd(c2).b = vr(v).type
+        L.kids[skoff + j] = c2
+        fp.over_last = c2
+        j = j + 1
+      end
     end
     if old != NO_ID then
       if nd(old).k == N_SEQ then
         let okoff = nd(old).koff
-        for i in range(0, nd(old).n) do L.kids[skoff + 1 + nover + i] = L.kids[okoff + i] end
+        for i in range(0, nd(old).n) do L.kids[skoff + 1 + ntyped + i] = L.kids[okoff + i] end
       else
-        L.kids[skoff + 1 + nover] = old
+        L.kids[skoff + 1 + ntyped] = old
       end
     end
     fp.body = sq

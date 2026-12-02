@@ -4,8 +4,8 @@
 --   * Handler table (`def ... end`, composable by `..` spread or `:extend`) defines the
 --     verbs opened inside the `:` block.
 --   * Every handler speaks the unified enriched LBBV vocabulary (`known`, `value`, `const`,
---     `compute`, `compute_as`, `operand`, `tag`, `set_tag`, `guard`, `move`, `swap`, `line`,
---     `host`, `refine`, `spec`, `Cond`).
+--     `reg`, `set`, `set_as`, `tag`, `set_tag`, `guard`, `move`, `swap`, `host`,
+--     `refine`, `spec`, `Cond`).
 --   * Built on `lbbv.tree` (`record`, `compile`, `cond`, `expr`, `Compiled` `@call`).
 
 import lbbv.kit
@@ -90,7 +90,7 @@ fun lbbv_activity_module () =
   end
 
   ACT_WRAP.mk = fun (nreg: int, handlers, cfg) do
-    if nreg < 1 or nreg > 8 then @.error "lbbv.activity: nreg must be 1..8" end
+    if nreg < 1 or nreg > 255 then @.error "lbbv.activity: nreg must be 1..255" end
     Activity [ _nreg = nreg, _handlers = handlers, _cfg = cfg ]
   end
 
@@ -100,7 +100,7 @@ fun lbbv_activity_module () =
 
   def
     make_with = make_with
-    activity  = make_with [ cap = 6, fuse = 16 ]
+    activity  = make_with [ cap = 128, fuse = 16 ]
     cond      = lbbv_tree.cond
     expr      = lbbv_tree.expr
     Activity  = Activity

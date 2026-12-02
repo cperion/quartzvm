@@ -682,8 +682,7 @@ fun nes_module () =
     let mask = cart.prg_mask
     let limit = grow.i32 1
     let cache = grow.val 65536
-    let counter = [ n = 0 ]
-    let st = [ words = nil, pending = 0 ]
+    let st = [ pending = 0 ]
 
     fun save(pc, a, x, y, sp, p, cyc) =
       c.pc = pc
@@ -729,85 +728,70 @@ fun nes_module () =
 
     fun rom addr = PRG[(addr - 32768) & mask]
 
-    jit.m = lbbv.machine 6 (fun w do
-      let ..w
-      if st.words != w then
-        st.words = w
+    jit.m = lbbv.machine 6:
+      if at_entry then
         st.pending = 0
         -- a version entry: past the frame's budget, save the state and return to the frame loop
-        line ("if " .. operand RC .. " >= " .. host limit .. "[0] then return " .. host save ..
-              "(" .. str pc .. ", " .. operand RA .. ", " .. operand RX .. ", " .. operand RY .. ", " ..
-              operand RS .. ", " .. operand RP .. ", " .. operand RC .. ") end")
+        ret_if(reg RC >= (host limit)[0],
+               call_fn(host save, [pc, reg RA, reg RX, reg RY, reg RS, reg RP, reg RC]))
       end
 
-      -- symbolic values: known constants fold, the rest is Quartz text bound to a fresh name
-      fun lit n = [ k = true, v = n, t = str n ]
-      fun tmp text =
-        counter.n = counter.n + 1
-        let nm = "t" .. str (counter.n)
-        line ("let " .. nm .. " = " .. text)
-        [ k = false, v = 0, t = nm ]
+      fun tmp v =
+        if is_sym v then
+          let t = v
+          t
+        else
+          v
+        end
       end
-      fun reg r = if known r then lit (value r) else [ k = false, v = 0, t = operand r ] end
-      fun set_reg(r, s) = if s.k then const(r, s.v) else compute(r, s.t) end
-      fun f1(s, fold, text) = if s.k then lit (fold (s.v)) else tmp (text (s.t)) end
-      fun f2(a, bv, fold, text) = if a.k and bv.k then lit (fold(a.v, bv.v)) else tmp (text(a.t, bv.t)) end
+      fun set_reg(r, v) = set(r, v)
       fun flush () =
         if st.pending > 0 then
-          compute(RC, operand RC .. " + " .. str (st.pending))
+          set(RC, reg RC + st.pending)
           st.pending = 0
         end
       end
-      fun add_cycles_dyn text = compute(RC, operand RC .. " + " .. text)
-      fun regs_from(pc_text) =
-        "(" .. pc_text .. ", " .. operand RA .. ", " .. operand RX .. ", " .. operand RY .. ", " ..
-          operand RS .. ", " .. operand RP .. ", " .. operand RC .. ")"
-      end
+      fun add_cycles_dyn v = set(RC, reg RC + v)
 
       -- memory
       fun read_at ad =
-        if ad.k then
-          if ad.v < 8192 then tmp (host RAM .. "[" .. str (ad.v & 2047) .. "]")
-          else if ad.v >= 32768 then lit (rom (ad.v))
-          else tmp (host rd .. "(" .. str (ad.v) .. ")") end end
+        if not (is_sym ad) then
+          if ad < 8192 then tmp ((host RAM)[ad & 2047])
+          else if ad >= 32768 then rom ad
+          else tmp ((host rd) ad) end end
         else
-          tmp (host rd .. "(" .. ad.t .. ")")
+          tmp ((host rd) ad)
         end
       end
       fun write_at(ad, v) =
-        if ad.k and ad.v < 8192 then line (host RAM .. "[" .. str (ad.v & 2047) .. "] = " .. v.t)
-        else if ad.k and ad.v >= 32768 then nil
+        if not (is_sym ad) and ad < 8192 then (host RAM)[ad & 2047] = v
+        else if not (is_sym ad) and ad >= 32768 then nil
         else
-          let extra = tmp (host wr .. "(" .. ad.t .. ", " .. v.t .. ")")
-          add_cycles_dyn (extra.t)
+          let extra = tmp ((host wr)(ad, v))
+          add_cycles_dyn extra
         end end
       end
       fun push v =
         let s = reg RS
-        if s.k then line (host RAM .. "[" .. str (256 + s.v) .. "] = " .. v.t)
-        else line (host RAM .. "[256 + " .. s.t .. "] = " .. v.t) end
-        set_reg(RS, f1(s, fun n do (n - 1) & 255 end, fun t do "(" .. t .. " - 1) & 255" end))
+        (host RAM)[256 + s] = v
+        set_reg(RS, (s - 1) & 255)
       end
       fun pull () =
-        set_reg(RS, f1(reg RS, fun n do (n + 1) & 255 end, fun t do "(" .. t .. " + 1) & 255" end))
-        let s = reg RS
-        if s.k then tmp (host RAM .. "[" .. str (256 + s.v) .. "]")
-        else tmp (host RAM .. "[256 + " .. s.t .. "]") end
+        set_reg(RS, (reg RS + 1) & 255)
+        tmp ((host RAM)[256 + reg RS])
       end
 
       -- flags
       fun set_nz v =
-        set_reg(RP, f2(reg RP, v,
-          fun (p, n) do (p & 125) | (if n == 0 then 2 else 0 end) | (n & 128) end,
-          fun (p, n) do "(" .. p .. " & 125) | (if " .. n .. " == 0 then 2 else 0 end) | (" .. n .. " & 128)" end))
+        let n = tmp v
+        set_reg(RP, (reg RP & 125) | (if n == 0 then 2 else 0 end) | (n & 128))
       end
       fun set_flag(bit, on) =
-        set_reg(RP, f1(reg RP, fun p do if on then p | bit else p & (255 - bit) end end,
-                               fun p do if on then p .. " | " .. str bit else p .. " & " .. str (255 - bit) end end))
+        set_reg(RP, if on then reg RP | bit else reg RP & (255 - bit) end)
       end
       -- carry (bit 0) from a 0/1 value
       fun set_carry cbit =
-        set_reg(RP, f2(reg RP, cbit, fun (p, cb) do (p & 254) | cb end, fun (p, cb) do "(" .. p .. " & 254) | " .. cb end))
+        set_reg(RP, (reg RP & 254) | cbit)
       end
       fun load_a v =
         set_reg(RA, v)
@@ -828,72 +812,64 @@ fun nes_module () =
 
       fun indexed(base, r, wrap, page) =
         let iv = reg r
-        if iv.k then
-          let ad = (base + iv.v) & wrap
+        if not (is_sym iv) then
+          let ad = (base + iv) & wrap
           if page and (base & 65280) != (ad & 65280) then st.pending = st.pending + 1 end
-          lit ad
+          ad
         else
-          if page then add_cycles_dyn ("(if (" .. str (base & 255) .. " + " .. iv.t .. ") > 255 then 1 else 0 end)") end
-          tmp ("(" .. str base .. " + " .. iv.t .. ") & " .. str wrap)
+          if page then add_cycles_dyn (if ((base & 255) + iv) > 255 then 1 else 0 end) end
+          tmp ((base + iv) & wrap)
         end
       end
       fun zp_ptr zp =
-        let lo = read_at (lit (zp & 255))
-        let hi = read_at (lit ((zp + 1) & 255))
-        f2(lo, hi, fun (l, h) do l | (h << 8) end, fun (l, h) do l .. " | (" .. h .. " << 8)" end)
+        let lo = read_at (zp & 255)
+        let hi = read_at ((zp + 1) & 255)
+        tmp (lo | (hi << 8))
       end
       -- the effective address (nil for implied / accumulator / immediate)
       let ad =
-        if mode == "zp" then lit b1
+        if mode == "zp" then b1
         else if mode == "zpx" then indexed(b1, RX, 255, false)
         else if mode == "zpy" then indexed(b1, RY, 255, false)
-        else if mode == "abs" then lit (b1 | (b2 << 8))
+        else if mode == "abs" then b1 | (b2 << 8)
         else if mode == "absx" then indexed(b1 | (b2 << 8), RX, 65535, e.page)
         else if mode == "absy" then indexed(b1 | (b2 << 8), RY, 65535, e.page)
         else if mode == "indx" then
           let xv = reg RX
-          if xv.k then zp_ptr ((b1 + xv.v) & 255)
+          if not (is_sym xv) then zp_ptr ((b1 + xv) & 255)
           else
-            let zp = tmp ("(" .. str b1 .. " + " .. xv.t .. ") & 255")
-            let lo = tmp (host RAM .. "[" .. zp.t .. "]")
-            let hi = tmp (host RAM .. "[(" .. zp.t .. " + 1) & 255]")
-            tmp (lo.t .. " | (" .. hi.t .. " << 8)")
+            let zp = tmp ((b1 + xv) & 255)
+            let lo = tmp ((host RAM)[zp])
+            let hi = tmp ((host RAM)[(zp + 1) & 255])
+            tmp (lo | (hi << 8))
           end
         else if mode == "indy" then
           let base = zp_ptr b1
           let yv = reg RY
-          if e.page then add_cycles_dyn ("(if ((" .. base.t .. " & 255) + " .. yv.t .. ") > 255 then 1 else 0 end)") end
-          f2(base, yv, fun (bb, yy) do (bb + yy) & 65535 end, fun (bb, yy) do "(" .. bb .. " + " .. yy .. ") & 65535" end)
+          if e.page then add_cycles_dyn (if ((base & 255) + yv) > 255 then 1 else 0 end) end
+          tmp ((base + yv) & 65535)
         else nil end end end end end end end end
-      fun operand_value () = if mode == "imm" then lit b1 else read_at ad end
+      fun operand_value () = if mode == "imm" then b1 else read_at ad end
       fun acc_or_mem () = if mode == "acc" then reg RA else read_at ad end
       fun put_back v = if mode == "acc" then set_reg(RA, v) else write_at(ad, v) end
-      fun rmw(fold, text, carry_fold, carry_text) =
-        let m = acc_or_mem ()
-        if carry_fold != nil then set_carry (f1(m, carry_fold, carry_text)) end
-        let r = f2(m, reg RP, fold, text)
+      fun rmw(op_fn, carry_fn) =
+        let m = tmp (acc_or_mem ())
+        if carry_fn != nil then set_carry (carry_fn m) end
+        let r = tmp (op_fn m)
         put_back r
         set_nz r
         r
       end
-      fun shl_fold(m, pp) = (m << 1) & 255
-      fun shl_text(m, pp) = "(" .. m .. " << 1) & 255"
-      fun shr_fold(m, pp) = m >> 1
-      fun shr_text(m, pp) = m .. " >> 1"
-      fun rol_fold p0 = fun (m, pp) do ((m << 1) | (p0.v & 1)) & 255 end
-      fun rol_text p0 = fun (m, pp) do "((" .. m .. " << 1) | (" .. p0.t .. " & 1)) & 255" end
-      fun ror_fold p0 = fun (m, pp) do (m >> 1) | ((p0.v & 1) << 7) end
-      fun ror_text p0 = fun (m, pp) do "(" .. m .. " >> 1) | ((" .. p0.t .. " & 1) << 7)" end
-      fun inc_fold(m, pp) = (m + 1) & 255
-      fun inc_text(m, pp) = "(" .. m .. " + 1) & 255"
-      fun dec_fold(m, pp) = (m - 1) & 255
-      fun dec_text(m, pp) = "(" .. m .. " - 1) & 255"
+      fun shl_op m = (m << 1) & 255
+      fun shr_op m = m >> 1
+      fun rol_op p0 = fun m do ((m << 1) | (p0 & 1)) & 255 end
+      fun ror_op p0 = fun m do (m >> 1) | ((p0 & 1) << 7) end
+      fun inc_op m = (m + 1) & 255
+      fun dec_op m = (m - 1) & 255
       fun hi_bit m = m >> 7
-      fun hi_bit_text m = m .. " >> 7"
       fun lo_bit m = m & 1
-      fun lo_bit_text m = m .. " & 1"
       fun step_reg(r, d) =
-        set_reg(r, f1(reg r, fun x do (x + d) & 255 end, fun x do "(" .. x .. " + " .. str d .. ") & 255" end))
+        set_reg(r, (reg r + d) & 255)
         set_nz (reg r)
       end
       fun transfer(from, to) =
@@ -903,29 +879,25 @@ fun nes_module () =
       fun adc_with m =
         let a = reg RA
         let p = reg RP
-        let sum = f2(f2(a, m, fun (x, y) do x + y end, fun (x, y) do x .. " + " .. y end), p,
-                     fun (x, pp) do x + (pp & 1) end, fun (x, pp) do x .. " + (" .. pp .. " & 1)" end)
-        let ov = f2(f2(a, sum, fun (x, y) do x ^ y end, fun (x, y) do x .. " ^ " .. y end),
-                    f2(m, sum, fun (x, y) do x ^ y end, fun (x, y) do x .. " ^ " .. y end),
-                    fun (x, y) do if (x & y & 128) != 0 then 64 else 0 end end,
-                    fun (x, y) do "if (" .. x .. " & " .. y .. " & 128) != 0 then 64 else 0 end" end)
-        set_reg(RP, f2(f2(p, ov, fun (pp, o) do (pp & 190) | o end, fun (pp, o) do "(" .. pp .. " & 190) | " .. o end), sum,
-                       fun (pp, s) do pp | (if s > 255 then 1 else 0 end) end,
-                       fun (pp, s) do pp .. " | (if " .. s .. " > 255 then 1 else 0 end)" end))
-        load_a (f1(sum, fun x do x & 255 end, fun x do x .. " & 255" end))
+        let mv = tmp m
+        let sum = tmp (a + mv + (p & 1))
+        let ov = if (((a ^ sum) & (mv ^ sum)) & 128) != 0 then 64 else 0 end
+        set_reg(RP, (p & 190) | ov | (if sum > 255 then 1 else 0 end))
+        load_a (sum & 255)
       end
       fun compare(r, m) =
         let rv = reg r
-        set_carry (f2(rv, m, fun (x, y) do if x >= y then 1 else 0 end end, fun (x, y) do "if " .. x .. " >= " .. y .. " then 1 else 0 end" end))
-        set_nz (f2(rv, m, fun (x, y) do (x - y) & 255 end, fun (x, y) do "(" .. x .. " - " .. y .. ") & 255" end))
+        let mv = tmp m
+        set_carry (if rv >= mv then 1 else 0 end)
+        set_nz ((rv - mv) & 255)
       end
       -- a conditional branch: decided statically when the flag is known
       fun cond_branch(bit, when_set) =
         let target = (next_pc + (if b1 >= 128 then b1 - 256 else b1 end)) & 65535
         let extra = if (next_pc & 65280) != (target & 65280) then 2 else 1 end
         let p = reg RP
-        if p.k then
-          if ((p.v & bit) != 0) == when_set then
+        if not (is_sym p) then
+          if ((p & bit) != 0) == when_set then
             st.pending = st.pending + extra
             flush ()
             jump target
@@ -935,18 +907,17 @@ fun nes_module () =
           end
         else
           flush ()
-          let base = operand RC
-          compute(RC, base .. " + " .. str extra)
-          let rel = if when_set then " != 0" else " == 0" end
-          let test = "(" .. p.t .. " & " .. str bit .. ")" .. rel
-          branch(test, target)
-          compute(RC, base)
+          let base = reg RC
+          set(RC, base + extra)
+          let test = if when_set then (p & bit) != 0 else (p & bit) == 0 end
+          vm.branch(test, target)
+          set(RC, base)
           advance_to next_pc
         end
       end
-      fun dyn_exit pc_text =
+      fun dyn_exit pc_v =
         flush ()
-        halt (host dyn .. regs_from pc_text)
+        halt (call_fn(host dyn, [pc_v, reg RA, reg RX, reg RY, reg RS, reg RP, reg RC]))
       end
 
       -- each mnemonic's meaning, as translation-time handlers (data first, then control flow)
@@ -967,36 +938,34 @@ fun nes_module () =
         fun STA () = write_at(ad, reg RA)
         fun STX () = write_at(ad, reg RX)
         fun STY () = write_at(ad, reg RY)
-        fun SAX () = write_at(ad, f2(reg RA, reg RX, fun (x, y) do x & y end, fun (x, y) do x .. " & " .. y end))
-        fun AND () = load_a (f2(reg RA, operand_value (), fun (x, y) do x & y end, fun (x, y) do x .. " & " .. y end))
-        fun ORA () = load_a (f2(reg RA, operand_value (), fun (x, y) do x | y end, fun (x, y) do x .. " | " .. y end))
-        fun EOR () = load_a (f2(reg RA, operand_value (), fun (x, y) do x ^ y end, fun (x, y) do x .. " ^ " .. y end))
+        fun SAX () = write_at(ad, reg RA & reg RX)
+        fun AND () = load_a (reg RA & operand_value ())
+        fun ORA () = load_a (reg RA | operand_value ())
+        fun EOR () = load_a (reg RA ^ operand_value ())
         fun ADC () = adc_with (operand_value ())
-        fun SBC () = adc_with (f1(operand_value (), fun x do x ^ 255 end, fun x do x .. " ^ 255" end))
+        fun SBC () = adc_with (operand_value () ^ 255)
         fun CMP () = compare(RA, operand_value ())
         fun CPX () = compare(RX, operand_value ())
         fun CPY () = compare(RY, operand_value ())
         fun BIT () =
-          let m = operand_value ()
-          set_reg(RP, f2(f2(reg RP, m, fun (pp, x) do (pp & 61) | (x & 192) end, fun (pp, x) do "(" .. pp .. " & 61) | (" .. x .. " & 192)" end),
-                         f2(reg RA, m, fun (aa, x) do if (aa & x) == 0 then 2 else 0 end end, fun (aa, x) do "if (" .. aa .. " & " .. x .. ") == 0 then 2 else 0 end" end),
-                         fun (pp, z) do pp | z end, fun (pp, z) do pp .. " | " .. z end))
+          let m = tmp (operand_value ())
+          set_reg(RP, (reg RP & 61) | (m & 192) | (if (reg RA & m) == 0 then 2 else 0 end))
         end
-        fun ASL () = rmw(shl_fold, shl_text, hi_bit, hi_bit_text)
-        fun LSR () = rmw(shr_fold, shr_text, lo_bit, lo_bit_text)
-        fun ROL () = rmw(rol_fold (reg RP), rol_text (reg RP), hi_bit, hi_bit_text)
-        fun ROR () = rmw(ror_fold (reg RP), ror_text (reg RP), lo_bit, lo_bit_text)
-        fun INC () = rmw(inc_fold, inc_text, nil, nil)
-        fun DEC () = rmw(dec_fold, dec_text, nil, nil)
-        fun DCP () = compare(RA, rmw(dec_fold, dec_text, nil, nil))
-        fun ISB () = adc_with (f1(rmw(inc_fold, inc_text, nil, nil), fun x do x ^ 255 end, fun x do x .. " ^ 255" end))
-        fun SLO () = load_a (f2(reg RA, rmw(shl_fold, shl_text, hi_bit, hi_bit_text), fun (x, y) do x | y end, fun (x, y) do x .. " | " .. y end))
+        fun ASL () = rmw(shl_op, hi_bit)
+        fun LSR () = rmw(shr_op, lo_bit)
+        fun ROL () = rmw(rol_op (reg RP), hi_bit)
+        fun ROR () = rmw(ror_op (reg RP), lo_bit)
+        fun INC () = rmw(inc_op, nil)
+        fun DEC () = rmw(dec_op, nil)
+        fun DCP () = compare(RA, rmw(dec_op, nil))
+        fun ISB () = adc_with (rmw(inc_op, nil) ^ 255)
+        fun SLO () = load_a (reg RA | rmw(shl_op, hi_bit))
         fun RLA () =
-          let r = rmw(rol_fold (reg RP), rol_text (reg RP), hi_bit, hi_bit_text)
-          load_a (f2(reg RA, r, fun (x, y) do x & y end, fun (x, y) do x .. " & " .. y end))
+          let r = rmw(rol_op (reg RP), hi_bit)
+          load_a (reg RA & r)
         end
-        fun SRE () = load_a (f2(reg RA, rmw(shr_fold, shr_text, lo_bit, lo_bit_text), fun (x, y) do x ^ y end, fun (x, y) do x .. " ^ " .. y end))
-        fun RRA () = adc_with (rmw(ror_fold (reg RP), ror_text (reg RP), lo_bit, lo_bit_text))
+        fun SRE () = load_a (reg RA ^ rmw(shr_op, lo_bit))
+        fun RRA () = adc_with (rmw(ror_op (reg RP), lo_bit))
         fun INX () = step_reg(RX, 1)
         fun DEX () = step_reg(RX, 255)
         fun INY () = step_reg(RY, 1)
@@ -1015,9 +984,9 @@ fun nes_module () =
         fun SED () = set_flag(8, true)
         fun CLV () = set_flag(64, false)
         fun PHA () = push (reg RA)
-        fun PHP () = push (f1(reg RP, fun pp do pp | 48 end, fun pp do pp .. " | 48" end))
+        fun PHP () = push (reg RP | 48)
         fun PLA () = load_a (pull ())
-        fun PLP () = set_reg(RP, f1(pull (), fun pp do (pp & 239) | 32 end, fun pp do "(" .. pp .. " & 239) | 32" end))
+        fun PLP () = set_reg(RP, (pull () & 239) | 32)
         fun NOP () = nil
       end
 
@@ -1036,38 +1005,38 @@ fun nes_module () =
             jump (b1 | (b2 << 8))
           else
             let ptr = b1 | (b2 << 8)
-            let lo = read_at (lit ptr)
-            let hi = read_at (lit ((ptr & 65280) | ((ptr + 1) & 255)))
-            let target = f2(lo, hi, fun (l, h) do l | (h << 8) end, fun (l, h) do l .. " | (" .. h .. " << 8)" end)
-            if target.k then
+            let lo = read_at ptr
+            let hi = read_at ((ptr & 65280) | ((ptr + 1) & 255))
+            let target = lo | (hi << 8)
+            if not (is_sym target) then
               flush ()
-              jump (target.v)
-            else dyn_exit (target.t) end
+              jump target
+            else dyn_exit target end
           end
         end
         fun JSR () =
           let ret = (pc + 2) & 65535
-          push (lit (ret >> 8))
-          push (lit (ret & 255))
+          push (ret >> 8)
+          push (ret & 255)
           flush ()
           jump (b1 | (b2 << 8))
         end
         fun RTS () =
           let lo = pull ()
           let hi = pull ()
-          dyn_exit ("((" .. lo.t .. " | (" .. hi.t .. " << 8)) + 1) & 65535")
+          dyn_exit (((lo | (hi << 8)) + 1) & 65535)
         end
         fun RTI () =
-          set_reg(RP, f1(pull (), fun pp do (pp & 239) | 32 end, fun pp do "(" .. pp .. " & 239) | 32" end))
+          set_reg(RP, (pull () & 239) | 32)
           let lo = pull ()
           let hi = pull ()
-          dyn_exit (lo.t .. " | (" .. hi.t .. " << 8)")
+          dyn_exit (lo | (hi << 8))
         end
         fun BRK () =
           let ret = (pc + 2) & 65535
-          push (lit (ret >> 8))
-          push (lit (ret & 255))
-          push (f1(reg RP, fun pp do pp | 48 end, fun pp do pp .. " | 48" end))
+          push (ret >> 8)
+          push (ret & 255)
+          push (reg RP | 48)
           set_flag(4, true)
           flush ()
           jump (rom 65534 | (rom 65535 << 8))
@@ -1079,9 +1048,9 @@ fun nes_module () =
       else
         (data_ops[e.name]) ()
         -- straight-line code continues with the next instruction, unless that leaves ROM
-        if next_pc < 32768 then dyn_exit (str next_pc) else advance_to next_pc end
+        if next_pc < 32768 then dyn_exit next_pc else advance_to next_pc end
       end
-    end)
+    end
 
     fun run_until target =
       limit[0] = target

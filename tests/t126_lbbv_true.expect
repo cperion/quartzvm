@@ -1,0 +1,6 @@
+1. CFG dominators, inverted loops, liveness & scrub ok
+2. hdrmap back-edge generalization & native `for true do` loops ok
+3. intra-loop diamond & native loop codegen ok
+4. SK_PEEK direct type/predicate guards & sound degradation ok
+5. guest subroutine inlining (call_sub / ret_sub) ok
+done

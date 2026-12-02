@@ -170,6 +170,8 @@ typedef struct Var {
   int32_t sa_head;
   uint8_t sa_ty;
   int32_t sa_fn;
+  int32_t ovar;
+  int oidx;
 } Var;
 
 typedef struct Node {
@@ -608,6 +610,13 @@ typedef struct I8s {
   int stk;
 } I8s;
 
+typedef struct U64s {
+  uint64_t *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} U64s;
+
 typedef struct VBuf {
   int fid;
   VItems items;
@@ -632,6 +641,8 @@ typedef struct RaWork {
   int *hint_w;
   int32_t *last_head;
   int32_t *last_next;
+  int32_t *lbl_pos;
+  int32_t nlbl;
 } RaWork;
 
 typedef struct LocalDbgs {
@@ -680,6 +691,8 @@ __attribute__((format(printf, 4, 5))) static void rec_err(uint64_t sp, int line,
 static int is_qasm_res(const char *s);
 static int32_t new_fn(const char *hint);
 static int is_builtin_name(const char *s);
+static int32_t is_nil_node(int32_t x, int line);
+static int32_t over_ref(int32_t v, int line);
 static int32_t resolve(const char *nm, int line);
 static int is_keyword(const char *s);
 static int already_imported(const char *p);
@@ -687,6 +700,8 @@ static void push_tok(Tok t);
 static void lex_file_into(const char *path);
 static const char *lex_try_import(const char *s, const char *cur_path, const char *cur_file, int *line_p);
 static const char *lex_string(const char *s, int line, Tok *out_t);
+static int long_open_level(const char *s);
+static const char *lex_long_string(const char *s, int level, int *line_p, Tok *out_t);
 static const char *lex_number(const char *s, int line, Tok *out_t);
 static void lex_into_fid(const char *src, const char *cur_path, uint16_t fid);
 static void lex(const char *src, const char *path);
@@ -780,6 +795,7 @@ static int32_t parse_lines(const char *stop1, const char *stop2);
 static int32_t parse_fn_sig(int line);
 static void add_param(int32_t f, int32_t pv, int line);
 static void finish_over(int32_t f, int line);
+static int32_t over_chunk(int32_t src, int base, int rem, int lvl, int nover, int line);
 static void over_prologue(int32_t f, int line);
 static void parse_rest(int32_t f);
 static void parse_param(int32_t f, int line);
@@ -802,7 +818,8 @@ static int capture_self_idx(int32_t f, int32_t target, int32_t v, int line);
 static void fix_self_refs(int32_t cur_f, int32_t target, int32_t v, int32_t nid);
 static int32_t known_callee(int32_t h);
 static void lower_vars(int32_t F, int32_t voff, int n);
-static void resolve_call(int32_t nid);
+static void lower_wide_call(int32_t F, int32_t nid);
+static void resolve_call(int32_t F, int32_t nid);
 static int32_t lower(int32_t F, int32_t nid);
 static void conv(int32_t F, int32_t nid);
 static void convert(int32_t F);
@@ -873,6 +890,8 @@ static int32_t next_live_item(int32_t idx, int32_t n);
 static void ra_dce(int32_t n, int32_t nv, uint8_t *needed);
 static void touch_v(int32_t v, int32_t i, int is_def, int wt, uint8_t in_lp, RaWork *w);
 static void hint_v(int32_t v, int pr, int wt, RaWork *w);
+static int ra_is_terminal(VItem *it);
+static void ra_forbid_live(int32_t n, int32_t nv, RaWork *w);
 static void ra_intervals(int32_t n, int32_t nv, RaWork *w);
 static void emit_par_move(int fid, int n, int *dst_r, int *src_r, int *src_slot);
 static void emit_v2v(int fid, int32_t dst, int32_t src);
@@ -983,6 +1002,8 @@ static inline VItems VItems_new(int stk, int32_t cap);
 static inline VRegs VRegs_new(int stk, int32_t cap);
 static inline void VRegs_push(VRegs *g, VReg v);
 static inline void VItems_push(VItems *g, VItem v);
+static inline U64s U64s_new(int stk, int32_t cap);
+static inline void U64s_resize_zero(U64s *g, int32_t n);
 static inline Ints Ints_new(int stk, int32_t cap);
 static inline void Ints_resize_zero(Ints *g, int32_t n);
 static inline U8s U8s_new(int stk, int32_t cap);
@@ -1030,6 +1051,7 @@ static inline IdMapEntries IdMapEntries_new(int stk, int32_t cap);
 static inline void IdMapEntries_resize_zero(IdMapEntries *g, int32_t n);
 __attribute__((noinline)) static void VRegs_grow(VRegs *g, int32_t need);
 __attribute__((noinline)) static void VItems_grow(VItems *g, int32_t need);
+__attribute__((noinline)) static void U64s_grow(U64s *g, int32_t need);
 __attribute__((noinline)) static void Ints_grow(Ints *g, int32_t need);
 __attribute__((noinline)) static void U8s_grow(U8s *g, int32_t need);
 __attribute__((noinline)) static void I8s_grow(I8s *g, int32_t need);
@@ -1819,6 +1841,355 @@ static int is_builtin_name(const char *s) {
   }
 }
 
+static int32_t is_nil_node(int32_t x, int line) {
+  const int32_t id = L.nodes.len;
+  Node *p = Nodes_alloc(&L.nodes);
+  p->k = (int)N_GETF;
+  p->line = (int)line;
+  int lv = (int)line;
+  uint64_t res = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_1 = L.pos;
+        if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+          res = L.toks.data[p_1].span;
+        } else {
+          if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+            res = L.toks.data[p_1 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
+                res = L.toks.data[p_1 - i].span;
+                break;
+              }
+              if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
+                res = L.toks.data[p_1 + i].span;
+                break;
+              }
+            }
+            if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+              res = L.toks.data[p_1].span;
+            }
+          }
+        }
+      }
+      if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p->span = res;
+  p->vr = NO_ID;
+  p->proto = NO_ID;
+  p->a = NO_ID;
+  p->b = NO_ID;
+  p->c_ = NO_ID;
+  p->step_var = NO_ID;
+  p->st_var = NO_ID;
+  const int32_t t = id;
+  const int32_t id_1 = L.nodes.len;
+  Node *p_1 = Nodes_alloc(&L.nodes);
+  p_1->k = (int)N_META_ROOT;
+  p_1->line = (int)line;
+  int lv_1 = (int)line;
+  uint64_t res_1 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_1 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_1 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_2 = L.pos;
+        if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv_1) && (L.toks.data[p_2].span != (uint64_t)0)) {
+          res_1 = L.toks.data[p_2].span;
+        } else {
+          if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv_1) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
+            res_1 = L.toks.data[p_2 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_2 - i) >= 0) && ((p_2 - i) < ntk) && (L.toks.data[p_2 - i].line == lv_1) && (L.toks.data[p_2 - i].span != (uint64_t)0)) {
+                res_1 = L.toks.data[p_2 - i].span;
+                break;
+              }
+              if (((p_2 + i) < ntk) && (L.toks.data[p_2 + i].line == lv_1) && (L.toks.data[p_2 + i].span != (uint64_t)0)) {
+                res_1 = L.toks.data[p_2 + i].span;
+                break;
+              }
+            }
+            if ((res_1 == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
+              res_1 = L.toks.data[p_2].span;
+            }
+          }
+        }
+      }
+      if ((res_1 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_1 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_1->span = res_1;
+  p_1->vr = NO_ID;
+  p_1->proto = NO_ID;
+  p_1->a = NO_ID;
+  p_1->b = NO_ID;
+  p_1->c_ = NO_ID;
+  p_1->step_var = NO_ID;
+  p_1->st_var = NO_ID;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)t) >> 6].data[((uint32_t)(int32_t)t) & 63]))->a = id_1;
+  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)t) >> 6].data[((uint32_t)(int32_t)t) & 63]))->name, 48, "nil");
+  const int32_t id_2 = L.nodes.len;
+  Node *p_2 = Nodes_alloc(&L.nodes);
+  p_2->k = (int)N_IS;
+  p_2->line = (int)line;
+  int lv_2 = (int)line;
+  uint64_t res_2 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_2 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_2 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_3 = L.pos;
+        if ((p_3 >= 0) && (p_3 < ntk) && (L.toks.data[p_3].line == lv_2) && (L.toks.data[p_3].span != (uint64_t)0)) {
+          res_2 = L.toks.data[p_3].span;
+        } else {
+          if ((p_3 > 0) && ((p_3 - 1) < ntk) && (L.toks.data[p_3 - 1].line == lv_2) && (L.toks.data[p_3 - 1].span != (uint64_t)0)) {
+            res_2 = L.toks.data[p_3 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_3 - i) >= 0) && ((p_3 - i) < ntk) && (L.toks.data[p_3 - i].line == lv_2) && (L.toks.data[p_3 - i].span != (uint64_t)0)) {
+                res_2 = L.toks.data[p_3 - i].span;
+                break;
+              }
+              if (((p_3 + i) < ntk) && (L.toks.data[p_3 + i].line == lv_2) && (L.toks.data[p_3 + i].span != (uint64_t)0)) {
+                res_2 = L.toks.data[p_3 + i].span;
+                break;
+              }
+            }
+            if ((res_2 == (uint64_t)0) && (p_3 >= 0) && (p_3 < ntk) && (L.toks.data[p_3].span != (uint64_t)0)) {
+              res_2 = L.toks.data[p_3].span;
+            }
+          }
+        }
+      }
+      if ((res_2 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_2 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_2->span = res_2;
+  p_2->vr = NO_ID;
+  p_2->proto = NO_ID;
+  p_2->a = NO_ID;
+  p_2->b = NO_ID;
+  p_2->c_ = NO_ID;
+  p_2->step_var = NO_ID;
+  p_2->st_var = NO_ID;
+  const int32_t n = id_2;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = x;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->b = t;
+  return n;
+}
+
+static int32_t over_ref(int32_t v, int line) {
+  int nover = (int)(&(L.fns.pages.data[((uint32_t)(int32_t)(&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->fn) >> 6].data[((uint32_t)(int32_t)(&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->fn) & 63]))->overs.len;
+  int depth = 0;
+  int rem = nover;
+  int base = 0;
+  int lvl = 0;
+  int res = 0;
+  for (;;) {
+    int cap = (lvl == 0) ? 7 : 8;
+    if ((rem <= cap) || (((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->oidx - 1) < (base + cap - 1))) {
+      (&depth)[0] = lvl;
+      res = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->oidx - 1 - base;
+      break;
+    }
+    base = base + cap - 1;
+    rem = rem - (cap - 1);
+    lvl = lvl + 1;
+  }
+  int fi = res;
+  const int32_t id = L.nodes.len;
+  Node *p = Nodes_alloc(&L.nodes);
+  p->k = (int)N_VAR;
+  p->line = (int)line;
+  int lv = (int)line;
+  uint64_t res_1 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_1 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_1 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_1 = L.pos;
+        if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+          res_1 = L.toks.data[p_1].span;
+        } else {
+          if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+            res_1 = L.toks.data[p_1 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
+                res_1 = L.toks.data[p_1 - i].span;
+                break;
+              }
+              if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
+                res_1 = L.toks.data[p_1 + i].span;
+                break;
+              }
+            }
+            if ((res_1 == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+              res_1 = L.toks.data[p_1].span;
+            }
+          }
+        }
+      }
+      if ((res_1 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_1 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p->span = res_1;
+  p->vr = NO_ID;
+  p->proto = NO_ID;
+  p->a = NO_ID;
+  p->b = NO_ID;
+  p->c_ = NO_ID;
+  p->step_var = NO_ID;
+  p->st_var = NO_ID;
+  int32_t cur = id;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->vr = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->ovar;
+  for (int i = 0; i < depth; i++) {
+    const int32_t id_1 = L.nodes.len;
+    Node *p_1 = Nodes_alloc(&L.nodes);
+    p_1->k = (int)N_GETF;
+    p_1->line = (int)line;
+    int lv_1 = (int)line;
+    uint64_t res_2 = (uint64_t)0;
+    if (L.lexing != 0) {
+      uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+      res_2 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+    } else {
+      if (L.cur_span != (uint64_t)0) {
+        res_2 = L.cur_span;
+      } else {
+        int ntk = (int)L.toks.len;
+        if (ntk > 0) {
+          int p_2 = L.pos;
+          if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv_1) && (L.toks.data[p_2].span != (uint64_t)0)) {
+            res_2 = L.toks.data[p_2].span;
+          } else {
+            if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv_1) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
+              res_2 = L.toks.data[p_2 - 1].span;
+            } else {
+              for (int i_1 = 1; i_1 < 17; i_1++) {
+                if (((p_2 - i_1) >= 0) && ((p_2 - i_1) < ntk) && (L.toks.data[p_2 - i_1].line == lv_1) && (L.toks.data[p_2 - i_1].span != (uint64_t)0)) {
+                  res_2 = L.toks.data[p_2 - i_1].span;
+                  break;
+                }
+                if (((p_2 + i_1) < ntk) && (L.toks.data[p_2 + i_1].line == lv_1) && (L.toks.data[p_2 + i_1].span != (uint64_t)0)) {
+                  res_2 = L.toks.data[p_2 + i_1].span;
+                  break;
+                }
+              }
+              if ((res_2 == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
+                res_2 = L.toks.data[p_2].span;
+              }
+            }
+          }
+        }
+        if ((res_2 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+          res_2 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+        }
+      }
+    }
+    p_1->span = res_2;
+    p_1->vr = NO_ID;
+    p_1->proto = NO_ID;
+    p_1->a = NO_ID;
+    p_1->b = NO_ID;
+    p_1->c_ = NO_ID;
+    p_1->step_var = NO_ID;
+    p_1->st_var = NO_ID;
+    const int32_t g = id_1;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = cur;
+    snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "_r");
+    cur = g;
+  }
+  const int32_t id_1 = L.nodes.len;
+  Node *p_1 = Nodes_alloc(&L.nodes);
+  p_1->k = (int)N_GETF;
+  p_1->line = (int)line;
+  int lv_1 = (int)line;
+  uint64_t res_2 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_2 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_2 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_2 = L.pos;
+        if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv_1) && (L.toks.data[p_2].span != (uint64_t)0)) {
+          res_2 = L.toks.data[p_2].span;
+        } else {
+          if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv_1) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
+            res_2 = L.toks.data[p_2 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_2 - i) >= 0) && ((p_2 - i) < ntk) && (L.toks.data[p_2 - i].line == lv_1) && (L.toks.data[p_2 - i].span != (uint64_t)0)) {
+                res_2 = L.toks.data[p_2 - i].span;
+                break;
+              }
+              if (((p_2 + i) < ntk) && (L.toks.data[p_2 + i].line == lv_1) && (L.toks.data[p_2 + i].span != (uint64_t)0)) {
+                res_2 = L.toks.data[p_2 + i].span;
+                break;
+              }
+            }
+            if ((res_2 == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
+              res_2 = L.toks.data[p_2].span;
+            }
+          }
+        }
+      }
+      if ((res_2 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_2 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_1->span = res_2;
+  p_1->vr = NO_ID;
+  p_1->proto = NO_ID;
+  p_1->a = NO_ID;
+  p_1->b = NO_ID;
+  p_1->c_ = NO_ID;
+  p_1->step_var = NO_ID;
+  p_1->st_var = NO_ID;
+  const int32_t g = id_1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = cur;
+  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "_%d", fi);
+  return g;
+}
+
 static int32_t resolve(const char *nm, int line) {
   int32_t cands[64] = {0};
   uint8_t from_let[64] = {0};
@@ -1836,60 +2207,64 @@ static int32_t resolve(const char *nm, int line) {
       nc = nc + 1;
     } else {
       if (strcmp(vp->name, nm) == 0) {
-        const int32_t id = L.nodes.len;
-        Node *p = Nodes_alloc(&L.nodes);
-        p->k = (int)N_VAR;
-        p->line = (int)line;
-        int lv = (int)line;
-        uint64_t res = (uint64_t)0;
-        if (L.lexing != 0) {
-          uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-          res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+        if (vp->oidx > 0) {
+          term = over_ref(v, line);
         } else {
-          if (L.cur_span != (uint64_t)0) {
-            res = L.cur_span;
+          const int32_t id = L.nodes.len;
+          Node *p = Nodes_alloc(&L.nodes);
+          p->k = (int)N_VAR;
+          p->line = (int)line;
+          int lv = (int)line;
+          uint64_t res = (uint64_t)0;
+          if (L.lexing != 0) {
+            uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+            res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
           } else {
-            int ntk = (int)L.toks.len;
-            if (ntk > 0) {
-              int p_1 = L.pos;
-              if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
-                res = L.toks.data[p_1].span;
-              } else {
-                if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
-                  res = L.toks.data[p_1 - 1].span;
+            if (L.cur_span != (uint64_t)0) {
+              res = L.cur_span;
+            } else {
+              int ntk = (int)L.toks.len;
+              if (ntk > 0) {
+                int p_1 = L.pos;
+                if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+                  res = L.toks.data[p_1].span;
                 } else {
-                  for (int i = 1; i < 17; i++) {
-                    if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
-                      res = L.toks.data[p_1 - i].span;
-                      break;
+                  if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+                    res = L.toks.data[p_1 - 1].span;
+                  } else {
+                    for (int i = 1; i < 17; i++) {
+                      if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
+                        res = L.toks.data[p_1 - i].span;
+                        break;
+                      }
+                      if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
+                        res = L.toks.data[p_1 + i].span;
+                        break;
+                      }
                     }
-                    if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
-                      res = L.toks.data[p_1 + i].span;
-                      break;
+                    if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+                      res = L.toks.data[p_1].span;
                     }
-                  }
-                  if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
-                    res = L.toks.data[p_1].span;
                   }
                 }
               }
-            }
-            if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-              res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+              if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+                res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+              }
             }
           }
+          p->span = res;
+          p->vr = NO_ID;
+          p->proto = NO_ID;
+          p->a = NO_ID;
+          p->b = NO_ID;
+          p->c_ = NO_ID;
+          p->step_var = NO_ID;
+          p->st_var = NO_ID;
+          const int32_t n = id;
+          (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
+          term = n;
         }
-        p->span = res;
-        p->vr = NO_ID;
-        p->proto = NO_ID;
-        p->a = NO_ID;
-        p->b = NO_ID;
-        p->c_ = NO_ID;
-        p->step_var = NO_ID;
-        p->st_var = NO_ID;
-        const int32_t n = id;
-        (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
-        term = n;
         break;
       }
     }
@@ -2365,6 +2740,8 @@ static int32_t resolve(const char *nm, int line) {
     v_1->pv = NO_ID;
     v_1->sa_head = NO_ID;
     v_1->sa_fn = NO_ID;
+    v_1->ovar = NO_ID;
+    v_1->oidx = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res_2 = (uint64_t)0;
     if (L.lexing != 0) {
@@ -2528,9 +2905,10 @@ static int32_t resolve(const char *nm, int line) {
     p_3->st_var = NO_ID;
     const int32_t r2 = id_3;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)r2) >> 6].data[((uint32_t)(int32_t)r2) & 63]))->vr = v_2;
+    int32_t absent = is_nil_node(r1, line);
     const int32_t id_4 = L.nodes.len;
     Node *p_4 = Nodes_alloc(&L.nodes);
-    p_4->k = (int)N_BIN;
+    p_4->k = (int)N_SEQ;
     p_4->line = (int)line;
     int lv_4 = (int)line;
     uint64_t res_5 = (uint64_t)0;
@@ -2579,18 +2957,28 @@ static int32_t resolve(const char *nm, int line) {
     p_4->c_ = NO_ID;
     p_4->step_var = NO_ID;
     p_4->st_var = NO_ID;
-    const int32_t ne = id_4;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)ne) >> 6].data[((uint32_t)(int32_t)ne) & 63]))->op = B_NE;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)ne) >> 6].data[((uint32_t)(int32_t)ne) & 63]))->a = r1;
+    const int32_t th = id_4;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)th) >> 6].data[((uint32_t)(int32_t)th) & 63]))->n = 1;
+    const int32_t cnt = (int32_t)1;
+    const int32_t off = L.kids.len;
+    if (cnt > (int32_t)0) {
+      Ids_resize_zero(&L.kids, (int32_t)(off + cnt));
+      for (int32_t i = (int32_t)0; i < cnt; i++) {
+        L.kids.data[off + i] = NO_ID;
+      }
+    }
+    const int32_t tkoff = off;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)th) >> 6].data[((uint32_t)(int32_t)th) & 63]))->koff = tkoff;
+    L.kids.data[tkoff] = r2;
     const int32_t id_5 = L.nodes.len;
     Node *p_5 = Nodes_alloc(&L.nodes);
-    p_5->k = (int)N_NIL;
+    p_5->k = (int)N_SEQ;
     p_5->line = (int)line;
     int lv_5 = (int)line;
     uint64_t res_6 = (uint64_t)0;
     if (L.lexing != 0) {
-      uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_6 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+      uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+      res_6 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
     } else {
       if (L.cur_span != (uint64_t)0) {
         res_6 = L.cur_span;
@@ -2633,16 +3021,28 @@ static int32_t resolve(const char *nm, int line) {
     p_5->c_ = NO_ID;
     p_5->step_var = NO_ID;
     p_5->st_var = NO_ID;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)ne) >> 6].data[((uint32_t)(int32_t)ne) & 63]))->b = id_5;
+    const int32_t el = id_5;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)el) >> 6].data[((uint32_t)(int32_t)el) & 63]))->n = 1;
+    const int32_t cnt_1 = (int32_t)1;
+    const int32_t off_1 = L.kids.len;
+    if (cnt_1 > (int32_t)0) {
+      Ids_resize_zero(&L.kids, (int32_t)(off_1 + cnt_1));
+      for (int32_t i = (int32_t)0; i < cnt_1; i++) {
+        L.kids.data[off_1 + i] = NO_ID;
+      }
+    }
+    const int32_t ekoff = off_1;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)el) >> 6].data[((uint32_t)(int32_t)el) & 63]))->koff = ekoff;
+    L.kids.data[ekoff] = acc;
     const int32_t id_6 = L.nodes.len;
     Node *p_6 = Nodes_alloc(&L.nodes);
-    p_6->k = (int)N_SEQ;
+    p_6->k = (int)N_IF;
     p_6->line = (int)line;
     int lv_6 = (int)line;
     uint64_t res_7 = (uint64_t)0;
     if (L.lexing != 0) {
-      uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_7 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+      uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+      res_7 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
     } else {
       if (L.cur_span != (uint64_t)0) {
         res_7 = L.cur_span;
@@ -2685,28 +3085,19 @@ static int32_t resolve(const char *nm, int line) {
     p_6->c_ = NO_ID;
     p_6->step_var = NO_ID;
     p_6->st_var = NO_ID;
-    const int32_t th = id_6;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)th) >> 6].data[((uint32_t)(int32_t)th) & 63]))->n = 1;
-    const int32_t cnt = (int32_t)1;
-    const int32_t off = L.kids.len;
-    if (cnt > (int32_t)0) {
-      Ids_resize_zero(&L.kids, (int32_t)(off + cnt));
-      for (int32_t i = (int32_t)0; i < cnt; i++) {
-        L.kids.data[off + i] = NO_ID;
-      }
-    }
-    const int32_t tkoff = off;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)th) >> 6].data[((uint32_t)(int32_t)th) & 63]))->koff = tkoff;
-    L.kids.data[tkoff] = r2;
+    const int32_t ifn = id_6;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->a = absent;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->b = el;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->c_ = th;
     const int32_t id_7 = L.nodes.len;
     Node *p_7 = Nodes_alloc(&L.nodes);
-    p_7->k = (int)N_SEQ;
+    p_7->k = (int)N_LETIN;
     p_7->line = (int)line;
     int lv_7 = (int)line;
     uint64_t res_8 = (uint64_t)0;
     if (L.lexing != 0) {
-      uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_8 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
+      uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+      res_8 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
     } else {
       if (L.cur_span != (uint64_t)0) {
         res_8 = L.cur_span;
@@ -2749,126 +3140,7 @@ static int32_t resolve(const char *nm, int line) {
     p_7->c_ = NO_ID;
     p_7->step_var = NO_ID;
     p_7->st_var = NO_ID;
-    const int32_t el = id_7;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)el) >> 6].data[((uint32_t)(int32_t)el) & 63]))->n = 1;
-    const int32_t cnt_1 = (int32_t)1;
-    const int32_t off_1 = L.kids.len;
-    if (cnt_1 > (int32_t)0) {
-      Ids_resize_zero(&L.kids, (int32_t)(off_1 + cnt_1));
-      for (int32_t i = (int32_t)0; i < cnt_1; i++) {
-        L.kids.data[off_1 + i] = NO_ID;
-      }
-    }
-    const int32_t ekoff = off_1;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)el) >> 6].data[((uint32_t)(int32_t)el) & 63]))->koff = ekoff;
-    L.kids.data[ekoff] = acc;
-    const int32_t id_8 = L.nodes.len;
-    Node *p_8 = Nodes_alloc(&L.nodes);
-    p_8->k = (int)N_IF;
-    p_8->line = (int)line;
-    int lv_8 = (int)line;
-    uint64_t res_9 = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_9 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res_9 = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_9 = L.pos;
-          if ((p_9 >= 0) && (p_9 < ntk) && (L.toks.data[p_9].line == lv_8) && (L.toks.data[p_9].span != (uint64_t)0)) {
-            res_9 = L.toks.data[p_9].span;
-          } else {
-            if ((p_9 > 0) && ((p_9 - 1) < ntk) && (L.toks.data[p_9 - 1].line == lv_8) && (L.toks.data[p_9 - 1].span != (uint64_t)0)) {
-              res_9 = L.toks.data[p_9 - 1].span;
-            } else {
-              for (int i = 1; i < 17; i++) {
-                if (((p_9 - i) >= 0) && ((p_9 - i) < ntk) && (L.toks.data[p_9 - i].line == lv_8) && (L.toks.data[p_9 - i].span != (uint64_t)0)) {
-                  res_9 = L.toks.data[p_9 - i].span;
-                  break;
-                }
-                if (((p_9 + i) < ntk) && (L.toks.data[p_9 + i].line == lv_8) && (L.toks.data[p_9 + i].span != (uint64_t)0)) {
-                  res_9 = L.toks.data[p_9 + i].span;
-                  break;
-                }
-              }
-              if ((res_9 == (uint64_t)0) && (p_9 >= 0) && (p_9 < ntk) && (L.toks.data[p_9].span != (uint64_t)0)) {
-                res_9 = L.toks.data[p_9].span;
-              }
-            }
-          }
-        }
-        if ((res_9 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res_9 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p_8->span = res_9;
-    p_8->vr = NO_ID;
-    p_8->proto = NO_ID;
-    p_8->a = NO_ID;
-    p_8->b = NO_ID;
-    p_8->c_ = NO_ID;
-    p_8->step_var = NO_ID;
-    p_8->st_var = NO_ID;
-    const int32_t ifn = id_8;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->a = ne;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->b = th;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->c_ = el;
-    const int32_t id_9 = L.nodes.len;
-    Node *p_9 = Nodes_alloc(&L.nodes);
-    p_9->k = (int)N_LETIN;
-    p_9->line = (int)line;
-    int lv_9 = (int)line;
-    uint64_t res_10 = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_10 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res_10 = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_10 = L.pos;
-          if ((p_10 >= 0) && (p_10 < ntk) && (L.toks.data[p_10].line == lv_9) && (L.toks.data[p_10].span != (uint64_t)0)) {
-            res_10 = L.toks.data[p_10].span;
-          } else {
-            if ((p_10 > 0) && ((p_10 - 1) < ntk) && (L.toks.data[p_10 - 1].line == lv_9) && (L.toks.data[p_10 - 1].span != (uint64_t)0)) {
-              res_10 = L.toks.data[p_10 - 1].span;
-            } else {
-              for (int i = 1; i < 17; i++) {
-                if (((p_10 - i) >= 0) && ((p_10 - i) < ntk) && (L.toks.data[p_10 - i].line == lv_9) && (L.toks.data[p_10 - i].span != (uint64_t)0)) {
-                  res_10 = L.toks.data[p_10 - i].span;
-                  break;
-                }
-                if (((p_10 + i) < ntk) && (L.toks.data[p_10 + i].line == lv_9) && (L.toks.data[p_10 + i].span != (uint64_t)0)) {
-                  res_10 = L.toks.data[p_10 + i].span;
-                  break;
-                }
-              }
-              if ((res_10 == (uint64_t)0) && (p_10 >= 0) && (p_10 < ntk) && (L.toks.data[p_10].span != (uint64_t)0)) {
-                res_10 = L.toks.data[p_10].span;
-              }
-            }
-          }
-        }
-        if ((res_10 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res_10 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p_9->span = res_10;
-    p_9->vr = NO_ID;
-    p_9->proto = NO_ID;
-    p_9->a = NO_ID;
-    p_9->b = NO_ID;
-    p_9->c_ = NO_ID;
-    p_9->step_var = NO_ID;
-    p_9->st_var = NO_ID;
-    const int32_t ln = id_9;
+    const int32_t ln = id_7;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ln) >> 6].data[((uint32_t)(int32_t)ln) & 63]))->vr = v_2;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ln) >> 6].data[((uint32_t)(int32_t)ln) & 63]))->a = g;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)ln) >> 6].data[((uint32_t)(int32_t)ln) & 63]))->b = ifn;
@@ -3245,6 +3517,61 @@ static const char *lex_string(const char *s, int line, Tok *out_t) {
   return p;
 }
 
+static int long_open_level(const char *s) {
+  if (s[0] != (char)91) {
+    return -1;
+  }
+  int n = 1;
+  while (s[n] == (char)61) {
+    n = n + 1;
+  }
+  return (s[n] == (char)91) ? (n - 1) : -1;
+}
+
+static const char *lex_long_string(const char *s, int level, int *line_p, Tok *out_t) {
+  int line0 = line_p[0];
+  const char *p = s + level + 2;
+  if ((p[0] == (char)13) && (p[1] == (char)10)) {
+    p = p + 2;
+  } else {
+    if (p[0] == (char)10) {
+      p = p + 1;
+    }
+  }
+  if (p != (s + level + 2)) {
+    line_p[0] = line_p[0] + 1;
+  }
+  CStackMark mark = cstk_mark(1);
+  Chars buf = Chars_new(1, 32);
+  int closed = 0;
+  while (closed == 0) {
+    if (p[0] == (char)0) {
+      lerr(line0, "unterminated long string literal");
+    }
+    if (p[0] == (char)93) {
+      int n = 1;
+      while ((n <= level) && (p[n] == (char)61)) {
+        n = n + 1;
+      }
+      if ((n == (level + 1)) && (p[n] == (char)93)) {
+        p = p + level + 2;
+        closed = 1;
+        continue;
+      }
+    }
+    if (p[0] == (char)10) {
+      line_p[0] = line_p[0] + 1;
+    }
+    Chars_push(&buf, p[0]);
+    p = p + 1;
+  }
+  out_t->k = TK_STR;
+  out_t->str = StrPool_intern(&L.strs, (const char *)buf.data, (size_t)(size_t)buf.len);
+  out_t->slen = (uint32_t)buf.len;
+  cstk_rewind(1, mark);
+  return p;
+}
+
 static const char *lex_number(const char *s, int line, Tok *out_t) {
   char *e = NULL;
   int isf = 0;
@@ -3385,6 +3712,15 @@ static void lex_into_fid(const char *src, const char *cur_path, uint16_t fid) {
     }
     if (s[0] == (char)34) {
       s = lex_string(s, line, &t);
+      uint32_t off = (tstart >= src) ? (uint32_t)(tstart - src) : (uint32_t)0;
+      uint16_t len = ((s > tstart) && ((s - tstart) < 65535)) ? (uint16_t)(s - tstart) : (uint16_t)1;
+      (&t)->span = (fid != (uint16_t)0) ? MK_SPAN((uint16_t)fid, (uint32_t)off, (uint16_t)len) : (uint64_t)0;
+      push_tok(t);
+      continue;
+    }
+    int lvl = long_open_level(s);
+    if (lvl >= 0) {
+      s = lex_long_string(s, lvl, &line, &t);
       uint32_t off = (tstart >= src) ? (uint32_t)(tstart - src) : (uint32_t)0;
       uint16_t len = ((s > tstart) && ((s - tstart) < 65535)) ? (uint16_t)(s - tstart) : (uint16_t)1;
       (&t)->span = (fid != (uint16_t)0) ? MK_SPAN((uint16_t)fid, (uint32_t)off, (uint16_t)len) : (uint64_t)0;
@@ -5698,75 +6034,9 @@ static void check_call(int32_t cid) {
       }
       return;
     }
-    const int32_t id = L.nodes.len;
-    Node *p_1 = Nodes_alloc(&L.nodes);
-    p_1->k = (int)N_ARR;
-    p_1->line = (int)(&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->line;
-    int lv = (int)(&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->line;
-    uint64_t res = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_2 = L.pos;
-          if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv) && (L.toks.data[p_2].span != (uint64_t)0)) {
-            res = L.toks.data[p_2].span;
-          } else {
-            if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
-              res = L.toks.data[p_2 - 1].span;
-            } else {
-              for (int i = 1; i < 17; i++) {
-                if (((p_2 - i) >= 0) && ((p_2 - i) < ntk) && (L.toks.data[p_2 - i].line == lv) && (L.toks.data[p_2 - i].span != (uint64_t)0)) {
-                  res = L.toks.data[p_2 - i].span;
-                  break;
-                }
-                if (((p_2 + i) < ntk) && (L.toks.data[p_2 + i].line == lv) && (L.toks.data[p_2 + i].span != (uint64_t)0)) {
-                  res = L.toks.data[p_2 + i].span;
-                  break;
-                }
-              }
-              if ((res == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
-                res = L.toks.data[p_2].span;
-              }
-            }
-          }
-        }
-        if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p_1->span = res;
-    p_1->vr = NO_ID;
-    p_1->proto = NO_ID;
-    p_1->a = NO_ID;
-    p_1->b = NO_ID;
-    p_1->c_ = NO_ID;
-    p_1->step_var = NO_ID;
-    p_1->st_var = NO_ID;
-    const int32_t l = id;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->packed = 1;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->n = nover;
-    const int32_t cnt = (int32_t)nover;
-    const int32_t off = L.kids.len;
-    if (cnt > (int32_t)0) {
-      Ids_resize_zero(&L.kids, (int32_t)(off + cnt));
-      for (int32_t i = (int32_t)0; i < cnt; i++) {
-        L.kids.data[off + i] = NO_ID;
-      }
-    }
-    const int32_t lkoff = off;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->koff = lkoff;
     int32_t ckoff = (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->koff;
-    for (int i = 0; i < nover; i++) {
-      L.kids.data[lkoff + i] = L.kids.data[ckoff + 7 + i];
-    }
-    L.kids.data[ckoff + 7] = l;
+    int32_t rec = over_chunk(ckoff + (int32_t)7, 0, nover, 0, nover, (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->line);
+    L.kids.data[ckoff + 7] = rec;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->n = 8;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]))->packed = 1;
     return;
@@ -7550,6 +7820,8 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
   v->pv = NO_ID;
   v->sa_head = NO_ID;
   v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -9677,6 +9949,8 @@ static int32_t parse_loop(int line) {
         v->pv = NO_ID;
         v->sa_head = NO_ID;
         v->sa_fn = NO_ID;
+        v->ovar = NO_ID;
+        v->oidx = 0;
         int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
         uint64_t res_1 = (uint64_t)0;
         if (L.lexing != 0) {
@@ -9755,6 +10029,8 @@ static int32_t parse_loop(int line) {
           v->pv = NO_ID;
           v->sa_head = NO_ID;
           v->sa_fn = NO_ID;
+          v->ovar = NO_ID;
+          v->oidx = 0;
           int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
           uint64_t res_1 = (uint64_t)0;
           if (L.lexing != 0) {
@@ -9817,6 +10093,8 @@ static int32_t parse_loop(int line) {
       v->pv = NO_ID;
       v->sa_head = NO_ID;
       v->sa_fn = NO_ID;
+      v->ovar = NO_ID;
+      v->oidx = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res_1 = (uint64_t)0;
       if (L.lexing != 0) {
@@ -9875,6 +10153,8 @@ static int32_t parse_loop(int line) {
       v_1->pv = NO_ID;
       v_1->sa_head = NO_ID;
       v_1->sa_fn = NO_ID;
+      v_1->ovar = NO_ID;
+      v_1->oidx = 0;
       int bline_1 = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res_2 = (uint64_t)0;
       if (L.lexing != 0) {
@@ -10207,6 +10487,8 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     v->pv = NO_ID;
     v->sa_head = NO_ID;
     v->sa_fn = NO_ID;
+    v->ovar = NO_ID;
+    v->oidx = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res_3 = (uint64_t)0;
     if (L.lexing != 0) {
@@ -10403,6 +10685,8 @@ static int32_t parse_let(int allow_stmt, int is_var) {
       v->pv = NO_ID;
       v->sa_head = NO_ID;
       v->sa_fn = NO_ID;
+      v->ovar = NO_ID;
+      v->oidx = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res = (uint64_t)0;
       if (L.lexing != 0) {
@@ -10633,6 +10917,8 @@ static int32_t parse_let(int allow_stmt, int is_var) {
       v_1->pv = NO_ID;
       v_1->sa_head = NO_ID;
       v_1->sa_fn = NO_ID;
+      v_1->ovar = NO_ID;
+      v_1->oidx = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res = (uint64_t)0;
       if (L.lexing != 0) {
@@ -10797,6 +11083,8 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     v_1->pv = NO_ID;
     v_1->sa_head = NO_ID;
     v_1->sa_fn = NO_ID;
+    v_1->ovar = NO_ID;
+    v_1->oidx = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res = (uint64_t)0;
     if (L.lexing != 0) {
@@ -10966,6 +11254,8 @@ static int32_t parse_fn_def(int allow_stmt) {
     v_1->pv = NO_ID;
     v_1->sa_head = NO_ID;
     v_1->sa_fn = NO_ID;
+    v_1->ovar = NO_ID;
+    v_1->oidx = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res = (uint64_t)0;
     if (L.lexing != 0) {
@@ -11195,6 +11485,8 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   v->pv = NO_ID;
   v->sa_head = NO_ID;
   v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res_1 = (uint64_t)0;
   if (L.lexing != 0) {
@@ -11695,7 +11987,7 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)cgh) >> 6].data[((uint32_t)(int32_t)cgh) & 63]))->name, 48, "%s", (const char *)"@named");
   const int32_t id_9 = L.nodes.len;
   Node *p_9 = Nodes_alloc(&L.nodes);
-  p_9->k = (int)N_BIN;
+  p_9->k = (int)N_VAR;
   p_9->line = (int)line;
   int lv_9 = (int)line;
   uint64_t res_10 = (uint64_t)0;
@@ -11744,12 +12036,11 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_9->c_ = NO_ID;
   p_9->step_var = NO_ID;
   p_9->st_var = NO_ID;
-  const int32_t cne = id_9;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->op = B_NE;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->a = cgh;
+  const int32_t r4 = id_9;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)r4) >> 6].data[((uint32_t)(int32_t)r4) & 63]))->vr = v_1;
   const int32_t id_10 = L.nodes.len;
   Node *p_10 = Nodes_alloc(&L.nodes);
-  p_10->k = (int)N_NIL;
+  p_10->k = (int)N_IF;
   p_10->line = (int)line;
   int lv_10 = (int)line;
   uint64_t res_11 = (uint64_t)0;
@@ -11798,10 +12089,13 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_10->c_ = NO_ID;
   p_10->step_var = NO_ID;
   p_10->st_var = NO_ID;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->b = id_10;
+  const int32_t inner = id_10;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->a = is_nil_node(cgh, line);
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->b = r4;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->c_ = call;
   const int32_t id_11 = L.nodes.len;
   Node *p_11 = Nodes_alloc(&L.nodes);
-  p_11->k = (int)N_VAR;
+  p_11->k = (int)N_GETF;
   p_11->line = (int)line;
   int lv_11 = (int)line;
   uint64_t res_12 = (uint64_t)0;
@@ -11850,11 +12144,10 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_11->c_ = NO_ID;
   p_11->step_var = NO_ID;
   p_11->st_var = NO_ID;
-  const int32_t r4 = id_11;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)r4) >> 6].data[((uint32_t)(int32_t)r4) & 63]))->vr = v_1;
+  const int32_t ogm = id_11;
   const int32_t id_12 = L.nodes.len;
   Node *p_12 = Nodes_alloc(&L.nodes);
-  p_12->k = (int)N_IF;
+  p_12->k = (int)N_VAR;
   p_12->line = (int)line;
   int lv_12 = (int)line;
   uint64_t res_13 = (uint64_t)0;
@@ -11903,13 +12196,13 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_12->c_ = NO_ID;
   p_12->step_var = NO_ID;
   p_12->st_var = NO_ID;
-  const int32_t inner = id_12;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->a = cne;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->b = call;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->c_ = r4;
+  const int32_t r5 = id_12;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)r5) >> 6].data[((uint32_t)(int32_t)r5) & 63]))->vr = v_1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->a = r5;
+  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->name, 48, "@meta");
   const int32_t id_13 = L.nodes.len;
   Node *p_13 = Nodes_alloc(&L.nodes);
-  p_13->k = (int)N_GETF;
+  p_13->k = (int)N_VAR;
   p_13->line = (int)line;
   int lv_13 = (int)line;
   uint64_t res_14 = (uint64_t)0;
@@ -11958,10 +12251,11 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_13->c_ = NO_ID;
   p_13->step_var = NO_ID;
   p_13->st_var = NO_ID;
-  const int32_t ogm = id_13;
+  const int32_t r6 = id_13;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)r6) >> 6].data[((uint32_t)(int32_t)r6) & 63]))->vr = v_1;
   const int32_t id_14 = L.nodes.len;
   Node *p_14 = Nodes_alloc(&L.nodes);
-  p_14->k = (int)N_VAR;
+  p_14->k = (int)N_IF;
   p_14->line = (int)line;
   int lv_14 = (int)line;
   uint64_t res_15 = (uint64_t)0;
@@ -12010,13 +12304,13 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_14->c_ = NO_ID;
   p_14->step_var = NO_ID;
   p_14->st_var = NO_ID;
-  const int32_t r5 = id_14;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)r5) >> 6].data[((uint32_t)(int32_t)r5) & 63]))->vr = v_1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->a = r5;
-  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->name, 48, "@meta");
+  const int32_t outer = id_14;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->a = is_nil_node(ogm, line);
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->b = r6;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->c_ = inner;
   const int32_t id_15 = L.nodes.len;
   Node *p_15 = Nodes_alloc(&L.nodes);
-  p_15->k = (int)N_BIN;
+  p_15->k = (int)N_LETIN;
   p_15->line = (int)line;
   int lv_15 = (int)line;
   uint64_t res_16 = (uint64_t)0;
@@ -12065,221 +12359,7 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   p_15->c_ = NO_ID;
   p_15->step_var = NO_ID;
   p_15->st_var = NO_ID;
-  const int32_t one = id_15;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->op = B_NE;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->a = ogm;
-  const int32_t id_16 = L.nodes.len;
-  Node *p_16 = Nodes_alloc(&L.nodes);
-  p_16->k = (int)N_NIL;
-  p_16->line = (int)line;
-  int lv_16 = (int)line;
-  uint64_t res_17 = (uint64_t)0;
-  if (L.lexing != 0) {
-    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_17 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
-  } else {
-    if (L.cur_span != (uint64_t)0) {
-      res_17 = L.cur_span;
-    } else {
-      int ntk = (int)L.toks.len;
-      if (ntk > 0) {
-        int p_17 = L.pos;
-        if ((p_17 >= 0) && (p_17 < ntk) && (L.toks.data[p_17].line == lv_16) && (L.toks.data[p_17].span != (uint64_t)0)) {
-          res_17 = L.toks.data[p_17].span;
-        } else {
-          if ((p_17 > 0) && ((p_17 - 1) < ntk) && (L.toks.data[p_17 - 1].line == lv_16) && (L.toks.data[p_17 - 1].span != (uint64_t)0)) {
-            res_17 = L.toks.data[p_17 - 1].span;
-          } else {
-            for (int i = 1; i < 17; i++) {
-              if (((p_17 - i) >= 0) && ((p_17 - i) < ntk) && (L.toks.data[p_17 - i].line == lv_16) && (L.toks.data[p_17 - i].span != (uint64_t)0)) {
-                res_17 = L.toks.data[p_17 - i].span;
-                break;
-              }
-              if (((p_17 + i) < ntk) && (L.toks.data[p_17 + i].line == lv_16) && (L.toks.data[p_17 + i].span != (uint64_t)0)) {
-                res_17 = L.toks.data[p_17 + i].span;
-                break;
-              }
-            }
-            if ((res_17 == (uint64_t)0) && (p_17 >= 0) && (p_17 < ntk) && (L.toks.data[p_17].span != (uint64_t)0)) {
-              res_17 = L.toks.data[p_17].span;
-            }
-          }
-        }
-      }
-      if ((res_17 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-        res_17 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-      }
-    }
-  }
-  p_16->span = res_17;
-  p_16->vr = NO_ID;
-  p_16->proto = NO_ID;
-  p_16->a = NO_ID;
-  p_16->b = NO_ID;
-  p_16->c_ = NO_ID;
-  p_16->step_var = NO_ID;
-  p_16->st_var = NO_ID;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->b = id_16;
-  const int32_t id_17 = L.nodes.len;
-  Node *p_17 = Nodes_alloc(&L.nodes);
-  p_17->k = (int)N_VAR;
-  p_17->line = (int)line;
-  int lv_17 = (int)line;
-  uint64_t res_18 = (uint64_t)0;
-  if (L.lexing != 0) {
-    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_18 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
-  } else {
-    if (L.cur_span != (uint64_t)0) {
-      res_18 = L.cur_span;
-    } else {
-      int ntk = (int)L.toks.len;
-      if (ntk > 0) {
-        int p_18 = L.pos;
-        if ((p_18 >= 0) && (p_18 < ntk) && (L.toks.data[p_18].line == lv_17) && (L.toks.data[p_18].span != (uint64_t)0)) {
-          res_18 = L.toks.data[p_18].span;
-        } else {
-          if ((p_18 > 0) && ((p_18 - 1) < ntk) && (L.toks.data[p_18 - 1].line == lv_17) && (L.toks.data[p_18 - 1].span != (uint64_t)0)) {
-            res_18 = L.toks.data[p_18 - 1].span;
-          } else {
-            for (int i = 1; i < 17; i++) {
-              if (((p_18 - i) >= 0) && ((p_18 - i) < ntk) && (L.toks.data[p_18 - i].line == lv_17) && (L.toks.data[p_18 - i].span != (uint64_t)0)) {
-                res_18 = L.toks.data[p_18 - i].span;
-                break;
-              }
-              if (((p_18 + i) < ntk) && (L.toks.data[p_18 + i].line == lv_17) && (L.toks.data[p_18 + i].span != (uint64_t)0)) {
-                res_18 = L.toks.data[p_18 + i].span;
-                break;
-              }
-            }
-            if ((res_18 == (uint64_t)0) && (p_18 >= 0) && (p_18 < ntk) && (L.toks.data[p_18].span != (uint64_t)0)) {
-              res_18 = L.toks.data[p_18].span;
-            }
-          }
-        }
-      }
-      if ((res_18 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-        res_18 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-      }
-    }
-  }
-  p_17->span = res_18;
-  p_17->vr = NO_ID;
-  p_17->proto = NO_ID;
-  p_17->a = NO_ID;
-  p_17->b = NO_ID;
-  p_17->c_ = NO_ID;
-  p_17->step_var = NO_ID;
-  p_17->st_var = NO_ID;
-  const int32_t r6 = id_17;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)r6) >> 6].data[((uint32_t)(int32_t)r6) & 63]))->vr = v_1;
-  const int32_t id_18 = L.nodes.len;
-  Node *p_18 = Nodes_alloc(&L.nodes);
-  p_18->k = (int)N_IF;
-  p_18->line = (int)line;
-  int lv_18 = (int)line;
-  uint64_t res_19 = (uint64_t)0;
-  if (L.lexing != 0) {
-    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_19 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
-  } else {
-    if (L.cur_span != (uint64_t)0) {
-      res_19 = L.cur_span;
-    } else {
-      int ntk = (int)L.toks.len;
-      if (ntk > 0) {
-        int p_19 = L.pos;
-        if ((p_19 >= 0) && (p_19 < ntk) && (L.toks.data[p_19].line == lv_18) && (L.toks.data[p_19].span != (uint64_t)0)) {
-          res_19 = L.toks.data[p_19].span;
-        } else {
-          if ((p_19 > 0) && ((p_19 - 1) < ntk) && (L.toks.data[p_19 - 1].line == lv_18) && (L.toks.data[p_19 - 1].span != (uint64_t)0)) {
-            res_19 = L.toks.data[p_19 - 1].span;
-          } else {
-            for (int i = 1; i < 17; i++) {
-              if (((p_19 - i) >= 0) && ((p_19 - i) < ntk) && (L.toks.data[p_19 - i].line == lv_18) && (L.toks.data[p_19 - i].span != (uint64_t)0)) {
-                res_19 = L.toks.data[p_19 - i].span;
-                break;
-              }
-              if (((p_19 + i) < ntk) && (L.toks.data[p_19 + i].line == lv_18) && (L.toks.data[p_19 + i].span != (uint64_t)0)) {
-                res_19 = L.toks.data[p_19 + i].span;
-                break;
-              }
-            }
-            if ((res_19 == (uint64_t)0) && (p_19 >= 0) && (p_19 < ntk) && (L.toks.data[p_19].span != (uint64_t)0)) {
-              res_19 = L.toks.data[p_19].span;
-            }
-          }
-        }
-      }
-      if ((res_19 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-        res_19 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-      }
-    }
-  }
-  p_18->span = res_19;
-  p_18->vr = NO_ID;
-  p_18->proto = NO_ID;
-  p_18->a = NO_ID;
-  p_18->b = NO_ID;
-  p_18->c_ = NO_ID;
-  p_18->step_var = NO_ID;
-  p_18->st_var = NO_ID;
-  const int32_t outer = id_18;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->a = one;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->b = inner;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->c_ = r6;
-  const int32_t id_19 = L.nodes.len;
-  Node *p_19 = Nodes_alloc(&L.nodes);
-  p_19->k = (int)N_LETIN;
-  p_19->line = (int)line;
-  int lv_19 = (int)line;
-  uint64_t res_20 = (uint64_t)0;
-  if (L.lexing != 0) {
-    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_20 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
-  } else {
-    if (L.cur_span != (uint64_t)0) {
-      res_20 = L.cur_span;
-    } else {
-      int ntk = (int)L.toks.len;
-      if (ntk > 0) {
-        int p_20 = L.pos;
-        if ((p_20 >= 0) && (p_20 < ntk) && (L.toks.data[p_20].line == lv_19) && (L.toks.data[p_20].span != (uint64_t)0)) {
-          res_20 = L.toks.data[p_20].span;
-        } else {
-          if ((p_20 > 0) && ((p_20 - 1) < ntk) && (L.toks.data[p_20 - 1].line == lv_19) && (L.toks.data[p_20 - 1].span != (uint64_t)0)) {
-            res_20 = L.toks.data[p_20 - 1].span;
-          } else {
-            for (int i = 1; i < 17; i++) {
-              if (((p_20 - i) >= 0) && ((p_20 - i) < ntk) && (L.toks.data[p_20 - i].line == lv_19) && (L.toks.data[p_20 - i].span != (uint64_t)0)) {
-                res_20 = L.toks.data[p_20 - i].span;
-                break;
-              }
-              if (((p_20 + i) < ntk) && (L.toks.data[p_20 + i].line == lv_19) && (L.toks.data[p_20 + i].span != (uint64_t)0)) {
-                res_20 = L.toks.data[p_20 + i].span;
-                break;
-              }
-            }
-            if ((res_20 == (uint64_t)0) && (p_20 >= 0) && (p_20 < ntk) && (L.toks.data[p_20].span != (uint64_t)0)) {
-              res_20 = L.toks.data[p_20].span;
-            }
-          }
-        }
-      }
-      if ((res_20 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-        res_20 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-      }
-    }
-  }
-  p_19->span = res_20;
-  p_19->vr = NO_ID;
-  p_19->proto = NO_ID;
-  p_19->a = NO_ID;
-  p_19->b = NO_ID;
-  p_19->c_ = NO_ID;
-  p_19->step_var = NO_ID;
-  p_19->st_var = NO_ID;
-  const int32_t letn = id_19;
+  const int32_t letn = id_15;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->a = (int32_t)head;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->b = outer;
@@ -12547,6 +12627,8 @@ static int32_t parse_head_decl(char *nm_out, int bindk, int32_t *out_v, uint64_t
     v->pv = NO_ID;
     v->sa_head = NO_ID;
     v->sa_fn = NO_ID;
+    v->ovar = NO_ID;
+    v->oidx = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res_1 = (uint64_t)0;
     if (L.lexing != 0) {
@@ -12711,6 +12793,8 @@ static int32_t parse_head_def(int allow_stmt, int bindk) {
     v_1->pv = NO_ID;
     v_1->sa_head = NO_ID;
     v_1->sa_fn = NO_ID;
+    v_1->ovar = NO_ID;
+    v_1->oidx = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res = (uint64_t)0;
     if (L.lexing != 0) {
@@ -12899,6 +12983,8 @@ static int32_t copy_node(int32_t nid) {
     v->pv = NO_ID;
     v->sa_head = NO_ID;
     v->sa_fn = NO_ID;
+    v->ovar = NO_ID;
+    v->oidx = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res_1 = (uint64_t)0;
     if (L.lexing != 0) {
@@ -13411,6 +13497,8 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   v->pv = NO_ID;
   v->sa_head = NO_ID;
   v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -13911,7 +13999,7 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)cgh) >> 6].data[((uint32_t)(int32_t)cgh) & 63]))->name, 48, "%s", (const char *)"@sig");
   const int32_t id_8 = L.nodes.len;
   Node *p_8 = Nodes_alloc(&L.nodes);
-  p_8->k = (int)N_BIN;
+  p_8->k = (int)N_VAR;
   p_8->line = (int)line;
   int lv_8 = (int)line;
   uint64_t res_9 = (uint64_t)0;
@@ -13960,12 +14048,11 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_8->c_ = NO_ID;
   p_8->step_var = NO_ID;
   p_8->st_var = NO_ID;
-  const int32_t cne = id_8;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->op = B_NE;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->a = cgh;
+  const int32_t r4 = id_8;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)r4) >> 6].data[((uint32_t)(int32_t)r4) & 63]))->vr = v_1;
   const int32_t id_9 = L.nodes.len;
   Node *p_9 = Nodes_alloc(&L.nodes);
-  p_9->k = (int)N_NIL;
+  p_9->k = (int)N_IF;
   p_9->line = (int)line;
   int lv_9 = (int)line;
   uint64_t res_10 = (uint64_t)0;
@@ -14014,10 +14101,13 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_9->c_ = NO_ID;
   p_9->step_var = NO_ID;
   p_9->st_var = NO_ID;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)cne) >> 6].data[((uint32_t)(int32_t)cne) & 63]))->b = id_9;
+  const int32_t inner = id_9;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->a = is_nil_node(cgh, line);
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->b = r4;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->c_ = call;
   const int32_t id_10 = L.nodes.len;
   Node *p_10 = Nodes_alloc(&L.nodes);
-  p_10->k = (int)N_VAR;
+  p_10->k = (int)N_GETF;
   p_10->line = (int)line;
   int lv_10 = (int)line;
   uint64_t res_11 = (uint64_t)0;
@@ -14066,11 +14156,10 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_10->c_ = NO_ID;
   p_10->step_var = NO_ID;
   p_10->st_var = NO_ID;
-  const int32_t r4 = id_10;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)r4) >> 6].data[((uint32_t)(int32_t)r4) & 63]))->vr = v_1;
+  const int32_t ogm = id_10;
   const int32_t id_11 = L.nodes.len;
   Node *p_11 = Nodes_alloc(&L.nodes);
-  p_11->k = (int)N_IF;
+  p_11->k = (int)N_VAR;
   p_11->line = (int)line;
   int lv_11 = (int)line;
   uint64_t res_12 = (uint64_t)0;
@@ -14119,13 +14208,13 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_11->c_ = NO_ID;
   p_11->step_var = NO_ID;
   p_11->st_var = NO_ID;
-  const int32_t inner = id_11;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->a = cne;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->b = call;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)inner) >> 6].data[((uint32_t)(int32_t)inner) & 63]))->c_ = r4;
+  const int32_t r5 = id_11;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)r5) >> 6].data[((uint32_t)(int32_t)r5) & 63]))->vr = v_1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->a = r5;
+  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->name, 48, "@meta");
   const int32_t id_12 = L.nodes.len;
   Node *p_12 = Nodes_alloc(&L.nodes);
-  p_12->k = (int)N_GETF;
+  p_12->k = (int)N_VAR;
   p_12->line = (int)line;
   int lv_12 = (int)line;
   uint64_t res_13 = (uint64_t)0;
@@ -14174,10 +14263,11 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_12->c_ = NO_ID;
   p_12->step_var = NO_ID;
   p_12->st_var = NO_ID;
-  const int32_t ogm = id_12;
+  const int32_t r6 = id_12;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)r6) >> 6].data[((uint32_t)(int32_t)r6) & 63]))->vr = v_1;
   const int32_t id_13 = L.nodes.len;
   Node *p_13 = Nodes_alloc(&L.nodes);
-  p_13->k = (int)N_VAR;
+  p_13->k = (int)N_IF;
   p_13->line = (int)line;
   int lv_13 = (int)line;
   uint64_t res_14 = (uint64_t)0;
@@ -14226,13 +14316,13 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_13->c_ = NO_ID;
   p_13->step_var = NO_ID;
   p_13->st_var = NO_ID;
-  const int32_t r5 = id_13;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)r5) >> 6].data[((uint32_t)(int32_t)r5) & 63]))->vr = v_1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->a = r5;
-  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)ogm) >> 6].data[((uint32_t)(int32_t)ogm) & 63]))->name, 48, "@meta");
+  const int32_t outer = id_13;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->a = is_nil_node(ogm, line);
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->b = r6;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->c_ = inner;
   const int32_t id_14 = L.nodes.len;
   Node *p_14 = Nodes_alloc(&L.nodes);
-  p_14->k = (int)N_BIN;
+  p_14->k = (int)N_LETIN;
   p_14->line = (int)line;
   int lv_14 = (int)line;
   uint64_t res_15 = (uint64_t)0;
@@ -14281,221 +14371,7 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   p_14->c_ = NO_ID;
   p_14->step_var = NO_ID;
   p_14->st_var = NO_ID;
-  const int32_t one = id_14;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->op = B_NE;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->a = ogm;
-  const int32_t id_15 = L.nodes.len;
-  Node *p_15 = Nodes_alloc(&L.nodes);
-  p_15->k = (int)N_NIL;
-  p_15->line = (int)line;
-  int lv_15 = (int)line;
-  uint64_t res_16 = (uint64_t)0;
-  if (L.lexing != 0) {
-    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_16 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
-  } else {
-    if (L.cur_span != (uint64_t)0) {
-      res_16 = L.cur_span;
-    } else {
-      int ntk = (int)L.toks.len;
-      if (ntk > 0) {
-        int p_16 = L.pos;
-        if ((p_16 >= 0) && (p_16 < ntk) && (L.toks.data[p_16].line == lv_15) && (L.toks.data[p_16].span != (uint64_t)0)) {
-          res_16 = L.toks.data[p_16].span;
-        } else {
-          if ((p_16 > 0) && ((p_16 - 1) < ntk) && (L.toks.data[p_16 - 1].line == lv_15) && (L.toks.data[p_16 - 1].span != (uint64_t)0)) {
-            res_16 = L.toks.data[p_16 - 1].span;
-          } else {
-            for (int i = 1; i < 17; i++) {
-              if (((p_16 - i) >= 0) && ((p_16 - i) < ntk) && (L.toks.data[p_16 - i].line == lv_15) && (L.toks.data[p_16 - i].span != (uint64_t)0)) {
-                res_16 = L.toks.data[p_16 - i].span;
-                break;
-              }
-              if (((p_16 + i) < ntk) && (L.toks.data[p_16 + i].line == lv_15) && (L.toks.data[p_16 + i].span != (uint64_t)0)) {
-                res_16 = L.toks.data[p_16 + i].span;
-                break;
-              }
-            }
-            if ((res_16 == (uint64_t)0) && (p_16 >= 0) && (p_16 < ntk) && (L.toks.data[p_16].span != (uint64_t)0)) {
-              res_16 = L.toks.data[p_16].span;
-            }
-          }
-        }
-      }
-      if ((res_16 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-        res_16 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-      }
-    }
-  }
-  p_15->span = res_16;
-  p_15->vr = NO_ID;
-  p_15->proto = NO_ID;
-  p_15->a = NO_ID;
-  p_15->b = NO_ID;
-  p_15->c_ = NO_ID;
-  p_15->step_var = NO_ID;
-  p_15->st_var = NO_ID;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)one) >> 6].data[((uint32_t)(int32_t)one) & 63]))->b = id_15;
-  const int32_t id_16 = L.nodes.len;
-  Node *p_16 = Nodes_alloc(&L.nodes);
-  p_16->k = (int)N_VAR;
-  p_16->line = (int)line;
-  int lv_16 = (int)line;
-  uint64_t res_17 = (uint64_t)0;
-  if (L.lexing != 0) {
-    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_17 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
-  } else {
-    if (L.cur_span != (uint64_t)0) {
-      res_17 = L.cur_span;
-    } else {
-      int ntk = (int)L.toks.len;
-      if (ntk > 0) {
-        int p_17 = L.pos;
-        if ((p_17 >= 0) && (p_17 < ntk) && (L.toks.data[p_17].line == lv_16) && (L.toks.data[p_17].span != (uint64_t)0)) {
-          res_17 = L.toks.data[p_17].span;
-        } else {
-          if ((p_17 > 0) && ((p_17 - 1) < ntk) && (L.toks.data[p_17 - 1].line == lv_16) && (L.toks.data[p_17 - 1].span != (uint64_t)0)) {
-            res_17 = L.toks.data[p_17 - 1].span;
-          } else {
-            for (int i = 1; i < 17; i++) {
-              if (((p_17 - i) >= 0) && ((p_17 - i) < ntk) && (L.toks.data[p_17 - i].line == lv_16) && (L.toks.data[p_17 - i].span != (uint64_t)0)) {
-                res_17 = L.toks.data[p_17 - i].span;
-                break;
-              }
-              if (((p_17 + i) < ntk) && (L.toks.data[p_17 + i].line == lv_16) && (L.toks.data[p_17 + i].span != (uint64_t)0)) {
-                res_17 = L.toks.data[p_17 + i].span;
-                break;
-              }
-            }
-            if ((res_17 == (uint64_t)0) && (p_17 >= 0) && (p_17 < ntk) && (L.toks.data[p_17].span != (uint64_t)0)) {
-              res_17 = L.toks.data[p_17].span;
-            }
-          }
-        }
-      }
-      if ((res_17 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-        res_17 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-      }
-    }
-  }
-  p_16->span = res_17;
-  p_16->vr = NO_ID;
-  p_16->proto = NO_ID;
-  p_16->a = NO_ID;
-  p_16->b = NO_ID;
-  p_16->c_ = NO_ID;
-  p_16->step_var = NO_ID;
-  p_16->st_var = NO_ID;
-  const int32_t r6 = id_16;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)r6) >> 6].data[((uint32_t)(int32_t)r6) & 63]))->vr = v_1;
-  const int32_t id_17 = L.nodes.len;
-  Node *p_17 = Nodes_alloc(&L.nodes);
-  p_17->k = (int)N_IF;
-  p_17->line = (int)line;
-  int lv_17 = (int)line;
-  uint64_t res_18 = (uint64_t)0;
-  if (L.lexing != 0) {
-    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_18 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
-  } else {
-    if (L.cur_span != (uint64_t)0) {
-      res_18 = L.cur_span;
-    } else {
-      int ntk = (int)L.toks.len;
-      if (ntk > 0) {
-        int p_18 = L.pos;
-        if ((p_18 >= 0) && (p_18 < ntk) && (L.toks.data[p_18].line == lv_17) && (L.toks.data[p_18].span != (uint64_t)0)) {
-          res_18 = L.toks.data[p_18].span;
-        } else {
-          if ((p_18 > 0) && ((p_18 - 1) < ntk) && (L.toks.data[p_18 - 1].line == lv_17) && (L.toks.data[p_18 - 1].span != (uint64_t)0)) {
-            res_18 = L.toks.data[p_18 - 1].span;
-          } else {
-            for (int i = 1; i < 17; i++) {
-              if (((p_18 - i) >= 0) && ((p_18 - i) < ntk) && (L.toks.data[p_18 - i].line == lv_17) && (L.toks.data[p_18 - i].span != (uint64_t)0)) {
-                res_18 = L.toks.data[p_18 - i].span;
-                break;
-              }
-              if (((p_18 + i) < ntk) && (L.toks.data[p_18 + i].line == lv_17) && (L.toks.data[p_18 + i].span != (uint64_t)0)) {
-                res_18 = L.toks.data[p_18 + i].span;
-                break;
-              }
-            }
-            if ((res_18 == (uint64_t)0) && (p_18 >= 0) && (p_18 < ntk) && (L.toks.data[p_18].span != (uint64_t)0)) {
-              res_18 = L.toks.data[p_18].span;
-            }
-          }
-        }
-      }
-      if ((res_18 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-        res_18 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-      }
-    }
-  }
-  p_17->span = res_18;
-  p_17->vr = NO_ID;
-  p_17->proto = NO_ID;
-  p_17->a = NO_ID;
-  p_17->b = NO_ID;
-  p_17->c_ = NO_ID;
-  p_17->step_var = NO_ID;
-  p_17->st_var = NO_ID;
-  const int32_t outer = id_17;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->a = one;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->b = inner;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)outer) >> 6].data[((uint32_t)(int32_t)outer) & 63]))->c_ = r6;
-  const int32_t id_18 = L.nodes.len;
-  Node *p_18 = Nodes_alloc(&L.nodes);
-  p_18->k = (int)N_LETIN;
-  p_18->line = (int)line;
-  int lv_18 = (int)line;
-  uint64_t res_19 = (uint64_t)0;
-  if (L.lexing != 0) {
-    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_19 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
-  } else {
-    if (L.cur_span != (uint64_t)0) {
-      res_19 = L.cur_span;
-    } else {
-      int ntk = (int)L.toks.len;
-      if (ntk > 0) {
-        int p_19 = L.pos;
-        if ((p_19 >= 0) && (p_19 < ntk) && (L.toks.data[p_19].line == lv_18) && (L.toks.data[p_19].span != (uint64_t)0)) {
-          res_19 = L.toks.data[p_19].span;
-        } else {
-          if ((p_19 > 0) && ((p_19 - 1) < ntk) && (L.toks.data[p_19 - 1].line == lv_18) && (L.toks.data[p_19 - 1].span != (uint64_t)0)) {
-            res_19 = L.toks.data[p_19 - 1].span;
-          } else {
-            for (int i = 1; i < 17; i++) {
-              if (((p_19 - i) >= 0) && ((p_19 - i) < ntk) && (L.toks.data[p_19 - i].line == lv_18) && (L.toks.data[p_19 - i].span != (uint64_t)0)) {
-                res_19 = L.toks.data[p_19 - i].span;
-                break;
-              }
-              if (((p_19 + i) < ntk) && (L.toks.data[p_19 + i].line == lv_18) && (L.toks.data[p_19 + i].span != (uint64_t)0)) {
-                res_19 = L.toks.data[p_19 + i].span;
-                break;
-              }
-            }
-            if ((res_19 == (uint64_t)0) && (p_19 >= 0) && (p_19 < ntk) && (L.toks.data[p_19].span != (uint64_t)0)) {
-              res_19 = L.toks.data[p_19].span;
-            }
-          }
-        }
-      }
-      if ((res_19 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-        res_19 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-      }
-    }
-  }
-  p_18->span = res_19;
-  p_18->vr = NO_ID;
-  p_18->proto = NO_ID;
-  p_18->a = NO_ID;
-  p_18->b = NO_ID;
-  p_18->c_ = NO_ID;
-  p_18->step_var = NO_ID;
-  p_18->st_var = NO_ID;
-  const int32_t letn = id_18;
+  const int32_t letn = id_14;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->a = (int32_t)head;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)letn) >> 6].data[((uint32_t)(int32_t)letn) & 63]))->b = outer;
@@ -14620,6 +14496,8 @@ static int32_t parse_decorated(int allow_stmt) {
         v_1->pv = NO_ID;
         v_1->sa_head = NO_ID;
         v_1->sa_fn = NO_ID;
+        v_1->ovar = NO_ID;
+        v_1->oidx = 0;
         int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
         uint64_t res = (uint64_t)0;
         if (L.lexing != 0) {
@@ -14701,6 +14579,8 @@ static int32_t parse_decorated(int allow_stmt) {
         v_1->pv = NO_ID;
         v_1->sa_head = NO_ID;
         v_1->sa_fn = NO_ID;
+        v_1->ovar = NO_ID;
+        v_1->oidx = 0;
         int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
         uint64_t res = (uint64_t)0;
         if (L.lexing != 0) {
@@ -14831,6 +14711,8 @@ static int32_t parse_decorated(int allow_stmt) {
         v_1->pv = NO_ID;
         v_1->sa_head = NO_ID;
         v_1->sa_fn = NO_ID;
+        v_1->ovar = NO_ID;
+        v_1->oidx = 0;
         int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
         uint64_t res = (uint64_t)0;
         if (L.lexing != 0) {
@@ -14907,6 +14789,8 @@ static int32_t parse_decorated(int allow_stmt) {
   v->pv = NO_ID;
   v->sa_head = NO_ID;
   v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -14993,6 +14877,8 @@ static int32_t parse_def_table(int allow_stmt) {
   v->pv = NO_ID;
   v->sa_head = NO_ID;
   v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -15144,6 +15030,8 @@ static int32_t scope_var(int32_t h, const char *nm) {
   v->pv = NO_ID;
   v->sa_head = NO_ID;
   v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -17986,6 +17874,8 @@ static void finish_over(int32_t f, int line) {
   v->pv = NO_ID;
   v->sa_head = NO_ID;
   v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -18028,7 +17918,168 @@ static void finish_over(int32_t f, int line) {
   v->decl_span = res;
   L.nbound = L.nbound + 1;
   v->seq = L.nbound;
-  fp->params[7] = vid;
+  const int32_t ov = vid;
+  fp->params[7] = ov;
+  for (int32_t i = (int32_t)0; i < no.len; i++) {
+    (&(L.vars.pages.data[((uint32_t)(int32_t)no.data[i]) >> 6].data[((uint32_t)(int32_t)no.data[i]) & 63]))->ovar = ov;
+    (&(L.vars.pages.data[((uint32_t)(int32_t)no.data[i]) >> 6].data[((uint32_t)(int32_t)no.data[i]) & 63]))->oidx = (int)i + 1;
+  }
+}
+
+static int32_t over_chunk(int32_t src, int base, int rem, int lvl, int nover, int line) {
+  int cap = (lvl == 0) ? 7 : 8;
+  int more = (int)(rem > cap);
+  int nvals = (more != 0) ? (cap - 1) : rem;
+  int nf = nvals + (int)(lvl == 0) + more;
+  const int32_t id = L.nodes.len;
+  Node *p = Nodes_alloc(&L.nodes);
+  p->k = (int)N_OBJ;
+  p->line = (int)line;
+  int lv = (int)line;
+  uint64_t res = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_1 = L.pos;
+        if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+          res = L.toks.data[p_1].span;
+        } else {
+          if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+            res = L.toks.data[p_1 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
+                res = L.toks.data[p_1 - i].span;
+                break;
+              }
+              if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
+                res = L.toks.data[p_1 + i].span;
+                break;
+              }
+            }
+            if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+              res = L.toks.data[p_1].span;
+            }
+          }
+        }
+      }
+      if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p->span = res;
+  p->vr = NO_ID;
+  p->proto = NO_ID;
+  p->a = NO_ID;
+  p->b = NO_ID;
+  p->c_ = NO_ID;
+  p->step_var = NO_ID;
+  p->st_var = NO_ID;
+  const int32_t o = id;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)o) >> 6].data[((uint32_t)(int32_t)o) & 63]))->n = nf;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)o) >> 6].data[((uint32_t)(int32_t)o) & 63]))->packed = (uint8_t)1;
+  const int32_t cnt = (int32_t)nf;
+  const int32_t off = L.kids.len;
+  if (cnt > (int32_t)0) {
+    Ids_resize_zero(&L.kids, (int32_t)(off + cnt));
+    for (int32_t i = (int32_t)0; i < cnt; i++) {
+      L.kids.data[off + i] = NO_ID;
+    }
+  }
+  const int32_t okoff = off;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)o) >> 6].data[((uint32_t)(int32_t)o) & 63]))->koff = okoff;
+  const int32_t cnt_1 = (int32_t)nf;
+  const int32_t off_1 = L.names.len;
+  if (cnt_1 > (int32_t)0) {
+    CStrs_resize_zero(&L.names, (int32_t)(off_1 + cnt_1));
+    for (int32_t i = (int32_t)0; i < cnt_1; i++) {
+      L.names.data[off_1 + i] = "";
+    }
+  }
+  const int32_t onoff = off_1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)o) >> 6].data[((uint32_t)(int32_t)o) & 63]))->noff = onoff;
+  int j = 0;
+  if (lvl == 0) {
+    const char *cs = (const char *)"_n";
+    L.names.data[onoff] = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
+    const int32_t id_1 = L.nodes.len;
+    Node *p_1 = Nodes_alloc(&L.nodes);
+    p_1->k = (int)N_INT;
+    p_1->line = (int)line;
+    int lv_1 = (int)line;
+    uint64_t res_1 = (uint64_t)0;
+    if (L.lexing != 0) {
+      uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+      res_1 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
+    } else {
+      if (L.cur_span != (uint64_t)0) {
+        res_1 = L.cur_span;
+      } else {
+        int ntk = (int)L.toks.len;
+        if (ntk > 0) {
+          int p_2 = L.pos;
+          if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv_1) && (L.toks.data[p_2].span != (uint64_t)0)) {
+            res_1 = L.toks.data[p_2].span;
+          } else {
+            if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv_1) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
+              res_1 = L.toks.data[p_2 - 1].span;
+            } else {
+              for (int i = 1; i < 17; i++) {
+                if (((p_2 - i) >= 0) && ((p_2 - i) < ntk) && (L.toks.data[p_2 - i].line == lv_1) && (L.toks.data[p_2 - i].span != (uint64_t)0)) {
+                  res_1 = L.toks.data[p_2 - i].span;
+                  break;
+                }
+                if (((p_2 + i) < ntk) && (L.toks.data[p_2 + i].line == lv_1) && (L.toks.data[p_2 + i].span != (uint64_t)0)) {
+                  res_1 = L.toks.data[p_2 + i].span;
+                  break;
+                }
+              }
+              if ((res_1 == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
+                res_1 = L.toks.data[p_2].span;
+              }
+            }
+          }
+        }
+        if ((res_1 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+          res_1 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+        }
+      }
+    }
+    p_1->span = res_1;
+    p_1->vr = NO_ID;
+    p_1->proto = NO_ID;
+    p_1->a = NO_ID;
+    p_1->b = NO_ID;
+    p_1->c_ = NO_ID;
+    p_1->step_var = NO_ID;
+    p_1->st_var = NO_ID;
+    const int32_t kn = id_1;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)kn) >> 6].data[((uint32_t)(int32_t)kn) & 63]))->i = (int64_t)nover;
+    L.kids.data[okoff] = kn;
+    j = 1;
+  }
+  char fb[8] = {0};
+  for (int i = 0; i < nvals; i++) {
+    snprintf(fb, 8, "_%d", i);
+    const char *cs = (const char *)fb;
+    L.names.data[onoff + j] = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
+    L.kids.data[okoff + j] = L.kids.data[src + (int32_t)(base + i)];
+    j = j + 1;
+  }
+  if (more != 0) {
+    const char *cs = (const char *)"_r";
+    L.names.data[onoff + j] = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
+    int32_t rest = over_chunk(src, base + nvals, rem - nvals, lvl + 1, nover, line);
+    L.kids.data[okoff + j] = rest;
+  }
+  return o;
 }
 
 static void over_prologue(int32_t f, int line) {
@@ -18043,7 +18094,7 @@ static void over_prologue(int32_t f, int line) {
   snprintf(msg, 160, "wrong number of arguments to %s (expected %d)", nm, 7 + nover);
   const int32_t id = L.nodes.len;
   Node *p = Nodes_alloc(&L.nodes);
-  p->k = (int)N_GETF;
+  p->k = (int)N_STR;
   p->line = (int)line;
   int lv_1 = (int)line;
   uint64_t res = (uint64_t)0;
@@ -18092,10 +18143,13 @@ static void over_prologue(int32_t f, int line) {
   p->c_ = NO_ID;
   p->step_var = NO_ID;
   p->st_var = NO_ID;
-  const int32_t ln = id;
+  const int32_t ms = id;
+  const char *cs = (const char *)msg;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)ms) >> 6].data[((uint32_t)(int32_t)ms) & 63]))->str = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)ms) >> 6].data[((uint32_t)(int32_t)ms) & 63]))->slen = (uint32_t)strlen(msg);
   const int32_t id_1 = L.nodes.len;
   Node *p_1 = Nodes_alloc(&L.nodes);
-  p_1->k = (int)N_VAR;
+  p_1->k = (int)N_CALL;
   p_1->line = (int)line;
   int lv_2 = (int)line;
   uint64_t res_1 = (uint64_t)0;
@@ -18144,13 +18198,10 @@ static void over_prologue(int32_t f, int line) {
   p_1->c_ = NO_ID;
   p_1->step_var = NO_ID;
   p_1->st_var = NO_ID;
-  const int32_t rln = id_1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)rln) >> 6].data[((uint32_t)(int32_t)rln) & 63]))->vr = lv;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)ln) >> 6].data[((uint32_t)(int32_t)ln) & 63]))->a = rln;
-  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)ln) >> 6].data[((uint32_t)(int32_t)ln) & 63]))->name, 48, "len");
+  const int32_t err = id_1;
   const int32_t id_2 = L.nodes.len;
   Node *p_2 = Nodes_alloc(&L.nodes);
-  p_2->k = (int)N_INT;
+  p_2->k = (int)N_GETF;
   p_2->line = (int)line;
   int lv_3 = (int)line;
   uint64_t res_2 = (uint64_t)0;
@@ -18199,11 +18250,10 @@ static void over_prologue(int32_t f, int line) {
   p_2->c_ = NO_ID;
   p_2->step_var = NO_ID;
   p_2->st_var = NO_ID;
-  const int32_t k = id_2;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)k) >> 6].data[((uint32_t)(int32_t)k) & 63]))->i = (int64_t)nover;
+  const int32_t eh = id_2;
   const int32_t id_3 = L.nodes.len;
   Node *p_3 = Nodes_alloc(&L.nodes);
-  p_3->k = (int)N_STR;
+  p_3->k = (int)N_META_ROOT;
   p_3->line = (int)line;
   int lv_4 = (int)line;
   uint64_t res_3 = (uint64_t)0;
@@ -18252,19 +18302,30 @@ static void over_prologue(int32_t f, int line) {
   p_3->c_ = NO_ID;
   p_3->step_var = NO_ID;
   p_3->st_var = NO_ID;
-  const int32_t ms = id_3;
-  const char *cs = (const char *)msg;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)ms) >> 6].data[((uint32_t)(int32_t)ms) & 63]))->str = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)ms) >> 6].data[((uint32_t)(int32_t)ms) & 63]))->slen = (uint32_t)strlen(msg);
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)eh) >> 6].data[((uint32_t)(int32_t)eh) & 63]))->a = id_3;
+  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)eh) >> 6].data[((uint32_t)(int32_t)eh) & 63]))->name, 48, "error");
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)err) >> 6].data[((uint32_t)(int32_t)err) & 63]))->a = eh;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)err) >> 6].data[((uint32_t)(int32_t)err) & 63]))->n = 1;
+  const int32_t cnt = (int32_t)1;
+  const int32_t off = L.kids.len;
+  if (cnt > (int32_t)0) {
+    Ids_resize_zero(&L.kids, (int32_t)(off + cnt));
+    for (int32_t i = (int32_t)0; i < cnt; i++) {
+      L.kids.data[off + i] = NO_ID;
+    }
+  }
+  const int32_t ekoff = off;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)err) >> 6].data[((uint32_t)(int32_t)err) & 63]))->koff = ekoff;
+  L.kids.data[ekoff] = ms;
   const int32_t id_4 = L.nodes.len;
   Node *p_4 = Nodes_alloc(&L.nodes);
-  p_4->k = (int)N_CALL;
+  p_4->k = (int)N_SEQ;
   p_4->line = (int)line;
   int lv_5 = (int)line;
   uint64_t res_4 = (uint64_t)0;
   if (L.lexing != 0) {
-    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_4 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_4 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
   } else {
     if (L.cur_span != (uint64_t)0) {
       res_4 = L.cur_span;
@@ -18307,16 +18368,28 @@ static void over_prologue(int32_t f, int line) {
   p_4->c_ = NO_ID;
   p_4->step_var = NO_ID;
   p_4->st_var = NO_ID;
-  const int32_t err = id_4;
+  const int32_t then_ = id_4;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)then_) >> 6].data[((uint32_t)(int32_t)then_) & 63]))->n = 1;
+  const int32_t cnt_1 = (int32_t)1;
+  const int32_t off_1 = L.kids.len;
+  if (cnt_1 > (int32_t)0) {
+    Ids_resize_zero(&L.kids, (int32_t)(off_1 + cnt_1));
+    for (int32_t i = (int32_t)0; i < cnt_1; i++) {
+      L.kids.data[off_1 + i] = NO_ID;
+    }
+  }
+  const int32_t tkoff = off_1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)then_) >> 6].data[((uint32_t)(int32_t)then_) & 63]))->koff = tkoff;
+  L.kids.data[tkoff] = err;
   const int32_t id_5 = L.nodes.len;
   Node *p_5 = Nodes_alloc(&L.nodes);
-  p_5->k = (int)N_GETF;
+  p_5->k = (int)N_IS;
   p_5->line = (int)line;
   int lv_6 = (int)line;
   uint64_t res_5 = (uint64_t)0;
   if (L.lexing != 0) {
-    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_5 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+    uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_5 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
   } else {
     if (L.cur_span != (uint64_t)0) {
       res_5 = L.cur_span;
@@ -18359,16 +18432,16 @@ static void over_prologue(int32_t f, int line) {
   p_5->c_ = NO_ID;
   p_5->step_var = NO_ID;
   p_5->st_var = NO_ID;
-  const int32_t eh = id_5;
+  const int32_t isl = id_5;
   const int32_t id_6 = L.nodes.len;
   Node *p_6 = Nodes_alloc(&L.nodes);
-  p_6->k = (int)N_META_ROOT;
+  p_6->k = (int)N_VAR;
   p_6->line = (int)line;
   int lv_7 = (int)line;
   uint64_t res_6 = (uint64_t)0;
   if (L.lexing != 0) {
-    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_6 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+    uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_6 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
   } else {
     if (L.cur_span != (uint64_t)0) {
       res_6 = L.cur_span;
@@ -18411,30 +18484,18 @@ static void over_prologue(int32_t f, int line) {
   p_6->c_ = NO_ID;
   p_6->step_var = NO_ID;
   p_6->st_var = NO_ID;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)eh) >> 6].data[((uint32_t)(int32_t)eh) & 63]))->a = id_6;
-  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)eh) >> 6].data[((uint32_t)(int32_t)eh) & 63]))->name, 48, "error");
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)err) >> 6].data[((uint32_t)(int32_t)err) & 63]))->a = eh;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)err) >> 6].data[((uint32_t)(int32_t)err) & 63]))->n = 1;
-  const int32_t cnt = (int32_t)1;
-  const int32_t off = L.kids.len;
-  if (cnt > (int32_t)0) {
-    Ids_resize_zero(&L.kids, (int32_t)(off + cnt));
-    for (int32_t i = (int32_t)0; i < cnt; i++) {
-      L.kids.data[off + i] = NO_ID;
-    }
-  }
-  const int32_t ekoff = off;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)err) >> 6].data[((uint32_t)(int32_t)err) & 63]))->koff = ekoff;
-  L.kids.data[ekoff] = ms;
+  const int32_t ris = id_6;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)ris) >> 6].data[((uint32_t)(int32_t)ris) & 63]))->vr = lv;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)isl) >> 6].data[((uint32_t)(int32_t)isl) & 63]))->a = ris;
   const int32_t id_7 = L.nodes.len;
   Node *p_7 = Nodes_alloc(&L.nodes);
-  p_7->k = (int)N_SEQ;
+  p_7->k = (int)N_GETF;
   p_7->line = (int)line;
   int lv_8 = (int)line;
   uint64_t res_7 = (uint64_t)0;
   if (L.lexing != 0) {
-    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res_7 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
+    uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_7 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
   } else {
     if (L.cur_span != (uint64_t)0) {
       res_7 = L.cur_span;
@@ -18477,22 +18538,10 @@ static void over_prologue(int32_t f, int line) {
   p_7->c_ = NO_ID;
   p_7->step_var = NO_ID;
   p_7->st_var = NO_ID;
-  const int32_t then_ = id_7;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)then_) >> 6].data[((uint32_t)(int32_t)then_) & 63]))->n = 1;
-  const int32_t cnt_1 = (int32_t)1;
-  const int32_t off_1 = L.kids.len;
-  if (cnt_1 > (int32_t)0) {
-    Ids_resize_zero(&L.kids, (int32_t)(off_1 + cnt_1));
-    for (int32_t i = (int32_t)0; i < cnt_1; i++) {
-      L.kids.data[off_1 + i] = NO_ID;
-    }
-  }
-  const int32_t tkoff = off_1;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)then_) >> 6].data[((uint32_t)(int32_t)then_) & 63]))->koff = tkoff;
-  L.kids.data[tkoff] = err;
+  const int32_t gty = id_7;
   const int32_t id_8 = L.nodes.len;
   Node *p_8 = Nodes_alloc(&L.nodes);
-  p_8->k = (int)N_IS;
+  p_8->k = (int)N_META_ROOT;
   p_8->line = (int)line;
   int lv_9 = (int)line;
   uint64_t res_8 = (uint64_t)0;
@@ -18541,10 +18590,12 @@ static void over_prologue(int32_t f, int line) {
   p_8->c_ = NO_ID;
   p_8->step_var = NO_ID;
   p_8->st_var = NO_ID;
-  const int32_t isl = id_8;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)gty) >> 6].data[((uint32_t)(int32_t)gty) & 63]))->a = id_8;
+  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)gty) >> 6].data[((uint32_t)(int32_t)gty) & 63]))->name, 48, "table");
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)isl) >> 6].data[((uint32_t)(int32_t)isl) & 63]))->b = gty;
   const int32_t id_9 = L.nodes.len;
   Node *p_9 = Nodes_alloc(&L.nodes);
-  p_9->k = (int)N_VAR;
+  p_9->k = (int)N_NOT;
   p_9->line = (int)line;
   int lv_10 = (int)line;
   uint64_t res_9 = (uint64_t)0;
@@ -18593,9 +18644,8 @@ static void over_prologue(int32_t f, int line) {
   p_9->c_ = NO_ID;
   p_9->step_var = NO_ID;
   p_9->st_var = NO_ID;
-  const int32_t ris = id_9;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)ris) >> 6].data[((uint32_t)(int32_t)ris) & 63]))->vr = lv;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)isl) >> 6].data[((uint32_t)(int32_t)isl) & 63]))->a = ris;
+  const int32_t notl = id_9;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)notl) >> 6].data[((uint32_t)(int32_t)notl) & 63]))->a = isl;
   const int32_t id_10 = L.nodes.len;
   Node *p_10 = Nodes_alloc(&L.nodes);
   p_10->k = (int)N_GETF;
@@ -18647,10 +18697,10 @@ static void over_prologue(int32_t f, int line) {
   p_10->c_ = NO_ID;
   p_10->step_var = NO_ID;
   p_10->st_var = NO_ID;
-  const int32_t gty = id_10;
+  const int32_t gn = id_10;
   const int32_t id_11 = L.nodes.len;
   Node *p_11 = Nodes_alloc(&L.nodes);
-  p_11->k = (int)N_META_ROOT;
+  p_11->k = (int)N_VAR;
   p_11->line = (int)line;
   int lv_12 = (int)line;
   uint64_t res_11 = (uint64_t)0;
@@ -18699,12 +18749,13 @@ static void over_prologue(int32_t f, int line) {
   p_11->c_ = NO_ID;
   p_11->step_var = NO_ID;
   p_11->st_var = NO_ID;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)gty) >> 6].data[((uint32_t)(int32_t)gty) & 63]))->a = id_11;
-  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)gty) >> 6].data[((uint32_t)(int32_t)gty) & 63]))->name, 48, "grow");
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)isl) >> 6].data[((uint32_t)(int32_t)isl) & 63]))->b = gty;
+  const int32_t rgn = id_11;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)rgn) >> 6].data[((uint32_t)(int32_t)rgn) & 63]))->vr = lv;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)gn) >> 6].data[((uint32_t)(int32_t)gn) & 63]))->a = rgn;
+  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)gn) >> 6].data[((uint32_t)(int32_t)gn) & 63]))->name, 48, "_n");
   const int32_t id_12 = L.nodes.len;
   Node *p_12 = Nodes_alloc(&L.nodes);
-  p_12->k = (int)N_NOT;
+  p_12->k = (int)N_INT;
   p_12->line = (int)line;
   int lv_13 = (int)line;
   uint64_t res_12 = (uint64_t)0;
@@ -18753,8 +18804,8 @@ static void over_prologue(int32_t f, int line) {
   p_12->c_ = NO_ID;
   p_12->step_var = NO_ID;
   p_12->st_var = NO_ID;
-  const int32_t notl = id_12;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)notl) >> 6].data[((uint32_t)(int32_t)notl) & 63]))->a = isl;
+  const int32_t k = id_12;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)k) >> 6].data[((uint32_t)(int32_t)k) & 63]))->i = (int64_t)nover;
   const int32_t id_13 = L.nodes.len;
   Node *p_13 = Nodes_alloc(&L.nodes);
   p_13->k = (int)N_OR;
@@ -18809,7 +18860,7 @@ static void over_prologue(int32_t f, int line) {
   const int32_t bad = id_13;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)bad) >> 6].data[((uint32_t)(int32_t)bad) & 63]))->a = notl;
   int opv = (int)B_NE;
-  int32_t lv_15 = (int32_t)ln;
+  int32_t lv_15 = (int32_t)gn;
   int32_t rv = (int32_t)k;
   int linev = line;
   const int32_t id_14 = L.nodes.len;
@@ -18934,6 +18985,12 @@ static void over_prologue(int32_t f, int line) {
   const int32_t chk = id_15;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->a = bad;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)chk) >> 6].data[((uint32_t)(int32_t)chk) & 63]))->b = then_;
+  int ntyped = 0;
+  for (int i = 0; i < nover; i++) {
+    if ((&(L.vars.pages.data[((uint32_t)(int32_t)fp->overs.data[i]) >> 6].data[((uint32_t)(int32_t)fp->overs.data[i]) & 63]))->type != NO_ID) {
+      ntyped = ntyped + 1;
+    }
+  }
   int32_t old = fp->body;
   int nold = (old == NO_ID) ? 0 : ((&(L.nodes.pages.data[((uint32_t)(int32_t)old) >> 6].data[((uint32_t)(int32_t)old) & 63]))->k == N_SEQ) ? (&(L.nodes.pages.data[((uint32_t)(int32_t)old) >> 6].data[((uint32_t)(int32_t)old) & 63]))->n : 1;
   const int32_t id_16 = L.nodes.len;
@@ -18988,7 +19045,7 @@ static void over_prologue(int32_t f, int line) {
   p_16->step_var = NO_ID;
   p_16->st_var = NO_ID;
   const int32_t sq = id_16;
-  (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n = 1 + nover + nold;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n = 1 + ntyped + nold;
   const int32_t cnt_2 = (int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->n;
   const int32_t off_2 = L.kids.len;
   if (cnt_2 > (int32_t)0) {
@@ -19000,291 +19057,78 @@ static void over_prologue(int32_t f, int line) {
   const int32_t skoff = off_2;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)sq) >> 6].data[((uint32_t)(int32_t)sq) & 63]))->koff = skoff;
   L.kids.data[skoff] = chk;
+  fp->over_last = chk;
+  int j = 1;
   for (int i = 0; i < nover; i++) {
     int32_t v = fp->overs.data[i];
-    const int32_t id_17 = L.nodes.len;
-    Node *p_17 = Nodes_alloc(&L.nodes);
-    p_17->k = (int)N_GETI;
-    p_17->line = (int)line;
-    int lv_19 = (int)line;
-    uint64_t res_18 = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off_3 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_18 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res_18 = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_18 = L.pos;
-          if ((p_18 >= 0) && (p_18 < ntk) && (L.toks.data[p_18].line == lv_19) && (L.toks.data[p_18].span != (uint64_t)0)) {
-            res_18 = L.toks.data[p_18].span;
-          } else {
-            if ((p_18 > 0) && ((p_18 - 1) < ntk) && (L.toks.data[p_18 - 1].line == lv_19) && (L.toks.data[p_18 - 1].span != (uint64_t)0)) {
-              res_18 = L.toks.data[p_18 - 1].span;
-            } else {
-              for (int i_1 = 1; i_1 < 17; i_1++) {
-                if (((p_18 - i_1) >= 0) && ((p_18 - i_1) < ntk) && (L.toks.data[p_18 - i_1].line == lv_19) && (L.toks.data[p_18 - i_1].span != (uint64_t)0)) {
-                  res_18 = L.toks.data[p_18 - i_1].span;
-                  break;
-                }
-                if (((p_18 + i_1) < ntk) && (L.toks.data[p_18 + i_1].line == lv_19) && (L.toks.data[p_18 + i_1].span != (uint64_t)0)) {
-                  res_18 = L.toks.data[p_18 + i_1].span;
-                  break;
-                }
-              }
-              if ((res_18 == (uint64_t)0) && (p_18 >= 0) && (p_18 < ntk) && (L.toks.data[p_18].span != (uint64_t)0)) {
-                res_18 = L.toks.data[p_18].span;
-              }
-            }
-          }
-        }
-        if ((res_18 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res_18 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p_17->span = res_18;
-    p_17->vr = NO_ID;
-    p_17->proto = NO_ID;
-    p_17->a = NO_ID;
-    p_17->b = NO_ID;
-    p_17->c_ = NO_ID;
-    p_17->step_var = NO_ID;
-    p_17->st_var = NO_ID;
-    const int32_t g = id_17;
-    const int32_t id_18 = L.nodes.len;
-    Node *p_18 = Nodes_alloc(&L.nodes);
-    p_18->k = (int)N_VAR;
-    p_18->line = (int)line;
-    int lv_20 = (int)line;
-    uint64_t res_19 = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off_3 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_19 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res_19 = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_19 = L.pos;
-          if ((p_19 >= 0) && (p_19 < ntk) && (L.toks.data[p_19].line == lv_20) && (L.toks.data[p_19].span != (uint64_t)0)) {
-            res_19 = L.toks.data[p_19].span;
-          } else {
-            if ((p_19 > 0) && ((p_19 - 1) < ntk) && (L.toks.data[p_19 - 1].line == lv_20) && (L.toks.data[p_19 - 1].span != (uint64_t)0)) {
-              res_19 = L.toks.data[p_19 - 1].span;
-            } else {
-              for (int i_1 = 1; i_1 < 17; i_1++) {
-                if (((p_19 - i_1) >= 0) && ((p_19 - i_1) < ntk) && (L.toks.data[p_19 - i_1].line == lv_20) && (L.toks.data[p_19 - i_1].span != (uint64_t)0)) {
-                  res_19 = L.toks.data[p_19 - i_1].span;
-                  break;
-                }
-                if (((p_19 + i_1) < ntk) && (L.toks.data[p_19 + i_1].line == lv_20) && (L.toks.data[p_19 + i_1].span != (uint64_t)0)) {
-                  res_19 = L.toks.data[p_19 + i_1].span;
-                  break;
-                }
-              }
-              if ((res_19 == (uint64_t)0) && (p_19 >= 0) && (p_19 < ntk) && (L.toks.data[p_19].span != (uint64_t)0)) {
-                res_19 = L.toks.data[p_19].span;
-              }
-            }
-          }
-        }
-        if ((res_19 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res_19 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p_18->span = res_19;
-    p_18->vr = NO_ID;
-    p_18->proto = NO_ID;
-    p_18->a = NO_ID;
-    p_18->b = NO_ID;
-    p_18->c_ = NO_ID;
-    p_18->step_var = NO_ID;
-    p_18->st_var = NO_ID;
-    const int32_t rv_1 = id_18;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)rv_1) >> 6].data[((uint32_t)(int32_t)rv_1) & 63]))->vr = lv;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = rv_1;
-    const int32_t id_19 = L.nodes.len;
-    Node *p_19 = Nodes_alloc(&L.nodes);
-    p_19->k = (int)N_INT;
-    p_19->line = (int)line;
-    int lv_21 = (int)line;
-    uint64_t res_20 = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off_3 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_20 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res_20 = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_20 = L.pos;
-          if ((p_20 >= 0) && (p_20 < ntk) && (L.toks.data[p_20].line == lv_21) && (L.toks.data[p_20].span != (uint64_t)0)) {
-            res_20 = L.toks.data[p_20].span;
-          } else {
-            if ((p_20 > 0) && ((p_20 - 1) < ntk) && (L.toks.data[p_20 - 1].line == lv_21) && (L.toks.data[p_20 - 1].span != (uint64_t)0)) {
-              res_20 = L.toks.data[p_20 - 1].span;
-            } else {
-              for (int i_1 = 1; i_1 < 17; i_1++) {
-                if (((p_20 - i_1) >= 0) && ((p_20 - i_1) < ntk) && (L.toks.data[p_20 - i_1].line == lv_21) && (L.toks.data[p_20 - i_1].span != (uint64_t)0)) {
-                  res_20 = L.toks.data[p_20 - i_1].span;
-                  break;
-                }
-                if (((p_20 + i_1) < ntk) && (L.toks.data[p_20 + i_1].line == lv_21) && (L.toks.data[p_20 + i_1].span != (uint64_t)0)) {
-                  res_20 = L.toks.data[p_20 + i_1].span;
-                  break;
-                }
-              }
-              if ((res_20 == (uint64_t)0) && (p_20 >= 0) && (p_20 < ntk) && (L.toks.data[p_20].span != (uint64_t)0)) {
-                res_20 = L.toks.data[p_20].span;
-              }
-            }
-          }
-        }
-        if ((res_20 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res_20 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p_19->span = res_20;
-    p_19->vr = NO_ID;
-    p_19->proto = NO_ID;
-    p_19->a = NO_ID;
-    p_19->b = NO_ID;
-    p_19->c_ = NO_ID;
-    p_19->step_var = NO_ID;
-    p_19->st_var = NO_ID;
-    const int32_t ik = id_19;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)ik) >> 6].data[((uint32_t)(int32_t)ik) & 63]))->i = (int64_t)i;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->b = ik;
-    int32_t init = g;
     if ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->type != NO_ID) {
-      const int32_t id_20 = L.nodes.len;
-      Node *p_20 = Nodes_alloc(&L.nodes);
-      p_20->k = (int)N_CHECK;
-      p_20->line = (int)line;
-      int lv_22 = (int)line;
-      uint64_t res_21 = (uint64_t)0;
+      const int32_t id_17 = L.nodes.len;
+      Node *p_17 = Nodes_alloc(&L.nodes);
+      p_17->k = (int)N_CHECK;
+      p_17->line = (int)line;
+      int lv_19 = (int)line;
+      uint64_t res_18 = (uint64_t)0;
       if (L.lexing != 0) {
         uint32_t off_3 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-        res_21 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
+        res_18 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
       } else {
         if (L.cur_span != (uint64_t)0) {
-          res_21 = L.cur_span;
+          res_18 = L.cur_span;
         } else {
           int ntk = (int)L.toks.len;
           if (ntk > 0) {
-            int p_21 = L.pos;
-            if ((p_21 >= 0) && (p_21 < ntk) && (L.toks.data[p_21].line == lv_22) && (L.toks.data[p_21].span != (uint64_t)0)) {
-              res_21 = L.toks.data[p_21].span;
+            int p_18 = L.pos;
+            if ((p_18 >= 0) && (p_18 < ntk) && (L.toks.data[p_18].line == lv_19) && (L.toks.data[p_18].span != (uint64_t)0)) {
+              res_18 = L.toks.data[p_18].span;
             } else {
-              if ((p_21 > 0) && ((p_21 - 1) < ntk) && (L.toks.data[p_21 - 1].line == lv_22) && (L.toks.data[p_21 - 1].span != (uint64_t)0)) {
-                res_21 = L.toks.data[p_21 - 1].span;
+              if ((p_18 > 0) && ((p_18 - 1) < ntk) && (L.toks.data[p_18 - 1].line == lv_19) && (L.toks.data[p_18 - 1].span != (uint64_t)0)) {
+                res_18 = L.toks.data[p_18 - 1].span;
               } else {
                 for (int i_1 = 1; i_1 < 17; i_1++) {
-                  if (((p_21 - i_1) >= 0) && ((p_21 - i_1) < ntk) && (L.toks.data[p_21 - i_1].line == lv_22) && (L.toks.data[p_21 - i_1].span != (uint64_t)0)) {
-                    res_21 = L.toks.data[p_21 - i_1].span;
+                  if (((p_18 - i_1) >= 0) && ((p_18 - i_1) < ntk) && (L.toks.data[p_18 - i_1].line == lv_19) && (L.toks.data[p_18 - i_1].span != (uint64_t)0)) {
+                    res_18 = L.toks.data[p_18 - i_1].span;
                     break;
                   }
-                  if (((p_21 + i_1) < ntk) && (L.toks.data[p_21 + i_1].line == lv_22) && (L.toks.data[p_21 + i_1].span != (uint64_t)0)) {
-                    res_21 = L.toks.data[p_21 + i_1].span;
+                  if (((p_18 + i_1) < ntk) && (L.toks.data[p_18 + i_1].line == lv_19) && (L.toks.data[p_18 + i_1].span != (uint64_t)0)) {
+                    res_18 = L.toks.data[p_18 + i_1].span;
                     break;
                   }
                 }
-                if ((res_21 == (uint64_t)0) && (p_21 >= 0) && (p_21 < ntk) && (L.toks.data[p_21].span != (uint64_t)0)) {
-                  res_21 = L.toks.data[p_21].span;
+                if ((res_18 == (uint64_t)0) && (p_18 >= 0) && (p_18 < ntk) && (L.toks.data[p_18].span != (uint64_t)0)) {
+                  res_18 = L.toks.data[p_18].span;
                 }
               }
             }
           }
-          if ((res_21 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-            res_21 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+          if ((res_18 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+            res_18 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
           }
         }
       }
-      p_20->span = res_21;
-      p_20->vr = NO_ID;
-      p_20->proto = NO_ID;
-      p_20->a = NO_ID;
-      p_20->b = NO_ID;
-      p_20->c_ = NO_ID;
-      p_20->step_var = NO_ID;
-      p_20->st_var = NO_ID;
-      const int32_t c2 = id_20;
-      (&(L.nodes.pages.data[((uint32_t)(int32_t)c2) >> 6].data[((uint32_t)(int32_t)c2) & 63]))->a = g;
+      p_17->span = res_18;
+      p_17->vr = NO_ID;
+      p_17->proto = NO_ID;
+      p_17->a = NO_ID;
+      p_17->b = NO_ID;
+      p_17->c_ = NO_ID;
+      p_17->step_var = NO_ID;
+      p_17->st_var = NO_ID;
+      const int32_t c2 = id_17;
+      (&(L.nodes.pages.data[((uint32_t)(int32_t)c2) >> 6].data[((uint32_t)(int32_t)c2) & 63]))->a = over_ref(v, line);
       (&(L.nodes.pages.data[((uint32_t)(int32_t)c2) >> 6].data[((uint32_t)(int32_t)c2) & 63]))->b = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->type;
-      init = c2;
+      L.kids.data[skoff + j] = c2;
+      fp->over_last = c2;
+      j = j + 1;
     }
-    const int32_t id_20 = L.nodes.len;
-    Node *p_20 = Nodes_alloc(&L.nodes);
-    p_20->k = (int)N_LET;
-    p_20->line = (int)line;
-    int lv_22 = (int)line;
-    uint64_t res_21 = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off_3 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_21 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res_21 = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_21 = L.pos;
-          if ((p_21 >= 0) && (p_21 < ntk) && (L.toks.data[p_21].line == lv_22) && (L.toks.data[p_21].span != (uint64_t)0)) {
-            res_21 = L.toks.data[p_21].span;
-          } else {
-            if ((p_21 > 0) && ((p_21 - 1) < ntk) && (L.toks.data[p_21 - 1].line == lv_22) && (L.toks.data[p_21 - 1].span != (uint64_t)0)) {
-              res_21 = L.toks.data[p_21 - 1].span;
-            } else {
-              for (int i_1 = 1; i_1 < 17; i_1++) {
-                if (((p_21 - i_1) >= 0) && ((p_21 - i_1) < ntk) && (L.toks.data[p_21 - i_1].line == lv_22) && (L.toks.data[p_21 - i_1].span != (uint64_t)0)) {
-                  res_21 = L.toks.data[p_21 - i_1].span;
-                  break;
-                }
-                if (((p_21 + i_1) < ntk) && (L.toks.data[p_21 + i_1].line == lv_22) && (L.toks.data[p_21 + i_1].span != (uint64_t)0)) {
-                  res_21 = L.toks.data[p_21 + i_1].span;
-                  break;
-                }
-              }
-              if ((res_21 == (uint64_t)0) && (p_21 >= 0) && (p_21 < ntk) && (L.toks.data[p_21].span != (uint64_t)0)) {
-                res_21 = L.toks.data[p_21].span;
-              }
-            }
-          }
-        }
-        if ((res_21 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res_21 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p_20->span = res_21;
-    p_20->vr = NO_ID;
-    p_20->proto = NO_ID;
-    p_20->a = NO_ID;
-    p_20->b = NO_ID;
-    p_20->c_ = NO_ID;
-    p_20->step_var = NO_ID;
-    p_20->st_var = NO_ID;
-    const int32_t l = id_20;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->vr = v;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->a = init;
-    L.kids.data[skoff + 1 + i] = l;
-    fp->over_last = l;
   }
   if (old != NO_ID) {
     if ((&(L.nodes.pages.data[((uint32_t)(int32_t)old) >> 6].data[((uint32_t)(int32_t)old) & 63]))->k == N_SEQ) {
       int32_t okoff = (&(L.nodes.pages.data[((uint32_t)(int32_t)old) >> 6].data[((uint32_t)(int32_t)old) & 63]))->koff;
       for (int i = 0; i < (&(L.nodes.pages.data[((uint32_t)(int32_t)old) >> 6].data[((uint32_t)(int32_t)old) & 63]))->n; i++) {
-        L.kids.data[skoff + 1 + nover + i] = L.kids.data[okoff + i];
+        L.kids.data[skoff + 1 + ntyped + i] = L.kids.data[okoff + i];
       }
     } else {
-      L.kids.data[skoff + 1 + nover] = old;
+      L.kids.data[skoff + 1 + ntyped] = old;
     }
   }
   fp->body = sq;
@@ -19334,6 +19178,8 @@ static void parse_param(int32_t f, int line) {
   v->pv = NO_ID;
   v->sa_head = NO_ID;
   v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -19455,6 +19301,8 @@ static int32_t parse_fn(int32_t f_in, int line) {
       v->pv = NO_ID;
       v->sa_head = NO_ID;
       v->sa_fn = NO_ID;
+      v->ovar = NO_ID;
+      v->oidx = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res = (uint64_t)0;
       if (L.lexing != 0) {
@@ -19942,6 +19790,8 @@ static int32_t parse_block(int line) {
   v->pv = NO_ID;
   v->sa_head = NO_ID;
   v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -20090,6 +19940,8 @@ static void prescan(void) {
         v_1->pv = NO_ID;
         v_1->sa_head = NO_ID;
         v_1->sa_fn = NO_ID;
+        v_1->ovar = NO_ID;
+        v_1->oidx = 0;
         int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
         uint64_t res = (uint64_t)0;
         if (L.lexing != 0) {
@@ -20692,7 +20544,1151 @@ static void lower_vars(int32_t F, int32_t voff, int n) {
   }
 }
 
-static void resolve_call(int32_t nid) {
+static void lower_wide_call(int32_t F, int32_t nid) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int line = np->line;
+  int n = np->n;
+  int32_t koff = np->koff;
+  int32_t callee = np->a;
+  int32_t tmps[255] = {0};
+  int32_t inits[255] = {0};
+  int ntmp = 0;
+  int32_t args[255] = {0};
+  for (int i = 0; i < n; i++) {
+    int32_t a = L.kids.data[koff + i];
+    if (((int)((&(L.nodes.pages.data[((uint32_t)(int32_t)a) >> 6].data[((uint32_t)(int32_t)a) & 63]))->k <= N_STR) != 0) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)a) >> 6].data[((uint32_t)(int32_t)a) & 63]))->k == N_VAR)) {
+      args[i] = a;
+    } else {
+      const int32_t vid = L.vars.len;
+      Var *v = Vars_alloc(&L.vars);
+      snprintf(v->name, 48, "%s", (const char *)"\x01" "arg");
+      v->fn = L.cur;
+      v->kind = (int)V_LOCAL;
+      v->next = L.scope;
+      L.scope = vid;
+      v->vreg = NO_ID;
+      v->p_reg = (int8_t)-1;
+      v->s_slot = (int16_t)0;
+      v->sfn = NO_ID;
+      v->type = NO_ID;
+      v->pv = NO_ID;
+      v->sa_head = NO_ID;
+      v->sa_fn = NO_ID;
+      v->ovar = NO_ID;
+      v->oidx = 0;
+      int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
+      uint64_t res = (uint64_t)0;
+      if (L.lexing != 0) {
+        uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+        res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+      } else {
+        if (L.cur_span != (uint64_t)0) {
+          res = L.cur_span;
+        } else {
+          int ntk = (int)L.toks.len;
+          if (ntk > 0) {
+            int p = L.pos;
+            if ((p >= 0) && (p < ntk) && (L.toks.data[p].line == bline) && (L.toks.data[p].span != (uint64_t)0)) {
+              res = L.toks.data[p].span;
+            } else {
+              if ((p > 0) && ((p - 1) < ntk) && (L.toks.data[p - 1].line == bline) && (L.toks.data[p - 1].span != (uint64_t)0)) {
+                res = L.toks.data[p - 1].span;
+              } else {
+                for (int i_1 = 1; i_1 < 17; i_1++) {
+                  if (((p - i_1) >= 0) && ((p - i_1) < ntk) && (L.toks.data[p - i_1].line == bline) && (L.toks.data[p - i_1].span != (uint64_t)0)) {
+                    res = L.toks.data[p - i_1].span;
+                    break;
+                  }
+                  if (((p + i_1) < ntk) && (L.toks.data[p + i_1].line == bline) && (L.toks.data[p + i_1].span != (uint64_t)0)) {
+                    res = L.toks.data[p + i_1].span;
+                    break;
+                  }
+                }
+                if ((res == (uint64_t)0) && (p >= 0) && (p < ntk) && (L.toks.data[p].span != (uint64_t)0)) {
+                  res = L.toks.data[p].span;
+                }
+              }
+            }
+          }
+          if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+            res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+          }
+        }
+      }
+      v->decl_span = res;
+      L.nbound = L.nbound + 1;
+      v->seq = L.nbound;
+      const int32_t v_1 = vid;
+      const int32_t target = (int32_t)v_1;
+      int32_t cur_id = L.scope;
+      int32_t prev_id = NO_ID;
+      while ((cur_id != NO_ID) && (cur_id != target)) {
+        prev_id = cur_id;
+        cur_id = (&(L.vars.pages.data[((uint32_t)(int32_t)cur_id) >> 6].data[((uint32_t)(int32_t)cur_id) & 63]))->next;
+      }
+      if (cur_id != NO_ID) {
+        if (prev_id == NO_ID) {
+          L.scope = (&(L.vars.pages.data[((uint32_t)(int32_t)target) >> 6].data[((uint32_t)(int32_t)target) & 63]))->next;
+        } else {
+          (&(L.vars.pages.data[((uint32_t)(int32_t)prev_id) >> 6].data[((uint32_t)(int32_t)prev_id) & 63]))->next = (&(L.vars.pages.data[((uint32_t)(int32_t)target) >> 6].data[((uint32_t)(int32_t)target) & 63]))->next;
+        }
+      }
+      (&(L.vars.pages.data[((uint32_t)(int32_t)v_1) >> 6].data[((uint32_t)(int32_t)v_1) & 63]))->fn = F;
+      tmps[ntmp] = v_1;
+      inits[ntmp] = a;
+      ntmp = ntmp + 1;
+      const int32_t id = L.nodes.len;
+      Node *p = Nodes_alloc(&L.nodes);
+      p->k = (int)N_VAR;
+      p->line = (int)line;
+      int lv = (int)line;
+      uint64_t res_1 = (uint64_t)0;
+      if (L.lexing != 0) {
+        uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+        res_1 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+      } else {
+        if (L.cur_span != (uint64_t)0) {
+          res_1 = L.cur_span;
+        } else {
+          int ntk = (int)L.toks.len;
+          if (ntk > 0) {
+            int p_1 = L.pos;
+            if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+              res_1 = L.toks.data[p_1].span;
+            } else {
+              if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+                res_1 = L.toks.data[p_1 - 1].span;
+              } else {
+                for (int i_1 = 1; i_1 < 17; i_1++) {
+                  if (((p_1 - i_1) >= 0) && ((p_1 - i_1) < ntk) && (L.toks.data[p_1 - i_1].line == lv) && (L.toks.data[p_1 - i_1].span != (uint64_t)0)) {
+                    res_1 = L.toks.data[p_1 - i_1].span;
+                    break;
+                  }
+                  if (((p_1 + i_1) < ntk) && (L.toks.data[p_1 + i_1].line == lv) && (L.toks.data[p_1 + i_1].span != (uint64_t)0)) {
+                    res_1 = L.toks.data[p_1 + i_1].span;
+                    break;
+                  }
+                }
+                if ((res_1 == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+                  res_1 = L.toks.data[p_1].span;
+                }
+              }
+            }
+          }
+          if ((res_1 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+            res_1 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+          }
+        }
+      }
+      p->span = res_1;
+      p->vr = NO_ID;
+      p->proto = NO_ID;
+      p->a = NO_ID;
+      p->b = NO_ID;
+      p->c_ = NO_ID;
+      p->step_var = NO_ID;
+      p->st_var = NO_ID;
+      const int32_t rv = id;
+      (&(L.nodes.pages.data[((uint32_t)(int32_t)rv) >> 6].data[((uint32_t)(int32_t)rv) & 63]))->vr = v_1;
+      args[i] = rv;
+    }
+  }
+  const int32_t vid = L.vars.len;
+  Var *v = Vars_alloc(&L.vars);
+  snprintf(v->name, 48, "%s", (const char *)"\x01" "callee");
+  v->fn = L.cur;
+  v->kind = (int)V_LOCAL;
+  v->next = L.scope;
+  L.scope = vid;
+  v->vreg = NO_ID;
+  v->p_reg = (int8_t)-1;
+  v->s_slot = (int16_t)0;
+  v->sfn = NO_ID;
+  v->type = NO_ID;
+  v->pv = NO_ID;
+  v->sa_head = NO_ID;
+  v->sa_fn = NO_ID;
+  v->ovar = NO_ID;
+  v->oidx = 0;
+  int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
+  uint64_t res = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p = L.pos;
+        if ((p >= 0) && (p < ntk) && (L.toks.data[p].line == bline) && (L.toks.data[p].span != (uint64_t)0)) {
+          res = L.toks.data[p].span;
+        } else {
+          if ((p > 0) && ((p - 1) < ntk) && (L.toks.data[p - 1].line == bline) && (L.toks.data[p - 1].span != (uint64_t)0)) {
+            res = L.toks.data[p - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p - i) >= 0) && ((p - i) < ntk) && (L.toks.data[p - i].line == bline) && (L.toks.data[p - i].span != (uint64_t)0)) {
+                res = L.toks.data[p - i].span;
+                break;
+              }
+              if (((p + i) < ntk) && (L.toks.data[p + i].line == bline) && (L.toks.data[p + i].span != (uint64_t)0)) {
+                res = L.toks.data[p + i].span;
+                break;
+              }
+            }
+            if ((res == (uint64_t)0) && (p >= 0) && (p < ntk) && (L.toks.data[p].span != (uint64_t)0)) {
+              res = L.toks.data[p].span;
+            }
+          }
+        }
+      }
+      if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  v->decl_span = res;
+  L.nbound = L.nbound + 1;
+  v->seq = L.nbound;
+  const int32_t v_1 = vid;
+  const int32_t target = (int32_t)v_1;
+  int32_t cur_id = L.scope;
+  int32_t prev_id = NO_ID;
+  while ((cur_id != NO_ID) && (cur_id != target)) {
+    prev_id = cur_id;
+    cur_id = (&(L.vars.pages.data[((uint32_t)(int32_t)cur_id) >> 6].data[((uint32_t)(int32_t)cur_id) & 63]))->next;
+  }
+  if (cur_id != NO_ID) {
+    if (prev_id == NO_ID) {
+      L.scope = (&(L.vars.pages.data[((uint32_t)(int32_t)target) >> 6].data[((uint32_t)(int32_t)target) & 63]))->next;
+    } else {
+      (&(L.vars.pages.data[((uint32_t)(int32_t)prev_id) >> 6].data[((uint32_t)(int32_t)prev_id) & 63]))->next = (&(L.vars.pages.data[((uint32_t)(int32_t)target) >> 6].data[((uint32_t)(int32_t)target) & 63]))->next;
+    }
+  }
+  (&(L.vars.pages.data[((uint32_t)(int32_t)v_1) >> 6].data[((uint32_t)(int32_t)v_1) & 63]))->fn = F;
+  const int32_t cnt = (int32_t)(8 + n);
+  const int32_t off = L.kids.len;
+  if (cnt > (int32_t)0) {
+    Ids_resize_zero(&L.kids, (int32_t)(off + cnt));
+    for (int32_t i = (int32_t)0; i < cnt; i++) {
+      L.kids.data[off + i] = NO_ID;
+    }
+  }
+  const int32_t fkoff = off;
+  for (int i = 0; i < n; i++) {
+    L.kids.data[fkoff + 8 + i] = args[i];
+  }
+  const int32_t id = L.nodes.len;
+  Node *p = Nodes_alloc(&L.nodes);
+  p->k = (int)N_CALL;
+  p->line = (int)line;
+  int lv = (int)line;
+  uint64_t res_1 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_1 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_1 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_1 = L.pos;
+        if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+          res_1 = L.toks.data[p_1].span;
+        } else {
+          if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+            res_1 = L.toks.data[p_1 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
+                res_1 = L.toks.data[p_1 - i].span;
+                break;
+              }
+              if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
+                res_1 = L.toks.data[p_1 + i].span;
+                break;
+              }
+            }
+            if ((res_1 == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+              res_1 = L.toks.data[p_1].span;
+            }
+          }
+        }
+      }
+      if ((res_1 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_1 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p->span = res_1;
+  p->vr = NO_ID;
+  p->proto = NO_ID;
+  p->a = NO_ID;
+  p->b = NO_ID;
+  p->c_ = NO_ID;
+  p->step_var = NO_ID;
+  p->st_var = NO_ID;
+  const int32_t fast = id;
+  const int32_t id_1 = L.nodes.len;
+  Node *p_1 = Nodes_alloc(&L.nodes);
+  p_1->k = (int)N_VAR;
+  p_1->line = (int)line;
+  int lv_1 = (int)line;
+  uint64_t res_2 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_2 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_2 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_2 = L.pos;
+        if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv_1) && (L.toks.data[p_2].span != (uint64_t)0)) {
+          res_2 = L.toks.data[p_2].span;
+        } else {
+          if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv_1) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
+            res_2 = L.toks.data[p_2 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_2 - i) >= 0) && ((p_2 - i) < ntk) && (L.toks.data[p_2 - i].line == lv_1) && (L.toks.data[p_2 - i].span != (uint64_t)0)) {
+                res_2 = L.toks.data[p_2 - i].span;
+                break;
+              }
+              if (((p_2 + i) < ntk) && (L.toks.data[p_2 + i].line == lv_1) && (L.toks.data[p_2 + i].span != (uint64_t)0)) {
+                res_2 = L.toks.data[p_2 + i].span;
+                break;
+              }
+            }
+            if ((res_2 == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
+              res_2 = L.toks.data[p_2].span;
+            }
+          }
+        }
+      }
+      if ((res_2 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_2 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_1->span = res_2;
+  p_1->vr = NO_ID;
+  p_1->proto = NO_ID;
+  p_1->a = NO_ID;
+  p_1->b = NO_ID;
+  p_1->c_ = NO_ID;
+  p_1->step_var = NO_ID;
+  p_1->st_var = NO_ID;
+  const int32_t fcv = id_1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)fcv) >> 6].data[((uint32_t)(int32_t)fcv) & 63]))->vr = v_1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)fast) >> 6].data[((uint32_t)(int32_t)fast) & 63]))->a = fcv;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)fast) >> 6].data[((uint32_t)(int32_t)fast) & 63]))->koff = fkoff;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)fast) >> 6].data[((uint32_t)(int32_t)fast) & 63]))->n = 8;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)fast) >> 6].data[((uint32_t)(int32_t)fast) & 63]))->packed = (uint8_t)1;
+  for (int i = 0; i < 7; i++) {
+    L.kids.data[fkoff + i] = args[i];
+  }
+  int32_t rec = over_chunk(fkoff + (int32_t)15, 0, n - 7, 0, n - 7, line);
+  L.kids.data[fkoff + 7] = rec;
+  const int32_t id_2 = L.nodes.len;
+  Node *p_2 = Nodes_alloc(&L.nodes);
+  p_2->k = (int)N_ARR;
+  p_2->line = (int)line;
+  int lv_2 = (int)line;
+  uint64_t res_3 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_1 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_3 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_1, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_3 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_3 = L.pos;
+        if ((p_3 >= 0) && (p_3 < ntk) && (L.toks.data[p_3].line == lv_2) && (L.toks.data[p_3].span != (uint64_t)0)) {
+          res_3 = L.toks.data[p_3].span;
+        } else {
+          if ((p_3 > 0) && ((p_3 - 1) < ntk) && (L.toks.data[p_3 - 1].line == lv_2) && (L.toks.data[p_3 - 1].span != (uint64_t)0)) {
+            res_3 = L.toks.data[p_3 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_3 - i) >= 0) && ((p_3 - i) < ntk) && (L.toks.data[p_3 - i].line == lv_2) && (L.toks.data[p_3 - i].span != (uint64_t)0)) {
+                res_3 = L.toks.data[p_3 - i].span;
+                break;
+              }
+              if (((p_3 + i) < ntk) && (L.toks.data[p_3 + i].line == lv_2) && (L.toks.data[p_3 + i].span != (uint64_t)0)) {
+                res_3 = L.toks.data[p_3 + i].span;
+                break;
+              }
+            }
+            if ((res_3 == (uint64_t)0) && (p_3 >= 0) && (p_3 < ntk) && (L.toks.data[p_3].span != (uint64_t)0)) {
+              res_3 = L.toks.data[p_3].span;
+            }
+          }
+        }
+      }
+      if ((res_3 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_3 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_2->span = res_3;
+  p_2->vr = NO_ID;
+  p_2->proto = NO_ID;
+  p_2->a = NO_ID;
+  p_2->b = NO_ID;
+  p_2->c_ = NO_ID;
+  p_2->step_var = NO_ID;
+  p_2->st_var = NO_ID;
+  const int32_t l = id_2;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->packed = (uint8_t)1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->n = n;
+  const int32_t cnt_1 = (int32_t)n;
+  const int32_t off_1 = L.kids.len;
+  if (cnt_1 > (int32_t)0) {
+    Ids_resize_zero(&L.kids, (int32_t)(off_1 + cnt_1));
+    for (int32_t i = (int32_t)0; i < cnt_1; i++) {
+      L.kids.data[off_1 + i] = NO_ID;
+    }
+  }
+  const int32_t lkoff = off_1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->koff = lkoff;
+  for (int i = 0; i < n; i++) {
+    L.kids.data[lkoff + i] = args[i];
+  }
+  const int32_t id_3 = L.nodes.len;
+  Node *p_3 = Nodes_alloc(&L.nodes);
+  p_3->k = (int)N_GETF;
+  p_3->line = (int)line;
+  int lv_3 = (int)line;
+  uint64_t res_4 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_4 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_4 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_4 = L.pos;
+        if ((p_4 >= 0) && (p_4 < ntk) && (L.toks.data[p_4].line == lv_3) && (L.toks.data[p_4].span != (uint64_t)0)) {
+          res_4 = L.toks.data[p_4].span;
+        } else {
+          if ((p_4 > 0) && ((p_4 - 1) < ntk) && (L.toks.data[p_4 - 1].line == lv_3) && (L.toks.data[p_4 - 1].span != (uint64_t)0)) {
+            res_4 = L.toks.data[p_4 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_4 - i) >= 0) && ((p_4 - i) < ntk) && (L.toks.data[p_4 - i].line == lv_3) && (L.toks.data[p_4 - i].span != (uint64_t)0)) {
+                res_4 = L.toks.data[p_4 - i].span;
+                break;
+              }
+              if (((p_4 + i) < ntk) && (L.toks.data[p_4 + i].line == lv_3) && (L.toks.data[p_4 + i].span != (uint64_t)0)) {
+                res_4 = L.toks.data[p_4 + i].span;
+                break;
+              }
+            }
+            if ((res_4 == (uint64_t)0) && (p_4 >= 0) && (p_4 < ntk) && (L.toks.data[p_4].span != (uint64_t)0)) {
+              res_4 = L.toks.data[p_4].span;
+            }
+          }
+        }
+      }
+      if ((res_4 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_4 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_3->span = res_4;
+  p_3->vr = NO_ID;
+  p_3->proto = NO_ID;
+  p_3->a = NO_ID;
+  p_3->b = NO_ID;
+  p_3->c_ = NO_ID;
+  p_3->step_var = NO_ID;
+  p_3->st_var = NO_ID;
+  const int32_t ap = id_3;
+  const int32_t id_4 = L.nodes.len;
+  Node *p_4 = Nodes_alloc(&L.nodes);
+  p_4->k = (int)N_META_ROOT;
+  p_4->line = (int)line;
+  int lv_4 = (int)line;
+  uint64_t res_5 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_5 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_5 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_5 = L.pos;
+        if ((p_5 >= 0) && (p_5 < ntk) && (L.toks.data[p_5].line == lv_4) && (L.toks.data[p_5].span != (uint64_t)0)) {
+          res_5 = L.toks.data[p_5].span;
+        } else {
+          if ((p_5 > 0) && ((p_5 - 1) < ntk) && (L.toks.data[p_5 - 1].line == lv_4) && (L.toks.data[p_5 - 1].span != (uint64_t)0)) {
+            res_5 = L.toks.data[p_5 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_5 - i) >= 0) && ((p_5 - i) < ntk) && (L.toks.data[p_5 - i].line == lv_4) && (L.toks.data[p_5 - i].span != (uint64_t)0)) {
+                res_5 = L.toks.data[p_5 - i].span;
+                break;
+              }
+              if (((p_5 + i) < ntk) && (L.toks.data[p_5 + i].line == lv_4) && (L.toks.data[p_5 + i].span != (uint64_t)0)) {
+                res_5 = L.toks.data[p_5 + i].span;
+                break;
+              }
+            }
+            if ((res_5 == (uint64_t)0) && (p_5 >= 0) && (p_5 < ntk) && (L.toks.data[p_5].span != (uint64_t)0)) {
+              res_5 = L.toks.data[p_5].span;
+            }
+          }
+        }
+      }
+      if ((res_5 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_5 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_4->span = res_5;
+  p_4->vr = NO_ID;
+  p_4->proto = NO_ID;
+  p_4->a = NO_ID;
+  p_4->b = NO_ID;
+  p_4->c_ = NO_ID;
+  p_4->step_var = NO_ID;
+  p_4->st_var = NO_ID;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)ap) >> 6].data[((uint32_t)(int32_t)ap) & 63]))->a = id_4;
+  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)ap) >> 6].data[((uint32_t)(int32_t)ap) & 63]))->name, 48, "apply");
+  const int32_t id_5 = L.nodes.len;
+  Node *p_5 = Nodes_alloc(&L.nodes);
+  p_5->k = (int)N_CALL;
+  p_5->line = (int)line;
+  int lv_5 = (int)line;
+  uint64_t res_6 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_2 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_6 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_2, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_6 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_6 = L.pos;
+        if ((p_6 >= 0) && (p_6 < ntk) && (L.toks.data[p_6].line == lv_5) && (L.toks.data[p_6].span != (uint64_t)0)) {
+          res_6 = L.toks.data[p_6].span;
+        } else {
+          if ((p_6 > 0) && ((p_6 - 1) < ntk) && (L.toks.data[p_6 - 1].line == lv_5) && (L.toks.data[p_6 - 1].span != (uint64_t)0)) {
+            res_6 = L.toks.data[p_6 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_6 - i) >= 0) && ((p_6 - i) < ntk) && (L.toks.data[p_6 - i].line == lv_5) && (L.toks.data[p_6 - i].span != (uint64_t)0)) {
+                res_6 = L.toks.data[p_6 - i].span;
+                break;
+              }
+              if (((p_6 + i) < ntk) && (L.toks.data[p_6 + i].line == lv_5) && (L.toks.data[p_6 + i].span != (uint64_t)0)) {
+                res_6 = L.toks.data[p_6 + i].span;
+                break;
+              }
+            }
+            if ((res_6 == (uint64_t)0) && (p_6 >= 0) && (p_6 < ntk) && (L.toks.data[p_6].span != (uint64_t)0)) {
+              res_6 = L.toks.data[p_6].span;
+            }
+          }
+        }
+      }
+      if ((res_6 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_6 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_5->span = res_6;
+  p_5->vr = NO_ID;
+  p_5->proto = NO_ID;
+  p_5->a = NO_ID;
+  p_5->b = NO_ID;
+  p_5->c_ = NO_ID;
+  p_5->step_var = NO_ID;
+  p_5->st_var = NO_ID;
+  const int32_t slow = id_5;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)slow) >> 6].data[((uint32_t)(int32_t)slow) & 63]))->a = ap;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)slow) >> 6].data[((uint32_t)(int32_t)slow) & 63]))->n = 2;
+  const int32_t cnt_2 = (int32_t)2;
+  const int32_t off_2 = L.kids.len;
+  if (cnt_2 > (int32_t)0) {
+    Ids_resize_zero(&L.kids, (int32_t)(off_2 + cnt_2));
+    for (int32_t i = (int32_t)0; i < cnt_2; i++) {
+      L.kids.data[off_2 + i] = NO_ID;
+    }
+  }
+  const int32_t skoff = off_2;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)slow) >> 6].data[((uint32_t)(int32_t)slow) & 63]))->koff = skoff;
+  const int32_t id_6 = L.nodes.len;
+  Node *p_6 = Nodes_alloc(&L.nodes);
+  p_6->k = (int)N_VAR;
+  p_6->line = (int)line;
+  int lv_6 = (int)line;
+  uint64_t res_7 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_3 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_7 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_7 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_7 = L.pos;
+        if ((p_7 >= 0) && (p_7 < ntk) && (L.toks.data[p_7].line == lv_6) && (L.toks.data[p_7].span != (uint64_t)0)) {
+          res_7 = L.toks.data[p_7].span;
+        } else {
+          if ((p_7 > 0) && ((p_7 - 1) < ntk) && (L.toks.data[p_7 - 1].line == lv_6) && (L.toks.data[p_7 - 1].span != (uint64_t)0)) {
+            res_7 = L.toks.data[p_7 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_7 - i) >= 0) && ((p_7 - i) < ntk) && (L.toks.data[p_7 - i].line == lv_6) && (L.toks.data[p_7 - i].span != (uint64_t)0)) {
+                res_7 = L.toks.data[p_7 - i].span;
+                break;
+              }
+              if (((p_7 + i) < ntk) && (L.toks.data[p_7 + i].line == lv_6) && (L.toks.data[p_7 + i].span != (uint64_t)0)) {
+                res_7 = L.toks.data[p_7 + i].span;
+                break;
+              }
+            }
+            if ((res_7 == (uint64_t)0) && (p_7 >= 0) && (p_7 < ntk) && (L.toks.data[p_7].span != (uint64_t)0)) {
+              res_7 = L.toks.data[p_7].span;
+            }
+          }
+        }
+      }
+      if ((res_7 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_7 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_6->span = res_7;
+  p_6->vr = NO_ID;
+  p_6->proto = NO_ID;
+  p_6->a = NO_ID;
+  p_6->b = NO_ID;
+  p_6->c_ = NO_ID;
+  p_6->step_var = NO_ID;
+  p_6->st_var = NO_ID;
+  const int32_t scv = id_6;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)scv) >> 6].data[((uint32_t)(int32_t)scv) & 63]))->vr = v_1;
+  L.kids.data[skoff] = scv;
+  L.kids.data[skoff + 1] = l;
+  const int32_t id_7 = L.nodes.len;
+  Node *p_7 = Nodes_alloc(&L.nodes);
+  p_7->k = (int)N_GETF;
+  p_7->line = (int)line;
+  int lv_7 = (int)line;
+  uint64_t res_8 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_3 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_8 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_8 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_8 = L.pos;
+        if ((p_8 >= 0) && (p_8 < ntk) && (L.toks.data[p_8].line == lv_7) && (L.toks.data[p_8].span != (uint64_t)0)) {
+          res_8 = L.toks.data[p_8].span;
+        } else {
+          if ((p_8 > 0) && ((p_8 - 1) < ntk) && (L.toks.data[p_8 - 1].line == lv_7) && (L.toks.data[p_8 - 1].span != (uint64_t)0)) {
+            res_8 = L.toks.data[p_8 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_8 - i) >= 0) && ((p_8 - i) < ntk) && (L.toks.data[p_8 - i].line == lv_7) && (L.toks.data[p_8 - i].span != (uint64_t)0)) {
+                res_8 = L.toks.data[p_8 - i].span;
+                break;
+              }
+              if (((p_8 + i) < ntk) && (L.toks.data[p_8 + i].line == lv_7) && (L.toks.data[p_8 + i].span != (uint64_t)0)) {
+                res_8 = L.toks.data[p_8 + i].span;
+                break;
+              }
+            }
+            if ((res_8 == (uint64_t)0) && (p_8 >= 0) && (p_8 < ntk) && (L.toks.data[p_8].span != (uint64_t)0)) {
+              res_8 = L.toks.data[p_8].span;
+            }
+          }
+        }
+      }
+      if ((res_8 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_8 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_7->span = res_8;
+  p_7->vr = NO_ID;
+  p_7->proto = NO_ID;
+  p_7->a = NO_ID;
+  p_7->b = NO_ID;
+  p_7->c_ = NO_ID;
+  p_7->step_var = NO_ID;
+  p_7->st_var = NO_ID;
+  const int32_t og = id_7;
+  const int32_t id_8 = L.nodes.len;
+  Node *p_8 = Nodes_alloc(&L.nodes);
+  p_8->k = (int)N_META_ROOT;
+  p_8->line = (int)line;
+  int lv_8 = (int)line;
+  uint64_t res_9 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_3 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_9 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_9 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_9 = L.pos;
+        if ((p_9 >= 0) && (p_9 < ntk) && (L.toks.data[p_9].line == lv_8) && (L.toks.data[p_9].span != (uint64_t)0)) {
+          res_9 = L.toks.data[p_9].span;
+        } else {
+          if ((p_9 > 0) && ((p_9 - 1) < ntk) && (L.toks.data[p_9 - 1].line == lv_8) && (L.toks.data[p_9 - 1].span != (uint64_t)0)) {
+            res_9 = L.toks.data[p_9 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_9 - i) >= 0) && ((p_9 - i) < ntk) && (L.toks.data[p_9 - i].line == lv_8) && (L.toks.data[p_9 - i].span != (uint64_t)0)) {
+                res_9 = L.toks.data[p_9 - i].span;
+                break;
+              }
+              if (((p_9 + i) < ntk) && (L.toks.data[p_9 + i].line == lv_8) && (L.toks.data[p_9 + i].span != (uint64_t)0)) {
+                res_9 = L.toks.data[p_9 + i].span;
+                break;
+              }
+            }
+            if ((res_9 == (uint64_t)0) && (p_9 >= 0) && (p_9 < ntk) && (L.toks.data[p_9].span != (uint64_t)0)) {
+              res_9 = L.toks.data[p_9].span;
+            }
+          }
+        }
+      }
+      if ((res_9 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_9 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_8->span = res_9;
+  p_8->vr = NO_ID;
+  p_8->proto = NO_ID;
+  p_8->a = NO_ID;
+  p_8->b = NO_ID;
+  p_8->c_ = NO_ID;
+  p_8->step_var = NO_ID;
+  p_8->st_var = NO_ID;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)og) >> 6].data[((uint32_t)(int32_t)og) & 63]))->a = id_8;
+  snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)og) >> 6].data[((uint32_t)(int32_t)og) & 63]))->name, 48, "over_of");
+  const int32_t id_9 = L.nodes.len;
+  Node *p_9 = Nodes_alloc(&L.nodes);
+  p_9->k = (int)N_CALL;
+  p_9->line = (int)line;
+  int lv_9 = (int)line;
+  uint64_t res_10 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_3 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_10 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_3, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_10 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_10 = L.pos;
+        if ((p_10 >= 0) && (p_10 < ntk) && (L.toks.data[p_10].line == lv_9) && (L.toks.data[p_10].span != (uint64_t)0)) {
+          res_10 = L.toks.data[p_10].span;
+        } else {
+          if ((p_10 > 0) && ((p_10 - 1) < ntk) && (L.toks.data[p_10 - 1].line == lv_9) && (L.toks.data[p_10 - 1].span != (uint64_t)0)) {
+            res_10 = L.toks.data[p_10 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_10 - i) >= 0) && ((p_10 - i) < ntk) && (L.toks.data[p_10 - i].line == lv_9) && (L.toks.data[p_10 - i].span != (uint64_t)0)) {
+                res_10 = L.toks.data[p_10 - i].span;
+                break;
+              }
+              if (((p_10 + i) < ntk) && (L.toks.data[p_10 + i].line == lv_9) && (L.toks.data[p_10 + i].span != (uint64_t)0)) {
+                res_10 = L.toks.data[p_10 + i].span;
+                break;
+              }
+            }
+            if ((res_10 == (uint64_t)0) && (p_10 >= 0) && (p_10 < ntk) && (L.toks.data[p_10].span != (uint64_t)0)) {
+              res_10 = L.toks.data[p_10].span;
+            }
+          }
+        }
+      }
+      if ((res_10 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_10 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_9->span = res_10;
+  p_9->vr = NO_ID;
+  p_9->proto = NO_ID;
+  p_9->a = NO_ID;
+  p_9->b = NO_ID;
+  p_9->c_ = NO_ID;
+  p_9->step_var = NO_ID;
+  p_9->st_var = NO_ID;
+  const int32_t oc = id_9;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)oc) >> 6].data[((uint32_t)(int32_t)oc) & 63]))->a = og;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)oc) >> 6].data[((uint32_t)(int32_t)oc) & 63]))->n = 1;
+  const int32_t cnt_3 = (int32_t)1;
+  const int32_t off_3 = L.kids.len;
+  if (cnt_3 > (int32_t)0) {
+    Ids_resize_zero(&L.kids, (int32_t)(off_3 + cnt_3));
+    for (int32_t i = (int32_t)0; i < cnt_3; i++) {
+      L.kids.data[off_3 + i] = NO_ID;
+    }
+  }
+  const int32_t okoff = off_3;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)oc) >> 6].data[((uint32_t)(int32_t)oc) & 63]))->koff = okoff;
+  const int32_t id_10 = L.nodes.len;
+  Node *p_10 = Nodes_alloc(&L.nodes);
+  p_10->k = (int)N_VAR;
+  p_10->line = (int)line;
+  int lv_10 = (int)line;
+  uint64_t res_11 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_4 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_11 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_4, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_11 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_11 = L.pos;
+        if ((p_11 >= 0) && (p_11 < ntk) && (L.toks.data[p_11].line == lv_10) && (L.toks.data[p_11].span != (uint64_t)0)) {
+          res_11 = L.toks.data[p_11].span;
+        } else {
+          if ((p_11 > 0) && ((p_11 - 1) < ntk) && (L.toks.data[p_11 - 1].line == lv_10) && (L.toks.data[p_11 - 1].span != (uint64_t)0)) {
+            res_11 = L.toks.data[p_11 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_11 - i) >= 0) && ((p_11 - i) < ntk) && (L.toks.data[p_11 - i].line == lv_10) && (L.toks.data[p_11 - i].span != (uint64_t)0)) {
+                res_11 = L.toks.data[p_11 - i].span;
+                break;
+              }
+              if (((p_11 + i) < ntk) && (L.toks.data[p_11 + i].line == lv_10) && (L.toks.data[p_11 + i].span != (uint64_t)0)) {
+                res_11 = L.toks.data[p_11 + i].span;
+                break;
+              }
+            }
+            if ((res_11 == (uint64_t)0) && (p_11 >= 0) && (p_11 < ntk) && (L.toks.data[p_11].span != (uint64_t)0)) {
+              res_11 = L.toks.data[p_11].span;
+            }
+          }
+        }
+      }
+      if ((res_11 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_11 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_10->span = res_11;
+  p_10->vr = NO_ID;
+  p_10->proto = NO_ID;
+  p_10->a = NO_ID;
+  p_10->b = NO_ID;
+  p_10->c_ = NO_ID;
+  p_10->step_var = NO_ID;
+  p_10->st_var = NO_ID;
+  const int32_t tcv = id_10;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)tcv) >> 6].data[((uint32_t)(int32_t)tcv) & 63]))->vr = v_1;
+  L.kids.data[okoff] = tcv;
+  const int32_t id_11 = L.nodes.len;
+  Node *p_11 = Nodes_alloc(&L.nodes);
+  p_11->k = (int)N_INT;
+  p_11->line = (int)line;
+  int lv_11 = (int)line;
+  uint64_t res_12 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_4 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_12 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_4, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_12 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_12 = L.pos;
+        if ((p_12 >= 0) && (p_12 < ntk) && (L.toks.data[p_12].line == lv_11) && (L.toks.data[p_12].span != (uint64_t)0)) {
+          res_12 = L.toks.data[p_12].span;
+        } else {
+          if ((p_12 > 0) && ((p_12 - 1) < ntk) && (L.toks.data[p_12 - 1].line == lv_11) && (L.toks.data[p_12 - 1].span != (uint64_t)0)) {
+            res_12 = L.toks.data[p_12 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_12 - i) >= 0) && ((p_12 - i) < ntk) && (L.toks.data[p_12 - i].line == lv_11) && (L.toks.data[p_12 - i].span != (uint64_t)0)) {
+                res_12 = L.toks.data[p_12 - i].span;
+                break;
+              }
+              if (((p_12 + i) < ntk) && (L.toks.data[p_12 + i].line == lv_11) && (L.toks.data[p_12 + i].span != (uint64_t)0)) {
+                res_12 = L.toks.data[p_12 + i].span;
+                break;
+              }
+            }
+            if ((res_12 == (uint64_t)0) && (p_12 >= 0) && (p_12 < ntk) && (L.toks.data[p_12].span != (uint64_t)0)) {
+              res_12 = L.toks.data[p_12].span;
+            }
+          }
+        }
+      }
+      if ((res_12 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_12 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_11->span = res_12;
+  p_11->vr = NO_ID;
+  p_11->proto = NO_ID;
+  p_11->a = NO_ID;
+  p_11->b = NO_ID;
+  p_11->c_ = NO_ID;
+  p_11->step_var = NO_ID;
+  p_11->st_var = NO_ID;
+  const int32_t k = id_11;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)k) >> 6].data[((uint32_t)(int32_t)k) & 63]))->i = (int64_t)(n - 7);
+  const int32_t id_12 = L.nodes.len;
+  Node *p_12 = Nodes_alloc(&L.nodes);
+  p_12->k = (int)N_BIN;
+  p_12->line = (int)line;
+  int lv_12 = (int)line;
+  uint64_t res_13 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_4 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_13 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_4, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_13 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_13 = L.pos;
+        if ((p_13 >= 0) && (p_13 < ntk) && (L.toks.data[p_13].line == lv_12) && (L.toks.data[p_13].span != (uint64_t)0)) {
+          res_13 = L.toks.data[p_13].span;
+        } else {
+          if ((p_13 > 0) && ((p_13 - 1) < ntk) && (L.toks.data[p_13 - 1].line == lv_12) && (L.toks.data[p_13 - 1].span != (uint64_t)0)) {
+            res_13 = L.toks.data[p_13 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_13 - i) >= 0) && ((p_13 - i) < ntk) && (L.toks.data[p_13 - i].line == lv_12) && (L.toks.data[p_13 - i].span != (uint64_t)0)) {
+                res_13 = L.toks.data[p_13 - i].span;
+                break;
+              }
+              if (((p_13 + i) < ntk) && (L.toks.data[p_13 + i].line == lv_12) && (L.toks.data[p_13 + i].span != (uint64_t)0)) {
+                res_13 = L.toks.data[p_13 + i].span;
+                break;
+              }
+            }
+            if ((res_13 == (uint64_t)0) && (p_13 >= 0) && (p_13 < ntk) && (L.toks.data[p_13].span != (uint64_t)0)) {
+              res_13 = L.toks.data[p_13].span;
+            }
+          }
+        }
+      }
+      if ((res_13 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_13 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_12->span = res_13;
+  p_12->vr = NO_ID;
+  p_12->proto = NO_ID;
+  p_12->a = NO_ID;
+  p_12->b = NO_ID;
+  p_12->c_ = NO_ID;
+  p_12->step_var = NO_ID;
+  p_12->st_var = NO_ID;
+  const int32_t test = id_12;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)test) >> 6].data[((uint32_t)(int32_t)test) & 63]))->op = B_EQ;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)test) >> 6].data[((uint32_t)(int32_t)test) & 63]))->a = oc;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)test) >> 6].data[((uint32_t)(int32_t)test) & 63]))->b = k;
+  const int32_t id_13 = L.nodes.len;
+  Node *p_13 = Nodes_alloc(&L.nodes);
+  p_13->k = (int)N_IF;
+  p_13->line = (int)line;
+  int lv_13 = (int)line;
+  uint64_t res_14 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_4 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_14 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_4, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_14 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_14 = L.pos;
+        if ((p_14 >= 0) && (p_14 < ntk) && (L.toks.data[p_14].line == lv_13) && (L.toks.data[p_14].span != (uint64_t)0)) {
+          res_14 = L.toks.data[p_14].span;
+        } else {
+          if ((p_14 > 0) && ((p_14 - 1) < ntk) && (L.toks.data[p_14 - 1].line == lv_13) && (L.toks.data[p_14 - 1].span != (uint64_t)0)) {
+            res_14 = L.toks.data[p_14 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_14 - i) >= 0) && ((p_14 - i) < ntk) && (L.toks.data[p_14 - i].line == lv_13) && (L.toks.data[p_14 - i].span != (uint64_t)0)) {
+                res_14 = L.toks.data[p_14 - i].span;
+                break;
+              }
+              if (((p_14 + i) < ntk) && (L.toks.data[p_14 + i].line == lv_13) && (L.toks.data[p_14 + i].span != (uint64_t)0)) {
+                res_14 = L.toks.data[p_14 + i].span;
+                break;
+              }
+            }
+            if ((res_14 == (uint64_t)0) && (p_14 >= 0) && (p_14 < ntk) && (L.toks.data[p_14].span != (uint64_t)0)) {
+              res_14 = L.toks.data[p_14].span;
+            }
+          }
+        }
+      }
+      if ((res_14 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_14 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_13->span = res_14;
+  p_13->vr = NO_ID;
+  p_13->proto = NO_ID;
+  p_13->a = NO_ID;
+  p_13->b = NO_ID;
+  p_13->c_ = NO_ID;
+  p_13->step_var = NO_ID;
+  p_13->st_var = NO_ID;
+  const int32_t ifn = id_13;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->a = test;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->b = fast;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)ifn) >> 6].data[((uint32_t)(int32_t)ifn) & 63]))->c_ = slow;
+  int32_t body = ifn;
+  for (int i = ntmp; i-- > 0; ) {
+    const int32_t id_14 = L.nodes.len;
+    Node *p_14 = Nodes_alloc(&L.nodes);
+    p_14->k = (int)N_LETIN;
+    p_14->line = (int)line;
+    int lv_14 = (int)line;
+    uint64_t res_15 = (uint64_t)0;
+    if (L.lexing != 0) {
+      uint32_t off_4 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+      res_15 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_4, (uint16_t)(uint16_t)1) : (uint64_t)0;
+    } else {
+      if (L.cur_span != (uint64_t)0) {
+        res_15 = L.cur_span;
+      } else {
+        int ntk = (int)L.toks.len;
+        if (ntk > 0) {
+          int p_15 = L.pos;
+          if ((p_15 >= 0) && (p_15 < ntk) && (L.toks.data[p_15].line == lv_14) && (L.toks.data[p_15].span != (uint64_t)0)) {
+            res_15 = L.toks.data[p_15].span;
+          } else {
+            if ((p_15 > 0) && ((p_15 - 1) < ntk) && (L.toks.data[p_15 - 1].line == lv_14) && (L.toks.data[p_15 - 1].span != (uint64_t)0)) {
+              res_15 = L.toks.data[p_15 - 1].span;
+            } else {
+              for (int i_1 = 1; i_1 < 17; i_1++) {
+                if (((p_15 - i_1) >= 0) && ((p_15 - i_1) < ntk) && (L.toks.data[p_15 - i_1].line == lv_14) && (L.toks.data[p_15 - i_1].span != (uint64_t)0)) {
+                  res_15 = L.toks.data[p_15 - i_1].span;
+                  break;
+                }
+                if (((p_15 + i_1) < ntk) && (L.toks.data[p_15 + i_1].line == lv_14) && (L.toks.data[p_15 + i_1].span != (uint64_t)0)) {
+                  res_15 = L.toks.data[p_15 + i_1].span;
+                  break;
+                }
+              }
+              if ((res_15 == (uint64_t)0) && (p_15 >= 0) && (p_15 < ntk) && (L.toks.data[p_15].span != (uint64_t)0)) {
+                res_15 = L.toks.data[p_15].span;
+              }
+            }
+          }
+        }
+        if ((res_15 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+          res_15 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+        }
+      }
+    }
+    p_14->span = res_15;
+    p_14->vr = NO_ID;
+    p_14->proto = NO_ID;
+    p_14->a = NO_ID;
+    p_14->b = NO_ID;
+    p_14->c_ = NO_ID;
+    p_14->step_var = NO_ID;
+    p_14->st_var = NO_ID;
+    const int32_t lt = id_14;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)lt) >> 6].data[((uint32_t)(int32_t)lt) & 63]))->vr = tmps[i];
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)lt) >> 6].data[((uint32_t)(int32_t)lt) & 63]))->a = inits[i];
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)lt) >> 6].data[((uint32_t)(int32_t)lt) & 63]))->b = body;
+    body = lt;
+  }
+  const int32_t id_14 = L.nodes.len;
+  Node *p_14 = Nodes_alloc(&L.nodes);
+  p_14->k = (int)N_LETIN;
+  p_14->line = (int)line;
+  int lv_14 = (int)line;
+  uint64_t res_15 = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off_4 = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res_15 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off_4, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res_15 = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_15 = L.pos;
+        if ((p_15 >= 0) && (p_15 < ntk) && (L.toks.data[p_15].line == lv_14) && (L.toks.data[p_15].span != (uint64_t)0)) {
+          res_15 = L.toks.data[p_15].span;
+        } else {
+          if ((p_15 > 0) && ((p_15 - 1) < ntk) && (L.toks.data[p_15 - 1].line == lv_14) && (L.toks.data[p_15 - 1].span != (uint64_t)0)) {
+            res_15 = L.toks.data[p_15 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_15 - i) >= 0) && ((p_15 - i) < ntk) && (L.toks.data[p_15 - i].line == lv_14) && (L.toks.data[p_15 - i].span != (uint64_t)0)) {
+                res_15 = L.toks.data[p_15 - i].span;
+                break;
+              }
+              if (((p_15 + i) < ntk) && (L.toks.data[p_15 + i].line == lv_14) && (L.toks.data[p_15 + i].span != (uint64_t)0)) {
+                res_15 = L.toks.data[p_15 + i].span;
+                break;
+              }
+            }
+            if ((res_15 == (uint64_t)0) && (p_15 >= 0) && (p_15 < ntk) && (L.toks.data[p_15].span != (uint64_t)0)) {
+              res_15 = L.toks.data[p_15].span;
+            }
+          }
+        }
+      }
+      if ((res_15 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_15 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p_14->span = res_15;
+  p_14->vr = NO_ID;
+  p_14->proto = NO_ID;
+  p_14->a = NO_ID;
+  p_14->b = NO_ID;
+  p_14->c_ = NO_ID;
+  p_14->step_var = NO_ID;
+  p_14->st_var = NO_ID;
+  const int32_t top = id_14;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)top) >> 6].data[((uint32_t)(int32_t)top) & 63]))->vr = v_1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)top) >> 6].data[((uint32_t)(int32_t)top) & 63]))->a = callee;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)top) >> 6].data[((uint32_t)(int32_t)top) & 63]))->b = body;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))[0] = (&(L.nodes.pages.data[((uint32_t)(int32_t)top) >> 6].data[((uint32_t)(int32_t)top) & 63]))[0];
+}
+
+static void resolve_call(int32_t F, int32_t nid) {
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
   if ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_FN) {
     lower_fn((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->proto);
@@ -20705,180 +21701,7 @@ static void resolve_call(int32_t nid) {
     return;
   }
   if ((np->juxt == 0) && (np->n > 8)) {
-    const int32_t id = L.nodes.len;
-    Node *p = Nodes_alloc(&L.nodes);
-    p->k = (int)N_ARR;
-    p->line = (int)np->line;
-    int lv = (int)np->line;
-    uint64_t res = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_1 = L.pos;
-          if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
-            res = L.toks.data[p_1].span;
-          } else {
-            if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
-              res = L.toks.data[p_1 - 1].span;
-            } else {
-              for (int i = 1; i < 17; i++) {
-                if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
-                  res = L.toks.data[p_1 - i].span;
-                  break;
-                }
-                if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
-                  res = L.toks.data[p_1 + i].span;
-                  break;
-                }
-              }
-              if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
-                res = L.toks.data[p_1].span;
-              }
-            }
-          }
-        }
-        if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p->span = res;
-    p->vr = NO_ID;
-    p->proto = NO_ID;
-    p->a = NO_ID;
-    p->b = NO_ID;
-    p->c_ = NO_ID;
-    p->step_var = NO_ID;
-    p->st_var = NO_ID;
-    const int32_t l = id;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->packed = (uint8_t)1;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->n = np->n;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]))->koff = np->koff;
-    const int32_t id_1 = L.nodes.len;
-    Node *p_1 = Nodes_alloc(&L.nodes);
-    p_1->k = (int)N_GETF;
-    p_1->line = (int)np->line;
-    int lv_1 = (int)np->line;
-    uint64_t res_1 = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_1 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res_1 = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_2 = L.pos;
-          if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv_1) && (L.toks.data[p_2].span != (uint64_t)0)) {
-            res_1 = L.toks.data[p_2].span;
-          } else {
-            if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv_1) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
-              res_1 = L.toks.data[p_2 - 1].span;
-            } else {
-              for (int i = 1; i < 17; i++) {
-                if (((p_2 - i) >= 0) && ((p_2 - i) < ntk) && (L.toks.data[p_2 - i].line == lv_1) && (L.toks.data[p_2 - i].span != (uint64_t)0)) {
-                  res_1 = L.toks.data[p_2 - i].span;
-                  break;
-                }
-                if (((p_2 + i) < ntk) && (L.toks.data[p_2 + i].line == lv_1) && (L.toks.data[p_2 + i].span != (uint64_t)0)) {
-                  res_1 = L.toks.data[p_2 + i].span;
-                  break;
-                }
-              }
-              if ((res_1 == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
-                res_1 = L.toks.data[p_2].span;
-              }
-            }
-          }
-        }
-        if ((res_1 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res_1 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p_1->span = res_1;
-    p_1->vr = NO_ID;
-    p_1->proto = NO_ID;
-    p_1->a = NO_ID;
-    p_1->b = NO_ID;
-    p_1->c_ = NO_ID;
-    p_1->step_var = NO_ID;
-    p_1->st_var = NO_ID;
-    const int32_t ap = id_1;
-    const int32_t id_2 = L.nodes.len;
-    Node *p_2 = Nodes_alloc(&L.nodes);
-    p_2->k = (int)N_META_ROOT;
-    p_2->line = (int)np->line;
-    int lv_2 = (int)np->line;
-    uint64_t res_2 = (uint64_t)0;
-    if (L.lexing != 0) {
-      uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-      res_2 = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-    } else {
-      if (L.cur_span != (uint64_t)0) {
-        res_2 = L.cur_span;
-      } else {
-        int ntk = (int)L.toks.len;
-        if (ntk > 0) {
-          int p_3 = L.pos;
-          if ((p_3 >= 0) && (p_3 < ntk) && (L.toks.data[p_3].line == lv_2) && (L.toks.data[p_3].span != (uint64_t)0)) {
-            res_2 = L.toks.data[p_3].span;
-          } else {
-            if ((p_3 > 0) && ((p_3 - 1) < ntk) && (L.toks.data[p_3 - 1].line == lv_2) && (L.toks.data[p_3 - 1].span != (uint64_t)0)) {
-              res_2 = L.toks.data[p_3 - 1].span;
-            } else {
-              for (int i = 1; i < 17; i++) {
-                if (((p_3 - i) >= 0) && ((p_3 - i) < ntk) && (L.toks.data[p_3 - i].line == lv_2) && (L.toks.data[p_3 - i].span != (uint64_t)0)) {
-                  res_2 = L.toks.data[p_3 - i].span;
-                  break;
-                }
-                if (((p_3 + i) < ntk) && (L.toks.data[p_3 + i].line == lv_2) && (L.toks.data[p_3 + i].span != (uint64_t)0)) {
-                  res_2 = L.toks.data[p_3 + i].span;
-                  break;
-                }
-              }
-              if ((res_2 == (uint64_t)0) && (p_3 >= 0) && (p_3 < ntk) && (L.toks.data[p_3].span != (uint64_t)0)) {
-                res_2 = L.toks.data[p_3].span;
-              }
-            }
-          }
-        }
-        if ((res_2 == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-          res_2 = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-        }
-      }
-    }
-    p_2->span = res_2;
-    p_2->vr = NO_ID;
-    p_2->proto = NO_ID;
-    p_2->a = NO_ID;
-    p_2->b = NO_ID;
-    p_2->c_ = NO_ID;
-    p_2->step_var = NO_ID;
-    p_2->st_var = NO_ID;
-    (&(L.nodes.pages.data[((uint32_t)(int32_t)ap) >> 6].data[((uint32_t)(int32_t)ap) & 63]))->a = id_2;
-    snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)ap) >> 6].data[((uint32_t)(int32_t)ap) & 63]))->name, 48, "apply");
-    const int32_t cnt = (int32_t)2;
-    const int32_t off = L.kids.len;
-    if (cnt > (int32_t)0) {
-      Ids_resize_zero(&L.kids, (int32_t)(off + cnt));
-      for (int32_t i = (int32_t)0; i < cnt; i++) {
-        L.kids.data[off + i] = NO_ID;
-      }
-    }
-    const int32_t nkoff = off;
-    L.kids.data[nkoff] = np->a;
-    L.kids.data[nkoff + 1] = l;
-    np->koff = nkoff;
-    np->n = 2;
-    np->a = ap;
+    lower_wide_call(F, nid);
   }
 }
 
@@ -20962,7 +21785,7 @@ static int32_t lower(int32_t F, int32_t nid) {
       for (int i = 0; i < np->n; i++) {
         L.kids.data[np->koff + i] = lower(F, L.kids.data[np->koff + i]);
       }
-      resolve_call(nid);
+      resolve_call(F, nid);
       L.cur_span = prev;
       return nid;
     }
@@ -21959,7 +22782,7 @@ static void sa_walk(int32_t nid) {
             return;
           }
           if ((np->sa_tc == (uint8_t)0) && (rty == SAK_STR)) {
-            int no_esc_recv = (int)((strcmp(mn, "put") == 0) || (strcmp(mn, "byte") == 0) || (strcmp(mn, "slice") == 0) || (strcmp(mn, "clear") == 0) || (strcmp(mn, "find") == 0) || (strcmp(mn, "find_from") == 0) || (strcmp(mn, "starts_with") == 0) || (strcmp(mn, "ends_with") == 0) || (strcmp(mn, "hash") == 0) || (strcmp(mn, "to_int") == 0) || (strcmp(mn, "cstr") == 0) || (strcmp(mn, "pop") == 0));
+            int no_esc_recv = (int)(((np->n == 1) && ((strcmp(mn, "clear") == 0) || (strcmp(mn, "hash") == 0) || (strcmp(mn, "to_int") == 0) || (strcmp(mn, "pop") == 0))) || ((np->n == 2) && ((strcmp(mn, "put") == 0) || (strcmp(mn, "byte") == 0) || (strcmp(mn, "starts_with") == 0) || (strcmp(mn, "ends_with") == 0) || (strcmp(mn, "cstr") == 0))) || (((np->n == 2) || (np->n == 3)) && (strcmp(mn, "find") == 0)) || ((np->n == 3) && (strcmp(mn, "find_from") == 0)) || ((np->n == 4) && (strcmp(mn, "slice") == 0)));
             if (no_esc_recv != 0) {
               int str_args_ok = (int)((strcmp(mn, "put") == 0) || (strcmp(mn, "slice") == 0) || (strcmp(mn, "find") == 0) || (strcmp(mn, "find_from") == 0) || (strcmp(mn, "starts_with") == 0) || (strcmp(mn, "ends_with") == 0));
               for (int i = 1; i < np->n; i++) {
@@ -21973,7 +22796,7 @@ static void sa_walk(int32_t nid) {
             }
           }
           if ((np->sa_tc == (uint8_t)0) && (rty == SAK_GROW)) {
-            if ((strcmp(mn, "push") == 0) || (strcmp(mn, "pop") == 0) || (strcmp(mn, "clear") == 0)) {
+            if (((np->n == 2) && (strcmp(mn, "push") == 0)) || ((np->n == 1) && ((strcmp(mn, "pop") == 0) || (strcmp(mn, "clear") == 0)))) {
               for (int i = 1; i < np->n; i++) {
                 sa_esc(L.kids.data[np->koff + i]);
               }
@@ -23051,6 +23874,207 @@ static void hint_v(int32_t v, int pr, int wt, RaWork *w) {
   }
 }
 
+static int ra_is_terminal(VItem *it) {
+  return (int)((it->kind == VK_OP) && ((it->op == (int32_t)BC_RET) || (it->op == (int32_t)BC_RET_N) || (it->op == (int32_t)BC_RET_PASS) || (it->op == (int32_t)BC_TAILCALL_STATIC) || (it->op == (int32_t)BC_TAILCALL_S)));
+}
+
+static void ra_forbid_live(int32_t n, int32_t nv, RaWork *w) {
+  uint8_t *forbid = w->forbid;
+  int32_t *lbl_pos = w->lbl_pos;
+  int32_t nlbl = w->nlbl;
+  int32_t words = (nv + (int32_t)63) / (int32_t)64;
+  if (words == (int32_t)0) {
+    return;
+  }
+  CStackMark mark = cstk_mark(1);
+  int32_t total = n * words;
+  U64s lin = U64s_new(1, total);
+  U64s lout = U64s_new(1, total);
+  U64s_resize_zero(&lin, (int32_t)total);
+  U64s_resize_zero(&lout, (int32_t)total);
+  U64s nin = U64s_new(1, words);
+  U64s_resize_zero(&nin, (int32_t)words);
+  int changed = 1;
+  while (changed != 0) {
+    changed = 0;
+    int32_t i = n - (int32_t)1;
+    while (i >= (int32_t)0) {
+      VItem *it = &VB.items.data[i];
+      int32_t ob = i * words;
+      for (int32_t i_1 = (int32_t)0; i_1 < words; i_1++) {
+        lout.data[ob + i_1] = (uint64_t)0;
+      }
+      int32_t s1 = (int32_t)-1;
+      int32_t s2 = (int32_t)-1;
+      if (it->dead != (uint8_t)0) {
+        s1 = i + (int32_t)1;
+      } else {
+        if (ra_is_terminal(it) != 0) {
+        } else {
+          if (it->kind == VK_JMP) {
+            if ((it->a >= (int32_t)0) && (it->a < nlbl)) {
+              s1 = lbl_pos[it->a];
+            }
+            if (it->op != (int32_t)BC_JMP) {
+              s2 = i + (int32_t)1;
+            }
+          } else {
+            s1 = i + (int32_t)1;
+          }
+        }
+      }
+      if ((s1 >= (int32_t)0) && (s1 < n)) {
+        for (int32_t i_1 = (int32_t)0; i_1 < words; i_1++) {
+          lout.data[ob + i_1] = lout.data[ob + i_1] | lin.data[s1 * words + i_1];
+        }
+      }
+      if ((s2 >= (int32_t)0) && (s2 < n)) {
+        for (int32_t i_1 = (int32_t)0; i_1 < words; i_1++) {
+          lout.data[ob + i_1] = lout.data[ob + i_1] | lin.data[s2 * words + i_1];
+        }
+      }
+      for (int32_t i_1 = (int32_t)0; i_1 < words; i_1++) {
+        nin.data[i_1] = lout.data[ob + i_1];
+      }
+      if (it->dead == (uint8_t)0) {
+        switch (it->kind) {
+          case VK_ENTRY: {
+            for (int i_1 = 0; i_1 < VB.nentry; i_1++) {
+              if ((VB.entry_v[i_1] >= (int32_t)0) && (VB.entry_v[i_1] < nv)) {
+                nin.data[VB.entry_v[i_1] / (int32_t)64] = nin.data[VB.entry_v[i_1] / (int32_t)64] & ~(1ull << (uint64_t)(VB.entry_v[i_1] % (int32_t)64));
+              }
+            }
+            break;
+          }
+          case VK_V2V: {
+            if ((it->v1 >= (int32_t)0) && (it->v1 < nv)) {
+              nin.data[it->v1 / (int32_t)64] = nin.data[it->v1 / (int32_t)64] & ~(1ull << (uint64_t)(it->v1 % (int32_t)64));
+            }
+            if ((it->v2 >= (int32_t)0) && (it->v2 < nv)) {
+              nin.data[it->v2 / (int32_t)64] = nin.data[it->v2 / (int32_t)64] | (1ull << (uint64_t)(it->v2 % (int32_t)64));
+            }
+            break;
+          }
+          case VK_V2P: {
+            if ((it->v1 >= (int32_t)0) && (it->v1 < nv)) {
+              nin.data[it->v1 / (int32_t)64] = nin.data[it->v1 / (int32_t)64] | (1ull << (uint64_t)(it->v1 % (int32_t)64));
+            }
+            break;
+          }
+          case VK_P2V: {
+            if ((it->v1 >= (int32_t)0) && (it->v1 < nv)) {
+              nin.data[it->v1 / (int32_t)64] = nin.data[it->v1 / (int32_t)64] & ~(1ull << (uint64_t)(it->v1 % (int32_t)64));
+            }
+            break;
+          }
+          case VK_VREG: {
+            int op = (int)it->op;
+            if (op == BC_PUSH_R) {
+              if ((it->v1 >= (int32_t)0) && (it->v1 < nv)) {
+                nin.data[it->v1 / (int32_t)64] = nin.data[it->v1 / (int32_t)64] | (1ull << (uint64_t)(it->v1 % (int32_t)64));
+              }
+            } else {
+              if ((op == BC_POP_R) || (op == BC_MOVI_R) || (op == BC_MOVK_R)) {
+                if ((it->v1 >= (int32_t)0) && (it->v1 < nv)) {
+                  nin.data[it->v1 / (int32_t)64] = nin.data[it->v1 / (int32_t)64] & ~(1ull << (uint64_t)(it->v1 % (int32_t)64));
+                }
+              } else {
+                if ((it->v1 >= (int32_t)0) && (it->v1 < nv)) {
+                  nin.data[it->v1 / (int32_t)64] = nin.data[it->v1 / (int32_t)64] | (1ull << (uint64_t)(it->v1 % (int32_t)64));
+                }
+              }
+            }
+            break;
+          }
+          default: {
+          }
+        }
+      }
+      for (int32_t i_1 = (int32_t)0; i_1 < words; i_1++) {
+        if (nin.data[i_1] != lin.data[ob + i_1]) {
+          lin.data[ob + i_1] = nin.data[i_1];
+          changed = 1;
+        }
+      }
+      i = i - (int32_t)1;
+    }
+  }
+  int32_t i = (int32_t)0;
+  while (i < n) {
+    VItem *it = &VB.items.data[i];
+    if (it->dead != (uint8_t)0) {
+      i = i + (int32_t)1;
+      continue;
+    }
+    if (it->kind == VK_V2P) {
+      int mask = 0;
+      int32_t j = i;
+      int32_t last_j = i;
+      while ((j < n) && ((VB.items.data[j].dead != (uint8_t)0) || (VB.items.data[j].kind == VK_V2P))) {
+        if (VB.items.data[j].dead == (uint8_t)0) {
+          mask = mask | (1 << (int)VB.items.data[j].a);
+          last_j = j;
+        }
+        j = j + (int32_t)1;
+      }
+      int32_t base = last_j * words;
+      for (int32_t i_1 = (int32_t)0; i_1 < words; i_1++) {
+        uint64_t bits = lout.data[base + i_1];
+        int32_t b = (int32_t)0;
+        while ((bits != (uint64_t)0) && (b < (int32_t)64)) {
+          if ((bits & (uint64_t)1) != (uint64_t)0) {
+            int32_t v = i_1 * (int32_t)64 + b;
+            if (v < nv) {
+              forbid[v] = forbid[v] | (uint8_t)mask;
+            }
+          }
+          bits = bits >> (uint64_t)1;
+          b = b + (int32_t)1;
+        }
+      }
+      i = j;
+      continue;
+    }
+    if ((it->kind == VK_OP) && ((it->op == (int32_t)BC_CALL_STATIC) || (it->op == (int32_t)BC_CALL_S))) {
+      int32_t base = i * words;
+      for (int32_t i_1 = (int32_t)0; i_1 < words; i_1++) {
+        uint64_t bits = lout.data[base + i_1];
+        int32_t b = (int32_t)0;
+        while ((bits != (uint64_t)0) && (b < (int32_t)64)) {
+          if ((bits & (uint64_t)1) != (uint64_t)0) {
+            int32_t v = i_1 * (int32_t)64 + b;
+            if (v < nv) {
+              forbid[v] = forbid[v] | (uint8_t)1;
+            }
+          }
+          bits = bits >> (uint64_t)1;
+          b = b + (int32_t)1;
+        }
+      }
+    } else {
+      if ((it->kind == VK_PREG) && (preg_writes(it->op) != 0)) {
+        int32_t base = i * words;
+        for (int32_t i_1 = (int32_t)0; i_1 < words; i_1++) {
+          uint64_t bits = lout.data[base + i_1];
+          int32_t b = (int32_t)0;
+          while ((bits != (uint64_t)0) && (b < (int32_t)64)) {
+            if ((bits & (uint64_t)1) != (uint64_t)0) {
+              int32_t v = i_1 * (int32_t)64 + b;
+              if (v < nv) {
+                forbid[v] = forbid[v] | (uint8_t)(1 << (int)it->v1);
+              }
+            }
+            bits = bits >> (uint64_t)1;
+            b = b + (int32_t)1;
+          }
+        }
+      }
+    }
+    i = i + (int32_t)1;
+  }
+  cstk_rewind(1, mark);
+}
+
 static void ra_intervals(int32_t n, int32_t nv, RaWork *w) {
   int *depth = w->depth;
   int32_t *loop_s = w->loop_s;
@@ -23062,10 +24086,7 @@ static void ra_intervals(int32_t n, int32_t nv, RaWork *w) {
   int32_t *first_def = w->first_def;
   int32_t *last = w->last;
   int *weight = w->weight;
-  uint8_t *forbid = w->forbid;
   int8_t *hint = w->hint;
-  int32_t *first_head = w->last_head;
-  int32_t *first_next = w->last_next;
   for (int32_t i = (int32_t)0; i < nv; i++) {
     first[i] = (int32_t)-1;
     first_def[i] = (int32_t)-1;
@@ -23157,89 +24178,7 @@ static void ra_intervals(int32_t n, int32_t nv, RaWork *w) {
     int tier = (VB.vregs.data[i].in_loop != (uint8_t)0) ? 2000000 : (VB.vregs.data[i].is_param != (uint8_t)0) ? 1000000 : 0;
     weight[i] = tier + raw_w;
   }
-  for (int32_t i = (int32_t)0; i < n; i++) {
-    first_head[i] = (int32_t)-1;
-  }
-  for (int32_t i = (int32_t)0; i < nv; i++) {
-    if ((first[i] >= (int32_t)0) && (last[i] >= (int32_t)0)) {
-      first_next[i] = first_head[first[i]];
-      first_head[first[i]] = i;
-    } else {
-      first_next[i] = (int32_t)-1;
-    }
-  }
-  int32_t clob1_pos[8] = {0};
-  int32_t clob1_v[8] = {0};
-  int32_t clob2_pos[8] = {0};
-  for (int i = 0; i < 8; i++) {
-    clob1_pos[i] = n;
-    clob1_v[i] = (int32_t)-1;
-    clob2_pos[i] = n;
-  }
-  int32_t ci = n - (int32_t)1;
-  while (ci >= (int32_t)0) {
-    VItem *it = &VB.items.data[ci];
-    int32_t g_start = ci;
-    if ((it->dead == (uint8_t)0) && (it->kind == VK_V2P)) {
-      int32_t scan = ci - (int32_t)1;
-      while (scan >= (int32_t)0) {
-        VItem *pt = &VB.items.data[scan];
-        if (pt->dead == (uint8_t)0) {
-          if (pt->kind != VK_V2P) {
-            break;
-          }
-          g_start = scan;
-        }
-        scan = scan - (int32_t)1;
-      }
-    }
-    int32_t k = ci;
-    while (k >= g_start) {
-      int32_t fv = first_head[k];
-      while (fv != (int32_t)-1) {
-        for (int i = 0; i < 8; i++) {
-          int32_t cp = (clob1_v[i] == fv) ? clob2_pos[i] : clob1_pos[i];
-          if (cp < last[fv]) {
-            forbid[fv] = forbid[fv] | (uint8_t)(1 << i);
-          }
-        }
-        fv = first_next[fv];
-      }
-      k = k - (int32_t)1;
-    }
-    if (it->dead == (uint8_t)0) {
-      if ((it->kind == VK_OP) && ((it->op == (int32_t)BC_CALL_STATIC) || (it->op == (int32_t)BC_CALL_S))) {
-        clob1_pos[0] = ci;
-        clob1_v[0] = (int32_t)-1;
-        clob2_pos[0] = ci;
-      } else {
-        if ((it->kind == VK_PREG) && (preg_writes(it->op) != 0)) {
-          int r = (int)it->v1;
-          clob1_pos[r] = ci;
-          clob1_v[r] = (int32_t)-1;
-          clob2_pos[r] = ci;
-        } else {
-          if (it->kind == VK_V2P) {
-            int32_t ck = ci;
-            while (ck >= g_start) {
-              VItem *kt = &VB.items.data[ck];
-              if ((kt->dead == (uint8_t)0) && (kt->kind == VK_V2P)) {
-                int r = (int)kt->a;
-                int32_t u = kt->v1;
-                if (clob1_v[r] != u) {
-                  clob2_pos[r] = clob1_pos[r];
-                }
-                clob1_pos[r] = ci;
-                clob1_v[r] = u;
-              }
-              ck = ck - (int32_t)1;
-            }
-          }
-        }
-      }
-    }
-    ci = g_start - (int32_t)1;
-  }
+  ra_forbid_live(n, nv, w);
 }
 
 static void emit_par_move(int fid, int n, int *dst_r, int *src_r, int *src_slot) {
@@ -23844,7 +24783,7 @@ static int regalloc_finish(int32_t f) {
     Ints_resize_zero(&hint_w, (int32_t)nv);
     Ids_resize_zero(&last_head, (int32_t)n);
     Ids_resize_zero(&last_next, (int32_t)nv);
-    RaWork rw = (RaWork){ .depth = depth.data, .loop_s = loop_s.data, .loop_e = loop_e.data, .nloops = loop_s.len, .keep_all = keep_all, .needed = needed.data, .first = first.data, .first_def = first_def.data, .last = last.data, .weight = weight.data, .forbid = forbid.data, .hint = hint.data, .hint_w = hint_w.data, .last_head = last_head.data, .last_next = last_next.data };
+    RaWork rw = (RaWork){ .depth = depth.data, .loop_s = loop_s.data, .loop_e = loop_e.data, .nloops = loop_s.len, .keep_all = keep_all, .needed = needed.data, .first = first.data, .first_def = first_def.data, .last = last.data, .weight = weight.data, .forbid = forbid.data, .hint = hint.data, .hint_w = hint_w.data, .last_head = last_head.data, .last_next = last_next.data, .lbl_pos = lbl_pos.data, .nlbl = max_lbl + (int32_t)1 };
     ra_intervals(n, nv, &rw);
     nlocals = ra_assign(f, n, nv, &rw);
   }
@@ -26066,19 +27005,14 @@ static void gen_seq_items(int32_t f, int32_t s, int upto) {
 static void gen_over_tail(int32_t f, int32_t nid) {
   Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  int32_t l = L.kids.data[np->koff + 7];
-  Node *lp = (&(L.nodes.pages.data[((uint32_t)(int32_t)l) >> 6].data[((uint32_t)(int32_t)l) & 63]));
-  int total = 7 + lp->n;
-  int32_t tv[32] = {0};
-  for (int i = 0; i < total; i++) {
-    int32_t a = (i < 7) ? L.kids.data[np->koff + i] : L.kids.data[lp->koff + i - 7];
+  int32_t tv[8] = {0};
+  for (int i = 0; i < 8; i++) {
     tv[i] = vtemp();
-    store_v_expr(f, tv[i], a);
+    store_v_expr(f, tv[i], L.kids.data[np->koff + i]);
   }
-  for (int i = 0; i < total; i++) {
-    int32_t v = (i < 7) ? fp->params[i] : fp->overs.data[i - 7];
+  for (int i = 0; i < 8; i++) {
     (void)(f);
-    vbuf_v2v((int32_t)var_vreg((int32_t)v), (int32_t)tv[i]);
+    vbuf_v2v((int32_t)var_vreg((int32_t)fp->params[i]), (int32_t)tv[i]);
   }
   if (fp->sa_nopen > 0) {
     vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp->sa_open[0] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
@@ -27898,7 +28832,7 @@ static void gen_tail(int32_t f, int32_t nid) {
     case N_CALL: {
       if ((np->tail != 0) && (fp->over_lbl != 0) && (np->n == 8)) {
         int32_t arg7 = L.kids.data[np->koff + 7];
-        if (((&(L.nodes.pages.data[((uint32_t)(int32_t)arg7) >> 6].data[((uint32_t)(int32_t)arg7) & 63]))->k == N_ARR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)arg7) >> 6].data[((uint32_t)(int32_t)arg7) & 63]))->packed != (uint8_t)0) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)arg7) >> 6].data[((uint32_t)(int32_t)arg7) & 63]))->n == (int)fp->overs.len)) {
+        if (((&(L.nodes.pages.data[((uint32_t)(int32_t)arg7) >> 6].data[((uint32_t)(int32_t)arg7) & 63]))->k == N_OBJ) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)arg7) >> 6].data[((uint32_t)(int32_t)arg7) & 63]))->packed != (uint8_t)0)) {
           gen_over_tail(f, nid);
           asm_set_span(prev);
           return;
@@ -28266,6 +29200,8 @@ static void bind_env(Val env) {
       v->pv = NO_ID;
       v->sa_head = NO_ID;
       v->sa_fn = NO_ID;
+      v->ovar = NO_ID;
+      v->oidx = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res = (uint64_t)0;
       if (L.lexing != 0) {
@@ -29360,6 +30296,36 @@ static inline void VItems_push(VItems *g, VItem v) {
   g->len = g->len + (int32_t)1;
 }
 
+static inline U64s U64s_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (U64s){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(uint64_t);
+  uint64_t *data = NULL;
+  if (stk < 0) {
+    data = (uint64_t *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (uint64_t *)cstk_alloc(stk, nbytes);
+  }
+  return (U64s){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void U64s_resize_zero(U64s *g, int32_t n) {
+  if (n < (int32_t)0) {
+    abort();
+  }
+  if (n > g->cap) {
+    U64s_grow(g, n);
+  }
+  if (n > g->len) {
+    memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(uint64_t));
+  }
+  g->len = n;
+}
+
 static inline Ints Ints_new(int stk, int32_t cap) {
   if (cap <= (int32_t)0) {
     return (Ints){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
@@ -30325,6 +31291,57 @@ __attribute__((noinline)) static void VItems_grow(VItems *g, int32_t need) {
   VItem *nd = (VItem *)cstk_alloc(g->stk, nbytes);
   if (g->len > (int32_t)0) {
     memcpy(nd, g->data, (size_t)g->len * sizeof(VItem));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void U64s_grow(U64s *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(uint64_t);
+  if (g->stk < 0) {
+    uint64_t *nd = (uint64_t *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(uint64_t) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  uint64_t *nd = (uint64_t *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(uint64_t));
   }
   g->data = nd;
   g->cap = ncap;

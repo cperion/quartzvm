@@ -16,7 +16,7 @@ Quartz (`.qz`) is a compact, expression-oriented, Microbe-inspired language comp
 - **Numbers:**
   - `int`: 32-bit signed integers (`0`, `42`, `-1`). Values beyond `2147483647` or arithmetic overflows automatically promote to `dbl`.
   - `dbl`: IEEE-754 64-bit floating-point (`3.14`, `1e-5`, `2.0`).
-- **Strings:** double-quoted `"..."` with escapes `\n`, `\t`, `\r`, `\0`, `\\`, `\"`. Strings are mutable `grow(u8)` buffers stamped with `string` (`meta.of "hi" == string`).
+- **Strings:** double-quoted `"..."` with escapes `\n`, `\t`, `\r`, `\0`, `\\`, `\"`; or Lua-style long strings `[[...]]`, `[=[...]=]`, `[==[...]==]`, … — raw (no escapes), may span lines, a newline right after the opener is dropped, and only `]` + the same number of `=` + `]` closes one. `[[` always opens a long string: write a nested `grow` literal as `[ [1, 2], [3] ]`. Strings are mutable `grow(u8)` buffers stamped with `string` (`meta.of "hi" == string`).
 - **Truthiness:** only `nil` and `false` are falsy; every other value (including `0`, `0.0`, `""`) is truthy.
 
 ### Whitespace-Sensitive Disambiguations
@@ -176,7 +176,8 @@ sum(1, 2, 3)                           -- 6
 let nums = [5, 6, 7]
 sum(1, nums...)                        -- 19
 
--- Up to 255 parameters: past 8, the compiler passes the extra ones as a list behind the scenes
+-- Up to 255 parameters: past 7, the compiler passes the rest in one hidden record (chunked 8 fields wide),
+-- read in place; the JIT keeps it virtual, so a wide self-tail loop allocates nothing
 fun rgba10(a, b, c, d, e, f, g, h, i, j) = a + j
 rgba10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)  -- 11
 
@@ -258,7 +259,7 @@ print (p is Point)                -- true (nominal check; or delegates to `Point
 print (meta.of p == Point)        -- true (`meta.clear x` / `meta nil x` strips a metatable)
 ```
 
-Unescaped, unmutated tables (`let cfg = def a = 4; b = 6; mul = fun(x, y) do x * y end end`, as well as unescaped `Point [...]` instances) are **virtualized (`SYM_V`)** during Transition 1: static fields and `is Point` checks fold directly even when other fields are dynamic, and pure non-escaping tables emit zero `NEWOBJ`/`SETF` instructions.
+Unescaped, unmutated tables (`let cfg = def a = 4; b = 6; mul = fun(x, y) do x * y end end`, as well as unescaped `Point [...]` instances) are **virtualized (`SYM_V`)** during Transition 1: static fields and `is Point` checks fold directly even when other fields are dynamic, and pure non-escaping tables emit zero `NEWOBJ`/`SETF` instructions. In Transition 2 (LBBV), short-lived non-escaping tables (`<= 8` fields, including `meta` instances such as `@io.Ok`/`@io.Err` and stateless iterators) are also virtualized as `VK_OBJ` `VObj`s with zero heap allocation.
 
 ---
 
@@ -327,8 +328,8 @@ print (s:sub 0 5)                    -- "hello" (curried slice; `s:tail 6` for s
 print (s:find "quartz")              -- 13 (`s:find_from pos pat`, `s:replace pat rep`)
 ```
 
-Built-in OS namespaces use curried low-arity signatures and return a native `Result` union (`@io.Ok v` / `@io.Err msg`):
-- `@io`: `open path mode`, `popen cmd mode`, `exec cmd`, `read_file path`, `write_file path data`, `eprint msg`, `stdin`/`stdout`/`stderr`, `File` streams (`for line in f`, `lines`, `chunks`, `bytes`, `seek_from whence off`, `close`)
+Built-in OS namespaces and string surfaces are provided by the resident L1 prelude ([`vm/prelude/prelude.qz`](vm/prelude/prelude.qz), see [`vm/prelude/BOUNDARY.md`](vm/prelude/BOUNDARY.md)) over thin C `@core` leaves, using curried low-arity signatures and returning a pure-Quartz `Result` union (`@io.Ok v` / `@io.Err msg`):
+- `@io`: `open path mode`, `popen cmd mode`, `exec cmd`, `read_file path`, `write_file path data`, `eprint msg`, `stdin`/`stdout`/`stderr`, `File` streams (`for line in f`, `lines`, `chunks`, `bytes`, `seek_from whence off`, `close` — using stateless virtualizable `Iter` tables safe to interleave concurrently on one handle)
 - `@fs`: `stat path`, `exists path`, `remove path`, `rename old new`, `mkdir path`, `listdir path`
 - `@sys`: `args`, `env name`, `cwd ()`, `clock ()`, `pid ()`, `exit [code]`
 - `lib/io` & `lib/str`: `io.with_file`, `io.with_pipe`, lazy `@iter` `Stream` combinators (`stream(src):map ...:filter ...:take n`), and `strings` (`split`, `join`, `trim`, `build`).
@@ -385,7 +386,7 @@ end
 
 ## 10. `meta`, `@` Hooks, `@micro`, `actor` & `extern`
 
-- **`meta`, `type` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) and `type Name = def … end` (or `type spec`) create named/anonymous metatables; calling `Name target` attaches it to a `table` or `grow` (enforcing `Name@check(Name, target)` first if `@check` is defined) and returns `target`. `x is type` checks whether `x` is a type (primitive, `union`, `meta`, `type`, or any table with `@check`), enabling checked generic constructors like `fun Option(T: type): type = …`. `meta.of x` returns `x`'s metatable (or `nil`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check`. Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
+- **`meta`, `type` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) and `type Name = def … end` (or `type spec`) create named/anonymous metatables; calling `Name target` attaches it to a `table` or `grow` (enforcing `Name@check(Name, target)` first if `@check` is defined) and returns `target`. `x is type` checks whether `x` is a type (primitive, `union`, `meta`, `type`, or any table with `@check`), enabling checked generic constructors like `fun Option(T: type): type = …`. `meta.of x` returns `x`'s metatable (or `nil`, constant-folding in LBBV alongside `@.arity`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` or folding statically in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check` (which LBBV inlines on hot `is` checks). Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
 - **`@loadstring`, `@load`, `@loadfile`, `@env` & `lib/staged.qz`:** Lua-style runtime Quartz compilation (`@loadstring(src[, name[, env]])`, `@load(reader_or_str[, name[, env]])`, `@loadfile(path[, env])`) returning 0-arg closures compiled with `sa_pass` (plus Transition-1 PE via `sym_run_chunk` when PE is enabled via `--pe` / `lang_nope == 0`) and QuartzVM's unified LBBV JIT, plus `@env` (`@.env`) exposing the current lexical environment as a table (pass directly as `env` to `@loadstring`/`@load`/`@loadfile`). On top of `@loadstring`, [lib/staged.qz](lib/staged.qz) provides first-class staged Quartz (`staged fun`, `staged.text`, `staged.file`, `staged.jit`) from a single hygienic `.qz` emitter — Quartz's macro system in the same language (see [examples/micro_dsl.qz](examples/micro_dsl.qz)). Low-level binary `Proto` emission remains available via `@micro` (used by `lib/qasm.qz`).
 - **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and deep-copied `WireVal` message passing, unified with declarative SysV C FFI (`extern libm "libm.so.6" = def hypot = fun (dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_SYSV_*` / `CALL_CSTRUCT` machine calls, plus zero-copy `CStructMeta` views via [lib/ffi.qz](lib/ffi.qz) (see [examples/actors.qz](examples/actors.qz)).
 

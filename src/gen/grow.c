@@ -1928,6 +1928,10 @@ static Val gb_collect(Val *a, int n, GcRoots *r) {
 }
 
 ObjTable *grow_init(void) {
+  ObjTable *t = NULL;
+  gc_immortal_begin();
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+  t_unwind = &unw;
   ObjTable *sm = table_new_unrooted();
   g_string_meta = sm;
   g_string_class = class_of_meta(sm);
@@ -1939,7 +1943,7 @@ ObjTable *grow_init(void) {
   vm_set_field(sm, "@le", MKPTR(vm_mk_builtin("@string.@le", 2, (BuiltinFn)str_at_le, 1)));
   vm_set_field(sm, "@gt", MKPTR(vm_mk_builtin("@string.@gt", 2, (BuiltinFn)str_at_gt, 1)));
   vm_set_field(sm, "@ge", MKPTR(vm_mk_builtin("@string.@ge", 2, (BuiltinFn)str_at_ge, 1)));
-  ObjTable *t = table_new_unrooted();
+  t = table_new_unrooted();
   g_grow_ns = t;
   vm_set_field(t, "u8", MKPTR(vm_mk_builtin("@grow.u8", 1, (BuiltinFn)gb_u8, 1)));
   vm_set_field(t, "i32", MKPTR(vm_mk_builtin("@grow.i32", 1, (BuiltinFn)gb_i32, 1)));
@@ -1948,6 +1952,8 @@ ObjTable *grow_init(void) {
   vm_set_field(t, "push", MKPTR(vm_mk_builtin("@grow.push", 2, (BuiltinFn)gb_push_fn, 1)));
   vm_set_field(t, "pop", MKPTR(vm_mk_builtin("@grow.pop", 1, (BuiltinFn)gb_pop, 1)));
   vm_set_field(t, "collect", MKPTR(vm_mk_builtin("@grow.collect", 0, (BuiltinFn)gb_collect, 1)));
+  t_unwind = unw.prev;
+  gc_immortal_end();
   return t;
 }
 

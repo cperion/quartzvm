@@ -1,0 +1,601 @@
+-- examples/mini_tree.qz — qpeg + lbbv.tree: a mini-language pulled one statement at a time
+--
+-- The stack, each layer a machine:
+--   source text
+--     ──▶ `lbbv.peg` grammar (an LBBV-compiled PEG): one top-level statement -> `Stmt` AST
+--     ──▶ pulled through an `@iter` stream: the next statement is parsed and compiled when the run reaches it
+--     ──▶ `Flow` (per-loop register regions planned from the AST) ──▶ `lbbv.tree.compile` ──▶ native code
+--
+-- Between top-level statements, variables wait in a per-program frame. Inside a statement, each `while`
+-- loop is a region holding the variables its own statements mention; the machine has as many registers as
+-- the widest region, and a step at each loop's entry and exit moves variables between registers and frame.
+--
+-- Run:
+--   ./quartz examples/mini_tree.qz
+--   ./quartz examples/mini_tree.qz show     -- also print generated LBBV versions
+
+import lbbv.lbbv
+
+let SHOW = @.args.len >= 1 and @.args[0] == "show"
+let spec = lbbv.kit.spec
+let Flow = lbbv.tree.Flow
+let Cond = lbbv.tree.Cond
+
+fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
+
+-- ── 1. AST & Grammar ──────────────────────────────────────────────────────────
+union Expr = def Num = val; Str = str; Var = str; Neg = val; Bin = [str, val, val] end
+union Stmt = def
+  Set      = [str, val]
+  If       = [val, grow, grow]
+  While    = [val, grow]
+  Ret      = val
+  Break    = void
+  Continue = void
+end
+
+fun parse_num(s: str) =
+  var is_flt = false
+  var i = 0
+  for i < s.len do
+    if s[i] == 46 then is_flt = true end
+    i = i + 1
+  end
+  if not is_flt then return s:to_int () end
+  var iv = 0.0
+  var j = 0
+  for j < s.len and s[j] != 46 do
+    iv = iv * 10.0 + dbl (s[j] - 48)
+    j = j + 1
+  end
+  j = j + 1
+  var place = 0.1
+  for j < s.len do
+    iv = iv + dbl (s[j] - 48) * place
+    place = place * 0.1
+    j = j + 1
+  end
+  iv
+end
+
+fun mk_bin(a, op, b) = Expr.Bin(op, a, b)
+
+-- Parses ONE top-level statement (with its leading whitespace) at a given byte offset
+let stmt_parser = lbbv.peg.compile (lbbv.peg.grammar:
+  let sp    = (chars " \t\n\r":plus + text "//" * (any - text "\n"):star):star
+  let wc    = ranges("az", "AZ", "09") + text "_"
+  let kw    = fun s do text s * -wc * sp end
+  let sym   = fun s do text s * sp end
+  let resv  = (text "if" + text "else" + text "while" + text "return" + text "break" + text "continue") * -wc
+  let ident = (-resv * (ranges("az", "AZ") + text "_") * wc:star):capture * sp
+
+  forward expr = ()
+  forward unary = ()
+  forward stmt = ()
+  forward if_s = ()
+  let digits = range("0", "9"):plus
+  rule num   = (digits * (text "." * digits):opt):capture:map (do(s) Expr.Num (parse_num s)) * sp
+  rule strl  = text "\"" * (any - chars "\"\\"):star:capture:map (do(s) Expr.Str s) * text "\"" * sp
+  rule atom  = num + strl + ident:map (do(s) Expr.Var s) + sym "(" * expr * sym ")"
+  define unary ((sym "-" * unary):map (do(x) Expr.Neg x) + atom)
+  rule mul   = (unary * (chars "*/%":capture * sp * unary):group:star):fold mk_bin
+  rule add   = (mul * (chars "+-":capture * sp * mul):group:star):fold mk_bin
+  rule cmpop = (text "<=" + text ">=" + text "==" + text "!=" + chars "<>"):capture * sp
+  define expr ((add * (cmpop * add):group:star):fold mk_bin)
+
+  let block  = sym "{" * stmt:star:collect * sym "}"
+  define if_s ((kw "if" * expr * block * (kw "else" * (if_s:collect + block)):opt):collect:map fun xs do
+    Stmt.If(xs[0], xs[1], if xs.len > 2 then xs[2] else grow () end)
+  end)
+  rule while_s = (kw "while" * expr * block):collect:map (do(xs) Stmt.While(xs[0], xs[1]))
+  rule ret_s   = (kw "return" * expr * sym ";"):map (do(e) Stmt.Ret e)
+  rule brk_s   = (kw "break" * sym ";"):as (Stmt.Break ())
+  rule cont_s  = (kw "continue" * sym ";"):as (Stmt.Continue ())
+  rule set_s   = (ident * sym "=" * expr * sym ";"):collect:map (do(xs) Stmt.Set(xs[0], xs[1]))
+  define stmt (if_s + while_s + ret_s + brk_s + cont_s + set_s)
+  rule one     = sp * stmt
+  start one
+end)
+
+-- The statements of `src` from byte `init`, parsed one per pull: `[ st, stop ]`
+meta Stmts = def
+  fun @iter self =
+    let src = self.src
+    -- returns nothing past the end of the source: that ends the loop
+    fun pos do
+      if pos < src.len then
+        let o = [ st = nil, stop = 0 ]
+        (stmt_parser:parse_at(src, pos)) def
+          fun Ok(np, st) =
+            o.st = st
+            o.stop = np
+          end
+          fun Fail() = @.error ("mini_tree: syntax error near byte " .. str pos)
+        end
+        o.stop, o
+      end
+    end, self.init
+  end
+end
+
+-- ── 2. Shared Dynamic Semantics ─────────────────────────────────────────────
+fun dyn_add(a, b) = if (a is str) or (b is str) then str a .. str b else a + b end
+
+fun eval_bin(op: str, a, b) =
+  if op == "+"  then return dyn_add(a, b) end
+  if op == "-"  then return a - b end
+  if op == "*"  then return a * b end
+  if op == "/"  then return a / b end
+  if op == "%"  then return a % b end
+  if op == "==" then return a == b end
+  if op == "!=" then return a != b end
+  if op == "<"  then return a < b end
+  if op == "<=" then return a <= b end
+  if op == ">"  then return a > b end
+  if op == ">=" then return a >= b end
+  @.error ("mini_tree: unknown op " .. op)
+end
+
+-- ── 3. Statement -> Flow, with per-loop register regions ────────────────────
+-- A region (`[ vars, reg, assigned, parent ]`) is the top of the statement or one `while` loop: the
+-- variables its own statements mention (a nested loop, condition included, is its own region). `reg[name]`
+-- is the variable's register in that region. Each loop is wrapped in an `enter` and a `leave` step that
+-- move variables between registers and the frame.
+fun plan_stmt(st: Stmt, slot_of) =
+  let regions = grow ()
+
+  fun new_region(parent: int): int =
+    regions:push [ vars = grow (), reg = [], assigned = [], parent = parent ]
+    regions.len - 1
+  end
+  fun use(rg: int, nm: str) =
+    slot_of nm
+    let r = regions[rg]
+    if r.reg[nm] == nil then
+      r.reg[nm] = r.vars.len
+      r.vars:push nm
+    end
+  end
+  fun use_e(rg: int, e: Expr) =
+    e def
+      fun Num v = nil
+      fun Str s = nil
+      fun Var nm = use(rg, nm)
+      fun Neg x = use_e(rg, x)
+      fun Bin(op, l, r) =
+        use_e(rg, l)
+        use_e(rg, r)
+      end
+    end
+  end
+  -- assigned in this loop or a nested one: such a variable varies across iterations
+  fun mark_assigned(rg: int, nm: str) =
+    var r = rg
+    for r >= 0 do
+      regions[r].assigned[nm] = true
+      r = regions[r].parent
+    end
+  end
+
+  var to_flow = nil
+  fun seq_flow(ss: grow, rg: int) =
+    let fs = grow ()
+    for s in ss do fs:push (to_flow(s, rg)) end
+    Flow.Seq fs
+  end
+  to_flow = fun (s: Stmt, rg: int) do
+    s def
+      fun Set(nm, e) =
+        use_e(rg, e)
+        use(rg, nm)
+        mark_assigned(rg, nm)
+        Flow.Step [ op = "set", nm = nm, e = e, rg = rg ]
+      end
+      fun If(c, th, el) =
+        use_e(rg, c)
+        Flow.Branch([ e = c, rg = rg ], seq_flow(th, rg), seq_flow(el, rg))
+      end
+      fun While(c, body) =
+        let lr = new_region rg
+        use_e(lr, c)
+        let bf = seq_flow(body, lr)
+        Flow.Seq [
+          Flow.Step [ op = "enter", a = rg, b = lr ],
+          Flow.Loop([ e = c, rg = lr ], bf),
+          Flow.Step [ op = "leave", a = lr, b = rg ]
+        ]
+      end
+      fun Ret e =
+        use_e(rg, e)
+        Flow.Ret [ e = e, rg = rg ]
+      end
+      fun Break() = Flow.Break ()
+      fun Continue() = Flow.Continue ()
+    end
+  end
+
+  let root = new_region (-1)
+  let flow = to_flow(st, root)
+  var n = 1
+  for r in regions do
+    if r.vars.len > n then n = r.vars.len end
+  end
+  [ flow = flow, regions = regions, nreg = n ]
+end
+
+-- ── 4. Program: a lazy stream of compiled statements ────────────────────────
+fun compile_program(params: grow, src: str) =
+  let fslot = []
+  let frame = grow.val 0                 -- one slot per variable, shared by every statement's machine
+  let NEXT  = [ next = true ]            -- what a statement returns when the program goes on
+  let cache = grow ()                    -- compiled statements, in source order
+  let pulled = [ pos = 0 ]
+  let stats = [ stmts = 0, versions = 0, self_loops = 0, fused = 0, max_nreg = 0 ]
+
+  fun slot_of(nm: str): int =
+    var k = fslot[nm]
+    if k == nil then
+      k = frame.len
+      fslot[nm] = k
+      frame:push nil
+    end
+    k
+  end
+  for p in params do slot_of p end
+
+  fun compile_stmt(st: Stmt) =
+    let plan = plan_stmt(st, slot_of)
+    let regions = plan.regions
+    let n = plan.nreg
+
+    fun reg_of(rg: int, nm: str): int = regions[rg].reg[nm]
+
+    fun refine_e(w, rg: int, e: Expr, ladder: grow) =
+      e def
+        fun Var nm = spec.refine(w, reg_of(rg, nm), ladder)
+        fun Num v = nil
+        fun Str s = nil
+        fun Neg x = nil
+        fun Bin(op, l, r) = nil
+      end
+    end
+
+    var emit_e = nil
+    fun emit_bin(w, rg: int, op: str, l: Expr, r: Expr) =
+      let ladder = if op == "+" then spec.VAL else spec.NUM end
+      refine_e(w, rg, l, ladder)
+      refine_e(w, rg, r, ladder)
+      let a = emit_e(w, rg, l)
+      let b = emit_e(w, rg, r)
+      if not ((w.is_sym) a) and not ((w.is_sym) b) then return eval_bin(op, a, b) end
+      let lt = spec.tag_of a
+      let rt = spec.tag_of b
+      if op == "+" then
+        if lt == "str" or rt == "str" then return a .. b end
+        if spec.is_num lt and spec.is_num rt then return a + b end
+        return ((w.host) dyn_add)(a, b)
+      end
+      if op == "-" then return a - b end
+      if op == "*" then return a * b end
+      if op == "/" then return a / b end
+      if op == "%" then return a % b end
+      if op == "==" then return a == b end
+      if op == "!=" then return a != b end
+      if op == "<" then return a < b end
+      if op == "<=" then return a <= b end
+      if op == ">" then return a > b end
+      a >= b
+    end
+    emit_e = fun (w, rg: int, e: Expr) do
+      e def
+        fun Num v = v
+        fun Str s = s
+        fun Var nm = (w.reg) (reg_of(rg, nm))
+        fun Neg x =
+          refine_e(w, rg, x, spec.NUM)
+          -(emit_e(w, rg, x))
+        end
+        fun Bin(op, l, r) = emit_bin(w, rg, op, l, r)
+      end
+    end
+
+    -- Move from region `a`'s registers to region `b`'s: variables leaving are stored to the frame, the
+    -- rest are snapshot first (a parallel move), then placed; unused registers become the constant 0.
+    -- Entering a loop (`widen`), a constant the loop assigns becomes a value of its type, so the first
+    -- iteration and the back-edge agree and the loop settles into one version.
+    fun remap(w, a: int, b: int, widen: bool) =
+      let ra = regions[a]
+      let rb = regions[b]
+      let hf = (w.host) frame
+      for nm in ra.vars do
+        if rb.reg[nm] == nil then hf[fslot[nm]] = (w.reg) (ra.reg[nm]) end
+      end
+      let src_v = grow ()
+      let src_t = grow ()
+      let src_k = grow.u8 n
+      var r = 0
+      for r < rb.vars.len do
+        let nm = rb.vars[r]
+        let a_r = ra.reg[nm]
+        if a_r != nil and (w.known) a_r then
+          src_k[r] = 1
+          src_v:push ((w.value) a_r)
+          src_t:push nil
+        else if a_r != nil then
+          src_v:push ((w.reg) a_r)
+          src_t:push ((w.tag) a_r)
+        else
+          src_v:push (hf[fslot[nm]])
+          src_t:push nil
+        end end
+        r = r + 1
+      end
+      r = 0
+      for r < n do
+        if r >= rb.vars.len then (w.set_const)(r, 0)
+        else if src_k[r] == 1 then
+          let v = src_v[r]
+          let t = spec.tag_of v
+          if widen and rb.assigned[rb.vars[r]] != nil and t != nil then (w.set_as)(r, t, (w.sym) v)
+          else (w.set_const)(r, v) end
+        else if src_t[r] != nil then (w.set_as)(r, src_t[r], src_v[r])
+        else (w.set)(r, src_v[r]) end end end
+        r = r + 1
+      end
+    end
+
+    let c = lbbv.tree.compile(n, plan.flow, def
+      fun shape f = f
+      fun emit_step(w, p) =
+        if p.op == "set" then spec.store(w, reg_of(p.rg, p.nm), emit_e(w, p.rg, p.e))
+        else remap(w, p.a, p.b, p.op == "enter") end
+      end
+      fun emit_cond(w, p) =
+        let v = emit_e(w, p.rg, p.e)
+        if (w.is_sym) v then Cond.Expr v else Cond.Const (v == true) end
+      end
+      fun emit_ret(w, p) = emit_e(w, p.rg, p.e)
+      fun on_halt w =
+        let hf = (w.host) frame
+        let r0 = regions[0]
+        for nm in r0.vars do hf[fslot[nm]] = (w.reg) (r0.reg[nm]) end
+        (w.host) NEXT
+      end
+    end)
+    stats.stmts = stats.stmts + 1
+    if n > stats.max_nreg then stats.max_nreg = n end
+    [ c = c, entry = regions[0].vars, n = n, plan = plan ]
+  end
+
+  -- parses and compiles the next statement; false at the end of the source
+  fun pull_one () =
+    for item in Stmts [ src = src, init = pulled.pos ] do
+      cache:push (compile_stmt (item.st))
+      pulled.pos = item.stop
+      return true
+    end
+    false
+  end
+
+  -- cached statements first, then the next one is parsed and compiled on demand
+  meta Program = def
+    fun @iter self =
+      fun i do
+        if i < cache.len or pull_one () then i + 1, cache[i] end
+      end, 0
+    end
+  end
+  let program = Program []
+
+  fun run_args(args: grow) =
+    var k = 0
+    for k < frame.len do
+      frame[k] = nil
+      k = k + 1
+    end
+    k = 0
+    for k < params.len do
+      frame[fslot[params[k]]] = args[k]
+      k = k + 1
+    end
+    for s in program do
+      let a = grow.val (s.n)
+      var r = 0
+      for r < s.n do
+        a[r] = if r < s.entry.len then frame[fslot[s.entry[r]]] else 0 end
+        r = r + 1
+      end
+      let res = (s.c.run)(a...)
+      if not @.same(res, NEXT) then return res end
+    end
+    nil
+  end
+  fun run(args...) = run_args args
+
+  fun collect_stats () =
+    stats.versions = 0
+    stats.self_loops = 0
+    stats.fused = 0
+    for s in cache do
+      stats.versions = stats.versions + s.c.stats.versions
+      stats.self_loops = stats.self_loops + s.c.stats.self_loops
+      stats.fused = stats.fused + s.c.stats.fused
+    end
+    stats
+  end
+  fun show () =
+    for s in cache do (s.c.show) () end
+  end
+
+  [ run = run, run_args = run_args, stats = collect_stats, show = show, cache = cache ]
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Demo 1: Polymorphic Accumulator (one source -> int / dbl / str native loops)
+-- ════════════════════════════════════════════════════════════════════════════
+let poly_src =
+  "while i < n {\n" ..
+  "  acc = acc + step;\n" ..
+  "  i = i + 1;\n" ..
+  "}\n" ..
+  "return acc;\n"
+let poly = compile_program(["acc", "step", "i", "n"], poly_src)
+
+let N = 200000
+let t1 = @sys.clock ()
+let _ = (poly.run)(0, 3, 0, N)
+let dt_cold = @sys.clock () - t1
+let t2 = @sys.clock ()
+let r_int = (poly.run)(0, 3, 0, N)
+let dt_warm = @sys.clock () - t2
+let r_dbl = (poly.run)(0.0, 0.5, 0, N)
+let r_str = (poly.run)("", "qz", 0, 10)
+if r_int != 3 * N or r_dbl != 100000.0 or r_str != "qzqzqzqzqzqzqzqzqzqz" then
+  @.error "mini_tree demo 1 mismatch"
+end
+let ps = (poly.stats) ()
+print "=== 1. Polymorphic Accumulator ==="
+print ("  int (200k): " .. str r_int .. " (cold " .. fmt_ms dt_cold .. ", warm " .. fmt_ms dt_warm ..
+       ") | dbl: " .. str r_dbl .. " | str: \"" .. r_str .. "\"")
+print ("  stats: stmts=" .. str (ps.stmts) .. " versions=" .. str (ps.versions) ..
+       " self_loops=" .. str (ps.self_loops) .. " max_nreg=" .. str (ps.max_nreg))
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Demo 2: Primes Below 30,000 (nested `while`, `if`, `break`, `continue`)
+-- ════════════════════════════════════════════════════════════════════════════
+let primes_src =
+  "n = 2;\n" ..
+  "cnt = 0;\n" ..
+  "while n < limit {\n" ..
+  "  if n > 2 {\n" ..
+  "    if n % 2 == 0 {\n" ..
+  "      n = n + 1;\n" ..
+  "      continue;\n" ..
+  "    }\n" ..
+  "  }\n" ..
+  "  d = 3;\n" ..
+  "  prime = 1;\n" ..
+  "  while d * d <= n {\n" ..
+  "    if n % d == 0 {\n" ..
+  "      prime = 0;\n" ..
+  "      break;\n" ..
+  "    }\n" ..
+  "    d = d + 2;\n" ..
+  "  }\n" ..
+  "  if prime == 1 { cnt = cnt + 1; }\n" ..
+  "  n = n + 1;\n" ..
+  "}\n" ..
+  "return cnt;\n"
+let primes = compile_program(["limit"], primes_src)
+let tp1 = @sys.clock ()
+let p_small = (primes.run) 500
+let dt_pcold = @sys.clock () - tp1
+let tp2 = @sys.clock ()
+let p_big = (primes.run) 30000
+let dt_pwarm = @sys.clock () - tp2
+if p_small != 95 or p_big != 3245 then @.error "mini_tree primes mismatch" end
+let pst = (primes.stats) ()
+print "\n=== 2. Primes (nested while + if + break + continue) ==="
+print ("  primes(500) = " .. str p_small .. " (cold " .. fmt_ms dt_pcold .. ") | primes(30k) = " ..
+       str p_big .. " (" .. fmt_ms dt_pwarm .. ")")
+print ("  stats: stmts=" .. str (pst.stmts) .. " versions=" .. str (pst.versions) ..
+       " self_loops=" .. str (pst.self_loops) .. " max_nreg=" .. str (pst.max_nreg))
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Demo 3: Pulled, Not Parsed Ahead — an early `return` leaves the rest unread
+-- ════════════════════════════════════════════════════════════════════════════
+let early_src =
+  "y = x * 2 + 1;\n" ..
+  "if y > 10 { return y; }\n" ..
+  "while 1 == 1 { y = y + 1; }\n" ..
+  "@@@ never reached, never parsed @@@\n"
+let early = compile_program(["x"], early_src)
+let r_early = (early.run) 20
+if r_early != 41 or early.cache.len != 2 then @.error "mini_tree pull demo failed" end
+print "\n=== 3. Pull-Based Statements ==="
+print ("  run(20) = " .. str r_early .. " | statements parsed: " .. str (early.cache.len) ..
+       " of 4 (the garbage after the early return is never read)")
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Demo 4: Mandelbrot (11 variables, three nested loops)
+-- ════════════════════════════════════════════════════════════════════════════
+let mandel_src =
+  "count = 0;\n" ..
+  "py = 0;\n" ..
+  "while py < size {\n" ..
+  "  ci = py * scale - 1.0;\n" ..
+  "  px = 0;\n" ..
+  "  while px < size {\n" ..
+  "    cr = px * scale - 1.5;\n" ..
+  "    zr = 0.0;\n" ..
+  "    zi = 0.0;\n" ..
+  "    it = 0;\n" ..
+  "    while it < 50 {\n" ..
+  "      t = zr * zr - zi * zi + cr;\n" ..
+  "      zi = 2.0 * zr * zi + ci;\n" ..
+  "      zr = t;\n" ..
+  "      if zr * zr + zi * zi > 4.0 { break; }\n" ..
+  "      it = it + 1;\n" ..
+  "    }\n" ..
+  "    if it == 50 { count = count + 1; }\n" ..
+  "    px = px + 1;\n" ..
+  "  }\n" ..
+  "  py = py + 1;\n" ..
+  "}\n" ..
+  "return count;\n"
+
+fun mandel_hand(size: int, scale: dbl) =
+  var count = 0
+  var py = 0
+  for py < size do
+    let ci = dbl py * scale - 1.0
+    var px = 0
+    for px < size do
+      let cr = dbl px * scale - 1.5
+      var zr = 0.0
+      var zi = 0.0
+      var it = 0
+      var go = true
+      for go and it < 50 do
+        let t = zr * zr - zi * zi + cr
+        zi = 2.0 * zr * zi + ci
+        zr = t
+        if zr * zr + zi * zi > 4.0 then go = false else it = it + 1 end
+      end
+      if it == 50 then count = count + 1 end
+      px = px + 1
+    end
+    py = py + 1
+  end
+  count
+end
+
+let mandel = compile_program(["size", "scale"], mandel_src)
+let SIZE = 200
+let _ = (mandel.run)(32, 2.0 / 32.0)
+var best_t = 1.0e9
+var best_h = 1.0e9
+var m_t = 0
+var m_h = 0
+var rep = 0
+for rep < 5 do
+  let a = @sys.clock ()
+  m_t = (mandel.run)(SIZE, 2.0 / dbl SIZE)
+  let b = @sys.clock ()
+  m_h = mandel_hand(SIZE, 2.0 / dbl SIZE)
+  let c = @sys.clock ()
+  if b - a < best_t then best_t = b - a end
+  if c - b < best_h then best_h = c - b end
+  rep = rep + 1
+end
+if m_t != m_h then @.error ("mini_tree mandelbrot mismatch: " .. str m_t .. " vs " .. str m_h) end
+let mst = (mandel.stats) ()
+print "\n=== 4. Mandelbrot 200x200 (11 variables, 3 nested loops) ==="
+print ("  inside = " .. str m_t .. " | mini_tree " .. fmt_ms best_t .. " vs handwritten Quartz " .. fmt_ms best_h)
+print ("  stats: stmts=" .. str (mst.stmts) .. " versions=" .. str (mst.versions) ..
+       " self_loops=" .. str (mst.self_loops) .. " max_nreg=" .. str (mst.max_nreg))
+
+if SHOW then
+  print "\n=== Generated LBBV Versions (Mandelbrot) ==="
+  (mandel.show) ()
+end

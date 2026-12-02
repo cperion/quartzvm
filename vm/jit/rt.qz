@@ -63,36 +63,44 @@ fun emit_rt_resolve () = c.within do
     start
   end
 
-  fun reconstruct_slot(js, slot_idx, regs, fp, fregs) = c.within do
-    let jsp = js; let sidx = slot_idx; let rp = regs; let fpp = fp; let fpv = fregs
+  static fun reconstruct_elem(jsp: ptr (const JitState), u: ptr (const VVal), rp: ptr (const Val), fpp: ptr (const Val), fpv: ptr (const f64)): Val =
+    if u.loc == u8 LOC_CONST then return u.kval end
+    if u.loc == u8 LOC_REG then
+      let ur = int (u.reg); let urep = jsp.phys[ur].rep; let fh = int (FHOME[ur])
+      return select(urep == u8 REP_INT, mk_int (i32 (u32 (rp[ur]))),
+             select(urep == u8 REP_PTR, mk_ptr ((ptr void) (uintptr (rp[ur]))),
+             select(urep == u8 REP_F and fh >= 0 and fpv != null, val_mkdbl (fpv[fh]), rp[ur])))
+    end
+    if u.loc == u8 LOC_FP and fpp != null then return fpp[u.fp_slot] end
+    V_NIL
+  end
+
+  static fun reconstruct_slot(jsp: ptr (const JitState), sidx: int, rp: ptr (const Val), fpp: ptr (const Val), fpv: ptr (const f64)): Val =
     var Val rv = V_NIL
     if sidx >= 0 and sidx < int NREGS then
-      let v = ref (jsp.v[sidx])
+      let v = (ptr (const VVal)) (ref (jsp.v[sidx]))
       switch (int (v.loc)):
         case(LOC_DEAD)  do rv = V_NIL end
         case(LOC_CONST) do rv = v.kval end
         case(LOC_FP)    do rv = select(fpp != null, fpp[v.fp_slot], V_NIL) end
         case(LOC_VOBJ)  do
-          let vc = ref (jsp.vobjs[int (v.reg)])
+          let vc = (ptr (const VObj)) (ref (jsp.vobjs[int (v.reg)]))
           if vc.kind == u8 VK_LIST then
             let gv = mk_ptr (grow_new(u8 GK_VAL, u32 (vc.n), null, null))
             for k in range(0, int (vc.n)) do
-              let u = ref (vc.el[k])
-              if u.loc == u8 LOC_CONST then
-                grow_push_raw(gv, u.kval, null)
-              else if u.loc == u8 LOC_REG then
-                let ur = int (u.reg); let urep = jsp.phys[ur].rep; let fh = int (FHOME[ur])
-                grow_push_raw(gv, select(urep == u8 REP_INT, mk_int (i32 (u32 (rp[ur]))),
-                                  select(urep == u8 REP_PTR, mk_ptr ((ptr void) (uintptr (rp[ur]))),
-                                  select(urep == u8 REP_F and fh >= 0 and fpv != null, val_mkdbl (fpv[fh]), rp[ur]))), null)
-              else if u.loc == u8 LOC_FP and fpp != null then
-                grow_push_raw(gv, fpp[u.fp_slot], null)
-              else grow_push_raw(gv, V_NIL, null) end end end
+              grow_push_raw(gv, reconstruct_elem(jsp, (ptr (const VVal)) (ref (vc.el[k])), rp, fpp, fpv), null)
             end
             rv = gv
+          else if vc.kind == u8 VK_OBJ then
+            let t = table_new_unrooted ()
+            t.h.aux = vc.aux
+            for k in range(0, int (vc.n)) do
+              t.slot[k] = reconstruct_elem(jsp, (ptr (const VVal)) (ref (vc.el[k])), rp, fpp, fpv)
+            end
+            rv = mk_ptr t
           else
-            rv = mk_ptr (g_prog.protos[vc.proto_id].closure)
-          end
+            rv = mk_ptr (g_prog.protos[vc.aux].closure)
+          end end
         end
         case(LOC_VVIEW) do
           let cs = cstruct_by_aux (v.fact.aux)

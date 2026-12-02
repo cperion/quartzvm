@@ -460,7 +460,8 @@ fun emit_sym_frames () = c.within do
     let qp = q; let cwv = cw; let ep = e; let nn = n
     var (arr char 64) nm = zero
     g_sym.nspec = g_sym.nspec + 1
-    snprintf(nm, 64, "%s__s%d", qp.name, g_sym.nspec)
+    if qp.name[0] == char "@" then snprintf(nm, 64, "p_%s__s%d", qp.name + 1, g_sym.nspec)
+    else snprintf(nm, 64, "%s__s%d", qp.name, g_sym.nspec) end
     let fid = asm_fn_open(nm, int (qp.nargs), 0, 0, 0)
     let r = new_rfn RF_SPEC qp fid (asm_fn_proto fid)
     r.clo = cwv; r.nE = nn
@@ -1416,10 +1417,15 @@ fun emit_sym_ret () = c.within do
           sym_emit_diag SEV_ERR DK_ARITY mb (u64 0) null
           r = mk_poison (); done = 1
         end end
+      else if rc.escaped == 0 and rc.kind == RK_TABLE and n == 1 then
+        let mi = fld_find rc SYM_META
+        if mi >= 0 and g_meta_type != null and rc.f[mi].w == mk_ptr g_meta_type and has_check_pe cw == 0 then
+          if try_set_meta_pe (args[0]) cw V_NIL 0 (ref r) != 0 then done = 1 end
+        end
       else if g_sym.check_mode != 0 and rc.escaped == 0 and rc.kind == RK_GROW then
         sym_emit_diag SEV_ERR DK_TRAP "attempt to call grow (not a function)" (u64 0) null
         r = mk_poison (); done = 1
-      end end
+      end end end
     else if done == 0 and is_ptr cw and n < 8 then
       if meta_chain_clean cw != 0 then
         let m = val_meta_of cw

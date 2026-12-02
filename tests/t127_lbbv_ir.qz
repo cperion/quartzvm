@@ -1,0 +1,274 @@
+-- t127: `lbbv.ir` — Basic-Block IR Builder, Jump-Threading, DSE, Interference Coloring,
+-- Copy Coalescing, Loop-Depth Hot Register Placement (`g0..g6`), and `with_cfg` Compilation.
+
+import lbbv.lbbv
+
+fun ensure(ok, msg: str) =
+  if not ok then @.error ("t127_lbbv_ir failed: " .. msg) end
+end
+
+fun str_contains(hay: str, needle: str): bool =
+  let n = hay.len
+  let m = needle.len
+  if m == 0 then return true end
+  if n < m then return false end
+  var i = 0
+  for i <= n - m:
+    var eq = true
+    var j = 0
+    for j < m and eq:
+      if hay[i + j] != needle[j] then eq = false end
+      j = j + 1
+    end
+    if eq then return true end
+    i = i + 1
+  end
+  false
+end
+
+union TOp = def
+  Const = [int, int]
+  Copy  = [int, int]
+  Add   = [int, int, int]
+  AddK  = [int, int, int]
+  Mul   = [int, int, int]
+end
+
+union TCond = def
+  Lt = [int, int]
+  EqK = [int, int]
+end
+
+fun make_handlers spec_mode =
+  def
+    fun emit_op(w, payload, cmap) =
+      payload def
+        fun Const(dst, kv) = (w.set_const)(cmap[dst], kv)
+        fun Copy(dst, sv)  = (w.move)(cmap[dst], cmap[sv])
+        fun Add(dst, a, b) =
+          if spec_mode then
+            let pa = cmap[a]; let pb = cmap[b]
+            let ta = (lbbv.kit.spec.refine)(w, pa, lbbv.kit.spec.NUM)
+            let tb = (lbbv.kit.spec.refine)(w, pb, lbbv.kit.spec.NUM)
+            if ta != nil and tb != nil then
+              if ta == "dbl" or tb == "dbl" then
+                (lbbv.kit.spec.store)(w, cmap[dst], (w.dbl ((w.reg) pa)) + (w.dbl ((w.reg) pb)))
+              else
+                (lbbv.kit.spec.store)(w, cmap[dst], (w.reg) pa + (w.reg) pb)
+              end
+            end
+          else
+            (w.set)(cmap[dst], (w.reg)(cmap[a]) + (w.reg)(cmap[b]))
+          end
+        end
+        fun AddK(dst, a, kv) =
+          if spec_mode then
+            let pa = cmap[a]
+            let ta = (lbbv.kit.spec.refine)(w, pa, lbbv.kit.spec.NUM)
+            if ta != nil then (lbbv.kit.spec.store)(w, cmap[dst], (w.reg) pa + kv) end
+          else
+            (w.set)(cmap[dst], (w.reg)(cmap[a]) + kv)
+          end
+        end
+        fun Mul(dst, a, b) =
+          if spec_mode then
+            let pa = cmap[a]; let pb = cmap[b]
+            let ta = (lbbv.kit.spec.refine)(w, pa, lbbv.kit.spec.NUM)
+            let tb = (lbbv.kit.spec.refine)(w, pb, lbbv.kit.spec.NUM)
+            if ta != nil and tb != nil then
+              if ta == "dbl" or tb == "dbl" then
+                (lbbv.kit.spec.store)(w, cmap[dst], (w.dbl ((w.reg) pa)) * (w.dbl ((w.reg) pb)))
+              else
+                (lbbv.kit.spec.store)(w, cmap[dst], (w.reg) pa * (w.reg) pb)
+              end
+            end
+          else
+            (w.set)(cmap[dst], (w.reg)(cmap[a]) * (w.reg)(cmap[b]))
+          end
+        end
+      end
+    end
+    fun emit_cond(w, payload, cmap) =
+      payload def
+        fun Lt(a, b) =
+          if spec_mode then
+            let pa = cmap[a]; let pb = cmap[b]
+            let ta = (lbbv.kit.spec.refine)(w, pa, lbbv.kit.spec.NUM)
+            let tb = (lbbv.kit.spec.refine)(w, pb, lbbv.kit.spec.NUM)
+            if ta != nil and tb != nil then (w.reg) pa < (w.reg) pb else nil end
+          else
+            (w.reg)(cmap[a]) < (w.reg)(cmap[b])
+          end
+        end
+        fun EqK(a, kv) =
+          if spec_mode then
+            let pa = cmap[a]
+            let ta = (lbbv.kit.spec.refine)(w, pa, lbbv.kit.spec.NUM)
+            if ta != nil then (w.reg) pa == kv else nil end
+          else
+            (w.reg)(cmap[a]) == kv
+          end
+        end
+      end
+    end
+    fun emit_ret(w, rv, cmap) = (w.reg)(cmap[rv])
+  end
+end
+
+-- ── 1. Jump-Threading, Dead Block Elimination & Iterated Pure DSE ────────────
+let b1 = lbbv.ir.builder ()
+let p1_x = b1:param "x"
+let d1 = b1:vreg "d1"; let d2 = b1:vreg "d2"; let d3 = b1:vreg "d3"; let res1 = b1:vreg "res"
+let dead_bb  = b1:block "unreachable"
+let empty_bb = b1:block "empty_fwd"
+let exit_bb  = b1:block "exit"
+
+b1:emit_pure(TOp.AddK(d1, p1_x, 1), [p1_x], [d1])
+b1:emit_pure(TOp.AddK(d2, d1, 2),   [d1],   [d2])
+b1:emit_copy(TOp.Copy(d3, d2), d3, d2)   -- 3-op pure dead chain!
+b1:emit_pure(TOp.AddK(res1, p1_x, 10), [p1_x], [res1])
+b1:jmp empty_bb
+
+b1:at empty_bb
+b1:jmp exit_bb
+
+b1:at dead_bb
+b1:emit(TOp.Const(d1, 9999), nil, [d1])
+b1:ret(d1, [d1])
+
+b1:at exit_bb
+b1:ret(res1, [res1])
+
+let prog1 = b1:finalize ()
+ensure(prog1.stats.dead_eliminated == 3 and prog1.stats.n_pcs == 2, "iterated DSE + jump-threading")
+let c1 = prog1:compile (make_handlers false)
+ensure(c1(32) == 42, "compiled DSE program result")
+print "1. jump-threading, unreachable block removal & iterated DSE ok"
+
+-- ── 2. Copy Coalescing & Interference Coloring Compressing `nvregs -> nreg` ─
+let b2 = lbbv.ir.builder ()
+let p2 = b2:param "in"
+-- Sequential chain of 10 virtual registers where only 2 live at a time + explicit Copy instructions
+let a0 = b2:vreg "a0"; let a1 = b2:vreg "a1"; let a2 = b2:vreg "a2"; let a3 = b2:vreg "a3"
+let c0 = b2:vreg "c0"; let c1v = b2:vreg "c1"; let c2 = b2:vreg "c2"; let acc2 = b2:vreg "acc"
+b2:emit_pure(TOp.AddK(a0, p2, 1), [p2], [a0])
+b2:emit_copy(TOp.Copy(c0, a0), c0, a0)
+b2:emit_pure(TOp.AddK(a1, c0, 2), [c0], [a1])
+b2:emit_copy(TOp.Copy(c1v, a1), c1v, a1)
+b2:emit_pure(TOp.AddK(a2, c1v, 3), [c1v], [a2])
+b2:emit_copy(TOp.Copy(c2, a2), c2, a2)
+b2:emit_pure(TOp.AddK(a3, c2, 4), [c2], [a3])
+b2:emit_copy(TOp.Copy(acc2, a3), acc2, a3)
+b2:ret(acc2, [acc2])
+
+let prog2 = b2:finalize ()
+ensure(prog2.stats.nvregs == 9 and prog2.stats.nreg <= 2 and prog2.stats.coalesced >= 3,
+       "coloring + copy coalescing compressed 9 vregs down to <= 2")
+let comp2 = prog2:compile (make_handlers false)
+ensure(comp2(10) == 20, "coalesced chain result")
+print "2. copy coalescing & interference coloring ok"
+
+-- ── 3. Loop-Depth Priority Pins Hot Loop Vars in `g0..g6` Over Cold Outers ──
+let b3 = lbbv.ir.builder ()
+-- Declare 8 cold outer live-across-loop values FIRST (so naive allocation would push loop vars into g8+!)
+let colds = grow ()
+var ci = 0
+for ci < 8 do
+  colds:push (b3:param ("c" .. str ci))
+  ci = ci + 1
+end
+let hot_n   = b3:vreg "hot_n"
+let hot_i   = b3:vreg "hot_i"
+let hot_acc = b3:vreg "hot_acc"
+let hot_tmp = b3:vreg "hot_tmp"
+let sum_cold = b3:vreg "sum_cold"
+
+let hdr3  = b3:block "hdr"
+let body3 = b3:block "body"
+let exit3 = b3:block "exit"
+
+b3:emit_pure(TOp.Const(hot_n, 100), nil, [hot_n])
+b3:emit_pure(TOp.Const(hot_i, 0), nil, [hot_i])
+b3:emit_pure(TOp.Const(hot_acc, 0), nil, [hot_acc])
+b3:jmp hdr3
+
+b3:at hdr3
+b3:branch(TCond.Lt(hot_i, hot_n), [hot_i, hot_n], body3, exit3)
+
+b3:at body3
+b3:emit_pure(TOp.Add(hot_tmp, hot_acc, hot_i), [hot_acc, hot_i], [hot_tmp])
+b3:emit_copy(TOp.Copy(hot_acc, hot_tmp), hot_acc, hot_tmp)
+b3:emit_pure(TOp.AddK(hot_i, hot_i, 1), [hot_i], [hot_i])
+b3:jmp hdr3
+
+b3:at exit3
+b3:emit_pure(TOp.Copy(sum_cold, hot_acc), nil, nil)
+-- sum_cold = hot_acc + c0 + ... + c7 (keep all 8 colds live across loop!)
+var cur_sum = hot_acc
+ci = 0
+for ci < 8 do
+  let nxt = b3:vreg ("s" .. str ci)
+  b3:emit_pure(TOp.Add(nxt, cur_sum, colds[ci]), [cur_sum, colds[ci]], [nxt])
+  cur_sum = nxt
+  ci = ci + 1
+end
+b3:ret(cur_sum, [cur_sum])
+
+let prog3 = b3:finalize ()
+-- Hot inner-loop vars (hot_i, hot_acc, hot_n) MUST land in physical g0..g6 despite 8 cold params!
+ensure(prog3.color[hot_i] < 7 and prog3.color[hot_acc] < 7 and prog3.color[hot_n] < 7,
+       "loop-depth weighting pinned inner loop vars into g0..g6")
+let comp3 = prog3:compile (make_handlers true)
+ensure((comp3.call_args) [1, 2, 3, 4, 5, 6, 7, 8] == 4950 + 36 and comp3.stats.native_loops >= 1,
+       "wide hot/cold loop result and native loop")
+print "3. loop-depth weighted regalloc pins hot loop vars in g0..g6 ok"
+
+-- ── 4. Polymorphic `SK_PEEK` Loop + Intra-Loop Diamond Across All Policies ──
+let b4 = lbbv.ir.builder ()
+let p4_i   = b4:param "i"
+let p4_n   = b4:param "n"
+let p4_acc = b4:param "acc"
+let p4_one = b4:param "one"
+let t4_mod = b4:vreg "mod"
+let t4_tmp = b4:vreg "tmp"
+let h4 = b4:block "hdr"; let bd4 = b4:block "body"; let even4 = b4:block "even"; let next4 = b4:block "next"; let ex4 = b4:block "exit"
+
+b4:jmp h4
+b4:at h4
+b4:branch(TCond.Lt(p4_i, p4_n), [p4_i, p4_n], bd4, ex4)
+b4:at bd4
+b4:emit_pure(TOp.Const(t4_mod, 0), nil, [t4_mod])
+b4:emit_pure(TOp.Add(t4_tmp, p4_acc, p4_one), [p4_acc, p4_one], [t4_tmp])
+b4:emit_copy(TOp.Copy(p4_acc, t4_tmp), p4_acc, t4_tmp)
+b4:branch(TCond.EqK(p4_i, 3), [p4_i], even4, next4)
+b4:at even4
+b4:emit_pure(TOp.Add(t4_tmp, p4_acc, p4_one), [p4_acc, p4_one], [t4_tmp])
+b4:emit_copy(TOp.Copy(p4_acc, t4_tmp), p4_acc, t4_tmp)
+b4:jmp next4
+b4:at next4
+b4:emit_pure(TOp.AddK(p4_i, p4_i, 1), [p4_i], [p4_i])
+b4:jmp h4
+b4:at ex4
+b4:ret(p4_acc, [p4_acc])
+
+let prog4 = b4:finalize ()
+let h4_spec = make_handlers true
+let c4_def = lbbv.ir.compile(prog4, h4_spec)
+let c4_c1  = lbbv.cap 1 do ir.compile(prog4, h4_spec) end
+let c4_nf  = lbbv.nofuse do ir.compile(prog4, h4_spec) end
+let c4_nl  = lbbv.ir.noloops do compile(prog4, h4_spec) end
+
+-- sum 0..9 + bonus when i==3 => 10*2 + 2 = 22 (for step=2), or 5*0.5 + 0.5 = 3.0 for dbl
+ensure(c4_def(0, 10, 0, 2) == 22 and c4_def(0, 5, 0.0, 0.5) == 3.0, "c4 default int/dbl SK_PEEK")
+ensure(c4_c1(0, 10, 0, 2) == 22 and c4_c1(0, 5, 0.0, 0.5) == 3.0, "c4 cap 1 generic")
+ensure(c4_nf(0, 10, 0, 2) == 22 and c4_nf(0, 5, 0.0, 0.5) == 3.0, "c4 nofuse")
+ensure(c4_nl(0, 10, 0, 2) == 22 and c4_nl.stats.native_loops == 0, "c4 noloops")
+ensure(c4_def.stats.native_loops >= 2, "c4 native loops for int and dbl")
+var saw_for = false
+for k in c4_def.order do
+  if str_contains(c4_def.sources[k], "for true do") then saw_for = true end
+end
+ensure(saw_for, "c4 generated native `for true do`")
+print "4. end-to-end SK_PEEK, native loop & policies (cap 1, nofuse, noloops) ok"
+
+print "done"

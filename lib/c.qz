@@ -325,8 +325,11 @@ EM.@lt   = fun (a, b) do bin("<",  60, true,  true,  a, b) end
 EM.@le   = fun (a, b) do bin("<=", 60, true,  true,  a, b) end
 EM.@gt   = fun (a, b) do bin(">",  60, true,  true,  a, b) end
 EM.@ge   = fun (a, b) do bin(">=", 60, true,  true,  a, b) end
-EM.@eq   = fun (a, b) do bin("==", 55, true,  true,  a, b) end
-EM.@ne   = fun (a, b) do bin("!=", 55, true,  true,  a, b) end
+-- `@eq` / `@ne` also see comparisons with a Quartz `nil` / boolean; those are host checks ("is this value
+-- absent?"), never C (C's null pointer is `null`), so they answer by identity as plain values do
+fun host_cmp_ x = meta.of x == nil and (x == nil or x == true or x == false)
+EM.@eq   = fun (a, b) do if host_cmp_ a or host_cmp_ b then false else bin("==", 55, true,  true,  a, b) end end
+EM.@ne   = fun (a, b) do if host_cmp_ a or host_cmp_ b then true else bin("!=", 55, true,  true,  a, b) end end
 -- `x and true` / `x or false` are x when x is already 0/1 (a comparison or a logical result); the other known
 -- cases keep x, which may have effects
 EM.@and  = fun (a, b) do if is_bool a and same(b, true) then a else bin("&&", 35, false, true,  a, b) end end

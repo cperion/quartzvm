@@ -41,44 +41,35 @@ end
 fun guest_semantics prog = do
   prog[pc] def
     fun LI(r, k) =
-      const(r, k)
+      set_const(r, k)
       advance ()
     end
     fun ADDI(r, k) =
-      if known r then const(r, (value r) + k) else compute(r, operand r .. " + " .. str k) end
+      set(r, reg r + k)
       advance ()
     end
     fun MUL(d, x, y) =
-      if known x and known y then const(d, (value x) * (value y)) else compute(d, operand x .. " * " .. operand y) end
+      set(d, reg x * reg y)
       advance ()
     end
     fun MOD(d, x, y) =
-      if known x and known y then const(d, (value x) % (value y)) else compute(d, operand x .. " % " .. operand y) end
+      set(d, reg x % reg y)
       advance ()
     end
     fun JGEI(x, k, t) =
-      if known x then jump (if (value x) >= k then t else pc + 1 end)
-      else
-        branch(operand x .. " >= " .. str k, t)
-        advance ()
-      end
+      branch(reg x >= k, t)
+      advance ()
     end
     fun JGT(x, y, t) =
-      if known x and known y then jump (if (value x) > (value y) then t else pc + 1 end)
-      else
-        branch(operand x .. " > " .. operand y, t)
-        advance ()
-      end
+      branch(reg x > reg y, t)
+      advance ()
     end
     fun JZ(x, t) =
-      if known x then jump (if (value x) == 0 then t else pc + 1 end)
-      else
-        branch(operand x .. " == 0", t)
-        advance ()
-      end
+      branch(reg x == 0, t)
+      advance ()
     end
     fun JMP t = jump t
-    fun HALT r = halt (operand r)
+    fun HALT r = halt (reg r)
   end
 end
 
@@ -126,7 +117,9 @@ end
 
 for limit in [100, 3000]:
   let p = program limit
-  let m = lbbv.machine 4 (guest_semantics p)
+  let m = lbbv.cap 3:
+    machine 4 (guest_semantics p)
+  end
   let run = m.entry 0
   let first = run(0, 0, 0, 0)
   let again = run(0, 0, 0, 0)
@@ -135,8 +128,10 @@ for limit in [100, 3000]:
          ", generic inner loop: " .. str (m.sources["6"] != nil))
 end
 
-let m0 = lbbv.nofuse:
-  machine 4 (guest_semantics (program 3000))
+let m0 = lbbv.cap 3:
+  nofuse:
+    machine 4 (guest_semantics (program 3000))
+  end
 end
 print ("no fusion: " .. str ((m0.entry 0)(0, 0, 0, 0)) .. " primes, " .. str (m0.stats.versions) .. " versions, fused " .. str (m0.stats.fused))
 print "done"

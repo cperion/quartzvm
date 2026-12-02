@@ -163,7 +163,8 @@ let FIELD_SYMS = [
   [ id = "FSYM_CODE",        str = "code" ],
   [ id = "FSYM_KIND",        str = "kind" ],
   [ id = "FSYM_SIZE",        str = "size" ],
-  [ id = "FSYM_MTIME",       str = "mtime" ]
+  [ id = "FSYM_MTIME",       str = "mtime" ],
+  [ id = "FSYM_IS_UNION",    str = "_is_union" ]
 ]
 
 let UNWIND_KINDS = [
@@ -342,6 +343,7 @@ let PROTO_FIELDS = [
   [ name = "cfunc",       ty = c.ptr (fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL) ],
   [ name = "over",        ty = c.u8 ],
   [ name = "dbg",         ty = c.ptr T_ProtoDbg ],
+  [ name = "clo_live",    ty = c.ptr c.u8 ],      -- per pc: 1 if a GETU (the running closure) is still reachable
   [ name = "sym",         ty = c.ptr T_SymCode ],
   [ name = "svm",         ty = c.ptr T_SymCode ],
   [ name = "pure",        ty = c.u8 ]
@@ -807,6 +809,8 @@ let VM_FNS_RT = [
   [ "io_append_fn",      fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "str_at_eq",         fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_apply_builtin",  fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "meta_of_fn",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "vm_arity_fn",       fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_call_cfunc",     fun (c.ptr c.void, c.u32, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
   [ "str_at_ne",         fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "type_matches_fast", fun (T_VAL, T_VAL): c.int ],
@@ -925,6 +929,7 @@ let VM_FNS_UPPER = [
   [ "asm_add_global",        fun (c.cstr, c.int): c.u32 ],
   [ "asm_nfns",              fun (): c.int ],
   [ "asm_find_fn",           fun (c.cstr): c.int ],
+  [ "asm_find_base_proto",   fun (c.cstr): c.ptr T_Proto ],
   [ "asm_fn_decl_qasm",      fun (c.cstr, c.int, c.int, c.int, c.int, c.int, c.int): c.int ],
   [ "asm_fn_set_nlocals",    fun (c.int, c.int): c.void ],
   [ "asm_fn_make_proto",     fun (c.int): c.void ],

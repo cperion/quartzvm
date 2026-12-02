@@ -183,6 +183,7 @@ int asm_nfns(void);
 int asm_find_fn(const char *name);
 void pb_layout(PbItem *items, int nitems, const int *lbl_item, int nlbl, uint16_t **out, uint32_t *outn);
 void asm_fn_make_proto(int i);
+Proto *asm_find_base_proto(const char *name);
 Val asm_resolve_name(const char *nm);
 void asm_fn_link(int i);
 int asm_meta_obj_find(ObjHeader *h);
@@ -624,6 +625,19 @@ void asm_fn_make_proto(int i) {
   f->proto = p;
 }
 
+Proto *asm_find_base_proto(const char *name) {
+  if ((name == NULL) || (name[0] != '@')) {
+    return NULL;
+  }
+  for (int32_t i = (int32_t)0; i < g_base_nprotos; i++) {
+    Proto *q = g_protos.data[i];
+    if ((q != NULL) && (q->cfunc == NULL) && (strcmp(q->name, name) == 0)) {
+      return q;
+    }
+  }
+  return NULL;
+}
+
 Val asm_resolve_name(const char *nm) {
   int i = asm_find_fn(nm);
   if (i >= 0) {
@@ -631,6 +645,10 @@ Val asm_resolve_name(const char *nm) {
       asm_fn_make_proto(i);
     }
     return MKPTR(g_fns.data[i].proto->closure);
+  }
+  Proto *bp = asm_find_base_proto(nm);
+  if (bp != NULL) {
+    return MKPTR(bp->closure);
   }
   int g = asm_find_global(nm);
   if (g < 0) {
@@ -708,7 +726,12 @@ void asm_fn_link(int i) {
         if (i_2 >= 0) {
           res = MKPTR(g_fns.data[i_2].proto->closure);
         } else {
-          die("unknown function '%s'", lp->name);
+          Proto *bp = asm_find_base_proto(lp->name);
+          if (bp != NULL) {
+            res = MKPTR(bp->closure);
+          } else {
+            die("unknown function '%s'", lp->name);
+          }
         }
       } else {
         res = asm_resolve_name(lp->name);
@@ -971,16 +994,23 @@ void asm_begin(const char *path) {
   g_begun = 1;
   symtab_init();
   uint32_t gm = asm_add_global("__meta", 1);
-  ObjTable *root = types_init(NULL);
+  ObjTable *root = NULL;
+  gc_immortal_begin();
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+  t_unwind = &unw;
+  root = types_init(NULL);
   control_init(root);
   io_init(root);
   ffi_init(root);
   diag_init(root);
   obs_init(root);
   vm_set_field(root, "micro", MKPTR(micro_init()));
+  t_unwind = unw.prev;
+  gc_immortal_end();
   g_globals[gm] = MKPTR(root);
+  ObjTable *rt = root;
   g_meta_objs.len = (int32_t)0;
-  ObjHeader *hv = (ObjHeader *)root;
+  ObjHeader *hv = (ObjHeader *)rt;
   uint32_t sv = (uint32_t)0;
   int idx = asm_meta_obj_find(hv);
   if (idx < 0) {
@@ -1047,6 +1077,33 @@ void asm_begin(const char *path) {
   if (getenv("QUARTZ_NO_PRELUDE") == NULL) {
     asm_prelude(qz_prelude_qasm);
     for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+      if (g_fns.data[i].proto != NULL) {
+        g_fns.data[i].proto->shape_pure = (uint8_t)1;
+      }
+    }
+    int changed = 1;
+    while (changed != 0) {
+      changed = 0;
+      for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+        Proto *q = g_fns.data[i].proto;
+        if ((q == NULL) || (q->shape_pure == (uint8_t)0)) {
+          continue;
+        }
+        uint32_t pc = 0;
+        while (pc < q->ncode) {
+          Ins ins = bc_decode(q->code, pc);
+          int cls = (int)bc_info[ins.op].cls;
+          bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((P.has_meta != (uint8_t)0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
+          if (bad) {
+            q->shape_pure = (uint8_t)0;
+            changed = 1;
+            break;
+          }
+          pc = pc + (uint32_t)ins.len;
+        }
+      }
+    }
+    for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
       FnSrc *f = &g_fns.data[i];
       PbItems_free(&f->items);
       Labels_free(&f->labels);
@@ -1076,8 +1133,9 @@ void asm_begin(const char *path) {
     g_path = path;
     g_file_id = src_intern_path(path);
     g_line = 0;
+    ObjTable *rt_1 = root;
     g_meta_objs.len = (int32_t)0;
-    ObjHeader *hv_1 = (ObjHeader *)root;
+    ObjHeader *hv_1 = (ObjHeader *)rt_1;
     uint32_t sv_1 = (uint32_t)0;
     int idx_1 = asm_meta_obj_find(hv_1);
     if (idx_1 < 0) {
@@ -1929,14 +1987,16 @@ Program *asm_finish(const char *entry) {
     }
   }
   for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
-    g_fns.data[i].proto->shape_pure = (uint8_t)1;
+    if (g_fns.data[i].proto != NULL) {
+      g_fns.data[i].proto->shape_pure = (uint8_t)1;
+    }
   }
   int changed = 1;
   while (changed != 0) {
     changed = 0;
     for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
       Proto *q = g_fns.data[i].proto;
-      if (q->shape_pure == (uint8_t)0) {
+      if ((q == NULL) || (q->shape_pure == (uint8_t)0)) {
         continue;
       }
       uint32_t pc = 0;

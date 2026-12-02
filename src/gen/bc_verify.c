@@ -162,6 +162,10 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
     free(pv->loc_live);
     pv->loc_live = NULL;
   }
+  if (pv->clo_live != NULL) {
+    free(pv->clo_live);
+    pv->clo_live = NULL;
+  }
   p->wmask = (uint8_t)0;
   p->mutates_upv = (uint8_t)0;
   size_t sz1 = (size_t)(n + (uint32_t)1);
@@ -193,6 +197,11 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
   }
   p->loc_live = (uint64_t *)calloc(sz1, sizeof(uint64_t));
   if (p->loc_live == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  p->clo_live = (uint8_t *)calloc(sz1, (size_t)1);
+  if (p->clo_live == NULL) {
     fprintf(stderr, "out of memory\n");
     exit(3);
   }
@@ -565,22 +574,31 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
       uint8_t out = 0;
       uint8_t rout = 0;
       uint64_t lout = 0;
+      uint8_t cout = 0;
       if ((cls == CLS_JMP) || (cls == CLS_JF) || (cls == CLS_JT)) {
         uint32_t t = (uint32_t)((int64_t)next + (int64_t)ins.a);
         out = out | pv_2->live[t];
         rout = rout | pv_2->ret_live[t];
         lout = lout | pv_2->loc_live[t];
+        cout = cout | pv_2->clo_live[t];
         if ((cls == CLS_JF) || (cls == CLS_JT)) {
           out = out | pv_2->live[next];
           rout = rout | pv_2->ret_live[next];
           lout = lout | pv_2->loc_live[next];
+          cout = cout | pv_2->clo_live[next];
         }
       } else {
         if (!((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS))) {
           out = pv_2->live[next];
           rout = pv_2->ret_live[next];
           lout = pv_2->loc_live[next];
+          cout = pv_2->clo_live[next];
         }
+      }
+      uint8_t cin = cout | (uint8_t)((cls == CLS_GETU) ? 1 : 0);
+      if (cin != pv_2->clo_live[i]) {
+        pv_2->clo_live[i] = cin;
+        changed = 1;
       }
       uint8_t use_m = 0;
       uint8_t def_m = 0;

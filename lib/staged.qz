@@ -20,11 +20,13 @@
 -- ============================================================================
 -- State & Metatables
 -- ============================================================================
+fun staged_module () =
 var U = nil                   -- current staged unit
 var F = nil                   -- current function being staged
 var VOCAB = nil               -- opened vocabulary inside `staged.jit:` / `staged.text:`
 var WORDS = nil
 var QUARTZ_MAP = nil
+var STAGED_HANDLER = nil
 let QUARTZ = @fields [ grow = grow, str = str, dbl = dbl, int = int, bool = bool, table = table, val = val, void = void, actor = actor, string = string, union = union, extern = extern, meta = meta ]
 
 meta TM     = []              -- symbolic Quartz values (emit clean, hygienic .qz source)
@@ -134,11 +136,48 @@ fun wrap_ty(t, nm...) =
   mk_mty(unwrap_type t, qn)
 end
 
+fun type_tag_name t =
+  let rt = unwrap_type t
+  if rt == int then "int"
+  else if rt == dbl then "dbl"
+  else if rt == bool then "bool"
+  else if rt == str then "str"
+  else if rt == grow then "grow"
+  else if rt == table then "table"
+  else if is_nil rt then "nil"
+  else nil end end end end end end end
+end
+
+fun runtime_tag_of v =
+  if is_nil v then "nil"
+  else if meta.of v == nil and (v == true or v == false) then "bool"
+  else if meta.of v == nil and v is int then "int"
+  else if meta.of v == nil and v is dbl then "dbl"
+  else if not (is_t v) and v is str then "str"
+  else if not (is_t v) and v is grow then "grow"
+  else if not (is_t v) and v is table then "table"
+  else nil end end end end end end end
+end
+
+fun is_scalar v =
+  is_nil v or
+  (meta.of v == nil and (v == true or v == false or v is int or v is dbl)) or
+  (not (is_t v) and v is str)
+end
+
 -- ============================================================================
 -- Single Backend: Clean, Hygienic Quartz (`.qz`) Source Emitter (`TM`)
 -- ============================================================================
+fun mk_tv_ex(code, prec, is_lval, is_call, tag, ubox, imm...) =
+  let is_imm = if imm.len > 0 then imm[0] else false end
+  TM [ _c = code, _p = prec, _l = is_lval, _x = is_call, _t = tag, _u = ubox, _imm = is_imm ]
+end
 fun mk_tv(code, prec, is_lval, is_call) =
-  TM [ _c = code, _p = prec, _l = is_lval, _x = is_call ]
+  mk_tv_ex(code, prec, is_lval, is_call, nil, nil)
+end
+fun t_use e =
+  if is_t e and e._u != nil then e._u.used = true end
+  nil
 end
 
 fun t_esc s =
@@ -150,23 +189,26 @@ fun t_esc s =
 end
 
 fun t_coerce v =
-  if is_t v then v
-  else if is_nil v then mk_tv("nil", 100, false, false)
-  else if meta.of v == nil and v == true then mk_tv("true", 100, false, false)
-  else if meta.of v == nil and v == false then mk_tv("false", 100, false, false)
-  else if meta.of v == nil and v is int then mk_tv(str v, 100, false, false)
-  else if meta.of v == nil and v is dbl then mk_tv(str v, 100, false, false)
-  else if not (is_t v) and v is str then mk_tv("\"" .. t_esc v .. "\"", 100, false, false)
+  if is_t v then t_use v; v
+  else if is_nil v then mk_tv_ex("nil", 100, false, false, "nil", nil)
+  else if meta.of v == nil and v == true then mk_tv_ex("true", 100, false, false, "bool", nil)
+  else if meta.of v == nil and v == false then mk_tv_ex("false", 100, false, false, "bool", nil)
+  else if meta.of v == nil and v is int then mk_tv_ex(str v, 100, false, false, "int", nil)
+  else if meta.of v == nil and v is dbl then mk_tv_ex(str v, 100, false, false, "dbl", nil)
+  else if not (is_t v) and v is str then mk_tv_ex("\"" .. t_esc v .. "\"", 100, false, false, "str", nil)
   else if U != nil and U.env != nil then mk_tv(env_add v, 100, false, false)
   else fail "cannot format non-scalar runtime value in staged.text (pass a name to lift(v, \"name\"))" end end end end end end end end
 end
 fun t_code v = (t_coerce v)._c
 
-fun t_emit line =
-  var ind = ""
+fun ind_str n =
+  var s = ""
   var i = 0
-  for i < F.ind do ind = ind .. "  "; i = i + 1 end
-  F.lines:push (ind .. line)
+  for i < n do s = s .. "  "; i = i + 1 end
+  s
+end
+fun t_emit line =
+  F.lines:push (ind_str (F.ind) .. line)
   nil
 end
 fun t_member(g, x) =
@@ -204,17 +246,56 @@ fun t_insert(g, i, x) =
   g[i] = x
   nil
 end
+fun t_insert_at(pos, line) =
+  t_insert(F.lines, pos, line)
+  for fr in F.ifs do if fr.pos >= pos then fr.pos = fr.pos + 1 end end
+  for fh in F.for_hdrs do if fh.pos >= pos then fh.pos = fh.pos + 1 end end
+  for an in F.anchors do if an.pos >= pos then an.pos = an.pos + 1 end end
+  nil
+end
+fun cf_enter () =
+  if F.cf_depth == 0 then
+    let a = [ pos = F.lines.len ]
+    F.anchors:push a
+    F.outer_cf_anchor = a
+  end
+  F.cf_depth = F.cf_depth + 1
+  nil
+end
+fun cf_exit () =
+  F.cf_depth = F.cf_depth - 1
+  if F.cf_depth == 0 then F.outer_cf_anchor = nil end
+  nil
+end
 
-fun t_wrap_l(e, prec) = if e._p < prec then "(" .. e._c .. ")" else e._c end
+fun t_wrap_l(e, prec) =
+  t_use e
+  if e._p < prec then "(" .. e._c .. ")" else e._c end
+end
 fun t_wrap_r(e, prec, non_assoc) =
+  t_use e
   if (if non_assoc then e._p <= prec else e._p < prec end) then "(" .. e._c .. ")" else e._c end
 end
+fun bin_res_tag(op, ta, tb) =
+  if op == ".." then "str"
+  else if op == "<" or op == "<=" or op == ">" or op == ">=" or op == "==" or op == "!=" or op == "and" or op == "or" then "bool"
+  else if op == "&" or op == "|" or op == "^" or op == "<<" or op == ">>" then "int"
+  else if op == "+" or op == "-" or op == "*" or op == "%" then
+    if ta == "dbl" or tb == "dbl" then "dbl"
+    else if ta == "int" and tb == "int" then "int"
+    else nil end end
+  else if op == "/" and (ta == "dbl" or tb == "dbl" or (ta == "int" and tb == "int")) then "dbl"
+  else nil end end end end end
+end
 fun t_bin_c(op, prec, non_assoc, a, b) =
-  mk_tv(t_wrap_l(a, prec) .. " " .. op .. " " .. t_wrap_r(b, prec, non_assoc), prec, false, false)
+  let rt = bin_res_tag(op, a._t, b._t)
+  mk_tv_ex(t_wrap_l(a, prec) .. " " .. op .. " " .. t_wrap_r(b, prec, non_assoc), prec, false, false, rt, nil)
 end
 fun t_bin(op, prec, non_assoc, a0, b0) = t_bin_c(op, prec, non_assoc, t_coerce a0, t_coerce b0)
 fun t_un_c(op, prec, a) =
-  mk_tv(op .. (if a._p < prec then "(" .. a._c .. ")" else a._c end), prec, false, false)
+  t_use a
+  let rt = if op == "not " then "bool" else if op == "~" then "int" else a._t end end
+  mk_tv_ex(op .. (if a._p < prec then "(" .. a._c .. ")" else a._c end), prec, false, false, rt, nil)
 end
 
 TM.@add    = fun (a, b) do t_bin("+",   75, false, a, b) end
@@ -241,6 +322,7 @@ TM.@bnot   = fun a      do t_un_c("~",    90, t_coerce a) end
 TM.@not    = fun a      do t_un_c("not ", 30, t_coerce a) end
 
 TM.@get = fun (self, key) do
+  t_use self
   if not (is_t key) and key is str then
     mk_tv(t_wrap_l(self, 100) .. "." .. key, 100, true, false)
   else
@@ -249,6 +331,7 @@ TM.@get = fun (self, key) do
 end
 
 TM.@set = fun (self, key, val) do
+  t_use self
   if not (is_t key) and key is str then
     t_emit (t_wrap_l(self, 100) .. "." .. key .. " = " .. t_code val)
   else
@@ -258,6 +341,7 @@ TM.@set = fun (self, key, val) do
 end
 
 fun t_call_list(self, args) =
+  t_use self
   var s = ""
   var i = 0
   for i < args.len do
@@ -273,20 +357,29 @@ TM.@call = fun (self, args...) do
 end
 
 fun t_emit_return v =
-  if v is TailM then
+  if F.on_return != nil and not (v is TailM) then
+    if is_nil v then
+      (F.on_return) ()
+      t_emit "return nil"
+    else
+      let rv = t_unique "_ret"
+      t_emit ("let " .. rv .. " = " .. t_code v)
+      (F.on_return) ()
+      t_emit ("return " .. rv)
+    end
+  else if v is TailM then
+    if F.on_return != nil then (F.on_return) () end
     t_emit ("return " .. (t_call_list(t_coerce (v.callee), v.args))._c)
   else if is_nil v then t_emit "return nil"
-  else t_emit ("return " .. t_code v) end end
+  else t_emit ("return " .. t_code v) end end end
   nil
 end
 
 fun t_set_tmp_c(fr, e) =
+  t_use e
   if fr.tmp == nil then
     fr.tmp = t_unique_at("_t", fr.level)
-    var ind = ""
-    var i = 1
-    for i < F.ind do ind = ind .. "  "; i = i + 1 end
-    t_insert(F.lines, fr.pos, ind .. "var " .. fr.tmp .. " = nil")
+    t_insert_at(fr.pos, ind_str (fr.ind) .. "var " .. fr.tmp .. " = nil")
   end
   t_emit (fr.tmp .. " = " .. e._c)
   nil
@@ -294,20 +387,25 @@ end
 fun t_set_tmp(fr, v) = t_set_tmp_c(fr, t_coerce v)
 
 TM.@let = fun (v, name, is_var) do
-  if F == nil then v else
+  t_use v
+  if F == nil then v
+  else if F.elide_imm and not is_var and v._imm == true then v
+  else
     let nm = t_unique name
     let kw = if is_var then "var " else "let " end
     t_emit (kw .. nm .. " = " .. v._c)
-    mk_tv(nm, 100, true, false)
-  end
+    mk_tv_ex(nm, 100, true, false, v._t, nil, F.elide_imm and not is_var)
+  end end
 end
 
-TM.@assign  = fun (x, v) do t_emit (x._c .. " = " .. t_code v); nil end
-TM.@discard = fun v      do if F != nil and v._x == true then t_emit (v._c) end; nil end
+TM.@assign  = fun (x, v) do t_use x; t_emit (x._c .. " = " .. t_code v); nil end
+TM.@discard = fun v      do t_use v; if F != nil and v._x == true then t_emit (v._c) end; nil end
 
 TM.@if = fun (c, phase, v) do
   if phase == 0 then
-    F.ifs:push [ pos = F.lines.len, tmp = nil, level = F.scopes.len - 1 ]
+    t_use c
+    cf_enter ()
+    F.ifs:push [ pos = F.lines.len, tmp = nil, level = F.scopes.len - 1, ind = F.ind ]
     t_emit ("if " .. c._c .. " then"); t_indent (); nil
   else if phase == 1 then
     if not is_nil v then t_set_tmp(F.ifs[F.ifs.len - 1], v) end
@@ -316,13 +414,63 @@ TM.@if = fun (c, phase, v) do
     let fr = F.ifs:pop ()
     if not is_nil v then t_set_tmp(fr, v) end
     t_dedent (); t_emit "end"
+    cf_exit ()
     if fr.tmp != nil then mk_tv(fr.tmp, 100, true, false) else nil end
   else t_emit_return v end end end
 end
 
 TM.@while = fun (c, phase, v) do
-  if phase == 0 then t_emit ("for " .. c._c .. " do"); t_indent (); nil
-  else if phase == 2 then t_dedent (); t_emit "end"; nil
+  if phase == 0 then
+    t_use c
+    if F.on_loop_enter != nil then (F.on_loop_enter) () end
+    cf_enter ()
+    t_emit ("for " .. c._c .. " do"); t_indent (); nil
+  else if phase == 2 then t_dedent (); t_emit "end"; cf_exit (); nil
+  else t_emit_return v end end
+end
+
+TM.@for = fun (iter, phase, v) do
+  if phase == 0 then
+    t_use iter
+    if F.on_loop_enter != nil then (F.on_loop_enter) () end
+    cf_enter ()
+    let vs = grow ()
+    let vts = grow ()
+    var i = 0
+    for i < 4 do
+      let nm = t_unique "_i"
+      let ubox = [ used = false ]
+      vs:push [ nm = nm, ubox = ubox ]
+      vts:push (mk_tv_ex(nm, 100, true, false, nil, ubox))
+      i = i + 1
+    end
+    F.for_hdrs:push [ pos = F.lines.len, ind = ind_str (F.ind), iter = t_code iter, vars = vs ]
+    t_emit ""
+    t_indent ()
+    return vts[0], vts[1], vts[2], vts[3]
+  else if phase == 2 then
+    let hdr = F.for_hdrs:pop ()
+    var max_u = -1
+    var i = 0
+    for i < hdr.vars.len do
+      if hdr.vars[i].ubox.used then max_u = i end
+      i = i + 1
+    end
+    var vlist = "_"
+    if max_u >= 0 then
+      vlist = ""
+      var j = 0
+      for j <= max_u do
+        if j > 0 then vlist = vlist .. ", " end
+        vlist = vlist .. hdr.vars[j].nm
+        j = j + 1
+      end
+    end
+    F.lines[hdr.pos] = hdr.ind .. "for " .. vlist .. " in " .. hdr.iter .. " do"
+    t_dedent ()
+    t_emit "end"
+    cf_exit ()
+    nil
   else t_emit_return v end end
 end
 
@@ -332,7 +480,7 @@ end
 MTy.@call = fun (t, x) do
   if F != nil and is_t x then
     let qn = fmt_type t
-    mk_tv((if qn != nil then qn else "val" end) .. "(" .. t_code x .. ")", 100, false, false)
+    mk_tv_ex((if qn != nil then qn else "val" end) .. "(" .. t_code x .. ")", 100, false, false, type_tag_name t, nil)
   else
     t.real x
   end
@@ -344,6 +492,8 @@ end
 
 RangeM.@for = fun (r, phase, v) do
   if phase == 0 then
+    if F.on_loop_enter != nil then (F.on_loop_enter) () end
+    cf_enter ()
     let iv = t_unique "i"
     if r.down then
       let lo_s = t_wrap_r(t_coerce (r.lo), 40, true)
@@ -359,22 +509,27 @@ RangeM.@for = fun (r, phase, v) do
       t_indent ()
       F.loops:push [ iv = iv, step = r.step, down = false ]
     end
-    mk_tv(iv, 100, true, false)
+    mk_tv_ex(iv, 100, true, false, "int", nil)
   else if phase == 2 then
     let lp = F.loops:pop ()
     if not lp.down then
       let st = if lp.step == nil then "1" else t_wrap_r(t_coerce (lp.step), 75, false) end
       t_emit (lp.iv .. " = " .. lp.iv .. " + " .. st)
     end
-    t_dedent (); t_emit "end"; nil
+    t_dedent (); t_emit "end"
+    cf_exit ()
+    nil
   else t_emit_return v end end
 end
 
 fun range(lo, hi, step...) = RangeM [ lo = lo, hi = hi, step = (if step.len > 0 then step[0] else nil end), down = false ]
 fun down(hi, lo) = RangeM [ lo = lo, hi = hi, step = nil, down = true ]
 let forever = meta [ @while = fun (c, phase, v) do
-  if phase == 0 then t_emit "for true do"; t_indent (); nil
-  else if phase == 2 then t_dedent (); t_emit "end"; nil
+  if phase == 0 then
+    if F.on_loop_enter != nil then (F.on_loop_enter) () end
+    cf_enter ()
+    t_emit "for true do"; t_indent (); nil
+  else if phase == 2 then t_dedent (); t_emit "end"; cf_exit (); nil
   else t_emit_return v end end
 end ] []
 
@@ -404,16 +559,26 @@ fun t_finish_fn(p, prev, res) =
   out
 end
 
+fun new_fn_state(base_ind, elide_imm...) =
+  [
+    lines = grow (), ind = base_ind, scopes = [grow ()],
+    ifs = grow (), loops = grow (), for_hdrs = grow (), anchors = grow (),
+    cf_depth = 0, outer_cf_anchor = nil, on_loop_enter = nil, on_return = nil,
+    elide_imm = (if elide_imm.len > 0 then elide_imm[0] else false end)
+  ]
+end
+
 fun stage_fn(p) =
   let prev = F
-  F = [ lines = grow (), ind = 1, scopes = [grow ()], ifs = grow (), loops = grow () ]
+  F = new_fn_state 1
   let args = grow ()
   let pnames = grow ()
   var i = 0
   for i < p.params.len do
     let nm = t_unique (p.params[i])
     pnames:push nm
-    args:push (mk_tv(nm, 100, true, false))
+    let pt = if p.ptypes != nil and i < p.ptypes.len then type_tag_name (p.ptypes[i]) else nil end
+    args:push (mk_tv_ex(nm, 100, true, false, pt, nil))
     i = i + 1
   end
   p.pnames = pnames
@@ -448,7 +613,7 @@ fun emit_text_var(name, ty, init, is_var) =
   let ts = fmt_type ty
   let ann = if ts != nil and ts != "val" then ": " .. ts else "" end
   t_emit (kw .. nm .. ann .. " = " .. t_code init)
-  mk_tv(nm, 100, true, false)
+  mk_tv_ex(nm, 100, true, false, type_tag_name ty, nil)
 end
 
 DeclM.@let = fun (d, name, is_var) do
@@ -559,23 +724,115 @@ fun s_push(g, v) =
   t_emit (t_wrap_l(t_coerce g, 100) .. ":push(" .. t_code v .. ")")
   nil
 end
+fun s_pop g = mk_tv(t_wrap_l(t_coerce g, 100) .. ":pop ()", 100, false, true)
+fun s_ne_nil v = if is_t v then t_bin("!=", 40, true, v, nil) else v != nil end
+fun s_eq_nil v = if is_t v then t_bin("==", 40, true, v, nil) else v == nil end
 fun s_print v =
   t_emit ("print(" .. t_code v .. ")")
   nil
 end
-fun s_is(v, t) = mk_tv(t_wrap_l(t_coerce v, 40) .. " is " .. fmt_type t, 40, false, false)
+fun s_tag_of v =
+  if is_t v then v._t else runtime_tag_of v end
+end
+fun is_canonical_ty tn =
+  tn == "nil" or tn == "bool" or tn == "int" or tn == "dbl" or tn == "str" or tn == "grow" or tn == "table"
+end
+fun s_is(v, t) =
+  if not (is_t v) then return v is unwrap_type t end
+  let tn = type_tag_name t
+  if v._t != nil and tn != nil and is_canonical_ty (v._t) then return v._t == tn end
+  mk_tv_ex(t_wrap_l(t_coerce v, 40) .. " is " .. fmt_type t, 40, false, false, "bool", nil)
+end
+fun s_is_rt(v, t) =
+  if not (is_t v) then return v is unwrap_type t end
+  mk_tv_ex(t_wrap_l(t_coerce v, 40) .. " is " .. fmt_type t, 40, false, false, "bool", nil)
+end
 fun s_check(v, t) =
   let ts = fmt_type t
   mk_tv("(fun (_c: " .. ts .. "): " .. ts .. " do _c end)(" .. t_code v .. ")", 100, false, false)
 end
 fun s_lift(v, nm...) =
   if is_t v then v
+  else if nm.len == 0 and is_scalar v then t_coerce v
   else if U != nil and U.env != nil then mk_tv(env_add v, 100, false, false)
   else if nm.len > 0 then mk_tv(nm[0], 100, false, false)
-  else t_coerce v end end end
+  else t_coerce v end end end end
 end
 fun s_tailcall(callee, args...) =
   TailM [ callee = callee, args = (if args is grow then args else [args] end) ]
+end
+
+fun build_fn(spec, body_cb) =
+  let prev_u = U
+  let prev_f = F
+  defer do U = prev_u; F = prev_f end
+  let fn_name = if spec.name != nil then spec.name else "_fn" end
+  let base_ind = if spec.base_ind != nil then spec.base_ind else 1 end
+  let elide_imm = if spec.elide_imm != nil then spec.elide_imm else false end
+  let chunk_name = if spec.chunk_name != nil then spec.chunk_name else "staged:" .. fn_name end
+  U = [ mode = "jit", name = fn_name, defs = string:new, env = [], nenv = 0, pending = grow (), names = dict_new 16 ]
+  F = new_fn_state(base_ind, elide_imm)
+  var ps = ""
+  var i = 0
+  for i < spec.params.len do
+    let pnm = spec.params[i]
+    F.scopes[0]:push pnm
+    if i > 0 then ps = ps .. ", " end
+    ps = ps .. pnm
+    i = i + 1
+  end
+  let sess = [
+    term = fun (code, tag...) do
+      mk_tv_ex(code, 100, true, false, (if tag.len > 0 then tag[0] else nil end), nil)
+    end,
+    term_imm = fun (code, tag...) do
+      mk_tv_ex(code, 100, true, false, (if tag.len > 0 then tag[0] else nil end), nil, true)
+    end,
+    host = fun val do mk_tv(env_add val, 100, false, false) end,
+    env_bind = fun (nm, val) do
+      U.env[nm] = val
+      U.nenv = U.nenv + 1
+      mk_tv_ex(nm, 100, false, false, nil, nil, true)
+    end,
+    emit = t_emit,
+    line_count = fun () do F.lines.len end,
+    truncate = fun n do for F.lines.len > n do F.lines:pop () end end,
+    anchor = fun () do let a = [ pos = F.lines.len ]; F.anchors:push a; a end,
+    emit_at = fun (anc, ind_lvl, line) do t_insert_at(anc.pos, ind_str ind_lvl .. line) end,
+    unique = t_unique,
+    unique_top = fun base do t_unique_at(base, 0) end,
+    indent = t_indent,
+    dedent = t_dedent,
+    in_cf = fun () do F.cf_depth > 0 end,
+    outer_cf_anchor = fun () do F.outer_cf_anchor end,
+    on_loop_enter = fun fn do F.on_loop_enter = fn end,
+    on_return = fun fn do F.on_return = fn end,
+    is_t = is_t,
+    same_t = fun (a, b) do is_t a and is_t b and a._c == b._c end,
+    code_of_t = fun v do if is_t v then v._c else nil end end,
+    code = t_code,
+    tag_of_t = fun v do if is_t v then v._t else nil end end,
+    finish_val = fun res do
+      if not is_nil res then
+        if res is TailM then t_emit_return res
+        else t_emit (t_code res) end
+      end
+    end
+  ]
+  body_cb sess
+  let out = string:new
+  out:put ("fun " .. fn_name .. "(" .. ps .. ") =\n")
+  for l in F.lines do out:put l; out:put "\n" end
+  out:put "end\n"
+  let compiled = compile_live_source(U.defs, out, fn_name, chunk_name)
+  [ fn = compiled, src = out ]
+end
+
+fun with_staged_fn(handler, blk) =
+  let prev = STAGED_HANDLER
+  STAGED_HANDLER = handler
+  defer do STAGED_HANDLER = prev end
+  blk ()
 end
 
 let struct_word = meta [
@@ -595,6 +852,8 @@ let V = [
   export = make_mod true,
   static = make_mod false,
   fn = fn_builder,
+  build_fn = build_fn,
+  with_staged_fn = with_staged_fn,
   -- loops & control
   range = range, down = down, forever = forever,
   tailcall = s_tailcall,
@@ -605,8 +864,9 @@ let V = [
   grow_i32 = fun () do s_new_grow "i32" end,
   grow_f64 = fun () do s_new_grow "f64" end,
   grow_val = fun () do s_new_grow "val" end,
-  push = s_push, print_v = s_print,
-  is_ty = s_is, check_ty = s_check,
+  push = s_push, pop = s_pop, call = t_call_list, print_v = s_print,
+  is_ty = s_is, is_ty_rt = s_is_rt, tag_of = s_tag_of, check_ty = s_check,
+  ne_nil = s_ne_nil, eq_nil = s_eq_nil,
   -- staging Activities: `.text` / `.file` emit `.qz`; `.jit` emits `.qz` + `@loadstring`!
   jit  = fun blk do run_unit("jit",  "jit",  blk) end,
   text = fun blk do run_unit("text", "text", blk) end,
@@ -626,11 +886,22 @@ let V = [
 
 -- `staged` itself is BOTH the module namespace AND the `staged fun` decorator!
 meta [
-  @named = fun (self, name) do self end,
+  @named = fun (self, name) do
+    if STAGED_HANDLER != nil then
+      let h = STAGED_HANDLER
+      meta [
+        @sig  = fun (m, sig)  do fun (body) do h(sig.name, body) end end,
+        @call = fun (m, body) do h(name, body) end
+      ] []
+    else
+      self
+    end
+  end,
   @sig   = fun (self, sig) do
     fun (body) do
-      if U != nil then DeclM [ k = "fn", fn = body, sig = sig, exported = true ]
-      else compile_standalone(sig.name, sig.params, sig.types, sig.ret, body) end
+      if STAGED_HANDLER != nil then STAGED_HANDLER(sig.name, body)
+      else if U != nil then DeclM [ k = "fn", fn = body, sig = sig, exported = true ]
+      else compile_standalone(sig.name, sig.params, sig.types, sig.ret, body) end end
     end
   end,
   @call  = fun (self, blk) do run_unit("jit", "staged", blk) end
@@ -641,5 +912,7 @@ WORDS = dict_new 128
 for f in @fields V do dict_set(WORDS, f.name, f.val) end
 QUARTZ_MAP = dict_new 32
 for f in QUARTZ do dict_set(QUARTZ_MAP, f.name, f.val) end
+V
+end
 
-let staged = V
+let staged = staged_module ()

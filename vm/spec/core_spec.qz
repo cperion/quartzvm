@@ -1,0 +1,47 @@
+-- vm/spec/core_spec.qz — Declarative C / Quartz `@core` Boundary Specification
+--
+-- Single source of truth imported directly by:
+--   1. `vm/rt/io.qz` (registers fixed-arity C leaves under `@core.<area>.<name>`)
+--   2. `vm/prelude/prelude.qz` (stages curried and `Result`-wrapping Quartz surfaces via PE)
+--
+-- Contains pure Quartz data only (`[ ... ]` literals, zero prelude method calls) so
+-- `QUARTZ_NO_PRELUDE=1 quartz emit vm/prelude/prelude.qz` evaluates it cleanly.
+
+let CORE_SPECS = [
+  -- string (5 leaves)
+  [ area = "string", name = "sub",        fn = "string_sub_fn",       nargs = 3, pure = true,  surface = "method2" ],
+  [ area = "string", name = "slice",      fn = "string_slice_fn",     nargs = 4, pure = false, surface = "method3" ],
+  [ area = "string", name = "replace",    fn = "string_replace_fn",   nargs = 3, pure = true,  surface = "method2" ],
+  [ area = "string", name = "find_from",  fn = "string_find_from_fn", nargs = 3, pure = true,  surface = "method2" ],
+  [ area = "string", name = "eq_at",      fn = "string_eq_at_fn",     nargs = 3, pure = true,  surface = "custom"  ],
+
+  -- io (5 leaves)
+  [ area = "io",     name = "open",       fn = "io_open_fn",          nargs = 2, pure = false, surface = "res_fn2" ],
+  [ area = "io",     name = "popen",      fn = "io_popen_fn",         nargs = 2, pure = false, surface = "res_fn2" ],
+  [ area = "io",     name = "exec",       fn = "io_exec_fn",          nargs = 1, pure = false, surface = "custom"  ],
+  [ area = "io",     name = "read_file",  fn = "io_read_file_fn",     nargs = 1, pure = false, surface = "res_fn1" ],
+  [ area = "io",     name = "write_file", fn = "io_write_file_fn",    nargs = 2, pure = false, surface = "res_fn2" ],
+
+  -- fs (5 leaves)
+  [ area = "fs",     name = "stat",       fn = "fs_stat_fn",          nargs = 1, pure = false, surface = "custom"  ],
+  [ area = "fs",     name = "remove",     fn = "fs_remove_fn",        nargs = 1, pure = false, surface = "res_fn1" ],
+  [ area = "fs",     name = "rename",     fn = "fs_rename_fn",        nargs = 2, pure = false, surface = "res_fn2" ],
+  [ area = "fs",     name = "mkdir",      fn = "fs_mkdir_fn",         nargs = 1, pure = false, surface = "res_fn1" ],
+  [ area = "fs",     name = "listdir",    fn = "fs_listdir_fn",       nargs = 1, pure = false, surface = "res_fn1" ],
+
+  -- sys (1 leaf)
+  [ area = "sys",    name = "cwd",        fn = "sys_cwd_fn",          nargs = 0, pure = false, surface = "res_fn0" ],
+
+  -- File (11 leaves)
+  [ area = "File",   name = "read",       fn = "file_read_fn",        nargs = 2, pure = false, surface = "custom"      ],
+  [ area = "File",   name = "read_line",  fn = "file_read_line_fn",   nargs = 1, pure = false, surface = "res_method0" ],
+  [ area = "File",   name = "read_all",   fn = "file_read_all_fn",    nargs = 1, pure = false, surface = "res_method0" ],
+  [ area = "File",   name = "write",      fn = "file_write_fn",       nargs = 2, pure = false, surface = "res_method1" ],
+  [ area = "File",   name = "writeln",    fn = "file_writeln_fn",     nargs = 2, pure = false, surface = "res_method1" ],
+  [ area = "File",   name = "flush",      fn = "file_flush_fn",       nargs = 1, pure = false, surface = "res_method0" ],
+  [ area = "File",   name = "seek_from",  fn = "file_seek_from_fn",   nargs = 3, pure = false, surface = "res_method2" ],
+  [ area = "File",   name = "close",      fn = "file_close_fn",       nargs = 1, pure = false, surface = "res_method0" ],
+  [ area = "File",   name = "next_line",  fn = "file_next_line_fn",   nargs = 1, pure = false, surface = "custom"      ],
+  [ area = "File",   name = "next_chunk", fn = "file_next_chunk_fn",  nargs = 2, pure = false, surface = "custom"      ],
+  [ area = "File",   name = "next_byte",  fn = "file_next_byte_fn",   nargs = 1, pure = false, surface = "custom"      ]
+]

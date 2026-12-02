@@ -1637,6 +1637,28 @@ void symtab_init(void) {
       fprintf(stderr, "symtab mismatch for %s\n", "mtime");
       exit(3);
     }
+    uint32_t id_134 = 0;
+    uint32_t *p_67 = SymMap_get_ptr(&g_sym_map, "_is_union");
+    if (p_67 != NULL) {
+      id_134 = p_67[0];
+    } else {
+      if (g_nsyms >= MAX_SYMS) {
+        fprintf(stderr, "symtab overflow\n");
+        exit(3);
+      }
+      size_t len = strlen("_is_union");
+      const char *copy = SymBytes_intern(&g_sym_bytes, "_is_union", (size_t)len);
+      id_134 = g_nsyms;
+      g_sym_names[id_134] = copy;
+      g_sym_strs[id_134] = (uint64_t)0;
+      SymMap_put(&g_sym_map, copy, id_134);
+      __atomic_store_n(&g_nsyms, id_134 + (uint32_t)1, __ATOMIC_RELEASE);
+    }
+    uint32_t id_135 = id_134;
+    if (id_135 != FSYM_IS_UNION) {
+      fprintf(stderr, "symtab mismatch for %s\n", "_is_union");
+      exit(3);
+    }
     __atomic_store_n(&g_symtab_ready, (uint32_t)1, __ATOMIC_RELEASE);
   }
   t_unwind = unw.prev;

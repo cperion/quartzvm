@@ -99,18 +99,74 @@ fun emit_lang_lower () = c.within do
     end
   end
 
-  static fun resolve_call(nid: i32): void =
+  -- A call with more than 8 arguments to a callee not known here. A callee taking exactly that many parameters
+  -- uses the overflow-record convention (`over_place` in ctx.qz), so it gets an ordinary 8-argument call with
+  -- arguments 7.. packed as that record, and tail calls stay tail calls; anything else (rest parameters,
+  -- `@call` tables, arity errors) goes through `@.apply`, a native call:
+  --   let callee = f in if @.over_of(callee) == n - 7 then callee(a0..a6, record) else @.apply(callee, [a0..]) end
+  -- Arguments other than variables and literals are evaluated once, before the test, as both branches use them.
+  static fun lower_wide_call(F: i32, nid: i32): void =
+    let np = nd nid
+    let line = np.line
+    let n = np.n
+    let koff = np.koff
+    let callee = np.a
+    var (arr i32 255) tmps = zero
+    var (arr i32 255) inits = zero
+    var int ntmp = 0
+    var (arr i32 255) args = zero
+    for i in range(0, n) do
+      let a = L.kids[koff + i]
+      if is_lit a != 0 or nd(a).k == N_VAR then args[i] = a
+      else
+        let tv = bind_detached (hidden_name "arg"); vr(tv).fn = F
+        tmps[ntmp] = tv; inits[ntmp] = a; ntmp = ntmp + 1
+        let rv = mk(N_VAR, line); nd(rv).vr = tv; args[i] = rv
+      end
+    end
+    let cv = bind_detached (hidden_name "callee"); vr(cv).fn = F
+    -- fast: callee(a0..a6, record)
+    let fkoff = alloc_kids (8 + n)
+    for i in range(0, n) do L.kids[fkoff + 8 + i] = args[i] end
+    let fast = mk(N_CALL, line)
+    let fcv = mk(N_VAR, line); nd(fcv).vr = cv; nd(fast).a = fcv
+    nd(fast).koff = fkoff; nd(fast).n = 8; nd(fast).packed = u8 1
+    for i in range(0, 7) do L.kids[fkoff + i] = args[i] end
+    let rec = over_chunk(fkoff + i32 15, 0, n - 7, 0, n - 7, line)
+    L.kids[fkoff + 7] = rec
+    -- slow: @.apply(callee, [a0 ..])
+    let l = mk(N_ARR, line); nd(l).packed = u8 1; nd(l).n = n
+    let lkoff = alloc_kids n; nd(l).koff = lkoff
+    for i in range(0, n) do L.kids[lkoff + i] = args[i] end
+    let ap = mk(N_GETF, line); nd(ap).a = mk(N_META_ROOT, line); snprintf(nd(ap).name, 48, "apply")
+    let slow = mk(N_CALL, line); nd(slow).a = ap; nd(slow).n = 2
+    let skoff = alloc_kids 2; nd(slow).koff = skoff
+    let scv = mk(N_VAR, line); nd(scv).vr = cv
+    L.kids[skoff] = scv; L.kids[skoff + 1] = l
+    -- test: @.over_of(callee) == n - 7
+    let og = mk(N_GETF, line); nd(og).a = mk(N_META_ROOT, line); snprintf(nd(og).name, 48, "over_of")
+    let oc = mk(N_CALL, line); nd(oc).a = og; nd(oc).n = 1
+    let okoff = alloc_kids 1; nd(oc).koff = okoff
+    let tcv = mk(N_VAR, line); nd(tcv).vr = cv; L.kids[okoff] = tcv
+    let k = mk(N_INT, line); nd(k).i = i64 (n - 7)
+    let test = mk(N_BIN, line); nd(test).op = B_EQ; nd(test).a = oc; nd(test).b = k
+    let ifn = mk(N_IF, line); nd(ifn).a = test; nd(ifn).b = fast; nd(ifn).c_ = slow
+    -- the callee is evaluated first, then the arguments, as in any call
+    var i32 body = ifn
+    for j in down(ntmp, 0) do
+      let lt = mk(N_LETIN, line); nd(lt).vr = tmps[j]; nd(lt).a = inits[j]; nd(lt).b = body
+      body = lt
+    end
+    let top = mk(N_LETIN, line); nd(top).vr = cv; nd(top).a = callee; nd(top).b = body
+    nd(nid)[0] = nd(top)[0]
+  end
+
+  static fun resolve_call(F: i32, nid: i32): void =
     let np = nd nid
     if nd(np.a).k == N_FN then lower_fn (nd(np.a).proto) end
     if np.proto == NO_ID then np.proto = known_callee (np.a) end
     if np.proto != NO_ID then check_call nid; return end
-    if np.juxt == 0 and np.n > 8 then
-      let l = mk(N_ARR, np.line); nd(l).packed = u8 1; nd(l).n = np.n; nd(l).koff = np.koff
-      let ap = mk(N_GETF, np.line); nd(ap).a = mk(N_META_ROOT, np.line); snprintf(nd(ap).name, 48, "apply")
-      let nkoff = alloc_kids 2
-      L.kids[nkoff] = np.a; L.kids[nkoff + 1] = l
-      np.koff = nkoff; np.n = 2; np.a = ap
-    end
+    if np.juxt == 0 and np.n > 8 then lower_wide_call(F, nid) end
   end
 
   static fun lower(F: i32, nid: i32): i32 =
@@ -152,7 +208,7 @@ fun emit_lang_lower () = c.within do
         case(N_CALL):
           if nd(np.a).k != N_FN then np.a = lower(F, np.a) end
           for i in range(0, np.n) do L.kids[np.koff + i] = lower(F, L.kids[np.koff + i]) end
-          resolve_call nid
+          resolve_call(F, nid)
           return nid
         end
         case(N_HASSIGN):

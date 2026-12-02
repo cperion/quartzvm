@@ -74,7 +74,8 @@ fun emit_lang_ctx () = c.within do
     top = int,
     type = i32, gname = arr char 48, next = i32,
     seq = int, pv = i32,
-    sa_gen = int, sa_sc = int, sa_head = i32, sa_ty = u8, sa_fn = i32
+    sa_gen = int, sa_sc = int, sa_head = i32, sa_ty = u8, sa_fn = i32,
+    ovar = i32, oidx = int                   -- an overflow parameter: its record var, and 1 + its index
   ]
 
   struct Node = [
@@ -510,6 +511,7 @@ fun emit_lang_ctx () = c.within do
     v.fn = L.cur; v.kind = int kind; v.next = L.scope; L.scope = vid
     v.vreg = NO_ID; v.p_reg = i8 (-1); v.s_slot = i16 0
     v.sfn = NO_ID; v.type = NO_ID; v.pv = NO_ID; v.sa_head = NO_ID; v.sa_fn = NO_ID
+    v.ovar = NO_ID; v.oidx = 0
     let bline = select(L.pos >= 0 and L.pos < int (L.toks.len), L.toks[L.pos].line, 0)
     v.decl_span = tok_span_for bline
     L.nbound = L.nbound + 1; v.seq = L.nbound
@@ -570,6 +572,44 @@ fun emit_lang_ctx () = c.within do
     LANG_SPEC.emit_str_in_set s (LANG_SPEC.BUILTINS)
   end
 
+  -- `x is @.nil`: the compiler's own "is this absent?" test. A raw type test, never `x == nil`, which asks
+  -- `@eq` / `@ne` (a staged term answers `x == nil` with a term).
+  static fun is_nil_node(x: i32, line: int): i32 =
+    let t = mk(N_GETF, line); nd(t).a = mk(N_META_ROOT, line); snprintf(nd(t).name, 48, "nil")
+    let n = mk(N_IS, line); nd(n).a = x; nd(n).b = t
+    n
+  end
+
+  -- Overflow parameters (the 8th onward) travel in one hidden record, chunked 8 wide so the JIT can keep it
+  -- virtual: the top chunk is `[_n = count, _0 ..]`; every chunk holds values `_0 ..` and, when more follow,
+  -- links the rest as `_r` in its last slot (8 fields per chunk at most). `over_place` gives value k's field
+  -- index and chunk depth; callers, the callee and the runtime packer (vm/rt/control.qz) agree on it.
+  fun over_place(k, nover, depth) = c.within do
+    var int rem = nover
+    var int base = 0
+    var int lvl = 0
+    var int res = 0
+    for forever do
+      let cap = select(lvl == 0, 7, 8)
+      if rem <= cap or k < base + cap - 1 then depth[0] = lvl; res = k - base; break () end
+      base = base + cap - 1; rem = rem - (cap - 1); lvl = lvl + 1
+    end
+    res
+  end
+
+  -- a read of overflow parameter `v`: `over._r.._k` (parameters are immutable, so reads are all there is)
+  static fun over_ref(v: i32, line: int): i32 =
+    let nover = int (fn_of(vr(v).fn).overs.len)
+    var int depth = 0
+    let fi = over_place(vr(v).oidx - 1, nover, ref depth)
+    var i32 cur = mk(N_VAR, line); nd(cur).vr = vr(v).ovar
+    for d in range(0, depth) do
+      let g = mk(N_GETF, line); nd(g).a = cur; snprintf(nd(g).name, 48, "_r"); cur = g
+    end
+    let g = mk(N_GETF, line); nd(g).a = cur; snprintf(nd(g).name, 48, "_%d", fi)
+    g
+  end
+
   static fun resolve(nm: cstr, line: int): i32 =
     var (arr i32 64) cands = zero
     var (arr u8 64) from_let = zero
@@ -582,7 +622,9 @@ fun emit_lang_ctx () = c.within do
         if nc >= 64 then lerr(line, "too many nested opened tables") end
         cands[nc] = v; from_let[nc] = 1; nc = nc + 1
       else if strcmp(vp.name, nm) == 0 then
-        let n = mk(N_VAR, line); nd(n).vr = v; term = n; break ()
+        if vp.oidx > 0 then term = over_ref(v, line)
+        else let n = mk(N_VAR, line); nd(n).vr = v; term = n end
+        break ()
       end end
       v = vp.next
     end
@@ -627,12 +669,12 @@ fun emit_lang_ctx () = c.within do
       let tv = bind_detached (hidden_name "fb")
       let r1 = mk(N_VAR, line); nd(r1).vr = tv
       let r2 = mk(N_VAR, line); nd(r2).vr = tv
-      let ne = mk(N_BIN, line); nd(ne).op = B_NE; nd(ne).a = r1; nd(ne).b = mk(N_NIL, line)
+      let absent = is_nil_node(r1, line)
       let th = mk(N_SEQ, line); nd(th).n = 1
       let tkoff = alloc_kids 1; nd(th).koff = tkoff; L.kids[tkoff] = r2
       let el = mk(N_SEQ, line); nd(el).n = 1
       let ekoff = alloc_kids 1; nd(el).koff = ekoff; L.kids[ekoff] = acc
-      let ifn = mk(N_IF, line); nd(ifn).a = ne; nd(ifn).b = th; nd(ifn).c_ = el
+      let ifn = mk(N_IF, line); nd(ifn).a = absent; nd(ifn).b = el; nd(ifn).c_ = th
       let ln = mk(N_LETIN, line); nd(ln).vr = tv; nd(ln).a = g; nd(ln).b = ifn
       acc = ln
       idx = idx - 1
@@ -659,16 +701,14 @@ fun emit_lang_ctx () = c.within do
     let r3 = mk(N_VAR, line); nd(r3).vr = hv
     nd(cgm).a = r3; snprintf(nd(cgm).name, 48, "@meta")
     nd(cgh).a = cgm; snprintf(nd(cgh).name, 48, "%s", cstr hook_name)
-    let cne = mk(N_BIN, line); nd(cne).op = B_NE; nd(cne).a = cgh; nd(cne).b = mk(N_NIL, line)
     let r4 = mk(N_VAR, line); nd(r4).vr = hv
-    let inner = mk(N_IF, line); nd(inner).a = cne; nd(inner).b = call; nd(inner).c_ = r4
+    let inner = mk(N_IF, line); nd(inner).a = is_nil_node(cgh, line); nd(inner).b = r4; nd(inner).c_ = call
 
     let ogm = mk(N_GETF, line)
     let r5 = mk(N_VAR, line); nd(r5).vr = hv
     nd(ogm).a = r5; snprintf(nd(ogm).name, 48, "@meta")
-    let one = mk(N_BIN, line); nd(one).op = B_NE; nd(one).a = ogm; nd(one).b = mk(N_NIL, line)
     let r6 = mk(N_VAR, line); nd(r6).vr = hv
-    let outer = mk(N_IF, line); nd(outer).a = one; nd(outer).b = inner; nd(outer).c_ = r6
+    let outer = mk(N_IF, line); nd(outer).a = is_nil_node(ogm, line); nd(outer).b = r6; nd(outer).c_ = inner
 
     let letn = mk(N_LETIN, line)
     nd(letn).vr = hv; nd(letn).a = i32 head; nd(letn).b = outer

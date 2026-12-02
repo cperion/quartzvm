@@ -741,24 +741,27 @@ c.unit grow_mod = do
   end
 
   export fun grow_init(): ptr ObjTable =
-    let sm = table_new_unrooted ()
-    g_string_meta = sm
-    g_string_class = class_of_meta sm
-    reg_builtins sm "@string." [
-      [ name = "@concat", nargs = 2, fn = str_at_concat ],
-      [ name = "@str",    nargs = 1, fn = str_at_str ],
-      [ name = "@eq",     nargs = 2, fn = str_at_eq ],
-      [ name = "@ne",     nargs = 2, fn = str_at_ne ]
-    ]
-    reg_builtins sm "@string." str_cmp_fns
-    let t = table_new_unrooted ()
-    g_grow_ns = t
-    reg_builtins t "@grow." grow_ctor_fns
-    reg_builtins t "@grow." [
-      [ name = "push",    nargs = 2, fn = gb_push_fn ],
-      [ name = "pop",     nargs = 1, fn = gb_pop ],
-      [ name = "collect", nargs = 0, fn = gb_collect ]
-    ]
+    var (ptr ObjTable) t = null
+    with_immortal:
+      let sm = table_new_unrooted ()
+      g_string_meta = sm
+      g_string_class = class_of_meta sm
+      reg_builtins sm "@string." [
+        [ name = "@concat", nargs = 2, fn = str_at_concat ],
+        [ name = "@str",    nargs = 1, fn = str_at_str ],
+        [ name = "@eq",     nargs = 2, fn = str_at_eq ],
+        [ name = "@ne",     nargs = 2, fn = str_at_ne ]
+      ]
+      reg_builtins sm "@string." str_cmp_fns
+      t = table_new_unrooted ()
+      g_grow_ns = t
+      reg_builtins t "@grow." grow_ctor_fns
+      reg_builtins t "@grow." [
+        [ name = "push",    nargs = 2, fn = gb_push_fn ],
+        [ name = "pop",     nargs = 1, fn = gb_pop ],
+        [ name = "collect", nargs = 0, fn = gb_collect ]
+      ]
+    end
     t
   end
 

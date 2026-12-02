@@ -1,0 +1,416 @@
+-- lbbv/cfg.qz — Static CFG, Cooper-Harvey-Kennedy Dominators, Natural Loops & Backward Liveness
+--
+-- Brings the same CFG + liveness foundation used by QuartzVM's bytecode verifier (`vm/bc/verify.qz`)
+-- and JIT (`vm/jit/emit.qz`) to any user machine in `lbbv/`:
+--   * Reachability & Reverse Postorder (`rpo`, `rpo_idx`, `preds`)
+--   * Iterative Cooper-Harvey-Kennedy dominators (`idom`, `dominates(a, b)`)
+--   * Exact back-edges (`dominates(h, u)`) and natural loops (`leader[h] = 2`, `loop_body`, `loop_depth`)
+--   * Merge/branch leaders (`leader[pc] >= 1`)
+--   * Backward register liveness (`reads` + `writes` -> `is_live(pc, r)`) & glass-box `show ()`
+
+fun lbbv_cfg_module () =
+  fun analyze spec =
+    let n_pcs = spec.n_pcs
+    if not (n_pcs is int) or n_pcs < 1 then
+      @.error "lbbv.cfg.analyze: spec.n_pcs must be >= 1"
+    end
+    let nreg = if spec.nreg != nil then spec.nreg else 0 end
+    let entries = grow.i32 0
+    if spec.entries != nil then
+      for e in spec.entries do
+        if e >= 0 and e < n_pcs then entries:push e end
+      end
+    else
+      let e0 = if spec.entry != nil then spec.entry else 0 end
+      if e0 >= 0 and e0 < n_pcs then entries:push e0 end
+    end
+    if entries.len == 0 then
+      @.error "lbbv.cfg.analyze: no valid entry pc"
+    end
+
+    let succ_fn  = spec.succs
+    let read_fn  = spec.reads
+    let write_fn = spec.writes
+
+    -- 1. Collect raw successors and reachable subgraph + postorder
+    let raw_succs = grow ()
+    let preds     = grow ()
+    var i = 0
+    for i < n_pcs do
+      let ss = grow.i32 0
+      if succ_fn != nil then
+        let out = succ_fn i
+        if out is grow then
+          for v in out do
+            if v >= 0 and v < n_pcs then ss:push v end
+          end
+        end
+      end
+      raw_succs:push ss
+      preds:push (grow.i32 0)
+      i = i + 1
+    end
+
+    let visited = grow.u8 n_pcs
+    let post    = grow.i32 0
+    -- Iterative DFS using explicit frame stack to avoid call stack depth limits
+    let dfs_u = grow.i32 0
+    let dfs_i = grow.i32 0
+    for e in entries do
+      if visited[e] == 0 then
+        visited[e] = 1
+        dfs_u:push e
+        dfs_i:push 0
+        for dfs_u.len > 0 do
+          let top = dfs_u.len - 1
+          let u   = dfs_u[top]
+          let idx = dfs_i[top]
+          let us  = raw_succs[u]
+          if idx < us.len then
+            dfs_i[top] = idx + 1
+            let v = us[idx]
+            if visited[v] == 0 then
+              visited[v] = 1
+              dfs_u:push v
+              dfs_i:push 0
+            end
+          else
+            dfs_u:pop ()
+            dfs_i:pop ()
+            post:push u
+          end
+        end
+      end
+    end
+
+    let rpo     = grow.i32 0
+    let rpo_idx = grow.i32 n_pcs
+    i = 0
+    for i < n_pcs do rpo_idx[i] = -1; i = i + 1 end
+    var pi = post.len - 1
+    for pi >= 0 do
+      let u = post[pi]
+      rpo_idx[u] = rpo.len
+      rpo:push u
+      for v in raw_succs[u] do (preds[v]):push u end
+      pi = pi - 1
+    end
+
+    -- 2. Cooper-Harvey-Kennedy iterative dominators
+    -- Virtual root VROOT (= n_pcs) dominates all entries when entries.len > 1; when 1 entry, idom[e0] = e0.
+    let multi_entry = entries.len > 1
+    let root_id     = if multi_entry then n_pcs else entries[0] end
+    let idom        = grow.i32 (n_pcs + 1)
+    i = 0
+    for i <= n_pcs do idom[i] = -1; i = i + 1 end
+    idom[root_id] = root_id
+    if multi_entry then
+      for e in entries do idom[e] = root_id end
+    end
+
+    fun rpo_rank(u: int): int =
+      if u == n_pcs then -1 else rpo_idx[u] end
+    end
+
+    fun intersect(b1_in: int, b2_in: int): int =
+      var b1 = b1_in
+      var b2 = b2_in
+      for b1 != b2 do
+        for rpo_rank b1 > rpo_rank b2 do b1 = idom[b1] end
+        for rpo_rank b2 > rpo_rank b1 do b2 = idom[b2] end
+      end
+      b1
+    end
+
+    var changed = true
+    for changed do
+      changed = false
+      for u in rpo do
+        if not (not multi_entry and u == root_id) then
+          var new_idom = if multi_entry then
+            -- If u is in entries, VROOT is also an implicit predecessor
+            var is_ent = false
+            for e in entries do if e == u then is_ent = true end end
+            if is_ent then root_id else -1 end
+          else -1 end
+          for p in preds[u] do
+            if idom[p] != -1 then
+              if new_idom == -1 then new_idom = p
+              else new_idom = intersect(p, new_idom) end
+            end
+          end
+          if new_idom != -1 and idom[u] != new_idom then
+            idom[u] = new_idom
+            changed = true
+          end
+        end
+      end
+    end
+
+    fun dominates(a: int, b: int): bool =
+      if a < 0 or a >= n_pcs or b < 0 or b >= n_pcs then return false end
+      if rpo_idx[a] < 0 or rpo_idx[b] < 0 then return false end
+      var cur = b
+      var steps = 0
+      for steps <= rpo.len do
+        if cur == a then return true end
+        if cur == root_id or cur < 0 or cur >= n_pcs then return false end
+        let nxt = idom[cur]
+        if nxt == cur then return cur == a end
+        cur = nxt
+        steps = steps + 1
+      end
+      false
+    end
+
+    -- 3. Identify back-edges & natural loops, and build loop membership / write masks
+    let leader      = grow.u8 n_pcs
+    let back_edges  = grow ()      -- list of [ u = u, h = h ]
+    let back_map    = []           -- "u->h" -> true
+    let loop_bodies = []           -- str h -> grow.u8 n_pcs
+    let loop_depth  = grow.i32 n_pcs
+    let loop_of     = grow.i32 n_pcs
+    i = 0
+    for i < n_pcs do loop_of[i] = -1; i = i + 1 end
+
+    for u in rpo do
+      for h in raw_succs[u] do
+        if dominates(h, u) then
+          leader[h] = 2
+          back_edges:push [ u = u, h = h ]
+          back_map[str u .. "->" .. str h] = true
+          var body = loop_bodies[str h]
+          if body == nil then
+            body = grow.u8 n_pcs
+            body[h] = 1
+            loop_bodies[str h] = body
+          end
+          if body[u] == 0 then
+            body[u] = 1
+            let work = grow.i32 0
+            work:push u
+            for work.len > 0 do
+              let cur = work:pop ()
+              for pr in preds[cur] do
+                if body[pr] == 0 then
+                  body[pr] = 1
+                  work:push pr
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    -- Compute loop_depth and innermost loop_of (by smallest body count)
+    let body_sizes = []
+    for lk in @.fields loop_bodies do
+      let b   = lk.val
+      var cnt = 0
+      var j   = 0
+      for j < n_pcs do
+        if b[j] != 0 then
+          cnt = cnt + 1
+          loop_depth[j] = loop_depth[j] + 1
+        end
+        j = j + 1
+      end
+      body_sizes[lk.name] = cnt
+    end
+    for lk in @.fields loop_bodies do
+      let h   = (lk.name):to_int ()
+      let b   = lk.val
+      let bsz = body_sizes[lk.name]
+      var j   = 0
+      for j < n_pcs do
+        if b[j] != 0 then
+          if loop_of[j] < 0 or bsz < body_sizes[str (loop_of[j])] then
+            loop_of[j] = h
+          end
+        end
+        j = j + 1
+      end
+    end
+
+    -- 4. Mark merge & branch target leaders (`leader >= 1`, keeping `2` for loop headers)
+    for e in entries do
+      if leader[e] == 0 then leader[e] = 1 end
+    end
+    for u in rpo do
+      let us = raw_succs[u]
+      for v in us do
+        if leader[v] == 0 and (us.len > 1 or (preds[v]).len > 1 or v != u + 1) then
+          leader[v] = 1
+        end
+      end
+    end
+
+    -- 5. Backward register liveness & per-loop write masks
+    let has_liveness = read_fn != nil and nreg > 0
+    let has_writes   = write_fn != nil and nreg > 0
+    let live_in      = grow.u8 (if has_liveness then n_pcs * nreg else 1 end)
+    let live_out     = grow.u8 (if has_liveness then n_pcs * nreg else 1 end)
+    let use_m        = grow.u8 (if has_liveness then n_pcs * nreg else 1 end)
+    let def_m        = grow.u8 (if has_writes or has_liveness then n_pcs * nreg else 1 end)
+
+    if has_liveness then
+      for u in rpo do
+        let base = u * nreg
+        let rs = read_fn u
+        if rs != nil then
+          for r in rs do
+            if r >= 0 and r < nreg then use_m[base + r] = 1 end
+          end
+        end
+        if write_fn != nil then
+          let ws = write_fn u
+          if ws != nil then
+            for r in ws do
+              if r >= 0 and r < nreg then def_m[base + r] = 1 end
+            end
+          end
+        end
+      end
+
+      var lchanged = true
+      for lchanged do
+        lchanged = false
+        var ri = rpo.len - 1
+        for ri >= 0 do
+          let u    = rpo[ri]
+          let base = u * nreg
+          let us   = raw_succs[u]
+          var r = 0
+          for r < nreg do
+            var lo = 0
+            for v in us do
+              if live_in[v * nreg + r] != 0 then lo = 1 end
+            end
+            let li = if use_m[base + r] != 0 or (lo != 0 and def_m[base + r] == 0) then 1 else 0 end
+            if live_out[base + r] != lo then live_out[base + r] = lo; lchanged = true end
+            if live_in[base + r] != li  then live_in[base + r]  = li; lchanged = true end
+            r = r + 1
+          end
+          ri = ri - 1
+        end
+      end
+    else if has_writes then
+      for u in rpo do
+        let base = u * nreg
+        let ws = write_fn u
+        if ws != nil then
+          for r in ws do
+            if r >= 0 and r < nreg then def_m[base + r] = 1 end
+          end
+        end
+      end
+    end end
+
+    let loop_writes = []
+    if has_writes then
+      for lk in @.fields loop_bodies do
+        let wm = grow.u8 nreg
+        let b  = lk.val
+        var u = 0
+        for u < n_pcs do
+          if b[u] != 0 then
+            let base = u * nreg
+            var r = 0
+            for r < nreg do
+              if def_m[base + r] != 0 then wm[r] = 1 end
+              r = r + 1
+            end
+          end
+          u = u + 1
+        end
+        loop_writes[lk.name] = wm
+      end
+    end
+
+    [
+      n_pcs         = n_pcs,
+      nreg          = nreg,
+      entries       = entries,
+      rpo           = rpo,
+      rpo_idx       = rpo_idx,
+      preds         = preds,
+      succs         = raw_succs,
+      idom          = idom,
+      leader        = leader,
+      back_edges    = back_edges,
+      loop_bodies   = loop_bodies,
+      loop_depth    = loop_depth,
+      loop_of       = loop_of,
+      has_liveness  = has_liveness,
+      has_writes    = has_writes,
+      leader_of = fun pc do
+        if pc < 0 or pc >= n_pcs then 0 else leader[pc] end
+      end,
+      dominates = dominates,
+      is_back_edge = fun (u: int, v: int): bool do
+        if u < 0 or u >= n_pcs or v < 0 or v >= n_pcs then false
+        else back_map[str u .. "->" .. str v] == true end
+      end,
+      in_loop = fun (h: int, pc: int): bool do
+        if pc < 0 or pc >= n_pcs or h < 0 or h >= n_pcs then return false end
+        let b = loop_bodies[str h]
+        if b == nil then false else b[pc] != 0 end
+      end,
+      loop_writes_reg = fun (h: int, r: int): bool do
+        if not has_writes or r < 0 or r >= nreg then return true end
+        let wm = loop_writes[str h]
+        if wm == nil then true else wm[r] != 0 end
+      end,
+      is_live = fun (pc: int, r: int): bool do
+        if not has_liveness or pc < 0 or pc >= n_pcs or r < 0 or r >= nreg then return true end
+        live_in[pc * nreg + r] != 0
+      end,
+      is_live_out = fun (pc: int, r: int): bool do
+        if not has_liveness or pc < 0 or pc >= n_pcs or r < 0 or r >= nreg then return true end
+        live_out[pc * nreg + r] != 0
+      end,
+      show = fun () do
+        print ("CFG: n_pcs=" .. str n_pcs .. ", reachable=" .. str rpo.len .. ", loops=" .. str back_edges.len ..
+               ", liveness=" .. str has_liveness)
+        for u in rpo do
+          let sb = string:new
+          sb:put ("  pc " .. str u)
+          if leader[u] == 2 then sb:put " [LOOP]"
+          else if leader[u] == 1 then sb:put " [L1]" end end
+          if loop_depth[u] > 0 then sb:put (" d=" .. str (loop_depth[u])) end
+          sb:put " -> ["
+          var first = true
+          for v in raw_succs[u] do
+            if not first then sb:put "," end
+            first = false
+            sb:put (str v)
+            if back_map[str u .. "->" .. str v] == true then sb:put "*" end
+          end
+          sb:put "]"
+          if has_liveness then
+            sb:put " live={"
+            var lf = true
+            var r = 0
+            for r < nreg do
+              if live_in[u * nreg + r] != 0 then
+                if not lf then sb:put "," end
+                lf = false
+                sb:put ("g" .. str r)
+              end
+              r = r + 1
+            end
+            sb:put "}"
+          end
+          print sb
+        end
+      end
+    ]
+  end
+
+  def
+    analyze = analyze
+  end
+end
+
+let lbbv_cfg = lbbv_cfg_module ()

@@ -1,53 +1,38 @@
--- lbbv/object.qz — Lazy Stateful, Reactive & Self-Specializing `meta` Objects + SoA Arenas
+-- lbbv/object.qz — Staged OOP `meta` Objects, Reactive Graphs & Typed SoA Arenas
 --
--- Turns a declarative class table (`lbbv.object Name = do def ... end end`) into a Quartz
--- `meta` prototype with subtype `is` chains, multi-level fused `super`, wide-object hot
--- slicing, cross-object pull-based reactivity, and homogeneous typed SoA arenas:
+-- Turns a Quartz class definition (`lbbv.object Name = do ... end` or `def ... end`)
+-- into a Quartz `meta` prototype with subtype `is` chains, multi-level inline-fused
+-- `super`, automatic read/write/constant tracking (any number of fields — zero
+-- `:uses`/`cold` boilerplate), cross-object pull-based reactivity, and 90-degree
+-- transposed typed SoA arenas:
 --
---   1. Shape-Keyed Lazy Transitions (`lazy n_args do ... end` — default):
---      Keyed on `(field_tags, op_name, arg_type_tags)` — NEVER on raw runtime values!
---      `a:deposit 5` and `a:deposit 999` hit the exact same compiled fused plan, reading
---      runtime arguments (`arg0`, `arg1`, ...) from a flat `q_args` buffer with known tags
---      (`arg0_tag`, `arg1_tag`, ...).
+--   1. Shape-Keyed Lazy Transitions (`lazy fun m(self, a0, ...) = ...`):
+--      Arity inferred from `@.arity fn`; keyed on `(field_tags, op_name, arg_tags)`,
+--      reading runtime arguments from `_args` (zero recompiles on varying values).
 --
---   2. Opt-In Staged Constant Transitions (`fun m(k) = staged do ... end`):
---      Explicitly keyed on compile-time scalar constant `k` when constant-folding across
---      fused chains is desired (e.g. `set_mode`, `reset_to`).
+--   2. Opt-In Staged Constant Transitions (`staged fun m(self, k) = ...`):
+--      Keyed on compile-time scalar `k` for partial evaluation across fused chains.
 --
 --   3. Bounded Laziness & Plan Cache (`batch` default 32, `plan_cap` default 64):
---      * Auto-flushes when `_q.len >= batch` (no unbounded lazy thunk leaks; turns loops
---        of lazy calls into repeated hits of one N-way unrolled fused native batch!).
---      * Past `plan_cap` distinct multi-op shapes, falls back to cached 1-op plans
---        (hard-bounding worst-case `@loadstring` compilations to O(methods)).
+--      * Auto-flushes at `_q.len >= batch` (bounded queues; N-way unrolled loops).
+--      * Past `plan_cap` distinct multi-op shapes, falls back to cached 1-op plans.
 --
---   4. Self-Specializing Methods & Cross-Object Reactive `memo`:
---      * `query n_args`, `memo n_args`, `proc(n_args, n_tmp)` compile lazily on first call.
---      * `memo` tracks fine-grained `(obj, fid, ver)` dependencies dynamically across ANY
---        upstream `lbbv.object` or `Class:arena ()` read (via `@get`, `query`, `memo`,
---        `col`, or `get`), auto-flushing dirty upstream producers on validation. Zero
---        back-pointers, zero subscription leaks.
+--   4. Self-Specializing Methods & Pull-Based Reactive `memo`:
+--      * `query fun`, `memo fun`, `proc fun` compile lazily on first call and
+--        specialize on touched field/arg type tags up to `cap` (degrading cleanly
+--        to runtime `is T` checks in the generic fallback).
+--      * `memo` tracks fine-grained `(obj, fid, ver)` dependencies dynamically via
+--        `ACTIVE_DEPS`, auto-flushing dirty upstream producers on validation.
 --
---   5. Wide Objects (> 8 fields) via `:uses [...]` Hot Slices:
---      Any number of fields in `fields = [...]`. Objects with `<= 8` fields need zero
---      annotations; wide objects declare a method's active `<= 8`-reg slice via
---      `(lazy 2 do ... end):uses ["x", "y"]` and access rare fields via `cold "name"`.
---
---   6. Homogeneous Typed SoA Arenas (`Class:arena ()`):
---      Transposes the exact same class 90 degrees into typed `grow.i32` / `grow.f64` /
---      `grow.val` columns. Lazy chains (`ui:move(...):resize(...):tint(...)`) fuse into
---      ONE native `for ai < n:` loop over columns and share `_dirty`/`_ver`/`:flush`
---      with cross-object `memo`.
+--   5. Homogeneous Typed SoA Arenas (`Class:arena ()`):
+--      Transposes the class 90 degrees into typed `grow.i32` / `grow.f64` / `grow.val`
+--      columns, fusing `lazy`/`staged` chains into one tight loop over columns and
+--      compiling zero-copy SoA `proc`, lazy `eval`, and vectorized `eval_into`.
 
-import lbbv.core
+import lib.staged
 import lbbv.kit
-import lbbv.tree
 
 fun lbbv_object_module () =
-  let Flow       = lbbv_tree.Flow
-  let Cond       = lbbv_tree.Cond
-  let CondFn     = lbbv_tree.CondFn
-  let ExprFn     = lbbv_tree.ExprFn
-  let spec       = lbbv_kit.spec
   let call_n     = lbbv_kit.call
   let scalar_key = lbbv_kit.scalar_key
 
@@ -107,156 +92,372 @@ fun lbbv_object_module () =
     true
   end
 
-  -- ── 1. Method Descriptor Wrappers (with `:uses [...]` hot-slice modifier) ─
-  meta LazySpec = def
-    fun uses(self, flist: grow) = LazySpec [ n_args = self.n_args, fn = self.fn, hot = flist ]
-  end
-  meta StagedOp = def
-    fun uses(self, flist: grow) = StagedOp [ fn = self.fn, hot = flist ]
-  end
-  meta QuerySpec = def
-    fun uses(self, flist: grow) = QuerySpec [ n_args = self.n_args, fn = self.fn, hot = flist ]
-  end
-  meta MemoSpec = def
-    fun uses(self, flist: grow) = MemoSpec [ n_args = self.n_args, fn = self.fn, hot = flist ]
-  end
-  meta ProcSpec = def
-    fun uses(self, flist: grow) = ProcSpec [ n_args = self.n_args, n_tmp = self.n_tmp, body = self.body, hot = flist ]
+  -- ── 1. Method Descriptors & Dual-Syntax Builder Words ───────────────────────
+  meta LazyMethod   = []
+  meta StagedMethod = []
+  meta QueryMethod  = []
+  meta MemoMethod   = []
+  meta ProcMethod   = []
+
+  fun make_method_desc(kind: str, fn, who: str) =
+    if not (fn is @.fn) then
+      @.error (who .. ": expected a function (e.g. `" .. kind .. " fun (self, ...) = ...`)")
+    end
+    let ar = @.arity fn
+    if ar < 1 then
+      @.error (who .. ": method must accept `self` as its first parameter")
+    end
+    let rec = [ kind = kind, fn = fn, n_args = ar - 1 ]
+    if kind == "lazy" then LazyMethod rec
+    else if kind == "staged" then StagedMethod rec
+    else if kind == "query" then QueryMethod rec
+    else if kind == "memo" then MemoMethod rec
+    else ProcMethod rec end end end end
   end
 
-  fun lazy_spec(n_args: int) fn               = LazySpec  [ n_args = n_args, fn = fn, hot = nil ]
-  fun staged_op fn                            = StagedOp  [ fn = fn, hot = nil ]
-  fun query_spec(n_args: int) fn              = QuerySpec [ n_args = n_args, fn = fn, hot = nil ]
-  fun memo_spec(n_args: int) fn               = MemoSpec  [ n_args = n_args, fn = fn, hot = nil ]
-  fun proc_spec(n_args: int, n_tmp: int) body = ProcSpec  [ n_args = n_args, n_tmp = n_tmp, body = body, hot = nil ]
-
-  def ObjectDsl =
-    lazy   = lazy_spec
-    staged = staged_op
-    query  = query_spec
-    memo   = memo_spec
-    proc   = proc_spec
-    cond   = lbbv_tree.cond
-    expr   = lbbv_tree.expr
-    spec   = spec
-    Cond   = Cond
+  fun is_method_desc v =
+    v is LazyMethod or v is StagedMethod or v is QueryMethod or v is MemoMethod or v is ProcMethod
   end
+
+  fun make_method_word(kind: str, b) =
+    meta [
+      @call = fun (self, fn) do
+        make_method_desc(kind, fn, "lbbv.object." .. kind)
+      end,
+      @named = fun (self, nm: str) do
+        fun register(fn) =
+          let d = make_method_desc(kind, fn, "lbbv.object." .. nm)
+          if b != nil then
+            if b.methods[nm] == nil then b.method_order:push nm end
+            b.methods[nm] = d
+            b.own_methods[nm] = d
+          end
+          d
+        end
+        meta [
+          @sig  = fun (m, sig) do fun fn do register fn end end,
+          @call = fun (m, fn)  do register fn end
+        ] []
+      end
+    ] []
+  end
+
+  let top_lazy   = make_method_word("lazy",   nil)
+  let top_staged = make_method_word("staged", nil)
+  let top_query  = make_method_word("query",  nil)
+  let top_memo   = make_method_word("memo",   nil)
+  let top_proc   = make_method_word("proc",   nil)
+
+  let STATIC_WORDS = [
+    int = staged.int, dbl = staged.dbl, bool = staged.bool, str = staged.str,
+    grow = staged.grow, table = staged.table, val = staged.val,
+    lift = staged.lift, range = staged.range, down = staged.down, forever = staged.forever,
+    tailcall = staged.tailcall, is_ty = staged.is_ty, tag_of = staged.tag_of,
+    new_table = staged.new_table,
+    grow_u8 = staged.grow_u8, grow_i32 = staged.grow_i32,
+    grow_f64 = staged.grow_f64, grow_val = staged.grow_val,
+    push = staged.push, print_v = staged.print_v,
+    super = fun (self, args...) do (self.super)(self, args...) end
+  ]
+
+  let TopDsl = [
+    ..STATIC_WORDS,
+    lazy   = top_lazy,
+    staged = top_staged,
+    query  = top_query,
+    memo   = top_memo,
+    proc   = top_proc
+  ]
 
   fun tag_str v =
-    let t = spec.tag_of v
+    let t = staged.tag_of v
     if t != nil then t else "?" end
   end
 
-  fun hot_tags_sig(vals: grow, hot_fids: grow): str =
+  fun tags_sig_for(vals: grow, fids: grow): str =
     let out = string:new
     var i = 0
-    for i < hot_fids.len:
+    for i < fids.len do
       if i > 0 then out:put "," end
-      out:put (tag_str (vals[hot_fids[i]]))
+      out:put (tag_str (vals[fids[i]]))
       i = i + 1
     end
     out
   end
 
+  fun args_sig_for(args: grow): str =
+    let out = string:new
+    var i = 0
+    for i < args.len do
+      if i > 0 then out:put "," end
+      out:put (tag_str (args[i]))
+      i = i + 1
+    end
+    out
+  end
+
+  -- Queue helpers shared by both single instances and SoA arenas. Argument queues are `grow.val`: an
+  -- untyped `grow ()` specializes on its first push, so an int queued after a dbl would read back as a dbl.
+  -- A queued op is a shared, immutable descriptor: one per (method, argument-tag tuple), found through a
+  -- trie keyed by tag, so enqueueing allocates nothing once warm. Argument offsets into `_q_args` are not
+  -- stored: consumers recompute them as a running sum of `n_args` (staged ops push no arguments).
+  fun make_lazy_invoker(mname: str, mval, op_pinfo, batch_n: int, flush_fn, st_obj) =
+    let n_args = mval.n_args
+    let op_fn  = mval.fn
+    let root   = [ desc = nil, next = [] ]
+    fun make_desc args =
+      let atags = grow ()
+      let kb    = string:new
+      kb:put mname
+      if n_args > 0 then
+        kb:put "("
+        var i = 0
+        for i < n_args do
+          if i > 0 then kb:put "," end
+          let t = tag_str (args[i])
+          atags:push t
+          kb:put t
+          i = i + 1
+        end
+        kb:put ")"
+      end
+      [ kind = "lazy", key = kb, fn = op_fn, mname = mname, pinfo = op_pinfo, n_args = n_args, arg_tags = atags ]
+    end
+    fun enqueue(self, d) =
+      self._q:push d
+      self._dirty = true
+      if self._q.len >= batch_n then
+        st_obj.auto_flushes = st_obj.auto_flushes + 1
+        flush_fn self
+      end
+      self
+    end
+    fun arity_error n = @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str n)
+    -- 0..2 arguments (the common case) are straight-line lookups; more walk the trie
+    if n_args == 0 then
+      fun (self, args...) do
+        if args.len != 0 then arity_error (args.len) end
+        var d = root.desc
+        if d == nil then
+          d = make_desc args
+          root.desc = d
+        end
+        enqueue(self, d)
+      end
+    else if n_args == 1 then
+      fun (self, args...) do
+        if args.len != 1 then arity_error (args.len) end
+        let a0 = args[0]
+        self._q_args:push a0
+        var d = root.next[tag_str a0]
+        if d == nil then
+          d = make_desc args
+          root.next[tag_str a0] = d
+        end
+        enqueue(self, d)
+      end
+    else if n_args == 2 then
+      fun (self, args...) do
+        if args.len != 2 then arity_error (args.len) end
+        let a0 = args[0]
+        let a1 = args[1]
+        self._q_args:push a0
+        self._q_args:push a1
+        var row = root.next[tag_str a0]
+        if row == nil then
+          row = []
+          root.next[tag_str a0] = row
+        end
+        var d = row[tag_str a1]
+        if d == nil then
+          d = make_desc args
+          row[tag_str a1] = d
+        end
+        enqueue(self, d)
+      end
+    else
+      fun (self, args...) do
+        if args.len != n_args then arity_error (args.len) end
+        var node = root
+        var i = 0
+        for i < n_args do
+          let a = args[i]
+          let t = tag_str a
+          var nx = node.next[t]
+          if nx == nil then
+            nx = [ desc = nil, next = [] ]
+            node.next[t] = nx
+          end
+          node = nx
+          self._q_args:push a
+          i = i + 1
+        end
+        var d = node.desc
+        if d == nil then
+          d = make_desc args
+          node.desc = d
+        end
+        enqueue(self, d)
+      end
+    end end end
+  end
+
+  fun make_staged_invoker(mname: str, mval, op_pinfo, batch_n: int, flush_fn, st_obj) =
+    let n_args = mval.n_args
+    let op_fn  = mval.fn
+    let descs  = []       -- plan-key fragment -> shared descriptor (the key encodes every argument)
+    fun staged_invoke(self, args...) =
+      if args.len != n_args then
+        @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str args.len)
+      end
+      let kb = string:new
+      kb:put mname
+      var i = 0
+      for i < n_args do
+        let ak = scalar_key (args[i])
+        if ak == nil then
+          @.error ("lbbv.object." .. mname .. ": staged arg " .. str i ..
+                   " must be a scalar (nil/bool/int/dbl/str): it is folded into the plan key; " ..
+                   "pass the scalar itself or use `lazy`")
+        end
+        kb:put ":"
+        kb:put ak
+        i = i + 1
+      end
+      var d = descs[kb]
+      if d == nil then
+        d = [ kind = "staged", key = kb, fn = op_fn, mname = mname, pinfo = op_pinfo, n_args = 0, arg_tags = nil, sargs = args ]
+        descs[kb] = d
+      end
+      self._q:push d
+      self._dirty = true
+      if self._q.len >= batch_n then
+        st_obj.auto_flushes = st_obj.auto_flushes + 1
+        flush_fn self
+      end
+      self
+    end
+    staged_invoke
+  end
+
   -- ── 2. Build LBBV Object Class (`lbbv.object`) ────────────────────────────
-  fun build_object(cfg, desc_in, parent_info) =
-    let desc = if desc_in is @.fn then desc_in ObjectDsl else desc_in end
-    if desc.fields == nil then
-      @.error "lbbv.object: definition must declare `fields = [ name = default, ... ]`"
+  fun build_object(cfg, desc_in, parent_info, class_name) =
+    let cname = if class_name != nil then class_name else "<object>" end
+    let b = [
+      has_fields   = false,
+      field_order  = grow (),
+      fields_tbl   = [],
+      own_methods  = [],
+      methods      = [],
+      method_order = grow ()
+    ]
+
+    fun record_field(nm: str, dv) =
+      b.has_fields = true
+      var seen = false
+      for existing in b.field_order do
+        if existing == nm then seen = true end
+      end
+      if not seen then b.field_order:push nm end
+      b.fields_tbl[nm] = dv
+      nil
     end
 
-    let fnames   = grow ()
+    fun ingest_table(tbl) =
+      if tbl == nil then return nil end
+      if tbl.fields != nil then
+        for entry in @.fields (tbl.fields) do
+          record_field(entry.name, entry.val)
+        end
+      end
+      for entry in @.fields tbl do
+        let k = entry.name
+        let v = entry.val
+        if k != "fields" and k != "_own" then
+          if b.methods[k] == nil then b.method_order:push k end
+          b.methods[k] = v
+          b.own_methods[k] = v
+        end
+      end
+      nil
+    end
+
+    -- Inherit parent fields & methods first
+    if parent_info != nil then
+      var pi = 0
+      for pi < parent_info.fnames.len do
+        record_field(parent_info.fnames[pi], parent_info.fdefault[pi])
+        pi = pi + 1
+      end
+      for pm in @.fields (parent_info.methods) do
+        b.method_order:push (pm.name)
+        b.methods[pm.name] = pm.val
+      end
+    end
+
+    if desc_in is @.fn then
+      let field_word = meta [
+        @named = fun (self, nm: str) do
+          fun defv do record_field(nm, defv); defv end
+        end
+      ] []
+      let dsl = [
+        ..STATIC_WORDS,
+        fields = fun tbl do
+          for entry in @.fields tbl do record_field(entry.name, entry.val) end
+          nil
+        end,
+        field  = field_word,
+        lazy   = make_method_word("lazy",   b),
+        staged = make_method_word("staged", b),
+        query  = make_method_word("query",  b),
+        memo   = make_method_word("memo",   b),
+        proc   = make_method_word("proc",   b)
+      ]
+      let ret = staged.with_staged_fn(fun (nm, fn) do
+        let d = make_method_desc("staged", fn, "lbbv.object." .. nm)
+        if b.methods[nm] == nil then b.method_order:push nm end
+        b.methods[nm] = d
+        b.own_methods[nm] = d
+        d
+      end, fun () do desc_in dsl end)
+      if ret is table and meta.of ret == nil and ret != dsl then
+        ingest_table ret
+      end
+    else
+      ingest_table desc_in
+    end
+
+    if not b.has_fields or b.field_order.len < 1 then
+      @.error "lbbv.object: definition must declare at least 1 field (`fields [ name = default, ... ]`)"
+    end
+
+    let fnames   = b.field_order
+    let nfields  = fnames.len
     let fdefault = grow ()
     let fidx     = []
-    for entry in @.fields (desc.fields):
-      let id = fnames.len
-      fnames:push (entry.name)
-      fdefault:push (entry.val)
-      fidx[entry.name] = id
-    end
-    let nfields = fnames.len
-    if nfields < 1 then
-      @.error "lbbv.object: at least 1 field required"
+    var fi = 0
+    for fi < nfields do
+      let nm = fnames[fi]
+      fdefault:push (b.fields_tbl[nm])
+      fidx[nm] = fi
+      fi = fi + 1
     end
 
     let all_fids = grow.i32 0
-    var fi = 0
-    for fi < nfields:
+    fi = 0
+    for fi < nfields do
       all_fids:push fi
       fi = fi + 1
     end
 
-    fun resolve_hot_fids(hot_names, who: str): grow =
-      if hot_names == nil then return all_fids end
-      let out = grow.i32 0
-      let seen = grow.u8 nfields
-      for nm in hot_names:
-        let id = fidx[nm]
-        if id == nil then @.error (who .. ": unknown field '" .. str nm .. "' in :uses") end
-        if seen[id] == 0 then
-          seen[id] = 1
-          out:push id
-        end
-      end
-      if out.len == 0 then @.error (who .. ": :uses must list at least 1 field") end
-      out
-    end
-
-    fun make_reg_names(hot_fids: grow, n_args: int, n_tmp: int) =
-      let tbl = []
-      var i = 0
-      for i < hot_fids.len:
-        tbl[fnames[hot_fids[i]]] = i
-        i = i + 1
-      end
-      var a = 0
-      for a < n_args:
-        tbl["arg" .. str a] = hot_fids.len + a
-        a = a + 1
-      end
-      var t = 0
-      for t < n_tmp:
-        tbl["tmp" .. str t] = hot_fids.len + n_args + t
-        t = t + 1
-      end
-      tbl["spec"] = spec
-      tbl["Cond"] = Cond
-      tbl
-    end
-
-    -- Re-entrant I/O box (`vals` + `args` + `ver`) for fused plans, cold fields, and `proc` write-back
-    let out_box = [ vals = nil, args = nil, ver = nil ]
-
-    fun open_translator_ex(w, reg_names, super_fn, extra_bindings, cold_tracker, cold_fn) =
-      let base = [
-        ..w,
-        ..reg_names,
-        refine = fun (r: int, ladder: grow) do spec.refine(w, r, ladder) end,
-        cold   = fun (nm: str) do
-          let id = fidx[nm]
-          if id == nil then @.error ("lbbv.object: unknown cold field '" .. nm .. "'") end
-          if cold_tracker != nil then cold_tracker id end
-          if cold_fn != nil then cold_fn(w, id)
-          else (w.host) out_box .. ".vals[" .. str id .. "]" end
-        end
-      ]
-      if super_fn != nil then base["super"] = super_fn end
-      if extra_bindings != nil then
-        for e in @.fields extra_bindings:
-          base[e.name] = e.val
-        end
-      end
-      base
-    end
-
-    fun open_translator(w, reg_names, super_fn, extra_bindings, cold_tracker) =
-      open_translator_ex(w, reg_names, super_fn, extra_bindings, cold_tracker, nil)
-    end
+    let all_methods = b.methods
+    let own_methods = b.own_methods
 
     -- Find nearest ancestor descriptor defining `mname` (multi-level `super`)
     fun find_parent_entry(pinfo, mname: str) =
       var cur = pinfo
-      for cur != nil:
+      for cur != nil do
         let v = cur.own[mname]
         if v != nil then return v, cur.parent end
         cur = cur.parent
@@ -264,60 +465,256 @@ fun lbbv_object_module () =
       return nil, nil
     end
 
-    fun make_arg_bindings(arg_exprs: grow, arg_tags: grow) =
-      let b = []
+    fun owner_parent_of(mname: str) =
+      if own_methods[mname] != nil then return parent_info end
+      let _, gp = find_parent_entry(parent_info, mname)
+      gp
+    end
+
+    -- ── Unified Symbolic `SelfProxy` Engine ─────────────────────────────────
+    -- Automatically tracks reads (`read[fid]`), writes (`dirty[fid]`), and
+    -- Stage-0 constants (`state[fid] == "const"`) across flat code, branches,
+    -- loops, multi-level `super`, and same-class method calls — zero 8-reg cap.
+    fun make_self_proxy(s, opts) =
+      let ftags     = opts.field_tags
+      let retags    = [ v = false ]
+      let base_ind  = opts.base_ind
+      let self_name = opts.self_name
+      let state     = grow ()
+      let vals      = grow ()
+      let var_names = grow ()
+      let read_f    = grow.u8 nfields
+      let dirty_f   = grow.u8 nfields
       var i = 0
-      for i < arg_exprs.len:
-        b["arg" .. str i] = arg_exprs[i]
-        if arg_tags != nil and i < arg_tags.len then
-          b["arg" .. str i .. "_tag"] = arg_tags[i]
-        end
+      for i < nfields do
+        state:push "unloaded"
+        vals:push nil
+        var_names:push nil
         i = i + 1
       end
-      b
-    end
 
-    -- Recursive `super` for shape-keyed `lazy n_args` overrides:
-    -- `super ()` forwards the same `arg_exprs`; `super(e0, ...)` passes transformed exprs!
-    fun make_lazy_spec_super(w, reg_names, mname: str, pinfo, arg_exprs: grow, arg_tags: grow, cold_fn) =
-      let pval, gpinfo = find_parent_entry(pinfo, mname)
-      if pval == nil or not (pval is LazySpec) then return nil end
-      fun (override_args...) do
-        let eff_exprs = if override_args.len > 0 then override_args else arg_exprs end
-        if eff_exprs.len != pval.n_args then
-          @.error ("lbbv.object." .. mname .. ": parent `lazy` expects " .. str pval.n_args ..
-                   " arg(s), got " .. str eff_exprs.len)
+      fun emit_at_cf_or_cur(line: str) =
+        if s.in_cf () then
+          s.emit_at(s.outer_cf_anchor (), base_ind, line)
+        else
+          s.emit line
         end
-        let gp_super = make_lazy_spec_super(w, reg_names, mname, gpinfo, eff_exprs, arg_tags, cold_fn)
-        let hw = open_translator_ex(w, reg_names, gp_super, make_arg_bindings(eff_exprs, arg_tags), nil, cold_fn)
-        (pval.fn) hw
       end
-    end
 
-    -- Recursive `super(args...)` for value-keyed `staged` overrides
-    fun make_staged_super(w, reg_names, mname: str, pinfo, cold_fn) =
-      let pval, gpinfo = find_parent_entry(pinfo, mname)
-      if pval == nil or not (pval is @.fn) then return nil end
-      fun (args...) do
-        let res = call_n(pval, args)
-        if not (res is StagedOp) then
-          @.error ("lbbv.object." .. mname .. ": parent method is not a `staged` op")
+      fun materialize_field(fid: int) =
+        let st = state[fid]
+        if st == "unloaded" then
+          let vnm = s.unique_top ("f_" .. fnames[fid])
+          let ld  = (opts.load_expr) fid
+          emit_at_cf_or_cur ("var " .. vnm .. " = " .. ld)
+          var_names[fid] = vnm
+          state[fid]     = "sym"
+          vals[fid]      = s.term(vnm, (if ftags != nil then ftags[fid] else nil end))
+        else if st == "const" then
+          let c_code = s.code (vals[fid])
+          if var_names[fid] == nil then
+            let vnm = s.unique_top ("f_" .. fnames[fid])
+            emit_at_cf_or_cur ("var " .. vnm .. " = " .. c_code)
+            var_names[fid] = vnm
+          else
+            emit_at_cf_or_cur (var_names[fid] .. " = " .. c_code)
+          end
+          state[fid] = "sym"
+          vals[fid]  = s.term(var_names[fid], staged.tag_of (vals[fid]))
+        end end
+        nil
+      end
+
+      s.on_loop_enter (fun () do
+        var j = 0
+        for j < nfields do
+          if state[j] == "const" then materialize_field j end
+          j = j + 1
         end
-        let gp_super = make_staged_super(w, reg_names, mname, gpinfo, cold_fn)
-        let hw = open_translator_ex(w, reg_names, gp_super, nil, nil, cold_fn)
-        (res.fn) hw
-      end
-    end
+        nil
+      end)
 
-    -- Recursive `super ()` for `query` and `memo` overrides
-    fun make_query_super(w, rnames, mname: str, pinfo, cold_tracker) =
-      let pval, gpinfo = find_parent_entry(pinfo, mname)
-      if pval == nil or not (pval is QuerySpec or pval is MemoSpec) then return nil end
-      fun () do
-        let gp_super = make_query_super(w, rnames, mname, gpinfo, cold_tracker)
-        let hw = open_translator(w, rnames, gp_super, nil, cold_tracker)
-        (pval.fn) hw
+      let proxy_box = [ proxy = nil, super_fn = nil ]
+
+      fun compat_kind(pk: str, ck: str): bool =
+        if pk == ck then true
+        else if (pk == "query" or pk == "memo") and (ck == "query" or ck == "memo") then true
+        else false end end
       end
+
+      -- A composite argument term (`d / 2`) is bound once before the parent body is inlined, so a
+      -- parameter the parent reads twice does not re-evaluate the expression; names and literals pass through
+      fun bind_once a =
+        if not ((s.is_t) a) then return a end
+        let c = (s.code_of_t) a
+        var simple = c.len > 0
+        var i = 0
+        for simple and i < c.len do
+          let ch = c[i]
+          simple = (ch >= 97 and ch <= 122) or (ch >= 65 and ch <= 90) or (ch >= 48 and ch <= 57) or ch == 95 or ch == 46
+          i = i + 1
+        end
+        if simple then return a end
+        let nm = s.unique "_sa"
+        s.emit ("let " .. nm .. " = " .. c)
+        s.term(nm, (s.tag_of_t) a)
+      end
+
+      fun make_super_fn(mname: str, expected_kind: str, pinfo) =
+        let pval, gpinfo = find_parent_entry(pinfo, mname)
+        if pval == nil or not (is_method_desc pval) or not compat_kind(pval.kind, expected_kind) then
+          return nil
+        end
+        fun (self_arg, args...) do
+          if args.len != pval.n_args then
+            @.error ("lbbv.object." .. mname .. ": parent method expects " ..
+                     str pval.n_args .. " arg(s), got " .. str args.len)
+          end
+          let prev_sup = proxy_box.super_fn
+          proxy_box.super_fn = make_super_fn(mname, pval.kind, gpinfo)
+          defer do proxy_box.super_fn = prev_sup end
+          let cargs = grow ()
+          cargs:push (proxy_box.proxy)
+          for a in args do cargs:push (bind_once a) end
+          call_n(pval.fn, cargs)
+        end
+      end
+
+      let ProxyMeta = meta [
+        @get = fun (self, key) do
+          if key == "super" then
+            if proxy_box.super_fn == nil then
+              @.error ("lbbv.object: `super` called in a method with no parent implementation")
+            end
+            return proxy_box.super_fn
+          end
+          let fid = fidx[key]
+          if fid != nil then
+            read_f[fid] = 1
+            if state[fid] == "unloaded" then materialize_field fid end
+            return vals[fid]
+          end
+          let m = all_methods[key]
+          if m != nil then
+            if self_name != nil and (m is QueryMethod or m is MemoMethod or m is ProcMethod) then
+              return fun (s_arg, args...) do
+                let st = s.term(self_name, "table")
+                (st[key])(st, args...)
+              end
+            else if (opts.allow_inline_methods == true) and is_method_desc m then
+              let mpinfo = owner_parent_of key
+              return fun (s_arg, args...) do
+                if args.len != m.n_args then
+                  @.error ("lbbv.object." .. key .. ": expected " .. str m.n_args .. " arg(s), got " .. str args.len)
+                end
+                let prev_sup = proxy_box.super_fn
+                proxy_box.super_fn = make_super_fn(key, m.kind, mpinfo)
+                defer do proxy_box.super_fn = prev_sup end
+                let cargs = grow ()
+                cargs:push (proxy_box.proxy)
+                for a in args do cargs:push a end
+                call_n(m.fn, cargs)
+              end
+            end end
+          end
+          @.error ("lbbv.object." .. cname .. ": unknown field '" .. str key .. "'")
+        end,
+        @set = fun (self, key, rhs) do
+          let fid = fidx[key]
+          if fid == nil then
+            @.error ("lbbv.object." .. cname .. ": unknown field '" .. str key .. "'")
+          end
+          dirty_f[fid] = 1
+          if not (s.is_t rhs) and not (s.in_cf ()) and scalar_key rhs != nil then
+            state[fid] = "const"
+            vals[fid]  = rhs
+          else if s.in_cf () then
+            if state[fid] == "unloaded" or state[fid] == "const" then
+              materialize_field fid
+            end
+            s.emit (var_names[fid] .. " = " .. s.code rhs)
+            let prev_tag = (vals[fid])._t
+            let rtag     = s.tag_of_t rhs
+            let new_tag  = if prev_tag != nil and prev_tag == rtag then prev_tag else nil end
+            state[fid]   = "sym"
+            vals[fid]    = s.term(var_names[fid], new_tag)
+          else
+            if var_names[fid] == nil then
+              let vnm = s.unique_top ("f_" .. fnames[fid])
+              s.emit ("var " .. vnm .. " = " .. s.code rhs)
+              var_names[fid] = vnm
+            else
+              s.emit (var_names[fid] .. " = " .. s.code rhs)
+            end
+            state[fid] = "sym"
+            vals[fid]  = s.term(var_names[fid], s.tag_of_t rhs)
+          end end
+          nil
+        end
+      ]
+      proxy_box.proxy = ProxyMeta []
+
+      fun get_flag_fids(flags: grow): grow =
+        let out = grow.i32 0
+        var j = 0
+        for j < nfields do
+          if flags[j] != 0 then out:push j end
+          j = j + 1
+        end
+        out
+      end
+
+      fun emit_writebacks(dst_expr_fn, ver_expr_fn, bump_ver: bool) =
+        var j = 0
+        for j < nfields do
+          if dirty_f[j] != 0 then
+            -- a written value whose tag is not provably the field's tag may change the shape signature
+            if ftags[j] == nil or staged.tag_of (vals[j]) != ftags[j] then retags.v = true end
+            let rhs_str = if dst_expr_fn != nil then
+              (opts.format_wb)(j, vals[j], s)
+            else
+              s.code (vals[j])
+            end
+            let lhs = opts.store_lhs j
+            if bump_ver and ver_expr_fn != nil then
+              let ve = ver_expr_fn j
+              -- An int/dbl/bool field rewritten with a value of the same tag bumps its version only when
+              -- the value changed, so memos that read it stay valid (tables, grows and strings can change
+              -- in place under an equal reference, and `1 == 1.0`, so those always bump)
+              let ft = ftags[j]
+              if (ft == "int" or ft == "dbl" or ft == "bool") and staged.tag_of (vals[j]) == ft then
+                let nv = s.unique "_wb"
+                s.emit ("let " .. nv .. " = " .. rhs_str)
+                s.emit ("if " .. lhs .. " != " .. nv .. " then")
+                s.indent ()
+                s.emit (lhs .. " = " .. nv)
+                s.emit (ve .. " = " .. ve .. " + 1")
+                s.dedent ()
+                s.emit "end"
+              else
+                s.emit (lhs .. " = " .. rhs_str)
+                s.emit (ve .. " = " .. ve .. " + 1")
+              end
+            else
+              s.emit (lhs .. " = " .. rhs_str)
+            end
+          end
+          j = j + 1
+        end
+        nil
+      end
+
+      [
+        proxy           = proxy_box.proxy,
+        make_super_fn   = make_super_fn,
+        set_super       = fun fn do proxy_box.super_fn = fn end,
+        get_read_fids   = fun () do get_flag_fids read_f end,
+        get_dirty_fids  = fun () do get_flag_fids dirty_f end,
+        dirty           = dirty_f,
+        vals            = vals,
+        retags          = retags,
+        emit_writebacks = emit_writebacks
+      ]
     end
 
     let stats = [
@@ -331,99 +728,67 @@ fun lbbv_object_module () =
       memo_misses      = 0
     ]
 
-    let plan_cache   = []       -- plan_key -> [ fn, hot ]
+    let plan_cache   = []       -- plan_key -> [ fn, retags ]
+    let plans_by_sig = []       -- field-tag signature -> (op-sequence key -> plan): what an instance caches
     let plan_sources = []       -- plan_key -> generated Quartz source
     let plan_order   = grow ()  -- plan_keys in creation order
-    let method_objs  = grow ()  -- [ name, mach ] for `Class:show`
+    let method_objs  = grow ()  -- [ name, order, sources ] for `Class:show` & `Class:stats`
 
-    -- Compute hot field slice (<= 8) for a sequence of lazy ops
-    fun plan_hot_fids(ops: grow): grow =
-      if nfields <= 8 then return all_fids end
-      let out = grow.i32 0
-      let seen = grow.u8 nfields
-      for op in ops:
-        if op.hot != nil then
-          for nm in op.hot:
-            let id = fidx[nm]
-            if id != nil and seen[id] == 0 and out.len < 8 then
-              seen[id] = 1
-              out:push id
-            end
-          end
-        end
+    -- ── 3. Compile Shape-Keyed Fused `lazy` + `staged` Plan ─────────────────
+    fun compile_plan(plan_key: str, ops: grow, init_vals: grow, is_single: bool) =
+      let ftags = grow ()
+      var fi2 = 0
+      for fi2 < nfields do
+        ftags:push (staged.tag_of (init_vals[fi2]))
+        fi2 = fi2 + 1
       end
-      if out.len == 0 then
-        var i = 0
-        for i < 8 and i < nfields:
-          out:push i
-          i = i + 1
-        end
-      end
-      out
-    end
 
-    -- Compile one fused plan (1 or more ops) using `base_arg_off` (0 for normal plans,
-    -- or `op.arg_off` shifted to 0 for single-op fallback plans)
-    fun compile_plan(plan_key: str, ops: grow, hot_fids: grow, init_vals: grow, is_single: bool) =
-      let nops = ops.len
-      let nhot = hot_fids.len
-      let reg_names = make_reg_names(hot_fids, 0, 0)
-      let m = lbbv_core.cap 1:
-        fuse (nops + 2):
-          machine nhot fun w do
-            let cur_pc = w.pc
-            if cur_pc < nops then
-              let op = ops[cur_pc]
-              if op.kind == "lazy" then
-                let h_out = (w.host) out_box
-                let aexprs = grow ()
-                var ai = 0
-                for ai < op.n_args:
-                  let slot = if is_single then ai else op.arg_off + ai end
-                  aexprs:push (h_out .. ".args[" .. str slot .. "]")
-                  ai = ai + 1
-                end
-                let sup = if op.pinfo != nil then
-                  make_lazy_spec_super(w, reg_names, op.mname, op.pinfo, aexprs, op.arg_tags, nil)
-                else nil end
-                let hw = open_translator(w, reg_names, sup, make_arg_bindings(aexprs, op.arg_tags), nil)
-                (op.fn) hw
-              else
-                let sup = if op.pinfo != nil then
-                  make_staged_super(w, reg_names, op.mname, op.pinfo, nil)
-                else nil end
-                let hw = open_translator(w, reg_names, sup, nil, nil)
-                (op.fn) hw
-              end
-              (w.advance) ()
-            else
-              let h_out = (w.host) out_box
-              var i = 0
-              for i < nhot:
-                let opnd = (w.operand) i
-                if opnd != "g" .. str i then
-                  let fid_s = str (hot_fids[i])
-                  (w.line) (h_out .. ".vals[" .. fid_s .. "] = " .. opnd)
-                  (w.line) (h_out .. ".ver[" .. fid_s .. "] = " .. h_out .. ".ver[" .. fid_s .. "] + 1")
-                end
-                i = i + 1
-              end
-              (w.halt) "nil"
+      let rt  = [ v = false ]
+      let res = staged.build_fn([ name = "_plan", params = ["_vals", "_ver", "_args"], base_ind = 1 ], fun s do
+        let pc = make_self_proxy(s, [
+          field_tags           = ftags,
+          base_ind             = 1,
+          self_name            = nil,
+          allow_inline_methods = true,
+          load_expr            = fun fid do "_vals[" .. str fid .. "]" end,
+          format_wb            = fun (fid, v, ss) do ss.code v end,
+          store_lhs            = fun fid do "_vals[" .. str fid .. "]" end
+        ])
+        var oi = 0
+        var aoff = 0
+        for oi < ops.len do
+          let op = ops[oi]
+          let sup = if op.pinfo != nil then (pc.make_super_fn)(op.mname, op.kind, op.pinfo) else nil end
+          (pc.set_super) sup
+          let cargs = grow ()
+          cargs:push (pc.proxy)
+          if op.kind == "lazy" then
+            var ai = 0
+            for ai < op.n_args do
+              let slot = aoff + ai
+              cargs:push (s.term("_args[" .. str slot .. "]", op.arg_tags[ai]))
+              ai = ai + 1
             end
+            aoff = aoff + op.n_args
+          else
+            for sv in op.sargs do cargs:push sv end
           end
+          call_n(op.fn, cargs)
+          oi = oi + 1
         end
-      end
-      let init_ctx = (m.ctx) ()
-      var i = 0
-      for i < nhot:
-        let t = spec.tag_of (init_vals[hot_fids[i]])
-        if t != nil then init_ctx.tag[i] = t end
-        i = i + 1
-      end
-      let fn = (m.version)(0, init_ctx)
-      let entry = [ fn = fn, hot = hot_fids ]
-      plan_cache[plan_key] = entry
-      if m.order.len > 0 then plan_sources[plan_key] = m.sources[m.order[0]] end
+        (pc.emit_writebacks)(
+          true,
+          fun fid do "_ver[" .. str fid .. "]" end,
+          true
+        )
+        rt.v = (pc.retags).v
+        s.emit "nil"
+        nil
+      end)
+
+      let entry = [ fn = res.fn, retags = rt.v ]
+      plan_cache[plan_key]   = entry
+      plan_sources[plan_key] = res.src
       plan_order:push plan_key
       if is_single then
         stats.single_plans = stats.single_plans + 1
@@ -433,398 +798,354 @@ fun lbbv_object_module () =
       entry
     end
 
-    fun run_plan_entry(entry, vals: grow, q_args: grow, ver: grow) =
-      let hot = entry.hot
-      let prev_vals = out_box.vals
-      let prev_args = out_box.args
-      let prev_ver  = out_box.ver
-      out_box.vals = vals
-      out_box.args = q_args
-      out_box.ver  = ver
-      defer out_box.vals = prev_vals
-      defer out_box.args = prev_args
-      defer out_box.ver  = prev_ver
-      if hot.len == nfields then
-        call_n(entry.fn, vals)
-      else
-        let call_args = grow ()
-        var i = 0
-        for i < hot.len do call_args:push (vals[hot[i]]); i = i + 1 end
-        call_n(entry.fn, call_args)
-      end
+    -- A flushed queue pair is drained and kept as the instance's spare, so flushing allocates nothing
+    fun recycle_queues(self, q, q_args) =
+      for q.len > 0 do q:pop () end
+      for q_args.len > 0 do q_args:pop () end
+      self._q_spare  = q
+      self._qa_spare = q_args
+      self._spare_ok = true
+      self
     end
 
     fun force_instance self =
       if not self._dirty then return self end
-      let q = self._q
+      let q      = self._q
       let q_args = self._q_args
-      let vals = self._vals
-      let ver  = self._ver
-      -- Clear queue BEFORE executing so re-entrant access sees clean state
-      self._q = grow ()
-      self._q_args = grow ()
-      self._dirty = false
+      let vals   = self._vals
+      let ver    = self._ver
+      -- Clear queue BEFORE executing so re-entrant access sees clean state (a nested flush finds no spare)
+      if self._spare_ok then
+        self._q        = self._q_spare
+        self._q_args   = self._qa_spare
+        self._spare_ok = false
+      else
+        self._q      = grow ()
+        self._q_args = grow.val 0
+      end
+      self._dirty  = false
 
-      let hot_fids = plan_hot_fids q
-      let kb = string:new
-      kb:put (hot_tags_sig(vals, hot_fids))
-      var i = 0
-      for i < q.len:
-        kb:put "|"
-        kb:put (q[i].key)
-        i = i + 1
+      -- The field-tag signature is cached on the instance and dropped only when a write may change a tag
+      -- (a plan or `proc` writing a value of another type, `@set` of a value with another tag)
+      if not self._sig_ok then
+        let sig = tags_sig_for(vals, all_fids)
+        var by_ops = plans_by_sig[sig]
+        if by_ops == nil then
+          by_ops = []
+          plans_by_sig[sig] = by_ops
+        end
+        self._sig    = sig
+        self._plans  = by_ops
+        self._sig_ok = true
       end
-      let pkey = kb
-      var entry = plan_cache[pkey]
-      if entry != nil then
+      -- one op keys on its descriptor's own key: no string is built on the common path
+      var okey = q[0].key
+      if q.len > 1 then
+        let kb = string:new
+        var i = 0
+        for i < q.len do
+          if i > 0 then kb:put "|" end
+          kb:put (q[i].key)
+          i = i + 1
+        end
+        okey = kb
+      end
+      let by_ops = self._plans
+      var plan = by_ops[okey]
+      if plan != nil then
         stats.plan_hits = stats.plan_hits + 1
-        run_plan_entry(entry, vals, q_args, ver)
-        return self
+      else if q.len == 1 or stats.fused_plans < cfg.plan_cap then
+        plan = compile_plan(self._sig .. "|" .. okey, q, vals, q.len == 1)
+        by_ops[okey] = plan
+      end end
+      if plan != nil then
+        (plan.fn)(vals, ver, q_args)
+        if plan.retags then self._sig_ok = false end
+        return recycle_queues(self, q, q_args)
       end
-      if q.len == 1 then
-        entry = compile_plan(pkey, q, hot_fids, vals, true)
-        run_plan_entry(entry, vals, q_args, ver)
-        return self
-      end
-      if stats.fused_plans < cfg.plan_cap then
-        entry = compile_plan(pkey, q, hot_fids, vals, false)
-        run_plan_entry(entry, vals, q_args, ver)
-        return self
-      end
-      -- Past `plan_cap`: execute via bounded 1-op cached plans (O(methods) compiles max!)
+      -- Past `plan_cap`: execute via bounded 1-op cached plans (O(methods) compiles max!); tags may change
+      -- between ops, so each op keys on a fresh signature
       stats.plan_fallbacks = stats.plan_fallbacks + 1
       var oi = 0
-      for oi < q.len:
+      var aoff = 0
+      for oi < q.len do
         let op = q[oi]
         let one_ops = [op]
-        let one_hot = plan_hot_fids one_ops
-        let one_key = hot_tags_sig(vals, one_hot) .. "|" .. op.key
-        var one_entry = plan_cache[one_key]
-        if one_entry == nil then
-          one_entry = compile_plan(one_key, one_ops, one_hot, vals, true)
+        let one_key = tags_sig_for(vals, all_fids) .. "|" .. op.key
+        var one = plan_cache[one_key]
+        if one == nil then
+          one = compile_plan(one_key, one_ops, vals, true)
         else
           stats.plan_hits = stats.plan_hits + 1
         end
-        let one_args = grow ()
+        let one_args = grow.val 0
         var ai = 0
-        for ai < op.n_args do one_args:push (q_args[op.arg_off + ai]); ai = ai + 1 end
-        run_plan_entry(one_entry, vals, one_args, ver)
+        for ai < op.n_args do one_args:push (q_args[aoff + ai]); ai = ai + 1 end
+        aoff = aoff + op.n_args
+        (one.fn)(vals, ver, one_args)
         oi = oi + 1
       end
-      self
+      self._sig_ok = false
+      recycle_queues(self, q, q_args)
     end
 
-    -- ── Compile a self-specializing `query` method on first call ────────────
-    fun make_lazy_query(mname: str, qspec, owner_pinfo) =
-      let hot_fids = resolve_hot_fids(qspec.hot, "lbbv.object." .. mname)
-      let n_args   = qspec.n_args
-      let total_r  = hot_fids.len + n_args
-      if total_r > 8 then
-        @.error ("lbbv.object." .. mname .. ": hot fields + args (" .. str total_r ..
-                 ") exceeds 8 (add `:uses [...]` to select hot fields)")
-      end
-      let rnames   = make_reg_names(hot_fids, n_args, 0)
-      let dep_fids = grow.i32 0
-      let dep_seen = grow.u8 nfields
-      for fid in hot_fids:
-        dep_seen[fid] = 1
-        dep_fids:push fid
-      end
-      fun track_cold(fid: int) =
-        if dep_seen[fid] == 0 then
-          dep_seen[fid] = 1
-          dep_fids:push fid
-        end
-      end
-      let cell = [ fn = nil, mach = nil ]
-
-      fun compile_query () =
-        let m = lbbv_core.cap (cfg.cap):
-          fuse (cfg.fuse):
-            machine total_r fun w do
-              let sup = make_query_super(w, rnames, mname, owner_pinfo, track_cold)
-              let hw = open_translator(w, rnames, sup, nil, track_cold)
-              let res_expr = (qspec.fn) hw
-              (w.halt) res_expr
-            end
-          end
-        end
-        let entry = (m.entry) 0
-        cell.fn = entry
-        cell.mach = m
-        stats.compiled_methods = stats.compiled_methods + 1
-        method_objs:push [ name = mname, mach = m ]
-        entry
+    -- ── 4. Self-Specializing `query`, Reactive `memo`, and `proc` Methods ───
+    fun compile_method_version(mname: str, kind: str, mfn, n_args: int, owner_pinfo, init_vals: grow, arg_vals: grow, is_generic: bool) =
+      let pnames = ["_self", "_vals", "_ver"]
+      var ai = 0
+      for ai < n_args do
+        pnames:push ("_a" .. str ai)
+        ai = ai + 1
       end
 
-      fun run_query(vals, fn, call_args) =
-        let prev = out_box.vals
-        out_box.vals = vals
-        defer out_box.vals = prev
-        call_n(fn, call_args)
+      let ftags = grow ()
+      var fi2 = 0
+      for fi2 < nfields do
+        ftags:push (if is_generic then nil else staged.tag_of (init_vals[fi2]) end)
+        fi2 = fi2 + 1
       end
 
-      fun (self, args...) do
-        if self._dirty then force_instance self end
-        if args.len != n_args then
-          @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str args.len)
+      let track = [ reads = nil, writes = nil ]
+      let built = staged.build_fn([ name = "_" .. mname, params = pnames, base_ind = 1 ], fun s do
+        let pc = make_self_proxy(s, [
+          field_tags           = ftags,
+          base_ind             = 1,
+          self_name            = "_self",
+          allow_inline_methods = false,
+          load_expr            = fun fid do "_vals[" .. str fid .. "]" end,
+          format_wb            = fun (fid, v, ss) do ss.code v end,
+          store_lhs            = fun fid do "_vals[" .. str fid .. "]" end
+        ])
+        if kind == "proc" then
+          s.on_return (fun () do
+            (pc.emit_writebacks)(
+              true,
+              fun fid do "_ver[" .. str fid .. "]" end,
+              true
+            )
+            nil
+          end)
         end
-        var fn = cell.fn
-        if fn == nil then fn = compile_query () end
-        let call_args = grow ()
-        var i = 0
-        for i < hot_fids.len do call_args:push (self._vals[hot_fids[i]]); i = i + 1 end
+        let sup = if owner_pinfo != nil then (pc.make_super_fn)(mname, kind, owner_pinfo) else nil end
+        (pc.set_super) sup
+        let cargs = grow ()
+        cargs:push (pc.proxy)
         var j = 0
-        for j < n_args do call_args:push (args[j]); j = j + 1 end
-        let res = run_query(self._vals, fn, call_args)
-        if ACTIVE_DEPS.len > 0 then
-          var di = 0
-          for di < dep_fids.len:
-            record_dep(self, dep_fids[di])
-            di = di + 1
-          end
+        for j < n_args do
+          let at = if is_generic or arg_vals == nil then nil else staged.tag_of (arg_vals[j]) end
+          cargs:push (s.term("_a" .. str j, at))
+          j = j + 1
         end
-        res
-      end
+        let ret_box = [ v = call_n(mfn, cargs) ]
+        if kind == "proc" then
+          if s.is_t (ret_box.v) then
+            let rv = s.unique "_ret"
+            s.emit ("let " .. rv .. " = " .. s.code (ret_box.v))
+            (pc.emit_writebacks)(true, fun fid do "_ver[" .. str fid .. "]" end, true)
+            s.emit rv
+          else
+            (pc.emit_writebacks)(true, fun fid do "_ver[" .. str fid .. "]" end, true)
+            s.finish_val (ret_box.v)
+          end
+          track.writes = (pc.get_dirty_fids) ()
+        else
+          s.finish_val (ret_box.v)
+        end
+        track.reads = (pc.get_read_fids) ()
+        nil
+      end)
+
+      [ fn = built.fn, src = built.src, read_fids = track.reads, dirty_fids = track.writes ]
     end
 
-    -- ── Fine-grained reactive `memo` query (auto-invalidated by field versions!)
-    fun make_memo_query(mname: str, mspec, owner_pinfo) =
-      let hot_fids = resolve_hot_fids(mspec.hot, "lbbv.object." .. mname)
-      let n_args   = mspec.n_args
-      let total_r  = hot_fids.len + n_args
-      if total_r > 8 then
-        @.error ("lbbv.object." .. mname .. ": hot fields + args (" .. str total_r ..
-                 ") exceeds 8 (add `:uses [...]` to select hot fields)")
-      end
-      let rnames   = make_reg_names(hot_fids, n_args, 0)
-      let dep_fids = grow.i32 0
-      let dep_seen = grow.u8 nfields
-      for fid in hot_fids:
-        dep_seen[fid] = 1
-        dep_fids:push fid
-      end
-      fun track_cold(fid: int) =
-        if dep_seen[fid] == 0 then
-          dep_seen[fid] = 1
-          dep_fids:push fid
-        end
-      end
-      let cell = [ fn = nil, mach = nil ]
+    fun make_method_dispatcher(mname: str, desc, owner_pinfo) =
+      let kind   = desc.kind
+      let n_args = desc.n_args
+      let mfn    = desc.fn
+      let mstate = [
+        registered = false,
+        versions   = [],
+        order      = grow (),
+        sources    = [],
+        generic    = nil,
+        key_fids   = nil
+      ]
 
-      fun compile_memo () =
-        let m = lbbv_core.cap (cfg.cap):
-          fuse (cfg.fuse):
-            machine total_r fun w do
-              let sup = make_query_super(w, rnames, mname, owner_pinfo, track_cold)
-              let hw = open_translator(w, rnames, sup, nil, track_cold)
-              let res_expr = (mspec.fn) hw
-              (w.halt) res_expr
-            end
+      fun note_key_fids ver_obj =
+        if mstate.key_fids == nil then
+          mstate.key_fids = grow.i32 0
+        end
+        let seen = grow.u8 nfields
+        for kf in mstate.key_fids do seen[kf] = 1 end
+        for rf in ver_obj.read_fids do
+          if seen[rf] == 0 then seen[rf] = 1; (mstate.key_fids):push rf end
+        end
+        if ver_obj.dirty_fids != nil then
+          for wf in ver_obj.dirty_fids do
+            if seen[wf] == 0 then seen[wf] = 1; (mstate.key_fids):push wf end
           end
         end
-        let entry = (m.entry) 0
-        cell.fn = entry
-        cell.mach = m
-        stats.compiled_methods = stats.compiled_methods + 1
-        method_objs:push [ name = mname, mach = m ]
-        entry
+        nil
       end
 
-      fun eval_memo(self, fn, args: grow, deps) =
-        let call_args = grow ()
-        var i = 0
-        for i < hot_fids.len do call_args:push (self._vals[hot_fids[i]]); i = i + 1 end
-        var j = 0
-        for j < n_args do call_args:push (args[j]); j = j + 1 end
-        let prev = out_box.vals
-        out_box.vals = self._vals
-        if deps != nil then ACTIVE_DEPS:push deps end
-        defer out_box.vals = prev
-        defer if deps != nil then ACTIVE_DEPS:pop () end
-        call_n(fn, call_args)
-      end
-
-      fun record_self_deps(frame, self) =
-        var i = 0
-        for i < dep_fids.len:
-          let fid = dep_fids[i]
-          add_dep(frame, self, fid, self._ver[fid])
-          i = i + 1
+      fun resolve_version(vals: grow, args: grow) =
+        if not mstate.registered then
+          mstate.registered = true
+          stats.compiled_methods = stats.compiled_methods + 1
+          method_objs:push [ name = mname, order = mstate.order, sources = mstate.sources ]
         end
+        if cfg.cap <= 1 then
+          if mstate.generic == nil then
+            let gv = compile_method_version(mname, kind, mfn, n_args, owner_pinfo, vals, args, true)
+            mstate.generic = gv
+            mstate.order:push "generic"
+            mstate.sources["generic"] = gv.src
+          end
+          return mstate.generic
+        end
+        let fids_for_sig = if mstate.key_fids != nil then mstate.key_fids else all_fids end
+        let skey = tags_sig_for(vals, fids_for_sig) .. "|" .. args_sig_for args
+        var v = mstate.versions[skey]
+        if v != nil then return v end
+        -- First version uses actual runtime field tags, then locks `key_fids` to touched fields!
+        if mstate.order.len < cfg.cap - 1 then
+          v = compile_method_version(mname, kind, mfn, n_args, owner_pinfo, vals, args, false)
+          note_key_fids v
+          let eff_key = tags_sig_for(vals, mstate.key_fids) .. "|" .. args_sig_for args
+          mstate.versions[eff_key] = v
+          if eff_key != skey then mstate.versions[skey] = v end
+          if mstate.sources[eff_key] == nil then
+            mstate.order:push eff_key
+            mstate.sources[eff_key] = v.src
+          end
+          return v
+        end
+        if mstate.generic == nil then
+          let gv = compile_method_version(mname, kind, mfn, n_args, owner_pinfo, vals, args, true)
+          mstate.generic = gv
+          mstate.order:push "generic"
+          mstate.sources["generic"] = gv.src
+        end
+        mstate.generic
       end
 
-      fun (self, args...) do
-        if self._dirty then force_instance self end
-        if args.len != n_args then
-          @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str args.len)
+      fun call_version(self, v, args: grow) =
+        let cargs = grow ()
+        cargs:push self
+        cargs:push (self._vals)
+        cargs:push (self._ver)
+        var i = 0
+        for i < n_args do cargs:push (args[i]); i = i + 1 end
+        let r = call_n(v.fn, cargs)
+        -- a `proc` / `query` may store fields directly (inside staged loops, untracked as dirty): it drops the
+        -- cached shape signature, which is rebuilt once at the next flush
+        if kind != "memo" then self._sig_ok = false end
+        r
+      end
+
+      if kind == "query" then
+        fun (self, args...) do
+          if self._dirty then force_instance self end
+          if args.len != n_args then
+            @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str args.len)
+          end
+          let v   = resolve_version(self._vals, args)
+          let res = call_version(self, v, args)
+          if ACTIVE_DEPS.len > 0 then
+            for fid in v.read_fids do record_dep(self, fid) end
+          end
+          res
         end
-        var slot = self._memos[mname]
-        if n_args == 0 then
-          if slot != nil and deps_valid (slot.deps) then
+      else if kind == "memo" then
+        fun eval_memo(self, v, args: grow, deps) =
+          if deps != nil then ACTIVE_DEPS:push deps end
+          defer if deps != nil then ACTIVE_DEPS:pop () end
+          call_version(self, v, args)
+        end
+
+        fun record_self_deps(frame, self, read_fids: grow) =
+          for fid in read_fids do
+            add_dep(frame, self, fid, self._ver[fid])
+          end
+          nil
+        end
+
+        fun (self, args...) do
+          if self._dirty then force_instance self end
+          if args.len != n_args then
+            @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str args.len)
+          end
+          var slot = self._memos[mname]
+          if n_args == 0 then
+            if slot != nil and deps_valid (slot.deps) then
+              stats.memo_hits = stats.memo_hits + 1
+              propagate_deps (slot.deps)
+              return slot.val
+            end
+            let v    = resolve_version(self._vals, args)
+            let deps = new_dep_frame ()
+            let res  = eval_memo(self, v, args, deps)
+            record_self_deps(deps, self, v.read_fids)
+            stats.memo_misses = stats.memo_misses + 1
+            self._memos[mname] = [ deps = deps, val = res ]
+            propagate_deps deps
+            return res
+          end
+          -- Parameterized memo (`n_args >= 1`): bypass cache if any arg is a reference value
+          let kb = string:new
+          var cacheable = true
+          var ai = 0
+          for ai < n_args do
+            let ak = scalar_key (args[ai])
+            if ak == nil then cacheable = false end
+            if cacheable then
+              if ai > 0 then kb:put "|" end
+              kb:put ak
+            end
+            ai = ai + 1
+          end
+          if not cacheable then
+            stats.memo_misses = stats.memo_misses + 1
+            let v   = resolve_version(self._vals, args)
+            let res = eval_memo(self, v, args, nil)
+            if ACTIVE_DEPS.len > 0 then
+              for fid in v.read_fids do record_dep(self, fid) end
+            end
+            return res
+          end
+          if slot == nil then
+            slot = []
+            self._memos[mname] = slot
+          end
+          let hit = slot[kb]
+          if hit != nil and deps_valid (hit.deps) then
             stats.memo_hits = stats.memo_hits + 1
-            propagate_deps (slot.deps)
-            return slot.val
+            propagate_deps (hit.deps)
+            return hit.v
           end
-          var fn = cell.fn
-          if fn == nil then fn = compile_memo () end
+          let v    = resolve_version(self._vals, args)
           let deps = new_dep_frame ()
-          let v = eval_memo(self, fn, args, deps)
-          record_self_deps(deps, self)
+          let res  = eval_memo(self, v, args, deps)
+          record_self_deps(deps, self, v.read_fids)
+          slot[kb] = [ deps = deps, v = res ]
           stats.memo_misses = stats.memo_misses + 1
-          self._memos[mname] = [ deps = deps, val = v ]
           propagate_deps deps
-          return v
+          res
         end
-        -- Parameterized memo (`n_args >= 1`): bypass cache if any arg is a reference value
-        let kb = string:new
-        var cacheable = true
-        var ai = 0
-        for ai < n_args:
-          let ak = scalar_key (args[ai])
-          if ak == nil then cacheable = false end
-          if cacheable then
-            if ai > 0 then kb:put "|" end
-            kb:put ak
+      else
+        -- `proc`: self-specializing mutator (auto-flushes queue, writes back dirty fields + bumps `_ver`)
+        fun (self, args...) do
+          if self._dirty then force_instance self end
+          if args.len != n_args then
+            @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str args.len)
           end
-          ai = ai + 1
+          let v = resolve_version(self._vals, args)
+          call_version(self, v, args)
         end
-        if not cacheable then
-          stats.memo_misses = stats.memo_misses + 1
-          var fn = cell.fn
-          if fn == nil then fn = compile_memo () end
-          let v = eval_memo(self, fn, args, nil)
-          var di = 0
-          for di < dep_fids.len:
-            record_dep(self, dep_fids[di])
-            di = di + 1
-          end
-          return v
-        end
-        if slot == nil then
-          slot = []
-          self._memos[mname] = slot
-        end
-        let hit = slot[kb]
-        if hit != nil and deps_valid (hit.deps) then
-          stats.memo_hits = stats.memo_hits + 1
-          propagate_deps (hit.deps)
-          return hit.v
-        end
-        var fn = cell.fn
-        if fn == nil then fn = compile_memo () end
-        let deps = new_dep_frame ()
-        let v = eval_memo(self, fn, args, deps)
-        record_self_deps(deps, self)
-        slot[kb] = [ deps = deps, v = v ]
-        stats.memo_misses = stats.memo_misses + 1
-        propagate_deps deps
-        v
-      end
+      end end
     end
 
-    -- ── Compile a self-specializing `proc` method on first call ─────────────
-    fun make_lazy_proc(mname: str, pspec, owner_pinfo) =
-      let hot_fids = resolve_hot_fids(pspec.hot, "lbbv.object." .. mname)
-      let n_args   = pspec.n_args
-      let n_tmp    = pspec.n_tmp
-      let total_r  = hot_fids.len + n_args + n_tmp
-      if total_r > 8 then
-        @.error ("lbbv.object." .. mname .. ": hot fields + args + tmps (" .. str total_r ..
-                 ") exceeds 8 (add `:uses [...]` to select hot fields)")
-      end
-      let rnames = make_reg_names(hot_fids, n_args, n_tmp)
-      let cell = [ compiled = nil ]
-
-      fun record_proc () =
-        lbbv_tree.record(fun ctx do
-          fun make_proc_vocab pinfo =
-            let v = (ctx.attach_flow) [ ..rnames ]
-            let pval, gpinfo = find_parent_entry(pinfo, mname)
-            if pval != nil and pval is ProcSpec then
-              v["super"] = fun () do
-                (pval.body) (make_proc_vocab gpinfo)
-                nil
-              end
-            end
-            v
-          end
-          make_proc_vocab owner_pinfo
-        end, pspec.body)
-      end
-
-      fun emit_writeback w =
-        let h_out = (w.host) out_box
-        var i = 0
-        for i < hot_fids.len:
-          let fid_s = str (hot_fids[i])
-          (w.line) (h_out .. ".vals[" .. fid_s .. "] = " .. (w.operand) i)
-          (w.line) (h_out .. ".ver[" .. fid_s .. "] = " .. h_out .. ".ver[" .. fid_s .. "] + 1")
-          i = i + 1
-        end
-      end
-
-      fun compile_proc () =
-        let flow = record_proc ()
-        let compiled = lbbv_tree.cap (cfg.cap):
-          fuse (cfg.fuse):
-            compile(total_r, flow, def
-              fun shape f = f
-              fun emit_step(w, fn) = fn (open_translator(w, rnames, nil, nil, nil))
-              fun emit_cond(w, ch) =
-                let hw = open_translator(w, rnames, nil, nil, nil)
-                if ch is CondFn then (ch.fn) hw
-                else if ch is bool then Cond.Const ch
-                else ch hw end end
-              end
-              fun emit_ret(w, eh) =
-                let hw = open_translator(w, rnames, nil, nil, nil)
-                let rv = if eh is ExprFn then (eh.fn) hw else eh hw end
-                emit_writeback w
-                rv
-              end
-              fun on_halt w =
-                emit_writeback w
-                "nil"
-              end
-            end)
-          end
-        end
-        cell.compiled = compiled
-        stats.compiled_methods = stats.compiled_methods + 1
-        method_objs:push [ name = mname, mach = compiled ]
-        compiled
-      end
-
-      fun run_proc(vals, ver, run_fn, call_args) =
-        let prev_v   = out_box.vals
-        let prev_ver = out_box.ver
-        out_box.vals = vals
-        out_box.ver  = ver
-        defer out_box.vals = prev_v
-        defer out_box.ver  = prev_ver
-        call_n(run_fn, call_args)
-      end
-
-      fun (self, args...) do
-        if self._dirty then force_instance self end
-        if args.len != n_args then
-          @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str args.len)
-        end
-        var comp = cell.compiled
-        if comp == nil then comp = compile_proc () end
-        let call_args = grow ()
-        var i = 0
-        for i < hot_fids.len do call_args:push (self._vals[hot_fids[i]]); i = i + 1 end
-        var j = 0
-        for j < n_args do call_args:push (args[j]); j = j + 1 end
-        var t = 0
-        for t < n_tmp do call_args:push 0; t = t + 1 end
-        run_proc(self._vals, self._ver, comp.run, call_args)
-      end
-    end
-
-    -- ── Assemble Instance Metatable (3-step lookup + `@get` + `@set`) ───────
+    -- ── 5. Assemble Instance Metatable (`@get`, `@set`, `flush`, Methods) ───
     let inst_spec = []
     inst_spec["_parent"] = if parent_info != nil then parent_info.meta else nil end
 
@@ -844,144 +1165,55 @@ fun lbbv_object_module () =
       let idx = fidx[key]
       if idx != nil then
         if self._dirty then force_instance self end
+        if self._sig_ok and tag_str (self._vals[idx]) != tag_str v then self._sig_ok = false end
         self._vals[idx] = v
-        self._ver[idx] = self._ver[idx] + 1
+        self._ver[idx]  = self._ver[idx] + 1
         return nil
       end
       @.error ("lbbv.object: unknown field '" .. str key .. "'")
     end
 
-    let self_own = if parent_info != nil then desc._own else desc end
-    fun owner_parent_of(mname: str) =
-      if self_own[mname] != nil then return parent_info end
-      let _, gp = find_parent_entry(parent_info, mname)
-      gp
-    end
-
-    let desc_fields = @.fields desc
-    var dfi = 0
-    for dfi < desc_fields.len:
-      let entry = desc_fields[dfi]
-      dfi = dfi + 1
-      let mname = entry.name
-      let mval  = entry.val
-      if mname == "fields" or mname == "_own" then
-        nil
-      else if mval is LazySpec then
-        let op_pinfo = owner_parent_of mname
-        let n_args   = mval.n_args
-        let op_fn    = mval.fn
-        let op_hot   = mval.hot
-        inst_spec[mname] = fun (self, args...) do
-          if args.len != n_args then
-            @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str args.len)
-          end
-          let arg_off = self._q_args.len
-          let atags = grow ()
-          let kb = string:new
-          kb:put mname
-          if n_args > 0 then
-            kb:put "("
-            var i = 0
-            for i < n_args:
-              if i > 0 then kb:put "," end
-              let t = tag_str (args[i])
-              atags:push t
-              kb:put t
-              self._q_args:push (args[i])
-              i = i + 1
-            end
-            kb:put ")"
-          end
-          self._q:push [
-            kind     = "lazy",
-            key      = kb,
-            fn       = op_fn,
-            mname    = mname,
-            pinfo    = op_pinfo,
-            n_args   = n_args,
-            arg_off  = arg_off,
-            arg_tags = atags,
-            hot      = op_hot
-          ]
-          self._dirty = true
-          if self._q.len >= cfg.batch then
-            stats.auto_flushes = stats.auto_flushes + 1
-            force_instance self
-          end
-          self
-        end
-      else if mval is QuerySpec then
-        inst_spec[mname] = make_lazy_query(mname, mval, owner_parent_of mname)
-      else if mval is MemoSpec then
-        inst_spec[mname] = make_memo_query(mname, mval, owner_parent_of mname)
-      else if mval is ProcSpec then
-        inst_spec[mname] = make_lazy_proc(mname, mval, owner_parent_of mname)
-      else if mval is @.fn then
-        let op_pinfo = owner_parent_of mname
-        inst_spec[mname] = fun (self, args...) do
-          let res = call_n(mval, args)
-          if res is StagedOp then
-            let kb = string:new
-            kb:put mname
-            var i = 0
-            for i < args.len:
-              let ak = scalar_key (args[i])
-              if ak == nil then
-                @.error ("lbbv.object." .. mname .. ": staged arg " .. str i ..
-                         " must be a scalar (nil/bool/int/dbl/str): it is folded into the plan key; " ..
-                         "pass the scalar itself or use `lazy`")
-              end
-              kb:put ":"
-              kb:put ak
-              i = i + 1
-            end
-            self._q:push [
-              kind     = "staged",
-              key      = kb,
-              fn       = res.fn,
-              mname    = mname,
-              pinfo    = op_pinfo,
-              n_args   = 0,
-              arg_off  = 0,
-              arg_tags = nil,
-              hot      = res.hot
-            ]
-            self._dirty = true
-            if self._q.len >= cfg.batch then
-              stats.auto_flushes = stats.auto_flushes + 1
-              force_instance self
-            end
-            self
-          else
-            res
-          end
-        end
+    for mname in b.method_order do
+      let mval = all_methods[mname]
+      if mval is LazyMethod then
+        inst_spec[mname] = make_lazy_invoker(mname, mval, owner_parent_of mname, cfg.batch, force_instance, stats)
+      else if mval is StagedMethod then
+        inst_spec[mname] = make_staged_invoker(mname, mval, owner_parent_of mname, cfg.batch, force_instance, stats)
+      else if mval is QueryMethod or mval is MemoMethod or mval is ProcMethod then
+        inst_spec[mname] = make_method_dispatcher(mname, mval, owner_parent_of mname)
       else
         inst_spec[mname] = mval
-      end end end end end end
+      end end end
     end
 
     let inst_meta = meta inst_spec
-    let cur_info  = [ own = self_own, parent = parent_info, meta = inst_meta ]
+    let cur_info  = [
+      own      = own_methods,
+      methods  = all_methods,
+      fnames   = fnames,
+      fdefault = fdefault,
+      parent   = parent_info,
+      meta     = inst_meta
+    ]
 
     fun show_all self =
-      for pk in plan_order:
+      for pk in plan_order do
         print ("── lazy plan " .. pk .. " ──")
         print (plan_sources[pk])
       end
-      for mo in method_objs:
+      for mo in method_objs do
         print ("══ method " .. mo.name .. " ══")
-        (mo.mach.show) ()
+        for vk in mo.order do
+          print ("-- version " .. vk)
+          print (mo.sources[vk])
+        end
       end
     end
 
     fun total_stats self =
       var v = 0
-      var sl = 0
-      for mo in method_objs:
-        v = v + mo.mach.stats.versions
-        sl = sl + mo.mach.stats.self_loops
+      for mo in method_objs do
+        v = v + mo.order.len
       end
       [
         fused_plans      = stats.fused_plans,
@@ -992,20 +1224,19 @@ fun lbbv_object_module () =
         compiled_methods = stats.compiled_methods,
         memo_hits        = stats.memo_hits,
         memo_misses      = stats.memo_misses,
-        method_versions  = v,
-        method_loops     = sl
+        method_versions  = v
       ]
     end
 
-    -- ── Homogeneous Typed SoA Arena (`Class:arena ()`) ──────────────────────
-    -- Same `desc` methods, transposed 90 degrees into typed `grow.i32`/`grow.f64`/`grow.val`
-    -- columns! Lazy chains fuse into ONE native `for ai < n:` loop over columns, and
-    -- arenas share the exact same `_dirty` / `_ver` / `:flush` reactive protocol.
+    -- ── 6. Homogeneous Typed SoA Arena (`Class:arena ()`) ────────────────────
+    -- Same class methods, transposed 90 degrees into typed `grow.i32`/`grow.f64`/`grow.val`
+    -- columns! Lazy chains fuse into ONE native loop over columns, `proc` runs zero-copy over
+    -- columns, `eval`/`eval_into` read only touched columns directly, and arenas share `_ver`/`:flush`.
     fun make_arena () =
       let cols     = grow ()
       let col_tags = grow ()
       var ci = 0
-      for ci < nfields:
+      for ci < nfields do
         let dv = fdefault[ci]
         if dv is int then
           cols:push (grow.i32 0)
@@ -1020,10 +1251,12 @@ fun lbbv_object_module () =
         ci = ci + 1
       end
 
-      let a_box        = [ n = 0, args = nil, ver = nil ]
       let a_plan_cache = []
       let a_plan_srcs  = []
       let a_plan_order = grow ()
+      let a_proc_cache = []
+      let a_eval_cache = []
+      let a_into_cache = []
       let a_stats      = [
         fused_plans    = 0,
         single_plans   = 0,
@@ -1032,152 +1265,118 @@ fun lbbv_object_module () =
         auto_flushes   = 0
       ]
 
-      fun arena_cold(w, fid: int): str =
-        (w.host) (cols[fid]) .. "[ai]"
+      fun format_arena_wb(fid: int, v, s): str =
+        if col_tags[fid] == "dbl" then
+          if not (s.is_t v) and v is int then
+            str (dbl v)
+          else if not (s.is_t v) or (s.tag_of_t v) == "dbl" then
+            s.code v
+          else
+            "dbl(" .. s.code v .. ")"
+          end end
+        else
+          s.code v
+        end
       end
 
-      fun compile_arena_plan(pkey: str, ops: grow, hot_fids: grow, is_single: bool) =
-        let nops = ops.len
-        let nhot = hot_fids.len
-        let reg_names    = make_reg_names(hot_fids, 0, 0)
-        let loaded       = grow.u8 nhot
-        let loaded_names = grow ()
-        let init_names   = grow ()
-        var li = 0
-        for li < nhot:
-          loaded_names:push ""
-          init_names:push ("g" .. str li)
-          li = li + 1
-        end
-
-        fun ensure_loaded(w, r: int) =
-          if r >= 0 and r < nhot and loaded[r] == 0 and (w.operand) r == init_names[r] then
-            loaded[r] = 1
-            let fid = hot_fids[r]
-            let h_c = (w.host) (cols[fid])
-            let ct  = col_tags[fid]
-            if ct != nil then (w.compute_as)(r, ct, h_c .. "[ai]")
-            else (w.compute)(r, h_c .. "[ai]") end
-            loaded_names[r] = (w.operand) r
+      fun make_arena_hoist(s, top_anc) =
+        let col_vars = grow ()
+        var ci2 = 0
+        for ci2 < nfields do col_vars:push nil; ci2 = ci2 + 1 end
+        fun col_var(fid: int): str =
+          if col_vars[fid] == nil then
+            let cnm = s.unique_top ("_c_" .. fnames[fid])
+            s.emit_at(top_anc, 1, "let " .. cnm .. " = _cols[" .. str fid .. "]")
+            col_vars[fid] = cnm
           end
+          col_vars[fid]
         end
-
-        let m = lbbv_core.cap 1:
-          fuse (nops + 4):
-            machine nhot fun w do
-              let cur_pc = w.pc
-              if cur_pc == 0 then
-                let h_box = (w.host) a_box
-                (w.line) ("let an = " .. h_box .. ".n")
-                var total_a = 0
-                var oi = 0
-                for oi < nops:
-                  if ops[oi].kind == "lazy" then total_a = total_a + ops[oi].n_args end
-                  oi = oi + 1
-                end
-                if total_a > 0 then
-                  (w.line) ("let aa = " .. h_box .. ".args")
-                  var ai = 0
-                  for ai < total_a:
-                    (w.line) ("let a" .. str ai .. " = aa[" .. str ai .. "]")
-                    ai = ai + 1
-                  end
-                end
-                (w.line) "var ai = 0"
-                (w.line) "for ai < an:"
-                var r = 0
-                for r < nhot:
-                  let ct = col_tags[hot_fids[r]]
-                  if ct != nil then (w.set_tag)(r, ct) end
-                  r = r + 1
-                end
-                (w.advance) ()
-              else if cur_pc <= nops then
-                let aw = [
-                  ..w,
-                  operand = fun (r: int) do
-                    ensure_loaded(w, r)
-                    (w.operand) r
-                  end,
-                  move = fun (dst: int, src: int) do
-                    ensure_loaded(w, src)
-                    (w.move)(dst, src)
-                  end
-                ]
-                let op = ops[cur_pc - 1]
-                if op.kind == "lazy" then
-                  let aexprs = grow ()
-                  var ai = 0
-                  for ai < op.n_args:
-                    let slot = if is_single then ai else op.arg_off + ai end
-                    aexprs:push ("a" .. str slot)
-                    ai = ai + 1
-                  end
-                  let sup = if op.pinfo != nil then
-                    make_lazy_spec_super(aw, reg_names, op.mname, op.pinfo, aexprs, op.arg_tags, arena_cold)
-                  else nil end
-                  let hw = open_translator_ex(aw, reg_names, sup, make_arg_bindings(aexprs, op.arg_tags), nil, arena_cold)
-                  (op.fn) hw
-                else
-                  let sup = if op.pinfo != nil then
-                    make_staged_super(aw, reg_names, op.mname, op.pinfo, arena_cold)
-                  else nil end
-                  let hw = open_translator_ex(aw, reg_names, sup, nil, nil, arena_cold)
-                  (op.fn) hw
-                end
-                (w.advance) ()
-              else
-                let h_box = (w.host) a_box
-                let mod_fids = grow.i32 0
-                var r = 0
-                for r < nhot:
-                  let opnd = (w.operand) r
-                  let unchanged = (loaded[r] == 0 and opnd == init_names[r]) or
-                                  (loaded[r] != 0 and opnd == loaded_names[r])
-                  if not unchanged then
-                    let fid = hot_fids[r]
-                    (w.line) ((w.host) (cols[fid]) .. "[ai] = " .. opnd)
-                    mod_fids:push fid
-                  end
-                  r = r + 1
-                end
-                (w.line) "ai = ai + 1"
-                (w.line) "end"
-                var mi = 0
-                for mi < mod_fids.len:
-                  let fid_s = str (mod_fids[mi])
-                  (w.line) (h_box .. ".ver[" .. fid_s .. "] = " .. h_box .. ".ver[" .. fid_s .. "] + 1")
-                  mi = mi + 1
-                end
-                (w.halt) "nil"
-              end end
+        [
+          col_var   = col_var,
+          col_vars  = col_vars,
+          ensure_wb = fun dirty_flags do
+            var j = 0
+            for j < nfields do
+              if dirty_flags[j] != 0 then col_var j end
+              j = j + 1
             end
+            nil
           end
-        end
-        let fn = (m.entry) 0
-        let entry = [ fn = fn, nhot = nhot ]
-        a_plan_cache[pkey] = entry
-        if m.order.len > 0 then a_plan_srcs[pkey] = m.sources[m.order[0]] end
+        ]
+      end
+
+      fun compile_arena_plan(pkey: str, ops: grow, is_single: bool) =
+        let built = staged.build_fn([ name = "_soa_plan", params = ["_cols", "_ver", "_n", "_args"], base_ind = 1 ], fun s do
+          let top_anc = s.anchor ()
+          let hoist = make_arena_hoist(s, top_anc)
+          let arg_vars = []
+          fun arg_var(slot: int): str =
+            let k = str slot
+            if arg_vars[k] == nil then
+              let anm = s.unique_top ("_a" .. k)
+              s.emit_at(top_anc, 1, "let " .. anm .. " = _args[" .. k .. "]")
+              arg_vars[k] = anm
+            end
+            arg_vars[k]
+          end
+
+          s.emit "var _row = 0"
+          s.emit "for _row < _n do"
+          s.indent ()
+          let pc = make_self_proxy(s, [
+            field_tags           = col_tags,
+            base_ind             = 2,
+            self_name            = nil,
+            allow_inline_methods = true,
+            load_expr            = fun fid do (hoist.col_var fid) .. "[_row]" end,
+            format_wb            = format_arena_wb,
+            store_lhs            = fun fid do (hoist.col_var fid) .. "[_row]" end
+          ])
+          var oi = 0
+          var aoff = 0
+          for oi < ops.len do
+            let op = ops[oi]
+            let sup = if op.pinfo != nil then (pc.make_super_fn)(op.mname, op.kind, op.pinfo) else nil end
+            (pc.set_super) sup
+            let cargs = grow ()
+            cargs:push (pc.proxy)
+            if op.kind == "lazy" then
+              var ai = 0
+              for ai < op.n_args do
+                let slot = aoff + ai
+                cargs:push (s.term(arg_var slot, op.arg_tags[ai]))
+                ai = ai + 1
+              end
+              aoff = aoff + op.n_args
+            else
+              for sv in op.sargs do cargs:push sv end
+            end
+            call_n(op.fn, cargs)
+            oi = oi + 1
+          end
+          (hoist.ensure_wb) (pc.dirty)
+          (pc.emit_writebacks)(true, nil, false)
+          s.emit "_row = _row + 1"
+          s.dedent ()
+          s.emit "end"
+          var j = 0
+          for j < nfields do
+            if pc.dirty[j] != 0 then
+              let js = str j
+              s.emit ("_ver[" .. js .. "] = _ver[" .. js .. "] + 1")
+            end
+            j = j + 1
+          end
+          s.emit "nil"
+          nil
+        end)
+
+        a_plan_cache[pkey] = built.fn
+        a_plan_srcs[pkey]  = built.src
         a_plan_order:push pkey
         if is_single then a_stats.single_plans = a_stats.single_plans + 1
         else a_stats.fused_plans = a_stats.fused_plans + 1 end
-        entry
-      end
-
-      fun run_arena_plan(entry, n: int, q_args: grow, ver: grow) =
-        let prev_n   = a_box.n
-        let prev_a   = a_box.args
-        let prev_ver = a_box.ver
-        a_box.n    = n
-        a_box.args = q_args
-        a_box.ver  = ver
-        defer a_box.n    = prev_n
-        defer a_box.args = prev_a
-        defer a_box.ver  = prev_ver
-        let zeros = grow ()
-        var i = 0
-        for i < entry.nhot do zeros:push 0; i = i + 1 end
-        call_n(entry.fn, zeros)
+        built.fn
       end
 
       fun force_arena self =
@@ -1187,56 +1386,193 @@ fun lbbv_object_module () =
         let n      = self._n
         let ver    = self._ver
         self._q      = grow ()
-        self._q_args = grow ()
+        self._q_args = grow.val 0
         self._dirty  = false
         if n == 0 then return self end
 
-        let hot_fids = plan_hot_fids q
         let kb = string:new
         kb:put "soa"
         var i = 0
-        for i < q.len:
+        for i < q.len do
           kb:put "|"
           kb:put (q[i].key)
           i = i + 1
         end
         let pkey = kb
-        var entry = a_plan_cache[pkey]
-        if entry != nil then
+        var plan_fn = a_plan_cache[pkey]
+        if plan_fn != nil then
           a_stats.plan_hits = a_stats.plan_hits + 1
-          run_arena_plan(entry, n, q_args, ver)
+          plan_fn(cols, ver, n, q_args)
           return self
         end
         if q.len == 1 then
-          entry = compile_arena_plan(pkey, q, hot_fids, true)
-          run_arena_plan(entry, n, q_args, ver)
+          plan_fn = compile_arena_plan(pkey, q, true)
+          plan_fn(cols, ver, n, q_args)
           return self
         end
         if a_stats.fused_plans < cfg.plan_cap then
-          entry = compile_arena_plan(pkey, q, hot_fids, false)
-          run_arena_plan(entry, n, q_args, ver)
+          plan_fn = compile_arena_plan(pkey, q, false)
+          plan_fn(cols, ver, n, q_args)
           return self
         end
         a_stats.plan_fallbacks = a_stats.plan_fallbacks + 1
         var oi = 0
-        for oi < q.len:
+        var aoff = 0
+        for oi < q.len do
           let op = q[oi]
           let one_ops = [op]
-          let one_hot = plan_hot_fids one_ops
           let one_key = "soa|" .. op.key
-          var one_entry = a_plan_cache[one_key]
-          if one_entry == nil then
-            one_entry = compile_arena_plan(one_key, one_ops, one_hot, true)
+          var one_fn = a_plan_cache[one_key]
+          if one_fn == nil then
+            one_fn = compile_arena_plan(one_key, one_ops, true)
           else
             a_stats.plan_hits = a_stats.plan_hits + 1
           end
-          let one_args = grow ()
+          let one_args = grow.val 0
           var ai = 0
-          for ai < op.n_args do one_args:push (q_args[op.arg_off + ai]); ai = ai + 1 end
-          run_arena_plan(one_entry, n, one_args, ver)
+          for ai < op.n_args do one_args:push (q_args[aoff + ai]); ai = ai + 1 end
+          aoff = aoff + op.n_args
+          one_fn(cols, ver, n, one_args)
           oi = oi + 1
         end
         self
+      end
+
+      fun compile_arena_proc(mname: str, mval, owner_pinfo, arg_vals: grow) =
+        let n_args = mval.n_args
+        let skey   = mname .. "|" .. args_sig_for arg_vals
+        if a_proc_cache[skey] != nil then return a_proc_cache[skey] end
+        let pnames = ["_cols", "_ver", "_n"]
+        var ai = 0
+        for ai < n_args do pnames:push ("_a" .. str ai); ai = ai + 1 end
+        let built = staged.build_fn([ name = "_soa_" .. mname, params = pnames, base_ind = 1 ], fun s do
+          let top_anc = s.anchor ()
+          let hoist   = make_arena_hoist(s, top_anc)
+          s.emit "var _row = 0"
+          s.emit "for _row < _n do"
+          s.indent ()
+          let pc = make_self_proxy(s, [
+            field_tags           = col_tags,
+            base_ind             = 2,
+            self_name            = nil,
+            allow_inline_methods = true,
+            load_expr            = fun fid do (hoist.col_var fid) .. "[_row]" end,
+            format_wb            = format_arena_wb,
+            store_lhs            = fun fid do (hoist.col_var fid) .. "[_row]" end
+          ])
+          let sup = if owner_pinfo != nil then (pc.make_super_fn)(mname, "proc", owner_pinfo) else nil end
+          (pc.set_super) sup
+          let cargs = grow ()
+          cargs:push (pc.proxy)
+          var j = 0
+          for j < n_args do
+            cargs:push (s.term("_a" .. str j, staged.tag_of (arg_vals[j])))
+            j = j + 1
+          end
+          call_n(mval.fn, cargs)
+          (hoist.ensure_wb) (pc.dirty)
+          (pc.emit_writebacks)(true, nil, false)
+          s.emit "_row = _row + 1"
+          s.dedent ()
+          s.emit "end"
+          var k = 0
+          for k < nfields do
+            if pc.dirty[k] != 0 then
+              let ks = str k
+              s.emit ("_ver[" .. ks .. "] = _ver[" .. ks .. "] + 1")
+            end
+            k = k + 1
+          end
+          s.emit "nil"
+          nil
+        end)
+        a_proc_cache[skey] = built.fn
+        built.fn
+      end
+
+      fun compile_arena_eval_row(mname: str, mval, owner_pinfo, arg_vals: grow) =
+        let n_args = mval.n_args
+        let skey   = mname .. "|" .. args_sig_for arg_vals
+        if a_eval_cache[skey] != nil then return a_eval_cache[skey] end
+        let pnames = ["_cols", "_row"]
+        var ai = 0
+        for ai < n_args do pnames:push ("_a" .. str ai); ai = ai + 1 end
+        let track = [ reads = nil ]
+        let built = staged.build_fn([ name = "_soa_row_" .. mname, params = pnames, base_ind = 1 ], fun s do
+          let top_anc = s.anchor ()
+          let hoist   = make_arena_hoist(s, top_anc)
+          let pc = make_self_proxy(s, [
+            field_tags           = col_tags,
+            base_ind             = 1,
+            self_name            = nil,
+            allow_inline_methods = true,
+            load_expr            = fun fid do (hoist.col_var fid) .. "[_row]" end,
+            format_wb            = format_arena_wb,
+            store_lhs            = fun fid do (hoist.col_var fid) .. "[_row]" end
+          ])
+          let sup = if owner_pinfo != nil then (pc.make_super_fn)(mname, mval.kind, owner_pinfo) else nil end
+          (pc.set_super) sup
+          let cargs = grow ()
+          cargs:push (pc.proxy)
+          var j = 0
+          for j < n_args do
+            cargs:push (s.term("_a" .. str j, staged.tag_of (arg_vals[j])))
+            j = j + 1
+          end
+          let rv_box = [ v = call_n(mval.fn, cargs) ]
+          s.finish_val (rv_box.v)
+          track.reads = (pc.get_read_fids) ()
+          nil
+        end)
+        let entry = [ fn = built.fn, read_fids = track.reads ]
+        a_eval_cache[skey] = entry
+        entry
+      end
+
+      fun compile_arena_eval_into(mname: str, mval, owner_pinfo, arg_vals: grow) =
+        let n_args = mval.n_args
+        let skey   = mname .. "|" .. args_sig_for arg_vals
+        if a_into_cache[skey] != nil then return a_into_cache[skey] end
+        let pnames = ["_cols", "_n", "_out"]
+        var ai = 0
+        for ai < n_args do pnames:push ("_a" .. str ai); ai = ai + 1 end
+        let track = [ reads = nil ]
+        let built = staged.build_fn([ name = "_soa_into_" .. mname, params = pnames, base_ind = 1 ], fun s do
+          let top_anc = s.anchor ()
+          let hoist   = make_arena_hoist(s, top_anc)
+          s.emit "var _row = 0"
+          s.emit "for _row < _n do"
+          s.indent ()
+          let pc = make_self_proxy(s, [
+            field_tags           = col_tags,
+            base_ind             = 2,
+            self_name            = nil,
+            allow_inline_methods = true,
+            load_expr            = fun fid do (hoist.col_var fid) .. "[_row]" end,
+            format_wb            = format_arena_wb,
+            store_lhs            = fun fid do (hoist.col_var fid) .. "[_row]" end
+          ])
+          let sup = if owner_pinfo != nil then (pc.make_super_fn)(mname, mval.kind, owner_pinfo) else nil end
+          (pc.set_super) sup
+          let cargs = grow ()
+          cargs:push (pc.proxy)
+          var j = 0
+          for j < n_args do
+            cargs:push (s.term("_a" .. str j, staged.tag_of (arg_vals[j])))
+            j = j + 1
+          end
+          let rv_box = [ v = call_n(mval.fn, cargs) ]
+          s.emit ("_out:push(" .. s.code (rv_box.v) .. ")")
+          s.emit "_row = _row + 1"
+          s.dedent ()
+          s.emit "end"
+          s.emit "_out"
+          track.reads = (pc.get_read_fids) ()
+          nil
+        end)
+        let entry = [ fn = built.fn, read_fids = track.reads ]
+        a_into_cache[skey] = entry
+        entry
       end
 
       let arena_spec = []
@@ -1245,7 +1581,7 @@ fun lbbv_object_module () =
       arena_spec["len"]     = fun self do self._n end
       arena_spec["stats"]   = fun self do [ ..a_stats ] end
       arena_spec["show"]    = fun self do
-        for pk in a_plan_order:
+        for pk in a_plan_order do
           print ("── soa plan " .. pk .. " ──")
           print (a_plan_srcs[pk])
         end
@@ -1253,19 +1589,15 @@ fun lbbv_object_module () =
       arena_spec["spawn"]   = fun (self, init) do
         if self._dirty then force_arena self end
         if init != nil then
-          let ifs = @.fields init
-          var ii = 0
-          for ii < ifs.len:
-            let nm = ifs[ii].name
-            if fidx[nm] == nil then
-              @.error ("lbbv.object.arena.spawn: unknown initial field '" .. nm .. "'")
+          for entry in @.fields init do
+            if fidx[entry.name] == nil then
+              @.error ("lbbv.object.arena.spawn: unknown initial field '" .. entry.name .. "'")
             end
-            ii = ii + 1
           end
         end
         let id = self._n
         var i = 0
-        for i < nfields:
+        for i < nfields do
           var v = fdefault[i]
           if init != nil and init[fnames[i]] != nil then v = init[fnames[i]] end
           if col_tags[i] == "dbl" and v is int then v = dbl v end
@@ -1283,13 +1615,13 @@ fun lbbv_object_module () =
         record_dep(self, id)
         cols[id]
       end
-      -- Zero-alloc stateless row-index iterator (`for i in arena: ... end`)
+      -- Zero-alloc stateless row-index iterator (`for i in arena do ... end`)
       arena_spec["@iter"] = fun self do
         if self._dirty then force_arena self end
         let n = self._n
         fun i do if i < n then i + 1, i end end, 0
       end
-      -- Multi-column zero-alloc AVX2-vectorizable iterators (`for s = 0, w, h in arena:cols("w", "h")`)
+      -- Multi-column zero-alloc AVX2-vectorizable iterators (`for w, h in arena:cols("w", "h")`)
       -- Records reactive deps on all requested columns automatically!
       arena_spec["cols"] = fun (self, fnames_in...) do
         let k = fnames_in.len
@@ -1299,9 +1631,9 @@ fun lbbv_object_module () =
         if self._dirty then force_arena self end
         let cs = grow ()
         var ci2 = 0
-        for ci2 < k:
+        for ci2 < k do
           let fnm = fnames_in[ci2]
-          let id = fidx[fnm]
+          let id  = fidx[fnm]
           if id == nil then @.error ("lbbv.object.arena.cols: unknown field '" .. fnm .. "'") end
           record_dep(self, id)
           cs:push (cols[id])
@@ -1330,9 +1662,9 @@ fun lbbv_object_module () =
         if self._dirty then force_arena self end
         let cs = grow ()
         var ci2 = 0
-        for ci2 < k:
+        for ci2 < k do
           let fnm = fnames_in[ci2]
-          let id = fidx[fnm]
+          let id  = fidx[fnm]
           if id == nil then @.error ("lbbv.object.arena.icols: unknown field '" .. fnm .. "'") end
           record_dep(self, id)
           cs:push (cols[id])
@@ -1367,197 +1699,89 @@ fun lbbv_object_module () =
         self._ver[id] = self._ver[id] + 1
         nil
       end
-      -- Call a method on a scratch row. Under an active memo frame, the row's reads are recorded in
-      -- a private frame and re-targeted to the arena, so validation flushes the arena's queued ops
-      -- (the scratch row shares `ar._ver`, so the recorded versions are already the arena's)
-      fun call_row(ar, scratch, mfn, call_args) =
-        if ACTIVE_DEPS.len == 0 then return call_n(mfn, call_args) end
-        let fr = new_dep_frame ()
-        fun tracked () =
-          ACTIVE_DEPS:push fr
-          defer ACTIVE_DEPS:pop ()
-          call_n(mfn, call_args)
-        end
-        let v = tracked ()
-        let dst = ACTIVE_DEPS[ACTIVE_DEPS.len - 1]
-        var di = 0
-        for di < fr.objs.len:
-          var o = fr.objs[di]
-          if o == scratch then o = ar end
-          add_dep(dst, o, fr.fids[di], fr.vers[di])
-          di = di + 1
-        end
-        v
-      end
+
       -- Lazy zero-buffer `@iter` over any `query` or `memo` method (`for v in arena:eval "area"`)
       meta ArenaEvalIter = def
         fun @iter self =
-          let ar = self._ar
+          let ar    = self._ar
           if ar._dirty then force_arena ar end
-          let mfn = self._mfn
+          let entry = self._entry
+          let rfn   = entry.fn
           let xargs = self._args
-          let n = ar._n
-          let row_vals = grow.val nfields
-          -- the scratch row shares the arena's column versions, so deps it records track the arena
-          let scratch  = inst_meta [ _vals = row_vals, _ver = ar._ver, _seen = grow.i32 nfields, _memos = [], _q = grow (), _q_args = grow (), _dirty = false ]
-          let call_args = grow ()
-          call_args:push scratch
-          var ai = 0
-          for ai < xargs.len do call_args:push (xargs[ai]); ai = ai + 1 end
+          let n     = ar._n
+          if ACTIVE_DEPS.len > 0 then
+            for fid in entry.read_fids do record_dep(ar, fid) end
+          end
           fun row do
             if row < n then
-              var fi2 = 0
-              for fi2 < nfields do row_vals[fi2] = cols[fi2][row]; fi2 = fi2 + 1 end
-              scratch._memos = []
-              row + 1, call_row(ar, scratch, mfn, call_args)
+              let cargs = grow ()
+              cargs:push cols
+              cargs:push row
+              for a in xargs do cargs:push a end
+              row + 1, call_n(rfn, cargs)
             end
           end, 0
         end
       end
       arena_spec["eval"] = fun (self, mname: str, args...) do
-        let mfn = inst_spec[mname]
-        if mfn == nil then @.error ("lbbv.object.arena: unknown method '" .. mname .. "'") end
-        ArenaEvalIter [ _ar = self, _mfn = mfn, _args = args ]
-      end
-      -- Run any `query` or `memo` method over every row into `out` grow
-      arena_spec["eval_into"] = fun (self, out_g: grow, mname: str, args...) do
-        if self._dirty then force_arena self end
-        let mfn = inst_spec[mname]
-        if mfn == nil then @.error ("lbbv.object.arena: unknown method '" .. mname .. "'") end
-        let row_vals = grow.val nfields
-        -- the scratch row shares the arena's column versions, so deps it records track the arena
-        let scratch  = inst_meta [ _vals = row_vals, _ver = self._ver, _seen = grow.i32 nfields, _memos = [], _q = grow (), _q_args = grow (), _dirty = false ]
-        let call_args = grow ()
-        call_args:push scratch
-        var ai = 0
-        for ai < args.len do call_args:push (args[ai]); ai = ai + 1 end
-        var row = 0
-        for row < self._n:
-          var fi2 = 0
-          for fi2 < nfields do row_vals[fi2] = cols[fi2][row]; fi2 = fi2 + 1 end
-          scratch._memos = []
-          out_g:push (call_row(self, scratch, mfn, call_args))
-          row = row + 1
+        let mval = all_methods[mname]
+        if mval == nil or not (mval is QueryMethod or mval is MemoMethod) then
+          @.error ("lbbv.object.arena: unknown query/memo method '" .. mname .. "'")
         end
-        out_g
+        if args.len != mval.n_args then
+          @.error ("lbbv.object." .. mname .. ": expected " .. str mval.n_args .. " arg(s), got " .. str args.len)
+        end
+        let entry = compile_arena_eval_row(mname, mval, owner_parent_of mname, args)
+        ArenaEvalIter [ _ar = self, _entry = entry, _args = args ]
       end
 
-      -- Attach every `lazy`, `staged`, and `proc` method from `desc` onto the arena!
-      var afi = 0
-      for afi < desc_fields.len:
-        let entry = desc_fields[afi]
-        afi = afi + 1
-        let mname = entry.name
-        let mval  = entry.val
-        if mname == "fields" or mname == "_own" then
-          nil
-        else if mval is LazySpec then
+      -- Run any `query` or `memo` method over every row into `out_g` grow
+      arena_spec["eval_into"] = fun (self, out_g: grow, mname: str, args...) do
+        if self._dirty then force_arena self end
+        let mval = all_methods[mname]
+        if mval == nil or not (mval is QueryMethod or mval is MemoMethod) then
+          @.error ("lbbv.object.arena: unknown query/memo method '" .. mname .. "'")
+        end
+        if args.len != mval.n_args then
+          @.error ("lbbv.object." .. mname .. ": expected " .. str mval.n_args .. " arg(s), got " .. str args.len)
+        end
+        let entry = compile_arena_eval_into(mname, mval, owner_parent_of mname, args)
+        if ACTIVE_DEPS.len > 0 then
+          for fid in entry.read_fids do record_dep(self, fid) end
+        end
+        let cargs = grow ()
+        cargs:push cols
+        cargs:push (self._n)
+        cargs:push out_g
+        for a in args do cargs:push a end
+        call_n(entry.fn, cargs)
+      end
+
+      -- Attach every `lazy`, `staged`, and `proc` method onto the arena!
+      for mname in b.method_order do
+        let mval = all_methods[mname]
+        if mval is LazyMethod then
+          arena_spec[mname] = make_lazy_invoker(mname, mval, owner_parent_of mname, cfg.batch, force_arena, a_stats)
+        else if mval is ProcMethod then
           let op_pinfo = owner_parent_of mname
           let n_args   = mval.n_args
-          let op_fn    = mval.fn
-          let op_hot   = mval.hot
           arena_spec[mname] = fun (self, args...) do
+            if self._dirty then force_arena self end
             if args.len != n_args then
               @.error ("lbbv.object." .. mname .. ": expected " .. str n_args .. " arg(s), got " .. str args.len)
             end
-            let arg_off = self._q_args.len
-            let atags = grow ()
-            let kb = string:new
-            kb:put mname
-            if n_args > 0 then
-              kb:put "("
-              var i = 0
-              for i < n_args:
-                if i > 0 then kb:put "," end
-                let t = tag_str (args[i])
-                atags:push t
-                kb:put t
-                self._q_args:push (args[i])
-                i = i + 1
-              end
-              kb:put ")"
-            end
-            self._q:push [
-              kind = "lazy", key = kb, fn = op_fn, mname = mname,
-              pinfo = op_pinfo, n_args = n_args, arg_off = arg_off,
-              arg_tags = atags, hot = op_hot
-            ]
-            self._dirty = true
-            if self._q.len >= cfg.batch then
-              a_stats.auto_flushes = a_stats.auto_flushes + 1
-              force_arena self
-            end
+            let pfn   = compile_arena_proc(mname, mval, op_pinfo, args)
+            let cargs = grow ()
+            cargs:push cols
+            cargs:push (self._ver)
+            cargs:push (self._n)
+            for a in args do cargs:push a end
+            call_n(pfn, cargs)
             self
           end
-        else if mval is ProcSpec then
-          let pfn = inst_spec[mname]
-          let hot_fids = resolve_hot_fids(mval.hot, "lbbv.object." .. mname)
-          arena_spec[mname] = fun (self, args...) do
-            if self._dirty then force_arena self end
-            let row_vals = grow.val nfields
-            let row_ver  = grow.i32 nfields
-            let scratch  = inst_meta [ _vals = row_vals, _ver = row_ver, _seen = grow.i32 nfields, _memos = [], _q = grow (), _q_args = grow (), _dirty = false ]
-            var row = 0
-            for row < self._n:
-              var fi2 = 0
-              for fi2 < nfields do row_vals[fi2] = cols[fi2][row]; fi2 = fi2 + 1 end
-              let call_args = grow ()
-              call_args:push scratch
-              var ai = 0
-              for ai < args.len do call_args:push (args[ai]); ai = ai + 1 end
-              call_n(pfn, call_args)
-              var hi = 0
-              for hi < hot_fids.len:
-                let fid = hot_fids[hi]
-                var wv = row_vals[fid]
-                if col_tags[fid] == "dbl" and wv is int then wv = dbl wv end
-                cols[fid][row] = wv
-                hi = hi + 1
-              end
-              row = row + 1
-            end
-            var hi = 0
-            for hi < hot_fids.len:
-              let fid = hot_fids[hi]
-              self._ver[fid] = self._ver[fid] + 1
-              hi = hi + 1
-            end
-            self
-          end
-        else if mval is @.fn then
-          let op_pinfo = owner_parent_of mname
-          arena_spec[mname] = fun (self, args...) do
-            let res = call_n(mval, args)
-            if res is StagedOp then
-              let kb = string:new
-              kb:put mname
-              var i = 0
-              for i < args.len:
-                let ak = scalar_key (args[i])
-                if ak == nil then
-                  @.error ("lbbv.object." .. mname .. ": staged arg " .. str i ..
-                           " must be a scalar (nil/bool/int/dbl/str): it is folded into the plan key; " ..
-                           "pass the scalar itself or use `lazy`")
-                end
-                kb:put ":"
-                kb:put ak
-                i = i + 1
-              end
-              self._q:push [
-                kind = "staged", key = kb, fn = res.fn, mname = mname,
-                pinfo = op_pinfo, n_args = 0, arg_off = 0, arg_tags = nil, hot = res.hot
-              ]
-              self._dirty = true
-              if self._q.len >= cfg.batch then
-                a_stats.auto_flushes = a_stats.auto_flushes + 1
-                force_arena self
-              end
-              self
-            else
-              res
-            end
-          end
-        end end end end
+        else if mval is StagedMethod then
+          arena_spec[mname] = make_staged_invoker(mname, mval, owner_parent_of mname, cfg.batch, force_arena, a_stats)
+        end end end
       end
 
       let arena_meta = meta arena_spec
@@ -1566,7 +1790,7 @@ fun lbbv_object_module () =
         _ver    = grow.i32 nfields,
         _seen   = grow.i32 nfields,
         _q      = grow (),
-        _q_args = grow (),
+        _q_args = grow.val 0,
         _dirty  = false,
         _n      = 0
       ]
@@ -1576,12 +1800,12 @@ fun lbbv_object_module () =
       fun @call(self, init) =
         let vals = grow.val nfields
         var i = 0
-        for i < nfields:
+        for i < nfields do
           vals[i] = fdefault[i]
           i = i + 1
         end
         if init != nil then
-          for entry in @.fields init:
+          for entry in @.fields init do
             let idx = fidx[entry.name]
             if idx == nil then
               @.error ("lbbv.object: unknown initial field '" .. entry.name .. "'")
@@ -1589,38 +1813,56 @@ fun lbbv_object_module () =
             vals[idx] = entry.val
           end
         end
-        inst_meta [ _vals = vals, _ver = grow.i32 nfields, _seen = grow.i32 nfields, _memos = [], _q = grow (), _q_args = grow (), _dirty = false ]
+        inst_meta [
+          _vals   = vals,
+          _ver    = grow.i32 nfields,
+          _seen   = grow.i32 nfields,
+          _memos  = [],
+          _q      = grow (),
+          _q_args = grow.val 0,
+          _dirty  = false,
+          _sig    = "",
+          _plans  = [],
+          _sig_ok = false,
+          _q_spare  = grow (),
+          _qa_spare = grow.val 0,
+          _spare_ok = true
+        ]
       end
       fun @check(self, v) =
         var m = meta.of v
-        for m != nil:
+        for m != nil do
           if m == inst_meta then return true end
           m = m._parent
         end
         false
       end
-      fun arena self      = make_arena ()
-      fun show self       = show_all self
-      fun stats self      = total_stats self
+      fun arena self = make_arena ()
+      fun show self  = show_all self
+      fun stats self = total_stats self
       fun extend(self, extra_in) =
-        let extra = if extra_in is @.fn then extra_in ObjectDsl else extra_in end
-        let merged = [ ..desc, ..extra, _own = extra ]
-        if extra.fields != nil then
-          merged.fields = [ ..desc.fields, ..extra.fields ]
-        end
-        build_object(cfg, merged, cur_info)
+        build_object(cfg, extra_in, cur_info, cname .. ".Child")
       end
     end
 
     ClassMeta [ _meta = inst_meta, _fields = fnames ]
   end
 
-  -- ── 3. Policy Vocabulary (`cap`, `fuse`, `nofuse`, `batch`, `plan_cap`) ───
-  let DEFAULT_CFG = [ cap = 6, fuse = 16, batch = 32, plan_cap = 64 ]
+  -- ── 7. Policy Vocabulary (`cap`, `fuse`, `nofuse`, `batch`, `plan_cap`) ───
+  let DEFAULT_CFG = [ cap = 128, fuse = 16, batch = 32, plan_cap = 64 ]
+
+  fun make_object_word cfg =
+    meta ObjectWord = def
+      fun @named(self, nm: str) = fun desc do build_object(cfg, desc, nil, nm) end
+      fun @call(self, desc)     = build_object(cfg, desc, nil, nil)
+    end
+    ObjectWord [ define = fun desc do build_object(cfg, desc, nil, nil) end ]
+  end
 
   fun policy_vocab cfg =
     def
-      ..ObjectDsl
+      ..TopDsl
+      object = make_object_word cfg
       cap = fun (n: int) body do
         if n < 1 then @.error "lbbv.object.cap: at least 1 version per pc" end
         body (policy_vocab [ ..cfg, cap = n ])
@@ -1635,17 +1877,18 @@ fun lbbv_object_module () =
         if n < 0 then @.error "lbbv.object.plan_cap: must be >= 0" end
         body (policy_vocab [ ..cfg, plan_cap = n ])
       end
-      define   = fun desc do build_object(cfg, desc, nil) end
+      define   = fun desc do build_object(cfg, desc, nil, nil) end
     end
   end
 
   fun make_entry cfg =
-    let pv = policy_vocab cfg
     meta ObjectEntry = def
-      fun @call(self, desc) = build_object(cfg, desc, nil)
+      fun @named(self, nm: str) = fun desc do build_object(cfg, desc, nil, nm) end
+      fun @call(self, desc)     = build_object(cfg, desc, nil, nil)
     end
+    let pv = policy_vocab cfg
     ObjectEntry [
-      ..ObjectDsl,
+      ..TopDsl,
       cap       = pv.cap,
       fuse      = pv.fuse,
       nofuse    = pv.nofuse,

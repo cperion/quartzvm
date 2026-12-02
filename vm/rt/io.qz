@@ -1,11 +1,16 @@
--- vm/rt/io.qz — `@.io`, `@.fs`, `@.sys`, `@.iter`/`@.iter_next`, `Result` union, `string` methods & `File` streams
+-- vm/rt/io.qz — L0 `@core` OS/Byte/File Leaves, `@.iter`/`@.iter_next`, and Direct Primitives
 --
--- Fallible OS primitives return native `Result` (`@io.Result`: `Ok v` / `Err msg`).
--- Low-arity multi-arg APIs support curried Quartz calls (`@io.open path "r"`, `s:sub start len`, `b:slice src off len`).
--- Subprocess support: `@io.popen cmd mode` (streaming `File`) and `@io.exec cmd` (`Ok [ out, code ]`).
+-- Every `@core.<area>.<name>` function is a fixed-arity C leaf registered from `vm/spec/core_spec.qz`.
+-- Fallible leaves return flat primitives plus a boolean status via `g_vm.nrets`:
+--   * `(true, v)` / `(false, err_str)` (`nrets = 2`)
+--   * `@core.io.exec`: `(true, out_str, exit_code)` (`nrets = 3`) / `(false, err_str)`
+--   * `@core.fs.stat`: `(true, size, kind_str, mtime)` (`nrets = 4`) / `(false, err_str)`
+-- All `Result` types/methods, curried surfaces, record wrappers, and `File` stream iterators live in
+-- `vm/prelude/prelude.qz` so PE and the LBBV JIT inline and virtualize (`VK_OBJ`, `VK_CLO`, `VK_LIST`) them.
 
 import lib.c
 import vm.spec.abi
+import vm.spec.core_spec
 import vm.kit.c_kit
 
 c.unit io_mod = do
@@ -44,46 +49,20 @@ c.unit io_mod = do
   let strerror = ext_fn("strerror", fun (int): cstr)
   let fgetc    = ext_fn("fgetc",    fun (ptr FILE): int)
   let ferror   = ext_fn("ferror",   fun (ptr FILE): int)
-  let feof     = ext_fn("feof",     fun (ptr FILE): int)
 
   let errno_v    = ext_var("errno", int)
   let SEEK_CUR_V = lit(int, "SEEK_CUR")
   let F_OK_V     = lit(int, "F_OK")
   let EOF_V      = lit(int, "EOF")
 
-  -- A File is its own iterator: `lines` / `chunks n` / `bytes` set the mode (and chunk size) of its next `@iter`,
-  -- which takes it and resets to lines. A file has one read position, so a mode per file loses nothing.
-  struct VmFile = [ fp = ptr FILE, flags = u32, chunk = u32 ]
-  define FILE_OWNED       = lit(u32, "1u")
-  define FILE_PIPE        = lit(u32, "2u")
-  define FILE_ITER_CHUNKS = lit(u32, "4u")
-  define FILE_ITER_BYTES  = lit(u32, "8u")
-  define FILE_ITER_MASK   = lit(u32, "12u")
+  struct VmFile = [ fp = ptr FILE, flags = u32 ]
+  define FILE_OWNED = lit(u32, "1u")
+  define FILE_PIPE  = lit(u32, "2u")
 
   var int g_script_argc = 0
   var (ptr (ptr char)) g_script_argv = null
   var u64 io_write_seq = 0
-
-  var (ptr ObjTable)   g_file_meta          = null
-  var (ptr ObjClosure) g_file_line_step_clo = null
-  var (ptr ObjClosure) g_file_chunk_step_clo = null
-  var (ptr ObjClosure) g_file_byte_step_clo = null
-
-  var (ptr ObjTable)   g_result_union       = null
-  var (ptr ObjTable)   g_ok_meta            = null
-  var (ptr ObjTable)   g_err_meta           = null
-  var (ptr ObjTable)   g_ok_ctor_meta       = null
-  var (ptr ObjTable)   g_err_ctor_meta      = null
-
-  var (ptr ObjClosure) g_io_open_clo        = null
-  var (ptr ObjClosure) g_io_popen_clo       = null
-  var (ptr ObjClosure) g_io_write_file_clo  = null
-  var (ptr ObjClosure) g_fs_rename_clo      = null
-  var (ptr ObjClosure) g_str_replace_clo    = null
-  var (ptr ObjClosure) g_str_slice_clo      = null
-  var (ptr ObjClosure) g_str_sub_clo        = null
-  var (ptr ObjClosure) g_str_find_from_clo  = null
-  var (ptr ObjClosure) g_file_seek_from_clo = null
+  var (ptr ObjTable) g_file_meta = null
 
   -- C macro / helper wrappers
   fun s_isreg m      = c.within do raw.expr(bool, "S_ISREG(" .. m._c .. ")") end
@@ -137,254 +116,26 @@ c.unit io_mod = do
     st
   end
 
-  static fun mk_result(v: Val, m: ptr ObjTable, r: ptr GcRoots): Val =
-    var (arr Val 2) rv = [ V_NIL, v ]
-    var GcRoots rg = [ regs = rv, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
-    if r != null then
-      with_root (ref rg):
-        let tbl = table_new_unrooted ()
-        rv[0] = mk_ptr tbl
-        table_set_raw(ref (rv[0]), SYM_META, mk_ptr m, r)
-        table_set_raw(ref (rv[0]), FSYM_FIELD0, rv[1], r)
-      end
-    else
-      let tbl = table_new_unrooted ()
-      rv[0] = mk_ptr tbl
-      table_set_raw(ref (rv[0]), SYM_META, mk_ptr m, null)
-      table_set_raw(ref (rv[0]), FSYM_FIELD0, rv[1], null)
-    end
-    rv[0]
+  static fun ok_leaf(v: Val): Val =
+    g_vm.rets[1] = v
+    g_vm.nrets = u32 2
+    V_TRUE
   end
 
-  static fun ret_ok(v: Val, r: ptr GcRoots): Val =
-    mk_result(v, g_ok_meta, r)
+  static fun err_val_leaf(ev: Val): Val =
+    g_vm.rets[1] = ev
+    g_vm.nrets = u32 2
+    V_FALSE
   end
 
-  static fun ret_err_msg(msg: cstr, r: ptr GcRoots): Val =
-    let e = grow_from_str(msg, u32 (strlen msg), r)
-    mk_result(mk_ptr e, g_err_meta, r)
+  static fun err_msg_leaf(msg: cstr, r: ptr GcRoots): Val =
+    err_val_leaf(mk_ptr (grow_from_str(msg, u32 (strlen msg), r)))
   end
 
-  static fun ret_errno(what: cstr, code: int, r: ptr GcRoots): Val =
+  static fun err_errno_leaf(what: cstr, code: int, r: ptr GcRoots): Val =
     var (arr char 256) ebuf = undef
     snprintf(ebuf, sizeof ebuf, "%s: %s", what, strerror code)
-    ret_err_msg(ebuf, r)
-  end
-
-  static fun result_val(res: Val): Val =
-    table_get(as_ptr ObjTable res, FSYM_FIELD0)
-  end
-
-  static fun result_dispatch(self: Val, hval: Val, sym_tag: u32, tag_name: cstr, r: ptr GcRoots): Val =
-    if not (is_obj hval OBJ_TABLE) then vm_error "Result switch expects a handler table" end
-    let h = as_ptr ObjTable hval
-    let fn = table_get(h, sym_tag)
-    if fn != V_NIL then
-      if is_obj fn OBJ_CLOSURE then
-        let clo = as_ptr ObjClosure fn
-        let q = (ptr Proto) (clo.proto)
-        if q.nargs == 0 then return vm_call_closure(clo, null, 0, r) end
-        if q.nargs == 1 then
-          var Val v0 = result_val self
-          return vm_call_closure(clo, ref v0, 1, r)
-        end
-        vm_error("Result switch handler '%s' must take 0 or 1 argument", tag_name)
-      end
-      return fn
-    end
-    let under = table_get(h, FSYM_UNDERSCORE)
-    if under != V_NIL then
-      if is_obj under OBJ_CLOSURE then
-        let clo = as_ptr ObjClosure under
-        let q = (ptr Proto) (clo.proto)
-        if q.nargs == 0 then return vm_call_closure(clo, null, 0, r) end
-        if q.nargs == 1 then
-          var Val sv = self
-          return vm_call_closure(clo, ref sv, 1, r)
-        end
-        vm_error "Result fallback handler '_' must take 0 or 1 argument"
-      end
-      return under
-    end
-    vm_error("Result switch: missing handler for '%s'", tag_name)
-    V_NIL
-  end
-
-  static fun result_ok_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    result_dispatch(a[0], a[1], FSYM_OK, "Ok", r)
-  end
-
-  static fun result_err_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    result_dispatch(a[0], a[1], FSYM_ERR, "Err", r)
-  end
-
-  static fun result_str_impl(res: Val, pfx: cstr, r: ptr GcRoots): Val =
-    let s0 = grow_from_str(pfx, u32 (strlen pfx), r)
-    var Val out = mk_ptr s0
-    with_val_root out r (fun ov do
-      var Val tmp = grow_concat_raw(ov, vm_to_str(result_val res, r), r)
-      with_val_root tmp r (fun tv do
-        tmp = grow_concat_raw(tv, mk_ptr (grow_from_str(")", 1, r)), r)
-      end)
-      out = tmp
-    end)
-    out
-  end
-
-  static fun result_ok_at_str(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    result_str_impl(a[0], "Ok(", r)
-  end
-
-  static fun result_err_at_str(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    result_str_impl(a[0], "Err(", r)
-  end
-
-  static fun result_at_eq(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    if not (is_obj (a[0]) OBJ_TABLE) or not (is_obj (a[1]) OBJ_TABLE) then return V_FALSE end
-    let ta = as_ptr ObjTable (a[0]); let tb = as_ptr ObjTable (a[1])
-    let ma = shape_meta (ta.h.aux); let mb = shape_meta (tb.h.aux)
-    if ma == null or ma != mb then return V_FALSE end
-    if ma != g_ok_meta and ma != g_err_meta then return V_FALSE end
-    let sym0 = FSYM_FIELD0
-    mk_bool (vm_vals_eq(table_get(ta, sym0), table_get(tb, sym0), r) != 0)
-  end
-
-  static fun result_variant_check(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    if not (is_obj (a[0]) OBJ_TABLE) or not (is_obj (a[1]) OBJ_TABLE) then return V_FALSE end
-    let im = table_get(as_ptr ObjTable (a[0]), FSYM_INST_META)
-    let vm = shape_meta ((as_ptr ObjTable (a[1])).h.aux)
-    mk_bool (vm != null and mk_ptr vm == im)
-  end
-
-  static fun result_ok_ctor_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    mk_result(a[1], g_ok_meta, r)
-  end
-
-  static fun result_err_ctor_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    if not (is_str (a[1])) then vm_error "Err: expected str message" end
-    mk_result(a[1], g_err_meta, r)
-  end
-
-  static fun result_ok_unwrap(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    result_val (a[0])
-  end
-
-  static fun result_ok_unwrap_or(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    result_val (a[0])
-  end
-
-  static fun result_ok_expect(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    result_val (a[0])
-  end
-
-  static fun result_ok_is_ok(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)a; (void)n; (void)r;"
-    V_TRUE
-  end
-
-  static fun result_ok_is_err(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)a; (void)n; (void)r;"
-    V_FALSE
-  end
-
-  static fun result_ok_ok(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    result_val (a[0])
-  end
-
-  static fun result_ok_err(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)a; (void)n; (void)r;"
-    V_NIL
-  end
-
-  static fun result_ok_map(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    if not (is_obj (a[1]) OBJ_CLOSURE) then vm_error "Result:map: expected function" end
-    var Val v0 = result_val (a[0])
-    let mapped = vm_call_closure(as_ptr ObjClosure (a[1]), ref v0, 1, r)
-    mk_result(mapped, g_ok_meta, r)
-  end
-
-  static fun result_ok_and_then(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    if not (is_obj (a[1]) OBJ_CLOSURE) then vm_error "Result:and_then: expected function" end
-    var Val v0 = result_val (a[0])
-    vm_call_closure(as_ptr ObjClosure (a[1]), ref v0, 1, r)
-  end
-
-  static fun result_err_unwrap(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    let ev = result_val (a[0])
-    if is_str ev then
-      let eg = as_ptr ObjGrow ev
-      vm_error("%.*s", int (eg.len), cstr (eg.data))
-    else
-      var (arr char 128) buf = undef
-      vm_format(ev, buf, sizeof buf)
-      vm_error("%s", buf)
-    end
-    V_NIL
-  end
-
-  static fun result_err_unwrap_or(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    a[1]
-  end
-
-  static fun result_err_expect(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    let pg = as_u8_grow(a[1], "Err:expect", r)
-    let ev = result_val (a[0])
-    if is_str ev then
-      let eg = as_ptr ObjGrow ev
-      vm_error("%.*s: %.*s", int (pg.len), cstr (pg.data), int (eg.len), cstr (eg.data))
-    else
-      var (arr char 128) buf = undef
-      vm_format(ev, buf, sizeof buf)
-      vm_error("%.*s: %s", int (pg.len), cstr (pg.data), buf)
-    end
-    V_NIL
-  end
-
-  static fun result_err_is_ok(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)a; (void)n; (void)r;"
-    V_FALSE
-  end
-
-  static fun result_err_is_err(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)a; (void)n; (void)r;"
-    V_TRUE
-  end
-
-  static fun result_err_ok(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)a; (void)n; (void)r;"
-    V_NIL
-  end
-
-  static fun result_err_err(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    result_val (a[0])
-  end
-
-  static fun result_err_map(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    a[0]
-  end
-
-  static fun result_err_and_then(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    a[0]
+    err_msg_leaf(ebuf, r)
   end
 
   fun with_cstr g body = c.within do
@@ -443,7 +194,7 @@ c.unit io_mod = do
   end
 
   -- ==========================================================================
-  -- String & Byte-Buffer Methods (`g_string_meta` / `string`)
+  -- String & Byte-Buffer Leaves & Direct Primitives
   -- ==========================================================================
   static fun fallback_str_method(mname: cstr, a: ptr Val, n: int, r: ptr GcRoots): Val =
     var Val out = V_NIL
@@ -509,7 +260,7 @@ c.unit io_mod = do
   end
 
   static fun string_slice_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n != 4 then vm_error "string:slice: expected 3 arguments (src, off, len)" end
+    raw.stmt "(void)n;"
     let dst = as_u8_grow(a[0], "string:slice", r)
     let src = as_u8_grow(a[1], "string:slice", r)
     let off = as_i64_arg (a[2]); let len = as_i64_arg (a[3])
@@ -531,8 +282,11 @@ c.unit io_mod = do
     a[0]
   end
 
-  static fun str_find_impl(hay: ptr ObjGrow, ndl: ptr ObjGrow, st_in: i32): Val =
-    var i32 st = st_in
+  static fun string_find_from_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let hay = as_u8_grow(a[0], "string:find_from", r)
+    let ndl = as_u8_grow(a[2], "string:find_from", r)
+    var i32 st = i32 (as_i64_arg (a[1]))
     if st < 0 then st = 0 end
     if u32 st > hay.len then return mk_int (-1) end
     if ndl.len == 0 then return mk_int st end
@@ -546,20 +300,13 @@ c.unit io_mod = do
     mk_int (-1)
   end
 
-  static fun string_find_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n < 2 or n > 3 then vm_error "string:find: expected 1 or 2 arguments (pat[, start])" end
-    let hay = as_u8_grow(a[0], "string:find", r)
-    let ndl = as_u8_grow(a[1], "string:find", r)
-    let st = select(n == 3 and is_int (a[2]), as_int (a[2]), i32 0)
-    str_find_impl(hay, ndl, st)
-  end
-
-  static fun string_find_from_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n != 3 then vm_error "string:find_from: expected 2 arguments (start, pat)" end
-    let hay = as_u8_grow(a[0], "string:find_from", r)
-    let ndl = as_u8_grow(a[2], "string:find_from", r)
-    let st = i32 (as_i64_arg (a[1]))
-    str_find_impl(hay, ndl, st)
+  static fun string_eq_at_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let s   = as_u8_grow(a[0], "string:eq_at", r)
+    let pat = as_u8_grow(a[2], "string:eq_at", r)
+    let off = as_i64_arg (a[1])
+    if off < 0 or u64 off + u64 (pat.len) > u64 (s.len) then return V_FALSE end
+    mk_bool (pat.len == 0 or memcmp((ptr u8) (s.data) + off, pat.data, usize (pat.len)) == 0)
   end
 
   static fun string_sub_on(dst: int, a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -589,12 +336,8 @@ c.unit io_mod = do
     mk_ptr (grow_from_str_on(dst, cstr (s.data) + st, u32 (i64 (s.len) - st), r))
   end
 
-  static fun string_tail_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    string_tail_on(0, a, n, r)
-  end
-
   static fun string_replace_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n != 3 then vm_error "string:replace: expected 2 arguments (pat, rep)" end
+    raw.stmt "(void)n;"
     let s   = as_u8_grow(a[0], "string:replace", r)
     let pat = as_u8_grow(a[1], "string:replace", r)
     let rep = as_u8_grow(a[2], "string:replace", r)
@@ -677,22 +420,6 @@ c.unit io_mod = do
     end
   end
 
-  static fun string_starts_with_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    let s   = as_u8_grow(a[0], "string:starts_with", r)
-    let pfx = as_u8_grow(a[1], "string:starts_with", r)
-    if pfx.len > s.len then return V_FALSE end
-    mk_bool (pfx.len == 0 or memcmp(s.data, pfx.data, usize (pfx.len)) == 0)
-  end
-
-  static fun string_ends_with_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    let s   = as_u8_grow(a[0], "string:ends_with", r)
-    let sfx = as_u8_grow(a[1], "string:ends_with", r)
-    if sfx.len > s.len then return V_FALSE end
-    mk_bool (sfx.len == 0 or memcmp((ptr u8) (s.data) + (s.len - sfx.len), sfx.data, usize (sfx.len)) == 0)
-  end
-
   static fun string_to_int_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     if is_int (a[0]) then return a[0] end
@@ -763,14 +490,13 @@ c.unit io_mod = do
   end
 
   -- ==========================================================================
-  -- `File` Handles & Streams (`g_file_meta`)
+  -- `File` Handles & L0 Stream Leaves (`g_file_meta`)
   -- ==========================================================================
   fun mk_file_handle(fp, flags, r) = c.within do
     let g = grow_new(u8 GK_RAW, u32 (sizeof VmFile), g_file_meta, r)
     let vf = (ptr VmFile) (g.data)
     vf.fp = fp
     vf.flags = flags
-    vf.chunk = 0
     g
   end
 
@@ -815,8 +541,7 @@ c.unit io_mod = do
     1
   end
 
-  -- getline's buffer, reused by every line read on this thread: a line is copied into its string at once. One past
-  -- 1 MB (a huge line) is released after use rather than kept.
+  -- getline's buffer, reused by every line read on this thread; released after huge (> 1 MB) lines.
   tls var (ptr char) t_line_buf = null
   tls var usize t_line_cap = 0
 
@@ -844,46 +569,43 @@ c.unit io_mod = do
   end
 
   static fun file_read_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n < 1 or n > 2 then vm_error "File:read: expected 0 or 1 argument ([bytes])" end
+    raw.stmt "(void)n;"
     let vf = as_file(a[0], "File:read")
-    if vf.fp == null then return ret_err_msg("File:read: file is closed", r) end
-    var i64 want = 65536
-    if n == 2 then
-      if not (is_int (a[1])) then vm_error "File:read: expected int byte count" end
-      want = i64 (as_int (a[1]))
-      if want < 0 then return ret_err_msg("File:read: negative byte count", r) end
-    end
+    if not (is_int (a[1])) then vm_error "File:read: expected int byte count" end
+    if vf.fp == null then return err_msg_leaf("File:read: file is closed", r) end
+    let want = i64 (as_int (a[1]))
+    if want < 0 then return err_msg_leaf("File:read: negative byte count", r) end
     let g = grow_new(u8 GK_U8, u32 want, g_string_meta, r)
     if want > 0 then
       let got = fread(g.data, 1, usize want, vf.fp)
-      if got == 0 and ferror (vf.fp) != 0 then return ret_errno("File:read", errno_v, r) end
+      if got == 0 and ferror (vf.fp) != 0 then return err_errno_leaf("File:read", errno_v, r) end
       g.len = u32 got
       ((ptr u8) (g.data))[g.len] = 0
     end
-    ret_ok(mk_ptr g, r)
+    ok_leaf(mk_ptr g)
   end
 
   static fun file_read_line_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let vf = as_file(a[0], "File:read_line")
-    if vf.fp == null then return ret_err_msg("File:read_line: file is closed", r) end
+    if vf.fp == null then return err_msg_leaf("File:read_line: file is closed", r) end
     var Val lv = V_NIL
     var int ec = 0
     let st = read_stream_line(vf.fp, r, ref lv, ref ec)
-    if st < 0 then return ret_errno("File:read_line", ec, r) end
-    if st == 0 then return ret_ok(V_NIL, r) end
-    ret_ok(lv, r)
+    if st < 0 then return err_errno_leaf("File:read_line", ec, r) end
+    if st == 0 then return ok_leaf V_NIL end
+    ok_leaf lv
   end
 
   static fun file_read_all_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let vf = as_file(a[0], "File:read_all")
-    if vf.fp == null then return ret_err_msg("File:read_all: file is closed", r) end
+    if vf.fp == null then return err_msg_leaf("File:read_all: file is closed", r) end
     var Val ov = V_NIL
     var Val ev = V_NIL
     let ok = read_stream_all(vf.fp, "File:read_all", r, ref ov, ref ev)
-    if ok == 0 then return mk_result(ev, g_err_meta, r) end
-    ret_ok(ov, r)
+    if ok == 0 then return err_val_leaf ev end
+    ok_leaf ov
   end
 
   static fun write_bytes(fp: ptr FILE, data: ptr (const void), len: u32): int =
@@ -894,34 +616,38 @@ c.unit io_mod = do
   static fun file_write_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let vf = as_file(a[0], "File:write")
-    if vf.fp == null then return ret_err_msg("File:write: file is closed", r) end
+    if vf.fp == null then return err_msg_leaf("File:write: file is closed", r) end
     let s = as_u8_grow(a[1], "File:write", r)
-    if write_bytes(vf.fp, s.data, s.len) == 0 then return ret_errno("File:write", errno_v, r) end
-    ret_ok(mk_int (i32 (s.len)), r)
+    if write_bytes(vf.fp, s.data, s.len) == 0 then return err_errno_leaf("File:write", errno_v, r) end
+    ok_leaf(mk_int (i32 (s.len)))
   end
 
   static fun file_writeln_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let vf = as_file(a[0], "File:writeln")
-    if vf.fp == null then return ret_err_msg("File:writeln: file is closed", r) end
+    if vf.fp == null then return err_msg_leaf("File:writeln: file is closed", r) end
     let s = as_u8_grow(a[1], "File:writeln", r)
     if write_bytes(vf.fp, s.data, s.len) == 0 or fputc(10, vf.fp) == EOF_V then
-      return ret_errno("File:writeln", errno_v, r)
+      return err_errno_leaf("File:writeln", errno_v, r)
     end
-    ret_ok(mk_int (i32 (s.len) + 1), r)
+    ok_leaf(mk_int (i32 (s.len) + 1))
   end
 
   static fun file_flush_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let vf = as_file(a[0], "File:flush")
-    if vf.fp == null then return ret_err_msg("File:flush: file is closed", r) end
-    if fflush (vf.fp) != 0 then return ret_errno("File:flush", errno_v, r) end
-    ret_ok(V_NIL, r)
+    if vf.fp == null then return err_msg_leaf("File:flush: file is closed", r) end
+    if fflush (vf.fp) != 0 then return err_errno_leaf("File:flush", errno_v, r) end
+    ok_leaf V_NIL
   end
 
-  static fun file_seek_impl(vf: ptr VmFile, off: i64, has_w: int, wv: Val, r: ptr GcRoots): Val =
+  static fun file_seek_from_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let vf = as_file(a[0], "File:seek")
+    if vf.fp == null then return err_msg_leaf("File:seek: file is closed", r) end
+    let wv = a[1]
     var int w = SEEK_SET
-    if has_w != 0 then
+    if wv != V_NIL then
       if is_int wv then
         w = as_int wv
       else
@@ -929,46 +655,33 @@ c.unit io_mod = do
         if wg.len == 3 and memcmp(wg.data, "set", 3) == 0 then w = SEEK_SET
         else if wg.len == 3 and memcmp(wg.data, "cur", 3) == 0 then w = SEEK_CUR_V
         else if wg.len == 3 and memcmp(wg.data, "end", 3) == 0 then w = SEEK_END
-        else return ret_err_msg("File:seek: expected whence 'set', 'cur', or 'end'", r) end end end
+        else return err_msg_leaf("File:seek: expected whence 'set', 'cur', or 'end'", r) end end end
       end
     end
-    if fseeko(vf.fp, off, w) != 0 then return ret_errno("File:seek", errno_v, r) end
+    let off = as_i64_arg (a[2])
+    if fseeko(vf.fp, off, w) != 0 then return err_errno_leaf("File:seek", errno_v, r) end
     let pos = ftello (vf.fp)
-    if pos < 0 then return ret_errno("File:seek", errno_v, r) end
-    ret_ok(select(pos <= i64 INT32_MAX and pos >= i64 INT32_MIN, mk_int (i32 pos), val_mkdbl (f64 pos)), r)
-  end
-
-  static fun file_seek_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n < 2 or n > 3 then vm_error "File:seek: expected 1 or 2 arguments (offset[, whence])" end
-    let vf = as_file(a[0], "File:seek")
-    if vf.fp == null then return ret_err_msg("File:seek: file is closed", r) end
-    file_seek_impl(vf, as_i64_arg (a[1]), select(n == 3, 1, 0), select(n == 3, a[2], V_NIL), r)
-  end
-
-  static fun file_seek_from_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n != 3 then vm_error "File:seek_from: expected 2 arguments (whence, offset)" end
-    let vf = as_file(a[0], "File:seek_from")
-    if vf.fp == null then return ret_err_msg("File:seek_from: file is closed", r) end
-    file_seek_impl(vf, as_i64_arg (a[2]), 1, a[1], r)
+    if pos < 0 then return err_errno_leaf("File:seek", errno_v, r) end
+    ok_leaf(select(pos <= i64 INT32_MAX and pos >= i64 INT32_MIN, mk_int (i32 pos), val_mkdbl (f64 pos)))
   end
 
   static fun file_close_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let vf = as_file(a[0], "File:close")
-    if vf.fp == null then return ret_ok(V_NIL, r) end
+    if vf.fp == null then return ok_leaf V_NIL end
     if (vf.flags & FILE_OWNED) == 0 then
       fflush (vf.fp)
-      return ret_ok(V_NIL, r)
+      return ok_leaf V_NIL
     end
     let fp = vf.fp
     vf.fp = null
     if (vf.flags & FILE_PIPE) != 0 then
       let st = pclose fp
-      if st < 0 then return ret_errno("File:close", errno_v, r) end
-      return ret_ok(mk_int (decode_wait_status st), r)
+      if st < 0 then return err_errno_leaf("File:close", errno_v, r) end
+      return ok_leaf(mk_int (decode_wait_status st))
     end
-    if fclose fp != 0 then return ret_errno("File:close", errno_v, r) end
-    ret_ok(V_NIL, r)
+    if fclose fp != 0 then return err_errno_leaf("File:close", errno_v, r) end
+    ok_leaf V_NIL
   end
 
   static fun file_is_open_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -986,101 +699,55 @@ c.unit io_mod = do
     mk_ptr (grow_from_str(msg, u32 (strlen msg), r))
   end
 
-  static fun file_at_iter_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    let vf = as_file(a[0], "File:@iter")
-    let mode = vf.flags & FILE_ITER_MASK
-    vf.flags = vf.flags & ~FILE_ITER_MASK
-    g_vm.rets[1] = a[0]
-    g_vm.nrets = 2
-    mk_ptr (select(mode == FILE_ITER_CHUNKS, g_file_chunk_step_clo,
-            select(mode == FILE_ITER_BYTES, g_file_byte_step_clo, g_file_line_step_clo)))
-  end
-
-  static fun file_lines_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    let vf = as_file(a[0], "File:lines")
-    vf.flags = vf.flags & ~FILE_ITER_MASK
-    a[0]
-  end
-
-  static fun file_chunks_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n < 1 or n > 2 then vm_error "File:chunks: expected 0 or 1 argument ([chunk_size])" end
-    raw.stmt "(void)r;"
-    let vf = as_file(a[0], "File:chunks")
-    var i32 sz = 65536
-    if n == 2 then
-      if not (is_int (a[1])) or as_int (a[1]) <= 0 then vm_error "File:chunks: expected positive int size" end
-      sz = as_int (a[1])
-    end
-    vf.flags = (vf.flags & ~FILE_ITER_MASK) | FILE_ITER_CHUNKS
-    vf.chunk = u32 sz
-    a[0]
-  end
-
-  static fun file_bytes_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n; (void)r;"
-    let vf = as_file(a[0], "File:bytes")
-    vf.flags = (vf.flags & ~FILE_ITER_MASK) | FILE_ITER_BYTES
-    a[0]
-  end
-
-  static fun file_line_step_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  static fun file_next_line_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
-    let vf = as_file(a[0], "File:@iter")
-    if vf.fp == null then g_vm.nrets = 0; return V_NIL end
+    let vf = as_file(a[0], "File:lines")
+    if vf.fp == null then return V_NIL end
     var Val lv = V_NIL
     var int ec = 0
     let st = read_stream_line(vf.fp, r, ref lv, ref ec)
     if st < 0 then vm_error("File line stream: %s", strerror ec) end
-    if st == 0 then g_vm.nrets = 0; return V_NIL end
-    g_vm.rets[1] = lv
-    g_vm.nrets = 2
-    a[0]
+    if st == 0 then return V_NIL end
+    lv
   end
 
-  static fun file_chunk_step_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  static fun file_next_chunk_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let vf = as_file(a[0], "File:chunks")
-    if vf.fp == null then g_vm.nrets = 0; return V_NIL end
-    let want = vf.chunk
+    if not (is_int (a[1])) or as_int (a[1]) <= 0 then vm_error "File:chunks: expected positive int size" end
+    if vf.fp == null then return V_NIL end
+    let want = u32 (as_int (a[1]))
     let g = grow_new(u8 GK_U8, want, g_string_meta, r)
     let got = fread(g.data, 1, usize want, vf.fp)
     if got == 0 then
       if ferror (vf.fp) != 0 then vm_error("File chunk stream: %s", strerror errno_v) end
-      g_vm.nrets = 0
       return V_NIL
     end
     g.len = u32 got
     ((ptr u8) (g.data))[g.len] = 0
-    g_vm.rets[1] = mk_ptr g
-    g_vm.nrets = 2
-    a[0]
+    mk_ptr g
   end
 
-  static fun file_byte_step_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  static fun file_next_byte_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)r;"
     let vf = as_file(a[0], "File:bytes")
-    if vf.fp == null then g_vm.nrets = 0; return V_NIL end
+    if vf.fp == null then return V_NIL end
     let ch = fgetc (vf.fp)
     if is_eof_ch ch then
       if ferror (vf.fp) != 0 then vm_error("File byte stream: %s", strerror errno_v) end
-      g_vm.nrets = 0
       return V_NIL
     end
-    g_vm.rets[1] = mk_int ch
-    g_vm.nrets = 2
-    a[0]
+    mk_int ch
   end
 
   -- ==========================================================================
-  -- `@.io` File, Pipe & Process Primitives
+  -- `@.io` File, Pipe & Process Leaves
   -- ==========================================================================
   static fun io_open_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n != 2 then vm_error "@io.open: expected 2 arguments (path, mode)" end
+    raw.stmt "(void)n;"
     let p = as_u8_grow(a[0], "@io.open", r)
     let m = as_u8_grow(a[1], "@io.open", r)
-    if has_nul p or has_nul m then return ret_err_msg("@io.open: argument contains NUL byte", r) end
+    if has_nul p or has_nul m then return err_msg_leaf("@io.open: argument contains NUL byte", r) end
     var (ptr FILE) fp = null
     var int ec = 0
     with_cstr p (fun pc do
@@ -1089,15 +756,15 @@ c.unit io_mod = do
         if fp == null then ec = errno_v end
       end)
     end)
-    if fp == null then return ret_errno("@io.open", ec, r) end
-    ret_ok(mk_ptr (mk_file_handle(fp, FILE_OWNED, r)), r)
+    if fp == null then return err_errno_leaf("@io.open", ec, r) end
+    ok_leaf(mk_ptr (mk_file_handle(fp, FILE_OWNED, r)))
   end
 
   static fun io_popen_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n != 2 then vm_error "@io.popen: expected 2 arguments (cmd, mode)" end
+    raw.stmt "(void)n;"
     let cmd = as_u8_grow(a[0], "@io.popen", r)
     let m   = as_u8_grow(a[1], "@io.popen", r)
-    if has_nul cmd or has_nul m then return ret_err_msg("@io.popen: argument contains NUL byte", r) end
+    if has_nul cmd or has_nul m then return err_msg_leaf("@io.popen: argument contains NUL byte", r) end
     var (ptr FILE) fp = null
     var int ec = 0
     with_cstr cmd (fun cc do
@@ -1106,50 +773,37 @@ c.unit io_mod = do
         if fp == null then ec = errno_v end
       end)
     end)
-    if fp == null then return ret_errno("@io.popen", ec, r) end
-    ret_ok(mk_ptr (mk_file_handle(fp, FILE_OWNED | FILE_PIPE, r)), r)
+    if fp == null then return err_errno_leaf("@io.popen", ec, r) end
+    ok_leaf(mk_ptr (mk_file_handle(fp, FILE_OWNED | FILE_PIPE, r)))
   end
 
   static fun io_exec_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let cmd = as_u8_grow(a[0], "@io.exec", r)
-    if has_nul cmd then return ret_err_msg("@io.exec: command contains NUL byte", r) end
+    if has_nul cmd then return err_msg_leaf("@io.exec: command contains NUL byte", r) end
     var (ptr FILE) fp = null
     var int ec = 0
     with_cstr cmd (fun cc do
       fp = popen(cc, "r")
       if fp == null then ec = errno_v end
     end)
-    if fp == null then return ret_errno("@io.exec", ec, r) end
+    if fp == null then return err_errno_leaf("@io.exec", ec, r) end
     var Val ov = V_NIL
     var Val ev = V_NIL
     let ok = read_stream_all(fp, "@io.exec", r, ref ov, ref ev)
     let wst = pclose fp
-    if ok == 0 then return mk_result(ev, g_err_meta, r) end
-    if wst < 0 then return ret_errno("@io.exec pclose", errno_v, r) end
-    let code = decode_wait_status wst
-    var (arr Val 2) rv = [ V_NIL, ov ]
-    var GcRoots rg = [ regs = rv, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
-    if r != null then
-      with_root (ref rg):
-        let tbl = table_new_unrooted ()
-        rv[0] = mk_ptr tbl
-        table_set_raw(ref (rv[0]), FSYM_OUT, rv[1], r)
-        table_set_raw(ref (rv[0]), FSYM_CODE, mk_int code, r)
-      end
-    else
-      let tbl = table_new_unrooted ()
-      rv[0] = mk_ptr tbl
-      table_set_raw(ref (rv[0]), FSYM_OUT, rv[1], null)
-      table_set_raw(ref (rv[0]), FSYM_CODE, mk_int code, null)
-    end
-    ret_ok(rv[0], r)
+    if ok == 0 then return err_val_leaf ev end
+    if wst < 0 then return err_errno_leaf("@io.exec pclose", errno_v, r) end
+    g_vm.rets[1] = ov
+    g_vm.rets[2] = mk_int (decode_wait_status wst)
+    g_vm.nrets = u32 3
+    V_TRUE
   end
 
   static fun io_read_file_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let p = as_u8_grow(a[0], "@io.read_file", r)
-    if has_nul p then return ret_err_msg("@io.read_file: path contains NUL byte", r) end
+    if has_nul p then return err_msg_leaf("@io.read_file: path contains NUL byte", r) end
     var Val ov = V_NIL
     var Val ev = V_NIL
     var int opened = 1
@@ -1164,16 +818,16 @@ c.unit io_mod = do
         end
       end
     end)
-    if opened == 0 then return ret_errno("@io.read_file", open_ec, r) end
-    if ok == 0 then return mk_result(ev, g_err_meta, r) end
-    ret_ok(ov, r)
+    if opened == 0 then return err_errno_leaf("@io.read_file", open_ec, r) end
+    if ok == 0 then return err_val_leaf ev end
+    ok_leaf ov
   end
 
   static fun io_write_file_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n != 2 then vm_error "@io.write_file: expected 2 arguments (path, data)" end
+    raw.stmt "(void)n;"
     let p = as_u8_grow(a[0], "@io.write_file", r)
     let b = as_u8_grow(a[1], "@io.write_file", r)
-    if has_nul p then return ret_err_msg("@io.write_file: path contains NUL byte", r) end
+    if has_nul p then return err_msg_leaf("@io.write_file: path contains NUL byte", r) end
     var int fail_ec = 0
     var cstr fail_step = null
     scoped S0:
@@ -1202,8 +856,8 @@ c.unit io_mod = do
         end
       end
     end
-    if fail_step != null then return ret_errno(fail_step, fail_ec, r) end
-    ret_ok(V_NIL, r)
+    if fail_step != null then return err_errno_leaf(fail_step, fail_ec, r) end
+    ok_leaf V_NIL
   end
 
   static fun io_eprint_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -1216,12 +870,12 @@ c.unit io_mod = do
   end
 
   -- ==========================================================================
-  -- `@.fs` Filesystem Primitives
+  -- `@.fs` Filesystem Leaves
   -- ==========================================================================
   static fun fs_stat_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let p = as_u8_grow(a[0], "@fs.stat", r)
-    if has_nul p then return ret_err_msg("@fs.stat: path contains NUL byte", r) end
+    if has_nul p then return err_msg_leaf("@fs.stat: path contains NUL byte", r) end
     var T_STAT st = undef
     var int rc = 0
     var int ec = 0
@@ -1229,31 +883,17 @@ c.unit io_mod = do
       rc = stat(path, ref st)
       if rc != 0 then ec = errno_v end
     end)
-    if rc != 0 then return ret_errno("@fs.stat", ec, r) end
+    if rc != 0 then return err_errno_leaf("@fs.stat", ec, r) end
     let kstr = select(s_isreg (st.st_mode), "file",
                select(s_isdir (st.st_mode), "dir",
                select(s_islnk (st.st_mode), "link", "other")))
-    let kind_s = grow_from_str(kstr, u32 (strlen kstr), r)
-    var (arr Val 2) rv = [ V_NIL, mk_ptr kind_s ]
-    var GcRoots rg = [ regs = rv, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
-    if r != null then
-      with_root (ref rg):
-        let tbl = table_new_unrooted ()
-        rv[0] = mk_ptr tbl
-        let szv = select(st.st_size <= i64 INT32_MAX and st.st_size >= 0, mk_int (i32 (st.st_size)), val_mkdbl (f64 (st.st_size)))
-        table_set_raw(ref (rv[0]), FSYM_SIZE, szv, r)
-        table_set_raw(ref (rv[0]), FSYM_KIND, rv[1], r)
-        table_set_raw(ref (rv[0]), FSYM_MTIME, val_mkdbl (f64 (st.st_mtime)), r)
-      end
-    else
-      let tbl = table_new_unrooted ()
-      rv[0] = mk_ptr tbl
-      let szv = select(st.st_size <= i64 INT32_MAX and st.st_size >= 0, mk_int (i32 (st.st_size)), val_mkdbl (f64 (st.st_size)))
-      table_set_raw(ref (rv[0]), FSYM_SIZE, szv, null)
-      table_set_raw(ref (rv[0]), FSYM_KIND, rv[1], null)
-      table_set_raw(ref (rv[0]), FSYM_MTIME, val_mkdbl (f64 (st.st_mtime)), null)
-    end
-    ret_ok(rv[0], r)
+    let kind_v = mk_ptr (grow_from_str(kstr, u32 (strlen kstr), r))
+    let szv = select(st.st_size <= i64 INT32_MAX and st.st_size >= 0, mk_int (i32 (st.st_size)), val_mkdbl (f64 (st.st_size)))
+    g_vm.rets[1] = szv
+    g_vm.rets[2] = kind_v
+    g_vm.rets[3] = val_mkdbl (f64 (st.st_mtime))
+    g_vm.nrets = u32 4
+    V_TRUE
   end
 
   static fun fs_exists_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -1270,21 +910,21 @@ c.unit io_mod = do
   static fun fs_remove_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let p = as_u8_grow(a[0], "@fs.remove", r)
-    if has_nul p then return ret_err_msg("@fs.remove: path contains NUL byte", r) end
+    if has_nul p then return err_msg_leaf("@fs.remove: path contains NUL byte", r) end
     var int rc = 0; var int ec = 0
     with_cstr p (fun path do
       rc = remove path
       if rc != 0 then ec = errno_v end
     end)
-    if rc != 0 then return ret_errno("@fs.remove", ec, r) end
-    ret_ok(V_NIL, r)
+    if rc != 0 then return err_errno_leaf("@fs.remove", ec, r) end
+    ok_leaf V_NIL
   end
 
   static fun fs_rename_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    if n != 2 then vm_error "@fs.rename: expected 2 arguments (old, new)" end
+    raw.stmt "(void)n;"
     let o = as_u8_grow(a[0], "@fs.rename", r)
     let np = as_u8_grow(a[1], "@fs.rename", r)
-    if has_nul o or has_nul np then return ret_err_msg("@fs.rename: path contains NUL byte", r) end
+    if has_nul o or has_nul np then return err_msg_leaf("@fs.rename: path contains NUL byte", r) end
     var int rc = 0; var int ec = 0
     with_cstr o (fun op do
       with_cstr np (fun npp do
@@ -1292,34 +932,34 @@ c.unit io_mod = do
         if rc != 0 then ec = errno_v end
       end)
     end)
-    if rc != 0 then return ret_errno("@fs.rename", ec, r) end
-    ret_ok(V_NIL, r)
+    if rc != 0 then return err_errno_leaf("@fs.rename", ec, r) end
+    ok_leaf V_NIL
   end
 
   static fun fs_mkdir_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let p = as_u8_grow(a[0], "@fs.mkdir", r)
-    if has_nul p then return ret_err_msg("@fs.mkdir: path contains NUL byte", r) end
+    if has_nul p then return err_msg_leaf("@fs.mkdir: path contains NUL byte", r) end
     var int rc = 0; var int ec = 0
     with_cstr p (fun path do
       rc = mkdir(path, u32 493) -- 0755
       if rc != 0 then ec = errno_v end
     end)
-    if rc != 0 then return ret_errno("@fs.mkdir", ec, r) end
-    ret_ok(V_NIL, r)
+    if rc != 0 then return err_errno_leaf("@fs.mkdir", ec, r) end
+    ok_leaf V_NIL
   end
 
   static fun fs_listdir_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let p = as_u8_grow(a[0], "@fs.listdir", r)
-    if has_nul p then return ret_err_msg("@fs.listdir: path contains NUL byte", r) end
+    if has_nul p then return err_msg_leaf("@fs.listdir: path contains NUL byte", r) end
     var (ptr DIR) dp = null
     var int ec = 0
     with_cstr p (fun path do
       dp = opendir path
       if dp == null then ec = errno_v end
     end)
-    if dp == null then return ret_errno("@fs.listdir", ec, r) end
+    if dp == null then return err_errno_leaf("@fs.listdir", ec, r) end
     let out_init = grow_new(u8 GK_VAL, 8, null, r)
     var Val res = V_NIL
     with_val_root (mk_ptr out_init) r (fun ov do
@@ -1334,7 +974,7 @@ c.unit io_mod = do
       res = ov
     end)
     closedir dp
-    ret_ok(res, r)
+    ok_leaf res
   end
 
   -- ==========================================================================
@@ -1353,8 +993,8 @@ c.unit io_mod = do
   static fun sys_cwd_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)a; (void)n;"
     var (arr char 4096) buf = undef
-    if getcwd(buf, sizeof buf) == null then return ret_errno("@sys.cwd", errno_v, r) end
-    ret_ok(mk_ptr (grow_from_str(buf, u32 (strlen buf), r)), r)
+    if getcwd(buf, sizeof buf) == null then return err_errno_leaf("@sys.cwd", errno_v, r) end
+    ok_leaf(mk_ptr (grow_from_str(buf, u32 (strlen buf), r)))
   end
 
   static fun sys_clock_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -1379,204 +1019,89 @@ c.unit io_mod = do
   -- ==========================================================================
   -- Initialization (`io_init`)
   -- ==========================================================================
-  export fun io_init(dot: ptr ObjTable): void =
-    with_immortal:
-      g_str_slice_clo     = vm_mk_builtin("@string.slice",     255, BuiltinFn string_slice_fn,     0)
-      g_str_replace_clo   = vm_mk_builtin("@string.replace",   255, BuiltinFn string_replace_fn,   1)
-      g_str_sub_clo       = vm_mk_builtin("@string.sub",       255, BuiltinFn string_sub_fn,       1)
-      g_str_find_from_clo = vm_mk_builtin("@string.find_from", 255, BuiltinFn string_find_from_fn, 1)
-      g_file_seek_from_clo = vm_mk_builtin("@File.seek_from",  255, BuiltinFn file_seek_from_fn,   0)
-      g_io_open_clo       = vm_mk_builtin("@.io.open",         255, BuiltinFn io_open_fn,          0)
-      g_io_popen_clo      = vm_mk_builtin("@.io.popen",        255, BuiltinFn io_popen_fn,         0)
-      g_io_write_file_clo = vm_mk_builtin("@.io.write_file",   255, BuiltinFn io_write_file_fn,    0)
-      g_fs_rename_clo     = vm_mk_builtin("@.fs.rename",       255, BuiltinFn fs_rename_fn,        0)
+  let CORE_AREAS = [ "string", "io", "fs", "sys", "File" ]
 
-      -- `@core`: the saturated C cores; vm/prelude/prelude.qz installs their public, curryable surfaces
+  export fun io_init(dot: ptr ObjTable): void =
+    -- 1. `@core`: fixed-arity C leaves generated directly from `CORE_SPECS` (`vm/spec/core_spec.qz`)
+    with_immortal:
       let core = table_new_unrooted ()
-      let core_string = table_new_unrooted ()
-      vm_set_field(core_string, "sub",       mk_ptr g_str_sub_clo)
-      vm_set_field(core_string, "slice",     mk_ptr g_str_slice_clo)
-      vm_set_field(core_string, "replace",   mk_ptr g_str_replace_clo)
-      vm_set_field(core_string, "find_from", mk_ptr g_str_find_from_clo)
-      let core_file = table_new_unrooted ()
-      vm_set_field(core_file, "seek_from", mk_ptr g_file_seek_from_clo)
-      let core_io = table_new_unrooted ()
-      vm_set_field(core_io, "open",       mk_ptr g_io_open_clo)
-      vm_set_field(core_io, "popen",      mk_ptr g_io_popen_clo)
-      vm_set_field(core_io, "write_file", mk_ptr g_io_write_file_clo)
-      let core_fs = table_new_unrooted ()
-      vm_set_field(core_fs, "rename", mk_ptr g_fs_rename_clo)
-      vm_set_field(core, "string", mk_ptr core_string)
-      vm_set_field(core, "File",   mk_ptr core_file)
-      vm_set_field(core, "io",     mk_ptr core_io)
-      vm_set_field(core, "fs",     mk_ptr core_fs)
+      for area in CORE_AREAS do
+        let atbl = table_new_unrooted ()
+        for sp in CORE_SPECS do
+          if sp.area == area then
+            let bname = "@core." .. sp.area .. "." .. sp.name
+            let pure_i = if sp.pure then 1 else 0 end
+            let clo = vm_mk_builtin(bname, sp.nargs, lit(BuiltinFn, sp.fn), pure_i)
+            vm_set_field(atbl, sp.name, mk_ptr clo)
+          end
+        end
+        vm_set_field(core, area, mk_ptr atbl)
+      end
       vm_set_field(dot, "core", mk_ptr core)
     end
 
-    -- 1. String & byte-buffer methods on `g_string_meta` (`string`)
+    -- 2. Direct string & byte-buffer builtins on `g_string_meta` (`string`)
     if g_string_meta != null then
       reg_builtins g_string_meta "@string." [
-        [ name = "new",         nargs = 255, fn = string_new_fn,   world = true ],
-        [ name = "put",         nargs = 2,   fn = io_append_fn,    world = true ],
-        [ name = "byte",        nargs = 2,   fn = io_append_byte_fn, world = true ],
-        [ name = "clear",       nargs = 1,   fn = string_clear_fn, world = true ],
-        [ name = "find",        nargs = 255, fn = string_find_fn ],
-        [ name = "tail",        nargs = 2,   fn = string_tail_fn ],
-        [ name = "upper",       nargs = 1,   fn = string_upper_fn ],
-        [ name = "lower",       nargs = 1,   fn = string_lower_fn ],
-        [ name = "starts_with", nargs = 2,   fn = string_starts_with_fn ],
-        [ name = "ends_with",   nargs = 2,   fn = string_ends_with_fn ],
-        [ name = "to_int",      nargs = 1,   fn = string_to_int_fn ],
-        [ name = "cstr",        nargs = 2,   fn = string_cstr_fn ],
-        [ name = "hash",        nargs = 1,   fn = string_hash_fn ]
+        [ name = "new",    nargs = 255, fn = string_new_fn,     world = true ],
+        [ name = "put",    nargs = 2,   fn = io_append_fn,      world = true ],
+        [ name = "byte",   nargs = 2,   fn = io_append_byte_fn, world = true ],
+        [ name = "clear",  nargs = 1,   fn = string_clear_fn,   world = true ],
+        [ name = "upper",  nargs = 1,   fn = string_upper_fn ],
+        [ name = "lower",  nargs = 1,   fn = string_lower_fn ],
+        [ name = "to_int", nargs = 1,   fn = string_to_int_fn ],
+        [ name = "cstr",   nargs = 2,   fn = string_cstr_fn ],
+        [ name = "hash",   nargs = 1,   fn = string_hash_fn ]
       ]
       reg_builtins g_string_meta "@string." str_le_fns
       reg_builtins dot "@" io_str_s_specs
     end
 
-    -- 2. Immortal Result union (`Ok` / `Err`), File / Stream metatables and step closures
+    -- 3. `File` metatable & standard stream handles (`Result` and stream surfaces installed fresh by `prelude.qz`)
     var (ptr ObjGrow) stdin_g  = null
     var (ptr ObjGrow) stdout_g = null
     var (ptr ObjGrow) stderr_g = null
-    var (ptr ObjTable) ok_ctor  = null
-    var (ptr ObjTable) err_ctor = null
     with_immortal:
-      g_result_union = table_new_unrooted ()
-      var Val ruv = mk_ptr g_result_union
-      if g_union_meta != null then
-        table_set_raw(ref ruv, SYM_META, mk_ptr g_union_meta, null)
-      end
-
-      g_ok_meta = table_new_unrooted ()
-      vm_set_field(g_ok_meta, "_union", mk_ptr g_result_union)
-      vm_set_field(g_ok_meta, "_tag",   mk_ptr (grow_from_str("Ok", 2, null)))
-      vm_set_field(g_ok_meta, "_arity", mk_int 1)
-      reg_builtins g_ok_meta "@Result.Ok." [
-        [ name = "@call",     nargs = 2, fn = result_ok_at_call, world = true ],
-        [ name = "@str",      nargs = 1, fn = result_ok_at_str ],
-        [ name = "@eq",       nargs = 2, fn = result_at_eq ],
-        [ name = "unwrap",    nargs = 1, fn = result_ok_unwrap ],
-        [ name = "unwrap_or", nargs = 2, fn = result_ok_unwrap_or ],
-        [ name = "expect",    nargs = 2, fn = result_ok_expect ],
-        [ name = "is_ok",     nargs = 1, fn = result_ok_is_ok ],
-        [ name = "is_err",    nargs = 1, fn = result_ok_is_err ],
-        [ name = "ok",        nargs = 1, fn = result_ok_ok ],
-        [ name = "err",       nargs = 1, fn = result_ok_err ],
-        [ name = "map",       nargs = 2, fn = result_ok_map,      world = true ],
-        [ name = "and_then",  nargs = 2, fn = result_ok_and_then, world = true ]
-      ]
-
-      g_err_meta = table_new_unrooted ()
-      vm_set_field(g_err_meta, "_union", mk_ptr g_result_union)
-      vm_set_field(g_err_meta, "_tag",   mk_ptr (grow_from_str("Err", 3, null)))
-      vm_set_field(g_err_meta, "_arity", mk_int 1)
-      reg_builtins g_err_meta "@Result.Err." [
-        [ name = "@call",     nargs = 2, fn = result_err_at_call, world = true ],
-        [ name = "@str",      nargs = 1, fn = result_err_at_str ],
-        [ name = "@eq",       nargs = 2, fn = result_at_eq ],
-        [ name = "unwrap",    nargs = 1, fn = result_err_unwrap,    world = true ],
-        [ name = "unwrap_or", nargs = 2, fn = result_err_unwrap_or ],
-        [ name = "expect",    nargs = 2, fn = result_err_expect,    world = true ],
-        [ name = "is_ok",     nargs = 1, fn = result_err_is_ok ],
-        [ name = "is_err",    nargs = 1, fn = result_err_is_err ],
-        [ name = "ok",        nargs = 1, fn = result_err_ok ],
-        [ name = "err",       nargs = 1, fn = result_err_err ],
-        [ name = "map",       nargs = 2, fn = result_err_map,       world = true ],
-        [ name = "and_then",  nargs = 2, fn = result_err_and_then,  world = true ]
-      ]
-
-      let type_str = select(g_type_meta != null, table_get(g_type_meta, SYM_AT_STR), V_NIL)
-
-      g_ok_ctor_meta = table_new_unrooted ()
-      reg_builtins g_ok_ctor_meta "@Result.OkCtor." [
-        [ name = "@call",  nargs = 2, fn = result_ok_ctor_fn ],
-        [ name = "@check", nargs = 2, fn = result_variant_check ]
-      ]
-      if type_str != V_NIL then vm_set_field(g_ok_ctor_meta, "@str", type_str) end
-
-      g_err_ctor_meta = table_new_unrooted ()
-      reg_builtins g_err_ctor_meta "@Result.ErrCtor." [
-        [ name = "@call",  nargs = 2, fn = result_err_ctor_fn ],
-        [ name = "@check", nargs = 2, fn = result_variant_check ]
-      ]
-      if type_str != V_NIL then vm_set_field(g_err_ctor_meta, "@str", type_str) end
-
-      ok_ctor = table_new_unrooted ()
-      var Val okcv = mk_ptr ok_ctor
-      table_set_raw(ref okcv, SYM_META, mk_ptr g_ok_ctor_meta, null)
-      vm_set_field(ok_ctor, "_inst_meta", mk_ptr g_ok_meta)
-      vm_set_field(ok_ctor, "name",       mk_ptr (grow_from_str("Ok", 2, null)))
-
-      err_ctor = table_new_unrooted ()
-      var Val errcv = mk_ptr err_ctor
-      table_set_raw(ref errcv, SYM_META, mk_ptr g_err_ctor_meta, null)
-      vm_set_field(err_ctor, "_inst_meta", mk_ptr g_err_meta)
-      vm_set_field(err_ctor, "name",       mk_ptr (grow_from_str("Err", 3, null)))
-
-      vm_set_field(g_result_union, "Ok",  okcv)
-      vm_set_field(g_result_union, "Err", errcv)
-
-      g_file_line_step_clo  = vm_mk_builtin("@File.@iter_step",  1, BuiltinFn file_line_step_fn,  0)
-      g_file_chunk_step_clo = vm_mk_builtin("@File.chunks_step", 1, BuiltinFn file_chunk_step_fn, 0)
-      g_file_byte_step_clo  = vm_mk_builtin("@File.bytes_step",  1, BuiltinFn file_byte_step_fn,  0)
-
       g_file_meta = table_new_unrooted ()
+      if g_meta_type != null then
+        var Val fmv = mk_ptr g_file_meta
+        table_set_raw(ref fmv, FSYM_AT_NAME, mk_ptr (grow_from_str("File", 4, null)), null)
+        table_set_raw(ref fmv, SYM_META, mk_ptr g_meta_type, null)
+      end
       reg_builtins g_file_meta "@File." [
-        [ name = "read",      nargs = 255, fn = file_read_fn,      world = true ],
-        [ name = "read_line", nargs = 1,   fn = file_read_line_fn, world = true ],
-        [ name = "read_all",  nargs = 1,   fn = file_read_all_fn,  world = true ],
-        [ name = "write",     nargs = 2,   fn = file_write_fn,     world = true ],
-        [ name = "writeln",   nargs = 2,   fn = file_writeln_fn,   world = true ],
-        [ name = "flush",     nargs = 1,   fn = file_flush_fn,     world = true ],
-        [ name = "seek",      nargs = 255, fn = file_seek_fn,      world = true ],
-        [ name = "close",     nargs = 1,   fn = file_close_fn,     world = true ],
-        [ name = "is_open",   nargs = 1,   fn = file_is_open_fn,   world = true ],
-        [ name = "@iter",     nargs = 1,   fn = file_at_iter_fn,   world = true ],
-        [ name = "lines",     nargs = 1,   fn = file_lines_fn,     world = true ],
-        [ name = "chunks",    nargs = 255, fn = file_chunks_fn,    world = true ],
-        [ name = "bytes",     nargs = 1,   fn = file_bytes_fn,     world = true ],
-        [ name = "@str",      nargs = 1,   fn = file_at_str_fn,    world = true ]
+        [ name = "is_open", nargs = 1, fn = file_is_open_fn, world = true ],
+        [ name = "@str",    nargs = 1, fn = file_at_str_fn,  world = true ]
       ]
-
       stdin_g  = mk_file_handle(stdin,  0, null)
       stdout_g = mk_file_handle(stdout, 0, null)
       stderr_g = mk_file_handle(stderr, 0, null)
     end
 
-    -- 3. `@.iter` & `@.iter_next` on root `@`
+    -- 4. `@.iter` & `@.iter_next` on root `@`
     reg_builtins dot "@." [
       [ name = "iter",      nargs = 1, fn = vm_iter_fn,      world = true ],
       [ name = "iter_next", nargs = 2, fn = vm_iter_next_fn, world = true ]
     ]
 
-    -- 4. `@.io`
+    -- 5. `@.io`
     let io = table_new_unrooted ()
     reg_builtins io "@.io." [
-      [ name = "exec",       nargs = 1, fn = io_exec_fn,       world = true ],
-      [ name = "read_file",  nargs = 1, fn = io_read_file_fn,  world = true ],
-      [ name = "eprint",     nargs = 1, fn = io_eprint_fn,     world = true ]
+      [ name = "eprint", nargs = 1, fn = io_eprint_fn, world = true ]
     ]
-    vm_set_field(io, "Result", mk_ptr g_result_union)
-    vm_set_field(io, "Ok",     mk_ptr ok_ctor)
-    vm_set_field(io, "Err",    mk_ptr err_ctor)
     vm_set_field(io, "File",   mk_ptr g_file_meta)
     vm_set_field(io, "stdin",  mk_ptr stdin_g)
     vm_set_field(io, "stdout", mk_ptr stdout_g)
     vm_set_field(io, "stderr", mk_ptr stderr_g)
     vm_set_field(dot, "io", mk_ptr io)
 
-    -- 5. `@.fs`
+    -- 6. `@.fs`
     let fs = table_new_unrooted ()
     reg_builtins fs "@.fs." [
-      [ name = "stat",    nargs = 1, fn = fs_stat_fn,    world = true ],
-      [ name = "exists",  nargs = 1, fn = fs_exists_fn,  world = true ],
-      [ name = "remove",  nargs = 1, fn = fs_remove_fn,  world = true ],
-      [ name = "mkdir",   nargs = 1, fn = fs_mkdir_fn,   world = true ],
-      [ name = "listdir", nargs = 1, fn = fs_listdir_fn, world = true ]
+      [ name = "exists", nargs = 1, fn = fs_exists_fn, world = true ]
     ]
     vm_set_field(dot, "fs", mk_ptr fs)
 
-    -- 6. `@.args` (kept intact for PE tests) & `@.sys`
+    -- 7. `@.args` & `@.sys`
     let argv_g = grow_new(u8 GK_VAL, select(g_script_argc > 0, u32 g_script_argc, u32 1), null, null)
     for i in range(0, g_script_argc) do
       grow_push_raw(mk_ptr argv_g, mk_ptr (grow_from_str(g_script_argv[i], u32 (strlen (g_script_argv[i])), null)), null)
@@ -1586,7 +1111,6 @@ c.unit io_mod = do
     let sys = table_new_unrooted ()
     reg_builtins sys "@.sys." [
       [ name = "env",   nargs = 1,   fn = sys_env_fn,   world = true ],
-      [ name = "cwd",   nargs = 0,   fn = sys_cwd_fn,   world = true ],
       [ name = "clock", nargs = 0,   fn = sys_clock_fn, world = true ],
       [ name = "pid",   nargs = 0,   fn = sys_pid_fn,   world = true ],
       [ name = "exit",  nargs = 255, fn = sys_exit_fn,  world = true ]

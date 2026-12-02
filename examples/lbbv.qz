@@ -1,383 +1,686 @@
--- lbbv.qz — Lazy Basic Block Versioning, built from scratch in ~250 lines of Quartz
+-- examples/lbbv.qz — Complete Runnable Course & Tour of the `lbbv/` Toolkit (`lbbv/lbbv.qz`)
 --
--- A small course in one runnable file. We write a tiny guest machine, an interpreter for it, then a
--- real LBBV compiler that turns guest code into Quartz source, version by version, and compiles each
--- version with `@loadstring`. The host (Quartz's own LBBV + copy-and-patch JIT) turns those strings
--- into machine code, so the guest ends up running close to hand-written Quartz.
---
---   Lesson 1  the guest machine and its interpreter       (the cost LBBV removes)
---   Lesson 2  contexts: what is known at a program point   (facts about registers)
---   Lesson 3  versions: one compiled block per (pc, context), created lazily, capped
---   Lesson 4  translating one block: fold what is known, emit what is not, decide branches
---   Lesson 5  exits: stubs that compile their target on first use and patch themselves
---   Lesson 6  placement: emit a fall-through version inline (optional, `FUSE`)
---   Lesson 7  run, compare, and read the generated versions
---
--- No profiling, no counters, no "hot code": every path is compiled the first time it runs, once per
--- context, so every run builds exactly the same versions.
+-- Walks through every layer and feature of `lbbv/` in 8 self-verifying chapters
+-- (runnable companion to `lbbv/GUIDE.md` and `lbbv/LBBV.md`):
+--   1. Core `lbbv.machine 4:`     — `lbbv.cfg.analyze` + `with_cfg`, `hdrmap`, native `for true do` loops, `advance_to`, `cap`/`nofuse`
+--   2. Facts, Aliasing & Kernels   — `guard`/`set_tag`/`branch_as`, dedup `host`, `move`/`swap`, inline `for` loop
+--   3. Wide Flat Registers (`<= 255`) — `lbbv.machine 12:` keeping `g0..g6` in regs & `g7+` virtualized
+--   4. `lbbv.kit`, `SK_PEEK` & Calls — `spec.refine` (`SK_PEEK`), `want_guard`, `kit.dispatch`, `call_sub`/`ret_sub` inlining
+--   5. Pull-Based PEG (`lbbv.peg`) — `grammar:`, `:fold`/`:fold_from`/`position`/`constant`/`behind`, `interpret` == `compile`, `scan`/`scan_from`
+--   6. Structured AST (`lbbv.tree`) — `TStmt` (`walk` == `compile`, `Cond.Const`, `Break`/`Continue`, `on_halt`) + `tree.record`
+--   7. Custom JIT `lbbv.activity`  — `lbbv.activity` handlers (`do`/`cond`/`expr`/reg const), `:extend`, `:cap`, `:fuse`
+--   8. `lbbv.object` & SoA Arenas  — imperative & declarative classes, all 5 method kinds, 3-level `super`/`is`,
+--                                    reactive `memo` graph (hit/auto-flush/param/re-parent/batch), `Class:arena ()`
 --
 -- Try:
---   ./quartz examples/lbbv.qz                 -- count primes below 30000 three ways
---   ./quartz examples/lbbv.qz 30000 show      -- also print every version LBBV generated
---   ./quartz examples/lbbv.qz 30000 nofuse    -- pure block-per-closure versions (Lesson 6 off)
+--   ./quartz examples/lbbv.qz
+--   ./quartz examples/lbbv.qz show       -- also inspect generated Quartz versions & SoA plans
 
-let LIMIT = if @.args.len >= 1 then (@.args[0]):to_int () else 30000 end
-let SHOW = @.args.len >= 2 and @.args[1] == "show"
-let FUSE = not (@.args.len >= 2 and @.args[1] == "nofuse")
+import lbbv.lbbv
+
+let SHOW = @.args.len >= 1 and @.args[0] == "show"
+
+fun ensure(ok, msg: str) =
+  if not ok then @.error ("examples/lbbv.qz failed: " .. msg) end
+end
+
+fun to_int_str(s: str): int = s:to_int ()
 
 -- ════════════════════════════════════════════════════════════════════════════
--- Lesson 1 — the guest machine and its interpreter
+-- Chapter 1: Core `lbbv.machine 4:` + `lbbv.cfg.analyze` + Native `for true do` Loops
 -- ════════════════════════════════════════════════════════════════════════════
--- Four integer registers and nine instructions. The instruction set is a closed set, so it is a
--- `union`; each variant carries its operands, and code dispatches on it by application (`ins def
--- fun LI(r, k) = ... end`) — no opcode numbers, no if/else chains.
-
-union Ins = [
-  LI   = [int, int],          -- r, k        r = k
-  ADDI = [int, int],          -- r, k        r = r + k
-  MUL  = [int, int, int],     -- d, x, y     d = x * y
-  MOD  = [int, int, int],     -- d, x, y     d = x % y
-  JGEI = [int, int, int],     -- x, k, t     if x >= k goto t
-  JGT  = [int, int, int],     -- x, y, t     if x > y goto t
-  JZ   = [int, int],          -- x, t        if x == 0 goto t
-  JMP  = int,                 -- t           goto t
-  HALT = int                  -- r           stop, result is r
+-- Compute sum_{k=1..n} (k * scale) in 4 hot registers: r0=n, r1=scale, r2=acc, r3=k
+-- Includes an inline 2-slot `InitPair` to demonstrate `advance_to(pc + 2)`, plus
+-- automatic CFG analysis (`lbbv.cfg.analyze`) so `AddI` needs NO `sym` workaround
+-- and the loop header compiles into a structured `for true do ... end` loop.
+union C1Op = [
+  InitPair = int,          -- opcode takes inline immediate in prog[pc + 1]; skips with advance_to(pc + 2)
+  Imm      = int,
+  Jgt      = [int, int, int],
+  MulAdd   = [int, int, int],
+  AddI     = [int, int],
+  Jmp      = int,
+  Halt     = int
 ]
 
-let NREG = 4
+let c1_prog = [
+  C1Op.InitPair 2,         -- 0: acc = 0, k = prog[1]
+  C1Op.Imm 1,              -- 1: inline immediate operand
+  C1Op.Jgt(3, 0, 7),       -- 2: if k > n goto 7 (natural loop header!)
+  C1Op.MulAdd(2, 3, 1),    -- 3: acc += k * scale
+  C1Op.AddI(3, 1),         -- 4: k += 1 (hdrmap auto-widens induction const!)
+  C1Op.Jmp 2,              -- 5: loop back-edge (`2` detected statically by CFG)
+  C1Op.Imm 0,              -- 6: padding slot (skipped by Jmp 2)
+  C1Op.Halt 2              -- 7: halt and return acc
+]
 
--- The guest program: count primes below LIMIT by trial division. Registers: n=0, cnt=1, d=2, t=3.
-let PROG = grow ()
-PROG:push (Ins.LI(0, 2))            --  0  n = 2
-PROG:push (Ins.LI(1, 0))            --  1  cnt = 0
-PROG:push (Ins.JGEI(0, LIMIT, 13))  --  2  loop_n: if n >= LIMIT goto done
-PROG:push (Ins.LI(2, 2))            --  3  d = 2
-PROG:push (Ins.MUL(3, 2, 2))        --  4  loop_d: t = d * d
-PROG:push (Ins.JGT(3, 0, 10))       --  5  if t > n goto prime
-PROG:push (Ins.MOD(3, 0, 2))        --  6  t = n % d
-PROG:push (Ins.JZ(3, 11))           --  7  if t == 0 goto next
-PROG:push (Ins.ADDI(2, 1))          --  8  d = d + 1
-PROG:push (Ins.JMP 4)               --  9  goto loop_d
-PROG:push (Ins.ADDI(1, 1))          -- 10  prime: cnt = cnt + 1
-PROG:push (Ins.ADDI(0, 1))          -- 11  next: n = n + 1
-PROG:push (Ins.JMP 2)               -- 12  goto loop_n
-PROG:push (Ins.HALT 1)              -- 13  done: result is cnt
+let c1_cfg = lbbv.cfg.analyze [
+  n_pcs = c1_prog.len,
+  entry = 0,
+  nreg  = 4,
+  succs = fun p do
+    c1_prog[p] def
+      fun InitPair r = [p + 2]
+      fun Imm v = grow ()
+      fun Jgt(a, b, t) = [p + 1, t]
+      fun MulAdd(d, a, b) = [p + 1]
+      fun AddI(r, k) = [p + 1]
+      fun Jmp t = [t]
+      fun Halt r = grow ()
+    end
+  end,
+  reads = fun p do
+    c1_prog[p] def
+      fun InitPair r = grow ()
+      fun Imm v = grow ()
+      fun Jgt(a, b, t) = [a, b]
+      fun MulAdd(d, a, b) = [d, a, b]
+      fun AddI(r, k) = [r]
+      fun Jmp t = grow ()
+      fun Halt r = [r]
+    end
+  end,
+  writes = fun p do
+    c1_prog[p] def
+      fun InitPair r = [r, r + 1]
+      fun Imm v = grow ()
+      fun Jgt(a, b, t) = grow ()
+      fun MulAdd(d, a, b) = [d]
+      fun AddI(r, k) = [r]
+      fun Jmp t = grow ()
+      fun Halt r = grow ()
+    end
+  end
+]
 
--- An interpreter pays, on every executed instruction, for dispatching it and for reading and writing
--- registers through an array. Here the union is applied once per instruction, at load, turning the
--- program into one closure per instruction ("closure compilation"); the run loop then only calls
--- closures. (Applying the union inside the run loop would rebuild its handler table on every step.)
-fun decode reg =
-  let code = grow ()
-  var i = 0
-  for i < PROG.len:
-    let at = i
-    code:push (PROG[at] def
-      fun LI(r, k) = fun () do
-        reg[r] = k
-        at + 1
+fun build_c1(cap_n: int, fuse_n: int) =
+  lbbv.cap cap_n:
+    fuse fuse_n:
+      with_cfg c1_cfg:
+        machine 4:
+          let cur = pc
+          c1_prog[cur] def
+            fun InitPair r_acc =
+              let k0 = c1_prog[cur + 1] def
+                fun Imm v = v; fun InitPair x = 0; fun Jgt(a,b,t) = 0
+                fun MulAdd(d,a,b) = 0; fun AddI(r,k) = 0; fun Jmp t = 0; fun Halt r = 0
+              end
+              set_const(r_acc, 0)
+              set_const(r_acc + 1, k0)
+              advance_to (cur + 2)
+            end
+            fun Imm v = advance ()
+            fun Jgt(a, b, t) =
+              branch(reg a > reg b, t)
+              advance ()
+            end
+            fun MulAdd(d, a, b) =
+              set(d, reg d + reg a * reg b)
+              advance ()
+            end
+            fun AddI(r, k) =
+              set(r, reg r + k)   -- NO manual `sym` hack needed! `hdrmap` generalizes induction vars
+              advance ()
+            end
+            fun Jmp t = jump t
+            fun Halt r = halt (reg r)
+          end
+        end
       end
-      fun ADDI(r, k) = fun () do
-        reg[r] = reg[r] + k
-        at + 1
+    end
+  end
+end
+
+let m1_def    = build_c1(6, 16)
+let m1_cap1   = build_c1(1, 16)
+let m1_nofuse = build_c1(6, 0)
+
+let want1 = (100 * 101 / 2) * 3
+let r1_def    = (m1_def.entry 0)(100, 3, 0, 0)
+let r1_cap1   = (m1_cap1.entry 0)(100, 3, 0, 0)
+let r1_nofuse = (m1_nofuse.entry 0)(100, 3, 0, 0)
+
+-- Also compile an entry with a pre-seeded constant context (`scale = 5`; dead `r3` gets scrubbed at exit `pc 7`!)
+let ctx_scale5 = m1_def.ctx ()
+ctx_scale5.known[1] = 1
+ctx_scale5.val[1]   = 5
+ctx_scale5.tag[1]   = "int"
+let r1_seeded = (m1_def.version(0, ctx_scale5))(10, 5, 0, 0)
+
+ensure(r1_def == want1 and r1_cap1 == want1 and r1_nofuse == want1, "Chapter 1 sum mismatch")
+ensure(r1_seeded == (10 * 11 / 2) * 5, "Chapter 1 seeded version mismatch")
+ensure(m1_def.stats.native_loops >= 1 and m1_def.stats.scrubbed >= 1, "Chapter 1 should form a native loop and scrub dead regs")
+print ("Ch1 core+CFG: sum=" .. str r1_def .. " | seeded(scale=5)=" .. str r1_seeded ..
+       " | native_loops=" .. str m1_def.stats.native_loops .. " | scrubbed=" .. str m1_def.stats.scrubbed)
+if SHOW then m1_def.show () end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Chapter 2: Fact Lattices, Zero-Code `move`/`swap`, Inline `for` & `host`
+-- ════════════════════════════════════════════════════════════════════════════
+-- 2a. `guard` + `set_tag` + `branch_as` + deduped private `host` log
+let log_nz = grow.i32 0
+let m2_guard = lbbv.machine 3:
+  if pc == 0 then
+    guard(reg 0 == 0, 99) (fun tx do tx.set_const(0, 0) end)
+    set_tag(0, "nz")
+    advance ()
+  else if pc == 1 then
+    if tag 0 == "nz" then
+      let hlog1 = host log_nz
+      let hlog2 = host log_nz    -- deduplicated to same H-slot!
+      hlog1:push 1
+      hlog2:push 2
+    else
+      branch(reg 0 == 0, 99)
+    end
+    set(2, reg 1 / reg 0)
+    halt (reg 2)
+  else
+    halt (-1)
+  end end
+end
+let q_ok = (m2_guard.entry 0)(5, 42, 0)
+let q_zero = (m2_guard.entry 0)(0, 42, 0)
+ensure(q_ok == 8.4 and q_zero == -1 and log_nz.len == 2, "Chapter 2a guard/host mismatch")
+
+-- 2b. Zero-code stack register shuffles (`move` / `swap`)
+-- Program: r0=10, r1=3 -> swap(0, 1) -> sub: r0 = r0 - r1 (3 - 10 = -7) -> move(1, 0) -> add: r0 + r1 (-14)
+let m2_stack = lbbv.machine 2:
+  if pc == 0 then swap(0, 1); advance ()
+  else if pc == 1 then set(0, reg 0 - reg 1); advance ()
+  else if pc == 2 then move(1, 0); advance ()
+  else halt (reg 0 + reg 1) end end end
+end
+let stack_res = (m2_stack.entry 0)(10, 3)
+ensure(stack_res == -14, "Chapter 2b move/swap mismatch")
+
+-- 2c. Inline staged `var int` loop inside a translator handler (zero LBBV exits per byte!)
+-- Scans digits from byte offset `r1` in string `r0`, parses integer into `r2`
+let m2_scan = lbbv.machine 3:
+  let hs = host (fun (c: int) do c >= 48 and c <= 57 end)
+  var int p = reg 1
+  var int acc = 0
+  let s = reg 0
+  for p < s.len and hs(s[p]) do
+    acc = acc * 10 + (s[p] - 48)
+    p = p + 1
+  end
+  halt acc
+end
+let parsed_num = (m2_scan.entry 0)("val=492px", 4, 0)
+ensure(parsed_num == 492, "Chapter 2c inline staged loop mismatch")
+print ("Ch2 facts/move/kernel: div=" .. str q_ok .. " | stack=" .. str stack_res .. " | inline_int=" .. str parsed_num)
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Chapter 3: Wide Flat Registers (`lbbv.machine 12:`)
+-- ════════════════════════════════════════════════════════════════════════════
+-- Past 8 registers (`9..255`), Quartz keeps `g0..g6` in hardware registers `r0..r6` and passes
+-- `g7..` in one hidden 8-field-chunked record read in place (virtualized by the JIT, zero alloc!).
+-- Put the hottest loop state in `g0..g6`:
+--   g0 = n, g1 = i, g2 = acc, g3..g9 = coeffs, g10 = scale, g11 = bias
+let m3 = lbbv.machine 12:
+  let cur = pc
+  if cur == 0 then
+    branch(reg 1 >= reg 0, 2)
+    set(2, reg 2 + (reg 3 + reg 4 + reg 5 + reg 6 + reg 7 + reg 8 + reg 9) * reg 1 + reg 11)
+    set(1, reg 1 + 1)
+    exit 0
+  else
+    halt (reg 2 * reg 10 + reg 11)
+  end
+end
+
+-- Both direct wide call and spread call work identically with flat arity:
+let r3_flat   = (m3.entry 0)(5, 0, 0, 1, 1, 1, 1, 1, 1, 1, 3, 2)
+let wide_args = [5, 0, 0, 1, 1, 1, 1, 1, 1, 1, 3, 2]
+let r3_spread = (m3.entry 0)(wide_args...)
+-- Sum i=0..4 of (7*i + 2) = 7*10 + 10 = 80 -> * 3 + 2 = 242
+ensure(r3_flat == 242 and r3_spread == 242 and m3.stats.self_loops >= 1, "Chapter 3 wide flat 12-reg mismatch")
+print ("Ch3 wide flat 12 regs: res=" .. str r3_flat .. " | self_loops=" .. str m3.stats.self_loops)
+if SHOW then m3.show () end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Chapter 4: `lbbv.kit` (`spec.refine`, `spec.store`, `kit.dispatch`, `uid`, `scalar_key`)
+-- ════════════════════════════════════════════════════════════════════════════
+let spec = lbbv.kit.spec
+
+let m4_poly = lbbv.machine 4:
+  if pc == 0 then
+    branch(reg 2 >= reg 3, 2)
+    advance ()
+  else if pc == 1 then
+    let ta = spec.refine(vm, 0, spec.VAL)
+    let ts = spec.refine(vm, 1, spec.VAL)
+    if ta == "str" or ts == "str" then
+      spec.store(vm, 0, reg 0 .. reg 1)
+    else if ta == "dbl" or ts == "dbl" then
+      spec.store(vm, 0, dbl (reg 0) + dbl (reg 1))
+    else if ta == "int" and ts == "int" then
+      spec.store(vm, 0, reg 0 + reg 1)
+    else
+      let a = reg 0
+      let b = reg 1
+      spec.store(vm, 0, if is_ty_rt(a, str) or is_ty_rt(b, str) then a .. b else a + b end)
+    end end end
+    set(2, reg 2 + 1)
+    exit 0
+  else
+    halt (reg 0)
+  end end
+end
+
+let run4 = m4_poly.entry 0
+let p_int = run4(0, 4, 0, 50)
+let p_dbl = run4(0.5, 0.25, 0, 4)
+let p_str = run4("", "x", 0, 4)
+ensure(p_int == 200 and p_dbl == 1.5 and p_str == "xxxx", "Chapter 4a spec.refine mismatch")
+ensure(m4_poly.stats.peeks >= 1, "Chapter 4a spec.refine uses SK_PEEK")
+
+-- 4b. Direct predicate peek (`want_guard`) + Guest subroutine inlining (`call_sub` / `ret_sub`)
+let m4_sub = lbbv.inline_depth 4:
+  machine 3:
+    if pc == 0 then
+      set_const(1, 10)
+      call_sub(2, 1)
+    else if pc == 1 then
+      halt (reg 0)
+    else if pc == 2 then
+      set(0, reg 0 + reg 1)   -- inlined callee inherits `r1 == 10` -> `+ 10`!
+      ret_sub ()
+    end end end
+  end
+end
+ensure((m4_sub.entry 0)(32, 0, 0) == 42 and m4_sub.stats.inlined == 1, "Chapter 4b call_sub mismatch")
+
+let m4_wg = lbbv.machine 2:
+  let tg = want_guard(0, fun (v, r) do
+    if v >= 0 then [ tag = "nonneg", fail_cond = r < 0 ]
+    else [ tag = "neg", fail_cond = r >= 0 ] end
+  end)
+  if tg == "nonneg" then halt (reg 0 * 2 + 1)
+  else if tg == "neg" then halt (reg 0 * 2 - 1)
+  else halt 0 end end
+end
+ensure((m4_wg.entry 0)(5, 0) == 11 and (m4_wg.entry 0)(-3, 0) == -7, "Chapter 4b want_guard mismatch")
+
+let u = lbbv.kit.uid ()
+ensure(u:next "v" == "v1" and u:next "v" == "v2", "kit.uid")
+ensure(lbbv.kit.scalar_key "abc" == "3:abc" and lbbv.kit.scalar_key [1] == nil, "kit.scalar_key")
+ensure(spec.lit "a\"b" == "\"a\\\"b\"" and spec.is_num "dbl" and spec.tag_of 42 == "int", "spec helpers")
+
+let prog_d = [
+  [ op = 1, a = 3, b = 1 ],
+  [ op = 1, a = 3, b = 2 ],
+  [ op = 3, a = 0, b = 0 ],
+  [ op = 0, a = 0, b = 0 ],
+  [ op = 2, a = 0, b = 0 ]
+]
+let disp = lbbv.kit.dispatch(prog_d.len, 2)
+let m4_disp = lbbv.machine 2:
+  let ins = prog_d[pc]
+  if ins.op == 0 then
+    set(0, reg 0 * 2 + 1)
+    advance ()
+  else if ins.op == 1 then
+    set(1, ins.b)
+    jump (ins.a)
+  else if ins.op == 2 then
+    disp:emit_tail(vm, reg 1, [reg 0, reg 1])
+  else
+    halt (reg (ins.a))
+  end end end
+end
+disp:bind m4_disp
+let d_res = (m4_disp.entry 0)(3, 0)
+ensure(d_res == 15, "Chapter 4c kit.dispatch mismatch")
+print ("Ch4 kit/peek/inline: spec=" .. str p_int .. "/" .. str p_dbl .. "/" .. p_str ..
+       " | peeks=" .. str m4_poly.stats.peeks .. " | inlined=" .. str m4_sub.stats.inlined .. " | dispatch=" .. str d_res)
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Chapter 5: Pull-Based PEG Parsing & Scanning (`lbbv.peg`)
+-- ════════════════════════════════════════════════════════════════════════════
+-- 5a. Recursive arithmetic & bracketed sum grammar (`:fold` left-associative, `:collect`, `:map`, `position`, `constant`)
+let g_arith = lbbv.peg.grammar:
+  let ws  = chars " \t":star
+  let num = (range("0", "9"):plus):capture:map to_int_str
+  let op_add = (chars "+-"):capture
+  forward expr = ()
+  rule list_sum = (text "[" * ws * expr:sep_by (ws * text "," * ws):opt:collect * ws * text "]") / (fun xs do
+    var s = 0
+    for x in xs do s = s + x end
+    s
+  end)
+  rule atom = ws * (list_sum + num) * ws
+  define expr ((atom * (op_add * atom):group:star):fold (fun (acc, op, rhs) do
+    if op == "+" then acc + rhs else acc - rhs end
+  end))
+  start expr
+end
+
+let compiled_peg = lbbv.peg.compile g_arith
+let sample_peg = "[10, 20 + 5] - 3"
+let s_jit = (compiled_peg:parse sample_peg) def fun Ok(p, v) = v; fun Fail() = -1 end
+let s_int = (lbbv.peg.interpret(g_arith, sample_peg)) def fun Ok(p, v) = v; fun Fail() = -1 end
+ensure(s_jit == 32 and s_int == 32, "Chapter 5a peg fold interpret == compile mismatch")
+ensure((compiled_peg.program:disasm).len > 0, "Chapter 5a disasm")
+
+-- 5b. `fold_from`, `position ()`, `constant`, `behind`
+let tag_pat = let ..lbbv.peg.patterns in
+  let item = (text "#" * position () * (range("a", "z"):plus):capture):group
+  let p = (item * (text "," * item):star):fold_from((fun () do "" end), (fun (acc, pos, w) do
+    acc .. w .. "@" .. str pos .. ";"
+  end))
+  lbbv.peg.compile (p * behind 1 * constant "OK")
+end
+let m_from = tag_pat:parse "#foo,#bar"
+let ok_from = m_from def fun Ok(p, v) = v; fun Fail() = nil end
+ensure(ok_from is grow and ok_from[0] == "foo@1;bar@6;" and ok_from[1] == "OK", "Chapter 5b fold_from/position/constant/behind")
+
+-- 5c. Zero-alloc `@iter` `scan` & `scan_from` with FIRST-set prefilter
+let num_pat = lbbv.peg.compile ((lbbv.peg.patterns.range("0", "9")):plus:capture:map to_int_str)
+var scan_sum = 0
+for n in num_pat:scan "cpu=12ms mem=48mb disk=5%" do
+  scan_sum = scan_sum + n
+end
+var tail_sum = 0
+for n in num_pat:scan_from("cpu=12ms mem=48mb disk=5%", 8) do
+  tail_sum = tail_sum + n
+end
+ensure(scan_sum == 65 and tail_sum == 53, "Chapter 5c peg scan/scan_from mismatch")
+print ("Ch5 peg: arith=" .. str s_jit .. " | fold_from=" .. ok_from[0] .. " | scan=" .. str scan_sum)
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Chapter 6: Structured ASTs (`lbbv.tree`: `walk` == `compile` & `tree.record`)
+-- ════════════════════════════════════════════════════════════════════════════
+let Flow = lbbv.tree.Flow
+let Cond = lbbv.tree.Cond
+
+union TStmt = def
+  SetK     = [int, int]
+  AddReg   = [int, int]
+  IfConst  = [bool, val, val]
+  WhileLt  = [int, int, val]
+  WhenEq   = [int, int, val]
+  Seq      = grow
+  Ret      = int
+  Break    = void
+  Continue = void
+  Nop      = void
+end
+
+fun tstmt_shape(s: TStmt): Flow =
+  s def
+    fun SetK(r, k)          = Flow.Step s
+    fun AddReg(d, x)        = Flow.Step s
+    fun IfConst(b, t, e)    = Flow.Branch([ const_b = b ], t, e)
+    fun WhileLt(a, b, body) = Flow.Loop([ a = a, b = b ], body)
+    fun WhenEq(r, k, body)  = Flow.Branch([ r = r, k = k ], body, TStmt.Nop ())
+    fun Seq ss              = Flow.Seq ss
+    fun Ret r               = Flow.Ret r
+    fun Break()             = Flow.Break ()
+    fun Continue()          = Flow.Continue ()
+    fun Nop()               = Flow.Skip ()
+  end
+end
+
+let tast = TStmt.Seq [
+  TStmt.SetK(0, 0),
+  TStmt.SetK(1, 0),
+  TStmt.IfConst(false, TStmt.SetK(0, 9999), TStmt.Nop ()),
+  TStmt.WhileLt(1, 2, TStmt.Seq [
+    TStmt.WhenEq(1, 4, TStmt.Break ()),
+    TStmt.WhenEq(1, 2, TStmt.Seq [ TStmt.AddReg(1, 3), TStmt.Continue () ]),
+    TStmt.AddReg(0, 1),
+    TStmt.AddReg(1, 3)
+  ]),
+  TStmt.Ret 0
+]
+
+fun walk_tast n =
+  let rs = [0, 0, n, 1]
+  lbbv.tree.walk(tast, def
+    shape = tstmt_shape
+    fun run_step s =
+      s def
+        fun SetK(r, k) = rs[r] = k
+        fun AddReg(d, x) = rs[d] = rs[d] + rs[x]
+        fun IfConst(b, t, e) = nil; fun WhileLt(a, b, b2) = nil; fun WhenEq(r, k, b2) = nil
+        fun Seq ss = nil; fun Ret r = nil; fun Break() = nil; fun Continue() = nil; fun Nop() = nil
       end
-      fun MUL(d, x, y) = fun () do
-        reg[d] = reg[x] * reg[y]
-        at + 1
+    end
+    fun eval_cond c =
+      if c.const_b != nil then c.const_b
+      else if c.k != nil then rs[c.r] == c.k
+      else rs[c.a] < rs[c.b] end end
+    end
+    fun eval_ret r = rs[r]
+  end)
+end
+
+let jit_tast = lbbv.tree.compile(4, tast, def
+  shape = tstmt_shape
+  fun emit_step(w, s) =
+    s def
+      fun SetK(r, k) = (w.set_const)(r, k)
+      fun AddReg(d, x) =
+        let base = if (w.known) d then (w.sym)((w.value) d) else (w.reg) d end
+        (w.set)(d, base + (w.reg) x)
       end
-      fun MOD(d, x, y) = fun () do
-        reg[d] = reg[x] % reg[y]
-        at + 1
+      fun IfConst(b, t, e) = nil; fun WhileLt(a, b, b2) = nil; fun WhenEq(r, k, b2) = nil
+      fun Seq ss = nil; fun Ret r = nil; fun Break() = nil; fun Continue() = nil; fun Nop() = nil
+    end
+  end
+  fun emit_cond(w, c) =
+    if c.const_b != nil then Cond.Const (c.const_b)
+    else Cond.Expr (if c.k != nil then (w.reg) (c.r) == c.k else (w.reg) (c.a) < (w.reg) (c.b) end) end
+  end
+  fun emit_ret(w, r) = (w.reg) r
+end)
+
+let r_walk = walk_tast 10
+let r_tjit = jit_tast(0, 0, 10, 1)
+ensure(r_walk == 4 and r_tjit == 4, "Chapter 6a tree walk == compile mismatch")
+
+-- 6b. `lbbv.tree.record` direct structured Flow builder with `on_halt`
+let rec_flow = lbbv.tree.record(fun ctx do [] end, fun v do
+  (v.step) (fun w do (w.set_const)(0, 0) end)
+  (v.for_range)(1, 2) (fun _ do
+    (v.step) (fun w do (w.set)(0, (w.reg) 0 + (w.reg) 1) end)
+  end)
+end)
+let rec_jit = lbbv.tree.compile(3, rec_flow, def
+  fun shape f = f
+  fun emit_step(w, fn) = fn (lbbv.tree.enrich w)
+  fun emit_cond(w, ch) =
+    let hw = lbbv.tree.enrich w
+    if ch is lbbv.tree.CondFn then (ch.fn) hw else ch hw end
+  end
+  fun emit_ret(w, eh)  =
+    let hw = lbbv.tree.enrich w
+    if eh is lbbv.tree.ExprFn then (eh.fn) hw else eh hw end
+  end
+  fun on_halt w = (w.reg) 0
+end)
+ensure(rec_jit(0, 0, 5) == 10, "Chapter 6b tree.record mismatch")
+print ("Ch6 tree: walk=" .. str r_walk .. " == compile=" .. str r_tjit .. " | record_sum=" .. str (rec_jit(0, 0, 5)))
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Chapter 7: Custom LBBV-Backed Activity (`lbbv.activity`)
+-- ════════════════════════════════════════════════════════════════════════════
+let cond = lbbv.cond
+let expr = lbbv.expr
+
+lbbv.activity Calc 4 = def
+  R_ACC = 0
+  fun set_k(r, k)      = do set_const(r, k) end
+  fun add_mul(d, a, b) = do set(d, reg d + reg a * reg b) end
+  fun is_even r        = cond do Cond.Expr ((reg r % 2) == 0) end
+  fun res_plus(r, k)   = expr do reg r + k end
+end
+
+let CalcExt = (Calc:extend (def
+  fun sub_k(r, k) = do set(r, reg r - k) end
+end)):cap 4:fuse 8
+
+let sum_evens = CalcExt:
+  set_k(R_ACC, 0)
+  for_range(1, 3):
+    when_ (is_even 1):
+      add_mul(R_ACC, 1, 2)
+    end
+  end
+  sub_k(R_ACC, 1)
+  ret_expr (res_plus(R_ACC, 6))
+end
+
+let act_r = sum_evens(0, 0, 3, 10)
+ensure(act_r == 65 and sum_evens.stats.self_loops >= 1, "Chapter 7 activity mismatch")
+print ("Ch7 activity: res=" .. str act_r .. " | self_loops=" .. str sum_evens.stats.self_loops)
+if SHOW then sum_evens.show () end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Chapter 8: `lbbv.object` — All 5 Methods, 3-Level `super`, Reactive Graphs & SoA Arena
+-- ════════════════════════════════════════════════════════════════════════════
+-- 8a. Imperative `do ... end` AND declarative `def ... end` class syntax
+lbbv.object Theme = def
+  fields = [ font = 12, pad = 4, title = "light" ]
+  set_pad = lbbv.lazy (fun (self, p) do self.pad = p end)
+  rename  = lbbv.lazy (fun (self, t) do self.title = t end)
+end
+
+lbbv.object Box = do
+  fields [ w = 10, h = 5 ]
+  field theme = nil
+  lazy fun resize(self, dw, dh) =
+    self.w = self.w + dw
+    self.h = self.h + dh
+  end
+  staged fun scale_k(self, k) =
+    self.w = self.w * k
+    self.h = self.h * k
+  end
+  query fun area self = self.w * self.h
+  memo fun outer_area self =
+    let p = self.theme.pad
+    (self.w + 2 * p) * (self.h + 2 * p)
+  end
+  -- Polymorphic self-specializing `proc fun` (monomorphizes across `int`, `dbl`, `str`!)
+  proc fun accumulate(self, step, n) =
+    for _ in range(0, n) do
+      if is_ty(self.w, str) or is_ty(step, str) then
+        self.w = self.w .. step
+      else
+        self.w = self.w + step
       end
-      fun JGEI(x, k, t) = fun () do if reg[x] >= k then t else at + 1 end end
-      fun JGT(x, y, t)  = fun () do if reg[x] > reg[y] then t else at + 1 end end
-      fun JZ(x, t)      = fun () do if reg[x] == 0 then t else at + 1 end end
-      fun JMP t         = fun () do t end
-      fun HALT r        = fun () do
-        reg[NREG] = reg[r]          -- the spare register after the guest's four holds the result
-        -1
-      end
+    end
+    self.w
+  end
+end
+
+-- 3-level hierarchy with `is` checks & 3-level inline-fused `super`
+let BorderBox = Box:extend (do
+  fields [ border = 1 ]
+  memo fun outer_area self = super(self) + self.border * 4
+end)
+let ShadowBox = BorderBox:extend (do
+  fields [ shadow = 2 ]
+  memo fun outer_area self = super(self) + self.shadow * 10
+end)
+
+let th1 = Theme []
+let th2 = Theme [ pad = 1, title = "alt" ]
+let sb  = ShadowBox [ w = 10, h = 5, border = 2, shadow = 3, theme = th1 ]
+ensure(sb is Box and sb is BorderBox and sb is ShadowBox, "Chapter 8a 3-level `is`")
+
+-- Cross-object pull-based reactive `memo`:
+--   1. cache hit on unrelated field (`th1:rename`)
+--   2. auto-flush + invalidation on dependent field (`th1:set_pad`)
+--   3. dynamic re-parenting (`sb.theme = th2`) automatically tracks `th2`!
+let oa1 = sb:outer_area ()     -- (10+8)*(5+8) + 8 + 30 = 272
+let oa2 = sb:outer_area ()     -- hit
+th1:rename "dark"
+let oa3 = sb:outer_area ()     -- hit!
+th1:set_pad 10
+let oa4 = sb:outer_area ()     -- auto-flushes th1 -> (10+20)*(5+20) + 38 = 788
+sb.theme = th2                 -- dynamic re-parenting!
+let oa5 = sb:outer_area ()     -- (10+2)*(5+2) + 38 = 122
+th1:set_pad 99                 -- old parent no longer watched -> still cache hit!
+let oa6 = sb:outer_area ()
+ensure(oa1 == 272 and oa2 == 272 and oa3 == 272 and oa4 == 788 and oa5 == 122 and oa6 == 122, "Chapter 8b reactive graph mismatch")
+
+-- Parameterized `memo` + bounded `batch`/`plan_cap` policy check + polymorphic `proc`
+let ParamCalc = lbbv.object.batch 4:
+  plan_cap 8:
+    define (do
+      fields [ base = 10, unused = 0 ]
+      lazy fun add_k(self, k) = self.base = self.base + k
+      memo fun scaled(self, mul) = self.base * mul
     end)
-    i = i + 1
-  end
-  code
-end
-
-fun interpret () =
-  let reg = grow.i32 (NREG + 1)
-  let code = decode reg
-  var pc = 0
-  for pc >= 0:
-    pc = (code[pc]) ()
-  end
-  reg[NREG]
-end
-
--- ════════════════════════════════════════════════════════════════════════════
--- Lesson 2 — contexts
--- ════════════════════════════════════════════════════════════════════════════
--- A context records what is known about each register at a program point. Here a fact is "this
--- register holds this constant" (classic LBBV uses type tags; any small set of facts works the same
--- way — Quartz's own JIT tracks types and shapes). A context is two arrays: known[r] and val[r].
-
-fun ctx_new () = [ known = grow.i32 NREG, val = grow.i32 NREG ]
-
-fun ctx_copy x =
-  let y = ctx_new ()
-  var r = 0
-  for r < NREG:
-    y.known[r] = x.known[r]
-    y.val[r] = x.val[r]
-    r = r + 1
-  end
-  y
-end
-
--- The version key: the pc plus every known fact, e.g. "4|2=3" means "pc 4, with d known to be 3".
-fun key_of(pc, x) =
-  let k = string:new
-  k:put (str pc)
-  var r = 0
-  for r < NREG:
-    if x.known[r] != 0 then k:put ("|" .. str r .. "=" .. str (x.val[r])) end
-    r = r + 1
-  end
-  k
-end
-
--- ════════════════════════════════════════════════════════════════════════════
--- Lesson 3 — versions
--- ════════════════════════════════════════════════════════════════════════════
--- A version is the block starting at `pc`, compiled for one context. Versions are created lazily —
--- only when execution first reaches (pc, context) — and stored by key. Without a limit, a context
--- that keeps changing (d = 2, 3, 4, ...) would create a version per value, so each pc gets at most
--- CAP specialized versions; after that, new arrivals use the generic context (nothing known).
-
-let CAP = 3
-let VERSIONS = []                    -- key -> compiled closure
-let SOURCES = []                     -- key -> generated Quartz source (for `show`)
-let ORDER = grow ()                  -- keys in creation order
-let PER_PC = grow.i32 64             -- versions created per pc
-let STATS = [ exits = 0, linked = 0, self_loops = 0, fused = 0, bytes = 0 ]
-
--- The key a jump to (pc, x) will use: the exact version if it exists, the generic one once the cap is hit.
-fun resolve(pc, x) =
-  let k = key_of(pc, x)
-  if VERSIONS[k] != nil or PER_PC[pc] < CAP then k else key_of(pc, ctx_new ()) end
-end
-
-let LBBV = [ version = nil ]         -- filled in after `translate` (they refer to each other)
-
-LBBV.version = fun (pc, x) do
-  var cx = x
-  if VERSIONS[key_of(pc, x)] == nil and PER_PC[pc] >= CAP then cx = ctx_new () end
-  let k = key_of(pc, cx)
-  var clo = VERSIONS[k]
-  if clo == nil then
-    clo = translate(pc, cx)
-    VERSIONS[k] = clo
-    ORDER:push k
-    PER_PC[pc] = PER_PC[pc] + 1
-  end
-  clo
-end
-
--- ════════════════════════════════════════════════════════════════════════════
--- Lesson 4 — translating one block
--- ════════════════════════════════════════════════════════════════════════════
--- Walk the block's instructions with the context in hand:
---   * an instruction whose inputs are all known is computed now, at translation time — no code;
---   * otherwise it becomes one line of Quartz, and its result becomes unknown;
---   * a branch whose condition the context decides loses its test: we go straight to one successor.
--- Every version is a Quartz function `blk(g0, g1, g2, g3)` over the four guest registers, so the
--- registers live in host registers r0..r3, and every exit is a tail call.
-
-fun translate(pc0, entry) =
-  let x = ctx_copy entry
-  let self_key = key_of(pc0, entry)
-  let name = grow ()                 -- the Quartz expression holding each unknown register
-  var r = 0
-  for r < NREG:
-    name:push ("g" .. str r)
-    r = r + 1
-  end
-  let src = string:new
-  src:put "fun blk(g0, g1, g2, g3) =\n"
-  let env = []                       -- exit cells, visible to the generated code by name
-  var nexit = 0
-  var ntmp = 0
-  var nfused = 0
-
-  fun opnd q = if x.known[q] != 0 then str (x.val[q]) else name[q] end
-  fun args () = "(" .. opnd 0 .. ", " .. opnd 1 .. ", " .. opnd 2 .. ", " .. opnd 3 .. ")"
-  fun assign(q, expr) =
-    ntmp = ntmp + 1
-    let nm = "v" .. str ntmp
-    src:put ("  let " .. nm .. " = " .. expr .. "\n")
-    name[q] = nm
-    x.known[q] = 0
-  end
-
-  -- Lesson 5 — exits. A jump to (tpc, context) becomes, in order of preference:
-  --   * `blk(...)`   when it targets this very version: a self tail call, i.e. a loop;
-  --   * a direct link when the target version already exists;
-  --   * a stub cell: its function compiles the target on first call, then patches the cell so every
-  --     later jump goes straight to the compiled version.
-  fun exit_to tpc =
-    let k = resolve(tpc, x)
-    if k == self_key then
-      STATS.self_loops = STATS.self_loops + 1
-      return "blk" .. args ()
-    end
-    let cell = [ f = VERSIONS[k] ]
-    if cell.f != nil then
-      STATS.linked = STATS.linked + 1
-    else
-      let cx = ctx_copy x
-      cell.f = fun (a0, a1, a2, a3) do
-        let target = LBBV.version(tpc, cx)
-        cell.f = target              -- patch: next time, no stub
-        target(a0, a1, a2, a3)
-      end
-    end
-    let cname = "X" .. str nexit
-    env[cname] = cell
-    nexit = nexit + 1
-    STATS.exits = STATS.exits + 1
-    cname .. ".f" .. args ()
-  end
-
-  -- Lesson 6 — placement. A real LBBV compiler lays a successor version right after its
-  -- predecessor so falling through costs nothing. A Quartz closure cannot be entered in the middle,
-  -- so we get the same effect by translating the successor inline when it does not exist yet. The
-  -- inline copy is still "the block at tpc in this context"; it just lives inside this closure.
-  fun can_fuse tpc = FUSE and nfused < 16 and VERSIONS[resolve(tpc, x)] == nil and resolve(tpc, x) != self_key
-
-  -- a block boundary: continue translating the successor inline (Lesson 6), or emit the exit
-  fun leave tpc =
-    if can_fuse tpc then
-      nfused = nfused + 1
-      STATS.fused = STATS.fused + 1
-      tpc
-    else
-      src:put ("  " .. exit_to tpc .. "\n")
-      -1
-    end
-  end
-  -- a branch the context cannot decide: test at run time, leave for `taken`, fall through to `fall`
-  fun test_and_leave(test, taken, fall) =
-    src:put ("  if " .. test .. " then return " .. exit_to taken .. " end\n")
-    leave fall
-  end
-
-  -- each instruction returns the next pc to translate in this closure, or -1 when the block ends
-  var pc = pc0
-  for pc >= 0:
-    pc = PROG[pc] def
-      fun LI(r, k) =
-        x.known[r] = 1
-        x.val[r] = k
-        pc + 1
-      end
-      fun ADDI(r, k) =
-        if x.known[r] != 0 then x.val[r] = x.val[r] + k else assign(r, name[r] .. " + " .. str k) end
-        pc + 1
-      end
-      fun MUL(d, p, q) =
-        if x.known[p] != 0 and x.known[q] != 0 then
-          x.val[d] = x.val[p] * x.val[q]
-          x.known[d] = 1
-        else
-          assign(d, opnd p .. " * " .. opnd q)
-        end
-        pc + 1
-      end
-      fun MOD(d, p, q) =
-        if x.known[p] != 0 and x.known[q] != 0 then
-          x.val[d] = x.val[p] % x.val[q]
-          x.known[d] = 1
-        else
-          assign(d, opnd p .. " % " .. opnd q)
-        end
-        pc + 1
-      end
-      -- a branch whose operands the context knows loses its test: one successor
-      fun JGEI(v, k, t) =
-        if x.known[v] != 0 then leave (if x.val[v] >= k then t else pc + 1 end)
-        else test_and_leave(opnd v .. " >= " .. str k, t, pc + 1) end
-      end
-      fun JGT(v, w, t) =
-        if x.known[v] != 0 and x.known[w] != 0 then leave (if x.val[v] > x.val[w] then t else pc + 1 end)
-        else test_and_leave(opnd v .. " > " .. opnd w, t, pc + 1) end
-      end
-      fun JZ(v, t) =
-        if x.known[v] != 0 then leave (if x.val[v] == 0 then t else pc + 1 end)
-        else test_and_leave(opnd v .. " == 0", t, pc + 1) end
-      end
-      fun JMP t = leave t
-      fun HALT r =
-        src:put ("  " .. opnd r .. "\n")
-        -1
-      end
-    end
-  end
-  src:put "end\nblk\n"
-  SOURCES[self_key] = src
-  STATS.bytes = STATS.bytes + src.len
-  (@loadstring(src, "lbbv_" .. str pc0, env)) ()
-end
-
--- ════════════════════════════════════════════════════════════════════════════
--- Lesson 7 — run and compare
--- ════════════════════════════════════════════════════════════════════════════
-
--- the same algorithm written directly in Quartz: the speed to aim for
-fun native limit =
-  var cnt = 0
-  var n = 2
-  for n < limit:
-    var d = 2
-    var prime = true
-    for d * d <= n and prime:
-      if n % d == 0 then prime = false end
-      d = d + 1
-    end
-    if prime then cnt = cnt + 1 end
-    n = n + 1
-  end
-  cnt
-end
-
-fun ms t = str (int (t * 10000.0) / 10.0) .. " ms"
-
-var t0 = @sys.clock ()
-let r_interp = interpret ()
-let t_interp = @sys.clock () - t0
-
-t0 = @sys.clock ()
-let entry = LBBV.version(0, ctx_new ())      -- the program starts at pc 0 knowing nothing
-let r_first = entry(0, 0, 0, 0)               -- first run: versions are compiled as paths are reached
-let t_first = @sys.clock () - t0
-t0 = @sys.clock ()
-let r_again = entry(0, 0, 0, 0)               -- second run: every stub is already patched
-let t_again = @sys.clock () - t0
-
-t0 = @sys.clock ()
-let r_native = native LIMIT
-let t_native = @sys.clock () - t0
-
-print ("primes below " .. str LIMIT .. ": " .. str r_interp .. " / " .. str r_first .. " / " .. str r_again .. " / " .. str r_native)
-print ("interpreter          " .. ms t_interp)
-print ("LBBV, first run      " .. ms t_first .. "   (compiling " .. str (ORDER.len) .. " versions as they are reached)")
-print ("LBBV, second run     " .. ms t_again .. "   (" .. str (int (t_interp / t_again)) .. "x the interpreter)")
-print ("hand-written Quartz  " .. ms t_native)
-print (str (ORDER.len) .. " versions, " .. str (STATS.bytes) .. " bytes of Quartz | exits: " .. str (STATS.exits) ..
-       " (" .. str (STATS.linked) .. " linked directly) | self-loops: " .. str (STATS.self_loops) ..
-       " | fused blocks: " .. str (STATS.fused) .. (if FUSE then "" else " (FUSE off)" end))
-
-if SHOW then
-  for k in ORDER:
-    print ("\n── version " .. k .. " ──")
-    print (SOURCES[k])
   end
 end
+let pc1 = ParamCalc []
+ensure(pc1:scaled 2 == 20 and pc1:scaled 3 == 30 and pc1:scaled 2 == 20, "Chapter 8c param memo")
+var bi = 1
+for bi <= 10 do pc1:add_k bi; bi = bi + 1 end
+ensure((ParamCalc:stats).auto_flushes >= 2 and pc1.base == 65, "Chapter 8c batch auto-flush")
+
+let pi_o = Box [ w = 0 ]
+let ps_o = Box [ w = "" ]
+ensure(pi_o:accumulate(3, 5) == 15 and ps_o:accumulate("a", 4) == "aaaa", "Chapter 8c polymorphic proc")
+
+-- 8b. 90-degree transposed Typed SoA Arena (`Class:arena ()`)
+lbbv.object MetricBox = do
+  fields [ x = 0, y = 0, w = 10, h = 5 ]
+  lazy fun move(self, dx, dy) =
+    self.x = self.x + dx
+    self.y = self.y + dy
+  end
+  lazy fun resize(self, nw, nh) =
+    self.w = nw
+    self.h = nh
+  end
+  staged fun double_w self =
+    self.w = self.w * 2
+  end
+  query fun area self = self.w * self.h
+  proc fun widen_all(self, dw) =
+    self.w = self.w + dw
+  end
+end
+
+lbbv.object Summary = do
+  fields [ arena = nil ]
+  memo fun total_area self =
+    var int tot = 0
+    for w, h in (self.arena):cols("w", "h") do tot = tot + w * h end
+    tot
+  end
+end
+
+let ar = MetricBox:arena ()
+ar:spawn [ x = 0, y = 0, w = 10, h = 5 ]
+ar:spawn [ x = 1, y = 1, w = 20, h = 4 ]
+ar:move(5, 5):resize(3, 4):double_w ():flush   -- w=6, h=4 per row -> fused ONE pass!
+ensure(ar:len () == 2 and ar:get(0, "w") == 6, "Chapter 8d arena len/get")
+
+let sum_obs = Summary [ arena = ar ]
+let ta1 = sum_obs:total_area ()                -- (6*4)*2 = 48
+ar:move(10, 10):flush                          -- only x,y bumped -> cache hit!
+let ta2 = sum_obs:total_area ()
+ensure((Summary:stats).memo_hits >= 1, "Chapter 8d arena->memo hit on untouched cols")
+ar:widen_all 1                                 -- zero-copy SoA `proc`: w becomes 7
+ar:set(1, "w", 3)                              -- direct cell update bumps `_ver[w]`
+let ta3 = sum_obs:total_area ()                -- (7*4) + (3*4) = 40
+let eval_sum = for acc = 0, a in ar:eval "area" do acc + a end
+var icol_sum = 0
+for i, xv, wv in ar:icols("x", "w") do icol_sum = icol_sum + i + xv + wv end
+let out_areas = grow.i32 0
+ar:eval_into(out_areas, "area")
+ensure(ta1 == 48 and ta2 == 48 and ta3 == 40 and eval_sum == 40, "Chapter 8d SoA arena mismatch")
+ensure(out_areas[0] == 28 and out_areas[1] == 12 and icol_sum == (0 + 15 + 7 + 1 + 16 + 3), "Chapter 8d eval_into/icols")
+
+print ("Ch8 object & arena: 3-lvl reactive oa=" .. str oa1 .. "->" .. str oa5 ..
+       " | arena total_area=" .. str ta1 .. "->" .. str ta3)
+if SHOW then ar:show () end
+
+print "All 8 `lbbv/` tour chapters passed!"

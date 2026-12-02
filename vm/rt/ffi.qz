@@ -1012,8 +1012,10 @@ c.unit ffi = do
   end
 
   export fun vm_extern_init(): ptr ObjTable =
-    g_extern_lib_meta = table_new_unrooted ()
-    vm_set_field(g_extern_lib_meta, "@call", mk_ptr (vm_mk_builtin("@extern.@call", 2, BuiltinFn extern_apply_fn, 0)))
+    with_immortal:
+      g_extern_lib_meta = table_new_unrooted ()
+      vm_set_field(g_extern_lib_meta, "@call", mk_ptr (vm_mk_builtin("@extern.@call", 2, BuiltinFn extern_apply_fn, 0)))
+    end
     g_extern_lib_meta
   end
 

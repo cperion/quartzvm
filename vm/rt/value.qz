@@ -424,13 +424,13 @@ c.unit value = do
     let r = mk_roots regs fp ext mask rawmask
     let sym = sym_of_prim p
     if p == PRIM_EQ or p == PRIM_NE then
-      if a != V_NIL and b != V_NIL and a != V_TRUE and a != V_FALSE and b != V_TRUE and b != V_FALSE then
-        let h = find_hook2 a b sym
-        if h != null then return call_hook2 h a b r end
-        if p == PRIM_NE then
-          let heq = find_hook2 a b SYM_AT_EQ
-          if heq != null then return mk_bool (is_falsy (call_hook2 heq a b r)) end
-        end
+      -- `@eq` / `@ne` see every comparison, `nil` and booleans included (`x == nil` on a staged term
+      -- must build a term); a `nil` or boolean operand has no metatable, so only the other side is asked
+      let h = find_hook2 a b sym
+      if h != null then return call_hook2 h a b r end
+      if p == PRIM_NE then
+        let heq = find_hook2 a b SYM_AT_EQ
+        if heq != null then return mk_bool (is_falsy (call_hook2 heq a b r)) end
       end
       var Val out = undef
       if prim_fold2(p, a, b, ref out) != 0 then return out end

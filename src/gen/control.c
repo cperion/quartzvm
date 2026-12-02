@@ -45,10 +45,12 @@ __attribute__((noreturn)) static void nl_unwind(Val token, Val v);
 static Val vm_scope_builtin(Val *a, int n, GcRoots *r);
 static Val vm_return_to_builtin(Val *a, int n, GcRoots *r);
 static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r);
+static Val pack_over_chunk(Val *vals, int base, int rem, int lvl, int nover);
 Val vm_apply_builtin(Val *a, int n, GcRoots *r);
 static Val vm_error_builtin(Val *a, int n, GcRoots *r);
 static Val vm_same_fn(Val *args, int nargs, GcRoots *r);
-static Val vm_arity_fn(Val *args, int nargs, GcRoots *r);
+Val vm_arity_fn(Val *args, int nargs, GcRoots *r);
+Val vm_over_of_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_sym_name_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_fields_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_spread_fn(Val *args, int nargs, GcRoots *r);
@@ -324,6 +326,29 @@ static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r) {
   return out;
 }
 
+static Val pack_over_chunk(Val *vals, int base, int rem, int lvl, int nover) {
+  int cap = (lvl == 0) ? 7 : 8;
+  int more = (int)(rem > cap);
+  int nvals = (more != 0) ? (cap - 1) : rem;
+  Val rest = V_NIL;
+  if (more != 0) {
+    rest = pack_over_chunk(vals, base + nvals, rem - nvals, lvl + 1, nover);
+  }
+  ObjTable *t = table_new_unrooted();
+  if (lvl == 0) {
+    vm_set_field(t, "_n", MKINT((int32_t)(int32_t)nover));
+  }
+  char fb[8] = {0};
+  for (int i = 0; i < nvals; i++) {
+    snprintf(fb, 8, "_%d", i);
+    vm_set_field(t, (const char *)fb, vals[base + i]);
+  }
+  if (more != 0) {
+    vm_set_field(t, "_r", rest);
+  }
+  return MKPTR(t);
+}
+
 Val vm_apply_builtin(Val *a, int n, GcRoots *r) {
   if (n < 2) {
     vm_error("@.apply: needs a function and a list");
@@ -332,6 +357,17 @@ Val vm_apply_builtin(Val *a, int n, GcRoots *r) {
   Val lst = a[n - 1];
   if (!(IS_PTR(lst) && (((ObjHeader *)AS_PTR(lst))->type == OBJ_GROW))) {
     vm_error("`xs...` spreads a list, got %s", val_type_name(lst));
+  }
+  if ((n == 2) && IS_PTR(f) && (((ObjHeader *)AS_PTR(f))->type == OBJ_CLOSURE) && (((ObjClosure *)AS_PTR(f))->proto->cfunc == vm_apply_builtin)) {
+    int m = (int)((ObjGrow *)AS_PTR(lst))->len;
+    if ((m < 2) || (m > 16)) {
+      vm_error("@.apply: needs a function and a list");
+    }
+    Val inner[16];
+    for (int i = 0; i < m; i++) {
+      inner[i] = grow_geti_raw(lst, MKINT((int32_t)(int32_t)i), NULL);
+    }
+    return vm_apply_builtin(inner, m, r);
   }
   Val self = V_NIL;
   int nself = 0;
@@ -357,7 +393,8 @@ Val vm_apply_builtin(Val *a, int n, GcRoots *r) {
     if (nall != want) {
       vm_error("wrong number of arguments to %s (expected %d, got %d)", q->name, want, nall);
     }
-    Val ov = MKPTR(grow_new((uint8_t)GK_VAL, (uint32_t)q->over, NULL, NULL));
+    int nover = (int)q->over;
+    Val ovals[248];
     for (int i = 0; i < nall; i++) {
       Val sf = self;
       int nsf = nself;
@@ -377,10 +414,10 @@ Val vm_apply_builtin(Val *a, int n, GcRoots *r) {
       if (i < 7) {
         args[i] = v;
       } else {
-        grow_push_raw(ov, v, NULL);
+        ovals[i - 7] = v;
       }
     }
-    args[7] = ov;
+    args[7] = pack_over_chunk(ovals, 0, nover, 0, nover);
     return vm_call_closure((ObjClosure *)AS_PTR(f), args, 8, r);
   }
   if (nall > 8) {
@@ -424,12 +461,20 @@ static Val vm_same_fn(Val *args, int nargs, GcRoots *r) {
   return (args[0] == args[1]) ? V_TRUE : V_FALSE;
 }
 
-static Val vm_arity_fn(Val *args, int nargs, GcRoots *r) {
+Val vm_arity_fn(Val *args, int nargs, GcRoots *r) {
   (void)nargs; (void)r;
   if (!(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_CLOSURE))) {
     vm_error("@.arity: expected a function, got %s", val_type_name(args[0]));
   }
   return MKINT((int32_t)(int32_t)((ObjClosure *)AS_PTR(args[0]))->proto->nargs);
+}
+
+Val vm_over_of_fn(Val *args, int nargs, GcRoots *r) {
+  (void)nargs; (void)r;
+  if (!(IS_PTR(args[0]) && (((ObjHeader *)AS_PTR(args[0]))->type == OBJ_CLOSURE))) {
+    return MKINT((int32_t)(int32_t)-1);
+  }
+  return MKINT((int32_t)(int32_t)((ObjClosure *)AS_PTR(args[0]))->proto->over);
 }
 
 static Val vm_sym_name_fn(Val *args, int nargs, GcRoots *r) {
@@ -492,6 +537,7 @@ static Val vm_spread_fn(Val *args, int nargs, GcRoots *r) {
 void control_init(ObjTable *dot) {
   vm_set_field(dot, "same", MKPTR(vm_mk_builtin("@.same", 2, (BuiltinFn)vm_same_fn, 1)));
   vm_set_field(dot, "arity", MKPTR(vm_mk_builtin("@.arity", 1, (BuiltinFn)vm_arity_fn, 1)));
+  vm_set_field(dot, "over_of", MKPTR(vm_mk_builtin("@.over_of", 1, (BuiltinFn)vm_over_of_fn, 1)));
   vm_set_field(dot, "sym_name", MKPTR(vm_mk_builtin("@.sym_name", 1, (BuiltinFn)vm_sym_name_fn, 1)));
   vm_set_field(dot, "fields", MKPTR(vm_mk_builtin("@.fields", 1, (BuiltinFn)vm_fields_fn, 1)));
   vm_set_field(dot, "spread", MKPTR(vm_mk_builtin("@.spread", 2, (BuiltinFn)vm_spread_fn, 0)));

@@ -571,12 +571,23 @@ c.unit bc_build = do
     f.proto = p
   end
 
+  export fun asm_find_base_proto(name: cstr): ptr Proto =
+    if name == null or name[0] != char "@" then return null end
+    for i in range(i32 0, g_base_nprotos) do
+      let q = g_protos.data[i]
+      if q != null and q.cfunc == null and strcmp(q.name, name) == 0 then return q end
+    end
+    null
+  end
+
   export fun asm_resolve_name(nm: cstr): Val =
     let i = asm_find_fn nm
     if i >= 0 then
       if g_fns.data[i].proto == null then asm_fn_make_proto i end
       return mk_ptr (g_fns.data[i].proto.closure)
     end
+    let bp = asm_find_base_proto nm
+    if bp != null then return mk_ptr (bp.closure) end
     let g = asm_find_global nm
     if g < 0 then die("unknown name '%s'", nm) end
     if g_gconst.data[g] == u8 0 then die("'%s' is a mutable global; only const globals can be constants", nm) end
@@ -591,7 +602,11 @@ c.unit bc_build = do
     else if lp.kind == 1 then
       let i = asm_find_fn (lp.name)
       if i >= 0 then res = mk_ptr (g_fns.data[i].proto.closure)
-      else die("unknown function '%s'", lp.name) end
+      else
+        let bp = asm_find_base_proto (lp.name)
+        if bp != null then res = mk_ptr (bp.closure)
+        else die("unknown function '%s'", lp.name) end
+      end
     else
       res = asm_resolve_name (lp.name)
     end end
@@ -718,6 +733,32 @@ c.unit bc_build = do
     nil
   end
 
+  fun compute_shape_pure () = c.within do
+    for i in range(i32 0, g_fns.len) do
+      if g_fns.data[i].proto != null then g_fns.data[i].proto.shape_pure = u8 1 end
+    end
+    var int changed = 1
+    for changed != 0 do
+      changed = 0
+      for i in range(i32 0, g_fns.len) do
+        let q = g_fns.data[i].proto
+        if q == null or q.shape_pure == u8 0 then continue () end
+        var u32 pc = 0
+        for pc < q.ncode do
+          let ins = bc_decode(q.code, pc)
+          let cls = int (bc_info[ins.op].cls)
+          let bad =
+            cls_where cls (do(k) k.shape == "mutates" or k.shape == "calls") or
+            (P.has_meta != u8 0 and cls_where cls (do(k) k.shape == "hook")) or
+            (cls_where cls (do(k) k.shape == "callee") and (as_ptr ObjClosure (q.consts[ins.a])).proto.shape_pure == u8 0)
+          if bad then q.shape_pure = u8 0; changed = 1; break () end
+          pc = pc + u32 (ins.len)
+        end
+      end
+    end
+    nil
+  end
+
   export fun asm_begin(path: cstr): void =
     g_path    = path
     g_file_id = src_intern_path path
@@ -736,13 +777,16 @@ c.unit bc_build = do
     g_begun = 1
     symtab_init ()
     let gm = asm_add_global("__meta", 1)
-    let root = types_init null
-    control_init root
-    io_init root
-    ffi_init root
-    diag_init root
-    obs_init root
-    vm_set_field(root, "micro", mk_ptr (micro_init ()))
+    var (ptr ObjTable) root = null
+    with_immortal:
+      root = types_init null
+      control_init root
+      io_init root
+      ffi_init root
+      diag_init root
+      obs_init root
+      vm_set_field(root, "micro", mk_ptr (micro_init ()))
+    end
     g_globals[gm] = mk_ptr root
     snapshot_meta_root root
     g_base_nprotos = g_protos.len
@@ -756,6 +800,7 @@ c.unit bc_build = do
     -- (QUARTZ_NO_PRELUDE: run without it, e.g. to emit the prelude itself from a prelude-free runtime)
     if getenv "QUARTZ_NO_PRELUDE" == null then
       asm_prelude (lit(cstr, "qz_prelude_qasm"))
+      compute_shape_pure ()
       drop_unit_names ()
       g_base_vararg = P.has_vararg
       if P.upv_immutable == u8 0 then die "prelude: a prelude function mutates upvalues" end
@@ -1100,26 +1145,7 @@ c.unit bc_build = do
     for i in range(i32 0, g_fns.len) do
       if g_fns.data[i].shell != 0 then die("function '%s' declared but never defined", g_fns.data[i].name) end
     end
-    for i in range(i32 0, g_fns.len) do g_fns.data[i].proto.shape_pure = u8 1 end
-    var int changed = 1
-    for changed != 0 do
-      changed = 0
-      for i in range(i32 0, g_fns.len) do
-        let q = g_fns.data[i].proto
-        if q.shape_pure == u8 0 then continue () end
-        var u32 pc = 0
-        for pc < q.ncode do
-          let ins = bc_decode(q.code, pc)
-          let cls = int (bc_info[ins.op].cls)
-          let bad =
-            cls_where cls (do(k) k.shape == "mutates" or k.shape == "calls") or
-            (P.has_meta != u8 0 and cls_where cls (do(k) k.shape == "hook")) or
-            (cls_where cls (do(k) k.shape == "callee") and (as_ptr ObjClosure (q.consts[ins.a])).proto.shape_pure == u8 0)
-          if bad then q.shape_pure = u8 0; changed = 1; break () end
-          pc = pc + u32 (ins.len)
-        end
-      end
-    end
+    compute_shape_pure ()
     P.nsyms = sym_count ()
     sync_prog ()
     g_prog = ref P

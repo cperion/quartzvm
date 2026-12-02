@@ -24,10 +24,11 @@ c.unit gc = do
 
   struct GcHeap = forward
   struct Block = [
-    marks      = arr u8 NLINES,
-    free_lines = u32,
-    state      = u8,
-    owner      = ptr GcHeap
+    marks        = arr u8 NLINES,
+    free_lines   = u32,
+    state        = u8,
+    owner        = ptr GcHeap,
+    audit_starts = ptr u64
   ]
   static_assert(sizeof Block <= FIRST_LINE * LINE_SIZE, "block header too big")
   enum BlockState = [ BS_FREE = 0, BS_RECYCLABLE = 1, BS_FULL = 2, BS_INUSE = 3 ]
@@ -55,9 +56,12 @@ c.unit gc = do
     large_bytes = usize,
     mstack      = ObjPtrs,
     roots_top   = ptr GcRoots,
-    is_main     = int,
-    data_slots  = u32
+    is_main      = int,
+    data_slots   = u32,
+    stress_limit = ptr u8,
+    dstack_hwm   = ptr Val
   ]
+  define V_AUDIT_POISON = lit(Val, "0xFFFC000000000008ull")
 
   export var (arr Val DATA_STACK_SLOTS) data_stack = undef
   export var (arr CallFrame CALL_STACK_DEPTH) call_stack = undef
@@ -83,6 +87,8 @@ c.unit gc = do
   export var int gc_audit = 0
   export var GcStats gc_stats = zero
   export var (ptr (fun (ptr (fun (Val): void)): void)) g_gc_extra_roots = null
+  tls var cstr t_audit_src = null
+  tls var i64 t_audit_idx = 0
 
   -- Curried generation-time helpers
   fun block_of p = (ptr Block) ((uintptr p) & ~(uintptr (BLOCK_SIZE - 1)))
@@ -98,10 +104,24 @@ c.unit gc = do
     else null end
   end
 
-  fun finish_small p roots = c.within do
-    if gc_stress != 0 and roots != null then set_ref(g_alloc.limit, g_alloc.cur) end
-    let h = (ptr ObjHeader) p
-    h.mark = 0; h.flags = 0
+  fun audit_mark_start p = c.within do
+    let b = block_of p
+    if b.audit_starts != null then
+      let off = uintptr p - uintptr b
+      let w = u32 (off >> 3)
+      b.audit_starts[w >> 6] = b.audit_starts[w >> 6] | (lit(u64, "1ull") << (w & u32 63))
+    end
+    nil
+  end
+
+  fun finish_small h p = c.within do
+    if gc_stress != 0 or gc_audit != 0 then
+      h.stress_limit = g_alloc.limit
+      set_ref(g_alloc.limit, g_alloc.cur)
+      if gc_audit != 0 then audit_mark_start p end
+    end
+    let o = (ptr ObjHeader) p
+    o.mark = 0; o.flags = 0
     p
   end
 
@@ -126,16 +146,36 @@ c.unit gc = do
   fun scan_roots r dstack =
     if r.regs != null then
       for i in range(0, int NREGS) do
-        if (r.mask & (u32 1 << i)) != 0 then visit_val (r.regs[i]) end
+        if (r.mask & (u32 1 << i)) != 0 then
+          if gc_audit != 0 and r.regs[i] == V_AUDIT_POISON then
+            fprintf(stderr, "gc_audit: poisoned reg[%d] scanned as GC root\n", i)
+            abort ()
+          end
+          if gc_audit != 0 then t_audit_src = "roots.reg"; t_audit_idx = i64 i end
+          visit_val (r.regs[i])
+        end
       end
       for i in range(0, int NREGS) do
-        if (r.rawmask & (u32 1 << i)) != 0 then visit_obj ((ptr ObjHeader) (uintptr (r.regs[i]))) end
+        if (r.rawmask & (u32 1 << i)) != 0 then
+          if gc_audit != 0 then t_audit_src = "roots.raw"; t_audit_idx = i64 i end
+          visit_obj ((ptr ObjHeader) (uintptr (r.regs[i])))
+        end
       end
     end
     if r.fp != null then
       let top = r.fp + r.extent
       var (ptr Val) s = dstack
-      for s < top do visit_val (s[0]); s = s + 1 end
+      for s < top do
+        if gc_audit != 0 and s[0] == V_AUDIT_POISON then
+          let pname = select(g_vm.cf != null and g_vm.cf.closure != null and g_vm.cf.closure.proto != null,
+                             cstr (g_vm.cf.closure.proto.name), cstr "<none>")
+          fprintf(stderr, "gc_audit: unwritten dstack[%td] (fp_off=%td, extent=%u, top_cf=%s) scanned as GC root\n",
+                  s - dstack, s - r.fp, r.extent, pname)
+          abort ()
+        end
+        if gc_audit != 0 then t_audit_src = "dstack"; t_audit_idx = i64 (s - dstack) end
+        visit_val (s[0]); s = s + 1
+      end
     end
     nil
   end
@@ -244,7 +284,10 @@ c.unit gc = do
     let h = g_heap
     if h != null and h.is_main == 0 then
       ffi_thread_destroy ()
-      for b in h.blocks do free b end
+      for b in h.blocks do
+        if b.audit_starts != null then free (b.audit_starts) end
+        free b
+      end
       for lg in h.larges do free (lg.o) end
       h.blocks:free (); h.freel:free (); h.recyl:free ()
       h.larges:free (); h.mstack:free (); free h
@@ -266,6 +309,10 @@ c.unit gc = do
     oom_check b
     memset(b, 0, sizeof Block)
     b.state = u8 BS_FREE; b.owner = h
+    if gc_audit != 0 then
+      b.audit_starts = (ptr u64) (calloc(usize 64, sizeof u64))
+      oom_check (b.audit_starts)
+    end
     h.blocks:push b
     h.freel:reserve (h.blocks.len)
     h.recyl:reserve (h.blocks.len)
@@ -312,6 +359,7 @@ c.unit gc = do
     if hv.freel.len != 0 then
       b = hv.freel:pop ()
       memset(b.marks, 0, usize NLINES)
+      if b.audit_starts != null then memset(b.audit_starts, 0, usize 64 * sizeof u64) end
       b.state = u8 BS_INUSE
     end
     b
@@ -332,7 +380,7 @@ c.unit gc = do
   export fun gc_alloc_pair(s1: u32, s2: u32): ptr void =
     let a = (s1 + 7) & ~(u32 7)
     let b = (s2 + 7) & ~(u32 7)
-    if t_immortal != 0 or gc_stress != 0 or a > LINE_SIZE or b > LINE_SIZE then return null end
+    if t_immortal != 0 or gc_stress != 0 or gc_audit != 0 or a > LINE_SIZE or b > LINE_SIZE then return null end
     let p = bump_alloc (ref g_alloc) (a + b)
     if p == null then return null end
     let h1 = (ptr ObjHeader) p
@@ -368,16 +416,21 @@ c.unit gc = do
       if size > LINE_SIZE then
         p = bump_alloc (ref (h.over)) size
         if p != null then
+          if gc_audit != 0 then audit_mark_start p end
           ((ptr ObjHeader) p).mark = 0; ((ptr ObjHeader) p).flags = 0
           return p
         end
       else
+        if h.stress_limit != null then
+          g_alloc.limit = h.stress_limit
+          h.stress_limit = null
+        end
         p = bump_alloc (ref g_alloc) size
-        if p != null then return finish_small p roots end
+        if p != null then return finish_small h p end
         for h.cur_block != null do
           if next_hole(h.cur_block, ref (h.cur_line), ref g_alloc) == 0 then break () end
           p = bump_alloc (ref g_alloc) size
-          if p != null then return finish_small p roots end
+          if p != null then return finish_small h p end
         end
       end
       if size <= LINE_SIZE and h.recyl.len != 0 then
@@ -567,11 +620,34 @@ c.unit gc = do
 
   static fun visit_obj(o: ptr ObjHeader): void =
     let h = g_heap
-    if (o.flags & u8 OF_IMMORTAL) != 0 then return end
-    if (o.flags & u8 OF_LARGE) != 0 then
+    if gc_audit != 0 then
+      if o == null or (uintptr o & usize 7) != usize 0 or uintptr o < usize 4096 then
+        fprintf(stderr, "gc_audit: invalid obj ptr %p\n", (ptr void) o)
+        abort ()
+      end
+    end
+    if (o.flags & u8 OF_IMMORTAL) != u8 0 then return end
+    if (o.flags & u8 OF_LARGE) != u8 0 then
       if owns_large(h, o) == 0 then return end
     else
-      if (block_of o).owner != h then return end
+      let b = block_of o
+      if b.owner != h then return end
+      if gc_audit != 0 and (o.flags & u8 (OF_S0 | OF_S1)) == u8 0 then
+        let bad_ty = int (o.type < u8 OBJ_CLOSURE or o.type > u8 OBJ_ACTOR)
+        var int bad_bit = 0
+        let off = uintptr o - uintptr b
+        if b.audit_starts != null then
+          let w = u32 (off >> 3)
+          bad_bit = int ((b.audit_starts[w >> 6] & (lit(u64, "1ull") << (w & u32 63))) == u64 0)
+        end
+        if bad_ty != 0 or bad_bit != 0 then
+          let ln = u32 (off / usize LINE_SIZE)
+          c.call_list(fprintf, [ stderr, "gc_audit: dangling/interior obj %p (block=%p, off=%zu, ln=%u, bmark=%u, type=%u, flags=%u, mark=%u, epoch=%u, src=%s, idx=%lld)\n",
+                  (ptr void) o, (ptr void) b, off, ln, u32 (b.marks[ln]), u32 (o.type), u32 (o.flags), u32 (o.mark), u32 (h.epoch),
+                  select(t_audit_src != null, t_audit_src, cstr "<unknown>"), llong t_audit_idx ])
+          abort ()
+        end
+      end
     end
     if o.mark == h.epoch then return end
     o.mark = h.epoch
@@ -594,6 +670,19 @@ c.unit gc = do
     let dstack = t_data_stack
     let cstack = t_call_stack
 
+    var (ptr Val) max_top = null
+    if gc_audit != 0 then
+      if roots != null and roots.fp != null and roots.fp + roots.extent > max_top then
+        max_top = roots.fp + roots.extent
+      end
+      var (ptr GcRoots) mr = h.roots_top
+      for mr != null do
+        if mr.fp != null and mr.fp + mr.extent > max_top then max_top = mr.fp + mr.extent end
+        mr = mr.prev
+      end
+      if h.dstack_hwm != null and max_top != null and max_top > h.dstack_hwm then h.dstack_hwm = max_top end
+    end
+
     if roots != null then scan_roots roots dstack end
     var (ptr GcRoots) r = h.roots_top
     for r != null do scan_roots r dstack; r = r.prev end
@@ -601,35 +690,47 @@ c.unit gc = do
     if g_vm.cf != null then
       var (ptr CallFrame) cf = ref (cstack[1])
       for cf <= g_vm.cf do
+        if gc_audit != 0 then t_audit_src = "cstack"; t_audit_idx = i64 (cf - cstack) end
         if cf.closure != null then visit_obj (ref (cf.closure.h)) end
         cf = cf + 1
       end
     end
     for i in range(u32 1, g_vm.nrets) do
+      if gc_audit != 0 then t_audit_src = "g_vm.rets"; t_audit_idx = i64 i end
       if i < 8 then visit_val (g_vm.rets[i]) end
     end
     if h.is_main != 0 then
       if g_prog != null then
-        for i in range(u32 0, g_prog.nglobals) do visit_val (g_globals[i]) end
+        for i in range(u32 0, g_prog.nglobals) do
+          if gc_audit != 0 then t_audit_src = "g_globals"; t_audit_idx = i64 i end
+          visit_val (g_globals[i])
+        end
         for k in range(0, g_prog.nprotos) do
+          if gc_audit != 0 then t_audit_src = "protos"; t_audit_idx = i64 k end
           let q = g_prog.protos[k]
           if q.closure != null then visit_obj (ref (q.closure.h)) end
           for i in range(u32 0, q.nconsts) do visit_val (q.consts[i]) end
         end
       end
+      if gc_audit != 0 then t_audit_src = "asm_roots"; t_audit_idx = 0 end
       asm_visit_saved_roots visit_val
+      if gc_audit != 0 then t_audit_src = "shape_trace"; t_audit_idx = 0 end
       shape_trace visit_val
     end
+    if gc_audit != 0 then t_audit_src = "ffi_trace"; t_audit_idx = 0 end
     ffi_trace visit_val
     with_lock (ref g_immortal_lock):
       for im in g_immortals do h.mstack:push im end
     end
+    if gc_audit != 0 then t_audit_src = "sstack"; t_audit_idx = 0 end
     sstack_trace ()
+    if gc_audit != 0 then t_audit_src = "extra_roots"; t_audit_idx = 0 end
     if g_gc_extra_roots != null then g_gc_extra_roots visit_val end
 
     -- Drain mark stack via ABI.OBJECTS
     for h.mstack.len != 0 do
       let o = h.mstack:pop ()
+      if gc_audit != 0 then t_audit_src = "mstack"; t_audit_idx = i64 (uintptr o) end
       trace_obj o visit_obj visit_val
     end
 
@@ -639,7 +740,28 @@ c.unit gc = do
     for b in h.blocks do
       var u32 marked = 0
       for l in range(FIRST_LINE, NLINES) do
-        if b.marks[l] != 0 then marked = marked + 1 end
+        if b.marks[l] != 0 then
+          marked = marked + 1
+        else if gc_audit != 0 then
+          if b.audit_starts != null then
+            let w0 = l * u32 16
+            b.audit_starts[w0 >> 6] = b.audit_starts[w0 >> 6] & ~(lit(u64, "0xFFFFull") << (w0 & u32 63))
+          end
+          memset((ptr u8) b + l * LINE_SIZE, 221, usize LINE_SIZE)
+        end end
+      end
+      if gc_audit != 0 and marked != 0 and b.audit_starts != null then
+        for wi in range(0, 64) do
+          var u64 bits = b.audit_starts[wi]
+          for bits != u64 0 do
+            let bit = raw.expr(u32, "__builtin_ctzll(" .. bits._c .. ")")
+            bits = bits & (bits - u64 1)
+            let o = (ptr ObjHeader) ((ptr u8) b + ((u32 wi << 6) | bit) * u32 8)
+            if o.mark != h.epoch then
+              b.audit_starts[wi] = b.audit_starts[wi] & ~(lit(u64, "1ull") << bit)
+            end
+          end
+        end
       end
       b.free_lines = NLINES - FIRST_LINE - marked
       if marked == 0 then
@@ -670,8 +792,20 @@ c.unit gc = do
     let live = used + u32 (live_large / usize BLOCK_SIZE)
     h.heap_limit = select(live * 2 > 64, live * 2, u32 64)
     h.cur_block = null; h.cur_line = NLINES
-    g_alloc.cur = null; g_alloc.limit = null
+    g_alloc.cur = null; g_alloc.limit = null; h.stress_limit = null
     h.over.cur = null; h.over.limit = null
+    if gc_audit != 0 and max_top != null and dstack != null then
+      let dstack_end = dstack + h.data_slots
+      if h.dstack_hwm == null then
+        h.dstack_hwm = select(max_top + 512 < dstack_end, max_top + 512, dstack_end)
+      end
+      var (ptr Val) ps = max_top
+      for ps < h.dstack_hwm do
+        ps[0] = V_AUDIT_POISON
+        ps = ps + 1
+      end
+      h.dstack_hwm = max_top
+    end
   end
 end
 

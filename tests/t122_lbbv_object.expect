@@ -1,7 +1,7 @@
 1. shape-keyed lazy, staged, @get/@set & batch ok
 2. self-specializing meta methods ok
 3. hierarchy (subtype `is`, 3-level `super`) ok
-4. wide objects (:uses/cold), reactive memo & plan_cap ok
+4. wide objects (auto field-tracking), reactive memo & plan_cap ok
 5. cross-object reactive memo graphs ok
 6. homogeneous typed SoA arenas (Class:arena ()) ok
 done

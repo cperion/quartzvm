@@ -28,6 +28,7 @@ fun emit_lang_regalloc_ir () = c.within do
 
   grow_vec U8s = u8
   grow_vec I8s = i8
+  grow_vec U64s = u64
 
   struct VBuf = [
     fid = int,
@@ -52,7 +53,9 @@ fun emit_lang_regalloc_ir () = c.within do
     hint = ptr i8,
     hint_w = ptr int,
     last_head = ptr i32,
-    last_next = ptr i32
+    last_next = ptr i32,
+    lbl_pos = ptr i32,                       -- label -> item index (-1: unbound)
+    nlbl = i32
   ]
 
   var VBuf VB = zero
@@ -235,12 +238,126 @@ fun emit_lang_regalloc_dce () = c.within do
     if wt > w.hint_w[v] or w.hint[v] < i8 0 then w.hint[v] = i8 pr; w.hint_w[v] = wt end
   end
 
+  -- Forbidden registers from liveness, not from interval order: a write to physical register r (an argument
+  -- parallel-move group of `V2P`s, a `VK_PREG` write, a call's r0) forbids r only to the vregs live *out* of it.
+  -- An exit that ends in a tail call or return sits between a loop's definitions and uses in code order, yet no
+  -- path comes back from it: with linear intervals its argument moves forbade every register to every value
+  -- of the loop, which then lived in memory. Liveness is exact over the item CFG (labels, jumps, terminals).
+  static fun ra_is_terminal(it: ptr VItem): int =
+    int (it.kind == VK_OP and (it.op == i32 BC_RET or it.op == i32 BC_RET_N or it.op == i32 BC_RET_PASS or
+                               it.op == i32 BC_TAILCALL_STATIC or it.op == i32 BC_TAILCALL_S))
+  end
+
+  static fun ra_forbid_live(n: i32, nv: i32, w: ptr RaWork): void =
+    let forbid = w.forbid; let lbl_pos = w.lbl_pos; let nlbl = w.nlbl
+    let words = (nv + i32 63) / i32 64
+    if words == i32 0 then return end
+    activity S0:
+      let total = n * words
+      var lin  = tmp U64s total
+      var lout = tmp U64s total
+      lin:resize_zero total; lout:resize_zero total
+      var nin = tmp U64s words
+      nin:resize_zero words
+      fun clear_v v = c.within do
+        if v >= i32 0 and v < nv then nin[v / i32 64] = nin[v / i32 64] & ~(lit(u64, "1ull") << u64 (v % i32 64)) end
+      end
+      fun set_v v = c.within do
+        if v >= i32 0 and v < nv then nin[v / i32 64] = nin[v / i32 64] | (lit(u64, "1ull") << u64 (v % i32 64)) end
+      end
+      var int changed = 1
+      for changed != 0 do
+        changed = 0
+        var i32 i = n - i32 1
+        for i >= i32 0 do
+          let it = ref (VB.items[i])
+          let ob = i * words
+          -- out = union of the successors' in
+          for wi in range(i32 0, words) do lout[ob + wi] = u64 0 end
+          var i32 s1 = i32 (-1)
+          var i32 s2 = i32 (-1)
+          if it.dead != u8 0 then s1 = i + i32 1
+          else if ra_is_terminal it != 0 then nil
+          else if it.kind == VK_JMP then
+            if it.a >= i32 0 and it.a < nlbl then s1 = lbl_pos[it.a] end
+            if it.op != i32 BC_JMP then s2 = i + i32 1 end
+          else s1 = i + i32 1 end end end
+          if s1 >= i32 0 and s1 < n then
+            for wi in range(i32 0, words) do lout[ob + wi] = lout[ob + wi] | lin[s1 * words + wi] end
+          end
+          if s2 >= i32 0 and s2 < n then
+            for wi in range(i32 0, words) do lout[ob + wi] = lout[ob + wi] | lin[s2 * words + wi] end
+          end
+          -- in = (out - def) + use
+          for wi in range(i32 0, words) do nin[wi] = lout[ob + wi] end
+          if it.dead == u8 0 then
+            switch (it.kind):
+              case(VK_ENTRY) do for k in range(0, VB.nentry) do clear_v (VB.entry_v[k]) end end
+              case(VK_V2V)   do clear_v (it.v1); set_v (it.v2) end
+              case(VK_V2P)   do set_v (it.v1) end
+              case(VK_P2V)   do clear_v (it.v1) end
+              case(VK_VREG):
+                let op = int (it.op)
+                if op == BC_PUSH_R then set_v (it.v1)
+                else if op == BC_POP_R or op == BC_MOVI_R or op == BC_MOVK_R then clear_v (it.v1)
+                else set_v (it.v1) end end
+              end
+              default do nil end
+            end
+          end
+          for wi in range(i32 0, words) do
+            if nin[wi] != lin[ob + wi] then lin[ob + wi] = nin[wi]; changed = 1 end
+          end
+          i = i - i32 1
+        end
+      end
+
+      -- forbid each written register to the vregs live out of the write
+      fun forbid_live_out(pos, mask) = c.within do
+        let base = pos * words
+        for wi in range(i32 0, words) do
+          var u64 bits = lout[base + wi]
+          var i32 b = i32 0
+          for bits != u64 0 and b < i32 64 do
+            if (bits & u64 1) != u64 0 then
+              let v = wi * i32 64 + b
+              if v < nv then forbid[v] = forbid[v] | u8 mask end
+            end
+            bits = bits >> u64 1
+            b = b + i32 1
+          end
+        end
+      end
+      var i32 i = i32 0
+      for i < n do
+        let it = ref (VB.items[i])
+        if it.dead != u8 0 then i = i + i32 1; continue () end
+        if it.kind == VK_V2P then
+          -- one parallel move: the group's writes happen together, after its sources are read
+          var int mask = 0
+          var i32 j = i
+          var i32 last_j = i
+          for j < n and (VB.items[j].dead != u8 0 or VB.items[j].kind == VK_V2P) do
+            if VB.items[j].dead == u8 0 then mask = mask | (1 << int (VB.items[j].a)); last_j = j end
+            j = j + i32 1
+          end
+          forbid_live_out(last_j, mask)
+          i = j
+          continue ()
+        end
+        if it.kind == VK_OP and (it.op == i32 BC_CALL_STATIC or it.op == i32 BC_CALL_S) then forbid_live_out(i, 1)
+        else if it.kind == VK_PREG and preg_writes (it.op) != 0 then forbid_live_out(i, 1 << int (it.v1)) end end
+        i = i + i32 1
+      end
+    end
+    nil
+  end
+
   static fun ra_intervals(n: i32, nv: i32, w: ptr RaWork): void =
     let depth = w.depth; let loop_s = w.loop_s; let loop_e = w.loop_e; let nloops = w.nloops
     let needed = w.needed; let keep_all = w.keep_all
     let first = w.first; let first_def = w.first_def; let last = w.last
-    let weight = w.weight; let forbid = w.forbid; let hint = w.hint
-    let first_head = w.last_head; let first_next = w.last_next
+    let weight = w.weight; let hint = w.hint
     for v in range(i32 0, nv) do
       first[v] = i32 (-1); first_def[v] = i32 (-1); last[v] = i32 (-1); hint[v] = i8 (-1)
     end
@@ -301,75 +418,7 @@ fun emit_lang_regalloc_dce () = c.within do
       weight[v] = tier + raw_w
     end
 
-    -- O(n + nv) backward clobber frontier: track the two earliest distinct writers per physical register.
-    for i in range(i32 0, n) do first_head[i] = i32 (-1) end
-    for v in range(i32 0, nv) do
-      if first[v] >= i32 0 and last[v] >= i32 0 then
-        first_next[v] = first_head[first[v]]
-        first_head[first[v]] = v
-      else
-        first_next[v] = i32 (-1)
-      end
-    end
-
-    var (arr i32 8) clob1_pos = zero
-    var (arr i32 8) clob1_v   = zero
-    var (arr i32 8) clob2_pos = zero
-    for r in range(0, 8) do
-      clob1_pos[r] = n; clob1_v[r] = i32 (-1); clob2_pos[r] = n
-    end
-
-    var i32 ci = n - i32 1
-    for ci >= i32 0 do
-      let it = ref (VB.items[ci])
-      var i32 g_start = ci
-      if it.dead == u8 0 and it.kind == VK_V2P then
-        var i32 scan = ci - i32 1
-        for scan >= i32 0 do
-          let pt = ref (VB.items[scan])
-          if pt.dead == u8 0 then
-            if pt.kind != VK_V2P then break () end
-            g_start = scan
-          end
-          scan = scan - i32 1
-        end
-      end
-
-      var i32 k = ci
-      for k >= g_start do
-        var i32 fv = first_head[k]
-        for fv != i32 (-1) do
-          for r in range(0, 8) do
-            let cp = select(clob1_v[r] == fv, clob2_pos[r], clob1_pos[r])
-            if cp < last[fv] then forbid[fv] = forbid[fv] | u8 (1 << r) end
-          end
-          fv = first_next[fv]
-        end
-        k = k - i32 1
-      end
-
-      if it.dead == u8 0 then
-        if it.kind == VK_OP and (it.op == i32 BC_CALL_STATIC or it.op == i32 BC_CALL_S) then
-          clob1_pos[0] = ci; clob1_v[0] = i32 (-1); clob2_pos[0] = ci
-        else if it.kind == VK_PREG and preg_writes (it.op) != 0 then
-          let r = int (it.v1)
-          clob1_pos[r] = ci; clob1_v[r] = i32 (-1); clob2_pos[r] = ci
-        else if it.kind == VK_V2P then
-          var i32 ck = ci
-          for ck >= g_start do
-            let kt = ref (VB.items[ck])
-            if kt.dead == u8 0 and kt.kind == VK_V2P then
-              let r = int (kt.a); let u = kt.v1
-              if clob1_v[r] != u then clob2_pos[r] = clob1_pos[r] end
-              clob1_pos[r] = ci
-              clob1_v[r] = u
-            end
-            ck = ck - i32 1
-          end
-        end end end
-      end
-      ci = g_start - i32 1
-    end
+    ra_forbid_live(n, nv, w)
   end
 end
 
@@ -832,7 +881,8 @@ fun emit_lang_regalloc_run () = c.within do
           depth = depth.data, loop_s = loop_s.data, loop_e = loop_e.data, nloops = loop_s.len,
           keep_all = keep_all, needed = needed.data, first = first.data, first_def = first_def.data,
           last = last.data, weight = weight.data, forbid = forbid.data, hint = hint.data,
-          hint_w = hint_w.data, last_head = last_head.data, last_next = last_next.data
+          hint_w = hint_w.data, last_head = last_head.data, last_next = last_next.data,
+          lbl_pos = lbl_pos.data, nlbl = max_lbl + i32 1
         ]
         ra_intervals(n, nv, ref rw)
         nlocals = ra_assign(f, n, nv, ref rw)

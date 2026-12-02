@@ -1,0 +1,731 @@
+-- lbbv/ir.qz — Basic-Block IR Builder, Jump-Threading, DSE & Loop-Weighted Liveness Regalloc
+--
+-- Direct target for recursive-descent / Pratt front ends (eliminates tree-walking AST overhead):
+--   1. Build basic blocks with virtual registers (`:vreg`, `:param`, `:block`, `:emit*`, `:branch`, `:jmp`, `:ret`).
+--   2. `:finalize ()` runs:
+--        - Jump-threading across empty blocks + RPO reachability cleanup (`flatten_blocks`)
+--        - `lbbv.cfg.analyze` backward liveness + pure dead-store elimination (`dse_pass`)
+--        - Loop-depth-weighted interference graph coloring + copy coalescing (`color_vregs`)
+--        - Final physical-register CFG analysis (`build_physical_cfg`)
+--   3. `compile(prog, handlers)` lowers onto `lbbv.with_cfg (prog.cfg): machine (prog.nreg)` with native
+--      `for true do` loops, intra-loop `if/else` diamonds, `hdrmap`, `scrub_ctx`, and `SK_PEEK`.
+
+import lbbv.cfg
+import lbbv.core
+import lbbv.kit
+
+fun lbbv_ir_module () =
+  fun to_i32_grow xs =
+    let out = grow.i32 0
+    if xs == nil then return out end
+    for v in xs do out:push v end
+    out
+  end
+
+  fun to_i32_mapped(xs, cmap) =
+    let out = grow.i32 0
+    if xs == nil then return out end
+    for v in xs do
+      let pv = cmap[v]
+      var seen = false
+      for ev in out do if ev == pv then seen = true end end
+      if not seen then out:push pv end
+    end
+    out
+  end
+
+  -- Compact `ins` keeping indices where `keep[i] != 0`, always preserving semantic entry `resolve_raw(0)` at new PC 0.
+  fun compact_ins(ins, keep: grow) =
+    let n = ins.len
+    if n == 0 then return ins end
+    fun resolve_raw pc =
+      if pc < 0 or pc >= n then return pc end
+      var cur = pc
+      var steps = 0
+      for cur >= 0 and cur < n and keep[cur] == 0 and steps <= n do
+        cur = ins[cur].next_pc
+        steps = steps + 1
+      end
+      cur
+    end
+    let start_old = resolve_raw 0
+    if start_old < 0 or start_old >= n or keep[start_old] == 0 then
+      return ins
+    end
+    let old_to_new = grow.i32 n
+    var i = 0
+    for i < n do old_to_new[i] = -1; i = i + 1 end
+    let out = grow ()
+    old_to_new[start_old] = 0
+    out:push (ins[start_old])
+    i = 0
+    for i < n do
+      if i != start_old and keep[i] != 0 then
+        old_to_new[i] = out.len
+        out:push (ins[i])
+      end
+      i = i + 1
+    end
+    fun map_target old_pc =
+      let r = resolve_raw old_pc
+      if r >= 0 and r < n and old_to_new[r] >= 0 then old_to_new[r] else 0 end
+    end
+    for item in out do
+      if item.kind == "op" then
+        item.next_pc = map_target (item.next_pc)
+      else if item.kind == "branch" then
+        item.then_pc = map_target (item.then_pc)
+        item.else_pc = map_target (item.else_pc)
+      else if item.kind == "jmp" then
+        item.target_pc = map_target (item.target_pc)
+      end end end
+    end
+    out
+  end
+
+  -- Stage 1+2: Thread empty Jmp blocks, collect RPO reachable blocks, and flatten to dense PCs.
+  fun flatten_blocks(blocks, entry_bb: int) =
+    let nbb = blocks.len
+    fun resolve_bb bb =
+      var cur = bb
+      var steps = 0
+      for steps <= nbb do
+        let blk = blocks[cur]
+        if blk.ops.len == 0 and blk.term != nil and blk.term.kind == "jmp" then
+          cur = blk.term.target_bb
+          steps = steps + 1
+        else
+          return cur
+        end
+      end
+      cur
+    end
+
+    let entry0 = resolve_bb entry_bb
+    let vis    = grow.u8 nbb
+    let post   = grow.i32 0
+    let dfs_u  = grow.i32 0
+    let dfs_i  = grow.i32 0
+    vis[entry0] = 1
+    dfs_u:push entry0
+    dfs_i:push 0
+    for dfs_u.len > 0 do
+      let top = dfs_u.len - 1
+      let u   = dfs_u[top]
+      let idx = dfs_i[top]
+      let t   = blocks[u].term
+      var next_bb = -1
+      if t != nil then
+        if t.kind == "jmp" and idx == 0 then
+          dfs_i[top] = 1
+          next_bb = resolve_bb (t.target_bb)
+        else if t.kind == "branch" then
+          if idx == 0 then dfs_i[top] = 1; next_bb = resolve_bb (t.else_bb)
+          else if idx == 1 then dfs_i[top] = 2; next_bb = resolve_bb (t.then_bb) end end
+        end end
+      end
+      if next_bb >= 0 then
+        if vis[next_bb] == 0 then
+          vis[next_bb] = 1
+          dfs_u:push next_bb
+          dfs_i:push 0
+        end
+      else
+        dfs_u:pop ()
+        dfs_i:pop ()
+        post:push u
+      end
+    end
+
+    let rpo_bbs = grow.i32 0
+    var pi = post.len - 1
+    for pi >= 0 do
+      rpo_bbs:push (post[pi])
+      pi = pi - 1
+    end
+
+    let bb_start = grow.i32 nbb
+    var i = 0
+    for i < nbb do bb_start[i] = -1; i = i + 1 end
+    var total_pcs = 0
+    for b in rpo_bbs do
+      bb_start[b] = total_pcs
+      let blk = blocks[b]
+      let k   = blk.ops.len
+      let t   = blk.term
+      if k > 0 and t != nil and t.kind == "jmp" then
+        total_pcs = total_pcs + k
+      else
+        total_pcs = total_pcs + k + 1
+      end
+    end
+
+    let ins = grow ()
+    for b in rpo_bbs do
+      let blk = blocks[b]
+      let ops = blk.ops
+      let k   = ops.len
+      let t   = blk.term
+      var oi = 0
+      for oi < k do
+        let op = ops[oi]
+        let is_last = oi == k - 1
+        let npc = if is_last and t != nil and t.kind == "jmp" then
+          bb_start[resolve_bb (t.target_bb)]
+        else
+          ins.len + 1
+        end
+        ins:push [
+          kind     = "op",
+          payload  = op.payload,
+          reads    = op.reads,
+          writes   = op.writes,
+          next_pc  = npc,
+          is_copy  = op.is_copy,
+          copy_dst = op.copy_dst,
+          copy_src = op.copy_src,
+          pure     = op.pure
+        ]
+        oi = oi + 1
+      end
+      if t == nil then
+        ins:push [ kind = "ret", payload = nil, reads = grow.i32 0 ]
+      else if t.kind == "jmp" then
+        if k == 0 then
+          ins:push [ kind = "jmp", target_pc = bb_start[resolve_bb (t.target_bb)] ]
+        end
+      else if t.kind == "branch" then
+        ins:push [
+          kind    = "branch",
+          payload = t.payload,
+          reads   = t.reads,
+          then_pc = bb_start[resolve_bb (t.then_bb)],
+          else_pc = bb_start[resolve_bb (t.else_bb)]
+        ]
+      else
+        ins:push [ kind = "ret", payload = t.payload, reads = t.reads ]
+      end end end
+    end
+    ins
+  end
+
+  fun analyze_vr(arr, nvregs: int) =
+    lbbv_cfg.analyze [
+      n_pcs = arr.len,
+      entry = 0,
+      nreg  = (if nvregs > 0 then nvregs else 1 end),
+      succs = fun pc do
+        let it = arr[pc]
+        let out = grow.i32 0
+        if it.kind == "op" then out:push (it.next_pc)
+        else if it.kind == "branch" then out:push (it.then_pc); out:push (it.else_pc)
+        else if it.kind == "jmp" then out:push (it.target_pc)
+        end end end
+        out
+      end,
+      reads = fun pc do
+        let it = arr[pc]
+        if it.kind == "op" or it.kind == "branch" or it.kind == "ret" then it.reads else nil end
+      end,
+      writes = fun pc do
+        let it = arr[pc]
+        if it.kind == "op" then it.writes else nil end
+      end
+    ]
+  end
+
+  -- Stage 3: Iterated pure dead-store elimination using virtual-register backward liveness.
+  fun dse_pass(ins0, nvregs: int) =
+    var ins  = ins0
+    var vcfg = analyze_vr(ins, nvregs)
+    var dead_elim = 0
+    if nvregs > 0 then
+      var changed = true
+      for changed do
+        changed = false
+        let keep = grow.u8 (ins.len)
+        var i = 0
+        for i < ins.len do keep[i] = 1; i = i + 1 end
+        var pass_dead = 0
+        for pc in vcfg.rpo do
+          let it = ins[pc]
+          if it.kind == "op" and it.pure and (it.writes).len > 0 then
+            var any_live = false
+            for w in it.writes do
+              if (vcfg.is_live_out)(pc, w) then any_live = true end
+            end
+            if not any_live then
+              keep[pc] = 0
+              pass_dead = pass_dead + 1
+            end
+          end
+        end
+        if pass_dead > 0 then
+          dead_elim = dead_elim + pass_dead
+          ins  = compact_ins(ins, keep)
+          vcfg = analyze_vr(ins, nvregs)
+          changed = true
+        end
+      end
+    end
+    [ ins = ins, vcfg = vcfg, dead_elim = dead_elim ]
+  end
+
+  -- Stage 4: Loop-depth-weighted interference graph coloring & copy coalescing.
+  fun color_vregs(ins0, vcfg, params, nvregs: int) =
+    var ins = ins0
+    let color = grow.i32 (if nvregs > 0 then nvregs else 1 end)
+    if nvregs <= 0 then
+      color[0] = 0
+      return [ ins = ins, color = color, nreg = 1, coalesced = 0 ]
+    end
+
+    let adj    = grow.u8 (nvregs * nvregs)
+    let used   = grow.u8 nvregs
+    let weight = grow.i32 nvregs
+    fun add_edge(u: int, v: int) =
+      if u >= 0 and u < nvregs and v >= 0 and v < nvregs and u != v then
+        adj[u * nvregs + v] = 1
+        adj[v * nvregs + u] = 1
+      end
+    end
+
+    for p in params do
+      used[p] = 1
+      if weight[p] < 1 then weight[p] = 1 end
+    end
+    var pi1 = 0
+    for pi1 < params.len do
+      var pi2 = pi1 + 1
+      for pi2 < params.len do
+        add_edge(params[pi1], params[pi2])
+        pi2 = pi2 + 1
+      end
+      var vr0 = 0
+      for vr0 < nvregs do
+        if (vcfg.is_live)(0, vr0) then add_edge(params[pi1], vr0) end
+        vr0 = vr0 + 1
+      end
+      pi1 = pi1 + 1
+    end
+
+    let affs = grow ()
+    var i = 0
+    for i < nvregs do affs:push (grow.i32 0); i = i + 1 end
+
+    for pc in vcfg.rpo do
+      let it   = ins[pc]
+      let ld   = vcfg.loop_depth[pc]
+      let ld_c = if ld > 6 then 6 else ld end
+      let w_add = 1 << (ld_c * 2)
+      if it.reads != nil then
+        for r in it.reads do used[r] = 1; weight[r] = weight[r] + w_add end
+      end
+      if it.kind == "op" then
+        if it.is_copy and it.copy_dst >= 0 and it.copy_src >= 0 then
+          (affs[it.copy_dst]):push (it.copy_src)
+          (affs[it.copy_src]):push (it.copy_dst)
+        end
+        if (it.writes).len > 0 then
+          let skip_v = if it.is_copy then it.copy_src else -1 end
+          for w in it.writes do
+            used[w] = 1
+            weight[w] = weight[w] + w_add
+            var v = 0
+            for v < nvregs do
+              if v != w and v != skip_v and (vcfg.is_live_out)(pc, v) then add_edge(w, v) end
+              v = v + 1
+            end
+          end
+          var wi1 = 0
+          for wi1 < (it.writes).len do
+            var wi2 = wi1 + 1
+            for wi2 < (it.writes).len do
+              add_edge(it.writes[wi1], it.writes[wi2])
+              wi2 = wi2 + 1
+            end
+            wi1 = wi1 + 1
+          end
+        end
+      end
+      let live_vs = grow.i32 0
+      var lv = 0
+      for lv < nvregs do
+        if (vcfg.is_live)(pc, lv) then used[lv] = 1; live_vs:push lv end
+        lv = lv + 1
+      end
+      var li1 = 0
+      for li1 < live_vs.len do
+        var li2 = li1 + 1
+        for li2 < live_vs.len do
+          add_edge(live_vs[li1], live_vs[li2])
+          li2 = li2 + 1
+        end
+        li1 = li1 + 1
+      end
+    end
+
+    let order = grow.i32 0
+    i = 0
+    for i < nvregs do
+      if used[i] != 0 then order:push i end
+      color[i] = -1
+      i = i + 1
+    end
+    var oi = 1
+    for oi < order.len do
+      let key_v = order[oi]
+      let key_w = weight[key_v]
+      var oj = oi - 1
+      for oj >= 0 and (weight[order[oj]] < key_w or (weight[order[oj]] == key_w and order[oj] > key_v)) do
+        order[oj + 1] = order[oj]
+        oj = oj - 1
+      end
+      order[oj + 1] = key_v
+      oi = oi + 1
+    end
+
+    var max_c = -1
+    for v in order do
+      var picked = -1
+      for partner in affs[v] do
+        let pc_col = color[partner]
+        if pc_col >= 0 and picked < 0 and not (weight[v] >= 4 and pc_col >= 7) then
+          var ok = true
+          let row = v * nvregs
+          var nb = 0
+          for nb < nvregs and ok do
+            if adj[row + nb] != 0 and color[nb] == pc_col then ok = false end
+            nb = nb + 1
+          end
+          if ok then picked = pc_col end
+        end
+      end
+      if picked < 0 then
+        var cand = 0
+        for picked < 0 do
+          var clash = false
+          let row = v * nvregs
+          var nb = 0
+          for nb < nvregs and not clash do
+            if adj[row + nb] != 0 and color[nb] == cand then clash = true end
+            nb = nb + 1
+          end
+          if not clash then picked = cand else cand = cand + 1 end
+        end
+      end
+      color[v] = picked
+      if picked > max_c then max_c = picked end
+    end
+    let nreg = if max_c >= 0 then max_c + 1 else 1 end
+    i = 0
+    for i < nvregs do
+      if color[i] < 0 then color[i] = 0 end
+      i = i + 1
+    end
+
+    var coalesced = 0
+    let keep2 = grow.u8 (ins.len)
+    i = 0
+    for i < ins.len do
+      let it = ins[i]
+      if it.kind == "op" and it.is_copy and color[it.copy_dst] == color[it.copy_src] then
+        keep2[i] = 0
+        coalesced = coalesced + 1
+      else
+        keep2[i] = 1
+      end
+      i = i + 1
+    end
+    if coalesced > 0 then ins = compact_ins(ins, keep2) end
+
+    [ ins = ins, color = color, nreg = nreg, coalesced = coalesced ]
+  end
+
+  -- Stage 5: Analyze CFG over final physical registers.
+  fun build_physical_cfg(ins, color, nreg: int) =
+    let p_reads  = grow ()
+    let p_writes = grow ()
+    var i = 0
+    for i < ins.len do
+      let it = ins[i]
+      if it.kind == "op" then
+        p_reads:push (to_i32_mapped(it.reads, color))
+        p_writes:push (to_i32_mapped(it.writes, color))
+      else if it.kind == "branch" or it.kind == "ret" then
+        p_reads:push (to_i32_mapped(it.reads, color))
+        p_writes:push nil
+      else
+        p_reads:push nil
+        p_writes:push nil
+      end end
+      i = i + 1
+    end
+    lbbv_cfg.analyze [
+      n_pcs = ins.len,
+      entry = 0,
+      nreg  = nreg,
+      succs = fun pc do
+        let it = ins[pc]
+        let out = grow.i32 0
+        if it.kind == "op" then out:push (it.next_pc)
+        else if it.kind == "branch" then out:push (it.then_pc); out:push (it.else_pc)
+        else if it.kind == "jmp" then out:push (it.target_pc)
+        end end end
+        out
+      end,
+      reads  = fun pc do p_reads[pc] end,
+      writes = fun pc do p_writes[pc] end
+    ]
+  end
+
+  -- Compile finalized `prog` onto `lbbv_core` with CFG (`with_cfg (prog.cfg)`)
+  fun compile_with(cfg, prog, handlers) =
+    let ins       = prog.ins
+    let nreg      = prog.nreg
+    let color     = prog.color
+    let emit_op   = handlers.emit_op
+    let emit_cond = handlers.emit_cond
+    let emit_ret  = handlers.emit_ret
+    let on_entry  = handlers.on_entry
+
+    fun run_builder b =
+      let b_cap  = (b.cap (cfg.cap))
+      let b_fuse = fun body do (b_cap (fun v1 do ((v1.fuse (cfg.fuse)) body) end)) end
+      let b_cfg  = fun body do (b_fuse (fun v2 do ((v2.with_cfg (prog.cfg)) body) end)) end
+      let b_loop = fun body do
+        if cfg.loops then b_cfg body
+        else b_cfg (fun v3 do ((v3.noloops) body) end) end
+      end
+      b_loop (fun v do
+        v.machine nreg (fun w do
+          let cur_pc = w.pc
+          if cur_pc == 0 and w.at_entry and on_entry != nil then on_entry(w, prog, color) end
+          let node = ins[cur_pc]
+          if node.kind == "op" then
+            emit_op(w, node.payload, color)
+            if node.next_pc == cur_pc + 1 then (w.advance) () else (w.jump)(node.next_pc) end
+          else if node.kind == "branch" then
+            let cv = emit_cond(w, node.payload, color)
+            if not ((w.is_sym) cv) and cv == nil then
+              (w.advance) ()
+            else if node.then_pc == cur_pc + 1 then
+              (w.branch)(not cv, node.else_pc)
+              (w.advance) ()
+            else if node.else_pc == cur_pc + 1 then
+              (w.branch)(cv, node.then_pc)
+              (w.advance) ()
+            else
+              (w.branch)(cv, node.then_pc)
+              (w.jump)(node.else_pc)
+            end end end
+          else if node.kind == "jmp" then
+            (w.jump)(node.target_pc)
+          else
+            let rv = emit_ret(w, node.payload, color)
+            (w.halt) rv
+          end end end
+        end)
+      end)
+    end
+
+    let mach     = run_builder lbbv_core
+    let entry_fn = (mach.entry) 0
+    let pphys    = prog.param_phys
+    let nparam   = pphys.len
+
+    fun call_args args =
+      let g = grow.val 0
+      var qi = 0
+      for qi < nreg do g:push 0; qi = qi + 1 end
+      var i = 0
+      for i < nparam and i < args.len do
+        let pr = pphys[i]
+        if pr >= 0 and pr < nreg then g[pr] = args[i] end
+        i = i + 1
+      end
+      entry_fn(g...)
+    end
+
+    fun call(args...) = call_args args
+
+    meta CompiledIR = def
+      fun @call(self, args...) = call_args args
+    end
+
+    CompiledIR [
+      call      = call,
+      call_args = call_args,
+      entry     = entry_fn,
+      machine   = mach,
+      cfg       = prog.cfg,
+      prog      = prog,
+      nreg      = nreg,
+      stats     = mach.stats,
+      ir_stats  = prog.stats,
+      sources   = mach.sources,
+      order     = mach.order,
+      show      = mach.show
+    ]
+  end
+
+  fun finalize_ir(cfg, blocks, vnames, params, nvregs: int, entry_bb: int) =
+    let ins0  = flatten_blocks(blocks, entry_bb)
+    let dse   = dse_pass(ins0, nvregs)
+    let col   = color_vregs(dse.ins, dse.vcfg, params, nvregs)
+    let ins   = col.ins
+    let color = col.color
+    let nreg  = col.nreg
+    let pcfg  = build_physical_cfg(ins, color, nreg)
+
+    let param_phys = grow.i32 0
+    for p in params do param_phys:push (color[p]) end
+
+    let ir_stats = [
+      nvregs          = nvregs,
+      nreg            = nreg,
+      n_pcs           = ins.len,
+      coalesced       = col.coalesced,
+      dead_eliminated = dse.dead_elim
+    ]
+
+    fun show_prog () =
+      print ("IR: nvregs=" .. str nvregs .. " -> nreg=" .. str nreg ..
+             ", n_pcs=" .. str (ins.len) .. ", coalesced=" .. str (col.coalesced) ..
+             ", dead_elim=" .. str (dse.dead_elim))
+      let mp = string:new
+      mp:put "  regs:"
+      var vi = 0
+      for vi < nvregs do
+        mp:put (" " .. vnames[vi] .. "->g" .. str (color[vi]))
+        vi = vi + 1
+      end
+      print mp
+      pcfg.show ()
+    end
+
+    meta Program = def
+      fun show(self) = show_prog ()
+      fun compile(self, handlers) = compile_with(cfg, self, handlers)
+    end
+
+    Program [
+      ins        = ins,
+      nreg       = nreg,
+      nvregs     = nvregs,
+      color      = color,
+      params     = params,
+      param_phys = param_phys,
+      vnames     = vnames,
+      cfg        = pcfg,
+      stats      = ir_stats
+    ]
+  end
+
+  fun new_builder cfg =
+    let blocks   = grow ()
+    let vnames   = grow ()
+    let params   = grow.i32 0
+    var cur_bb   = 0
+    var nvregs   = 0
+    var entry_bb = 0
+    blocks:push [ id = 0, name = "entry", ops = grow (), term = nil ]
+
+    fun alloc_vr(nm_opt) =
+      let id = nvregs
+      nvregs = nvregs + 1
+      vnames:push (if nm_opt != nil then nm_opt else "v" .. str id end)
+      id
+    end
+
+    fun push_op(payload, reads, writes, is_copy: bool, copy_dst: int, copy_src: int, pure: bool) =
+      let blk = blocks[cur_bb]
+      if blk.term != nil then return nil end
+      (blk.ops):push [
+        payload  = payload,
+        reads    = reads,
+        writes   = writes,
+        is_copy  = is_copy,
+        copy_dst = copy_dst,
+        copy_src = copy_src,
+        pure     = pure
+      ]
+      nil
+    end
+
+    meta IRBuilder = def
+      fun vreg(self, nm...) = alloc_vr (if nm.len > 0 then nm[0] else nil end)
+      fun param(self, nm...) =
+        let id = alloc_vr (if nm.len > 0 then nm[0] else nil end)
+        params:push id
+        id
+      end
+      fun block(self, nm...) =
+        let id = blocks.len
+        blocks:push [ id = id, name = (if nm.len > 0 then nm[0] else "B" .. str id end), ops = grow (), term = nil ]
+        id
+      end
+      fun at(self, bb: int) =
+        cur_bb = bb
+        nil
+      end
+      fun cur(self): int = cur_bb
+      fun is_open(self): bool = blocks[cur_bb].term == nil
+      fun set_entry(self, bb: int) =
+        entry_bb = bb
+        nil
+      end
+      fun emit(self, payload, reads, writes) =
+        push_op(payload, to_i32_grow reads, to_i32_grow writes, false, -1, -1, false)
+      end
+      fun emit_pure(self, payload, reads, writes) =
+        push_op(payload, to_i32_grow reads, to_i32_grow writes, false, -1, -1, true)
+      end
+      fun emit_copy(self, payload, dst_vr: int, src_vr: int) =
+        let rs = grow.i32 0; rs:push src_vr
+        let ws = grow.i32 0; ws:push dst_vr
+        push_op(payload, rs, ws, true, dst_vr, src_vr, true)
+      end
+      fun jmp(self, target_bb: int) =
+        let blk = blocks[cur_bb]
+        if blk.term != nil then return nil end
+        blk.term = [ kind = "jmp", target_bb = target_bb ]
+        nil
+      end
+      fun branch(self, cond_payload, cond_reads, then_bb: int, else_bb: int) =
+        let blk = blocks[cur_bb]
+        if blk.term != nil then return nil end
+        blk.term = [ kind = "branch", payload = cond_payload, reads = to_i32_grow cond_reads,
+                     then_bb = then_bb, else_bb = else_bb ]
+        nil
+      end
+      fun ret(self, ret_payload, ret_reads) =
+        let blk = blocks[cur_bb]
+        if blk.term != nil then return nil end
+        blk.term = [ kind = "ret", payload = ret_payload, reads = to_i32_grow ret_reads ]
+        nil
+      end
+      fun finalize(self) = finalize_ir(cfg, blocks, vnames, params, nvregs, entry_bb)
+    end
+
+    IRBuilder []
+  end
+
+  fun policy_vocab cfg =
+    def
+      cap = fun (n: int) body do
+        if n < 1 then @.error "lbbv.ir.cap: at least 1 version per pc" end
+        body (policy_vocab [ ..cfg, cap = n ])
+      end
+      fuse = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
+      nofuse = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
+      noloops = fun body do body (policy_vocab [ ..cfg, loops = false ]) end
+      builder = fun () do new_builder cfg end
+      compile = fun (prog, handlers) do compile_with(cfg, prog, handlers) end
+    end
+  end
+
+  policy_vocab [ cap = 128, fuse = 16, loops = true ]
+end
+
+let lbbv_ir = lbbv_ir_module ()

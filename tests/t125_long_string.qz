@@ -1,0 +1,12 @@
+let a = [[hello]]
+print a
+let b = [[
+line one
+  "quoted" \n no escapes
+line three]]
+print b
+print [==[contains ]] and ]=] inside]==]
+print ([=[]=]).len
+let xs = [ [1, 2], [3] ]
+print xs[1][0]
+print [[x]] .. "y"

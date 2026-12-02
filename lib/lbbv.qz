@@ -1,9 +1,12 @@
 -- lib/lbbv.qz — Re-export of the layered LBBV Language & VM Toolkit (`lbbv/`)
 --
--- See `lbbv/LBBV.md` for architecture and VM design patterns:
+-- See `lbbv/GUIDE.md` for the complete course, feature atlas & use guide, `lbbv/LBBV.md`
+-- for architecture/VM internals, and `examples/lbbv.qz` for the runnable tour:
 --   * `lbbv` / `lbbv.core` — Core Lazy Basic Block Versioning engine (`lbbv/core.qz`)
---   * `lbbv.peg`  (`qpeg`) — LPeg-style PEG Parsing VM (`lbbv/peg.qz`)
---   * `lbbv.tree`          — Generic structured-AST LBBV runner & tree-walker (`lbbv/tree.qz`)
---   * `lbbv.kit`           — Reusable speculative typing, indirect dispatch & UID helpers (`lbbv/kit.qz`)
+--   * `lbbv.kit`            — Reusable speculative typing, indirect dispatch & UID helpers (`lbbv/kit.qz`)
+--   * `lbbv.peg` (`qpeg`)   — LPeg-style PEG Parsing VM (`lbbv/peg.qz`)
+--   * `lbbv.tree`           — Generic structured-AST LBBV runner & tree-walker (`lbbv/tree.qz`)
+--   * `lbbv.activity`       — LBBV-backed Quartz DSL activities (`lbbv/activity.qz`)
+--   * `lbbv.object`         — Staged OOP objects, reactive `memo` graphs & typed SoA arenas (`lbbv/object.qz`)
 
 import lbbv.lbbv

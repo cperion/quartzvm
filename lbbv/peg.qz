@@ -35,6 +35,8 @@
 --     fun Fail()       = ...
 --   end
 
+import lib.staged
+import lbbv.cfg
 import lbbv.core
 import lbbv.kit
 
@@ -1421,64 +1423,50 @@ fun qpeg_module () =
 
   let FAIL_PC = -1
 
-  fun cs_match_expr(ch_expr: str, cs, host_fn): str =
+  fun cs_match_tm(ch, cs, host_fn) =
     let k = cs.kind
-    if k == "empty" then return "false" end
-    if k == "full" then return "true" end
-    if k == "single" then return "(" .. ch_expr .. " == " .. str cs.lo .. ")" end
-    if k == "range" then
-      return "(" .. ch_expr .. " >= " .. str cs.lo .. " and " .. ch_expr .. " <= " .. str cs.hi .. ")"
-    end
+    if k == "empty" then return false end
+    if k == "full" then return true end
+    if k == "single" then return ch == cs.lo end
+    if k == "range" then return ch >= cs.lo and ch <= cs.hi end
     if k == "small" then
-      let out = string:new
-      out:put "("
-      var i = 0
+      let acc = [ v = (ch == cs.bytes[0]) ]
+      var i = 1
       for i < cs.bytes.len:
-        if i > 0 then out:put " or " end
-        out:put (ch_expr .. " == " .. str (cs.bytes[i]))
+        acc.v = acc.v or (ch == cs.bytes[i])
         i = i + 1
       end
-      out:put ")"
-      return out
+      return acc.v
     end
     if k == "neg_small" then
-      let out = string:new
-      out:put "("
-      var i = 0
+      let acc = [ v = (ch != cs.bytes[0]) ]
+      var i = 1
       for i < cs.bytes.len:
-        if i > 0 then out:put " and " end
-        out:put (ch_expr .. " != " .. str (cs.bytes[i]))
+        acc.v = acc.v and (ch != cs.bytes[i])
         i = i + 1
       end
-      out:put ")"
-      return out
+      return acc.v
     end
     if k == "neg_ctl_small" then
-      let out = string:new
-      out:put ("(" .. ch_expr .. " >= 32")
+      let acc = [ v = (ch >= 32) ]
       var i = 0
       for i < cs.bytes.len:
-        out:put (" and " .. ch_expr .. " != " .. str (cs.bytes[i]))
+        acc.v = acc.v and (ch != cs.bytes[i])
         i = i + 1
       end
-      out:put ")"
-      return out
+      return acc.v
     end
-    "(" .. host_fn (cs.tbl) .. "[" .. ch_expr .. "] != 0)"
+    (host_fn (cs.tbl))[ch] != 0
   end
 
-  fun cs_nomatch_expr(ch_expr: str, cs, host_fn): str =
+  fun cs_nomatch_tm(ch, cs, host_fn) =
     let k = cs.kind
-    if k == "empty" then return "true" end
-    if k == "full" then return "false" end
-    if k == "single" then return "(" .. ch_expr .. " != " .. str cs.lo .. ")" end
-    if k == "range" then
-      return "(" .. ch_expr .. " < " .. str cs.lo .. " or " .. ch_expr .. " > " .. str cs.hi .. ")"
-    end
-    if k == "table" then
-      return "(" .. host_fn (cs.tbl) .. "[" .. ch_expr .. "] == 0)"
-    end
-    "(not " .. cs_match_expr(ch_expr, cs, host_fn) .. ")"
+    if k == "empty" then return true end
+    if k == "full" then return false end
+    if k == "single" then return ch != cs.lo end
+    if k == "range" then return ch < cs.lo or ch > cs.hi end
+    if k == "table" then return (host_fn (cs.tbl))[ch] == 0 end
+    not (cs_match_tm(ch, cs, host_fn))
   end
 
   -- `scan` prefilter: a match can only start on a byte of the pattern's FIRST set (`head_of_in`
@@ -1512,17 +1500,29 @@ fun qpeg_module () =
     end
     let cs = head_cs h
     if cs == nil or cs.kind == "full" then return nil end
-    let env = [ T = cs.tbl ]
-    let src =
-      "fun skip(s, p0, n) =\n" ..
-      "  for p = p0:\n" ..
-      "    if p < n then\n" ..
-      "      let c = s[p]\n" ..
-      "      if " .. cs_nomatch_expr("c", cs, fun t do "T" end) .. " then p + 1 end\n" ..
-      "    end\n" ..
-      "  end\n" ..
-      "end\nskip\n"
-    (@loadstring(src, "qpeg_scan_skip", env)) ()
+    let built = staged.build_fn(
+      [ name = "skip", params = ["s", "p0", "n"], base_ind = 1, elide_imm = true, chunk_name = "qpeg_scan_skip" ],
+      fun sess do
+        let vs  = (sess.term_imm) "s"
+        let vp0 = (sess.term_imm) "p0"
+        let vn  = (sess.term_imm) "n"
+        var staged.int p = vp0
+        if cs.kind == "single" or cs.kind == "table" then
+          for p < vn and cs_nomatch_tm(vs[p], cs, sess.host) do
+            p = p + 1
+          end
+        else
+          var staged.bool go = true
+          for go and p < vn do
+            let c = vs[p]
+            if cs_nomatch_tm(c, cs, sess.host) then p = p + 1 else go = false end
+            nil
+          end
+        end
+        (sess.finish_val) p
+      end
+    )
+    built.fn
   end
 
   meta ScanIter = def
@@ -1610,90 +1610,120 @@ fun qpeg_module () =
 
     -- Lazy generic dispatch table for indirect `Ret` and dynamic `Fail` (`lbbv.kit`)
     let disp = lbbv_kit.dispatch(code.len, 8)
-    let uid  = lbbv_kit.uid ()
 
-    fun translate_step w =
-      let ..w
-      let cur_pc = pc
-
-      fun jump_edge(target: int) =
-        if target <= cur_pc then exit target else jump target end
-      end
-
-      fun refine_fail tx =
-        tx.clear R_CH
-        if not (known R_FAIL) then tx.clear R_RET end
-      end
-
-      -- Emit indirect tail-call to dynamic target pc expression `tpc_expr`
-      fun emit_indirect(tpc_expr: str, pos_expr: str, sp_expr: str, cp_expr: str) =
-        disp:emit_tail(w, tpc_expr, [
-          operand R_S, operand R_LEN, pos_expr, sp_expr, cp_expr, "0", "0", "0"
-        ])
-      end
-
-      -- Synthetic FAIL_PC (-1): pop known Choice frame directly, or unwind dynamically
-      if cur_pc == FAIL_PC then
-        if known R_FAIL then
-          let target = value R_FAIL
-          let h_bpos = host bt_pos
-          let h_bcap = host bt_cap
-          compute(R_SP, operand R_SP .. " - 1")
-          compute(R_POS, h_bpos .. "[" .. operand R_SP .. "]")
-          compute(R_CP,  h_bcap .. "[" .. operand R_SP .. "]")
-          clear R_CH
-          clear R_FAIL
-          jump target
-        else
-          let h_bpc  = host bt_pc
-          let h_bpos = host bt_pos
-          let h_bcap = host bt_cap
-          let fsp = uid:next "fs"
-          let nsp = uid:next "ns"
-          let fpc = uid:next "fp"
-          line ("var " .. fsp .. " = " .. operand R_SP)
-          line ("for " .. fsp .. " > 0 and " .. h_bpos .. "[" .. fsp .. " - 1] < 0:")
-          line ("  " .. fsp .. " = " .. fsp .. " - 1")
-          line "end"
-          ret_if(fsp .. " == 0", "-1")
-          line ("let " .. nsp .. " = " .. fsp .. " - 1")
-          line ("let " .. fpc .. " = " .. h_bpc .. "[" .. nsp .. "]")
-          emit_indirect(fpc, h_bpos .. "[" .. nsp .. "]", nsp, h_bcap .. "[" .. nsp .. "]")
+    let peg_entries = [0]
+    for ra in prog.rule_addrs do peg_entries:push ra end
+    let peg_cfg = lbbv_cfg.analyze [
+      n_pcs   = code.len,
+      entries = peg_entries,
+      nreg    = 8,
+      succs   = fun id do
+        code[id] def
+          fun Char _          = [id + 1]
+          fun Str _           = [id + 1]
+          fun Set _           = [id + 1]
+          fun Span _          = [id + 1]
+          fun Any _           = [id + 1]
+          fun Behind _        = [id + 1]
+          fun Choice t        = [id + 1, t]
+          fun Commit t        = [t]
+          fun PartialCommit t = [t]
+          fun BackCommit t    = [t]
+          fun Fail()          = grow ()
+          fun FailTwice()     = grow ()
+          fun TestChar(_, t)  = [id + 1, t]
+          fun TestSet(_, t)   = [id + 1, t]
+          fun TestAny(_, t)   = [id + 1, t]
+          fun Jmp t           = [t]
+          fun Call _          = [id + 1]
+          fun Ret()           = grow ()
+          fun OpenCap(_a, _b)   = [id + 1]
+          fun CloseCap()        = [id + 1]
+          fun SimpleCap(_a, _b) = [id + 1]
+          fun End()           = grow ()
         end
-        return nil
       end
+    ]
 
-      fun emit_push_bt(target_expr: str, pos_expr: str, cp_expr: str) =
-        let h_bpc  = host bt_pc
-        let h_bpos = host bt_pos
-        let h_bcap = host bt_cap
-        let h_grow = host grow_bt
-        let sp_e = operand R_SP
-        line ("if " .. sp_e .. " >= " .. h_bpc .. ".len then " .. h_grow .. " () end")
-        line (h_bpc  .. "[" .. sp_e .. "] = " .. target_expr)
-        line (h_bpos .. "[" .. sp_e .. "] = " .. pos_expr)
-        line (h_bcap .. "[" .. sp_e .. "] = " .. cp_expr)
-        compute(R_SP, sp_e .. " + 1")
-      end
+    let mach = lbbv_core.with_cfg peg_cfg:
+      cap (cfg.cap):
+        fuse (cfg.fuse):
+          machine 8:
+          let cur_pc = pc
 
-      fun emit_push_cap(k: int, aux_expr: str) =
-        let h_ck   = host cap_k
-        let h_cp   = host cap_p
-        let h_ca   = host cap_a
-        let h_grow = host grow_cap
-        let cp_e = operand R_CP
-        line ("if " .. cp_e .. " >= " .. h_ck .. ".len then " .. h_grow .. " () end")
-        line (h_ck .. "[" .. cp_e .. "] = " .. str k)
-        line (h_cp .. "[" .. cp_e .. "] = " .. operand R_POS)
-        line (h_ca .. "[" .. cp_e .. "] = " .. aux_expr)
-        compute(R_CP, cp_e .. " + 1")
-      end
+          fun jump_edge(target: int) =
+            if target <= cur_pc then exit target else jump target end
+          end
 
-      code[cur_pc] def
+          fun refine_fail tx =
+            tx.clear R_CH
+            if not (known R_FAIL) then tx.clear R_RET end
+          end
+
+          -- Emit indirect tail-call to dynamic target pc expression `tpc_v`
+          fun emit_indirect(tpc_v, pos_v, sp_v, cp_v) =
+            disp:emit_tail(vm, tpc_v, [
+              reg R_S, reg R_LEN, pos_v, sp_v, cp_v, 0, 0, 0
+            ])
+          end
+
+          fun emit_push_bt(target_v, pos_v, cp_v) =
+            let h_bpc  = host bt_pc
+            let h_bpos = host bt_pos
+            let h_bcap = host bt_cap
+            let h_grow = host grow_bt
+            let sp_e = reg R_SP
+            if sp_e >= h_bpc.len then h_grow (); nil end
+            h_bpc[sp_e]  = target_v
+            h_bpos[sp_e] = pos_v
+            h_bcap[sp_e] = cp_v
+            set(R_SP, sp_e + 1)
+          end
+
+          fun emit_push_cap(k: int, aux_v) =
+            let h_ck   = host cap_k
+            let h_cp   = host cap_p
+            let h_ca   = host cap_a
+            let h_grow = host grow_cap
+            let cp_e = reg R_CP
+            if cp_e >= h_ck.len then h_grow (); nil end
+            h_ck[cp_e] = k
+            h_cp[cp_e] = reg R_POS
+            h_ca[cp_e] = aux_v
+            set(R_CP, cp_e + 1)
+          end
+
+          -- Synthetic FAIL_PC (-1): pop known Choice frame directly, or unwind dynamically
+          if cur_pc == FAIL_PC then
+            if known R_FAIL then
+              let target = value R_FAIL
+              let h_bpos = host bt_pos
+              let h_bcap = host bt_cap
+              set(R_SP, reg R_SP - 1)
+              set(R_POS, h_bpos[reg R_SP])
+              set(R_CP,  h_bcap[reg R_SP])
+              clear R_CH
+              clear R_FAIL
+              jump target
+            else
+              let h_bpc  = host bt_pc
+              let h_bpos = host bt_pos
+              let h_bcap = host bt_cap
+              var int fsp = reg R_SP
+              for fsp > 0 and h_bpos[fsp - 1] < 0 do
+                fsp = fsp - 1
+              end
+              ret_if(fsp == 0, -1)
+              let nsp = fsp - 1
+              let fpc = h_bpc[nsp]
+              emit_indirect(fpc, h_bpos[nsp], nsp, h_bcap[nsp])
+            end
+          else
+            code[cur_pc] def
         fun Char c =
           if known R_CH then
             if value R_CH == c then
-              compute(R_POS, operand R_POS .. " + 1")
+              set(R_POS, reg R_POS + 1)
               clear R_CH
               advance ()
             else
@@ -1702,15 +1732,15 @@ fun qpeg_module () =
               jump FAIL_PC
             end
           else if tag R_CH == "ch" then
-            guard(operand R_CH .. " != " .. str c, FAIL_PC) refine_fail
-            compute(R_POS, operand R_POS .. " + 1")
+            guard(reg R_CH != c, FAIL_PC) refine_fail
+            set(R_POS, reg R_POS + 1)
             clear R_CH
             advance ()
           else
-            guard(operand R_POS .. " >= " .. operand R_LEN, FAIL_PC) refine_fail
-            compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
-            guard(operand R_CH .. " != " .. str c, FAIL_PC) refine_fail
-            compute(R_POS, operand R_POS .. " + 1")
+            guard(reg R_POS >= reg R_LEN, FAIL_PC) refine_fail
+            set_as(R_CH, "ch", (reg R_S)[reg R_POS])
+            guard(reg R_CH != c, FAIL_PC) refine_fail
+            set(R_POS, reg R_POS + 1)
             clear R_CH
             advance ()
           end end
@@ -1724,33 +1754,33 @@ fun qpeg_module () =
             jump FAIL_PC
             return nil
           end
-          let pos_e = operand R_POS
-          let s_e   = operand R_S
-          guard(pos_e .. " + " .. str k .. " > " .. operand R_LEN, FAIL_PC) refine_fail
-          let cmp = string:new
-          var first = true
+          let pos_e = reg R_POS
+          let s_e   = reg R_S
+          guard(pos_e + k > reg R_LEN, FAIL_PC) refine_fail
+          let cmp = [ v = nil ]
+          var has_cmp = false
           var i = 0
           if known R_CH then
             i = 1
           else if tag R_CH == "ch" then
-            cmp:put (operand R_CH .. " != " .. str (lit[0]))
-            first = false
+            cmp.v = (reg R_CH != lit[0])
+            has_cmp = true
             i = 1
           end end
           for i < k:
-            if not first then cmp:put " or " end
-            first = false
-            if i == 0 then
-              cmp:put (s_e .. "[" .. pos_e .. "] != " .. str (lit[0]))
+            let term = if i == 0 then
+              s_e[pos_e] != lit[0]
             else
-              cmp:put (s_e .. "[" .. pos_e .. " + " .. str i .. "] != " .. str (lit[i]))
+              s_e[pos_e + i] != lit[i]
             end
+            if not has_cmp then cmp.v = term; has_cmp = true
+            else cmp.v = cmp.v or term end
             i = i + 1
           end
-          if cmp.len > 0 then
-            guard(cmp, FAIL_PC) refine_fail
+          if has_cmp then
+            guard(cmp.v, FAIL_PC) refine_fail
           end
-          compute(R_POS, pos_e .. " + " .. str k)
+          set(R_POS, pos_e + k)
           clear R_CH
           advance ()
         end
@@ -1765,7 +1795,7 @@ fun qpeg_module () =
           if cs.kind == "single" then
             if known R_CH then
               if value R_CH == cs.lo then
-                compute(R_POS, operand R_POS .. " + 1")
+                set(R_POS, reg R_POS + 1)
                 clear R_CH
                 advance ()
               else
@@ -1774,15 +1804,15 @@ fun qpeg_module () =
                 jump FAIL_PC
               end
             else if tag R_CH == "ch" then
-              guard(operand R_CH .. " != " .. str cs.lo, FAIL_PC) refine_fail
-              compute(R_POS, operand R_POS .. " + 1")
+              guard(reg R_CH != cs.lo, FAIL_PC) refine_fail
+              set(R_POS, reg R_POS + 1)
               clear R_CH
               advance ()
             else
-              guard(operand R_POS .. " >= " .. operand R_LEN, FAIL_PC) refine_fail
-              compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
-              guard(operand R_CH .. " != " .. str cs.lo, FAIL_PC) refine_fail
-              compute(R_POS, operand R_POS .. " + 1")
+              guard(reg R_POS >= reg R_LEN, FAIL_PC) refine_fail
+              set_as(R_CH, "ch", (reg R_S)[reg R_POS])
+              guard(reg R_CH != cs.lo, FAIL_PC) refine_fail
+              set(R_POS, reg R_POS + 1)
               clear R_CH
               advance ()
             end end
@@ -1790,7 +1820,7 @@ fun qpeg_module () =
           end
           if known R_CH then
             if cs.tbl[value R_CH] != 0 then
-              compute(R_POS, operand R_POS .. " + 1")
+              set(R_POS, reg R_POS + 1)
               clear R_CH
               advance ()
             else
@@ -1801,15 +1831,15 @@ fun qpeg_module () =
             return nil
           end
           if tag R_CH != "ch" then
-            guard(operand R_POS .. " >= " .. operand R_LEN, FAIL_PC) refine_fail
+            guard(reg R_POS >= reg R_LEN, FAIL_PC) refine_fail
             if cs.kind != "full" then
-              compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
+              set_as(R_CH, "ch", (reg R_S)[reg R_POS])
             end
           end
           if cs.kind != "full" then
-            guard(cs_nomatch_expr(operand R_CH, cs, host), FAIL_PC) refine_fail
+            guard(cs_nomatch_tm(reg R_CH, cs, host), FAIL_PC) refine_fail
           end
-          compute(R_POS, operand R_POS .. " + 1")
+          set(R_POS, reg R_POS + 1)
           clear R_CH
           advance ()
         end
@@ -1829,70 +1859,59 @@ fun qpeg_module () =
             advance ()
             return nil
           end
-          let pv = uid:next "sp"
-          let cv = uid:next "sc"
-          let s_e   = operand R_S
-          let len_e = operand R_LEN
+          let s_e   = reg R_S
+          let len_e = reg R_LEN
+          var int p = reg R_POS
           if cs.kind == "single" or cs.kind == "table" then
-            -- Byte expression used once: tight while-style `for` loop
-            line ("var " .. pv .. " = " .. operand R_POS)
-            let pred = if cs.kind == "single" then
-              s_e .. "[" .. pv .. "] == " .. str cs.lo
-            else
-              host (cs.tbl) .. "[" .. s_e .. "[" .. pv .. "]] != 0"
+            for p < len_e and cs_match_tm(s_e[p], cs, host) do
+              p = p + 1
             end
-            line ("for " .. pv .. " < " .. len_e .. " and " .. pred .. ":")
-            line ("  " .. pv .. " = " .. pv .. " + 1")
-            line "end"
-            compute(R_POS, pv)
           else
-            -- Load `s[p]` once per iteration via Quartz stateful `for`
-            let pred = cs_match_expr(cv, cs, host)
-            compute(R_POS,
-              "for " .. pv .. " = " .. operand R_POS .. ":\n" ..
-              "    if " .. pv .. " < " .. len_e .. " then\n" ..
-              "      let " .. cv .. " = " .. s_e .. "[" .. pv .. "]\n" ..
-              "      if " .. pred .. " then " .. pv .. " + 1 end\n" ..
-              "    end\n" ..
-              "  end")
+            var bool go = true
+            for go and p < len_e do
+              let c = s_e[p]
+              if cs_match_tm(c, cs, host) then p = p + 1 else go = false end
+              nil
+            end
           end
+          set(R_POS, p)
           clear R_CH
           advance ()
         end
 
         fun Any k =
           if k == 1 and (known R_CH or tag R_CH == "ch") then
-            compute(R_POS, operand R_POS .. " + 1")
+            set(R_POS, reg R_POS + 1)
             clear R_CH
             advance ()
           else
             let cond = if k == 1 then
-              operand R_POS .. " >= " .. operand R_LEN
+              reg R_POS >= reg R_LEN
             else
-              operand R_POS .. " + " .. str k .. " > " .. operand R_LEN
+              reg R_POS + k > reg R_LEN
             end
             guard(cond, FAIL_PC) refine_fail
-            compute(R_POS, operand R_POS .. " + " .. str k)
+            set(R_POS, reg R_POS + k)
             clear R_CH
             advance ()
           end
         end
 
         fun Behind k =
-          guard(operand R_POS .. " < " .. str k, FAIL_PC) refine_fail
-          compute(R_POS, operand R_POS .. " - " .. str k)
+          guard(reg R_POS < k, FAIL_PC) refine_fail
+          set(R_POS, reg R_POS - k)
           clear R_CH
           advance ()
         end
 
         fun Choice t =
-          emit_push_bt(str t, operand R_POS, operand R_CP)
-          const(R_FAIL, t)
+          emit_push_bt(t, reg R_POS, reg R_CP)
+          set_const(R_FAIL, t)
           advance ()
         end
 
         fun Commit t =
-          compute(R_SP, operand R_SP .. " - 1")
+          set(R_SP, reg R_SP - 1)
           clear R_FAIL
           jump_edge t
         end
@@ -1900,18 +1919,18 @@ fun qpeg_module () =
         fun PartialCommit t =
           let h_bpos = host bt_pos
           let h_bcap = host bt_cap
-          let top_idx = operand R_SP .. " - 1"
-          line (h_bpos .. "[" .. top_idx .. "] = " .. operand R_POS)
-          line (h_bcap .. "[" .. top_idx .. "] = " .. operand R_CP)
+          let top_idx = reg R_SP - 1
+          h_bpos[top_idx] = reg R_POS
+          h_bcap[top_idx] = reg R_CP
           jump_edge t
         end
 
         fun BackCommit t =
           let h_bpos = host bt_pos
           let h_bcap = host bt_cap
-          compute(R_SP, operand R_SP .. " - 1")
-          compute(R_POS, h_bpos .. "[" .. operand R_SP .. "]")
-          compute(R_CP,  h_bcap .. "[" .. operand R_SP .. "]")
+          set(R_SP, reg R_SP - 1)
+          set(R_POS, h_bpos[reg R_SP])
+          set(R_CP,  h_bcap[reg R_SP])
           clear R_CH
           clear R_FAIL
           jump_edge t
@@ -1924,7 +1943,7 @@ fun qpeg_module () =
         end
 
         fun FailTwice() =
-          compute(R_SP, operand R_SP .. " - 1")
+          set(R_SP, reg R_SP - 1)
           clear R_CH
           clear R_FAIL
           clear R_RET
@@ -1935,14 +1954,14 @@ fun qpeg_module () =
           if known R_CH then
             if value R_CH == c then advance () else jump_edge t end
           else if tag R_CH == "ch" then
-            branch_as(operand R_CH .. " != " .. str c, t) (fun tx do tx.set_tag(R_CH, "ch") end)
-            const(R_CH, c)
+            branch_as(reg R_CH != c, t) (fun tx do tx.set_tag(R_CH, "ch") end)
+            set_const(R_CH, c)
             advance ()
           else
-            branch_as(operand R_POS .. " >= " .. operand R_LEN, t) (fun tx do tx.clear R_CH end)
-            compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
-            branch_as(operand R_CH .. " != " .. str c, t) (fun tx do tx.set_tag(R_CH, "ch") end)
-            const(R_CH, c)
+            branch_as(reg R_POS >= reg R_LEN, t) (fun tx do tx.clear R_CH end)
+            set_as(R_CH, "ch", (reg R_S)[reg R_POS])
+            branch_as(reg R_CH != c, t) (fun tx do tx.set_tag(R_CH, "ch") end)
+            set_const(R_CH, c)
             advance ()
           end end
         end
@@ -1956,14 +1975,14 @@ fun qpeg_module () =
             if known R_CH then
               if value R_CH == cs.lo then advance () else jump_edge t end
             else if tag R_CH == "ch" then
-              branch_as(operand R_CH .. " != " .. str cs.lo, t) (fun tx do tx.set_tag(R_CH, "ch") end)
-              const(R_CH, cs.lo)
+              branch_as(reg R_CH != cs.lo, t) (fun tx do tx.set_tag(R_CH, "ch") end)
+              set_const(R_CH, cs.lo)
               advance ()
             else
-              branch_as(operand R_POS .. " >= " .. operand R_LEN, t) (fun tx do tx.clear R_CH end)
-              compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
-              branch_as(operand R_CH .. " != " .. str cs.lo, t) (fun tx do tx.set_tag(R_CH, "ch") end)
-              const(R_CH, cs.lo)
+              branch_as(reg R_POS >= reg R_LEN, t) (fun tx do tx.clear R_CH end)
+              set_as(R_CH, "ch", (reg R_S)[reg R_POS])
+              branch_as(reg R_CH != cs.lo, t) (fun tx do tx.set_tag(R_CH, "ch") end)
+              set_const(R_CH, cs.lo)
               advance ()
             end end
             return nil
@@ -1974,14 +1993,14 @@ fun qpeg_module () =
           end
           if tag R_CH == "ch" then
             if cs.kind != "full" then
-              branch_as(cs_nomatch_expr(operand R_CH, cs, host), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+              branch_as(cs_nomatch_tm(reg R_CH, cs, host), t) (fun tx do tx.set_tag(R_CH, "ch") end)
             end
             advance ()
           else
-            branch_as(operand R_POS .. " >= " .. operand R_LEN, t) (fun tx do tx.clear R_CH end)
+            branch_as(reg R_POS >= reg R_LEN, t) (fun tx do tx.clear R_CH end)
             if cs.kind != "full" then
-              compute_as(R_CH, "ch", operand R_S .. "[" .. operand R_POS .. "]")
-              branch_as(cs_nomatch_expr(operand R_CH, cs, host), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+              set_as(R_CH, "ch", (reg R_S)[reg R_POS])
+              branch_as(cs_nomatch_tm(reg R_CH, cs, host), t) (fun tx do tx.set_tag(R_CH, "ch") end)
             end
             advance ()
           end
@@ -1992,9 +2011,9 @@ fun qpeg_module () =
             advance ()
           else
             let cond = if k == 1 then
-              operand R_POS .. " >= " .. operand R_LEN
+              reg R_POS >= reg R_LEN
             else
-              operand R_POS .. " + " .. str k .. " > " .. operand R_LEN
+              reg R_POS + k > reg R_LEN
             end
             branch_as(cond, t) (fun tx do tx.clear R_CH end)
             advance ()
@@ -2005,14 +2024,14 @@ fun qpeg_module () =
 
         fun Call t =
           let ret_pc = cur_pc + 1
-          emit_push_bt(str ret_pc, "-1", "0")
+          emit_push_bt(ret_pc, -1, 0)
           clear R_FAIL
-          const(R_RET, ret_pc)
+          set_const(R_RET, ret_pc)
           jump_edge t
         end
 
         fun Ret() =
-          compute(R_SP, operand R_SP .. " - 1")
+          set(R_SP, reg R_SP - 1)
           clear R_FAIL
           if known R_RET then
             let target = value R_RET
@@ -2020,42 +2039,36 @@ fun qpeg_module () =
             jump target
           else
             let h_bpc = host bt_pc
-            let rpc = uid:next "rp"
-            line ("let " .. rpc .. " = " .. h_bpc .. "[" .. operand R_SP .. "]")
-            emit_indirect(rpc, operand R_POS, operand R_SP, operand R_CP)
+            let rpc = h_bpc[reg R_SP]
+            emit_indirect(rpc, reg R_POS, reg R_SP, reg R_CP)
           end
         end
 
         fun OpenCap(k, a) =
-          let aux_e = if a == nil then "nil" else host a end
-          emit_push_cap(k, aux_e)
+          let aux_v = if a == nil then nil else host a end
+          emit_push_cap(k, aux_v)
           advance ()
         end
 
         fun CloseCap() =
-          emit_push_cap(CAP_CLOSE, "nil")
+          emit_push_cap(CAP_CLOSE, nil)
           advance ()
         end
 
         fun SimpleCap(k, a) =
-          let aux_e = if a == nil then "nil" else host a end
-          emit_push_cap(k, aux_e)
+          let aux_v = if a == nil then nil else host a end
+          emit_push_cap(k, aux_v)
           advance ()
         end
 
         fun End() =
           let h_res = host res
-          line (h_res .. ".cp = " .. operand R_CP)
-          halt (operand R_POS)
+          h_res.cp = reg R_CP
+          halt (reg R_POS)
         end
       end
     end
-
-    let mach = lbbv_core.cap (cfg.cap):
-      fuse (cfg.fuse):
-        machine 8 translate_step
-      end
-    end
+    end end end end
 
     disp:bind mach
 
@@ -2068,6 +2081,7 @@ fun qpeg_module () =
       _cap_k  = cap_k,
       _cap_p  = cap_p,
       _cap_a  = cap_a,
+      cfg     = peg_cfg,
       program = prog,
       stats   = mach.stats,
       sources = mach.sources,
@@ -2101,7 +2115,7 @@ fun qpeg_module () =
     end
   end
 
-  policy_vocab [ cap = 6, fuse = 16 ]
+  policy_vocab [ cap = 128, fuse = 16 ]
 end
 
 let qpeg = qpeg_module ()

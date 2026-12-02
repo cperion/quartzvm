@@ -538,7 +538,7 @@ static int32_t qp_atom(QParseCtx *c) {
     c->p = c->p + (int32_t)1;
     return qp_block(c, line);
   }
-  if ((t->k == QT_NUM) || (t->k == QT_STR)) {
+  if ((t->k == QT_NUM) || (t->k == QT_STR) || (t->k == QT_META)) {
     c->p = c->p + (int32_t)1;
     QParseCtx *cp = c;
     QNodeKind kv = QN_ATOM;
@@ -611,7 +611,7 @@ static int32_t qp_call(QParseCtx *c) {
   QParseCtx *cp = c;
   QTok *t = &cp->t.data[cp->p];
   int res = 0;
-  if ((t->k == QT_NUM) || (t->k == QT_STR)) {
+  if ((t->k == QT_NUM) || (t->k == QT_STR) || (t->k == QT_META)) {
     res = 1;
   } else {
     if ((t->k == QT_ID) && (strcmp(t->s, "end") != 0)) {
@@ -650,7 +650,7 @@ static int32_t qp_call(QParseCtx *c) {
     QParseCtx *cp_3 = c;
     QTok *t_1 = &cp_3->t.data[cp_3->p];
     int res_1 = 0;
-    if ((t_1->k == QT_NUM) || (t_1->k == QT_STR)) {
+    if ((t_1->k == QT_NUM) || (t_1->k == QT_STR) || (t_1->k == QT_META)) {
       res_1 = 1;
     } else {
       if ((t_1->k == QT_ID) && (strcmp(t_1->s, "end") != 0)) {
@@ -766,7 +766,7 @@ static int32_t qp_stmt(QParseCtx *c) {
       QParseCtx *cp_3 = c;
       QTok *t = &cp_3->t.data[cp_3->p];
       int res_1 = 0;
-      if ((t->k == QT_NUM) || (t->k == QT_STR)) {
+      if ((t->k == QT_NUM) || (t->k == QT_STR) || (t->k == QT_META)) {
         res_1 = 1;
       } else {
         if ((t->k == QT_ID) && (strcmp(t->s, "end") != 0)) {
@@ -910,7 +910,7 @@ static void emit_val(QParseCtx *c, int32_t id) {
               }
               l.v = MKPTR(grow_from_str(buf.data, n, NULL));
             } else {
-              if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+              if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                 if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                   l.v = val_mkdbl(strtod(sv, NULL));
                 } else {
@@ -1044,7 +1044,7 @@ static void emit_val(QParseCtx *c, int32_t id) {
                 }
                 l.v = MKPTR(grow_from_str(buf.data, n, NULL));
               } else {
-                if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                   if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                     l.v = val_mkdbl(strtod(sv, NULL));
                   } else {
@@ -1217,7 +1217,7 @@ static void emit_val(QParseCtx *c, int32_t id) {
                       }
                       l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                     } else {
-                      if ((isalpha((int)(uint8_t)s[0]) != 0) || (s[0] == '_')) {
+                      if ((isalpha((int)(uint8_t)s[0]) != 0) || (s[0] == '_') || (s[0] == '@')) {
                         if ((strcmp(s, "nan") == 0) || (strcmp(s, "inf") == 0)) {
                           l.v = val_mkdbl(strtod(s, NULL));
                         } else {
@@ -1679,7 +1679,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                   }
                   l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                 } else {
-                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                     if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                       l.v = val_mkdbl(strtod(sv, NULL));
                     } else {
@@ -2569,7 +2569,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                     }
                     l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                   } else {
-                    if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_')) {
+                    if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_') || (sv_1[0] == '@')) {
                       if ((strcmp(sv_1, "nan") == 0) || (strcmp(sv_1, "inf") == 0)) {
                         l.v = val_mkdbl(strtod(sv_1, NULL));
                       } else {
@@ -2728,7 +2728,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                           }
                           l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                         } else {
-                          if ((isalpha((int)(uint8_t)s[0]) != 0) || (s[0] == '_')) {
+                          if ((isalpha((int)(uint8_t)s[0]) != 0) || (s[0] == '_') || (s[0] == '@')) {
                             if ((strcmp(s, "nan") == 0) || (strcmp(s, "inf") == 0)) {
                               l.v = val_mkdbl(strtod(s, NULL));
                             } else {
@@ -2958,7 +2958,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                     }
                     l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                   } else {
-                    if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                    if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                       if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                         l.v = val_mkdbl(strtod(sv, NULL));
                       } else {
@@ -3117,7 +3117,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                           }
                           l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                         } else {
-                          if ((isalpha((int)(uint8_t)s[0]) != 0) || (s[0] == '_')) {
+                          if ((isalpha((int)(uint8_t)s[0]) != 0) || (s[0] == '_') || (s[0] == '@')) {
                             if ((strcmp(s, "nan") == 0) || (strcmp(s, "inf") == 0)) {
                               l.v = val_mkdbl(strtod(s, NULL));
                             } else {
@@ -3713,7 +3713,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                   }
                   l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                 } else {
-                  if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_')) {
+                  if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_') || (sv_1[0] == '@')) {
                     if ((strcmp(sv_1, "nan") == 0) || (strcmp(sv_1, "inf") == 0)) {
                       l.v = val_mkdbl(strtod(sv_1, NULL));
                     } else {
@@ -4851,7 +4851,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                   }
                   l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                 } else {
-                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                     if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                       l.v = val_mkdbl(strtod(sv, NULL));
                     } else {
@@ -5018,7 +5018,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                   }
                   l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                 } else {
-                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                     if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                       l.v = val_mkdbl(strtod(sv, NULL));
                     } else {
@@ -5145,7 +5145,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                   }
                   l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                 } else {
-                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                     if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                       l.v = val_mkdbl(strtod(sv, NULL));
                     } else {
@@ -5281,7 +5281,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                   }
                   l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                 } else {
-                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                     if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                       l.v = val_mkdbl(strtod(sv, NULL));
                     } else {
@@ -5408,7 +5408,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                   }
                   l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                 } else {
-                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                     if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                       l.v = val_mkdbl(strtod(sv, NULL));
                     } else {
@@ -5987,7 +5987,7 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
                   }
                   l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                 } else {
-                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                  if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                     if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                       l.v = val_mkdbl(strtod(sv, NULL));
                     } else {
@@ -6555,7 +6555,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                       }
                       l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                     } else {
-                      if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                      if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                         if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                           l.v = val_mkdbl(strtod(sv, NULL));
                         } else {
@@ -6673,7 +6673,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                         }
                         l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                       } else {
-                        if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                        if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                           if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                             l.v = val_mkdbl(strtod(sv, NULL));
                           } else {
@@ -6797,7 +6797,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                           }
                           l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                         } else {
-                          if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                          if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                             if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                               l.v = val_mkdbl(strtod(sv, NULL));
                             } else {
@@ -6942,7 +6942,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                         }
                         l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                       } else {
-                        if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                        if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                           if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                             l.v = val_mkdbl(strtod(sv, NULL));
                           } else {
@@ -7060,7 +7060,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                           }
                           l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                         } else {
-                          if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                          if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                             if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                               l.v = val_mkdbl(strtod(sv, NULL));
                             } else {
@@ -7184,7 +7184,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                             }
                             l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                           } else {
-                            if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                            if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                               if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                                 l.v = val_mkdbl(strtod(sv, NULL));
                               } else {
@@ -7342,7 +7342,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                           }
                           l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                         } else {
-                          if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                          if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                             if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                               l.v = val_mkdbl(strtod(sv, NULL));
                             } else {
@@ -7460,7 +7460,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                             }
                             l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                           } else {
-                            if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                            if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                               if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                                 l.v = val_mkdbl(strtod(sv, NULL));
                               } else {
@@ -7584,7 +7584,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                               }
                               l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                             } else {
-                              if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                              if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                                 if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                                   l.v = val_mkdbl(strtod(sv, NULL));
                                 } else {
@@ -7747,7 +7747,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                             }
                             l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                           } else {
-                            if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_')) {
+                            if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_') || (sv_1[0] == '@')) {
                               if ((strcmp(sv_1, "nan") == 0) || (strcmp(sv_1, "inf") == 0)) {
                                 l.v = val_mkdbl(strtod(sv_1, NULL));
                               } else {
@@ -7865,7 +7865,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                               }
                               l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                             } else {
-                              if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_')) {
+                              if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_') || (sv_1[0] == '@')) {
                                 if ((strcmp(sv_1, "nan") == 0) || (strcmp(sv_1, "inf") == 0)) {
                                   l.v = val_mkdbl(strtod(sv_1, NULL));
                                 } else {
@@ -7989,7 +7989,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                                 }
                                 l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                               } else {
-                                if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_')) {
+                                if ((isalpha((int)(uint8_t)sv_1[0]) != 0) || (sv_1[0] == '_') || (sv_1[0] == '@')) {
                                   if ((strcmp(sv_1, "nan") == 0) || (strcmp(sv_1, "inf") == 0)) {
                                     l.v = val_mkdbl(strtod(sv_1, NULL));
                                   } else {
@@ -8234,7 +8234,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                       }
                       l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                     } else {
-                      if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                      if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                         if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                           l.v = val_mkdbl(strtod(sv, NULL));
                         } else {
@@ -8365,7 +8365,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                         }
                         l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                       } else {
-                        if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                        if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                           if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                             l.v = val_mkdbl(strtod(sv, NULL));
                           } else {
@@ -8521,7 +8521,7 @@ static void parse_decl(QParseCtx *c, int32_t st_id, int *first) {
                     }
                     l.v = MKPTR(grow_from_str(buf.data, n, NULL));
                   } else {
-                    if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_')) {
+                    if ((isalpha((int)(uint8_t)sv[0]) != 0) || (sv[0] == '_') || (sv[0] == '@')) {
                       if ((strcmp(sv, "nan") == 0) || (strcmp(sv, "inf") == 0)) {
                         l.v = val_mkdbl(strtod(sv, NULL));
                       } else {
@@ -9132,10 +9132,16 @@ void asm_prelude(const char *text) {
       } else {
         if (dd->kind == DK_CLO) {
           int fi = asm_find_fn(dd->base.name);
-          if (fi < 0) {
+          Proto *qp = NULL;
+          if (fi >= 0) {
+            qp = asm_fn_proto(fi);
+          } else {
+            qp = asm_find_base_proto(dd->base.name);
+          }
+          if (qp == NULL) {
             asm_die("unknown function '%s' in data clo", dd->base.name);
           }
-          g_globals[dd->g] = MKPTR(closure_new_upv(asm_fn_proto(fi)));
+          g_globals[dd->g] = MKPTR(closure_new_upv(qp));
         } else {
           QLit *lp = &dd->base;
           g_globals[dd->g] = vm_getf(dd->sym, (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name));
@@ -9145,6 +9151,9 @@ void asm_prelude(const char *text) {
   }
   for (int32_t i = (int32_t)0; i < cp_1->dsets.len; i++) {
     DataSet *ds = &cp_1->dsets.data[i];
+    if (ds->kind == SK_META) {
+      continue;
+    }
     asm_set_loc(NULL, ds->line);
     QLit *lp = &ds->obj;
     Val ov = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
@@ -9152,21 +9161,27 @@ void asm_prelude(const char *text) {
       QLit *lp_1 = &ds->val;
       table_set_slot(&ov, ds->sym, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
     } else {
-      if (ds->kind == SK_META) {
-        QLit *lp_1 = &ds->val;
-        table_set_slot(&ov, SYM_META, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
-      } else {
-        if (ds->kind == SK_GROW) {
-          for (int32_t i_1 = (int32_t)0; i_1 < ds->nvals; i_1++) {
-            QLit *lp_1 = &cp_1->set_lits.data[ds->vals_off + i_1];
-            grow_push_raw(ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL);
-          }
-        } else {
-          QLit *lp_1 = &ds->val;
-          vm_setu(ds->idx, ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name));
+      if (ds->kind == SK_GROW) {
+        for (int32_t i_1 = (int32_t)0; i_1 < ds->nvals; i_1++) {
+          QLit *lp_1 = &cp_1->set_lits.data[ds->vals_off + i_1];
+          grow_push_raw(ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL);
         }
+      } else {
+        QLit *lp_1 = &ds->val;
+        vm_setu(ds->idx, ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name));
       }
     }
+  }
+  for (int32_t i = (int32_t)0; i < cp_1->dsets.len; i++) {
+    DataSet *ds = &cp_1->dsets.data[i];
+    if (ds->kind != SK_META) {
+      continue;
+    }
+    asm_set_loc(NULL, ds->line);
+    QLit *lp = &ds->obj;
+    Val ov = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
+    QLit *lp_1 = &ds->val;
+    table_set_slot(&ov, SYM_META, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
   }
   t_unwind = unw.prev;
   gc_immortal_end();
@@ -9176,6 +9191,10 @@ void asm_prelude(const char *text) {
   asm_set_loc(NULL, 0);
   for (int i = first_1; i < nfns; i++) {
     asm_fn_link(i);
+  }
+  int mf = asm_find_fn(ctx.entry_name);
+  if ((mf >= 0) && (asm_fn_proto(mf)->ncode > (uint32_t)3)) {
+    asm_die("prelude: entry function has residual runtime instructions (PE failed to stage prelude)");
   }
   for (int i = first_1; i < nfns; i++) {
     Proto *q = asm_fn_proto(i);
@@ -9401,10 +9420,16 @@ Program *asm_load(const char *path) {
       } else {
         if (dd->kind == DK_CLO) {
           int fi = asm_find_fn(dd->base.name);
-          if (fi < 0) {
+          Proto *qp = NULL;
+          if (fi >= 0) {
+            qp = asm_fn_proto(fi);
+          } else {
+            qp = asm_find_base_proto(dd->base.name);
+          }
+          if (qp == NULL) {
             asm_die("unknown function '%s' in data clo", dd->base.name);
           }
-          g_globals[dd->g] = MKPTR(closure_new_upv(asm_fn_proto(fi)));
+          g_globals[dd->g] = MKPTR(closure_new_upv(qp));
         } else {
           QLit *lp = &dd->base;
           g_globals[dd->g] = vm_getf(dd->sym, (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name));
@@ -9414,6 +9439,9 @@ Program *asm_load(const char *path) {
   }
   for (int32_t i = (int32_t)0; i < cp_1->dsets.len; i++) {
     DataSet *ds = &cp_1->dsets.data[i];
+    if (ds->kind == SK_META) {
+      continue;
+    }
     asm_set_loc(NULL, ds->line);
     QLit *lp = &ds->obj;
     Val ov = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
@@ -9421,21 +9449,27 @@ Program *asm_load(const char *path) {
       QLit *lp_1 = &ds->val;
       table_set_slot(&ov, ds->sym, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
     } else {
-      if (ds->kind == SK_META) {
-        QLit *lp_1 = &ds->val;
-        table_set_slot(&ov, SYM_META, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
-      } else {
-        if (ds->kind == SK_GROW) {
-          for (int32_t i_1 = (int32_t)0; i_1 < ds->nvals; i_1++) {
-            QLit *lp_1 = &cp_1->set_lits.data[ds->vals_off + i_1];
-            grow_push_raw(ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL);
-          }
-        } else {
-          QLit *lp_1 = &ds->val;
-          vm_setu(ds->idx, ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name));
+      if (ds->kind == SK_GROW) {
+        for (int32_t i_1 = (int32_t)0; i_1 < ds->nvals; i_1++) {
+          QLit *lp_1 = &cp_1->set_lits.data[ds->vals_off + i_1];
+          grow_push_raw(ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL);
         }
+      } else {
+        QLit *lp_1 = &ds->val;
+        vm_setu(ds->idx, ov, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name));
       }
     }
+  }
+  for (int32_t i = (int32_t)0; i < cp_1->dsets.len; i++) {
+    DataSet *ds = &cp_1->dsets.data[i];
+    if (ds->kind != SK_META) {
+      continue;
+    }
+    asm_set_loc(NULL, ds->line);
+    QLit *lp = &ds->obj;
+    Val ov = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
+    QLit *lp_1 = &ds->val;
+    table_set_slot(&ov, SYM_META, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
   }
   t_unwind = unw_1.prev;
   gc_immortal_end();

@@ -1,0 +1,177 @@
+import lib.io
+
+-- 1. `VK_OBJ` scalar replacement, local aliasing mutation, nested DAGs, `meta.of` fold & cycle materialization
+meta Pair = [
+  sum = fun self do self.a + self.b end
+]
+
+fun vk_basic n =
+  var acc = 0
+  var i = 0
+  for i < n do
+    let p = Pair [ a = i, b = i * 2 ]
+    let alias = p
+    alias.a = alias.a + 1
+    let box = [ inner = p, tag = "ok" ]
+    if p == alias and p != box and meta.of p == Pair and meta.of box == nil and meta.of i == nil then
+      acc = acc + (box.inner):sum
+    end
+    i = i + 1
+  end
+  acc
+end
+print (vk_basic 100)
+
+fun vk_cycle x =
+  let t = [ v = x ]
+  t.self = t
+  let a = [ v = x ]
+  let b = [ child = a ]
+  a.back = b
+  t.self.self.v + a.back.child.v - x + 5
+end
+print (vk_cycle 37)
+
+fun vk_ident () =
+  let a = [ x = 10 ]
+  let b = [ x = 10 ]
+  let c = a
+  (a == c) and (a != b) and (a != nil) and (a != 10)
+end
+print (vk_ident ())
+
+-- 2. Loop-carried mutable `VK_OBJ` (> CAP = 255 iterations: exercises `generalize_backedge_consts`)
+fun vk_loop_carry n =
+  var st = [ i = 0, acc = 0, step = 3 ]
+  for st.i < n do
+    st = [ i = st.i + 1, acc = st.acc + st.step, step = 3 ]
+  end
+  st.acc
+end
+print (vk_loop_carry 500)
+
+fun vk_loop_mut n =
+  let st = [ i = 0, acc = 0, k = 2 ]
+  for st.i < n do
+    st.acc = st.acc + st.i * st.k
+    st.i = st.i + 1
+  end
+  st.acc
+end
+print (vk_loop_mut 500)
+
+-- 3. Pure-Quartz `Result` (`Ok`, `Err`, `Result`), `@.arity` switch dispatch, `@check` & `expect`
+fun res_chain n =
+  var acc = 0
+  var i = 0
+  for i < n do
+    let r = if i % 2 == 0 then @io.Ok i else @io.Err "odd" end
+    let r2 = (r:map (do(x) x * 3)):and_then (fun x do
+      if x % 4 == 0 then @io.Ok (x + 1) else @io.Err "mod4" end
+    end)
+    let v = r2 def
+      fun Ok(x: int) = x
+      fun Err(msg: str) = msg.len
+    end
+    acc = acc + v
+    i = i + 1
+  end
+  acc
+end
+print (res_chain 20)
+
+let ok7: @io.Result = @io.Ok 7
+let er1: @io.Result = @io.Err "bad"
+let ok7_chk: @io.Ok = ok7
+let er1_chk: @io.Err = er1
+print (ok7_chk:expect "must work")
+print (str @io.Ok .. "/" .. str @io.Err .. "/" .. str @io.Result)
+print ((ok7 == [ _0 = 7 ]) or ([ _0 = 7 ] == ok7) or (ok7 == er1))
+print ((er1 == @io.Err "bad") and (er1 != @io.Err "other"))
+print (ok7 def Ok = 55; Err = 66 end)
+print (er1 def fun Ok () = 11; fun Err () = 22 end)
+print (er1 def fun Ok x = x; _ = 33 end)
+print (er1 def fun Ok x = x; fun _ () = 44 end)
+
+type PosEven = [
+  @check = fun (_, v) do v is int and v > 0 and v % 2 == 0 end
+]
+let TruthyField = [
+  @check = fun (_, v) do v is table and v.keep end
+]
+print ((8 is PosEven) and not (7 is PosEven) and not ("x" is PosEven))
+print (([ keep = 123 ] is TruthyField) == true and ([ keep = nil ] is TruthyField) == false)
+
+-- 4. Actor `WireVal` roundtrip of `Ok` / `Err` across isolated actor heaps
+fun res_worker(self: actor) =
+  let m = actor.recv ()
+  let r1: @io.Result = m.a
+  let r2: @io.Result = m.b
+  let v1 = (r1:map (do(x) x + 10)):unwrap
+  let v2 = r2 def fun Ok _ = "bad"; fun Err e = "err:" .. e end
+  actor.send(m.reply, [ ok = @io.Ok (v1 * 2), err = @io.Err v2 ])
+  v1
+end
+let me = actor.self ()
+let wk = actor.spawn res_worker
+actor.send(wk, [ a = @io.Ok 11, b = @io.Err "wire", reply = me ])
+let rep = actor.recv ()
+actor.join wk
+print ((rep.ok is @io.Ok) and (rep.err is @io.Err))
+print (str (rep.ok:unwrap) .. "|" .. (rep.err:err))
+
+-- 5. Escaped curried prelude stage (`.qasm` `data _k = clo @...` roundtrip) + `sa_pass` curried string capture
+let take_hello = "hello_quartz":sub 0
+print (take_hello 5)
+
+let s = "alpha_beta_alpha"
+print (s:starts_with "alpha" and not (s:starts_with "beta") and not ("hi":starts_with "hello"))
+print (s:ends_with "alpha" and not (s:ends_with "beta") and not ("hi":ends_with "hello"))
+print (str (s:find "beta") .. "," .. str (s:find("alpha", 1)) .. "," .. str (s:find_from 1 "alpha"))
+print ((s:replace "alpha" "X") .. "|" .. (s:tail 11))
+let b = string:new 32
+let sl1 = b:slice s
+let sl2 = sl1 6
+sl2 4
+print b
+
+fun make_finder tag =
+  let dyn_s = "pre_" .. tag .. "_post"
+  dyn_s:find_from(0)
+end
+let fn_find = make_finder "needle"
+print (fn_find "needle" == 4 and fn_find "post" == 11)
+
+-- 6. Stateless non-clobbering `File` iterators (`f:bytes` + `f:lines`), `exec` & `stat` virtualized records
+let pid = @sys.pid ()
+let clk = @sys.clock ()
+let ms = int ((clk - dbl (int clk)) * 1000000.0)
+let tmp = "/tmp/qvm_t124_" .. str pid .. "_" .. str ms .. ".txt"
+(@io.write_file tmp "AB\nCD\n"):unwrap
+let st = (@fs.stat tmp):unwrap
+print (st.kind .. ":" .. str st.size .. ":" .. str (st.mtime > 0.0))
+
+io.with_file tmp "r" (fun f do
+  let b_it = f:bytes
+  let l_it = f:lines
+  var bsum = 0
+  for byte in b_it do
+    bsum = bsum + byte
+    if byte == 10 then
+      for line in l_it do
+        print ("rest:" .. line)
+      end
+    end
+  end
+  print bsum
+end)
+
+io.with_file tmp "r" (fun f do
+  let joined = (stream(f:chunks 2):map (fun c do c:replace "\n" "_" end)):join "|"
+  print joined
+end)
+
+let ex = (@io.exec "printf 'hi_exec'"):unwrap
+print (ex.out .. ":" .. str ex.code)
+(@fs.remove tmp):unwrap
+print (not (@fs.exists tmp))

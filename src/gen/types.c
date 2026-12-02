@@ -36,7 +36,7 @@ static Val variant_eq_fn(Val *a, int n, GcRoots *roots);
 static Val union_fallback_fn(Val *a, int n, GcRoots *roots);
 Val vm_union_fn(Val *a, int n, GcRoots *roots);
 static Val meta_clear_fn(Val *a, int n, GcRoots *r);
-static Val meta_of_fn(Val *a, int n, GcRoots *r);
+Val meta_of_fn(Val *a, int n, GcRoots *r);
 static Val meta_type_at_call(Val *a, int n, GcRoots *r);
 static Val meta_type_at_check(Val *a, int n, GcRoots *r);
 static Val meta_type_at_str(Val *a, int n, GcRoots *r);
@@ -716,7 +716,7 @@ static Val meta_clear_fn(Val *a, int n, GcRoots *r) {
   return res;
 }
 
-static Val meta_of_fn(Val *a, int n, GcRoots *r) {
+Val meta_of_fn(Val *a, int n, GcRoots *r) {
   (void)n; (void)r;
   Val vv = a[0];
   ObjTable *res = NULL;
@@ -954,7 +954,11 @@ static Val str_s1_fn(Val *a, int n, GcRoots *roots) {
 }
 
 ObjTable *types_init(ObjTable *dot) {
-  ObjTable *root = (dot != NULL) ? dot : table_new_unrooted();
+  ObjTable *root = NULL;
+  gc_immortal_begin();
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+  t_unwind = &unw;
+  root = (dot != NULL) ? dot : table_new_unrooted();
   ObjTable *gr = grow_init();
   ObjTable *act = actor_init();
   g_meta_type = table_new_unrooted();
@@ -1101,6 +1105,8 @@ ObjTable *types_init(ObjTable *dot) {
   grow_init_s(root);
   vm_set_field(root, "_s0_str", MKPTR(vm_mk_builtin("@_s0_str", 1, (BuiltinFn)str_s0_fn, 1)));
   vm_set_field(root, "_s1_str", MKPTR(vm_mk_builtin("@_s1_str", 1, (BuiltinFn)str_s1_fn, 1)));
+  t_unwind = unw.prev;
+  gc_immortal_end();
   return root;
 }
 

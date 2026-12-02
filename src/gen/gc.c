@@ -22,6 +22,7 @@ typedef struct Block {
   uint32_t free_lines;
   uint8_t state;
   GcHeap *owner;
+  uint64_t *audit_starts;
 } Block;
 
 _Static_assert(sizeof(Block) <= FIRST_LINE * LINE_SIZE, "block header too big");
@@ -81,8 +82,11 @@ struct GcHeap {
   GcRoots *roots_top;
   int is_main;
   uint32_t data_slots;
+  uint8_t *stress_limit;
+  Val *dstack_hwm;
 };
 
+#define V_AUDIT_POISON 0xFFFC000000000008ull
 extern void *malloc(size_t);
 extern void *realloc(void *, size_t);
 extern void free(void *);
@@ -165,6 +169,8 @@ static __thread int t_gc_stress_n = 0;
 int gc_audit = 0;
 GcStats gc_stats = {0};
 void (*g_gc_extra_roots)(void (*)(Val)) = NULL;
+static __thread const char *t_audit_src = NULL;
+static __thread int64_t t_audit_idx = 0;
 static inline size_t cstk_used_id(int id) {
   CStack *s = &t_cstk[id];
   if (s->slab == NULL) {
@@ -323,6 +329,9 @@ void gc_thread_destroy(void) {
   if ((h != NULL) && (h->is_main == 0)) {
     ffi_thread_destroy();
     for (int32_t i = 0; i < h->blocks.len; i++) {
+      if (h->blocks.data[i]->audit_starts != NULL) {
+        free(h->blocks.data[i]->audit_starts);
+      }
       free(h->blocks.data[i]);
     }
     for (int32_t i = 0; i < h->larges.len; i++) {
@@ -369,6 +378,13 @@ static Block *new_block(GcHeap *h) {
   memset(b, 0, sizeof(Block));
   b->state = (uint8_t)BS_FREE;
   b->owner = h;
+  if (gc_audit != 0) {
+    b->audit_starts = (uint64_t *)calloc((size_t)64, sizeof(uint64_t));
+    if (b->audit_starts == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+  }
   BlockPtrs_push(&h->blocks, b);
   BlockPtrs_reserve(&h->freel, (int32_t)h->blocks.len);
   BlockPtrs_reserve(&h->recyl, (int32_t)h->blocks.len);
@@ -399,7 +415,7 @@ static void *alloc_large(GcHeap *h, uint32_t size) {
 void *gc_alloc_pair(uint32_t s1, uint32_t s2) {
   uint32_t a = (s1 + 7) & ~(uint32_t)7;
   uint32_t b = (s2 + 7) & ~(uint32_t)7;
-  if ((t_immortal != 0) || (gc_stress != 0) || (a > LINE_SIZE) || (b > LINE_SIZE)) {
+  if ((t_immortal != 0) || (gc_stress != 0) || (gc_audit != 0) || (a > LINE_SIZE) || (b > LINE_SIZE)) {
     return NULL;
   }
   uint8_t *t;
@@ -482,11 +498,23 @@ void *gc_alloc(uint32_t size, GcRoots *roots) {
       }
       p = t;
       if (p != NULL) {
+        if (gc_audit != 0) {
+          Block *b = (Block *)((uintptr_t)p & ~(uintptr_t)(BLOCK_SIZE - 1));
+          if (b->audit_starts != NULL) {
+            uintptr_t off = (uintptr_t)p - (uintptr_t)b;
+            uint32_t w = (uint32_t)(off >> 3);
+            b->audit_starts[w >> 6] = b->audit_starts[w >> 6] | (1ull << (w & (uint32_t)63));
+          }
+        }
         ((ObjHeader *)p)->mark = 0;
         ((ObjHeader *)p)->flags = 0;
         return p;
       }
     } else {
+      if (h->stress_limit != NULL) {
+        g_alloc.limit = h->stress_limit;
+        h->stress_limit = NULL;
+      }
       uint8_t *t;
       if (((&g_alloc)->cur != NULL) && (((&g_alloc)->cur + size) <= (&g_alloc)->limit)) {
         uint8_t *p_1 = (&g_alloc)->cur;
@@ -497,12 +525,21 @@ void *gc_alloc(uint32_t size, GcRoots *roots) {
       }
       p = t;
       if (p != NULL) {
-        if ((gc_stress != 0) && (roots != NULL)) {
+        if ((gc_stress != 0) || (gc_audit != 0)) {
+          h->stress_limit = g_alloc.limit;
           g_alloc.limit = g_alloc.cur;
+          if (gc_audit != 0) {
+            Block *b = (Block *)((uintptr_t)p & ~(uintptr_t)(BLOCK_SIZE - 1));
+            if (b->audit_starts != NULL) {
+              uintptr_t off = (uintptr_t)p - (uintptr_t)b;
+              uint32_t w = (uint32_t)(off >> 3);
+              b->audit_starts[w >> 6] = b->audit_starts[w >> 6] | (1ull << (w & (uint32_t)63));
+            }
+          }
         }
-        ObjHeader *h_1 = (ObjHeader *)p;
-        h_1->mark = 0;
-        h_1->flags = 0;
+        ObjHeader *o = (ObjHeader *)p;
+        o->mark = 0;
+        o->flags = 0;
         return p;
       }
       while (h->cur_block != NULL) {
@@ -539,12 +576,21 @@ void *gc_alloc(uint32_t size, GcRoots *roots) {
         }
         p = t_1;
         if (p != NULL) {
-          if ((gc_stress != 0) && (roots != NULL)) {
+          if ((gc_stress != 0) || (gc_audit != 0)) {
+            h->stress_limit = g_alloc.limit;
             g_alloc.limit = g_alloc.cur;
+            if (gc_audit != 0) {
+              Block *b = (Block *)((uintptr_t)p & ~(uintptr_t)(BLOCK_SIZE - 1));
+              if (b->audit_starts != NULL) {
+                uintptr_t off = (uintptr_t)p - (uintptr_t)b;
+                uint32_t w = (uint32_t)(off >> 3);
+                b->audit_starts[w >> 6] = b->audit_starts[w >> 6] | (1ull << (w & (uint32_t)63));
+              }
+            }
           }
-          ObjHeader *h_1 = (ObjHeader *)p;
-          h_1->mark = 0;
-          h_1->flags = 0;
+          ObjHeader *o = (ObjHeader *)p;
+          o->mark = 0;
+          o->flags = 0;
           return p;
         }
       }
@@ -564,6 +610,9 @@ void *gc_alloc(uint32_t size, GcRoots *roots) {
     if (h->freel.len != 0) {
       b = BlockPtrs_pop(&h->freel);
       memset(b->marks, 0, (size_t)NLINES);
+      if (b->audit_starts != NULL) {
+        memset(b->audit_starts, 0, (size_t)64 * sizeof(uint64_t));
+      }
       b->state = (uint8_t)BS_INUSE;
     }
     Block *b_1 = b;
@@ -765,10 +814,16 @@ int gc_is_thread_local(ObjHeader *o) {
 
 static void visit_obj(ObjHeader *o) {
   GcHeap *h = g_heap;
-  if ((o->flags & (uint8_t)OF_IMMORTAL) != 0) {
+  if (gc_audit != 0) {
+    if ((o == NULL) || (((uintptr_t)o & (size_t)7) != (size_t)0) || ((uintptr_t)o < (size_t)4096)) {
+      fprintf(stderr, "gc_audit: invalid obj ptr %p\n", (void *)o);
+      abort();
+    }
+  }
+  if ((o->flags & (uint8_t)OF_IMMORTAL) != (uint8_t)0) {
     return;
   }
-  if ((o->flags & (uint8_t)OF_LARGE) != 0) {
+  if ((o->flags & (uint8_t)OF_LARGE) != (uint8_t)0) {
     ObjHeader *ov = o;
     int found = 0;
     for (int32_t i = 0; i < h->larges.len; i++) {
@@ -781,8 +836,23 @@ static void visit_obj(ObjHeader *o) {
       return;
     }
   } else {
-    if (((Block *)((uintptr_t)o & ~(uintptr_t)(BLOCK_SIZE - 1)))->owner != h) {
+    Block *b = (Block *)((uintptr_t)o & ~(uintptr_t)(BLOCK_SIZE - 1));
+    if (b->owner != h) {
       return;
+    }
+    if ((gc_audit != 0) && ((o->flags & (uint8_t)(OF_S0 | OF_S1)) == (uint8_t)0)) {
+      int bad_ty = (int)((o->type < (uint8_t)OBJ_CLOSURE) || (o->type > (uint8_t)OBJ_ACTOR));
+      int bad_bit = 0;
+      uintptr_t off = (uintptr_t)o - (uintptr_t)b;
+      if (b->audit_starts != NULL) {
+        uint32_t w = (uint32_t)(off >> 3);
+        bad_bit = (int)((b->audit_starts[w >> 6] & (1ull << (w & (uint32_t)63))) == (uint64_t)0);
+      }
+      if ((bad_ty != 0) || (bad_bit != 0)) {
+        uint32_t ln = (uint32_t)(off / (size_t)LINE_SIZE);
+        fprintf(stderr, "gc_audit: dangling/interior obj %p (block=%p, off=%zu, ln=%u, bmark=%u, type=%u, flags=%u, mark=%u, epoch=%u, src=%s, idx=%lld)\n", (void *)o, (void *)b, off, ln, (uint32_t)b->marks[ln], (uint32_t)o->type, (uint32_t)o->flags, (uint32_t)o->mark, (uint32_t)h->epoch, (t_audit_src != NULL) ? t_audit_src : (const char *)"<unknown>", (long long)t_audit_idx);
+        abort();
+      }
     }
   }
   if (o->mark == h->epoch) {
@@ -851,15 +921,43 @@ void gc_collect(GcRoots *roots) {
   }
   Val *dstack = t_data_stack;
   CallFrame *cstack = t_call_stack;
+  Val *max_top = NULL;
+  if (gc_audit != 0) {
+    if ((roots != NULL) && (roots->fp != NULL) && ((roots->fp + roots->extent) > max_top)) {
+      max_top = roots->fp + roots->extent;
+    }
+    GcRoots *mr = h->roots_top;
+    while (mr != NULL) {
+      if ((mr->fp != NULL) && ((mr->fp + mr->extent) > max_top)) {
+        max_top = mr->fp + mr->extent;
+      }
+      mr = mr->prev;
+    }
+    if ((h->dstack_hwm != NULL) && (max_top != NULL) && (max_top > h->dstack_hwm)) {
+      h->dstack_hwm = max_top;
+    }
+  }
   if (roots != NULL) {
     if (roots->regs != NULL) {
       for (int i = 0; i < (int)NREGS; i++) {
         if ((roots->mask & ((uint32_t)1 << i)) != 0) {
+          if ((gc_audit != 0) && (roots->regs[i] == V_AUDIT_POISON)) {
+            fprintf(stderr, "gc_audit: poisoned reg[%d] scanned as GC root\n", i);
+            abort();
+          }
+          if (gc_audit != 0) {
+            t_audit_src = "roots.reg";
+            t_audit_idx = (int64_t)i;
+          }
           visit_val(roots->regs[i]);
         }
       }
       for (int i = 0; i < (int)NREGS; i++) {
         if ((roots->rawmask & ((uint32_t)1 << i)) != 0) {
+          if (gc_audit != 0) {
+            t_audit_src = "roots.raw";
+            t_audit_idx = (int64_t)i;
+          }
           visit_obj((ObjHeader *)(uintptr_t)roots->regs[i]);
         }
       }
@@ -868,6 +966,15 @@ void gc_collect(GcRoots *roots) {
       Val *top = roots->fp + roots->extent;
       Val *s = dstack;
       while (s < top) {
+        if ((gc_audit != 0) && (s[0] == V_AUDIT_POISON)) {
+          const char *pname = ((g_vm.cf != NULL) && (g_vm.cf->closure != NULL) && (g_vm.cf->closure->proto != NULL)) ? (const char *)g_vm.cf->closure->proto->name : (const char *)"<none>";
+          fprintf(stderr, "gc_audit: unwritten dstack[%td] (fp_off=%td, extent=%u, top_cf=%s) scanned as GC root\n", s - dstack, s - roots->fp, roots->extent, pname);
+          abort();
+        }
+        if (gc_audit != 0) {
+          t_audit_src = "dstack";
+          t_audit_idx = (int64_t)(s - dstack);
+        }
         visit_val(s[0]);
         s = s + 1;
       }
@@ -878,11 +985,23 @@ void gc_collect(GcRoots *roots) {
     if (r->regs != NULL) {
       for (int i = 0; i < (int)NREGS; i++) {
         if ((r->mask & ((uint32_t)1 << i)) != 0) {
+          if ((gc_audit != 0) && (r->regs[i] == V_AUDIT_POISON)) {
+            fprintf(stderr, "gc_audit: poisoned reg[%d] scanned as GC root\n", i);
+            abort();
+          }
+          if (gc_audit != 0) {
+            t_audit_src = "roots.reg";
+            t_audit_idx = (int64_t)i;
+          }
           visit_val(r->regs[i]);
         }
       }
       for (int i = 0; i < (int)NREGS; i++) {
         if ((r->rawmask & ((uint32_t)1 << i)) != 0) {
+          if (gc_audit != 0) {
+            t_audit_src = "roots.raw";
+            t_audit_idx = (int64_t)i;
+          }
           visit_obj((ObjHeader *)(uintptr_t)r->regs[i]);
         }
       }
@@ -891,6 +1010,15 @@ void gc_collect(GcRoots *roots) {
       Val *top = r->fp + r->extent;
       Val *s = dstack;
       while (s < top) {
+        if ((gc_audit != 0) && (s[0] == V_AUDIT_POISON)) {
+          const char *pname = ((g_vm.cf != NULL) && (g_vm.cf->closure != NULL) && (g_vm.cf->closure->proto != NULL)) ? (const char *)g_vm.cf->closure->proto->name : (const char *)"<none>";
+          fprintf(stderr, "gc_audit: unwritten dstack[%td] (fp_off=%td, extent=%u, top_cf=%s) scanned as GC root\n", s - dstack, s - r->fp, r->extent, pname);
+          abort();
+        }
+        if (gc_audit != 0) {
+          t_audit_src = "dstack";
+          t_audit_idx = (int64_t)(s - dstack);
+        }
         visit_val(s[0]);
         s = s + 1;
       }
@@ -900,6 +1028,10 @@ void gc_collect(GcRoots *roots) {
   if (g_vm.cf != NULL) {
     CallFrame *cf = &cstack[1];
     while (cf <= g_vm.cf) {
+      if (gc_audit != 0) {
+        t_audit_src = "cstack";
+        t_audit_idx = (int64_t)(cf - cstack);
+      }
       if (cf->closure != NULL) {
         visit_obj(&cf->closure->h);
       }
@@ -907,6 +1039,10 @@ void gc_collect(GcRoots *roots) {
     }
   }
   for (uint32_t i = (uint32_t)1; i < g_vm.nrets; i++) {
+    if (gc_audit != 0) {
+      t_audit_src = "g_vm.rets";
+      t_audit_idx = (int64_t)i;
+    }
     if (i < 8) {
       visit_val(g_vm.rets[i]);
     }
@@ -914,9 +1050,17 @@ void gc_collect(GcRoots *roots) {
   if (h->is_main != 0) {
     if (g_prog != NULL) {
       for (uint32_t i = (uint32_t)0; i < g_prog->nglobals; i++) {
+        if (gc_audit != 0) {
+          t_audit_src = "g_globals";
+          t_audit_idx = (int64_t)i;
+        }
         visit_val(g_globals[i]);
       }
       for (int i = 0; i < g_prog->nprotos; i++) {
+        if (gc_audit != 0) {
+          t_audit_src = "protos";
+          t_audit_idx = (int64_t)i;
+        }
         Proto *q = g_prog->protos[i];
         if (q->closure != NULL) {
           visit_obj(&q->closure->h);
@@ -926,8 +1070,20 @@ void gc_collect(GcRoots *roots) {
         }
       }
     }
+    if (gc_audit != 0) {
+      t_audit_src = "asm_roots";
+      t_audit_idx = 0;
+    }
     asm_visit_saved_roots(visit_val);
+    if (gc_audit != 0) {
+      t_audit_src = "shape_trace";
+      t_audit_idx = 0;
+    }
     shape_trace(visit_val);
+  }
+  if (gc_audit != 0) {
+    t_audit_src = "ffi_trace";
+    t_audit_idx = 0;
   }
   ffi_trace(visit_val);
   pthread_mutex_t *mp = &g_immortal_lock;
@@ -939,6 +1095,10 @@ void gc_collect(GcRoots *roots) {
   }
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
+  if (gc_audit != 0) {
+    t_audit_src = "sstack";
+    t_audit_idx = 0;
+  }
   for (int i = 0; i < 2; i++) {
     SSlab *top = (SSlab *)(Block *)((uintptr_t)(g_sstk[i].cur - 1) & ~(uintptr_t)(BLOCK_SIZE - 1));
     SSlab *sl = t_sbase[i];
@@ -1028,11 +1188,19 @@ void gc_collect(GcRoots *roots) {
       sl = sl->next;
     }
   }
+  if (gc_audit != 0) {
+    t_audit_src = "extra_roots";
+    t_audit_idx = 0;
+  }
   if (g_gc_extra_roots != NULL) {
     g_gc_extra_roots(visit_val);
   }
   while (h->mstack.len != 0) {
     ObjHeader *o = ObjPtrs_pop(&h->mstack);
+    if (gc_audit != 0) {
+      t_audit_src = "mstack";
+      t_audit_idx = (int64_t)(uintptr_t)o;
+    }
     switch (o->type) {
       case OBJ_TABLE: {
         if (o->aux != (uint32_t)0) {
@@ -1084,6 +1252,27 @@ void gc_collect(GcRoots *roots) {
     for (uint32_t i_1 = FIRST_LINE; i_1 < NLINES; i_1++) {
       if (h->blocks.data[i]->marks[i_1] != 0) {
         marked = marked + 1;
+      } else {
+        if (gc_audit != 0) {
+          if (h->blocks.data[i]->audit_starts != NULL) {
+            uint32_t w0 = i_1 * (uint32_t)16;
+            h->blocks.data[i]->audit_starts[w0 >> 6] = h->blocks.data[i]->audit_starts[w0 >> 6] & ~(0xFFFFull << (w0 & (uint32_t)63));
+          }
+          memset((uint8_t *)h->blocks.data[i] + i_1 * LINE_SIZE, 221, (size_t)LINE_SIZE);
+        }
+      }
+    }
+    if ((gc_audit != 0) && (marked != 0) && (h->blocks.data[i]->audit_starts != NULL)) {
+      for (int i_1 = 0; i_1 < 64; i_1++) {
+        uint64_t bits = h->blocks.data[i]->audit_starts[i_1];
+        while (bits != (uint64_t)0) {
+          uint32_t bit = __builtin_ctzll(bits);
+          bits = bits & (bits - (uint64_t)1);
+          ObjHeader *o = (ObjHeader *)((uint8_t *)h->blocks.data[i] + (((uint32_t)i_1 << 6) | bit) * (uint32_t)8);
+          if (o->mark != h->epoch) {
+            h->blocks.data[i]->audit_starts[i_1] = h->blocks.data[i]->audit_starts[i_1] & ~(1ull << bit);
+          }
+        }
       }
     }
     h->blocks.data[i]->free_lines = NLINES - FIRST_LINE - marked;
@@ -1119,8 +1308,21 @@ void gc_collect(GcRoots *roots) {
   h->cur_line = NLINES;
   g_alloc.cur = NULL;
   g_alloc.limit = NULL;
+  h->stress_limit = NULL;
   h->over.cur = NULL;
   h->over.limit = NULL;
+  if ((gc_audit != 0) && (max_top != NULL) && (dstack != NULL)) {
+    Val *dstack_end = dstack + h->data_slots;
+    if (h->dstack_hwm == NULL) {
+      h->dstack_hwm = ((max_top + 512) < dstack_end) ? (max_top + 512) : dstack_end;
+    }
+    Val *ps = max_top;
+    while (ps < h->dstack_hwm) {
+      ps[0] = V_AUDIT_POISON;
+      ps = ps + 1;
+    }
+    h->dstack_hwm = max_top;
+  }
 }
 
 static inline BlockPtrs BlockPtrs_new(int stk, int32_t cap) {

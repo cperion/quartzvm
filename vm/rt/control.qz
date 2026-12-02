@@ -222,11 +222,40 @@ c.unit control = do
     res
   end
 
+  -- The overflow record of a call with more than 8 arguments, for values `vals[base ..]`: chunked 8 wide,
+  -- `[_n = count, _0 ..]` on top, each chunk linking the rest as `_r` (layout: `over_place` in vm/lang/ctx.qz).
+  -- Unrooted allocations never collect, so the chunks built so far stay valid.
+  static fun pack_over_chunk(vals: ptr Val, base: int, rem: int, lvl: int, nover: int): Val =
+    let cap = select(lvl == 0, 7, 8)
+    let more = int (rem > cap)
+    let nvals = select(more != 0, cap - 1, rem)
+    var Val rest = V_NIL
+    if more != 0 then rest = pack_over_chunk(vals, base + nvals, rem - nvals, lvl + 1, nover) end
+    let t = table_new_unrooted ()
+    if lvl == 0 then vm_set_field(t, "_n", mk_int (i32 nover)) end
+    var (arr char 8) fb = zero
+    for i in range(0, nvals) do
+      snprintf(fb, 8, "_%d", i)
+      vm_set_field(t, cstr fb, vals[base + i])
+    end
+    if more != 0 then vm_set_field(t, "_r", rest) end
+    mk_ptr t
+  end
+
   export fun vm_apply_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
     if n < 2 then vm_error "@.apply: needs a function and a list" end
     var Val f = a[0]
     let lst = a[n - 1]
     if not (is_obj lst OBJ_GROW) then vm_error("`xs...` spreads a list, got %s", val_type_name lst) end
+    -- `@.apply(@.apply, [g, x1 .., ys])` is `@.apply(g, x1 .., ys)`: a spread call with 8 explicit arguments
+    -- reaches here so, because calls with more than 8 arguments are lowered to `@.apply(callee, [args])`
+    if n == 2 and is_obj f OBJ_CLOSURE and (as_ptr ObjClosure f).proto.cfunc == vm_apply_builtin then
+      let m = int ((as_ptr ObjGrow lst).len)
+      if m < 2 or m > 16 then vm_error "@.apply: needs a function and a list" end
+      var (arr Val 16) inner = undef
+      for i in range(0, m) do inner[i] = grow_geti_raw(lst, mk_int (i32 i), null) end
+      return vm_apply_builtin(inner, m, r)
+    end
     var Val self = V_NIL
     var int nself = 0
     if is_obj f OBJ_TABLE then
@@ -243,12 +272,13 @@ c.unit control = do
     if q.over != 0 then
       let want = 7 + int (q.over)
       if nall != want then vm_error("wrong number of arguments to %s (expected %d, got %d)", q.name, want, nall) end
-      let ov = mk_ptr (grow_new(u8 GK_VAL, u32 (q.over), null, null))
+      let nover = int (q.over)
+      var (arr Val 248) ovals = undef
       for i in range(0, nall) do
         let v = apply_arg(self, nself, a, nfront, lst, i)
-        if i < 7 then args[i] = v else grow_push_raw(ov, v, null) end
+        if i < 7 then args[i] = v else ovals[i - 7] = v end
       end
-      args[7] = ov
+      args[7] = pack_over_chunk(ovals, 0, nover, 0, nover)
       return vm_call_closure(as_ptr ObjClosure f, args, 8, r)
     end
     if nall > 8 then
@@ -274,10 +304,18 @@ c.unit control = do
     select(args[0] == args[1], V_TRUE, V_FALSE)
   end
 
-  static fun vm_arity_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+  export fun vm_arity_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
     raw.stmt "(void)nargs; (void)r;"
     if not (is_obj (args[0]) OBJ_CLOSURE) then vm_error("@.arity: expected a function, got %s", val_type_name (args[0])) end
     mk_int (i32 ((as_ptr ObjClosure (args[0])).proto.nargs))
+  end
+
+  -- How many overflow parameters closure `f` takes (the `over` record convention), -1 for anything else:
+  -- a call with more than 8 arguments to an unknown callee checks it to stay an ordinary (tail) call.
+  export fun vm_over_of_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)nargs; (void)r;"
+    if not (is_obj (args[0]) OBJ_CLOSURE) then return mk_int (i32 (-1)) end
+    mk_int (i32 ((as_ptr ObjClosure (args[0])).proto.over))
   end
 
   static fun vm_sym_name_fn(args: ptr Val, nargs: int, r: ptr GcRoots): Val =
@@ -331,6 +369,7 @@ c.unit control = do
     reg_builtins dot "@." [
       [ name = "same",        nargs = 2,   fn = vm_same_fn ],
       [ name = "arity",       nargs = 1,   fn = vm_arity_fn ],
+      [ name = "over_of",     nargs = 1,   fn = vm_over_of_fn ],
       [ name = "sym_name",    nargs = 1,   fn = vm_sym_name_fn ],
       [ name = "fields",      nargs = 1,   fn = vm_fields_fn ],
       [ name = "spread",      nargs = 2,   fn = vm_spread_fn, world = true ],

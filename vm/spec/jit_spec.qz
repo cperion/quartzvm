@@ -40,6 +40,8 @@ let JIT_GLOBALS = [
   [ "prim_cmp",    c.ptr (c.const c.u8) ],
   [ "st_code",     c.ptr (c.const c.u8) ],
   [ "vm_apply_builtin", ABI.T_BuiltinFn ],    -- `@.apply`: a spread of a virtual list becomes a direct call
+  [ "meta_of_fn",  ABI.T_BuiltinFn ],         -- `@meta.of`: fold known shape / non-table meta to const
+  [ "vm_arity_fn", ABI.T_BuiltinFn ],         -- `@.arity`: fold known closure proto arity to const
   [ "str_at_eq",   ABI.T_BuiltinFn ],         -- `string`'s @eq / @ne: inline compares (string_cmp)
   [ "str_at_ne",   ABI.T_BuiltinFn ]
 ]
@@ -527,6 +529,80 @@ fun emit_trace_decode op out = c.within do
   nil
 end
 
+-- ============================================================================
+-- Unified JitState / IFrame / VObj Schema & Active-VVal Walker
+-- ============================================================================
+let JSTATE_HDR_FIELDS = [
+  [ name = "depth",      kind = "u8",  logical = true  ],
+  [ name = "idepth",     kind = "u8",  logical = true  ],
+  [ name = "bias",       kind = "u8",  logical = true  ],
+  [ name = "vspill",     kind = "u8",  logical = false ],
+  [ name = "fp_hwm",     kind = "u8",  logical = false ],
+  [ name = "entry",      kind = "u8",  logical = true  ],
+  [ name = "nksh",       kind = "u8",  logical = false ],
+  [ name = "nvobjs",     kind = "u8",  logical = false ],
+  [ name = "last_nrets", kind = "i8",  logical = false ],
+  [ name = "proto",      kind = "mem", logical = true  ],
+  [ name = "pc",         kind = "mem", logical = true  ]
+]
+
+let IFRAME_HDR_FIELDS = [
+  [ name = "ret_pc",    kind = "mem", logical = true  ],
+  [ name = "call_pc",   kind = "mem", logical = true  ],
+  [ name = "proto",     kind = "mem", logical = true  ],
+  [ name = "bias",      kind = "u8",  logical = true  ],
+  [ name = "ret_dst",   kind = "i8",  logical = true  ],
+  [ name = "ret_depth", kind = "u8",  logical = true  ],
+  [ name = "tail_hops", kind = "u8",  logical = false ]
+]
+
+let VOBJ_HDR_FIELDS = [
+  [ name = "aux",  kind = "mem" ],
+  [ name = "n",    kind = "u8"  ],
+  [ name = "kind", kind = "u8"  ],
+  [ name = "stk",  kind = "u8"  ]
+]
+
+fun visit_vvals js env opts fn = c.within do
+  fun emit_vp r = c.within do
+    if opts.const_ptr then fn ((ptr (const (env.VVal))) r) else fn r end
+    nil
+  end
+  let vlim = if opts.v_limit == "depth" then int (env.REG_T0) + int (js.depth) else int (env.NREGS) end
+  for i in range(0, vlim) do emit_vp (ref (js.v[i])) end
+  emit_vp (ref (js.clo))
+  fun visit_locs () = c.within do
+    let jnl = env.js_nloc js
+    for i in range(0, jnl) do emit_vp (ref (js.loc[i])) end
+    nil
+  end
+  if opts.skip_entry_loc then
+    if js.entry == u8 0 then visit_locs () end
+  else
+    visit_locs ()
+  end
+  if js.last_nrets >= i8 2 then
+    for j in range(1, int (js.last_nrets)) do emit_vp (ref (js.ret[j])) end
+  end
+  if opts.include_vobjs then
+    if js.nvobjs != u8 0 then
+      for v in range(0, env.MAX_VOBJS) do
+        if js.vobjs[v].used != u8 0 then
+          for j in range(0, int (js.vobjs[v].n)) do emit_vp (ref (js.vobjs[v].el[j])) end
+        end
+      end
+    end
+  end
+  for fi in range(0, int (js.idepth)) do
+    let fr = if opts.const_ptr then (ptr (const (env.IFrame))) (ref (js.istack[fi])) else ref (js.istack[fi]) end
+    emit_vp (ref (fr.clo))
+    for k in range(0, 8) do emit_vp (ref (fr.saved[k])) end
+    let fnl = env.proto_nloc(fr.proto, env.INLOC)
+    for l in range(0, fnl) do emit_vp (ref (fr.loc[l])) end
+  end
+  nil
+end
+
 let JIT_SPEC = [
   VOCAB = JIT_ENTRIES,
   U1 = U1, U2 = U2, U3 = U3, UFG = UFG, UGF = UGF, UFF = UFF, UFFF = UFFF,
@@ -537,6 +613,10 @@ let JIT_SPEC = [
   emit_store_rep = emit_store_rep,
   emit_fusion = emit_fusion,
   emit_trace_decode = emit_trace_decode,
+  JSTATE_HDR_FIELDS = JSTATE_HDR_FIELDS,
+  IFRAME_HDR_FIELDS = IFRAME_HDR_FIELDS,
+  VOBJ_HDR_FIELDS = VOBJ_HDR_FIELDS,
+  visit_vvals = visit_vvals,
   FUSION = FUSION,
   INTRINSICS = INTRINSICS
 ]

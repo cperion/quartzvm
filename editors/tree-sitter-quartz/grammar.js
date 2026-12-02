@@ -41,7 +41,8 @@ const binaries = (e) => {
 module.exports = grammar({
   name: 'quartz',
 
-  externals: $ => [$._newline, $._block_colon, $._neg, $._endall_close, $._error_sentinel],
+  externals: $ => [$._newline, $._block_colon, $._neg, $._endall_close,
+    $._long_open, $._long_content, $._long_close, $._error_sentinel],
 
   // `endall`: the scanner closes the open blocks with zero-width ends, and the word itself is left over
   extras: $ => [/[ \t\r\n]/, $.comment, $.endall],
@@ -266,7 +267,10 @@ module.exports = grammar({
     meta_name: $ => /@[A-Za-z_][A-Za-z0-9_]*/,
     meta_root: $ => '@',
     number: $ => token(choice(/\d+\.\d+([eE][+-]?\d+)?/, /\d+[eE][+-]?\d+/, /\d+/)),
-    string: $ => seq('"', repeat(choice($.string_content, $.escape_sequence)), token.immediate('"')),
+    string: $ => choice(
+      seq('"', repeat(choice($.string_content, $.escape_sequence)), token.immediate('"')),
+      // Lua-style long string `[[ … ]]` / `[=[ … ]=]`: raw, multi-line (src/scanner.c matches the level)
+      seq($._long_open, optional(alias($._long_content, $.string_content)), $._long_close)),
     string_content: $ => token.immediate(prec(1, /[^"\\\n]+/)),
     escape_sequence: $ => token.immediate(/\\[ntr0\\"]/),
     nil: $ => 'nil',

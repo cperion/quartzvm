@@ -290,6 +290,8 @@ fun wasm_module () =
   end
 
   fun zero_of t = if t == T_F64 then "0.0" else "0" end
+  fun zero_val_of t = if t == T_F64 then 0.0 else 0 end
+  fun wasm_unreachable () = @.error "wasm: unreachable"
 
   -- ── numeric opcodes without immediates: one handler each ───────────────────
   let OPS = grow.val 256              -- opcode -> handler
@@ -299,16 +301,16 @@ fun wasm_module () =
     h e
     e.advance ()
   end
-  -- control and variables (the operand stack and locals are names during translation)
+  -- control and variables (the operand stack and locals are staged values during translation)
   op(0, fun e do
-    e.line "@.error \"wasm: unreachable\""
-    e.halt "nil"
+    ((e.host) wasm_unreachable) ()
+    e.halt nil
   end)
   op(1, fun e do e.advance () end)                                   -- nop
   op(2, fun e do e.advance () end)                                   -- block
   op(3, fun e do e.advance () end)                                   -- loop (its header: back-edges come here)
   op(4, fun e do                                                     -- if: a false condition leaves
-    e.branch("not " .. e.cond (e.pop ()), e.lk.false_to[e.pc])
+    e.branch(not (e.cond (e.pop ())), e.lk.false_to[e.pc])
     e.advance ()
   end)
   op(5, fun e do e.jump (e.lk.target[e.pc]) end)                     -- else, reached from the then-arm
@@ -325,8 +327,8 @@ fun wasm_module () =
     let c = e.cond (e.pop ())
     let t = e.lk.target[e.pc]
     if t < 0 then
-      let rv = if e.has_result then e.num (e.items[e.items.len - 1]) else "nil" end
-      e.line ("if " .. c .. " then return " .. rv .. " end")
+      let rv = if e.has_result then e.num (e.items[e.items.len - 1]) else nil end
+      (e.ret_if)(c, rv)
     else
       e.branch(c, t)
     end
@@ -342,23 +344,18 @@ fun wasm_module () =
       args:push (e.num (e.pop ()))
       k = k + 1
     end
-    let text = string:new
-    text:put (e.host callee .. ".f(")
+    let call_args = grow ()
     k = callee.nparams - 1
-    var first = true
     for k >= 0:
-      if not first then text:put ", " end
-      text:put (args[k])
-      first = false
+      call_args:push (args[k])
       k = k - 1
     end
     k = callee.nparams
     for k < callee.nregs:
-      text:put (", " .. zero_of (cf.ltypes[k]))
+      call_args:push (zero_val_of (cf.ltypes[k]))
       k = k + 1
     end
-    text:put ")"
-    let r = e.tmp text
+    let r = e.tmp ((e.call_fn)(((e.host) callee).f, call_args))
     if cf.type.results.len > 0 then e.push(r, false) end
     e.advance ()
   end)
@@ -370,91 +367,89 @@ fun wasm_module () =
     let c = e.cond (e.pop ())
     let v2 = e.num (e.pop ())
     let v1 = e.num (e.pop ())
-    e.push(e.tmp ("if " .. c .. " then " .. v1 .. " else " .. v2 .. " end"), false)
+    e.push(e.tmp (if c then v1 else v2 end), false)
     e.advance ()
   end)
   op(32, fun e do                                                    -- local.get
-    e.push(e.operand (e.ia), false)
+    e.push(e.reg (e.ia), false)
     e.advance ()
   end)
   fun local_set(e, keep) =
     let v = e.num (e.pop ())
-    if v == "0" then e.const(e.ia, 0)
-    else if v == "0.0" then e.const(e.ia, 0.0)
-    else e.compute(e.ia, v) end end
-    if keep then e.push(e.operand (e.ia), false) end
+    e.set(e.ia, v)
+    if keep then e.push(e.reg (e.ia), false) end
     e.advance ()
   end
   op(33, fun e do local_set(e, false) end)                           -- local.set
   op(34, fun e do local_set(e, true) end)                            -- local.tee
   op(35, fun e do                                                    -- global.get
-    e.push(e.tmp (e.host (e.globals) .. "[" .. str (e.ia) .. "]"), false)
+    e.push(e.tmp (((e.host) (e.globals))[e.ia]), false)
     e.advance ()
   end)
   op(36, fun e do                                                    -- global.set
-    e.line (e.host (e.globals) .. "[" .. str (e.ia) .. "] = " .. e.num (e.pop ()))
+    ((e.host) (e.globals))[e.ia] = e.num (e.pop ())
     e.advance ()
   end)
   op(65, fun e do                                                    -- i32.const
-    e.push(if e.ia < 0 then "(" .. str (e.ia) .. ")" else str (e.ia) end, false)
+    e.push(e.ia, false)
     e.advance ()
   end)
   op(68, fun e do                                                    -- f64.const
-    e.push(if e.ia < 0.0 then "(" .. str (e.ia) .. ")" else str (e.ia) end, false)
+    e.push(e.ia, false)
     e.advance ()
   end)
   -- i32 comparisons
-  opn(69, fun e do e.push("(" .. e.num (e.pop ()) .. " == 0)", true) end)       -- eqz
-  opn(70, fun e do e.cmp(" == ", false) end)
-  opn(71, fun e do e.cmp(" != ", false) end)
-  opn(72, fun e do e.cmp(" < ", false) end)
-  opn(73, fun e do e.cmp(" < ", true) end)
-  opn(74, fun e do e.cmp(" > ", false) end)
-  opn(75, fun e do e.cmp(" > ", true) end)
-  opn(76, fun e do e.cmp(" <= ", false) end)
-  opn(77, fun e do e.cmp(" <= ", true) end)
-  opn(78, fun e do e.cmp(" >= ", false) end)
-  opn(79, fun e do e.cmp(" >= ", true) end)
+  opn(69, fun e do e.push(e.num (e.pop ()) == 0, true) end)          -- eqz
+  opn(70, fun e do e.cmp((fun (a, b) do a == b end), false) end)
+  opn(71, fun e do e.cmp((fun (a, b) do a != b end), false) end)
+  opn(72, fun e do e.cmp((fun (a, b) do a < b end), false) end)
+  opn(73, fun e do e.cmp((fun (a, b) do a < b end), true) end)
+  opn(74, fun e do e.cmp((fun (a, b) do a > b end), false) end)
+  opn(75, fun e do e.cmp((fun (a, b) do a > b end), true) end)
+  opn(76, fun e do e.cmp((fun (a, b) do a <= b end), false) end)
+  opn(77, fun e do e.cmp((fun (a, b) do a <= b end), true) end)
+  opn(78, fun e do e.cmp((fun (a, b) do a >= b end), false) end)
+  opn(79, fun e do e.cmp((fun (a, b) do a >= b end), true) end)
   -- f64 comparisons
-  opn(97, fun e do e.cmp(" == ", false) end)
-  opn(98, fun e do e.cmp(" != ", false) end)
-  opn(99, fun e do e.cmp(" < ", false) end)
-  opn(100, fun e do e.cmp(" > ", false) end)
-  opn(101, fun e do e.cmp(" <= ", false) end)
-  opn(102, fun e do e.cmp(" >= ", false) end)
+  opn(97,  fun e do e.cmp((fun (a, b) do a == b end), false) end)
+  opn(98,  fun e do e.cmp((fun (a, b) do a != b end), false) end)
+  opn(99,  fun e do e.cmp((fun (a, b) do a < b end), false) end)
+  opn(100, fun e do e.cmp((fun (a, b) do a > b end), false) end)
+  opn(101, fun e do e.cmp((fun (a, b) do a <= b end), false) end)
+  opn(102, fun e do e.cmp((fun (a, b) do a >= b end), false) end)
   -- i32 arithmetic
-  opn(106, fun e do e.bin_i32(" + ", true) end)
-  opn(107, fun e do e.bin_i32(" - ", true) end)
+  opn(106, fun e do e.bin_i32((fun (a, b) do a + b end), true) end)
+  opn(107, fun e do e.bin_i32((fun (a, b) do a - b end), true) end)
   opn(108, fun e do
     let b = e.num (e.pop ())
     let a = e.num (e.pop ())
-    let r = e.tmp (a .. " * " .. b)
-    e.push(e.tmp ("if " .. r .. " is int then " .. r .. " else " .. e.host (I32.mul32) .. "(" .. a .. ", " .. b .. ") end"), false)
+    let r = e.tmp (a * b)
+    e.push(e.tmp (if e.is_ty_rt(r, e.int) then r else ((e.host) (I32.mul32))(a, b) end), false)
   end)
   opn(109, fun e do
     let b = e.num (e.pop ())
     let a = e.num (e.pop ())
-    e.push(e.tmp ("int (" .. a .. " / " .. b .. ")"), false)
+    e.push(e.tmp (e.int (a / b)), false)
   end)
-  opn(110, fun e do e.call2("div_u", I32.div_u) end)
-  opn(111, fun e do e.bin_i32(" % ", false) end)
-  opn(112, fun e do e.call2("rem_u", I32.rem_u) end)
-  opn(113, fun e do e.bin_i32(" & ", false) end)
-  opn(114, fun e do e.bin_i32(" | ", false) end)
-  opn(115, fun e do e.bin_i32(" ^ ", false) end)
-  opn(116, fun e do e.bin_i32(" << ", false) end)
-  opn(117, fun e do e.call2("shr_s", I32.shr_s) end)
-  opn(118, fun e do e.bin_i32(" >> ", false) end)
+  opn(110, fun e do e.call2(I32.div_u) end)
+  opn(111, fun e do e.bin_i32((fun (a, b) do a % b end), false) end)
+  opn(112, fun e do e.call2(I32.rem_u) end)
+  opn(113, fun e do e.bin_i32((fun (a, b) do a & b end), false) end)
+  opn(114, fun e do e.bin_i32((fun (a, b) do a | b end), false) end)
+  opn(115, fun e do e.bin_i32((fun (a, b) do a ^ b end), false) end)
+  opn(116, fun e do e.bin_i32((fun (a, b) do a << b end), false) end)
+  opn(117, fun e do e.call2(I32.shr_s) end)
+  opn(118, fun e do e.bin_i32((fun (a, b) do a >> b end), false) end)
   -- f64 arithmetic
-  opn(154, fun e do e.push(e.tmp ("-" .. e.num (e.pop ())), false) end)            -- neg
-  opn(160, fun e do e.bin_f64 " + " end)
-  opn(161, fun e do e.bin_f64 " - " end)
-  opn(162, fun e do e.bin_f64 " * " end)
-  opn(163, fun e do e.bin_f64 " / " end)
+  opn(154, fun e do e.push(e.tmp (-(e.num (e.pop ()))), false) end)                  -- neg
+  opn(160, fun e do e.bin_f64 (fun (a, b) do a + b end) end)
+  opn(161, fun e do e.bin_f64 (fun (a, b) do a - b end) end)
+  opn(162, fun e do e.bin_f64 (fun (a, b) do a * b end) end)
+  opn(163, fun e do e.bin_f64 (fun (a, b) do a / b end) end)
   -- conversions
-  opn(170, fun e do e.push(e.tmp ("int (" .. e.num (e.pop ()) .. ")"), false) end) -- i32.trunc_f64_s
-  opn(183, fun e do e.push(e.tmp ("dbl (" .. e.num (e.pop ()) .. ")"), false) end) -- f64.convert_i32_s
-  opn(184, fun e do e.push(e.tmp (e.host (I32.u32) .. "(" .. e.num (e.pop ()) .. ")"), false) end) -- f64.convert_i32_u
+  opn(170, fun e do e.push(e.tmp (e.int (e.num (e.pop ()))), false) end)             -- i32.trunc_f64_s
+  opn(183, fun e do e.push(e.tmp (e.dbl (e.num (e.pop ()))), false) end)             -- f64.convert_i32_s
+  opn(184, fun e do e.push(e.tmp (((e.host) (I32.u32)) (e.num (e.pop ()))), false) end) -- f64.convert_i32_u
 
   -- ── the translator: one lbbv machine per function ──────────────────────────
 
@@ -467,7 +462,6 @@ fun wasm_module () =
     for f in m.funcs:
       cells:push [ f = nil, nparams = f.type.params.len, nregs = f.ltypes.len ]
     end
-    let counter = [ n = 0 ]
 
     fun machine_for f =
       let code = f.code
@@ -476,56 +470,56 @@ fun wasm_module () =
       if nregs < 1 or nregs > 8 then fail ("function " .. str (f.index) .. " has " .. str nregs .. " locals (1..8 supported so far)") end
       let has_result = f.type.results.len > 0
       let last = code.op.len - 1
-      -- the operand stack, at translation time: entries are Quartz expressions
-      let st = [ items = grow (), words = nil ]
+      -- the operand stack, at translation time: entries are staged values / scalars
+      let st = [ items = grow () ]
 
-      lbbv.machine nregs (fun w do
-        let ..w
-        if st.words != w then
+      lbbv.machine nregs:
+        if at_entry then
           st.items = grow ()
-          st.words = w
         end
         let items = st.items
-        fun push(code_text, is_cond) = items:push [ c = code_text, cond = is_cond ]
+        fun push(v, is_cond) = items:push [ v = v, cond = is_cond ]
         fun pop () = grow.pop items
-        fun tmp expr =
-          counter.n = counter.n + 1
-          let nm = "t" .. str (counter.n)
-          line ("let " .. nm .. " = " .. expr)
-          nm
+        fun tmp v =
+          if is_sym v then
+            let t = v
+            t
+          else
+            v
+          end
         end
         -- a value as a number (a pending comparison becomes 0 / 1)
-        fun num e = if e.cond then tmp ("if " .. e.c .. " then 1 else 0 end") else e.c end
+        fun num e = if e.cond then tmp (if e.v then 1 else 0 end) else e.v end
         -- a value as a condition
-        fun cond e = if e.cond then e.c else "(" .. e.c .. " != 0)" end
-        fun bin_i32(sym, wrap) =
+        fun cond e = if e.cond then e.v else e.v != 0 end
+        fun bin_i32(op_fn, wrap) =
           let b = num (pop ())
           let a = num (pop ())
-          let r = tmp (a .. sym .. b)
-          if wrap then push(tmp ("if " .. r .. " is int then " .. r .. " else " .. host (I32.wrap32) .. "(" .. r .. ") end"), false)
+          let r = tmp (op_fn(a, b))
+          if wrap then push(tmp (if is_ty_rt(r, int) then r else (host (I32.wrap32)) r end), false)
           else push(r, false) end
         end
-        fun cmp(sym, unsigned) =
+        fun cmp(op_fn, unsigned) =
           let b = num (pop ())
           let a = num (pop ())
           if unsigned then
             let u = host (I32.u32)
-            push("(" .. u .. "(" .. a .. ")" .. sym .. u .. "(" .. b .. "))", true)
+            push(op_fn(u a, u b), true)
           else
-            push("(" .. a .. sym .. b .. ")", true)
+            push(op_fn(a, b), true)
           end
         end
-        fun call2(fname, f2) =
+        fun call2 f2 =
           let b = num (pop ())
           let a = num (pop ())
-          push(tmp (host f2 .. "(" .. a .. ", " .. b .. ")"), false)
+          push(tmp ((host f2)(a, b)), false)
         end
-        fun bin_f64 sym =
+        fun bin_f64 op_fn =
           let b = num (pop ())
           let a = num (pop ())
-          push(tmp (a .. sym .. b), false)
+          push(tmp (op_fn(a, b)), false)
         end
-        fun result_expr () = if has_result then num (pop ()) else "nil" end
+        fun result_expr () = if has_result then num (pop ()) else nil end
 
         let o = code.op[pc]
         let h = OPS[o]
@@ -534,10 +528,11 @@ fun wasm_module () =
           pc = pc, ia = code.a[pc], lk = lk, last = last, has_result = has_result, cells = cells, funcs = m.funcs,
           globals = globals, items = items, push = push, pop = pop, tmp = tmp, num = num, cond = cond,
           bin_i32 = bin_i32, cmp = cmp, call2 = call2, bin_f64 = bin_f64, result_expr = result_expr,
-          operand = operand, const = const, compute = compute, line = line, host = host,
-          advance = advance, branch = branch, jump = jump, exit = exit, halt = halt
+          reg = reg, set = set, host = host, is_sym = is_sym, is_ty_rt = is_ty_rt, call_fn = call_fn,
+          int = int, dbl = dbl, advance = advance, branch = branch, ret_if = ret_if,
+          jump = jump, exit = exit, halt = halt
         ]
-      end)
+      end
     end
 
     let machines = grow ()

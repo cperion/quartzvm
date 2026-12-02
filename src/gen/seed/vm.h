@@ -105,6 +105,7 @@ struct Proto {
   Val (*cfunc)(Val *, int, GcRoots *);
   uint8_t over;
   ProtoDbg *dbg;
+  uint8_t *clo_live;
   SymCode *sym;
   SymCode *svm;
   uint8_t pure;
@@ -199,7 +200,8 @@ enum {
   FSYM_KIND = 64,
   FSYM_SIZE = 65,
   FSYM_MTIME = 66,
-  SYM__PREINTERN_COUNT = 67
+  FSYM_IS_UNION = 67,
+  SYM__PREINTERN_COUNT = 68
 };
 #define MAX_GLOBALS      65536
 #define DATA_STACK_SLOTS (1u << 20)
@@ -466,6 +468,8 @@ Val io_append_byte_fn(Val *, int, GcRoots *);
 Val io_append_fn(Val *, int, GcRoots *);
 Val str_at_eq(Val *, int, GcRoots *);
 Val vm_apply_builtin(Val *, int, GcRoots *);
+Val meta_of_fn(Val *, int, GcRoots *);
+Val vm_arity_fn(Val *, int, GcRoots *);
 Val str_at_ne(Val *, int, GcRoots *);
 int type_matches_fast(Val, Val);
 void pb_layout(PbItem *, int, const int *, int, uint16_t **, uint32_t *);
@@ -563,6 +567,7 @@ int asm_find_global(const char *);
 uint32_t asm_add_global(const char *, int);
 int asm_nfns(void);
 int asm_find_fn(const char *);
+Proto *asm_find_base_proto(const char *);
 int asm_fn_decl_qasm(const char *, int, int, int, int, int, int);
 void asm_fn_set_nlocals(int, int);
 void asm_fn_make_proto(int);

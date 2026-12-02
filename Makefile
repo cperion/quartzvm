@@ -70,7 +70,7 @@ build/stencils_gen.h: $(JITO) vm/gen/semantics.qz lib/c.qz
 
 # The runtime prelude (vm/prelude/prelude.qz): emitted to qasm and embedded as a C string the first
 # `asm_begin` assembles; copied from src/gen/seed/ when there is no generator yet (cold-start bootstrap).
-build/prelude_gen.h: vm/prelude/prelude.qz
+build/prelude_gen.h: vm/prelude/prelude.qz vm/spec/core_spec.qz
 	@mkdir -p build
 	@if [ -n "$(QZGEN)" ]; then \
 		QUARTZ_NO_PRELUDE=1 $(QZGEN) emit vm/prelude/prelude.qz > build/prelude.qasm && \

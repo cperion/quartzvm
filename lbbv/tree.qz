@@ -10,6 +10,7 @@
 --     `while_`, `loop_`, `break_`, `continue_`, `ret`, `ret_expr`)
 --   * `link`, `walk` (reference tree-walker oracle), and `compile` (callable `@call` LBBV JIT!)
 
+import lbbv.cfg
 import lbbv.core
 import lbbv.kit
 
@@ -30,7 +31,7 @@ fun lbbv_tree_module () =
 
   union Cond = def
     Const = bool
-    Expr  = str
+    Expr  = val
   end
 
   meta CondFn = def end
@@ -92,21 +93,22 @@ fun lbbv_tree_module () =
       v["while_"]    = fun c blk do push_flow (Flow.Loop(c, capture_sub(blk, v))) end
       v["loop_"]     = fun blk do push_flow (Flow.Loop(true, capture_sub(blk, v))) end
       v["for_range"] = fun (idx_r: int, lim_r: int) blk do
-        push_flow (Flow.Step (fun w do (w.const)(idx_r, 0) end))
+        push_flow (Flow.Step (fun w do (w.set_const)(idx_r, 0) end))
         let body_flow = capture_sub(blk, v)
         let inc_step  = Flow.Step (fun w do
-          (w.compute_as)(idx_r, "int", (w.operand) idx_r .. " + 1")
+          let base = if (w.known) idx_r then (w.sym)((w.value) idx_r) else (w.reg) idx_r end
+          (w.set_as)(idx_r, "int", base + 1)
         end)
         let c = cond (fun w do
           (w.refine)(idx_r, spec.NUM)
           (w.refine)(lim_r, spec.NUM)
-          Cond.Expr ((w.operand) idx_r .. " < " .. (w.operand) lim_r)
+          Cond.Expr ((w.reg) idx_r < (w.reg) lim_r)
         end)
         push_flow (Flow.Loop(c, Flow.Seq [body_flow, inc_step]))
       end
       v["break_"]    = fun () do push_flow (Flow.Break ()) end
       v["continue_"] = fun () do push_flow (Flow.Continue ()) end
-      v["ret"]       = fun (r: int) do push_flow (Flow.Ret (fun w do (w.operand) r end)) end
+      v["ret"]       = fun (r: int) do push_flow (Flow.Ret (fun w do (w.reg) r end)) end
       v["ret_expr"]  = fun eh do push_flow (Flow.Ret eh) end
       v
     end
@@ -272,63 +274,78 @@ fun lbbv_tree_module () =
     let is_back      = linked.is_back
     let is_loop_head = linked.is_loop_head
 
-    fun step w =
-      let ..w
-      let cur_pc = pc
-
-      fun go(target: int, force_exit: bool) =
-        if force_exit or is_loop_head[target] != 0 then exit target else jump target end
+    let tree_cfg = lbbv_cfg.analyze [
+      n_pcs = nodes.len,
+      entry = linked.entry,
+      nreg  = nreg,
+      succs = fun id do
+        nodes[id] def
+          fun Halt() = grow ()
+          fun Ret _  = grow ()
+          fun Step _ = [ after[id] ]
+          fun Branch(_, th, el) = [ th, el ]
+          fun Loop(_, body, ex) = [ body, ex ]
+        end
       end
+    ]
 
-      nodes[cur_pc] def
-        fun Halt() =
-          if on_halt != nil then halt (on_halt w) else halt "nil" end
-        end
-        fun Ret payload =
-          halt (emit_ret(w, payload))
-        end
-        fun Step payload =
-          emit_step(w, payload)
-          let nxt = after[cur_pc]
-          go(nxt, is_back[cur_pc] != 0)
-        end
-        fun Branch(cond_p, th_id, el_id) =
-          let c: Cond = emit_cond(w, cond_p)
-          c def
-            fun Const b =
-              let tgt = if b then th_id else el_id end
-              go(tgt, is_back[cur_pc] != 0)
+    let mach = lbbv_core.with_cfg tree_cfg:
+      cap (cfg.cap):
+        fuse (cfg.fuse):
+          machine nreg:
+            let cur_pc = pc
+
+            fun go(target: int, force_exit: bool) =
+              if force_exit or is_loop_head[target] != 0 then exit target else jump target end
             end
-            fun Expr e =
-              branch(e, th_id)
-              go(el_id, is_back[cur_pc] != 0)
+
+            nodes[cur_pc] def
+              fun Halt() =
+                if on_halt != nil then halt (on_halt vm) else halt nil end
+              end
+              fun Ret payload =
+                halt (emit_ret(vm, payload))
+              end
+              fun Step payload =
+                emit_step(vm, payload)
+                let nxt = after[cur_pc]
+                go(nxt, is_back[cur_pc] != 0)
+              end
+              fun Branch(cond_p, th_id, el_id) =
+                let c: Cond = emit_cond(vm, cond_p)
+                c def
+                  fun Const b =
+                    let tgt = if b then th_id else el_id end
+                    go(tgt, is_back[cur_pc] != 0)
+                  end
+                  fun Expr e =
+                    branch(e, th_id)
+                    go(el_id, is_back[cur_pc] != 0)
+                  end
+                end
+              end
+              fun Loop(cond_p, body_id, exit_id) =
+                let c: Cond = emit_cond(vm, cond_p)
+                c def
+                  fun Const b =
+                    if b then go(body_id, false) else go(exit_id, false) end
+                  end
+                  fun Expr e =
+                    branch(not e, exit_id)
+                    go(body_id, false)
+                  end
+                end
+              end
             end
           end
         end
-        fun Loop(cond_p, body_id, exit_id) =
-          let c: Cond = emit_cond(w, cond_p)
-          c def
-            fun Const b =
-              if b then go(body_id, false) else go(exit_id, false) end
-            end
-            fun Expr e =
-              branch("not (" .. e .. ")", exit_id)
-              go(body_id, false)
-            end
-          end
-        end
-      end
-    end
-
-    let mach = lbbv_core.cap (cfg.cap):
-      fuse (cfg.fuse):
-        machine nreg step
       end
     end
 
     let entry_fn = (mach.entry) (linked.entry)
     Compiled [
       run     = entry_fn,
+      cfg     = tree_cfg,
       stats   = mach.stats,
       sources = mach.sources,
       order   = mach.order,
@@ -361,7 +378,7 @@ fun lbbv_tree_module () =
     end
   end
 
-  policy_vocab [ cap = 6, fuse = 16 ]
+  policy_vocab [ cap = 128, fuse = 16 ]
 end
 
 let lbbv_tree = lbbv_tree_module ()

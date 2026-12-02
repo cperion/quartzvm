@@ -1,51 +1,401 @@
--- vm/prelude/prelude.qz — the runtime's Quartz-level method surface, over saturated C cores (`@core`)
+-- vm/prelude/prelude.qz — L1 Resident Quartz Prelude (`Result`, `File` streams, `string` & OS surfaces)
 --
--- Emitted to qasm at build time (`build/prelude_gen.h`, seeded in `src/gen/seed/`) and assembled once by the
--- first `asm_begin`, before the meta-root snapshot, so `quartz`, `quartz emit`, and `qvm` all see it.
+-- Emitted to `.qasm` via Transition-1 PE at build time (`QUARTZ_NO_PRELUDE=1 quartz emit vm/prelude/prelude.qz`
+-- -> `build/prelude_gen.h`, seeded in `src/gen/seed/`) and assembled once by the first `asm_begin` before
+-- `snapshot_meta_root`.
 --
--- A C core implements only the saturated call. Partial application is ordinary Quartz: one variadic surface
--- serves both `s:sub(p, len)` and the curried `s:sub p len`, and its stage is a plain closure, so the JIT
--- inlines the surface, folds `rest.len` (VK_LIST), and virtualizes the stage (VK_CLO) like any curried code.
--- Each core is captured as an upvalue, so the installed closures read no globals (unit loads reset globals).
--- Any other argument count is passed through to the core, which reports the arity error.
+-- Wrapped in an IIFE `(fun () do ... end) ()` so every metatable (`OkMeta`, `ErrMeta`, `Result`, `Iter`),
+-- constructor (`Ok`, `Err`), helper, and `@core` leaf is a function-local `let` captured as an immutable
+-- upvalue (`BC_GETU`), emitting zero globals (`ctx.gbs.len == 0`) and leaving `main` empty.
 
--- `x:m(a, b)` and `x:m a b`
-fun method2 core =
-  fun (self, a, rest...) do
-    if rest.len == 0 then fun b do core(self, a, b) end
-    else if rest.len == 1 then core(self, a, rest[0])
-    else core(self, a, rest...) end end
+import vm.spec.core_spec
+
+(fun () do
+  let Fn       = @fn
+  let meta_of  = meta.of
+  let arity_of = @arity
+  let raise    = @error
+
+  let core_root = @core
+  let io_ns     = @io
+  let fs_ns     = @fs
+  let sys_ns    = @sys
+  let File      = io_ns.File
+
+  let req_core = fun (area, name) do
+    let atbl = core_root[area]
+    if atbl == nil then raise ("prelude: missing @core." .. area) end
+    let fn = atbl[name]
+    if fn == nil then raise ("prelude: missing @core." .. area .. "." .. name) end
+    fn
   end
-end
 
--- `f(a, b)` and `f a b`
-fun fn2 core =
-  fun (a, rest...) do
-    if rest.len == 0 then fun b do core(a, b) end
-    else if rest.len == 1 then core(a, rest[0])
-    else core(a, rest...) end end
-  end
-end
+  -- ==========================================================================
+  -- 1. `Result` (`@io.Result`, `@io.Ok`, `@io.Err`) — pure Quartz `VK_OBJ` union
+  -- ==========================================================================
+  meta OkMeta = [
+    _tag   = "Ok",
+    _arity = 1
+  ]
 
--- `dst:slice(src, off, len)`, `dst:slice(src, off) len`, and `dst:slice src off len`
-fun method3 core =
-  fun (self, a, rest...) do
-    if rest.len == 0 then
-      fun (b, more...) do
-        if more.len == 0 then fun c do core(self, a, b, c) end
-        else core(self, a, b, more...) end
+  meta ErrMeta = [
+    _tag   = "Err",
+    _arity = 1
+  ]
+
+  meta Result = [
+    _is_union = true,
+    @str   = fun _ do "<union>" end,
+    @check = fun (_, x) do
+      let m = meta_of x
+      m == OkMeta or m == ErrMeta
+    end
+  ]
+
+  OkMeta._union  = Result
+  ErrMeta._union = Result
+
+  let ok_call_slow = fun (self, h) do
+    if not (h is table) then raise "Result switch expects a handler table" end
+    let f = h.Ok
+    if f != nil then
+      if f is Fn then
+        let a = arity_of f
+        if a == 1 then return f (self._0) end
+        if a == 0 then return f () end
+        raise "Result switch handler 'Ok' must take 0 or 1 argument"
       end
-    else if rest.len == 1 then fun c do core(self, a, rest[0], c) end
-    else core(self, a, rest...) end end
+      return f
+    end
+    let u = h._
+    if u != nil then
+      if u is Fn then
+        let a = arity_of u
+        if a == 1 then return u self end
+        if a == 0 then return u () end
+        raise "Result fallback handler '_' must take 0 or 1 argument"
+      end
+      return u
+    end
+    raise "Result switch: missing handler for 'Ok'"
   end
-end
 
-string.sub       = method2 @core.string.sub
-string.find_from = method2 @core.string.find_from
-string.replace   = method2 @core.string.replace
-string.slice     = method3 @core.string.slice
-@io.open         = fn2 @core.io.open
-@io.popen        = fn2 @core.io.popen
-@io.write_file   = fn2 @core.io.write_file
-@fs.rename       = fn2 @core.fs.rename
-(meta.of @io.stdin).seek_from = method2 @core.File.seek_from
+  -- hot path small enough to inline anywhere (the JIT then virtualizes the handler table and its arms);
+  -- every other shape, and every error, goes through the out-of-line slow path
+  OkMeta@call = fun (self, h) do
+    if h is table then
+      let f = h.Ok
+      if f is Fn and arity_of f == 1 then return f (self._0) end
+    end
+    ok_call_slow(self, h)
+  end
+
+  let err_call_slow = fun (self, h) do
+    if not (h is table) then raise "Result switch expects a handler table" end
+    let f = h.Err
+    if f != nil then
+      if f is Fn then
+        let a = arity_of f
+        if a == 1 then return f (self._0) end
+        if a == 0 then return f () end
+        raise "Result switch handler 'Err' must take 0 or 1 argument"
+      end
+      return f
+    end
+    let u = h._
+    if u != nil then
+      if u is Fn then
+        let a = arity_of u
+        if a == 1 then return u self end
+        if a == 0 then return u () end
+        raise "Result fallback handler '_' must take 0 or 1 argument"
+      end
+      return u
+    end
+    raise "Result switch: missing handler for 'Err'"
+  end
+
+  -- hot path small enough to inline anywhere (the JIT then virtualizes the handler table and its arms);
+  -- every other shape, and every error, goes through the out-of-line slow path
+  ErrMeta@call = fun (self, h) do
+    if h is table then
+      let f = h.Err
+      if f is Fn and arity_of f == 1 then return f (self._0) end
+    end
+    err_call_slow(self, h)
+  end
+
+  OkMeta@str  = fun self do "Ok(" .. str (self._0) .. ")" end
+  ErrMeta@str = fun self do "Err(" .. str (self._0) .. ")" end
+
+  OkMeta@eq  = fun (a, b) do meta_of a == OkMeta  and meta_of b == OkMeta  and a._0 == b._0 end
+  ErrMeta@eq = fun (a, b) do meta_of a == ErrMeta and meta_of b == ErrMeta and a._0 == b._0 end
+
+  OkMeta.unwrap     = fun self do self._0 end
+  OkMeta.unwrap_or  = fun (self, _) do self._0 end
+  OkMeta.expect     = fun (self, _: str) do self._0 end
+  OkMeta.is_ok      = fun _ do true end
+  OkMeta.is_err     = fun _ do false end
+  OkMeta.ok         = fun self do self._0 end
+  OkMeta.err        = fun _ do nil end
+  OkMeta.map        = fun (self, f) do
+    if not (f is Fn) and meta_of f == nil then raise "Result:map: expected function" end
+    OkMeta [ _0 = f (self._0) ]
+  end
+  OkMeta.and_then   = fun (self, f) do
+    if not (f is Fn) and meta_of f == nil then raise "Result:and_then: expected function" end
+    f (self._0)
+  end
+
+  ErrMeta.unwrap    = fun self do raise (str (self._0)) end
+  ErrMeta.unwrap_or = fun (_, d) do d end
+  ErrMeta.expect    = fun (self, msg: str) do raise (msg .. ": " .. str (self._0)) end
+  ErrMeta.is_ok     = fun _ do false end
+  ErrMeta.is_err    = fun _ do true end
+  ErrMeta.ok        = fun _ do nil end
+  ErrMeta.err       = fun self do self._0 end
+  ErrMeta.map       = fun (self, _) do self end
+  ErrMeta.and_then  = fun (self, _) do self end
+
+  meta OkCtorMeta = [
+    @call = fun (_, v) do OkMeta [ _0 = v ] end,
+    @str  = fun self do self.name end
+  ]
+  meta ErrCtorMeta = [
+    @call = fun (_, msg) do
+      if not (msg is str) then raise "Err: expected str message" end
+      ErrMeta [ _0 = msg ]
+    end,
+    @str  = fun self do self.name end
+  ]
+
+  let Ok = OkCtorMeta [
+    _inst_meta = OkMeta,
+    name       = "Ok",
+    @check     = fun (_, x) do meta_of x == OkMeta end
+  ]
+  let Err = ErrCtorMeta [
+    _inst_meta = ErrMeta,
+    name       = "Err",
+    @check     = fun (_, x) do meta_of x == ErrMeta end
+  ]
+
+  Result.Ok  = Ok
+  Result.Err = Err
+
+  io_ns.Result = Result
+  io_ns.Ok     = Ok
+  io_ns.Err    = Err
+
+  let mk_ok  = fun v do OkMeta [ _0 = v ] end
+  let mk_err = fun e do ErrMeta [ _0 = e ] end
+
+  -- ==========================================================================
+  -- 2. Generic Curried & `Result`-Wrapping Surface Combinators
+  -- ==========================================================================
+  let method2 = fun core do
+    fun (self, a, rest...) do
+      if rest.len == 0 then fun b do core(self, a, b) end
+      else if rest.len == 1 then core(self, a, rest[0])
+      else core(self, a, rest...) end end
+    end
+  end
+
+  let method3 = fun core do
+    fun (self, a, rest...) do
+      if rest.len == 0 then
+        fun (b, more...) do
+          if more.len == 0 then fun c do core(self, a, b, c) end
+          else if more.len == 1 then core(self, a, b, more[0])
+          else core(self, a, b, more...) end end
+        end
+      else if rest.len == 1 then fun c do core(self, a, rest[0], c) end
+      else if rest.len == 2 then core(self, a, rest[0], rest[1])
+      else core(self, a, rest...) end end end
+    end
+  end
+
+  let res_fn0 = fun core do
+    fun () do
+      let ok, v = core ()
+      if ok then mk_ok v else mk_err v end
+    end
+  end
+
+  let res_fn1 = fun core do
+    fun a do
+      let ok, v = core a
+      if ok then mk_ok v else mk_err v end
+    end
+  end
+
+  let res_fn2 = fun core do
+    fun (a, rest...) do
+      if rest.len == 0 then
+        fun b do
+          let ok, v = core(a, b)
+          if ok then mk_ok v else mk_err v end
+        end
+      else if rest.len == 1 then
+        let ok, v = core(a, rest[0])
+        if ok then mk_ok v else mk_err v end
+      else core(a, rest...) end end
+    end
+  end
+
+  let res_method0 = fun core do
+    fun self do
+      let ok, v = core self
+      if ok then mk_ok v else mk_err v end
+    end
+  end
+
+  let res_method1 = fun core do
+    fun (self, a) do
+      let ok, v = core(self, a)
+      if ok then mk_ok v else mk_err v end
+    end
+  end
+
+  let res_method2 = fun core do
+    fun (self, a, rest...) do
+      if rest.len == 0 then
+        fun b do
+          let ok, v = core(self, a, b)
+          if ok then mk_ok v else mk_err v end
+        end
+      else if rest.len == 1 then
+        let ok, v = core(self, a, rest[0])
+        if ok then mk_ok v else mk_err v end
+      else core(self, a, rest...) end end
+    end
+  end
+
+  let targets = [
+    string = string,
+    io     = io_ns,
+    fs     = fs_ns,
+    sys    = sys_ns,
+    File   = File
+  ]
+  let wrappers = [
+    method2     = method2,
+    method3     = method3,
+    res_fn0     = res_fn0,
+    res_fn1     = res_fn1,
+    res_fn2     = res_fn2,
+    res_method0 = res_method0,
+    res_method1 = res_method1,
+    res_method2 = res_method2
+  ]
+
+  for sp in CORE_SPECS do
+    let core = req_core(sp.area, sp.name)
+    if sp.surface != "custom" then
+      let wrap = wrappers[sp.surface]
+      if wrap == nil then raise ("prelude: unknown surface " .. sp.surface) end
+      (targets[sp.area])[sp.name] = wrap core
+    end
+  end
+
+  -- ==========================================================================
+  -- 3. Bespoke Surfaces (`string`, `@io.exec`, `@fs.stat`, `File` streams)
+  -- ==========================================================================
+  let sub_core       = req_core("string", "sub")
+  let find_from_core = req_core("string", "find_from")
+  let eq_at_core     = req_core("string", "eq_at")
+
+  string.tail = fun (s, st) do sub_core(s, st, 2147483647) end
+  string.find = fun (s, pat, rest...) do
+    if rest.len == 0 then find_from_core(s, 0, pat)
+    else if rest.len == 1 then
+      let st = if rest[0] == nil then 0 else rest[0] end
+      find_from_core(s, st, pat)
+    else find_from_core(s, 0, pat, rest...) end end
+  end
+  string.starts_with = fun (s, pfx) do eq_at_core(s, 0, pfx) end
+  string.ends_with   = fun (s, sfx) do
+    if not (s is grow) or not (sfx is grow) then eq_at_core(s, 0, sfx)
+    else eq_at_core(s, s.len - sfx.len, sfx) end
+  end
+
+  let exec_core = req_core("io", "exec")
+  io_ns.exec = fun cmd do
+    let ok, out, code = exec_core cmd
+    if ok then mk_ok [ out = out, code = code ] else mk_err out end
+  end
+
+  let stat_core = req_core("fs", "stat")
+  fs_ns.stat = fun path do
+    let ok, sz, kind, mtime = stat_core path
+    if ok then mk_ok [ size = sz, kind = kind, mtime = mtime ] else mk_err sz end
+  end
+
+  let file_read_core = req_core("File", "read")
+  File.read = fun (self, rest...) do
+    if rest.len == 0 then
+      let ok, v = file_read_core(self, 65536)
+      if ok then mk_ok v else mk_err v end
+    else if rest.len == 1 then
+      let bytes = if rest[0] == nil then 65536 else rest[0] end
+      let ok, v = file_read_core(self, bytes)
+      if ok then mk_ok v else mk_err v end
+    else file_read_core(self, rest...) end end
+  end
+
+  let seek_from_core = req_core("File", "seek_from")
+  File.seek = fun (self, off, rest...) do
+    if rest.len == 0 then
+      let ok, v = seek_from_core(self, nil, off)
+      if ok then mk_ok v else mk_err v end
+    else if rest.len == 1 then
+      let ok, v = seek_from_core(self, rest[0], off)
+      if ok then mk_ok v else mk_err v end
+    else seek_from_core(self, nil, off, rest...) end end
+  end
+
+  meta Iter = [
+    @iter = fun self do self._step, self._st end
+  ]
+  File._iter_meta = Iter
+
+  let next_line_core  = req_core("File", "next_line")
+  let next_chunk_core = req_core("File", "next_chunk")
+  let next_byte_core  = req_core("File", "next_byte")
+
+  let line_step = fun f do
+    let s = next_line_core f
+    if s != nil then f, s end
+  end
+  let byte_step = fun f do
+    let b = next_byte_core f
+    if b != nil then f, b end
+  end
+  let chunk_step = fun st do
+    let c = next_chunk_core(st.f, st.sz)
+    if c != nil then st, c end
+  end
+
+  File@iter = fun self do
+    if not (self is File) then raise "File:@iter: expected File" end
+    line_step, self
+  end
+  File.lines = fun self do
+    if not (self is File) then raise "File:lines: expected File" end
+    Iter [ _step = line_step, _st = self ]
+  end
+  File.bytes = fun self do
+    if not (self is File) then raise "File:bytes: expected File" end
+    Iter [ _step = byte_step, _st = self ]
+  end
+  File.chunks = fun (self, rest...) do
+    if not (self is File) then raise "File:chunks: expected File" end
+    if rest.len == 0 then
+      Iter [ _step = chunk_step, _st = [ f = self, sz = 65536 ] ]
+    else if rest.len == 1 then
+      let sz = rest[0]
+      if not (sz is int) or sz <= 0 then raise "File:chunks: expected positive int size" end
+      Iter [ _step = chunk_step, _st = [ f = self, sz = sz ] ]
+    else next_chunk_core(self, rest[0], rest...) end end
+  end
+end) ()

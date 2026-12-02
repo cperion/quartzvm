@@ -11,7 +11,12 @@ fun tA id a        = c.within do tile(id, u64 a, u64 0, u64 0, u64 0, u64 0) end
 fun tAB id a b     = c.within do tile(id, u64 a, u64 b, u64 0, u64 0, u64 0) end
 fun tK id k        = c.within do tile(id, u64 0, u64 0, u64 0, u64 k, u64 0) end
 fun tAK id a k     = c.within do tile(id, u64 a, u64 0, u64 0, u64 k, u64 0) end
-fun tGC id js k k2 = c.within do tile(id, u64 (extent js), u64 (livemask js), u64 (rawmask js), u64 k, u64 k2) end
+fun tGC id js k k2 = c.within do
+  fp_check_extent(js, "tGC")
+  tile(id, u64 (extent js), u64 (livemask js), u64 (rawmask js), u64 k, u64 k2)
+  fp_clamp_hwm js
+  nil
+end
 
 fun proto_nloc(p, cap) = c.within do select(p != null and int (p.nlocals) < cap, int (p.nlocals), cap) end
 fun js_nloc js = c.within do select(js.proto != null and int (js.proto.nlocals) < NLOC, int (js.proto.nlocals), NLOC) end
@@ -123,9 +128,9 @@ fun emit_emit () = c.within do
 
   static fun js_pack(k: ptr (const JitState), b: ptr u8): usize =
     var usize n = 0
-    pk_b(b, n, k.depth); pk_b(b, n, k.idepth); pk_b(b, n, k.bias); pk_b(b, n, k.vspill)
-    pk_b(b, n, k.entry); pk_b(b, n, k.nksh); pk_b(b, n, k.nvobjs); pk_b(b, n, k.last_nrets)
-    pk_m(b, n, k.proto); pk_m(b, n, k.pc)
+    for fld in JIT_SPEC.JSTATE_HDR_FIELDS do
+      if fld.kind == "mem" then pk_m(b, n, k[fld.name]) else pk_b(b, n, k[fld.name]) end
+    end
     memcpy(b + n, k.phys, sizeof (k.phys)); n = n + sizeof (k.phys)
     for i in range(0, int NREGS) do pk_vval(b, n, (ptr (const VVal)) (ref (k.v[i]))) end
     pk_vval(b, n, (ptr (const VVal)) (ref (k.clo)))
@@ -146,15 +151,18 @@ fun emit_emit () = c.within do
       for v in range(0, MAX_VOBJS) do
         if (u32 um & (u32 1 << v)) != u32 0 then
           let vc = (ptr (const VObj)) (ref (k.vobjs[v]))
-          pk_m(b, n, vc.proto_id); pk_b(b, n, vc.n); pk_b(b, n, vc.kind); pk_b(b, n, vc.stk)
+          for fld in JIT_SPEC.VOBJ_HDR_FIELDS do
+            if fld.kind == "mem" then pk_m(b, n, vc[fld.name]) else pk_b(b, n, vc[fld.name]) end
+          end
           for j in range(0, int (vc.n)) do pk_vval(b, n, (ptr (const VVal)) (ref (vc.el[j]))) end
         end
       end
     end
     for i in range(0, int (k.idepth)) do
       let f = (ptr (const IFrame)) (ref (k.istack[i]))
-      pk_m(b, n, f.ret_pc); pk_m(b, n, f.call_pc); pk_m(b, n, f.proto)
-      pk_b(b, n, f.bias); pk_b(b, n, f.vspill); pk_b(b, n, f.ret_dst); pk_b(b, n, f.ret_depth)
+      for fld in JIT_SPEC.IFRAME_HDR_FIELDS do
+        if fld.kind == "mem" then pk_m(b, n, f[fld.name]) else pk_b(b, n, f[fld.name]) end
+      end
       pk_vval(b, n, (ptr (const VVal)) (ref (f.clo)))
       var u8 sm = u8 0
       for r in range(0, 8) do if f.saved[r].loc != u8 LOC_DEAD then sm = sm | u8 (u32 1 << r) end end
@@ -170,9 +178,11 @@ fun emit_emit () = c.within do
 
   static fun js_unpack(d: ptr JitState, b: ptr (const u8)): void =
     var usize n = 0
-    d.depth = up_b(b, n); d.idepth = up_b(b, n); d.bias = up_b(b, n); d.vspill = up_b(b, n)
-    d.entry = up_b(b, n); d.nksh = up_b(b, n); d.nvobjs = up_b(b, n); d.last_nrets = i8 (up_b(b, n))
-    up_m(b, n, d.proto); up_m(b, n, d.pc)
+    for fld in JIT_SPEC.JSTATE_HDR_FIELDS do
+      if fld.kind == "i8" then d[fld.name] = i8 (up_b(b, n))
+      else if fld.kind == "u8" then d[fld.name] = up_b(b, n)
+      else up_m(b, n, d[fld.name]) end end
+    end
     memcpy(d.phys, b + n, sizeof (d.phys)); n = n + sizeof (d.phys)
     for i in range(0, int NREGS) do d.v[i] = up_vval(b, n) end
     d.clo = up_vval(b, n)
@@ -182,6 +192,7 @@ fun emit_emit () = c.within do
     else if knl > 0 then
       memset(d.loc, 0, usize knl * sizeof VVal)
     end end
+    memset(d.ret, 0, sizeof (d.ret))
     if d.last_nrets >= i8 2 then
       for j in range(1, int (d.last_nrets)) do d.ret[j] = up_vval(b, n) end
     end
@@ -192,8 +203,14 @@ fun emit_emit () = c.within do
         if (u32 um & (u32 1 << v)) != u32 0 then
           let vc = ref (d.vobjs[v])
           vc.used = u8 1
-          up_m(b, n, vc.proto_id); vc.n = up_b(b, n); vc.kind = up_b(b, n); vc.stk = up_b(b, n)
+          for fld in JIT_SPEC.VOBJ_HDR_FIELDS do
+            if fld.kind == "u8" then vc[fld.name] = up_b(b, n)
+            else up_m(b, n, vc[fld.name]) end
+          end
           for j in range(0, int (vc.n)) do vc.el[j] = up_vval(b, n) end
+          if int (vc.n) < MAX_VOBJ_SLOTS then
+            memset(ref (vc.el[int (vc.n)]), 0, usize (MAX_VOBJ_SLOTS - int (vc.n)) * sizeof VVal)
+          end
         else
           d.vobjs[v].used = u8 0
         end
@@ -203,8 +220,11 @@ fun emit_emit () = c.within do
     end
     for i in range(0, int (d.idepth)) do
       let f = ref (d.istack[i])
-      up_m(b, n, f.ret_pc); up_m(b, n, f.call_pc); up_m(b, n, f.proto)
-      f.bias = up_b(b, n); f.vspill = up_b(b, n); f.ret_dst = i8 (up_b(b, n)); f.ret_depth = up_b(b, n)
+      for fld in JIT_SPEC.IFRAME_HDR_FIELDS do
+        if fld.kind == "i8" then f[fld.name] = i8 (up_b(b, n))
+        else if fld.kind == "u8" then f[fld.name] = up_b(b, n)
+        else up_m(b, n, f[fld.name]) end end
+      end
       f.clo = up_vval(b, n)
       let sm = up_b(b, n)
       for r in range(0, 8) do
@@ -220,29 +240,11 @@ fun emit_emit () = c.within do
 
   -- Walk every active `VVal` in `const JitState` in canonical serialization order.
   fun visit_const_vvals k fn = c.within do
-    let vlim = int REG_T0 + int (k.depth)
-    for i in range(0, vlim) do fn ((ptr (const VVal)) (ref (k.v[i]))) end
-    fn ((ptr (const VVal)) (ref (k.clo)))
-    let knl = js_nloc k
-    for i in range(0, knl) do fn ((ptr (const VVal)) (ref (k.loc[i]))) end
-    if k.last_nrets >= i8 2 then
-      for j in range(1, int (k.last_nrets)) do fn ((ptr (const VVal)) (ref (k.ret[j]))) end
-    end
-    if k.nvobjs != u8 0 then
-      for v in range(0, MAX_VOBJS) do
-        if k.vobjs[v].used != u8 0 then
-          for j in range(0, int (k.vobjs[v].n)) do fn ((ptr (const VVal)) (ref (k.vobjs[v].el[j]))) end
-        end
-      end
-    end
-    for i in range(0, int (k.idepth)) do
-      let f = (ptr (const IFrame)) (ref (k.istack[i]))
-      fn ((ptr (const VVal)) (ref (f.clo)))
-      for r in range(0, 8) do fn ((ptr (const VVal)) (ref (f.saved[r]))) end
-      let fnl = proto_nloc(f.proto, INLOC)
-      for l in range(0, fnl) do fn ((ptr (const VVal)) (ref (f.loc[l]))) end
-    end
-    nil
+    let env = [
+      NREGS = NREGS, REG_T0 = REG_T0, MAX_VOBJS = MAX_VOBJS, INLOC = INLOC,
+      VVal = VVal, IFrame = IFrame, js_nloc = js_nloc, proto_nloc = proto_nloc
+    ]
+    JIT_SPEC.visit_vvals k env [ const_ptr = true, include_vobjs = true, v_limit = "depth", skip_entry_loc = false ] fn
   end
 
   fun ser_put_b(b, n, x) = c.within do b[n] = u8 x; n = n + usize 1; nil end
@@ -291,8 +293,11 @@ fun emit_emit () = c.within do
     var (arr i8 11) canon_reg = [ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 ]
     var int next_cid = 0
 
-    ser_put_b(b, n, k.entry); ser_put_b(b, n, k.depth); ser_put_b(b, n, k.idepth); ser_put_b(b, n, k.bias)
-    ser_put_m(b, n, k.proto); ser_put_m(b, n, k.pc)
+    for fld in JIT_SPEC.JSTATE_HDR_FIELDS do
+      if fld.logical then
+        if fld.kind == "mem" then ser_put_m(b, n, k[fld.name]) else ser_put_b(b, n, k[fld.name]) end
+      end
+    end
     let vlim = int REG_T0 + int (k.depth)
     for i in range(0, vlim) do ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (k.v[i]))) end
     ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (k.clo)))
@@ -311,15 +316,20 @@ fun emit_emit () = c.within do
       for v in range(0, MAX_VOBJS) do
         if k.vobjs[v].used != u8 0 then
           let vc = (ptr (const VObj)) (ref (k.vobjs[v]))
-          ser_put_m(b, n, vc.proto_id); ser_put_b(b, n, vc.kind); ser_put_b(b, n, vc.n); ser_put_b(b, n, vc.stk)
+          for fld in JIT_SPEC.VOBJ_HDR_FIELDS do
+            if fld.kind == "mem" then ser_put_m(b, n, vc[fld.name]) else ser_put_b(b, n, vc[fld.name]) end
+          end
           for j in range(u8 0, vc.n) do ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (vc.el[j]))) end
         end
       end
     end
     for i in range(u8 0, k.idepth) do
       let f = (ptr (const IFrame)) (ref (k.istack[i]))
-      ser_put_m(b, n, f.ret_pc); ser_put_m(b, n, f.call_pc); ser_put_m(b, n, f.proto)
-      ser_put_b(b, n, f.bias); ser_put_b(b, n, f.ret_dst); ser_put_b(b, n, f.ret_depth)
+      for fld in JIT_SPEC.IFRAME_HDR_FIELDS do
+        if fld.logical then
+          if fld.kind == "mem" then ser_put_m(b, n, f[fld.name]) else ser_put_b(b, n, f[fld.name]) end
+        end
+      end
       ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (f.clo)))
       var u8 sm = u8 0
       for r in range(0, 8) do if f.saved[r].loc != u8 LOC_DEAD then sm = sm | u8 (u32 1 << r) end end
@@ -1024,6 +1034,39 @@ fun emit_edges () = c.within do
         if js.ret[j].loc == u8 LOC_CONST then flush_vrets cx; break () end
       end
     end
+    if js.nvobjs != u8 0 then
+      for v in range(0, MAX_VOBJS) do
+        -- objects and closures: a curried self-loop `f(a..)(b..)` carries its second parameter group in a
+        -- virtual closure's upvalues, which must widen like registers or the loop unrolls into versions
+        let vk = js.vobjs[v].kind
+        if js.vobjs[v].used != u8 0 and (vk == u8 VK_OBJ or vk == u8 VK_CLO) then
+          if vk == u8 VK_OBJ and hve != null and hjs.vobjs[v].used != u8 0 and hjs.vobjs[v].kind == u8 VK_OBJ and
+             hjs.vobjs[v].stk == u8 0 and js.vobjs[v].stk != u8 0 then
+            js.vobjs[v].stk = u8 0
+          end
+          let nsl = int (js.vobjs[v].n)
+          for k in range(0, nsl) do
+            if js.vobjs[v].el[k].loc == u8 LOC_CONST then
+              let kv = js.vobjs[v].el[k].kval
+              if hve != null and hjs.vobjs[v].used != u8 0 and hjs.vobjs[v].kind == vk and
+                 hjs.vobjs[v].aux == js.vobjs[v].aux and k < int (hjs.vobjs[v].n) and
+                 hjs.vobjs[v].el[k].loc == u8 LOC_CONST and hjs.vobjs[v].el[k].kval == kv then
+                continue ()
+              end
+              let kt = val_tag kv
+              let d = pick_free_bank_gpr(js, -1, int (kt == TG_DBL), u32 0)
+              if d >= 0 then
+                materialize_const_into_reg(cx, d, kv, 0, ref (js.vobjs[v].el[k]))
+              else
+                let sl = alloc_spill_slot js
+                store_fp_imm_slot cx (u32 sl) kv
+                vval_set(js, ref (js.vobjs[v].el[k]), v_fp(sl, fact_of_val kv))
+              end
+            end
+          end
+        end
+      end
+    end
   end
 
   -- Hoist spilled `LOC_FP` bank values into free `0..7` GPRs at loop headers so loops stay register-resident.
@@ -1150,6 +1193,27 @@ fun emit_edges () = c.within do
     if kt.last_nrets >= i8 2 then
       for j in range(1, int (kt.last_nrets)) do
         if kt.ret[j].loc == u8 LOC_CONST then return 1 end
+      end
+    end
+    if kt.nvobjs != u8 0 then
+      for v in range(0, MAX_VOBJS) do
+        if kt.vobjs[v].used != u8 0 and kt.vobjs[v].kind == u8 VK_OBJ then
+          if hve != null and hjs.vobjs[v].used != u8 0 and hjs.vobjs[v].kind == u8 VK_OBJ and
+             hjs.vobjs[v].stk == u8 0 and kt.vobjs[v].stk != u8 0 then
+            return 1
+          end
+          for k in range(0, int (kt.vobjs[v].n)) do
+            if kt.vobjs[v].el[k].loc == u8 LOC_CONST then
+              let kv = kt.vobjs[v].el[k].kval
+              if hve != null and hjs.vobjs[v].used != u8 0 and hjs.vobjs[v].kind == u8 VK_OBJ and
+                 hjs.vobjs[v].aux == kt.vobjs[v].aux and k < int (hjs.vobjs[v].n) and
+                 hjs.vobjs[v].el[k].loc == u8 LOC_CONST and hjs.vobjs[v].el[k].kval == kv then
+                continue ()
+              end
+              return 1
+            end
+          end
+        end
       end
     end
     0

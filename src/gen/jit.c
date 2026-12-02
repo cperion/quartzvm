@@ -75,6 +75,7 @@ typedef enum {
 typedef enum {
   VK_CLO = 0,
   VK_LIST = 1,
+  VK_OBJ = 2,
 } VObjKind;
 
 typedef enum {
@@ -155,6 +156,8 @@ typedef enum {
 #define VF_FRESH 1
 #define CAP 255
 #define MAX_INLINE_WORDS 256
+#define INLINE_TINY_WORDS 32
+#define INLINE_PATH_WORDS 512
 #define NLOC 64
 #define INLOC 16
 #define MAX_STUB_SITES 16
@@ -224,7 +227,7 @@ typedef struct MoveItem {
 } MoveItem;
 
 typedef struct VObj {
-  uint16_t proto_id;
+  uint32_t aux;
   uint8_t n;
   uint8_t used;
   uint8_t kind;
@@ -242,7 +245,6 @@ typedef struct IFrame {
   uint32_t call_pc;
   Proto *proto;
   uint8_t bias;
-  uint8_t vspill;
   int8_t ret_dst;
   uint8_t ret_depth;
   uint8_t tail_hops;
@@ -260,6 +262,7 @@ typedef struct JitState {
   uint8_t idepth;
   uint8_t bias;
   uint8_t vspill;
+  uint8_t fp_hwm;
   uint8_t entry;
   uint8_t nksh;
   uint8_t nvobjs;
@@ -771,6 +774,8 @@ static inline VVal v_const(Val k);
 static inline VVal v_vobj(uint32_t vid, int t);
 static inline VVal v_vclo(uint32_t vid);
 static inline VVal v_vlist(uint32_t vid);
+static inline VVal v_vtable(uint32_t vid);
+static inline Fact vobj_mat_fact(const VObj *vc);
 static inline VVal v_reg(int r, Fact f);
 static inline VVal v_reg_fresh(int r, Fact f);
 static inline VVal v_vview(int r, uint8_t sl, uint32_t a);
@@ -780,7 +785,13 @@ static inline int vval_uses_reg(const VVal *p);
 static inline void vval_set(JitState *js, VVal *dst, VVal nv);
 static void recount_phys(JitState *js);
 static void verify_js(JitState *js, const char *where);
+static void fp_ensure_init(Ctx *cx, uint32_t upto);
+static void fp_note_write(Ctx *cx, uint32_t slot);
+static void fp_clamp_hwm(JitState *js);
+static void fp_check_extent(JitState *js, const char *where);
+static uint64_t spill_used_mask_from(JitState *js, uint32_t min_slot, int *out_max);
 static uint64_t spill_used_mask(JitState *js, int *out_max);
+static int find_free_spill_slot(JitState *js, uint32_t min_slot, uint32_t max_excl);
 static void rewind_spill(JitState *js);
 static uint8_t alloc_spill_slot(JitState *js);
 static uint8_t vobj_live_mask(JitState *js);
@@ -794,11 +805,13 @@ static int pick_free_bank_gpr(const JitState *js, int pref, int want_f, uint32_t
 static int alloc_bank_gpr(Ctx *cx, int pref, int want_f, uint32_t pin_mask);
 static int alloc_for_slot(Ctx *cx, int idx, int want_f, uint32_t pin_mask);
 static int vpeek_phys(const JitState *js, int b, int want_f, int keep_stk_hi);
+static void compact_spills_into(Ctx *cx, uint32_t min_slot, uint32_t floor_ext);
 static void compact_spills(Ctx *cx, uint32_t floor_ext);
 static void materialize_const_into_reg(Ctx *cx, int d, Val v, int box, VVal *dst_v);
 static void reload_fp_vval(Ctx *cx, VVal *vp, VVal src, int d, int want_f);
 static void set_vconst(Ctx *cx, int idx, Val v);
-static int vobj_alloc(JitState *js, uint8_t kind, uint16_t pid, uint8_t n, int stk);
+static int vobj_alloc(JitState *js, uint8_t kind, uint32_t aux, uint8_t n, int stk);
+static int vobj_reaches(const JitState *js, int root_vid, int target_vid);
 static void box_phys_reg(Ctx *cx, int p);
 static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin_mask);
 static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_t pin_mask);
@@ -871,16 +884,20 @@ static int try_emit_ffi_actor(Ctx *cx, ObjActor *act, int nargs, uint32_t next, 
 static int pick_dst_reg(Ctx *cx, int dst_slot, int want_f, uint32_t pin_mask, int pop_from);
 static void commit_dst_reg(Ctx *cx, int dst_slot, int pop_from, int rd, uint8_t rep, Fact f);
 static int string_cmp(Ctx *cx, int p, int dst_slot, int a, int b, int pop_from);
+static int nilcmp_needs_hook(Ctx *cx, int p, int idx, int t, uint32_t pin);
 static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm);
 static int resolve_grow_field(Ctx *cx, uint32_t gaux, uint32_t sym, Val *out);
 static void getf(Ctx *c, uint32_t sym, uint32_t next);
 static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop);
 static void call_cfunc_direct(Ctx *cx, Proto *q, int nargs, int is_tail);
 static int proto_call_ok(JitState *js, Proto *q, int nargs, int self_first, int is_tail);
+static int try_fold_builtin(Ctx *cx, Proto *q, int nargs, int pop_callee, int is_tail);
 static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, int nargs, uint32_t next, int is_tail);
 static int spread_vargs(Ctx *cx, int nargs);
 static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail);
 static void compile(JitState *js, const Val *peek, const Val *peek_fp, const double *peek_fregs, int force_dbl);
+static Val reconstruct_elem(const JitState *jsp, const VVal *u, const Val *rp, const Val *fpp, const double *fpv);
+static Val reconstruct_slot(const JitState *jsp, int sidx, const Val *rp, const Val *fpp, const double *fpv);
 void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs);
 uint8_t *jit_emit_raw(int force_interp, int id, const uint64_t *hv, Site *target_site, Site *bail_site);
 void jit_init(void);
@@ -1026,6 +1043,8 @@ static size_t js_pack(const JitState *k, uint8_t *b) {
   b[n] = (uint8_t)k->bias;
   n = n + (size_t)1;
   b[n] = (uint8_t)k->vspill;
+  n = n + (size_t)1;
+  b[n] = (uint8_t)k->fp_hwm;
   n = n + (size_t)1;
   b[n] = (uint8_t)k->entry;
   n = n + (size_t)1;
@@ -1366,8 +1385,8 @@ static size_t js_pack(const JitState *k, uint8_t *b) {
     for (int i = 0; i < MAX_VOBJS; i++) {
       if (((uint32_t)um & ((uint32_t)1 << i)) != (uint32_t)0) {
         const VObj *vc = (const VObj *)&k->vobjs[i];
-        memcpy(b + n, &vc->proto_id, sizeof(vc->proto_id));
-        n = n + sizeof(vc->proto_id);
+        memcpy(b + n, &vc->aux, sizeof(vc->aux));
+        n = n + sizeof(vc->aux);
         b[n] = (uint8_t)vc->n;
         n = n + (size_t)1;
         b[n] = (uint8_t)vc->kind;
@@ -1463,11 +1482,11 @@ static size_t js_pack(const JitState *k, uint8_t *b) {
     n = n + sizeof(f->proto);
     b[n] = (uint8_t)f->bias;
     n = n + (size_t)1;
-    b[n] = (uint8_t)f->vspill;
-    n = n + (size_t)1;
     b[n] = (uint8_t)f->ret_dst;
     n = n + (size_t)1;
     b[n] = (uint8_t)f->ret_depth;
+    n = n + (size_t)1;
+    b[n] = (uint8_t)f->tail_hops;
     n = n + (size_t)1;
     b[n] = (uint8_t)((const VVal *)&f->clo)->loc;
     n = n + (size_t)1;
@@ -1726,16 +1745,19 @@ static void js_unpack(JitState *d, const uint8_t *b) {
   d->vspill = v_3;
   const uint8_t v_4 = b[n];
   n = n + (size_t)1;
-  d->entry = v_4;
+  d->fp_hwm = v_4;
   const uint8_t v_5 = b[n];
   n = n + (size_t)1;
-  d->nksh = v_5;
+  d->entry = v_5;
   const uint8_t v_6 = b[n];
   n = n + (size_t)1;
-  d->nvobjs = v_6;
+  d->nksh = v_6;
   const uint8_t v_7 = b[n];
   n = n + (size_t)1;
-  d->last_nrets = (int8_t)v_7;
+  d->nvobjs = v_7;
+  const uint8_t v_8 = b[n];
+  n = n + (size_t)1;
+  d->last_nrets = (int8_t)v_8;
   memcpy(&d->proto, b + n, sizeof(d->proto));
   n = n + sizeof(d->proto);
   memcpy(&d->pc, b + n, sizeof(d->pc));
@@ -1743,46 +1765,66 @@ static void js_unpack(JitState *d, const uint8_t *b) {
   memcpy(d->phys, b + n, sizeof(d->phys));
   n = n + sizeof(d->phys);
   for (int i = 0; i < (int)NREGS; i++) {
-    VVal v_8 = {0};
-    const uint8_t v_9 = b[n];
+    VVal v_9 = {0};
+    const uint8_t v_10 = b[n];
     n = n + (size_t)1;
-    v_8.loc = v_9;
-    switch ((int)v_8.loc) {
+    v_9.loc = v_10;
+    switch ((int)v_9.loc) {
       case LOC_CONST: {
-        memcpy(&v_8.kval, b + n, sizeof(v_8.kval));
-        n = n + sizeof(v_8.kval);
+        memcpy(&v_9.kval, b + n, sizeof(v_9.kval));
+        n = n + sizeof(v_9.kval);
         break;
       }
       case LOC_VOBJ: {
-        const uint8_t v_10 = b[n];
-        n = n + (size_t)1;
-        v_8.reg = v_10;
-        v_8.fact.kind = (uint8_t)FK_TYPED;
         const uint8_t v_11 = b[n];
         n = n + (size_t)1;
-        v_8.fact.tag = v_11;
+        v_9.reg = v_11;
+        v_9.fact.kind = (uint8_t)FK_TYPED;
+        const uint8_t v_12 = b[n];
+        n = n + (size_t)1;
+        v_9.fact.tag = v_12;
         break;
       }
       case LOC_VVIEW: {
-        const uint8_t v_10 = b[n];
-        n = n + (size_t)1;
-        v_8.reg = v_10;
         const uint8_t v_11 = b[n];
         n = n + (size_t)1;
-        v_8.fp_slot = v_11;
-        v_8.fact.kind = (uint8_t)FK_SHAPE;
-        v_8.fact.tag = (uint8_t)TG_GROW;
-        memcpy(&v_8.fact.aux, b + n, sizeof(v_8.fact.aux));
-        n = n + sizeof(v_8.fact.aux);
+        v_9.reg = v_11;
+        const uint8_t v_12 = b[n];
+        n = n + (size_t)1;
+        v_9.fp_slot = v_12;
+        v_9.fact.kind = (uint8_t)FK_SHAPE;
+        v_9.fact.tag = (uint8_t)TG_GROW;
+        memcpy(&v_9.fact.aux, b + n, sizeof(v_9.fact.aux));
+        n = n + sizeof(v_9.fact.aux);
         break;
       }
       case LOC_REG: {
-        const uint8_t v_10 = b[n];
-        n = n + (size_t)1;
-        v_8.reg = v_10;
         const uint8_t v_11 = b[n];
         n = n + (size_t)1;
-        v_8.flags = v_11;
+        v_9.reg = v_11;
+        const uint8_t v_12 = b[n];
+        n = n + (size_t)1;
+        v_9.flags = v_12;
+        Fact f = {0};
+        const uint8_t v_13 = b[n];
+        n = n + (size_t)1;
+        f.kind = v_13;
+        if (f.kind != (uint8_t)FK_ANY) {
+          const uint8_t v_14 = b[n];
+          n = n + (size_t)1;
+          f.tag = v_14;
+          if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
+            memcpy(&f.aux, b + n, sizeof(f.aux));
+            n = n + sizeof(f.aux);
+          }
+        }
+        v_9.fact = f;
+        break;
+      }
+      case LOC_FP: {
+        const uint8_t v_11 = b[n];
+        n = n + (size_t)1;
+        v_9.fp_slot = v_11;
         Fact f = {0};
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
@@ -1796,94 +1838,94 @@ static void js_unpack(JitState *d, const uint8_t *b) {
             n = n + sizeof(f.aux);
           }
         }
-        v_8.fact = f;
-        break;
-      }
-      case LOC_FP: {
-        const uint8_t v_10 = b[n];
-        n = n + (size_t)1;
-        v_8.fp_slot = v_10;
-        Fact f = {0};
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        f.kind = v_11;
-        if (f.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          f.tag = v_12;
-          if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
-            memcpy(&f.aux, b + n, sizeof(f.aux));
-            n = n + sizeof(f.aux);
-          }
-        }
-        v_8.fact = f;
+        v_9.fact = f;
         break;
       }
       case LOC_RET: {
-        const uint8_t v_10 = b[n];
-        n = n + (size_t)1;
-        v_8.reg = v_10;
-        Fact f = {0};
         const uint8_t v_11 = b[n];
         n = n + (size_t)1;
-        f.kind = v_11;
+        v_9.reg = v_11;
+        Fact f = {0};
+        const uint8_t v_12 = b[n];
+        n = n + (size_t)1;
+        f.kind = v_12;
         if (f.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_12 = b[n];
+          const uint8_t v_13 = b[n];
           n = n + (size_t)1;
-          f.tag = v_12;
+          f.tag = v_13;
           if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
             memcpy(&f.aux, b + n, sizeof(f.aux));
             n = n + sizeof(f.aux);
           }
         }
-        v_8.fact = f;
+        v_9.fact = f;
         break;
       }
       default: {
       }
     }
-    d->v[i] = v_8;
+    d->v[i] = v_9;
   }
-  VVal v_8 = {0};
-  const uint8_t v_9 = b[n];
+  VVal v_9 = {0};
+  const uint8_t v_10 = b[n];
   n = n + (size_t)1;
-  v_8.loc = v_9;
-  switch ((int)v_8.loc) {
+  v_9.loc = v_10;
+  switch ((int)v_9.loc) {
     case LOC_CONST: {
-      memcpy(&v_8.kval, b + n, sizeof(v_8.kval));
-      n = n + sizeof(v_8.kval);
+      memcpy(&v_9.kval, b + n, sizeof(v_9.kval));
+      n = n + sizeof(v_9.kval);
       break;
     }
     case LOC_VOBJ: {
-      const uint8_t v_10 = b[n];
-      n = n + (size_t)1;
-      v_8.reg = v_10;
-      v_8.fact.kind = (uint8_t)FK_TYPED;
       const uint8_t v_11 = b[n];
       n = n + (size_t)1;
-      v_8.fact.tag = v_11;
+      v_9.reg = v_11;
+      v_9.fact.kind = (uint8_t)FK_TYPED;
+      const uint8_t v_12 = b[n];
+      n = n + (size_t)1;
+      v_9.fact.tag = v_12;
       break;
     }
     case LOC_VVIEW: {
-      const uint8_t v_10 = b[n];
-      n = n + (size_t)1;
-      v_8.reg = v_10;
       const uint8_t v_11 = b[n];
       n = n + (size_t)1;
-      v_8.fp_slot = v_11;
-      v_8.fact.kind = (uint8_t)FK_SHAPE;
-      v_8.fact.tag = (uint8_t)TG_GROW;
-      memcpy(&v_8.fact.aux, b + n, sizeof(v_8.fact.aux));
-      n = n + sizeof(v_8.fact.aux);
+      v_9.reg = v_11;
+      const uint8_t v_12 = b[n];
+      n = n + (size_t)1;
+      v_9.fp_slot = v_12;
+      v_9.fact.kind = (uint8_t)FK_SHAPE;
+      v_9.fact.tag = (uint8_t)TG_GROW;
+      memcpy(&v_9.fact.aux, b + n, sizeof(v_9.fact.aux));
+      n = n + sizeof(v_9.fact.aux);
       break;
     }
     case LOC_REG: {
-      const uint8_t v_10 = b[n];
-      n = n + (size_t)1;
-      v_8.reg = v_10;
       const uint8_t v_11 = b[n];
       n = n + (size_t)1;
-      v_8.flags = v_11;
+      v_9.reg = v_11;
+      const uint8_t v_12 = b[n];
+      n = n + (size_t)1;
+      v_9.flags = v_12;
+      Fact f = {0};
+      const uint8_t v_13 = b[n];
+      n = n + (size_t)1;
+      f.kind = v_13;
+      if (f.kind != (uint8_t)FK_ANY) {
+        const uint8_t v_14 = b[n];
+        n = n + (size_t)1;
+        f.tag = v_14;
+        if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
+          memcpy(&f.aux, b + n, sizeof(f.aux));
+          n = n + sizeof(f.aux);
+        }
+      }
+      v_9.fact = f;
+      break;
+    }
+    case LOC_FP: {
+      const uint8_t v_11 = b[n];
+      n = n + (size_t)1;
+      v_9.fp_slot = v_11;
       Fact f = {0};
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
@@ -1897,96 +1939,96 @@ static void js_unpack(JitState *d, const uint8_t *b) {
           n = n + sizeof(f.aux);
         }
       }
-      v_8.fact = f;
-      break;
-    }
-    case LOC_FP: {
-      const uint8_t v_10 = b[n];
-      n = n + (size_t)1;
-      v_8.fp_slot = v_10;
-      Fact f = {0};
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      f.kind = v_11;
-      if (f.kind != (uint8_t)FK_ANY) {
-        const uint8_t v_12 = b[n];
-        n = n + (size_t)1;
-        f.tag = v_12;
-        if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
-          memcpy(&f.aux, b + n, sizeof(f.aux));
-          n = n + sizeof(f.aux);
-        }
-      }
-      v_8.fact = f;
+      v_9.fact = f;
       break;
     }
     case LOC_RET: {
-      const uint8_t v_10 = b[n];
-      n = n + (size_t)1;
-      v_8.reg = v_10;
-      Fact f = {0};
       const uint8_t v_11 = b[n];
       n = n + (size_t)1;
-      f.kind = v_11;
+      v_9.reg = v_11;
+      Fact f = {0};
+      const uint8_t v_12 = b[n];
+      n = n + (size_t)1;
+      f.kind = v_12;
       if (f.kind != (uint8_t)FK_ANY) {
-        const uint8_t v_12 = b[n];
+        const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        f.tag = v_12;
+        f.tag = v_13;
         if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
           memcpy(&f.aux, b + n, sizeof(f.aux));
           n = n + sizeof(f.aux);
         }
       }
-      v_8.fact = f;
+      v_9.fact = f;
       break;
     }
     default: {
     }
   }
-  d->clo = v_8;
+  d->clo = v_9;
   int knl = ((d->proto != NULL) && ((int)d->proto->nlocals < NLOC)) ? (int)d->proto->nlocals : NLOC;
   if (d->entry == (uint8_t)0) {
     for (int i = 0; i < knl; i++) {
-      VVal v_10 = {0};
-      const uint8_t v_11 = b[n];
+      VVal v_11 = {0};
+      const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_10.loc = v_11;
-      switch ((int)v_10.loc) {
+      v_11.loc = v_12;
+      switch ((int)v_11.loc) {
         case LOC_CONST: {
-          memcpy(&v_10.kval, b + n, sizeof(v_10.kval));
-          n = n + sizeof(v_10.kval);
+          memcpy(&v_11.kval, b + n, sizeof(v_11.kval));
+          n = n + sizeof(v_11.kval);
           break;
         }
         case LOC_VOBJ: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.reg = v_12;
-          v_10.fact.kind = (uint8_t)FK_TYPED;
           const uint8_t v_13 = b[n];
           n = n + (size_t)1;
-          v_10.fact.tag = v_13;
+          v_11.reg = v_13;
+          v_11.fact.kind = (uint8_t)FK_TYPED;
+          const uint8_t v_14 = b[n];
+          n = n + (size_t)1;
+          v_11.fact.tag = v_14;
           break;
         }
         case LOC_VVIEW: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.reg = v_12;
           const uint8_t v_13 = b[n];
           n = n + (size_t)1;
-          v_10.fp_slot = v_13;
-          v_10.fact.kind = (uint8_t)FK_SHAPE;
-          v_10.fact.tag = (uint8_t)TG_GROW;
-          memcpy(&v_10.fact.aux, b + n, sizeof(v_10.fact.aux));
-          n = n + sizeof(v_10.fact.aux);
+          v_11.reg = v_13;
+          const uint8_t v_14 = b[n];
+          n = n + (size_t)1;
+          v_11.fp_slot = v_14;
+          v_11.fact.kind = (uint8_t)FK_SHAPE;
+          v_11.fact.tag = (uint8_t)TG_GROW;
+          memcpy(&v_11.fact.aux, b + n, sizeof(v_11.fact.aux));
+          n = n + sizeof(v_11.fact.aux);
           break;
         }
         case LOC_REG: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.reg = v_12;
           const uint8_t v_13 = b[n];
           n = n + (size_t)1;
-          v_10.flags = v_13;
+          v_11.reg = v_13;
+          const uint8_t v_14 = b[n];
+          n = n + (size_t)1;
+          v_11.flags = v_14;
+          Fact f = {0};
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_15;
+          if (f.kind != (uint8_t)FK_ANY) {
+            const uint8_t v_16 = b[n];
+            n = n + (size_t)1;
+            f.tag = v_16;
+            if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
+              memcpy(&f.aux, b + n, sizeof(f.aux));
+              n = n + sizeof(f.aux);
+            }
+          }
+          v_11.fact = f;
+          break;
+        }
+        case LOC_FP: {
+          const uint8_t v_13 = b[n];
+          n = n + (size_t)1;
+          v_11.fp_slot = v_13;
           Fact f = {0};
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
@@ -2000,101 +2042,102 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               n = n + sizeof(f.aux);
             }
           }
-          v_10.fact = f;
-          break;
-        }
-        case LOC_FP: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.fp_slot = v_12;
-          Fact f = {0};
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          f.kind = v_13;
-          if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_14 = b[n];
-            n = n + (size_t)1;
-            f.tag = v_14;
-            if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
-              memcpy(&f.aux, b + n, sizeof(f.aux));
-              n = n + sizeof(f.aux);
-            }
-          }
-          v_10.fact = f;
+          v_11.fact = f;
           break;
         }
         case LOC_RET: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.reg = v_12;
-          Fact f = {0};
           const uint8_t v_13 = b[n];
           n = n + (size_t)1;
-          f.kind = v_13;
+          v_11.reg = v_13;
+          Fact f = {0};
+          const uint8_t v_14 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_14;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_14 = b[n];
+            const uint8_t v_15 = b[n];
             n = n + (size_t)1;
-            f.tag = v_14;
+            f.tag = v_15;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
             }
           }
-          v_10.fact = f;
+          v_11.fact = f;
           break;
         }
         default: {
         }
       }
-      d->loc[i] = v_10;
+      d->loc[i] = v_11;
     }
   } else {
     if (knl > 0) {
       memset(d->loc, 0, (size_t)knl * sizeof(VVal));
     }
   }
+  memset(d->ret, 0, sizeof(d->ret));
   if (d->last_nrets >= (int8_t)2) {
     for (int i = 1; i < (int)d->last_nrets; i++) {
-      VVal v_10 = {0};
-      const uint8_t v_11 = b[n];
+      VVal v_11 = {0};
+      const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_10.loc = v_11;
-      switch ((int)v_10.loc) {
+      v_11.loc = v_12;
+      switch ((int)v_11.loc) {
         case LOC_CONST: {
-          memcpy(&v_10.kval, b + n, sizeof(v_10.kval));
-          n = n + sizeof(v_10.kval);
+          memcpy(&v_11.kval, b + n, sizeof(v_11.kval));
+          n = n + sizeof(v_11.kval);
           break;
         }
         case LOC_VOBJ: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.reg = v_12;
-          v_10.fact.kind = (uint8_t)FK_TYPED;
           const uint8_t v_13 = b[n];
           n = n + (size_t)1;
-          v_10.fact.tag = v_13;
+          v_11.reg = v_13;
+          v_11.fact.kind = (uint8_t)FK_TYPED;
+          const uint8_t v_14 = b[n];
+          n = n + (size_t)1;
+          v_11.fact.tag = v_14;
           break;
         }
         case LOC_VVIEW: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.reg = v_12;
           const uint8_t v_13 = b[n];
           n = n + (size_t)1;
-          v_10.fp_slot = v_13;
-          v_10.fact.kind = (uint8_t)FK_SHAPE;
-          v_10.fact.tag = (uint8_t)TG_GROW;
-          memcpy(&v_10.fact.aux, b + n, sizeof(v_10.fact.aux));
-          n = n + sizeof(v_10.fact.aux);
+          v_11.reg = v_13;
+          const uint8_t v_14 = b[n];
+          n = n + (size_t)1;
+          v_11.fp_slot = v_14;
+          v_11.fact.kind = (uint8_t)FK_SHAPE;
+          v_11.fact.tag = (uint8_t)TG_GROW;
+          memcpy(&v_11.fact.aux, b + n, sizeof(v_11.fact.aux));
+          n = n + sizeof(v_11.fact.aux);
           break;
         }
         case LOC_REG: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.reg = v_12;
           const uint8_t v_13 = b[n];
           n = n + (size_t)1;
-          v_10.flags = v_13;
+          v_11.reg = v_13;
+          const uint8_t v_14 = b[n];
+          n = n + (size_t)1;
+          v_11.flags = v_14;
+          Fact f = {0};
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_15;
+          if (f.kind != (uint8_t)FK_ANY) {
+            const uint8_t v_16 = b[n];
+            n = n + (size_t)1;
+            f.tag = v_16;
+            if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
+              memcpy(&f.aux, b + n, sizeof(f.aux));
+              n = n + sizeof(f.aux);
+            }
+          }
+          v_11.fact = f;
+          break;
+        }
+        case LOC_FP: {
+          const uint8_t v_13 = b[n];
+          n = n + (size_t)1;
+          v_11.fp_slot = v_13;
           Fact f = {0};
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
@@ -2108,53 +2151,33 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               n = n + sizeof(f.aux);
             }
           }
-          v_10.fact = f;
-          break;
-        }
-        case LOC_FP: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.fp_slot = v_12;
-          Fact f = {0};
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          f.kind = v_13;
-          if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_14 = b[n];
-            n = n + (size_t)1;
-            f.tag = v_14;
-            if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
-              memcpy(&f.aux, b + n, sizeof(f.aux));
-              n = n + sizeof(f.aux);
-            }
-          }
-          v_10.fact = f;
+          v_11.fact = f;
           break;
         }
         case LOC_RET: {
-          const uint8_t v_12 = b[n];
-          n = n + (size_t)1;
-          v_10.reg = v_12;
-          Fact f = {0};
           const uint8_t v_13 = b[n];
           n = n + (size_t)1;
-          f.kind = v_13;
+          v_11.reg = v_13;
+          Fact f = {0};
+          const uint8_t v_14 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_14;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_14 = b[n];
+            const uint8_t v_15 = b[n];
             n = n + (size_t)1;
-            f.tag = v_14;
+            f.tag = v_15;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
             }
           }
-          v_10.fact = f;
+          v_11.fact = f;
           break;
         }
         default: {
         }
       }
-      d->ret[i] = v_10;
+      d->ret[i] = v_11;
     }
   }
   for (int i = 0; i < (int)d->nksh; i++) {
@@ -2164,64 +2187,84 @@ static void js_unpack(JitState *d, const uint8_t *b) {
     n = n + sizeof(d->ksh[i].shape);
   }
   if (d->nvobjs != (uint8_t)0) {
-    const uint8_t v_10 = b[n];
+    const uint8_t v_11 = b[n];
     n = n + (size_t)1;
     for (int i = 0; i < MAX_VOBJS; i++) {
-      if (((uint32_t)v_10 & ((uint32_t)1 << i)) != (uint32_t)0) {
+      if (((uint32_t)v_11 & ((uint32_t)1 << i)) != (uint32_t)0) {
         VObj *vc = &d->vobjs[i];
         vc->used = (uint8_t)1;
-        memcpy(&vc->proto_id, b + n, sizeof(vc->proto_id));
-        n = n + sizeof(vc->proto_id);
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        vc->n = v_11;
+        memcpy(&vc->aux, b + n, sizeof(vc->aux));
+        n = n + sizeof(vc->aux);
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        vc->kind = v_12;
+        vc->n = v_12;
         const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        vc->stk = v_13;
+        vc->kind = v_13;
+        const uint8_t v_14 = b[n];
+        n = n + (size_t)1;
+        vc->stk = v_14;
         for (int i_1 = 0; i_1 < (int)vc->n; i_1++) {
-          VVal v_14 = {0};
-          const uint8_t v_15 = b[n];
+          VVal v_15 = {0};
+          const uint8_t v_16 = b[n];
           n = n + (size_t)1;
-          v_14.loc = v_15;
-          switch ((int)v_14.loc) {
+          v_15.loc = v_16;
+          switch ((int)v_15.loc) {
             case LOC_CONST: {
-              memcpy(&v_14.kval, b + n, sizeof(v_14.kval));
-              n = n + sizeof(v_14.kval);
+              memcpy(&v_15.kval, b + n, sizeof(v_15.kval));
+              n = n + sizeof(v_15.kval);
               break;
             }
             case LOC_VOBJ: {
-              const uint8_t v_16 = b[n];
-              n = n + (size_t)1;
-              v_14.reg = v_16;
-              v_14.fact.kind = (uint8_t)FK_TYPED;
               const uint8_t v_17 = b[n];
               n = n + (size_t)1;
-              v_14.fact.tag = v_17;
+              v_15.reg = v_17;
+              v_15.fact.kind = (uint8_t)FK_TYPED;
+              const uint8_t v_18 = b[n];
+              n = n + (size_t)1;
+              v_15.fact.tag = v_18;
               break;
             }
             case LOC_VVIEW: {
-              const uint8_t v_16 = b[n];
-              n = n + (size_t)1;
-              v_14.reg = v_16;
               const uint8_t v_17 = b[n];
               n = n + (size_t)1;
-              v_14.fp_slot = v_17;
-              v_14.fact.kind = (uint8_t)FK_SHAPE;
-              v_14.fact.tag = (uint8_t)TG_GROW;
-              memcpy(&v_14.fact.aux, b + n, sizeof(v_14.fact.aux));
-              n = n + sizeof(v_14.fact.aux);
+              v_15.reg = v_17;
+              const uint8_t v_18 = b[n];
+              n = n + (size_t)1;
+              v_15.fp_slot = v_18;
+              v_15.fact.kind = (uint8_t)FK_SHAPE;
+              v_15.fact.tag = (uint8_t)TG_GROW;
+              memcpy(&v_15.fact.aux, b + n, sizeof(v_15.fact.aux));
+              n = n + sizeof(v_15.fact.aux);
               break;
             }
             case LOC_REG: {
-              const uint8_t v_16 = b[n];
-              n = n + (size_t)1;
-              v_14.reg = v_16;
               const uint8_t v_17 = b[n];
               n = n + (size_t)1;
-              v_14.flags = v_17;
+              v_15.reg = v_17;
+              const uint8_t v_18 = b[n];
+              n = n + (size_t)1;
+              v_15.flags = v_18;
+              Fact f = {0};
+              const uint8_t v_19 = b[n];
+              n = n + (size_t)1;
+              f.kind = v_19;
+              if (f.kind != (uint8_t)FK_ANY) {
+                const uint8_t v_20 = b[n];
+                n = n + (size_t)1;
+                f.tag = v_20;
+                if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
+                  memcpy(&f.aux, b + n, sizeof(f.aux));
+                  n = n + sizeof(f.aux);
+                }
+              }
+              v_15.fact = f;
+              break;
+            }
+            case LOC_FP: {
+              const uint8_t v_17 = b[n];
+              n = n + (size_t)1;
+              v_15.fp_slot = v_17;
               Fact f = {0};
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
@@ -2235,53 +2278,36 @@ static void js_unpack(JitState *d, const uint8_t *b) {
                   n = n + sizeof(f.aux);
                 }
               }
-              v_14.fact = f;
-              break;
-            }
-            case LOC_FP: {
-              const uint8_t v_16 = b[n];
-              n = n + (size_t)1;
-              v_14.fp_slot = v_16;
-              Fact f = {0};
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              f.kind = v_17;
-              if (f.kind != (uint8_t)FK_ANY) {
-                const uint8_t v_18 = b[n];
-                n = n + (size_t)1;
-                f.tag = v_18;
-                if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
-                  memcpy(&f.aux, b + n, sizeof(f.aux));
-                  n = n + sizeof(f.aux);
-                }
-              }
-              v_14.fact = f;
+              v_15.fact = f;
               break;
             }
             case LOC_RET: {
-              const uint8_t v_16 = b[n];
-              n = n + (size_t)1;
-              v_14.reg = v_16;
-              Fact f = {0};
               const uint8_t v_17 = b[n];
               n = n + (size_t)1;
-              f.kind = v_17;
+              v_15.reg = v_17;
+              Fact f = {0};
+              const uint8_t v_18 = b[n];
+              n = n + (size_t)1;
+              f.kind = v_18;
               if (f.kind != (uint8_t)FK_ANY) {
-                const uint8_t v_18 = b[n];
+                const uint8_t v_19 = b[n];
                 n = n + (size_t)1;
-                f.tag = v_18;
+                f.tag = v_19;
                 if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE)) {
                   memcpy(&f.aux, b + n, sizeof(f.aux));
                   n = n + sizeof(f.aux);
                 }
               }
-              v_14.fact = f;
+              v_15.fact = f;
               break;
             }
             default: {
             }
           }
-          vc->el[i_1] = v_14;
+          vc->el[i_1] = v_15;
+        }
+        if ((int)vc->n < MAX_VOBJ_SLOTS) {
+          memset(&vc->el[(int)vc->n], 0, (size_t)(MAX_VOBJ_SLOTS - (int)vc->n) * sizeof(VVal));
         }
       } else {
         d->vobjs[i].used = (uint8_t)0;
@@ -2300,58 +2326,78 @@ static void js_unpack(JitState *d, const uint8_t *b) {
     n = n + sizeof(f->call_pc);
     memcpy(&f->proto, b + n, sizeof(f->proto));
     n = n + sizeof(f->proto);
-    const uint8_t v_10 = b[n];
-    n = n + (size_t)1;
-    f->bias = v_10;
     const uint8_t v_11 = b[n];
     n = n + (size_t)1;
-    f->vspill = v_11;
+    f->bias = v_11;
     const uint8_t v_12 = b[n];
     n = n + (size_t)1;
     f->ret_dst = (int8_t)v_12;
     const uint8_t v_13 = b[n];
     n = n + (size_t)1;
     f->ret_depth = v_13;
-    VVal v_14 = {0};
-    const uint8_t v_15 = b[n];
+    const uint8_t v_14 = b[n];
     n = n + (size_t)1;
-    v_14.loc = v_15;
-    switch ((int)v_14.loc) {
+    f->tail_hops = v_14;
+    VVal v_15 = {0};
+    const uint8_t v_16 = b[n];
+    n = n + (size_t)1;
+    v_15.loc = v_16;
+    switch ((int)v_15.loc) {
       case LOC_CONST: {
-        memcpy(&v_14.kval, b + n, sizeof(v_14.kval));
-        n = n + sizeof(v_14.kval);
+        memcpy(&v_15.kval, b + n, sizeof(v_15.kval));
+        n = n + sizeof(v_15.kval);
         break;
       }
       case LOC_VOBJ: {
-        const uint8_t v_16 = b[n];
-        n = n + (size_t)1;
-        v_14.reg = v_16;
-        v_14.fact.kind = (uint8_t)FK_TYPED;
         const uint8_t v_17 = b[n];
         n = n + (size_t)1;
-        v_14.fact.tag = v_17;
+        v_15.reg = v_17;
+        v_15.fact.kind = (uint8_t)FK_TYPED;
+        const uint8_t v_18 = b[n];
+        n = n + (size_t)1;
+        v_15.fact.tag = v_18;
         break;
       }
       case LOC_VVIEW: {
-        const uint8_t v_16 = b[n];
-        n = n + (size_t)1;
-        v_14.reg = v_16;
         const uint8_t v_17 = b[n];
         n = n + (size_t)1;
-        v_14.fp_slot = v_17;
-        v_14.fact.kind = (uint8_t)FK_SHAPE;
-        v_14.fact.tag = (uint8_t)TG_GROW;
-        memcpy(&v_14.fact.aux, b + n, sizeof(v_14.fact.aux));
-        n = n + sizeof(v_14.fact.aux);
+        v_15.reg = v_17;
+        const uint8_t v_18 = b[n];
+        n = n + (size_t)1;
+        v_15.fp_slot = v_18;
+        v_15.fact.kind = (uint8_t)FK_SHAPE;
+        v_15.fact.tag = (uint8_t)TG_GROW;
+        memcpy(&v_15.fact.aux, b + n, sizeof(v_15.fact.aux));
+        n = n + sizeof(v_15.fact.aux);
         break;
       }
       case LOC_REG: {
-        const uint8_t v_16 = b[n];
-        n = n + (size_t)1;
-        v_14.reg = v_16;
         const uint8_t v_17 = b[n];
         n = n + (size_t)1;
-        v_14.flags = v_17;
+        v_15.reg = v_17;
+        const uint8_t v_18 = b[n];
+        n = n + (size_t)1;
+        v_15.flags = v_18;
+        Fact f_1 = {0};
+        const uint8_t v_19 = b[n];
+        n = n + (size_t)1;
+        f_1.kind = v_19;
+        if (f_1.kind != (uint8_t)FK_ANY) {
+          const uint8_t v_20 = b[n];
+          n = n + (size_t)1;
+          f_1.tag = v_20;
+          if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE)) {
+            memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
+            n = n + sizeof(f_1.aux);
+          }
+        }
+        v_15.fact = f_1;
+        break;
+      }
+      case LOC_FP: {
+        const uint8_t v_17 = b[n];
+        n = n + (size_t)1;
+        v_15.fp_slot = v_17;
         Fact f_1 = {0};
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
@@ -2365,97 +2411,97 @@ static void js_unpack(JitState *d, const uint8_t *b) {
             n = n + sizeof(f_1.aux);
           }
         }
-        v_14.fact = f_1;
-        break;
-      }
-      case LOC_FP: {
-        const uint8_t v_16 = b[n];
-        n = n + (size_t)1;
-        v_14.fp_slot = v_16;
-        Fact f_1 = {0};
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        f_1.kind = v_17;
-        if (f_1.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_18 = b[n];
-          n = n + (size_t)1;
-          f_1.tag = v_18;
-          if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE)) {
-            memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
-            n = n + sizeof(f_1.aux);
-          }
-        }
-        v_14.fact = f_1;
+        v_15.fact = f_1;
         break;
       }
       case LOC_RET: {
-        const uint8_t v_16 = b[n];
-        n = n + (size_t)1;
-        v_14.reg = v_16;
-        Fact f_1 = {0};
         const uint8_t v_17 = b[n];
         n = n + (size_t)1;
-        f_1.kind = v_17;
+        v_15.reg = v_17;
+        Fact f_1 = {0};
+        const uint8_t v_18 = b[n];
+        n = n + (size_t)1;
+        f_1.kind = v_18;
         if (f_1.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_18 = b[n];
+          const uint8_t v_19 = b[n];
           n = n + (size_t)1;
-          f_1.tag = v_18;
+          f_1.tag = v_19;
           if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE)) {
             memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
             n = n + sizeof(f_1.aux);
           }
         }
-        v_14.fact = f_1;
+        v_15.fact = f_1;
         break;
       }
       default: {
       }
     }
-    f->clo = v_14;
-    const uint8_t v_16 = b[n];
+    f->clo = v_15;
+    const uint8_t v_17 = b[n];
     n = n + (size_t)1;
     for (int i_1 = 0; i_1 < 8; i_1++) {
-      if (((uint32_t)v_16 & ((uint32_t)1 << i_1)) != (uint32_t)0) {
-        VVal v_17 = {0};
-        const uint8_t v_18 = b[n];
+      if (((uint32_t)v_17 & ((uint32_t)1 << i_1)) != (uint32_t)0) {
+        VVal v_18 = {0};
+        const uint8_t v_19 = b[n];
         n = n + (size_t)1;
-        v_17.loc = v_18;
-        switch ((int)v_17.loc) {
+        v_18.loc = v_19;
+        switch ((int)v_18.loc) {
           case LOC_CONST: {
-            memcpy(&v_17.kval, b + n, sizeof(v_17.kval));
-            n = n + sizeof(v_17.kval);
+            memcpy(&v_18.kval, b + n, sizeof(v_18.kval));
+            n = n + sizeof(v_18.kval);
             break;
           }
           case LOC_VOBJ: {
-            const uint8_t v_19 = b[n];
-            n = n + (size_t)1;
-            v_17.reg = v_19;
-            v_17.fact.kind = (uint8_t)FK_TYPED;
             const uint8_t v_20 = b[n];
             n = n + (size_t)1;
-            v_17.fact.tag = v_20;
+            v_18.reg = v_20;
+            v_18.fact.kind = (uint8_t)FK_TYPED;
+            const uint8_t v_21 = b[n];
+            n = n + (size_t)1;
+            v_18.fact.tag = v_21;
             break;
           }
           case LOC_VVIEW: {
-            const uint8_t v_19 = b[n];
-            n = n + (size_t)1;
-            v_17.reg = v_19;
             const uint8_t v_20 = b[n];
             n = n + (size_t)1;
-            v_17.fp_slot = v_20;
-            v_17.fact.kind = (uint8_t)FK_SHAPE;
-            v_17.fact.tag = (uint8_t)TG_GROW;
-            memcpy(&v_17.fact.aux, b + n, sizeof(v_17.fact.aux));
-            n = n + sizeof(v_17.fact.aux);
+            v_18.reg = v_20;
+            const uint8_t v_21 = b[n];
+            n = n + (size_t)1;
+            v_18.fp_slot = v_21;
+            v_18.fact.kind = (uint8_t)FK_SHAPE;
+            v_18.fact.tag = (uint8_t)TG_GROW;
+            memcpy(&v_18.fact.aux, b + n, sizeof(v_18.fact.aux));
+            n = n + sizeof(v_18.fact.aux);
             break;
           }
           case LOC_REG: {
-            const uint8_t v_19 = b[n];
-            n = n + (size_t)1;
-            v_17.reg = v_19;
             const uint8_t v_20 = b[n];
             n = n + (size_t)1;
-            v_17.flags = v_20;
+            v_18.reg = v_20;
+            const uint8_t v_21 = b[n];
+            n = n + (size_t)1;
+            v_18.flags = v_21;
+            Fact f_1 = {0};
+            const uint8_t v_22 = b[n];
+            n = n + (size_t)1;
+            f_1.kind = v_22;
+            if (f_1.kind != (uint8_t)FK_ANY) {
+              const uint8_t v_23 = b[n];
+              n = n + (size_t)1;
+              f_1.tag = v_23;
+              if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE)) {
+                memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
+                n = n + sizeof(f_1.aux);
+              }
+            }
+            v_18.fact = f_1;
+            break;
+          }
+          case LOC_FP: {
+            const uint8_t v_20 = b[n];
+            n = n + (size_t)1;
+            v_18.fp_slot = v_20;
             Fact f_1 = {0};
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
@@ -2469,99 +2515,99 @@ static void js_unpack(JitState *d, const uint8_t *b) {
                 n = n + sizeof(f_1.aux);
               }
             }
-            v_17.fact = f_1;
-            break;
-          }
-          case LOC_FP: {
-            const uint8_t v_19 = b[n];
-            n = n + (size_t)1;
-            v_17.fp_slot = v_19;
-            Fact f_1 = {0};
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            f_1.kind = v_20;
-            if (f_1.kind != (uint8_t)FK_ANY) {
-              const uint8_t v_21 = b[n];
-              n = n + (size_t)1;
-              f_1.tag = v_21;
-              if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE)) {
-                memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
-                n = n + sizeof(f_1.aux);
-              }
-            }
-            v_17.fact = f_1;
+            v_18.fact = f_1;
             break;
           }
           case LOC_RET: {
-            const uint8_t v_19 = b[n];
-            n = n + (size_t)1;
-            v_17.reg = v_19;
-            Fact f_1 = {0};
             const uint8_t v_20 = b[n];
             n = n + (size_t)1;
-            f_1.kind = v_20;
+            v_18.reg = v_20;
+            Fact f_1 = {0};
+            const uint8_t v_21 = b[n];
+            n = n + (size_t)1;
+            f_1.kind = v_21;
             if (f_1.kind != (uint8_t)FK_ANY) {
-              const uint8_t v_21 = b[n];
+              const uint8_t v_22 = b[n];
               n = n + (size_t)1;
-              f_1.tag = v_21;
+              f_1.tag = v_22;
               if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE)) {
                 memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
                 n = n + sizeof(f_1.aux);
               }
             }
-            v_17.fact = f_1;
+            v_18.fact = f_1;
             break;
           }
           default: {
           }
         }
-        f->saved[i_1] = v_17;
+        f->saved[i_1] = v_18;
       } else {
         f->saved[i_1] = (VVal){ .loc = (uint8_t)LOC_DEAD, .reg = (uint8_t)0, .fp_slot = (uint8_t)0, .flags = (uint8_t)0, ._pad = (uint32_t)0, .fact = (Fact){ .kind = (uint8_t)0, .tag = (uint8_t)0, ._pad = (uint16_t)0, .aux = (uint32_t)0 }, .kval = (uint64_t)0 };
       }
     }
     int fnl = ((f->proto != NULL) && ((int)f->proto->nlocals < INLOC)) ? (int)f->proto->nlocals : INLOC;
     for (int i_1 = 0; i_1 < fnl; i_1++) {
-      VVal v_17 = {0};
-      const uint8_t v_18 = b[n];
+      VVal v_18 = {0};
+      const uint8_t v_19 = b[n];
       n = n + (size_t)1;
-      v_17.loc = v_18;
-      switch ((int)v_17.loc) {
+      v_18.loc = v_19;
+      switch ((int)v_18.loc) {
         case LOC_CONST: {
-          memcpy(&v_17.kval, b + n, sizeof(v_17.kval));
-          n = n + sizeof(v_17.kval);
+          memcpy(&v_18.kval, b + n, sizeof(v_18.kval));
+          n = n + sizeof(v_18.kval);
           break;
         }
         case LOC_VOBJ: {
-          const uint8_t v_19 = b[n];
-          n = n + (size_t)1;
-          v_17.reg = v_19;
-          v_17.fact.kind = (uint8_t)FK_TYPED;
           const uint8_t v_20 = b[n];
           n = n + (size_t)1;
-          v_17.fact.tag = v_20;
+          v_18.reg = v_20;
+          v_18.fact.kind = (uint8_t)FK_TYPED;
+          const uint8_t v_21 = b[n];
+          n = n + (size_t)1;
+          v_18.fact.tag = v_21;
           break;
         }
         case LOC_VVIEW: {
-          const uint8_t v_19 = b[n];
-          n = n + (size_t)1;
-          v_17.reg = v_19;
           const uint8_t v_20 = b[n];
           n = n + (size_t)1;
-          v_17.fp_slot = v_20;
-          v_17.fact.kind = (uint8_t)FK_SHAPE;
-          v_17.fact.tag = (uint8_t)TG_GROW;
-          memcpy(&v_17.fact.aux, b + n, sizeof(v_17.fact.aux));
-          n = n + sizeof(v_17.fact.aux);
+          v_18.reg = v_20;
+          const uint8_t v_21 = b[n];
+          n = n + (size_t)1;
+          v_18.fp_slot = v_21;
+          v_18.fact.kind = (uint8_t)FK_SHAPE;
+          v_18.fact.tag = (uint8_t)TG_GROW;
+          memcpy(&v_18.fact.aux, b + n, sizeof(v_18.fact.aux));
+          n = n + sizeof(v_18.fact.aux);
           break;
         }
         case LOC_REG: {
-          const uint8_t v_19 = b[n];
-          n = n + (size_t)1;
-          v_17.reg = v_19;
           const uint8_t v_20 = b[n];
           n = n + (size_t)1;
-          v_17.flags = v_20;
+          v_18.reg = v_20;
+          const uint8_t v_21 = b[n];
+          n = n + (size_t)1;
+          v_18.flags = v_21;
+          Fact f_1 = {0};
+          const uint8_t v_22 = b[n];
+          n = n + (size_t)1;
+          f_1.kind = v_22;
+          if (f_1.kind != (uint8_t)FK_ANY) {
+            const uint8_t v_23 = b[n];
+            n = n + (size_t)1;
+            f_1.tag = v_23;
+            if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE)) {
+              memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
+              n = n + sizeof(f_1.aux);
+            }
+          }
+          v_18.fact = f_1;
+          break;
+        }
+        case LOC_FP: {
+          const uint8_t v_20 = b[n];
+          n = n + (size_t)1;
+          v_18.fp_slot = v_20;
           Fact f_1 = {0};
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
@@ -2575,53 +2621,33 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               n = n + sizeof(f_1.aux);
             }
           }
-          v_17.fact = f_1;
-          break;
-        }
-        case LOC_FP: {
-          const uint8_t v_19 = b[n];
-          n = n + (size_t)1;
-          v_17.fp_slot = v_19;
-          Fact f_1 = {0};
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          f_1.kind = v_20;
-          if (f_1.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_21 = b[n];
-            n = n + (size_t)1;
-            f_1.tag = v_21;
-            if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE)) {
-              memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
-              n = n + sizeof(f_1.aux);
-            }
-          }
-          v_17.fact = f_1;
+          v_18.fact = f_1;
           break;
         }
         case LOC_RET: {
-          const uint8_t v_19 = b[n];
-          n = n + (size_t)1;
-          v_17.reg = v_19;
-          Fact f_1 = {0};
           const uint8_t v_20 = b[n];
           n = n + (size_t)1;
-          f_1.kind = v_20;
+          v_18.reg = v_20;
+          Fact f_1 = {0};
+          const uint8_t v_21 = b[n];
+          n = n + (size_t)1;
+          f_1.kind = v_21;
           if (f_1.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_21 = b[n];
+            const uint8_t v_22 = b[n];
             n = n + (size_t)1;
-            f_1.tag = v_21;
+            f_1.tag = v_22;
             if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE)) {
               memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
               n = n + sizeof(f_1.aux);
             }
           }
-          v_17.fact = f_1;
+          v_18.fact = f_1;
           break;
         }
         default: {
         }
       }
-      f->loc[i_1] = v_17;
+      f->loc[i_1] = v_18;
     }
   }
 }
@@ -2630,13 +2656,13 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
   size_t n = 0;
   int8_t canon_reg[11] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
   int next_cid = 0;
-  b[n] = (uint8_t)k->entry;
-  n = n + (size_t)1;
   b[n] = (uint8_t)k->depth;
   n = n + (size_t)1;
   b[n] = (uint8_t)k->idepth;
   n = n + (size_t)1;
   b[n] = (uint8_t)k->bias;
+  n = n + (size_t)1;
+  b[n] = (uint8_t)k->entry;
   n = n + (size_t)1;
   memcpy(b + n, &k->proto, sizeof(k->proto));
   n = n + sizeof(k->proto);
@@ -3066,11 +3092,11 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
     for (int i = 0; i < MAX_VOBJS; i++) {
       if (k->vobjs[i].used != (uint8_t)0) {
         const VObj *vc = (const VObj *)&k->vobjs[i];
-        memcpy(b + n, &vc->proto_id, sizeof(vc->proto_id));
-        n = n + sizeof(vc->proto_id);
-        b[n] = (uint8_t)vc->kind;
-        n = n + (size_t)1;
+        memcpy(b + n, &vc->aux, sizeof(vc->aux));
+        n = n + sizeof(vc->aux);
         b[n] = (uint8_t)vc->n;
+        n = n + (size_t)1;
+        b[n] = (uint8_t)vc->kind;
         n = n + (size_t)1;
         b[n] = (uint8_t)vc->stk;
         n = n + (size_t)1;
@@ -3530,8 +3556,8 @@ static int collect_canon_regs(const JitState *k, int *out_r) {
       cnt = cnt + 1;
     }
   }
-  int knl = ((k->proto != NULL) && ((int)k->proto->nlocals < NLOC)) ? (int)k->proto->nlocals : NLOC;
-  for (int i = 0; i < knl; i++) {
+  int jnl = ((k->proto != NULL) && ((int)k->proto->nlocals < NLOC)) ? (int)k->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     if ((((const VVal *)&k->loc[i])->loc == (uint8_t)LOC_REG) || (((const VVal *)&k->loc[i])->loc == (uint8_t)LOC_VVIEW)) {
       int r = (int)((const VVal *)&k->loc[i])->reg;
       if ((r >= 0) && (r < (int)NREGS) && (seen[r] == (uint8_t)0)) {
@@ -3570,9 +3596,9 @@ static int collect_canon_regs(const JitState *k, int *out_r) {
     }
   }
   for (int i = 0; i < (int)k->idepth; i++) {
-    const IFrame *f = (const IFrame *)&k->istack[i];
-    if ((((const VVal *)&f->clo)->loc == (uint8_t)LOC_REG) || (((const VVal *)&f->clo)->loc == (uint8_t)LOC_VVIEW)) {
-      int r = (int)((const VVal *)&f->clo)->reg;
+    const IFrame *fr = (const IFrame *)&k->istack[i];
+    if ((((const VVal *)&fr->clo)->loc == (uint8_t)LOC_REG) || (((const VVal *)&fr->clo)->loc == (uint8_t)LOC_VVIEW)) {
+      int r = (int)((const VVal *)&fr->clo)->reg;
       if ((r >= 0) && (r < (int)NREGS) && (seen[r] == (uint8_t)0)) {
         seen[r] = (uint8_t)1;
         out_r[cnt] = r;
@@ -3580,8 +3606,8 @@ static int collect_canon_regs(const JitState *k, int *out_r) {
       }
     }
     for (int i_1 = 0; i_1 < 8; i_1++) {
-      if ((((const VVal *)&f->saved[i_1])->loc == (uint8_t)LOC_REG) || (((const VVal *)&f->saved[i_1])->loc == (uint8_t)LOC_VVIEW)) {
-        int r = (int)((const VVal *)&f->saved[i_1])->reg;
+      if ((((const VVal *)&fr->saved[i_1])->loc == (uint8_t)LOC_REG) || (((const VVal *)&fr->saved[i_1])->loc == (uint8_t)LOC_VVIEW)) {
+        int r = (int)((const VVal *)&fr->saved[i_1])->reg;
         if ((r >= 0) && (r < (int)NREGS) && (seen[r] == (uint8_t)0)) {
           seen[r] = (uint8_t)1;
           out_r[cnt] = r;
@@ -3589,10 +3615,10 @@ static int collect_canon_regs(const JitState *k, int *out_r) {
         }
       }
     }
-    int fnl = ((f->proto != NULL) && ((int)f->proto->nlocals < INLOC)) ? (int)f->proto->nlocals : INLOC;
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
     for (int i_1 = 0; i_1 < fnl; i_1++) {
-      if ((((const VVal *)&f->loc[i_1])->loc == (uint8_t)LOC_REG) || (((const VVal *)&f->loc[i_1])->loc == (uint8_t)LOC_VVIEW)) {
-        int r = (int)((const VVal *)&f->loc[i_1])->reg;
+      if ((((const VVal *)&fr->loc[i_1])->loc == (uint8_t)LOC_REG) || (((const VVal *)&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW)) {
+        int r = (int)((const VVal *)&fr->loc[i_1])->reg;
         if ((r >= 0) && (r < (int)NREGS) && (seen[r] == (uint8_t)0)) {
           seen[r] = (uint8_t)1;
           out_r[cnt] = r;
@@ -8528,6 +8554,14 @@ static inline VVal v_vlist(uint32_t vid) {
   return v_vobj(vid, TG_GROW);
 }
 
+static inline VVal v_vtable(uint32_t vid) {
+  return v_vobj(vid, TG_TABLE);
+}
+
+static inline Fact vobj_mat_fact(const VObj *vc) {
+  return (vc->kind == (uint8_t)VK_LIST) ? fk_shape(TG_GROW, (uint32_t)GK_VAL) : (vc->kind == (uint8_t)VK_OBJ) ? fk_shape(TG_TABLE, vc->aux) : fk_clo(vc->aux);
+}
+
 static inline VVal v_reg(int r, Fact f) {
   return (VVal){ .loc = (uint8_t)LOC_REG, .reg = (uint8_t)r, .fp_slot = (uint8_t)0, .flags = (uint8_t)0, ._pad = (uint32_t)0, .fact = f, .kval = (uint64_t)0 };
 }
@@ -8574,7 +8608,8 @@ static void recount_phys(JitState *js) {
   for (int i = 0; i < (int)NREGS; i++) {
     js->phys[i].refs = (uint8_t)0;
   }
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
     if (vval_uses_reg(&js->v[i]) != 0) {
       int r = (int)(&js->v[i])->reg;
       js->phys[r].refs = js->phys[r].refs + (uint8_t)1;
@@ -8584,7 +8619,8 @@ static void recount_phys(JitState *js) {
     int r = (int)(&js->clo)->reg;
     js->phys[r].refs = js->phys[r].refs + (uint8_t)1;
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     if (vval_uses_reg(&js->loc[i]) != 0) {
       int r = (int)(&js->loc[i])->reg;
       js->phys[r].refs = js->phys[r].refs + (uint8_t)1;
@@ -8622,7 +8658,8 @@ static void recount_phys(JitState *js) {
         js->phys[r].refs = js->phys[r].refs + (uint8_t)1;
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (vval_uses_reg(&fr->loc[i_1]) != 0) {
         int r = (int)(&fr->loc[i_1])->reg;
         js->phys[r].refs = js->phys[r].refs + (uint8_t)1;
@@ -8665,6 +8702,17 @@ static void verify_js(JitState *js, const char *where) {
         fprintf(stderr, "verify_js(%s): vobjs[%d].n=%u > MAX_VOBJ_SLOTS\n", where, i, (uint32_t)js->vobjs[i].n);
         exit(3);
       }
+      if ((js->vobjs[i].kind == (uint8_t)VK_OBJ) && ((uint32_t)js->vobjs[i].n != shape_nfields(js->vobjs[i].aux))) {
+        fprintf(stderr, "verify_js(%s): VK_OBJ[%d] n=%u != shape_nfields=%u\n", where, i, (uint32_t)js->vobjs[i].n, shape_nfields(js->vobjs[i].aux));
+        exit(3);
+      }
+      for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
+        VVal *el = &js->vobjs[i].el[i_1];
+        if (((el->loc == (uint8_t)LOC_REG) || (el->loc == (uint8_t)LOC_VVIEW)) && ((int)el->reg >= 8)) {
+          fprintf(stderr, "verify_js(%s): vobjs[%d].el[%d] holds temp reg %u\n", where, i, i_1, (uint32_t)el->reg);
+          exit(3);
+        }
+      }
     }
   }
   if (live_vobj_cnt != js->nvobjs) {
@@ -8672,7 +8720,12 @@ static void verify_js(JitState *js, const char *where) {
     exit(3);
   }
   uint32_t ext = (uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill;
-  for (int i = 0; i < (int)NREGS; i++) {
+  if ((js->entry == (uint8_t)0) && ((uint32_t)js->fp_hwm < ext)) {
+    fprintf(stderr, "verify_js(%s): fp_hwm=%u < extent=%u (%s pc=%u bias=%u nl=%u vspill=%u)\n", where, (uint32_t)js->fp_hwm, ext, js->proto->name, js->pc, (uint32_t)js->bias, (uint32_t)js->proto->nlocals, (uint32_t)js->vspill);
+    exit(3);
+  }
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
     if (vval_uses_reg(&js->v[i]) != 0) {
       int r = (int)(&js->v[i])->reg;
       cnt[r] = cnt[r] + (uint8_t)1;
@@ -8704,7 +8757,8 @@ static void verify_js(JitState *js, const char *where) {
     fprintf(stderr, "verify_js(%s): fp_slot=%u >= extent=%u\n", where, (uint32_t)(&js->clo)->fp_slot, ext);
     exit(3);
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     if (vval_uses_reg(&js->loc[i]) != 0) {
       int r = (int)(&js->loc[i])->reg;
       cnt[r] = cnt[r] + (uint8_t)1;
@@ -8797,7 +8851,8 @@ static void verify_js(JitState *js, const char *where) {
         exit(3);
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (vval_uses_reg(&fr->loc[i_1]) != 0) {
         int r = (int)(&fr->loc[i_1])->reg;
         cnt[r] = cnt[r] + (uint8_t)1;
@@ -8831,43 +8886,90 @@ static void verify_js(JitState *js, const char *where) {
   }
 }
 
-static uint64_t spill_used_mask(JitState *js, int *out_max) {
-  int base = (int)js->bias + (int)js->proto->nlocals;
+static void fp_ensure_init(Ctx *cx, uint32_t upto) {
+  JitState *js = cx->js;
+  if (js->entry != (uint8_t)0) {
+    return;
+  }
+  if ((uint32_t)js->fp_hwm < upto) {
+    Ctx *cp = (Ctx *)cx;
+    if (cp != NULL) {
+      cp->bail = NULL;
+      cp->peek = NULL;
+      cp->peek_fp = NULL;
+      cp->peek_fregs = NULL;
+    }
+    for (uint32_t i = (uint32_t)js->fp_hwm; i < upto; i++) {
+      tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)i), (uint64_t)0, (uint64_t)0, (uint64_t)V_NIL, (uint64_t)0);
+    }
+    js->fp_hwm = (uint8_t)upto;
+  }
+}
+
+static void fp_note_write(Ctx *cx, uint32_t slot) {
+  JitState *js = cx->js;
+  if (js->entry != (uint8_t)0) {
+    return;
+  }
+  if (slot > (uint32_t)js->fp_hwm) {
+    fp_ensure_init(cx, slot);
+  }
+  if (slot == (uint32_t)js->fp_hwm) {
+    js->fp_hwm = (uint8_t)(slot + (uint32_t)1);
+  }
+}
+
+static void fp_clamp_hwm(JitState *js) {
+  if ((js->entry == (uint8_t)0) && (js->proto != NULL) && ((uint32_t)js->fp_hwm > ((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill))) {
+    js->fp_hwm = (uint8_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill);
+  }
+}
+
+static void fp_check_extent(JitState *js, const char *where) {
+  if ((js->entry == (uint8_t)0) && (js->proto != NULL) && ((uint32_t)js->fp_hwm < ((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill))) {
+    fprintf(stderr, "fp_check_extent(%s): fp_hwm=%u < extent=%u (%s pc=%u bias=%u nl=%u vspill=%u)\n", where, (uint32_t)js->fp_hwm, (uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill, js->proto->name, js->pc, (uint32_t)js->bias, (uint32_t)js->proto->nlocals, (uint32_t)js->vspill);
+    exit(3);
+  }
+}
+
+static uint64_t spill_used_mask_from(JitState *js, uint32_t min_slot, int *out_max) {
   int max_sl = -1;
   uint64_t used = (uint64_t)0;
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
     if (((&js->v[i])->loc == (uint8_t)LOC_FP) || ((&js->v[i])->loc == (uint8_t)LOC_VVIEW)) {
-      int sv = (int)(&js->v[i])->fp_slot;
-      if (sv >= base) {
-        if (sv > max_sl) {
-          max_sl = sv;
+      uint32_t sv = (uint32_t)(&js->v[i])->fp_slot;
+      if (sv >= min_slot) {
+        if ((int)sv > max_sl) {
+          max_sl = (int)sv;
         }
-        if ((sv - base) < 64) {
-          used = used | (1ull << (uint32_t)(sv - base));
+        if ((sv - min_slot) < (uint32_t)64) {
+          used = used | (1ull << (sv - min_slot));
         }
       }
     }
   }
   if (((&js->clo)->loc == (uint8_t)LOC_FP) || ((&js->clo)->loc == (uint8_t)LOC_VVIEW)) {
-    int sv = (int)(&js->clo)->fp_slot;
-    if (sv >= base) {
-      if (sv > max_sl) {
-        max_sl = sv;
+    uint32_t sv = (uint32_t)(&js->clo)->fp_slot;
+    if (sv >= min_slot) {
+      if ((int)sv > max_sl) {
+        max_sl = (int)sv;
       }
-      if ((sv - base) < 64) {
-        used = used | (1ull << (uint32_t)(sv - base));
+      if ((sv - min_slot) < (uint32_t)64) {
+        used = used | (1ull << (sv - min_slot));
       }
     }
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     if (((&js->loc[i])->loc == (uint8_t)LOC_FP) || ((&js->loc[i])->loc == (uint8_t)LOC_VVIEW)) {
-      int sv = (int)(&js->loc[i])->fp_slot;
-      if (sv >= base) {
-        if (sv > max_sl) {
-          max_sl = sv;
+      uint32_t sv = (uint32_t)(&js->loc[i])->fp_slot;
+      if (sv >= min_slot) {
+        if ((int)sv > max_sl) {
+          max_sl = (int)sv;
         }
-        if ((sv - base) < 64) {
-          used = used | (1ull << (uint32_t)(sv - base));
+        if ((sv - min_slot) < (uint32_t)64) {
+          used = used | (1ull << (sv - min_slot));
         }
       }
     }
@@ -8875,13 +8977,13 @@ static uint64_t spill_used_mask(JitState *js, int *out_max) {
   if (js->last_nrets >= (int8_t)2) {
     for (int i = 1; i < (int)js->last_nrets; i++) {
       if (((&js->ret[i])->loc == (uint8_t)LOC_FP) || ((&js->ret[i])->loc == (uint8_t)LOC_VVIEW)) {
-        int sv = (int)(&js->ret[i])->fp_slot;
-        if (sv >= base) {
-          if (sv > max_sl) {
-            max_sl = sv;
+        uint32_t sv = (uint32_t)(&js->ret[i])->fp_slot;
+        if (sv >= min_slot) {
+          if ((int)sv > max_sl) {
+            max_sl = (int)sv;
           }
-          if ((sv - base) < 64) {
-            used = used | (1ull << (uint32_t)(sv - base));
+          if ((sv - min_slot) < (uint32_t)64) {
+            used = used | (1ull << (sv - min_slot));
           }
         }
       }
@@ -8892,13 +8994,13 @@ static uint64_t spill_used_mask(JitState *js, int *out_max) {
       if (js->vobjs[i].used != (uint8_t)0) {
         for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
           if (((&js->vobjs[i].el[i_1])->loc == (uint8_t)LOC_FP) || ((&js->vobjs[i].el[i_1])->loc == (uint8_t)LOC_VVIEW)) {
-            int sv = (int)(&js->vobjs[i].el[i_1])->fp_slot;
-            if (sv >= base) {
-              if (sv > max_sl) {
-                max_sl = sv;
+            uint32_t sv = (uint32_t)(&js->vobjs[i].el[i_1])->fp_slot;
+            if (sv >= min_slot) {
+              if ((int)sv > max_sl) {
+                max_sl = (int)sv;
               }
-              if ((sv - base) < 64) {
-                used = used | (1ull << (uint32_t)(sv - base));
+              if ((sv - min_slot) < (uint32_t)64) {
+                used = used | (1ull << (sv - min_slot));
               }
             }
           }
@@ -8909,38 +9011,39 @@ static uint64_t spill_used_mask(JitState *js, int *out_max) {
   for (int i = 0; i < (int)js->idepth; i++) {
     IFrame *fr = &js->istack[i];
     if (((&fr->clo)->loc == (uint8_t)LOC_FP) || ((&fr->clo)->loc == (uint8_t)LOC_VVIEW)) {
-      int sv = (int)(&fr->clo)->fp_slot;
-      if (sv >= base) {
-        if (sv > max_sl) {
-          max_sl = sv;
+      uint32_t sv = (uint32_t)(&fr->clo)->fp_slot;
+      if (sv >= min_slot) {
+        if ((int)sv > max_sl) {
+          max_sl = (int)sv;
         }
-        if ((sv - base) < 64) {
-          used = used | (1ull << (uint32_t)(sv - base));
+        if ((sv - min_slot) < (uint32_t)64) {
+          used = used | (1ull << (sv - min_slot));
         }
       }
     }
     for (int i_1 = 0; i_1 < 8; i_1++) {
       if (((&fr->saved[i_1])->loc == (uint8_t)LOC_FP) || ((&fr->saved[i_1])->loc == (uint8_t)LOC_VVIEW)) {
-        int sv = (int)(&fr->saved[i_1])->fp_slot;
-        if (sv >= base) {
-          if (sv > max_sl) {
-            max_sl = sv;
+        uint32_t sv = (uint32_t)(&fr->saved[i_1])->fp_slot;
+        if (sv >= min_slot) {
+          if ((int)sv > max_sl) {
+            max_sl = (int)sv;
           }
-          if ((sv - base) < 64) {
-            used = used | (1ull << (uint32_t)(sv - base));
+          if ((sv - min_slot) < (uint32_t)64) {
+            used = used | (1ull << (sv - min_slot));
           }
         }
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_FP) || ((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW)) {
-        int sv = (int)(&fr->loc[i_1])->fp_slot;
-        if (sv >= base) {
-          if (sv > max_sl) {
-            max_sl = sv;
+        uint32_t sv = (uint32_t)(&fr->loc[i_1])->fp_slot;
+        if (sv >= min_slot) {
+          if ((int)sv > max_sl) {
+            max_sl = (int)sv;
           }
-          if ((sv - base) < 64) {
-            used = used | (1ull << (uint32_t)(sv - base));
+          if ((sv - min_slot) < (uint32_t)64) {
+            used = used | (1ull << (sv - min_slot));
           }
         }
       }
@@ -8952,68 +9055,94 @@ static uint64_t spill_used_mask(JitState *js, int *out_max) {
   return used;
 }
 
+static uint64_t spill_used_mask(JitState *js, int *out_max) {
+  return spill_used_mask_from(js, (uint32_t)js->bias + (uint32_t)js->proto->nlocals, out_max);
+}
+
+static int find_free_spill_slot(JitState *js, uint32_t min_slot, uint32_t max_excl) {
+  if (max_excl <= min_slot) {
+    return -1;
+  }
+  uint64_t used = spill_used_mask_from(js, min_slot, NULL);
+  for (uint32_t i = min_slot; i < max_excl; i++) {
+    if ((i < (min_slot + (uint32_t)64)) && ((used & (1ull << (i - min_slot))) == (uint64_t)0)) {
+      return (int)i;
+    }
+  }
+  return -1;
+}
+
 static void rewind_spill(JitState *js) {
   if (js->proto != NULL) {
     int base = (int)js->bias + (int)js->proto->nlocals;
     int max_sl = -1;
     (void)spill_used_mask(js, &max_sl);
     js->vspill = (max_sl >= base) ? (uint8_t)(max_sl - base + 1) : (uint8_t)0;
+    fp_clamp_hwm(js);
   }
 }
 
 static uint8_t alloc_spill_slot(JitState *js) {
   uint32_t base = (uint32_t)js->bias + (uint32_t)js->proto->nlocals;
-  uint64_t used = spill_used_mask(js, NULL);
-  uint32_t bslot = (uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill;
-  for (uint32_t i = base; i < ((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill); i++) {
-    if ((i < (base + (uint32_t)64)) && ((used & (1ull << (i - base))) == (uint64_t)0)) {
-      bslot = i;
-      break;
+  uint32_t ext = (uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill;
+  if (js->idepth > (uint8_t)0) {
+    IFrame *cf = &js->istack[(int)js->idepth - 1];
+    uint32_t lo = (uint32_t)cf->bias + (uint32_t)cf->proto->nlocals;
+    if (lo < (uint32_t)js->bias) {
+      int fl = find_free_spill_slot(js, lo, (uint32_t)js->bias);
+      if (fl >= 0) {
+        return (uint8_t)fl;
+      }
     }
   }
-  if (bslot >= (uint32_t)255) {
+  int f = find_free_spill_slot(js, base, ext);
+  if (f >= 0) {
+    return (uint8_t)f;
+  }
+  if (ext >= (uint32_t)255) {
     fatal("spill slot overflow");
   }
-  if (bslot == ((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill)) {
-    js->vspill = js->vspill + (uint8_t)1;
-  }
-  return (uint8_t)bslot;
+  js->vspill = js->vspill + (uint8_t)1;
+  return (uint8_t)ext;
 }
 
 static uint8_t vobj_live_mask(JitState *js) {
   uint8_t m = (uint8_t)0;
-  for (int i = 0; i < (int)NREGS; i++) {
-    if (js->v[i].loc == (uint8_t)LOC_VOBJ) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
+    if ((&js->v[i])->loc == (uint8_t)LOC_VOBJ) {
       m = m | (uint8_t)((uint32_t)1 << (int)(&js->v[i])->reg);
     }
   }
-  if (js->clo.loc == (uint8_t)LOC_VOBJ) {
+  if ((&js->clo)->loc == (uint8_t)LOC_VOBJ) {
     m = m | (uint8_t)((uint32_t)1 << (int)(&js->clo)->reg);
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
-    if (js->loc[i].loc == (uint8_t)LOC_VOBJ) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
+    if ((&js->loc[i])->loc == (uint8_t)LOC_VOBJ) {
       m = m | (uint8_t)((uint32_t)1 << (int)(&js->loc[i])->reg);
     }
   }
   if (js->last_nrets >= (int8_t)2) {
     for (int i = 1; i < (int)js->last_nrets; i++) {
-      if (js->ret[i].loc == (uint8_t)LOC_VOBJ) {
+      if ((&js->ret[i])->loc == (uint8_t)LOC_VOBJ) {
         m = m | (uint8_t)((uint32_t)1 << (int)(&js->ret[i])->reg);
       }
     }
   }
   for (int i = 0; i < (int)js->idepth; i++) {
     IFrame *fr = &js->istack[i];
-    if (fr->clo.loc == (uint8_t)LOC_VOBJ) {
+    if ((&fr->clo)->loc == (uint8_t)LOC_VOBJ) {
       m = m | (uint8_t)((uint32_t)1 << (int)(&fr->clo)->reg);
     }
     for (int i_1 = 0; i_1 < 8; i_1++) {
-      if (fr->saved[i_1].loc == (uint8_t)LOC_VOBJ) {
+      if ((&fr->saved[i_1])->loc == (uint8_t)LOC_VOBJ) {
         m = m | (uint8_t)((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
-      if (fr->loc[i_1].loc == (uint8_t)LOC_VOBJ) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
+      if ((&fr->loc[i_1])->loc == (uint8_t)LOC_VOBJ) {
         m = m | (uint8_t)((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
       }
     }
@@ -9071,8 +9200,9 @@ static void vobj_compact(JitState *js) {
   int8_t map[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
   int orig[8] = {0};
   int nn = 0;
-  for (int i = 0; i < (int)NREGS; i++) {
-    if (js->v[i].loc == (uint8_t)LOC_VOBJ) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
+    if ((&js->v[i])->loc == (uint8_t)LOC_VOBJ) {
       int vid = (int)(&js->v[i])->reg;
       if ((vid >= 0) && (vid < MAX_VOBJS) && (js->vobjs[vid].used != (uint8_t)0) && (map[vid] < (int8_t)0)) {
         map[vid] = (int8_t)nn;
@@ -9081,7 +9211,7 @@ static void vobj_compact(JitState *js) {
       }
     }
   }
-  if (js->clo.loc == (uint8_t)LOC_VOBJ) {
+  if ((&js->clo)->loc == (uint8_t)LOC_VOBJ) {
     int vid = (int)(&js->clo)->reg;
     if ((vid >= 0) && (vid < MAX_VOBJS) && (js->vobjs[vid].used != (uint8_t)0) && (map[vid] < (int8_t)0)) {
       map[vid] = (int8_t)nn;
@@ -9089,8 +9219,9 @@ static void vobj_compact(JitState *js) {
       nn = nn + 1;
     }
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
-    if (js->loc[i].loc == (uint8_t)LOC_VOBJ) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
+    if ((&js->loc[i])->loc == (uint8_t)LOC_VOBJ) {
       int vid = (int)(&js->loc[i])->reg;
       if ((vid >= 0) && (vid < MAX_VOBJS) && (js->vobjs[vid].used != (uint8_t)0) && (map[vid] < (int8_t)0)) {
         map[vid] = (int8_t)nn;
@@ -9101,7 +9232,7 @@ static void vobj_compact(JitState *js) {
   }
   if (js->last_nrets >= (int8_t)2) {
     for (int i = 1; i < (int)js->last_nrets; i++) {
-      if (js->ret[i].loc == (uint8_t)LOC_VOBJ) {
+      if ((&js->ret[i])->loc == (uint8_t)LOC_VOBJ) {
         int vid = (int)(&js->ret[i])->reg;
         if ((vid >= 0) && (vid < MAX_VOBJS) && (js->vobjs[vid].used != (uint8_t)0) && (map[vid] < (int8_t)0)) {
           map[vid] = (int8_t)nn;
@@ -9113,7 +9244,7 @@ static void vobj_compact(JitState *js) {
   }
   for (int i = 0; i < (int)js->idepth; i++) {
     IFrame *fr = &js->istack[i];
-    if (fr->clo.loc == (uint8_t)LOC_VOBJ) {
+    if ((&fr->clo)->loc == (uint8_t)LOC_VOBJ) {
       int vid = (int)(&fr->clo)->reg;
       if ((vid >= 0) && (vid < MAX_VOBJS) && (js->vobjs[vid].used != (uint8_t)0) && (map[vid] < (int8_t)0)) {
         map[vid] = (int8_t)nn;
@@ -9122,7 +9253,7 @@ static void vobj_compact(JitState *js) {
       }
     }
     for (int i_1 = 0; i_1 < 8; i_1++) {
-      if (fr->saved[i_1].loc == (uint8_t)LOC_VOBJ) {
+      if ((&fr->saved[i_1])->loc == (uint8_t)LOC_VOBJ) {
         int vid = (int)(&fr->saved[i_1])->reg;
         if ((vid >= 0) && (vid < MAX_VOBJS) && (js->vobjs[vid].used != (uint8_t)0) && (map[vid] < (int8_t)0)) {
           map[vid] = (int8_t)nn;
@@ -9131,8 +9262,9 @@ static void vobj_compact(JitState *js) {
         }
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
-      if (fr->loc[i_1].loc == (uint8_t)LOC_VOBJ) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
+      if ((&fr->loc[i_1])->loc == (uint8_t)LOC_VOBJ) {
         int vid = (int)(&fr->loc[i_1])->reg;
         if ((vid >= 0) && (vid < MAX_VOBJS) && (js->vobjs[vid].used != (uint8_t)0) && (map[vid] < (int8_t)0)) {
           map[vid] = (int8_t)nn;
@@ -9178,38 +9310,41 @@ static void vobj_compact(JitState *js) {
   }
   memcpy(js->vobjs, nv, sizeof(nv));
   js->nvobjs = (uint8_t)nn;
-  for (int i = 0; i < (int)NREGS; i++) {
-    if (js->v[i].loc == (uint8_t)LOC_VOBJ) {
+  int vlim_1 = (int)NREGS;
+  for (int i = 0; i < vlim_1; i++) {
+    if ((&js->v[i])->loc == (uint8_t)LOC_VOBJ) {
       (&js->v[i])->reg = (uint8_t)map[(&js->v[i])->reg];
     }
   }
-  if (js->clo.loc == (uint8_t)LOC_VOBJ) {
+  if ((&js->clo)->loc == (uint8_t)LOC_VOBJ) {
     (&js->clo)->reg = (uint8_t)map[(&js->clo)->reg];
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
-    if (js->loc[i].loc == (uint8_t)LOC_VOBJ) {
+  int jnl_1 = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl_1; i++) {
+    if ((&js->loc[i])->loc == (uint8_t)LOC_VOBJ) {
       (&js->loc[i])->reg = (uint8_t)map[(&js->loc[i])->reg];
     }
   }
   if (js->last_nrets >= (int8_t)2) {
     for (int i = 1; i < (int)js->last_nrets; i++) {
-      if (js->ret[i].loc == (uint8_t)LOC_VOBJ) {
+      if ((&js->ret[i])->loc == (uint8_t)LOC_VOBJ) {
         (&js->ret[i])->reg = (uint8_t)map[(&js->ret[i])->reg];
       }
     }
   }
   for (int i = 0; i < (int)js->idepth; i++) {
     IFrame *fr = &js->istack[i];
-    if (fr->clo.loc == (uint8_t)LOC_VOBJ) {
+    if ((&fr->clo)->loc == (uint8_t)LOC_VOBJ) {
       (&fr->clo)->reg = (uint8_t)map[(&fr->clo)->reg];
     }
     for (int i_1 = 0; i_1 < 8; i_1++) {
-      if (fr->saved[i_1].loc == (uint8_t)LOC_VOBJ) {
+      if ((&fr->saved[i_1])->loc == (uint8_t)LOC_VOBJ) {
         (&fr->saved[i_1])->reg = (uint8_t)map[(&fr->saved[i_1])->reg];
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
-      if (fr->loc[i_1].loc == (uint8_t)LOC_VOBJ) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
+      if ((&fr->loc[i_1])->loc == (uint8_t)LOC_VOBJ) {
         (&fr->loc[i_1])->reg = (uint8_t)map[(&fr->loc[i_1])->reg];
       }
     }
@@ -9222,7 +9357,8 @@ static void normalize(JitState *js) {
     vval_set(js, &js->v[i], v_dead());
   }
   sweep_vobjs(js);
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
     (&js->v[i])->_pad = (uint32_t)0;
     (&js->v[i])->fact._pad = (uint16_t)0;
     switch ((int)(&js->v[i])->loc) {
@@ -9346,7 +9482,8 @@ static void normalize(JitState *js) {
       (&js->clo)[0] = v_dead();
     }
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     (&js->loc[i])->_pad = (uint32_t)0;
     (&js->loc[i])->fact._pad = (uint16_t)0;
     switch ((int)(&js->loc[i])->loc) {
@@ -9669,7 +9806,8 @@ static void normalize(JitState *js) {
         }
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       (&fr->loc[i_1])->_pad = (uint32_t)0;
       (&fr->loc[i_1])->fact._pad = (uint16_t)0;
       switch ((int)(&fr->loc[i_1])->loc) {
@@ -9777,7 +9915,8 @@ static void materialize_view_reg(Ctx *cx, int p) {
   int found = 0;
   uint32_t aux = (uint32_t)0;
   uint8_t fp_sl = (uint8_t)0;
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
     if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg == p)) {
       found = 1;
       aux = (&js->v[i])->fact.aux;
@@ -9789,7 +9928,8 @@ static void materialize_view_reg(Ctx *cx, int p) {
     aux = (&js->clo)->fact.aux;
     fp_sl = (&js->clo)->fp_slot;
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg == p)) {
       found = 1;
       aux = (&js->loc[i])->fact.aux;
@@ -9832,7 +9972,8 @@ static void materialize_view_reg(Ctx *cx, int p) {
         fp_sl = (&fr->saved[i_1])->fp_slot;
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg == p)) {
         found = 1;
         aux = (&fr->loc[i_1])->fact.aux;
@@ -9854,6 +9995,7 @@ static void materialize_view_reg(Ctx *cx, int p) {
     cp->peek_fp = NULL;
     cp->peek_fregs = NULL;
   }
+  fp_check_extent(js, "tGC");
   uint32_t m = 0;
   for (int i = 0; i < (int)NREGS; i++) {
     if ((js->phys[i].refs > (uint8_t)0) && (js->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -9866,7 +10008,8 @@ static void materialize_view_reg(Ctx *cx, int p) {
       m_1 = m_1 | ((uint32_t)1 << i);
     }
   }
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim_1 = (int)NREGS;
+  for (int i = 0; i < vlim_1; i++) {
     if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
       m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
     }
@@ -9874,7 +10017,8 @@ static void materialize_view_reg(Ctx *cx, int p) {
   if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
     m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl_1 = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl_1; i++) {
     if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
       m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
     }
@@ -9907,17 +10051,20 @@ static void materialize_view_reg(Ctx *cx, int p) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
       }
     }
   }
   tile(UOP_MAT_CVIEW + p, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uintptr_t)cs, (uint64_t)(8ull * (uint64_t)(uint32_t)fp_sl));
+  fp_clamp_hwm(js);
   js->phys[p].rep = (uint8_t)REP_PTR;
   js->phys[p].sloc = (uint8_t)0;
   Fact nf = (jit_nofacts != 0) ? fk_any() : fk_shape(TG_GROW, aux);
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim_2 = (int)NREGS;
+  for (int i = 0; i < vlim_2; i++) {
     if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg == p)) {
       (&js->v[i])->loc = (uint8_t)LOC_REG;
       (&js->v[i])->fp_slot = (uint8_t)0;
@@ -9929,7 +10076,8 @@ static void materialize_view_reg(Ctx *cx, int p) {
     (&js->clo)->fp_slot = (uint8_t)0;
     (&js->clo)->fact = nf;
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl_2 = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl_2; i++) {
     if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg == p)) {
       (&js->loc[i])->loc = (uint8_t)LOC_REG;
       (&js->loc[i])->fp_slot = (uint8_t)0;
@@ -9972,7 +10120,8 @@ static void materialize_view_reg(Ctx *cx, int p) {
         (&fr->saved[i_1])->fact = nf;
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg == p)) {
         (&fr->loc[i_1])->loc = (uint8_t)LOC_REG;
         (&fr->loc[i_1])->fp_slot = (uint8_t)0;
@@ -10012,6 +10161,8 @@ static void spill_reg_to_fp(Ctx *cx, int p) {
   }
   materialize_view_reg(cx, p);
   uint8_t sl = alloc_spill_slot(js);
+  uint32_t s = (uint32_t)(uint32_t)sl;
+  fp_note_write(cx, s);
   Ctx *c_p = (Ctx *)cx;
   Ctx *cp = (Ctx *)c_p;
   if (cp != NULL) {
@@ -10023,22 +10174,23 @@ static void spill_reg_to_fp(Ctx *cx, int p) {
   int f_op = UOP_STORE_FP_F + (int)FHOME[p];
   switch ((int)c_p->js->phys[p].rep) {
     case REP_INT: {
-      tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+      tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
       break;
     }
     case REP_PTR: {
-      tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+      tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
       break;
     }
     case REP_F: {
-      tile(f_op, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+      tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
       break;
     }
     default: {
-      tile(UOP_STORE_FP + p, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+      tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
     }
   }
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
     if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == p)) {
       (&js->v[i])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->v[i])->fact);
     }
@@ -10046,7 +10198,8 @@ static void spill_reg_to_fp(Ctx *cx, int p) {
   if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == p)) {
     (&js->clo)[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->clo)->fact);
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == p)) {
       (&js->loc[i])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->loc[i])->fact);
     }
@@ -10079,7 +10232,8 @@ static void spill_reg_to_fp(Ctx *cx, int p) {
         (&fr->saved[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->saved[i_1])->fact);
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == p)) {
         (&fr->loc[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->loc[i_1])->fact);
       }
@@ -10241,13 +10395,10 @@ static int vpeek_phys(const JitState *js, int b, int want_f, int keep_stk_hi) {
   return pick_free_bank_gpr(js, b, want_f, (uint32_t)0);
 }
 
-static void compact_spills(Ctx *cx, uint32_t floor_ext) {
+static void compact_spills_into(Ctx *cx, uint32_t min_slot, uint32_t floor_ext) {
   JitState *js = cx->js;
   sweep_vobjs(js);
   rewind_spill(js);
-  if (((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill) <= floor_ext) {
-    return;
-  }
   int scratch = -1;
   for (int i = (int)NREGS; i-- > 0; ) {
     if (js->phys[i].refs == (uint8_t)0) {
@@ -10257,21 +10408,23 @@ static void compact_spills(Ctx *cx, uint32_t floor_ext) {
   }
   for (int i = 0; i < 32; i++) {
     int hi_sl = -1;
-    for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+    int vlim = (int)NREGS;
+    for (int i_1 = 0; i_1 < vlim; i_1++) {
       if ((((&js->v[i_1])->loc == (uint8_t)LOC_FP) || ((&js->v[i_1])->loc == (uint8_t)LOC_VVIEW)) && ((uint32_t)(&js->v[i_1])->fp_slot >= floor_ext)) {
-        if ((hi_sl < 0) || ((int)(&js->v[i_1])->fp_slot < hi_sl)) {
+        if ((int)(&js->v[i_1])->fp_slot > hi_sl) {
           hi_sl = (int)(&js->v[i_1])->fp_slot;
         }
       }
     }
     if ((((&js->clo)->loc == (uint8_t)LOC_FP) || ((&js->clo)->loc == (uint8_t)LOC_VVIEW)) && ((uint32_t)(&js->clo)->fp_slot >= floor_ext)) {
-      if ((hi_sl < 0) || ((int)(&js->clo)->fp_slot < hi_sl)) {
+      if ((int)(&js->clo)->fp_slot > hi_sl) {
         hi_sl = (int)(&js->clo)->fp_slot;
       }
     }
-    for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+    int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+    for (int i_1 = 0; i_1 < jnl; i_1++) {
       if ((((&js->loc[i_1])->loc == (uint8_t)LOC_FP) || ((&js->loc[i_1])->loc == (uint8_t)LOC_VVIEW)) && ((uint32_t)(&js->loc[i_1])->fp_slot >= floor_ext)) {
-        if ((hi_sl < 0) || ((int)(&js->loc[i_1])->fp_slot < hi_sl)) {
+        if ((int)(&js->loc[i_1])->fp_slot > hi_sl) {
           hi_sl = (int)(&js->loc[i_1])->fp_slot;
         }
       }
@@ -10279,7 +10432,7 @@ static void compact_spills(Ctx *cx, uint32_t floor_ext) {
     if (js->last_nrets >= (int8_t)2) {
       for (int i_1 = 1; i_1 < (int)js->last_nrets; i_1++) {
         if ((((&js->ret[i_1])->loc == (uint8_t)LOC_FP) || ((&js->ret[i_1])->loc == (uint8_t)LOC_VVIEW)) && ((uint32_t)(&js->ret[i_1])->fp_slot >= floor_ext)) {
-          if ((hi_sl < 0) || ((int)(&js->ret[i_1])->fp_slot < hi_sl)) {
+          if ((int)(&js->ret[i_1])->fp_slot > hi_sl) {
             hi_sl = (int)(&js->ret[i_1])->fp_slot;
           }
         }
@@ -10290,7 +10443,7 @@ static void compact_spills(Ctx *cx, uint32_t floor_ext) {
         if (js->vobjs[i_1].used != (uint8_t)0) {
           for (int i_2 = 0; i_2 < (int)js->vobjs[i_1].n; i_2++) {
             if ((((&js->vobjs[i_1].el[i_2])->loc == (uint8_t)LOC_FP) || ((&js->vobjs[i_1].el[i_2])->loc == (uint8_t)LOC_VVIEW)) && ((uint32_t)(&js->vobjs[i_1].el[i_2])->fp_slot >= floor_ext)) {
-              if ((hi_sl < 0) || ((int)(&js->vobjs[i_1].el[i_2])->fp_slot < hi_sl)) {
+              if ((int)(&js->vobjs[i_1].el[i_2])->fp_slot > hi_sl) {
                 hi_sl = (int)(&js->vobjs[i_1].el[i_2])->fp_slot;
               }
             }
@@ -10301,20 +10454,21 @@ static void compact_spills(Ctx *cx, uint32_t floor_ext) {
     for (int i_1 = 0; i_1 < (int)js->idepth; i_1++) {
       IFrame *fr = &js->istack[i_1];
       if ((((&fr->clo)->loc == (uint8_t)LOC_FP) || ((&fr->clo)->loc == (uint8_t)LOC_VVIEW)) && ((uint32_t)(&fr->clo)->fp_slot >= floor_ext)) {
-        if ((hi_sl < 0) || ((int)(&fr->clo)->fp_slot < hi_sl)) {
+        if ((int)(&fr->clo)->fp_slot > hi_sl) {
           hi_sl = (int)(&fr->clo)->fp_slot;
         }
       }
       for (int i_2 = 0; i_2 < 8; i_2++) {
         if ((((&fr->saved[i_2])->loc == (uint8_t)LOC_FP) || ((&fr->saved[i_2])->loc == (uint8_t)LOC_VVIEW)) && ((uint32_t)(&fr->saved[i_2])->fp_slot >= floor_ext)) {
-          if ((hi_sl < 0) || ((int)(&fr->saved[i_2])->fp_slot < hi_sl)) {
+          if ((int)(&fr->saved[i_2])->fp_slot > hi_sl) {
             hi_sl = (int)(&fr->saved[i_2])->fp_slot;
           }
         }
       }
-      for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_2 = 0; i_2 < fnl; i_2++) {
         if ((((&fr->loc[i_2])->loc == (uint8_t)LOC_FP) || ((&fr->loc[i_2])->loc == (uint8_t)LOC_VVIEW)) && ((uint32_t)(&fr->loc[i_2])->fp_slot >= floor_ext)) {
-          if ((hi_sl < 0) || ((int)(&fr->loc[i_2])->fp_slot < hi_sl)) {
+          if ((int)(&fr->loc[i_2])->fp_slot > hi_sl) {
             hi_sl = (int)(&fr->loc[i_2])->fp_slot;
           }
         }
@@ -10323,10 +10477,11 @@ static void compact_spills(Ctx *cx, uint32_t floor_ext) {
     if (hi_sl < 0) {
       break;
     }
-    uint8_t new_sl = alloc_spill_slot(js);
-    if ((int)new_sl >= hi_sl) {
+    int free_sl = find_free_spill_slot(js, min_slot, (uint32_t)hi_sl);
+    if (free_sl < 0) {
       break;
     }
+    uint8_t new_sl = (uint8_t)free_sl;
     Ctx *cp = (Ctx *)cx;
     if (cp != NULL) {
       cp->bail = NULL;
@@ -10334,17 +10489,20 @@ static void compact_spills(Ctx *cx, uint32_t floor_ext) {
       cp->peek_fp = NULL;
       cp->peek_fregs = NULL;
     }
+    fp_note_write(cx, (uint32_t)new_sl);
     if (scratch >= 0) {
       tile(UOP_LOAD_FP + scratch, (uint64_t)(8ull * (uint64_t)(uint32_t)hi_sl), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
       tile(UOP_STORE_FP + scratch, (uint64_t)(8ull * (uint64_t)(uint32_t)new_sl), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
     } else {
-      uint64_t save_off = 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill);
+      uint32_t sc_slot = ((uint32_t)js->fp_hwm > ((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill)) ? (uint32_t)js->fp_hwm : ((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill);
+      uint64_t save_off = 8ull * (uint64_t)sc_slot;
       tile(UOP_STORE_FP + 10, (uint64_t)save_off, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
       tile(UOP_LOAD_FP + 10, (uint64_t)(8ull * (uint64_t)(uint32_t)hi_sl), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
       tile(UOP_STORE_FP + 10, (uint64_t)(8ull * (uint64_t)(uint32_t)new_sl), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
       tile(UOP_LOAD_FP + 10, (uint64_t)save_off, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
     }
-    for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+    int vlim_1 = (int)NREGS;
+    for (int i_1 = 0; i_1 < vlim_1; i_1++) {
       if ((((&js->v[i_1])->loc == (uint8_t)LOC_FP) || ((&js->v[i_1])->loc == (uint8_t)LOC_VVIEW)) && ((int)(&js->v[i_1])->fp_slot == hi_sl)) {
         (&js->v[i_1])->fp_slot = new_sl;
       }
@@ -10352,7 +10510,8 @@ static void compact_spills(Ctx *cx, uint32_t floor_ext) {
     if ((((&js->clo)->loc == (uint8_t)LOC_FP) || ((&js->clo)->loc == (uint8_t)LOC_VVIEW)) && ((int)(&js->clo)->fp_slot == hi_sl)) {
       (&js->clo)->fp_slot = new_sl;
     }
-    for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+    int jnl_1 = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+    for (int i_1 = 0; i_1 < jnl_1; i_1++) {
       if ((((&js->loc[i_1])->loc == (uint8_t)LOC_FP) || ((&js->loc[i_1])->loc == (uint8_t)LOC_VVIEW)) && ((int)(&js->loc[i_1])->fp_slot == hi_sl)) {
         (&js->loc[i_1])->fp_slot = new_sl;
       }
@@ -10385,7 +10544,8 @@ static void compact_spills(Ctx *cx, uint32_t floor_ext) {
           (&fr->saved[i_2])->fp_slot = new_sl;
         }
       }
-      for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_2 = 0; i_2 < fnl; i_2++) {
         if ((((&fr->loc[i_2])->loc == (uint8_t)LOC_FP) || ((&fr->loc[i_2])->loc == (uint8_t)LOC_VVIEW)) && ((int)(&fr->loc[i_2])->fp_slot == hi_sl)) {
           (&fr->loc[i_2])->fp_slot = new_sl;
         }
@@ -10393,6 +10553,11 @@ static void compact_spills(Ctx *cx, uint32_t floor_ext) {
     }
     rewind_spill(js);
   }
+}
+
+static void compact_spills(Ctx *cx, uint32_t floor_ext) {
+  JitState *js = cx->js;
+  compact_spills_into(cx, (uint32_t)js->bias + (uint32_t)js->proto->nlocals, floor_ext);
 }
 
 static void materialize_const_into_reg(Ctx *cx, int d, Val v, int box, VVal *dst_v) {
@@ -10494,7 +10659,7 @@ static void set_vconst(Ctx *cx, int idx, Val v) {
   materialize_const_into_reg(cx, d, v, 1, &js->v[idx]);
 }
 
-static int vobj_alloc(JitState *js, uint8_t kind, uint16_t pid, uint8_t n, int stk) {
+static int vobj_alloc(JitState *js, uint8_t kind, uint32_t aux, uint8_t n, int stk) {
   if ((jit_nofacts != 0) || (n > (uint8_t)MAX_VOBJ_SLOTS)) {
     return -1;
   }
@@ -10519,7 +10684,7 @@ static int vobj_alloc(JitState *js, uint8_t kind, uint16_t pid, uint8_t n, int s
   }
   VObj *vc = &js->vobjs[id];
   memset(vc, 0, sizeof(VObj));
-  vc->proto_id = pid;
+  vc->aux = aux;
   vc->n = n;
   vc->used = (uint8_t)1;
   vc->kind = kind;
@@ -10527,6 +10692,42 @@ static int vobj_alloc(JitState *js, uint8_t kind, uint16_t pid, uint8_t n, int s
   js->nvobjs = js->nvobjs + (uint8_t)1;
   g_jit.st.vobj_new = g_jit.st.vobj_new + (uint64_t)1;
   return id;
+}
+
+static int vobj_reaches(const JitState *js, int root_vid, int target_vid) {
+  if ((root_vid < 0) || (root_vid >= MAX_VOBJS)) {
+    return 0;
+  }
+  if (root_vid == target_vid) {
+    return 1;
+  }
+  uint8_t m = (uint8_t)((uint32_t)1 << root_vid);
+  int changed = 1;
+  for (int i = 0; i < MAX_VOBJS; i++) {
+    if (changed == 0) {
+      break;
+    }
+    changed = 0;
+    for (int i_1 = 0; i_1 < MAX_VOBJS; i_1++) {
+      if ((((uint32_t)m & ((uint32_t)1 << i_1)) == (uint32_t)0) || (js->vobjs[i_1].used == (uint8_t)0)) {
+        continue;
+      }
+      for (int i_2 = 0; i_2 < (int)js->vobjs[i_1].n; i_2++) {
+        if (js->vobjs[i_1].el[i_2].loc == (uint8_t)LOC_VOBJ) {
+          int cid = (int)js->vobjs[i_1].el[i_2].reg;
+          if (cid == target_vid) {
+            return 1;
+          }
+          uint8_t bit = (uint8_t)((uint32_t)1 << cid);
+          if ((m & bit) == (uint8_t)0) {
+            m = m | bit;
+            changed = 1;
+          }
+        }
+      }
+    }
+  }
+  return 0;
 }
 
 static void box_phys_reg(Ctx *cx, int p) {
@@ -10578,8 +10779,10 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
   if (js->vobjs[id].used == (uint8_t)0) {
     return;
   }
-  int is_list = (int)(js->vobjs[id].kind == (uint8_t)VK_LIST);
-  Fact mf = ((&js->vobjs[id])->kind == (uint8_t)VK_LIST) ? fk_shape(TG_GROW, (uint32_t)GK_VAL) : fk_clo((uint32_t)(&js->vobjs[id])->proto_id);
+  uint8_t kind = js->vobjs[id].kind;
+  int is_list = (int)(kind == (uint8_t)VK_LIST);
+  int is_obj_v = (int)(kind == (uint8_t)VK_OBJ);
+  Fact mf = vobj_mat_fact(&js->vobjs[id]);
   int nupv = (int)js->vobjs[id].n;
   if (is_list != 0) {
     for (int i = 0; i < nupv; i++) {
@@ -10615,6 +10818,7 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
     cp->peek_fregs = NULL;
   }
   if (is_list != 0) {
+    fp_check_extent(js, "tGC");
     uint32_t m = 0;
     for (int i = 0; i < (int)NREGS; i++) {
       if ((js->phys[i].refs > (uint8_t)0) && (js->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -10627,7 +10831,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
         m_1 = m_1 | ((uint32_t)1 << i);
       }
     }
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
       }
@@ -10635,7 +10840,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
     if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
       m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
     }
-    for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+    int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
       }
@@ -10668,77 +10874,154 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
           m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
         }
       }
     }
     tile(UOP_ALLOC_GROW + p, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uint64_t)GK_VAL, (uint64_t)0);
+    fp_clamp_hwm(js);
   } else {
-    Proto *q = g_prog->protos[js->vobjs[id].proto_id];
-    uint8_t sk = js->vobjs[id].stk;
-    int uop = (sk == (uint8_t)1) ? UOP_ALLOC_CLOSURE_S0 : (sk == (uint8_t)2) ? UOP_ALLOC_CLOSURE_S1 : UOP_ALLOC_CLOSURE;
-    uint32_t m = 0;
-    for (int i = 0; i < (int)NREGS; i++) {
-      if ((js->phys[i].refs > (uint8_t)0) && (js->phys[i].rep == (uint8_t)REP_BOX)) {
-        m = m | ((uint32_t)1 << i);
-      }
-    }
-    uint32_t m_1 = 0;
-    for (int i = 0; i < (int)NREGS; i++) {
-      if ((js->phys[i].refs > (uint8_t)0) && (js->phys[i].rep == (uint8_t)REP_PTR)) {
-        m_1 = m_1 | ((uint32_t)1 << i);
-      }
-    }
-    for (int i = 0; i < (int)NREGS; i++) {
-      if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
-        m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
-      }
-    }
-    if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
-      m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
-    }
-    for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
-      if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
-        m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
-      }
-    }
-    if (js->last_nrets >= (int8_t)2) {
-      for (int i = 1; i < (int)js->last_nrets; i++) {
-        if (((&js->ret[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->ret[i])->reg < (int)NREGS)) {
-          m_1 = m_1 & ~((uint32_t)1 << (int)(&js->ret[i])->reg);
+    if (is_obj_v != 0) {
+      uint8_t sk = js->vobjs[id].stk;
+      int uop = (sk == (uint8_t)1) ? UOP_ALLOC_TABLE_S0 : (sk == (uint8_t)2) ? UOP_ALLOC_TABLE_S1 : UOP_ALLOC_TABLE;
+      fp_check_extent(js, "tGC");
+      uint32_t m = 0;
+      for (int i = 0; i < (int)NREGS; i++) {
+        if ((js->phys[i].refs > (uint8_t)0) && (js->phys[i].rep == (uint8_t)REP_BOX)) {
+          m = m | ((uint32_t)1 << i);
         }
       }
-    }
-    if (js->nvobjs != (uint8_t)0) {
-      for (int i = 0; i < MAX_VOBJS; i++) {
-        if (js->vobjs[i].used != (uint8_t)0) {
-          for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
-            if (((&js->vobjs[i].el[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->vobjs[i].el[i_1])->reg < (int)NREGS)) {
-              m_1 = m_1 & ~((uint32_t)1 << (int)(&js->vobjs[i].el[i_1])->reg);
+      uint32_t m_1 = 0;
+      for (int i = 0; i < (int)NREGS; i++) {
+        if ((js->phys[i].refs > (uint8_t)0) && (js->phys[i].rep == (uint8_t)REP_PTR)) {
+          m_1 = m_1 | ((uint32_t)1 << i);
+        }
+      }
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
+        if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
+          m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
+        }
+      }
+      if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
+        m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
+      }
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
+        if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
+          m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
+        }
+      }
+      if (js->last_nrets >= (int8_t)2) {
+        for (int i = 1; i < (int)js->last_nrets; i++) {
+          if (((&js->ret[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->ret[i])->reg < (int)NREGS)) {
+            m_1 = m_1 & ~((uint32_t)1 << (int)(&js->ret[i])->reg);
+          }
+        }
+      }
+      if (js->nvobjs != (uint8_t)0) {
+        for (int i = 0; i < MAX_VOBJS; i++) {
+          if (js->vobjs[i].used != (uint8_t)0) {
+            for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
+              if (((&js->vobjs[i].el[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->vobjs[i].el[i_1])->reg < (int)NREGS)) {
+                m_1 = m_1 & ~((uint32_t)1 << (int)(&js->vobjs[i].el[i_1])->reg);
+              }
             }
           }
         }
       }
-    }
-    for (int i = 0; i < (int)js->idepth; i++) {
-      IFrame *fr = &js->istack[i];
-      if (((&fr->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->clo)->reg < (int)NREGS)) {
-        m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->clo)->reg);
-      }
-      for (int i_1 = 0; i_1 < 8; i_1++) {
-        if (((&fr->saved[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->saved[i_1])->reg < (int)NREGS)) {
-          m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
+      for (int i = 0; i < (int)js->idepth; i++) {
+        IFrame *fr = &js->istack[i];
+        if (((&fr->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->clo)->reg < (int)NREGS)) {
+          m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->clo)->reg);
+        }
+        for (int i_1 = 0; i_1 < 8; i_1++) {
+          if (((&fr->saved[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->saved[i_1])->reg < (int)NREGS)) {
+            m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
+          }
+        }
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
+          if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
+            m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
+          }
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
-        if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
-          m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
+      tile(uop + p, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+      fp_clamp_hwm(js);
+    } else {
+      Proto *q = g_prog->protos[js->vobjs[id].aux];
+      uint8_t sk = js->vobjs[id].stk;
+      int uop = (sk == (uint8_t)1) ? UOP_ALLOC_CLOSURE_S0 : (sk == (uint8_t)2) ? UOP_ALLOC_CLOSURE_S1 : UOP_ALLOC_CLOSURE;
+      fp_check_extent(js, "tGC");
+      uint32_t m = 0;
+      for (int i = 0; i < (int)NREGS; i++) {
+        if ((js->phys[i].refs > (uint8_t)0) && (js->phys[i].rep == (uint8_t)REP_BOX)) {
+          m = m | ((uint32_t)1 << i);
         }
       }
+      uint32_t m_1 = 0;
+      for (int i = 0; i < (int)NREGS; i++) {
+        if ((js->phys[i].refs > (uint8_t)0) && (js->phys[i].rep == (uint8_t)REP_PTR)) {
+          m_1 = m_1 | ((uint32_t)1 << i);
+        }
+      }
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
+        if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
+          m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
+        }
+      }
+      if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
+        m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
+      }
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
+        if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
+          m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
+        }
+      }
+      if (js->last_nrets >= (int8_t)2) {
+        for (int i = 1; i < (int)js->last_nrets; i++) {
+          if (((&js->ret[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->ret[i])->reg < (int)NREGS)) {
+            m_1 = m_1 & ~((uint32_t)1 << (int)(&js->ret[i])->reg);
+          }
+        }
+      }
+      if (js->nvobjs != (uint8_t)0) {
+        for (int i = 0; i < MAX_VOBJS; i++) {
+          if (js->vobjs[i].used != (uint8_t)0) {
+            for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
+              if (((&js->vobjs[i].el[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->vobjs[i].el[i_1])->reg < (int)NREGS)) {
+                m_1 = m_1 & ~((uint32_t)1 << (int)(&js->vobjs[i].el[i_1])->reg);
+              }
+            }
+          }
+        }
+      }
+      for (int i = 0; i < (int)js->idepth; i++) {
+        IFrame *fr = &js->istack[i];
+        if (((&fr->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->clo)->reg < (int)NREGS)) {
+          m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->clo)->reg);
+        }
+        for (int i_1 = 0; i_1 < 8; i_1++) {
+          if (((&fr->saved[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->saved[i_1])->reg < (int)NREGS)) {
+            m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
+          }
+        }
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
+          if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
+            m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
+          }
+        }
+      }
+      tile(uop + p, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uintptr_t)q, (uint64_t)(uint64_t)q->nupv);
+      fp_clamp_hwm(js);
     }
-    tile(uop + p, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uintptr_t)q, (uint64_t)(uint64_t)q->nupv);
   }
   js->phys[p] = (PhysReg){ .rep = (uint8_t)REP_PTR, .refs = (uint8_t)1, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
   g_jit.st.vobj_mat = g_jit.st.vobj_mat + (uint64_t)1;
@@ -10746,6 +11029,7 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
     for (int i = 0; i < nupv; i++) {
       VVal u = js->vobjs[id].el[i];
       if (u.loc == (uint8_t)LOC_CONST) {
+        fp_check_extent(js, "tGC");
         uint32_t m = 0;
         for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
           if ((js->phys[i_1].refs > (uint8_t)0) && (js->phys[i_1].rep == (uint8_t)REP_BOX)) {
@@ -10758,7 +11042,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
             m_1 = m_1 | ((uint32_t)1 << i_1);
           }
         }
-        for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+        int vlim = (int)NREGS;
+        for (int i_1 = 0; i_1 < vlim; i_1++) {
           if (((&js->v[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i_1])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i_1])->reg);
           }
@@ -10766,7 +11051,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
         if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
         }
-        for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+        int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+        for (int i_1 = 0; i_1 < jnl; i_1++) {
           if (((&js->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i_1])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i_1])->reg);
           }
@@ -10799,19 +11085,22 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_2])->reg);
             }
           }
-          for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_2 = 0; i_2 < fnl; i_2++) {
             if (((&fr->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_2])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_2])->reg);
             }
           }
         }
         tile(UOP_GROW_PUSH_VAL_K + p, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)u.kval, (uint64_t)0);
+        fp_clamp_hwm(js);
       } else {
         if (u.loc == (uint8_t)LOC_REG) {
           int r = (int)u.reg;
           if (js->phys[r].rep != (uint8_t)REP_BOX) {
             box_phys_reg(cx, r);
           }
+          fp_check_extent(js, "tGC");
           uint32_t m = 0;
           for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
             if ((js->phys[i_1].refs > (uint8_t)0) && (js->phys[i_1].rep == (uint8_t)REP_BOX)) {
@@ -10824,7 +11113,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
               m_1 = m_1 | ((uint32_t)1 << i_1);
             }
           }
-          for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+          int vlim = (int)NREGS;
+          for (int i_1 = 0; i_1 < vlim; i_1++) {
             if (((&js->v[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i_1])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i_1])->reg);
             }
@@ -10832,7 +11122,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
           if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
           }
-          for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+          int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+          for (int i_1 = 0; i_1 < jnl; i_1++) {
             if (((&js->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i_1])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i_1])->reg);
             }
@@ -10865,15 +11156,18 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_2])->reg);
               }
             }
-            for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_2 = 0; i_2 < fnl; i_2++) {
               if (((&fr->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_2])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_2])->reg);
               }
             }
           }
           tile(UOP_GROW_PUSH_VAL + p * NREGS + r, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+          fp_clamp_hwm(js);
         } else {
           if (u.loc == (uint8_t)LOC_FP) {
+            fp_check_extent(js, "tGC");
             uint32_t m = 0;
             for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
               if ((js->phys[i_1].refs > (uint8_t)0) && (js->phys[i_1].rep == (uint8_t)REP_BOX)) {
@@ -10886,7 +11180,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
                 m_1 = m_1 | ((uint32_t)1 << i_1);
               }
             }
-            for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+            int vlim = (int)NREGS;
+            for (int i_1 = 0; i_1 < vlim; i_1++) {
               if (((&js->v[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i_1])->reg);
               }
@@ -10894,7 +11189,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
             if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
             }
-            for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+            int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+            for (int i_1 = 0; i_1 < jnl; i_1++) {
               if (((&js->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i_1])->reg);
               }
@@ -10927,14 +11223,17 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_2])->reg);
                 }
               }
-              for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+              int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+              for (int i_2 = 0; i_2 < fnl; i_2++) {
                 if (((&fr->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_2])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_2])->reg);
                 }
               }
             }
             tile(UOP_GROW_PUSH_VAL_FP + p, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(8ull * (uint64_t)(uint32_t)u.fp_slot), (uint64_t)0);
+            fp_clamp_hwm(js);
           } else {
+            fp_check_extent(js, "tGC");
             uint32_t m = 0;
             for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
               if ((js->phys[i_1].refs > (uint8_t)0) && (js->phys[i_1].rep == (uint8_t)REP_BOX)) {
@@ -10947,7 +11246,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
                 m_1 = m_1 | ((uint32_t)1 << i_1);
               }
             }
-            for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+            int vlim = (int)NREGS;
+            for (int i_1 = 0; i_1 < vlim; i_1++) {
               if (((&js->v[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i_1])->reg);
               }
@@ -10955,7 +11255,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
             if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
             }
-            for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+            int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+            for (int i_1 = 0; i_1 < jnl; i_1++) {
               if (((&js->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i_1])->reg);
               }
@@ -10988,58 +11289,113 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_2])->reg);
                 }
               }
-              for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+              int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+              for (int i_2 = 0; i_2 < fnl; i_2++) {
                 if (((&fr->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_2])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_2])->reg);
                 }
               }
             }
             tile(UOP_GROW_PUSH_VAL_K + p, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)V_NIL, (uint64_t)0);
+            fp_clamp_hwm(js);
           }
         }
       }
     }
   } else {
-    JitState *js_1 = cx->js;
-    int nupv_1 = (int)js_1->vobjs[id].n;
-    for (int i = 0; i < nupv_1; i++) {
-      VVal u = js_1->vobjs[id].el[i];
-      uint64_t off = (uint64_t)offsetof(ObjClosure, upv) + 8ull * (uint64_t)i;
-      if (u.loc == (uint8_t)LOC_CONST) {
-        if (u.kval != V_NIL) {
-          tile(UOP_SET_FIELD_K + p, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)u.kval, (uint64_t)0);
-        }
-      } else {
-        if (u.loc == (uint8_t)LOC_REG) {
-          Ctx *c_p = (Ctx *)cx;
-          Ctx *cp_1 = (Ctx *)c_p;
-          if (cp_1 != NULL) {
-            cp_1->bail = NULL;
-            cp_1->peek = NULL;
-            cp_1->peek_fp = NULL;
-            cp_1->peek_fregs = NULL;
-          }
-          int f_op = UOP_SET_FIELD_F + p * NFREGS + (int)FHOME[(int)u.reg];
-          switch ((int)c_p->js->phys[(int)u.reg].rep) {
-            case REP_INT: {
-              tile(UOP_SET_FIELD_I + p * NREGS + (int)u.reg, off, 0, 0, 0, 0);
-              break;
-            }
-            case REP_PTR: {
-              tile(UOP_SET_FIELD_P + p * NREGS + (int)u.reg, off, 0, 0, 0, 0);
-              break;
-            }
-            case REP_F: {
-              tile(f_op, off, 0, 0, 0, 0);
-              break;
-            }
-            default: {
-              tile(UOP_SET_FIELD + p * NREGS + (int)u.reg, off, 0, 0, 0, 0);
-            }
+    if (is_obj_v != 0) {
+      uint32_t sh = js->vobjs[id].aux;
+      if (sh != (uint32_t)0) {
+        tile(UOP_SET_SHAPE + p, (uint64_t)(uint64_t)sh, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+      }
+      JitState *js_1 = cx->js;
+      int nsl = (int)js_1->vobjs[id].n;
+      uint64_t bo = (uint64_t)offsetof(ObjTable, slot);
+      for (int i = 0; i < nsl; i++) {
+        VVal u = js_1->vobjs[id].el[i];
+        uint64_t off = bo + 8ull * (uint64_t)i;
+        if (u.loc == (uint8_t)LOC_CONST) {
+          if (u.kval != V_NIL) {
+            tile(UOP_SET_FIELD_K + p, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)u.kval, (uint64_t)0);
           }
         } else {
-          if (u.loc == (uint8_t)LOC_FP) {
-            tile(UOP_COPY_FP_FIELD + p, (uint64_t)off, (uint64_t)(8ull * (uint64_t)(uint32_t)u.fp_slot), (uint64_t)0, (uint64_t)0, (uint64_t)0);
+          if (u.loc == (uint8_t)LOC_REG) {
+            Ctx *c_p = (Ctx *)cx;
+            Ctx *cp_1 = (Ctx *)c_p;
+            if (cp_1 != NULL) {
+              cp_1->bail = NULL;
+              cp_1->peek = NULL;
+              cp_1->peek_fp = NULL;
+              cp_1->peek_fregs = NULL;
+            }
+            int f_op = UOP_SET_FIELD_F + p * NFREGS + (int)FHOME[(int)u.reg];
+            switch ((int)c_p->js->phys[(int)u.reg].rep) {
+              case REP_INT: {
+                tile(UOP_SET_FIELD_I + p * NREGS + (int)u.reg, off, 0, 0, 0, 0);
+                break;
+              }
+              case REP_PTR: {
+                tile(UOP_SET_FIELD_P + p * NREGS + (int)u.reg, off, 0, 0, 0, 0);
+                break;
+              }
+              case REP_F: {
+                tile(f_op, off, 0, 0, 0, 0);
+                break;
+              }
+              default: {
+                tile(UOP_SET_FIELD + p * NREGS + (int)u.reg, off, 0, 0, 0, 0);
+              }
+            }
+          } else {
+            if (u.loc == (uint8_t)LOC_FP) {
+              tile(UOP_COPY_FP_FIELD + p, (uint64_t)off, (uint64_t)(8ull * (uint64_t)(uint32_t)u.fp_slot), (uint64_t)0, (uint64_t)0, (uint64_t)0);
+            }
+          }
+        }
+      }
+    } else {
+      JitState *js_1 = cx->js;
+      int nsl = (int)js_1->vobjs[id].n;
+      uint64_t bo = (uint64_t)offsetof(ObjClosure, upv);
+      for (int i = 0; i < nsl; i++) {
+        VVal u = js_1->vobjs[id].el[i];
+        uint64_t off = bo + 8ull * (uint64_t)i;
+        if (u.loc == (uint8_t)LOC_CONST) {
+          if (u.kval != V_NIL) {
+            tile(UOP_SET_FIELD_K + p, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)u.kval, (uint64_t)0);
+          }
+        } else {
+          if (u.loc == (uint8_t)LOC_REG) {
+            Ctx *c_p = (Ctx *)cx;
+            Ctx *cp_1 = (Ctx *)c_p;
+            if (cp_1 != NULL) {
+              cp_1->bail = NULL;
+              cp_1->peek = NULL;
+              cp_1->peek_fp = NULL;
+              cp_1->peek_fregs = NULL;
+            }
+            int f_op = UOP_SET_FIELD_F + p * NFREGS + (int)FHOME[(int)u.reg];
+            switch ((int)c_p->js->phys[(int)u.reg].rep) {
+              case REP_INT: {
+                tile(UOP_SET_FIELD_I + p * NREGS + (int)u.reg, off, 0, 0, 0, 0);
+                break;
+              }
+              case REP_PTR: {
+                tile(UOP_SET_FIELD_P + p * NREGS + (int)u.reg, off, 0, 0, 0, 0);
+                break;
+              }
+              case REP_F: {
+                tile(f_op, off, 0, 0, 0, 0);
+                break;
+              }
+              default: {
+                tile(UOP_SET_FIELD + p * NREGS + (int)u.reg, off, 0, 0, 0, 0);
+              }
+            }
+          } else {
+            if (u.loc == (uint8_t)LOC_FP) {
+              tile(UOP_COPY_FP_FIELD + p, (uint64_t)off, (uint64_t)(8ull * (uint64_t)(uint32_t)u.fp_slot), (uint64_t)0, (uint64_t)0, (uint64_t)0);
+            }
           }
         }
       }
@@ -11072,6 +11428,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
   }
   for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
     if ((js->loc[i].loc == (uint8_t)LOC_VOBJ) && ((uint32_t)js->loc[i].reg == id)) {
+      uint32_t s = (uint32_t)((uint32_t)js->bias + (uint32_t)i);
+      fp_note_write(cx, s);
       Ctx *c_p = (Ctx *)cx;
       Ctx *cp_1 = (Ctx *)c_p;
       if (cp_1 != NULL) {
@@ -11083,19 +11441,19 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
       int f_op = UOP_STORE_FP_F + (int)FHOME[p];
       switch ((int)c_p->js->phys[p].rep) {
         case REP_INT: {
-          tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)i), 0, 0, 0, 0);
+          tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_PTR: {
-          tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)i), 0, 0, 0, 0);
+          tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_F: {
-          tile(f_op, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)i), 0, 0, 0, 0);
+          tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         default: {
-          tile(UOP_STORE_FP + p, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)i), 0, 0, 0, 0);
+          tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
         }
       }
       vval_set(js, &js->loc[i], v_fp((uint8_t)((uint32_t)js->bias + (uint32_t)i), mf));
@@ -11105,6 +11463,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
   if ((js->clo.loc == (uint8_t)LOC_VOBJ) && ((uint32_t)js->clo.reg == id)) {
     if (mat_sp < 0) {
       mat_sp = (int)alloc_spill_slot(js);
+      uint32_t s = (uint32_t)(uint32_t)mat_sp;
+      fp_note_write(cx, s);
       Ctx *c_p = (Ctx *)cx;
       Ctx *cp_1 = (Ctx *)c_p;
       if (cp_1 != NULL) {
@@ -11116,19 +11476,19 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
       int f_op = UOP_STORE_FP_F + (int)FHOME[p];
       switch ((int)c_p->js->phys[p].rep) {
         case REP_INT: {
-          tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_PTR: {
-          tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_F: {
-          tile(f_op, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+          tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         default: {
-          tile(UOP_STORE_FP + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+          tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
         }
       }
     }
@@ -11139,6 +11499,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
     if ((fr->clo.loc == (uint8_t)LOC_VOBJ) && ((uint32_t)fr->clo.reg == id)) {
       if (mat_sp < 0) {
         mat_sp = (int)alloc_spill_slot(js);
+        uint32_t s = (uint32_t)(uint32_t)mat_sp;
+        fp_note_write(cx, s);
         Ctx *c_p = (Ctx *)cx;
         Ctx *cp_1 = (Ctx *)c_p;
         if (cp_1 != NULL) {
@@ -11150,19 +11512,19 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
         int f_op = UOP_STORE_FP_F + (int)FHOME[p];
         switch ((int)c_p->js->phys[p].rep) {
           case REP_INT: {
-            tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+            tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
             break;
           }
           case REP_PTR: {
-            tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+            tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
             break;
           }
           case REP_F: {
-            tile(f_op, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+            tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
             break;
           }
           default: {
-            tile(UOP_STORE_FP + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+            tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
           }
         }
       }
@@ -11170,6 +11532,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
     }
     for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
       if ((fr->loc[i_1].loc == (uint8_t)LOC_VOBJ) && ((uint32_t)fr->loc[i_1].reg == id)) {
+        uint32_t s = (uint32_t)((uint32_t)fr->bias + (uint32_t)i_1);
+        fp_note_write(cx, s);
         Ctx *c_p = (Ctx *)cx;
         Ctx *cp_1 = (Ctx *)c_p;
         if (cp_1 != NULL) {
@@ -11181,19 +11545,19 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
         int f_op = UOP_STORE_FP_F + (int)FHOME[p];
         switch ((int)c_p->js->phys[p].rep) {
           case REP_INT: {
-            tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)((uint32_t)fr->bias + (uint32_t)i_1), 0, 0, 0, 0);
+            tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
             break;
           }
           case REP_PTR: {
-            tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)((uint32_t)fr->bias + (uint32_t)i_1), 0, 0, 0, 0);
+            tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
             break;
           }
           case REP_F: {
-            tile(f_op, 8ull * (uint64_t)((uint32_t)fr->bias + (uint32_t)i_1), 0, 0, 0, 0);
+            tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
             break;
           }
           default: {
-            tile(UOP_STORE_FP + p, 8ull * (uint64_t)((uint32_t)fr->bias + (uint32_t)i_1), 0, 0, 0, 0);
+            tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
           }
         }
         vval_set(js, &fr->loc[i_1], v_fp((uint8_t)((uint32_t)fr->bias + (uint32_t)i_1), mf));
@@ -11206,6 +11570,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
         } else {
           if (mat_sp < 0) {
             mat_sp = (int)alloc_spill_slot(js);
+            uint32_t s = (uint32_t)(uint32_t)mat_sp;
+            fp_note_write(cx, s);
             Ctx *c_p = (Ctx *)cx;
             Ctx *cp_1 = (Ctx *)c_p;
             if (cp_1 != NULL) {
@@ -11217,19 +11583,19 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
             int f_op = UOP_STORE_FP_F + (int)FHOME[p];
             switch ((int)c_p->js->phys[p].rep) {
               case REP_INT: {
-                tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 break;
               }
               case REP_PTR: {
-                tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 break;
               }
               case REP_F: {
-                tile(f_op, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 break;
               }
               default: {
-                tile(UOP_STORE_FP + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
               }
             }
           }
@@ -11247,6 +11613,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
           } else {
             if (mat_sp < 0) {
               mat_sp = (int)alloc_spill_slot(js);
+              uint32_t s = (uint32_t)(uint32_t)mat_sp;
+              fp_note_write(cx, s);
               Ctx *c_p = (Ctx *)cx;
               Ctx *cp_1 = (Ctx *)c_p;
               if (cp_1 != NULL) {
@@ -11258,19 +11626,19 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
               int f_op = UOP_STORE_FP_F + (int)FHOME[p];
               switch ((int)c_p->js->phys[p].rep) {
                 case REP_INT: {
-                  tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                  tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
                   break;
                 }
                 case REP_PTR: {
-                  tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                  tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
                   break;
                 }
                 case REP_F: {
-                  tile(f_op, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                  tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
                   break;
                 }
                 default: {
-                  tile(UOP_STORE_FP + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                  tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 }
               }
             }
@@ -11288,6 +11656,8 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
         } else {
           if (mat_sp < 0) {
             mat_sp = (int)alloc_spill_slot(js);
+            uint32_t s = (uint32_t)(uint32_t)mat_sp;
+            fp_note_write(cx, s);
             Ctx *c_p = (Ctx *)cx;
             Ctx *cp_1 = (Ctx *)c_p;
             if (cp_1 != NULL) {
@@ -11299,19 +11669,19 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
             int f_op = UOP_STORE_FP_F + (int)FHOME[p];
             switch ((int)c_p->js->phys[p].rep) {
               case REP_INT: {
-                tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 break;
               }
               case REP_PTR: {
-                tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 break;
               }
               case REP_F: {
-                tile(f_op, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 break;
               }
               default: {
-                tile(UOP_STORE_FP + p, 8ull * (uint64_t)(uint32_t)mat_sp, 0, 0, 0, 0);
+                tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
               }
             }
           }
@@ -11393,10 +11763,11 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
         tile(UOP_LOAD_FP_P + p, (uint64_t)(8ull * (uint64_t)(uint32_t)sl), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
         js->phys[p] = (PhysReg){ .rep = (uint8_t)REP_PTR, .refs = (uint8_t)1, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
         JitState *js_1 = cx->js;
-        int nupv = (int)js_1->vobjs[(uint32_t)leaf].n;
-        for (int i_1 = 0; i_1 < nupv; i_1++) {
+        int nsl = (int)js_1->vobjs[(uint32_t)leaf].n;
+        uint64_t bo = (uint64_t)offsetof(ObjClosure, upv);
+        for (int i_1 = 0; i_1 < nsl; i_1++) {
           VVal u = js_1->vobjs[(uint32_t)leaf].el[i_1];
-          uint64_t off = (uint64_t)offsetof(ObjClosure, upv) + 8ull * (uint64_t)i_1;
+          uint64_t off = bo + 8ull * (uint64_t)i_1;
           if (u.loc == (uint8_t)LOC_CONST) {
             if (u.kval != V_NIL) {
               tile(UOP_SET_FIELD_K + p, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)u.kval, (uint64_t)0);
@@ -11477,8 +11848,8 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
       if (pick < 0) {
         fatal("cyclic VObj graph");
       }
-      Fact mf = ((&js->vobjs[pick])->kind == (uint8_t)VK_LIST) ? fk_shape(TG_GROW, (uint32_t)GK_VAL) : fk_clo((uint32_t)(&js->vobjs[pick])->proto_id);
-      Proto *q = g_prog->protos[js->vobjs[pick].proto_id];
+      Fact mf = vobj_mat_fact(&js->vobjs[pick]);
+      Proto *q = g_prog->protos[js->vobjs[pick].aux];
       int p = alloc_bank_gpr(cx, -1, 0, pin_mask);
       Ctx *cp = (Ctx *)cx;
       if (cp != NULL) {
@@ -11487,6 +11858,7 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
         cp->peek_fp = NULL;
         cp->peek_fregs = NULL;
       }
+      fp_check_extent(js, "tGC");
       uint32_t m = 0;
       for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
         if ((js->phys[i_1].refs > (uint8_t)0) && (js->phys[i_1].rep == (uint8_t)REP_BOX)) {
@@ -11499,7 +11871,8 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
           m_1 = m_1 | ((uint32_t)1 << i_1);
         }
       }
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i_1])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i_1])->reg);
         }
@@ -11507,7 +11880,8 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
       if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
       }
-      for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl; i_1++) {
         if (((&js->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i_1])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i_1])->reg);
         }
@@ -11540,18 +11914,22 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_2])->reg);
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_2])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_2])->reg);
           }
         }
       }
       tile(UOP_ALLOC_CLOSURE + p, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uintptr_t)q, (uint64_t)(uint64_t)q->nupv);
+      fp_clamp_hwm(js);
       js->phys[p] = (PhysReg){ .rep = (uint8_t)REP_PTR, .refs = (uint8_t)1, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
       g_jit.st.vobj_mat = g_jit.st.vobj_mat + (uint64_t)1;
       int sl = -1;
       for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
         if ((js->loc[i_1].loc == (uint8_t)LOC_VOBJ) && ((int)js->loc[i_1].reg == pick)) {
+          uint32_t s = (uint32_t)((uint32_t)js->bias + (uint32_t)i_1);
+          fp_note_write(cx, s);
           Ctx *c_p = (Ctx *)cx;
           Ctx *cp_1 = (Ctx *)c_p;
           if (cp_1 != NULL) {
@@ -11563,19 +11941,19 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
           int f_op = UOP_STORE_FP_F + (int)FHOME[p];
           switch ((int)c_p->js->phys[p].rep) {
             case REP_INT: {
-              tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)i_1), 0, 0, 0, 0);
+              tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
               break;
             }
             case REP_PTR: {
-              tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)i_1), 0, 0, 0, 0);
+              tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
               break;
             }
             case REP_F: {
-              tile(f_op, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)i_1), 0, 0, 0, 0);
+              tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
               break;
             }
             default: {
-              tile(UOP_STORE_FP + p, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)i_1), 0, 0, 0, 0);
+              tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
             }
           }
           uint8_t lsl = (uint8_t)((uint32_t)js->bias + (uint32_t)i_1);
@@ -11590,6 +11968,8 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
         for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
           if ((fr->loc[i_2].loc == (uint8_t)LOC_VOBJ) && ((int)fr->loc[i_2].reg == pick)) {
             uint8_t lsl = (uint8_t)((uint32_t)fr->bias + (uint32_t)i_2);
+            uint32_t s = (uint32_t)(uint32_t)lsl;
+            fp_note_write(cx, s);
             Ctx *c_p = (Ctx *)cx;
             Ctx *cp_1 = (Ctx *)c_p;
             if (cp_1 != NULL) {
@@ -11601,19 +11981,19 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
             int f_op = UOP_STORE_FP_F + (int)FHOME[p];
             switch ((int)c_p->js->phys[p].rep) {
               case REP_INT: {
-                tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)(uint32_t)lsl, 0, 0, 0, 0);
+                tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 break;
               }
               case REP_PTR: {
-                tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)(uint32_t)lsl, 0, 0, 0, 0);
+                tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 break;
               }
               case REP_F: {
-                tile(f_op, 8ull * (uint64_t)(uint32_t)lsl, 0, 0, 0, 0);
+                tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
                 break;
               }
               default: {
-                tile(UOP_STORE_FP + p, 8ull * (uint64_t)(uint32_t)lsl, 0, 0, 0, 0);
+                tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
               }
             }
             vval_set(js, &fr->loc[i_2], v_fp(lsl, mf));
@@ -11625,6 +12005,8 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
       }
       if (sl < 0) {
         sl = (int)alloc_spill_slot(js);
+        uint32_t s = (uint32_t)(uint32_t)sl;
+        fp_note_write(cx, s);
         Ctx *c_p = (Ctx *)cx;
         Ctx *cp_1 = (Ctx *)c_p;
         if (cp_1 != NULL) {
@@ -11636,24 +12018,25 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
         int f_op = UOP_STORE_FP_F + (int)FHOME[p];
         switch ((int)c_p->js->phys[p].rep) {
           case REP_INT: {
-            tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+            tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
             break;
           }
           case REP_PTR: {
-            tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+            tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
             break;
           }
           case REP_F: {
-            tile(f_op, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+            tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
             break;
           }
           default: {
-            tile(UOP_STORE_FP + p, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+            tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
           }
         }
       }
       js->phys[p] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim_1 = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim_1; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_VOBJ) && ((int)(&js->v[i_1])->reg == pick)) {
           vval_set(js, &js->v[i_1], v_fp((uint8_t)sl, mf));
         }
@@ -11661,7 +12044,8 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
       if (((&js->clo)->loc == (uint8_t)LOC_VOBJ) && ((int)(&js->clo)->reg == pick)) {
         vval_set(js, &js->clo, v_fp((uint8_t)sl, mf));
       }
-      for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+      int jnl_1 = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl_1; i_1++) {
         if (((&js->loc[i_1])->loc == (uint8_t)LOC_VOBJ) && ((int)(&js->loc[i_1])->reg == pick)) {
           vval_set(js, &js->loc[i_1], v_fp((uint8_t)sl, mf));
         }
@@ -11694,7 +12078,8 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
             vval_set(js, &fr->saved[i_2], v_fp((uint8_t)sl, mf));
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_VOBJ) && ((int)(&fr->loc[i_2])->reg == pick)) {
             vval_set(js, &fr->loc[i_2], v_fp((uint8_t)sl, mf));
           }
@@ -11959,7 +12344,8 @@ static VVal capture_vval(Ctx *cx, int idx) {
   JitState *js = cx->js;
   if (js->v[idx].loc == (uint8_t)LOC_REG) {
     int r = (int)js->v[idx].reg;
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
         (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
       }
@@ -11967,7 +12353,8 @@ static VVal capture_vval(Ctx *cx, int idx) {
     if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
       (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
     }
-    for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+    int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
         (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
       }
@@ -12000,7 +12387,8 @@ static VVal capture_vval(Ctx *cx, int idx) {
           (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
           (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -12024,7 +12412,15 @@ static VVal capture_vval(Ctx *cx, int idx) {
   if (p < 8) {
     return v_reg(p, f);
   }
+  int want_f = (int)((jit_nofacts == 0) && (js->phys[p].rep == (uint8_t)REP_F));
+  int d = pick_free_bank_gpr(js, -1, want_f, (uint32_t)1 << p);
+  if (d >= 0) {
+    copy_phys_reg(cx, d, p);
+    return v_reg(d, f);
+  }
   uint8_t sl = alloc_spill_slot(js);
+  uint32_t s = (uint32_t)(uint32_t)sl;
+  fp_note_write(cx, s);
   Ctx *c_p = (Ctx *)cx;
   Ctx *cp = (Ctx *)c_p;
   if (cp != NULL) {
@@ -12036,19 +12432,19 @@ static VVal capture_vval(Ctx *cx, int idx) {
   int f_op = UOP_STORE_FP_F + (int)FHOME[p];
   switch ((int)c_p->js->phys[p].rep) {
     case REP_INT: {
-      tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+      tile(UOP_STORE_FP_I + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
       break;
     }
     case REP_PTR: {
-      tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+      tile(UOP_STORE_FP_P + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
       break;
     }
     case REP_F: {
-      tile(f_op, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+      tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
       break;
     }
     default: {
-      tile(UOP_STORE_FP + p, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+      tile(UOP_STORE_FP + p, 8ull * (uint64_t)s, 0, 0, 0, 0);
     }
   }
   return v_fp(sl, (jit_nofacts != 0) ? fk_any() : f);
@@ -12175,7 +12571,8 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
   JitState *js = cx->js;
   if (js->v[src_idx].loc == (uint8_t)LOC_REG) {
     int r = (int)js->v[src_idx].reg;
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
         (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
       }
@@ -12183,7 +12580,8 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
     if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
       (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
     }
-    for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+    int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
         (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
       }
@@ -12216,7 +12614,8 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
           (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
           (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -12234,6 +12633,7 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
   }
   VVal sv = js->v[src_idx];
   if ((jit_nofacts == 0) && (sv.loc == (uint8_t)LOC_VOBJ) && (loc_idx < NLOC)) {
+    uint32_t s = (uint32_t)((uint32_t)js->bias + (uint32_t)loc_idx);
     Ctx *cp = (Ctx *)cx;
     if (cp != NULL) {
       cp->bail = NULL;
@@ -12241,7 +12641,8 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
       cp->peek_fp = NULL;
       cp->peek_fregs = NULL;
     }
-    tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)loc_idx)), (uint64_t)0, (uint64_t)0, (uint64_t)V_NIL, (uint64_t)0);
+    fp_note_write(cx, s);
+    tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)s), (uint64_t)0, (uint64_t)0, (uint64_t)V_NIL, (uint64_t)0);
     vval_set(js, &js->loc[loc_idx], sv);
     if (do_pop != 0) {
       js->depth = js->depth - (uint8_t)1;
@@ -12251,6 +12652,7 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
   }
   if (sv.loc == (uint8_t)LOC_CONST) {
     Val kv = sv.kval;
+    uint32_t s = (uint32_t)((uint32_t)js->bias + (uint32_t)loc_idx);
     Ctx *cp = (Ctx *)cx;
     if (cp != NULL) {
       cp->bail = NULL;
@@ -12258,7 +12660,8 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
       cp->peek_fp = NULL;
       cp->peek_fregs = NULL;
     }
-    tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)loc_idx)), (uint64_t)0, (uint64_t)0, (uint64_t)kv, (uint64_t)0);
+    fp_note_write(cx, s);
+    tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)s), (uint64_t)0, (uint64_t)0, (uint64_t)kv, (uint64_t)0);
     if (loc_idx < NLOC) {
       uint8_t sl = (uint8_t)((uint32_t)js->bias + (uint32_t)loc_idx);
       vval_set(js, &js->loc[loc_idx], (jit_nofacts == 0) ? v_const(kv) : v_fp(sl, fk_any()));
@@ -12285,11 +12688,14 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
       cp->peek_fp = NULL;
       cp->peek_fregs = NULL;
     }
+    fp_note_write(cx, (uint32_t)js->bias + (uint32_t)loc_idx);
     tile(UOP_STORE_FP + ps, (uint64_t)(8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)loc_idx)), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
     if (loc_idx < NLOC) {
       vval_set(js, &js->loc[loc_idx], v_vview(255, cur_v.fp_slot, cur_v.fact.aux));
     }
   } else {
+    uint32_t s = (uint32_t)((uint32_t)js->bias + (uint32_t)loc_idx);
+    fp_note_write(cx, s);
     Ctx *c_p = (Ctx *)cx;
     Ctx *cp = (Ctx *)c_p;
     if (cp != NULL) {
@@ -12301,19 +12707,19 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
     int f_op = UOP_STORE_FP_F + (int)FHOME[ps];
     switch ((int)c_p->js->phys[ps].rep) {
       case REP_INT: {
-        tile(UOP_STORE_FP_I + ps, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)loc_idx), 0, 0, 0, 0);
+        tile(UOP_STORE_FP_I + ps, 8ull * (uint64_t)s, 0, 0, 0, 0);
         break;
       }
       case REP_PTR: {
-        tile(UOP_STORE_FP_P + ps, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)loc_idx), 0, 0, 0, 0);
+        tile(UOP_STORE_FP_P + ps, 8ull * (uint64_t)s, 0, 0, 0, 0);
         break;
       }
       case REP_F: {
-        tile(f_op, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)loc_idx), 0, 0, 0, 0);
+        tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
         break;
       }
       default: {
-        tile(UOP_STORE_FP + ps, 8ull * (uint64_t)((uint32_t)js->bias + (uint32_t)loc_idx), 0, 0, 0, 0);
+        tile(UOP_STORE_FP + ps, 8ull * (uint64_t)s, 0, 0, 0, 0);
       }
     }
     if (loc_idx < NLOC) {
@@ -12476,7 +12882,8 @@ static int peek_slot_val(const Ctx *cx, int idx, Val *out_val, int *out_is_ptr) 
 }
 
 static void refine_reg_fact(JitState *js, int r, Fact nf) {
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
     if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
       (&js->v[i])->fact = nf;
     }
@@ -12484,7 +12891,8 @@ static void refine_reg_fact(JitState *js, int r, Fact nf) {
   if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
     (&js->clo)->fact = nf;
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
       (&js->loc[i])->fact = nf;
     }
@@ -12517,7 +12925,8 @@ static void refine_reg_fact(JitState *js, int r, Fact nf) {
         (&fr->saved[i_1])->fact = nf;
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
         (&fr->loc[i_1])->fact = nf;
       }
@@ -12703,8 +13112,8 @@ static int emit_want_aux(Ctx *cx, int idx, uint32_t *out_aux, int tag_const, uin
     out_aux[0] = v.fact.aux;
     return 1;
   }
-  if ((v.loc == (uint8_t)LOC_VOBJ) && ((int)v.fact.tag == tag_const) && (tag_const == TG_GROW)) {
-    out_aux[0] = (uint32_t)GK_VAL;
+  if ((v.loc == (uint8_t)LOC_VOBJ) && ((int)v.fact.tag == tag_const)) {
+    out_aux[0] = (tag_const == TG_GROW) ? (uint32_t)GK_VAL : js->vobjs[(int)v.reg].aux;
     return 1;
   }
   if ((v.loc == (uint8_t)LOC_CONST) && (val_tag(v.kval) == tag_const)) {
@@ -13133,6 +13542,43 @@ static void generalize_backedge_consts(Ctx *cx, uint32_t target) {
       }
     }
   }
+  if (js->nvobjs != (uint8_t)0) {
+    for (int i = 0; i < MAX_VOBJS; i++) {
+      uint8_t vk = js->vobjs[i].kind;
+      if ((js->vobjs[i].used != (uint8_t)0) && ((vk == (uint8_t)VK_OBJ) || (vk == (uint8_t)VK_CLO))) {
+        if ((vk == (uint8_t)VK_OBJ) && (hve_1 != NULL) && (hjs.vobjs[i].used != (uint8_t)0) && (hjs.vobjs[i].kind == (uint8_t)VK_OBJ) && (hjs.vobjs[i].stk == (uint8_t)0) && (js->vobjs[i].stk != (uint8_t)0)) {
+          js->vobjs[i].stk = (uint8_t)0;
+        }
+        int nsl = (int)js->vobjs[i].n;
+        for (int i_1 = 0; i_1 < nsl; i_1++) {
+          if (js->vobjs[i].el[i_1].loc == (uint8_t)LOC_CONST) {
+            Val kv = js->vobjs[i].el[i_1].kval;
+            if ((hve_1 != NULL) && (hjs.vobjs[i].used != (uint8_t)0) && (hjs.vobjs[i].kind == vk) && (hjs.vobjs[i].aux == js->vobjs[i].aux) && (i_1 < (int)hjs.vobjs[i].n) && (hjs.vobjs[i].el[i_1].loc == (uint8_t)LOC_CONST) && (hjs.vobjs[i].el[i_1].kval == kv)) {
+              continue;
+            }
+            int kt = val_tag(kv);
+            int d = pick_free_bank_gpr(js, -1, (int)(kt == TG_DBL), (uint32_t)0);
+            if (d >= 0) {
+              materialize_const_into_reg(cx, d, kv, 0, &js->vobjs[i].el[i_1]);
+            } else {
+              uint8_t sl = alloc_spill_slot(js);
+              uint32_t s = (uint32_t)(uint32_t)sl;
+              Ctx *cp = (Ctx *)cx;
+              if (cp != NULL) {
+                cp->bail = NULL;
+                cp->peek = NULL;
+                cp->peek_fp = NULL;
+                cp->peek_fregs = NULL;
+              }
+              fp_note_write(cx, s);
+              tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)s), (uint64_t)0, (uint64_t)0, (uint64_t)kv, (uint64_t)0);
+              vval_set(js, &js->vobjs[i].el[i_1], v_fp(sl, fact_of_val(kv)));
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 static void canonicalize_loop_header(Ctx *cx, uint32_t target) {
@@ -13510,6 +13956,24 @@ static int taken_backedge_needs_jump(const JitState *kt, uint32_t target) {
     for (int i = 1; i < (int)kt->last_nrets; i++) {
       if (kt->ret[i].loc == (uint8_t)LOC_CONST) {
         return 1;
+      }
+    }
+  }
+  if (kt->nvobjs != (uint8_t)0) {
+    for (int i = 0; i < MAX_VOBJS; i++) {
+      if ((kt->vobjs[i].used != (uint8_t)0) && (kt->vobjs[i].kind == (uint8_t)VK_OBJ)) {
+        if ((hve_1 != NULL) && (hjs.vobjs[i].used != (uint8_t)0) && (hjs.vobjs[i].kind == (uint8_t)VK_OBJ) && (hjs.vobjs[i].stk == (uint8_t)0) && (kt->vobjs[i].stk != (uint8_t)0)) {
+          return 1;
+        }
+        for (int i_1 = 0; i_1 < (int)kt->vobjs[i].n; i_1++) {
+          if (kt->vobjs[i].el[i_1].loc == (uint8_t)LOC_CONST) {
+            Val kv = kt->vobjs[i].el[i_1].kval;
+            if ((hve_1 != NULL) && (hjs.vobjs[i].used != (uint8_t)0) && (hjs.vobjs[i].kind == (uint8_t)VK_OBJ) && (hjs.vobjs[i].aux == kt->vobjs[i].aux) && (i_1 < (int)hjs.vobjs[i].n) && (hjs.vobjs[i].el[i_1].loc == (uint8_t)LOC_CONST) && (hjs.vobjs[i].el[i_1].kval == kv)) {
+              continue;
+            }
+            return 1;
+          }
+        }
       }
     }
   }
@@ -30818,7 +31282,7 @@ static void entry_key(JitState *k, Proto *q, const JitState *from) {
           break;
         }
         case LOC_VOBJ: {
-          res = fk_typed((int)v->fact.tag);
+          res = vobj_mat_fact(&from->vobjs[(int)v->reg]);
           break;
         }
         case LOC_VVIEW: case LOC_REG: case LOC_FP: case LOC_RET: {
@@ -30911,23 +31375,27 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
       res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)0) <= (uint32_t)240);
     } else {
       if (js->idepth < (uint8_t)MAX_INLINE_DEPTH) {
+        int virt = 0;
+        for (int i = 0; i < 8; i++) {
+          if (js->v[i].loc == (uint8_t)LOC_VOBJ) {
+            virt = 1;
+          }
+        }
+        if ((js->depth > (uint8_t)0) && (js->v[REG_T0 + (int)js->depth - 1 - 0].loc == (uint8_t)LOC_VOBJ)) {
+          virt = 1;
+        }
+        uint32_t used = (js->idepth > (uint8_t)0) ? js->proto->ncode : (uint32_t)0;
+        for (int i = 1; i < (int)js->idepth; i++) {
+          used = used + js->istack[i].proto->ncode;
+        }
+        int fits = (int)((q->ncode <= (uint32_t)INLINE_TINY_WORDS) || (virt != 0) || ((used + q->ncode) <= (uint32_t)INLINE_PATH_WORDS));
+        int room = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)0) <= (uint32_t)240);
         int self_n = (int)(js->proto == q);
         for (int i = 0; i < (int)js->idepth; i++) {
           self_n = self_n + (int)(js->istack[i].proto == q);
         }
-        uint8_t *t;
-        if (js->idepth == (uint8_t)0) {
-          t = &js->proto->nver[js->pc];
-        } else {
-          uint64_t h = ((uint64_t)(uintptr_t)js->istack[0].proto ^ ((uint64_t)js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
-          h = (h ^ (uint64_t)(uintptr_t)js->proto ^ ((uint64_t)js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
-          t = &g_jit.iver[h >> (64 - IVER_BITS)];
-        }
-        int nv = (int)t[0];
-        int sh = (int)js->idepth + ((self_n > 0) ? 2 : 0) + (int)(nv >= 4) + (int)(nv >= 16);
-        uint32_t lim = (sh >= 8) ? (uint32_t)0 : ((uint32_t)MAX_INLINE_WORDS >> (uint32_t)sh);
-        if ((self_n < jit_self_inline) && (q->ncode <= lim)) {
-          res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)0) <= (uint32_t)240);
+        if (self_n < jit_self_inline) {
+          res = fits * room;
           if ((res != 0) && ((int)js->proto->nlocals > INLOC)) {
             int hi = ((int)js->proto->nlocals < NLOC) ? (int)js->proto->nlocals : NLOC;
             for (int i = INLOC; i < hi; i++) {
@@ -30944,7 +31412,7 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
   if ((next == (uint32_t)0) || ((int)q->nargs != nargs) || (q->vararg != (uint8_t)0) || (res == 0)) {
     return 0;
   }
-  if (!((ret_depth == (uint8_t)0) || ((ret_depth == (uint8_t)1) && (ret_dst == (int)REG_T0)))) {
+  if (!((ret_depth == (uint8_t)0) || (((ret_depth == (uint8_t)1) || (ret_depth == (uint8_t)255)) && (ret_dst == (int)REG_T0)))) {
     return 0;
   }
   int const_imm = (int)((q->nupv > (uint8_t)0) && (g_prog->upv_immutable != (uint8_t)0));
@@ -30963,7 +31431,8 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
     JitState *js_1 = c->js;
     if (js_1->v[args[i]].loc == (uint8_t)LOC_REG) {
       int r = (int)js_1->v[args[i]].reg;
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim; i_1++) {
         if (((&js_1->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->v[i_1])->reg == r)) {
           (&js_1->v[i_1])->flags = (&js_1->v[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -30971,7 +31440,8 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
       if (((&js_1->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js_1->clo)->reg == r)) {
         (&js_1->clo)->flags = (&js_1->clo)->flags & (uint8_t)~VF_FRESH;
       }
-      for (int i_1 = 0; i_1 < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i_1++) {
+      int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl; i_1++) {
         if (((&js_1->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->loc[i_1])->reg == r)) {
           (&js_1->loc[i_1])->flags = (&js_1->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -31004,7 +31474,8 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
             (&fr->saved[i_2])->flags = (&fr->saved[i_2])->flags & (uint8_t)~VF_FRESH;
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == r)) {
             (&fr->loc[i_2])->flags = (&fr->loc[i_2])->flags & (uint8_t)~VF_FRESH;
           }
@@ -31060,7 +31531,6 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
   f->call_pc = js_1->pc;
   f->proto = P;
   f->bias = js_1->bias;
-  f->vspill = js_1->vspill;
   f->ret_dst = (int8_t)ret_dst;
   f->ret_depth = ret_depth;
   f->tail_hops = (uint8_t)0;
@@ -31099,19 +31569,29 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
     }
   }
   uint32_t base = base_caller;
+  fp_ensure_init(c, base);
   if (need_clo != 0) {
-    uint64_t off = 8ull * (uint64_t)base;
-    Ctx *cp = (Ctx *)c;
-    if (cp != NULL) {
-      cp->bail = NULL;
-      cp->peek = NULL;
-      cp->peek_fp = NULL;
-      cp->peek_fregs = NULL;
-    }
     if (hook != NULL) {
-      tile(UOP_STORE_FP_IMM, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)MKPTR(hook), (uint64_t)0);
+      uint32_t s = (uint32_t)base;
+      Ctx *cp = (Ctx *)c;
+      if (cp != NULL) {
+        cp->bail = NULL;
+        cp->peek = NULL;
+        cp->peek_fp = NULL;
+        cp->peek_fregs = NULL;
+      }
+      fp_note_write(c, s);
+      tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)s), (uint64_t)0, (uint64_t)0, (uint64_t)MKPTR(hook), (uint64_t)0);
     } else {
-      tile((false ? UOP_STORE_FP_P : UOP_STORE_FP) + cr_pin, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+      Ctx *cp = (Ctx *)c;
+      if (cp != NULL) {
+        cp->bail = NULL;
+        cp->peek = NULL;
+        cp->peek_fp = NULL;
+        cp->peek_fregs = NULL;
+      }
+      fp_note_write(c, base);
+      tile((false ? UOP_STORE_FP_P : UOP_STORE_FP) + cr_pin, (uint64_t)(8ull * (uint64_t)base), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
       if ((cr_pin >= 0) && (js_1->phys[cr_pin].refs > (uint8_t)0)) {
         js_1->phys[cr_pin].refs = js_1->phys[cr_pin].refs - (uint8_t)1;
       }
@@ -31126,15 +31606,22 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
   js_1->depth = (uint8_t)0;
   js_1->proto = q;
   js_1->pc = (uint32_t)0;
+  uint64_t pro = (uint64_t)0;
   for (uint32_t i = (uint32_t)0; i < (uint32_t)q->nlocals; i++) {
-    Ctx *cp = (Ctx *)c;
-    if (cp != NULL) {
-      cp->bail = NULL;
-      cp->peek = NULL;
-      cp->peek_fp = NULL;
-      cp->peek_fregs = NULL;
+    uint32_t sl = (uint32_t)js_1->bias + i;
+    int keep = (int)((i < (uint32_t)64) && ((pro & ((uint64_t)1 << (uint64_t)i)) != (uint64_t)0) && (sl < (uint32_t)js_1->fp_hwm));
+    if (keep == 0) {
+      uint32_t s = (uint32_t)sl;
+      Ctx *cp = (Ctx *)c;
+      if (cp != NULL) {
+        cp->bail = NULL;
+        cp->peek = NULL;
+        cp->peek_fp = NULL;
+        cp->peek_fregs = NULL;
+      }
+      fp_note_write(c, s);
+      tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)s), (uint64_t)0, (uint64_t)0, (uint64_t)V_NIL, (uint64_t)0);
     }
-    tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)((uint32_t)js_1->bias + i)), (uint64_t)0, (uint64_t)0, (uint64_t)V_NIL, (uint64_t)0);
   }
   int lim = ((int)(uint32_t)q->nlocals < NLOC) ? (int)(uint32_t)q->nlocals : NLOC;
   for (int i = 0; i < lim; i++) {
@@ -31213,6 +31700,8 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
       return 0;
     }
   }
+  int vobj_id = ((cr >= 0) && (js->v[cr].loc == (uint8_t)LOC_VOBJ)) ? (int)js->v[cr].reg : -1;
+  int curried_self = (int)((is_tail != 0) && (js->idepth == (uint8_t)0) && (js->proto == q) && (vobj_id >= 0) && (is_va == 0) && (jit_nofacts == 0) && (js->vobjs[vobj_id].kind == (uint8_t)VK_CLO));
   int res = 0;
   int tail_f = is_tail;
   int self_tail = (int)((tail_f != 0) && (js->proto == q) && (js->idepth > (uint8_t)0));
@@ -31220,43 +31709,33 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
     if (self_tail != 0) {
       res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nrest) <= (uint32_t)240);
     } else {
-      if ((tail_f != 0) && (js->idepth > (uint8_t)0)) {
-        IFrame *top_f = &js->istack[(int)js->idepth - 1];
-        if (top_f->tail_hops < (uint8_t)MAX_TAIL_HOPS) {
-          uint8_t *t;
-          if (js->idepth == (uint8_t)0) {
-            t = &js->proto->nver[js->pc];
-          } else {
-            uint64_t h = ((uint64_t)(uintptr_t)js->istack[0].proto ^ ((uint64_t)js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
-            h = (h ^ (uint64_t)(uintptr_t)js->proto ^ ((uint64_t)js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
-            t = &g_jit.iver[h >> (64 - IVER_BITS)];
-          }
-          int tnv = (int)t[0];
-          int tsh = (int)js->idepth + (int)(tnv >= 4) + (int)(tnv >= 16);
-          uint32_t tlim = (tsh >= 8) ? (uint32_t)0 : ((uint32_t)MAX_INLINE_WORDS >> (uint32_t)tsh);
-          if (q->ncode <= tlim) {
-            res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nrest) <= (uint32_t)240);
+      if (((tail_f != 0) && (js->idepth > (uint8_t)0)) || ((tail_f == 0) && (js->idepth < (uint8_t)MAX_INLINE_DEPTH))) {
+        int virt = 0;
+        for (int i = 0; i < 8; i++) {
+          if (js->v[i].loc == (uint8_t)LOC_VOBJ) {
+            virt = 1;
           }
         }
-      } else {
-        if ((tail_f == 0) && (js->idepth < (uint8_t)MAX_INLINE_DEPTH)) {
+        if ((js->depth > (uint8_t)0) && (js->v[REG_T0 + (int)js->depth - 1 - 0].loc == (uint8_t)LOC_VOBJ)) {
+          virt = 1;
+        }
+        uint32_t used = (js->idepth > (uint8_t)0) ? js->proto->ncode : (uint32_t)0;
+        for (int i = 1; i < (int)js->idepth; i++) {
+          used = used + js->istack[i].proto->ncode;
+        }
+        int fits = (int)((q->ncode <= (uint32_t)INLINE_TINY_WORDS) || (virt != 0) || ((used + q->ncode) <= (uint32_t)INLINE_PATH_WORDS));
+        int room = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nrest) <= (uint32_t)240);
+        if (tail_f != 0) {
+          if (js->istack[(int)js->idepth - 1].tail_hops < (uint8_t)MAX_TAIL_HOPS) {
+            res = fits * room;
+          }
+        } else {
           int self_n = (int)(js->proto == q);
           for (int i = 0; i < (int)js->idepth; i++) {
             self_n = self_n + (int)(js->istack[i].proto == q);
           }
-          uint8_t *t;
-          if (js->idepth == (uint8_t)0) {
-            t = &js->proto->nver[js->pc];
-          } else {
-            uint64_t h = ((uint64_t)(uintptr_t)js->istack[0].proto ^ ((uint64_t)js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
-            h = (h ^ (uint64_t)(uintptr_t)js->proto ^ ((uint64_t)js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
-            t = &g_jit.iver[h >> (64 - IVER_BITS)];
-          }
-          int nv = (int)t[0];
-          int sh = (int)js->idepth + ((self_n > 0) ? 2 : 0) + (int)(nv >= 4) + (int)(nv >= 16);
-          uint32_t lim = (sh >= 8) ? (uint32_t)0 : ((uint32_t)MAX_INLINE_WORDS >> (uint32_t)sh);
-          if ((self_n < jit_self_inline) && (q->ncode <= lim)) {
-            res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nrest) <= (uint32_t)240);
+          if (self_n < jit_self_inline) {
+            res = fits * room;
             if ((res != 0) && ((int)js->proto->nlocals > INLOC)) {
               int hi = ((int)js->proto->nlocals < NLOC) ? (int)js->proto->nlocals : NLOC;
               for (int i = INLOC; i < hi; i++) {
@@ -31271,10 +31750,9 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
       }
     }
   }
-  if (res == 0) {
+  if ((curried_self == 0) && (res == 0)) {
     return 0;
   }
-  int vobj_id = ((cr >= 0) && (js->v[cr].loc == (uint8_t)LOC_VOBJ)) ? (int)js->v[cr].reg : -1;
   int const_imm = (int)((const_clo != NULL) && (q->nupv > (uint8_t)0) && (g_prog->upv_immutable != (uint8_t)0));
   int need_clo = (int)((q->nupv > (uint8_t)0) && (vobj_id < 0) && (const_imm == 0));
   uint32_t extra_ext = (is_va != 0) ? (uint32_t)17 : (uint32_t)0;
@@ -31292,7 +31770,8 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
     JitState *js_1 = c->js;
     if (js_1->v[self_slot].loc == (uint8_t)LOC_REG) {
       int r = (int)js_1->v[self_slot].reg;
-      for (int i = 0; i < (int)NREGS; i++) {
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
         if (((&js_1->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->v[i])->reg == r)) {
           (&js_1->v[i])->flags = (&js_1->v[i])->flags & (uint8_t)~VF_FRESH;
         }
@@ -31300,7 +31779,8 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
       if (((&js_1->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js_1->clo)->reg == r)) {
         (&js_1->clo)->flags = (&js_1->clo)->flags & (uint8_t)~VF_FRESH;
       }
-      for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+      int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
         if (((&js_1->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->loc[i])->reg == r)) {
           (&js_1->loc[i])->flags = (&js_1->loc[i])->flags & (uint8_t)~VF_FRESH;
         }
@@ -31333,7 +31813,8 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
             (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
           }
         }
-        for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
           if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
             (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
           }
@@ -31379,7 +31860,8 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
   for (int i = 0; i < arg_cnt; i++) {
     if (js->v[i].loc == (uint8_t)LOC_REG) {
       int r = (int)js->v[i].reg;
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i_1])->reg == r)) {
           (&js->v[i_1])->flags = (&js->v[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -31387,7 +31869,8 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
         (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
       }
-      for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl; i_1++) {
         if (((&js->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i_1])->reg == r)) {
           (&js->loc[i_1])->flags = (&js->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -31420,7 +31903,8 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
             (&fr->saved[i_2])->flags = (&fr->saved[i_2])->flags & (uint8_t)~VF_FRESH;
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == r)) {
             (&fr->loc[i_2])->flags = (&fr->loc[i_2])->flags & (uint8_t)~VF_FRESH;
           }
@@ -31432,7 +31916,7 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
   }
   VVal cal_v[8] = {0};
   if (is_va != 0) {
-    int vid = vobj_alloc(js, (uint8_t)VK_LIST, (uint16_t)0, (uint8_t)nrest, 0);
+    int vid = vobj_alloc(js, (uint8_t)VK_LIST, (uint32_t)0, (uint8_t)nrest, 0);
     if (vid < 0) {
       return 0;
     }
@@ -31490,7 +31974,6 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
     f->call_pc = js_1->pc;
     f->proto = P;
     f->bias = js_1->bias;
-    f->vspill = js_1->vspill;
     f->ret_dst = (int8_t)-1;
     f->ret_depth = (uint8_t)0;
     f->tail_hops = (uint8_t)0;
@@ -31531,20 +32014,18 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
   }
   uint32_t base = base_caller;
   if (is_tail != 0) {
-    IFrame *top_f = &js_1->istack[(int)js_1->idepth - 1];
-    uint32_t min_b = (uint32_t)top_f->bias + (uint32_t)top_f->proto->nlocals + (uint32_t)top_f->vspill;
-    if (js_1->proto != q) {
-      top_f->tail_hops = top_f->tail_hops + (uint8_t)1;
+    uint32_t min_b = (uint32_t)0;
+    if (js_1->idepth > (uint8_t)0) {
+      IFrame *top_f = &js_1->istack[(int)js_1->idepth - 1];
+      min_b = (uint32_t)top_f->bias + (uint32_t)top_f->proto->nlocals;
+      if (js_1->proto != q) {
+        top_f->tail_hops = top_f->tail_hops + (uint8_t)1;
+      }
     }
-    js_1->bias = (uint8_t)min_b;
-    js_1->proto = q;
-    js_1->vspill = (uint8_t)0;
-    rewind_spill(js_1);
-    if (((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill) > (min_b + (uint32_t)q->nlocals)) {
-      compact_spills(c, min_b);
-    }
+    compact_spills_into(c, min_b, min_b);
     base = min_b;
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if ((((&js_1->v[i])->loc == (uint8_t)LOC_FP) || ((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW)) && (((uint32_t)(&js_1->v[i])->fp_slot + (uint32_t)1) > base)) {
         base = (uint32_t)(&js_1->v[i])->fp_slot + (uint32_t)1;
       }
@@ -31552,7 +32033,8 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
     if ((((&js_1->clo)->loc == (uint8_t)LOC_FP) || ((&js_1->clo)->loc == (uint8_t)LOC_VVIEW)) && (((uint32_t)(&js_1->clo)->fp_slot + (uint32_t)1) > base)) {
       base = (uint32_t)(&js_1->clo)->fp_slot + (uint32_t)1;
     }
-    for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+    int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if ((((&js_1->loc[i])->loc == (uint8_t)LOC_FP) || ((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW)) && (((uint32_t)(&js_1->loc[i])->fp_slot + (uint32_t)1) > base)) {
         base = (uint32_t)(&js_1->loc[i])->fp_slot + (uint32_t)1;
       }
@@ -31585,26 +32067,37 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
           base = (uint32_t)(&fr->saved[i_1])->fp_slot + (uint32_t)1;
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if ((((&fr->loc[i_1])->loc == (uint8_t)LOC_FP) || ((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW)) && (((uint32_t)(&fr->loc[i_1])->fp_slot + (uint32_t)1) > base)) {
           base = (uint32_t)(&fr->loc[i_1])->fp_slot + (uint32_t)1;
         }
       }
     }
   }
+  fp_ensure_init(c, base);
   if (need_clo != 0) {
-    uint64_t off = 8ull * (uint64_t)base;
-    Ctx *cp = (Ctx *)c;
-    if (cp != NULL) {
-      cp->bail = NULL;
-      cp->peek = NULL;
-      cp->peek_fp = NULL;
-      cp->peek_fregs = NULL;
-    }
     if (const_clo != NULL) {
-      tile(UOP_STORE_FP_IMM, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)MKPTR(const_clo), (uint64_t)0);
+      uint32_t s = (uint32_t)base;
+      Ctx *cp = (Ctx *)c;
+      if (cp != NULL) {
+        cp->bail = NULL;
+        cp->peek = NULL;
+        cp->peek_fp = NULL;
+        cp->peek_fregs = NULL;
+      }
+      fp_note_write(c, s);
+      tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)s), (uint64_t)0, (uint64_t)0, (uint64_t)MKPTR(const_clo), (uint64_t)0);
     } else {
-      tile(((clo_is_ptr != 0) ? UOP_STORE_FP_P : UOP_STORE_FP) + cr_pin, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+      Ctx *cp = (Ctx *)c;
+      if (cp != NULL) {
+        cp->bail = NULL;
+        cp->peek = NULL;
+        cp->peek_fp = NULL;
+        cp->peek_fregs = NULL;
+      }
+      fp_note_write(c, base);
+      tile(((clo_is_ptr != 0) ? UOP_STORE_FP_P : UOP_STORE_FP) + cr_pin, (uint64_t)(8ull * (uint64_t)base), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
       if ((cr_pin >= 0) && (js_1->phys[cr_pin].refs > (uint8_t)0)) {
         js_1->phys[cr_pin].refs = js_1->phys[cr_pin].refs - (uint8_t)1;
       }
@@ -31619,15 +32112,33 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
   js_1->depth = (uint8_t)0;
   js_1->proto = q;
   js_1->pc = (uint32_t)0;
-  for (uint32_t i = (uint32_t)0; i < (uint32_t)q->nlocals; i++) {
-    Ctx *cp = (Ctx *)c;
-    if (cp != NULL) {
-      cp->bail = NULL;
-      cp->peek = NULL;
-      cp->peek_fp = NULL;
-      cp->peek_fregs = NULL;
+  uint64_t pro = (uint64_t)0;
+  if (is_tail != 0) {
+    uint32_t ppc = (uint32_t)0;
+    while ((ppc < q->ncode) && ((ppc == (uint32_t)0) || (q->leader[ppc] == (uint8_t)0))) {
+      Ins pin = bc_decode(q->code, ppc);
+      if (((int)bc_info[pin.op].cls != CLS_STL) || (pin.a < (int32_t)0) || (pin.a >= (int32_t)64)) {
+        break;
+      }
+      pro = pro | ((uint64_t)1 << (uint64_t)pin.a);
+      ppc = ppc + (uint32_t)pin.len;
     }
-    tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)((uint32_t)js_1->bias + i)), (uint64_t)0, (uint64_t)0, (uint64_t)V_NIL, (uint64_t)0);
+  }
+  for (uint32_t i = (uint32_t)0; i < (uint32_t)q->nlocals; i++) {
+    uint32_t sl = (uint32_t)js_1->bias + i;
+    int keep = (int)((i < (uint32_t)64) && ((pro & ((uint64_t)1 << (uint64_t)i)) != (uint64_t)0) && (sl < (uint32_t)js_1->fp_hwm));
+    if (keep == 0) {
+      uint32_t s = (uint32_t)sl;
+      Ctx *cp = (Ctx *)c;
+      if (cp != NULL) {
+        cp->bail = NULL;
+        cp->peek = NULL;
+        cp->peek_fp = NULL;
+        cp->peek_fregs = NULL;
+      }
+      fp_note_write(c, s);
+      tile(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)s), (uint64_t)0, (uint64_t)0, (uint64_t)V_NIL, (uint64_t)0);
+    }
   }
   int lim = ((int)(uint32_t)q->nlocals < NLOC) ? (int)(uint32_t)q->nlocals : NLOC;
   for (int i = 0; i < lim; i++) {
@@ -31692,7 +32203,6 @@ static void inline_ret(Ctx *cx, int is_pass, int nr) {
   int rdst = (int)f->ret_dst;
   uint8_t rdep = f->ret_depth;
   uint8_t rlive = f->proto->ret_live[f->ret_pc];
-  uint8_t caller_vspill = f->vspill;
   if (is_pass == 0) {
     if (js->last_nrets >= (int8_t)2) {
       for (int i = 1; i < (int)js->last_nrets; i++) {
@@ -31742,7 +32252,8 @@ static void inline_ret(Ctx *cx, int is_pass, int nr) {
   }
   if (js->v[0].loc == (uint8_t)LOC_REG) {
     int r = (int)js->v[0].reg;
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
         (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
       }
@@ -31750,7 +32261,8 @@ static void inline_ret(Ctx *cx, int is_pass, int nr) {
     if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
       (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
     }
-    for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+    int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
         (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
       }
@@ -31783,7 +32295,8 @@ static void inline_ret(Ctx *cx, int is_pass, int nr) {
           (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
           (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -31828,23 +32341,119 @@ static void inline_ret(Ctx *cx, int is_pass, int nr) {
     vval_set(js, &f->loc[i], v_dead());
   }
   js->idepth = js->idepth - (uint8_t)1;
+  rewind_spill(js);
   if (rdst >= 0) {
     if (rdep == (uint8_t)0) {
       vval_set(js, &js->v[REG_T0], v_dead());
       js->depth = (uint8_t)0;
     } else {
-      if (jit_nofacts != 0) {
-        int r = to_box(cx, (int)REG_T0, (uint32_t)0);
-        vval_set(js, &js->v[REG_T0], v_reg(r, fk_any()));
+      if (rdep == (uint8_t)255) {
+        if ((jit_nofacts == 0) && (js->v[REG_T0].loc == (uint8_t)LOC_CONST)) {
+          set_vconst(cx, (int)REG_T0, MKBOOL((int)!IS_FALSY(js->v[REG_T0].kval)));
+        } else {
+          const VVal *v = (const VVal *)&js->v[(int)REG_T0];
+          int res = 0;
+          switch ((int)v->loc) {
+            case LOC_CONST: {
+              res = val_tag(v->kval);
+              break;
+            }
+            case LOC_VOBJ: {
+              res = (int)v->fact.tag;
+              break;
+            }
+            case LOC_VVIEW: {
+              res = TG_GROW;
+              break;
+            }
+            case LOC_REG: case LOC_FP: case LOC_RET: {
+              res = (v->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v->fact.tag;
+              break;
+            }
+            default: {
+            }
+          }
+          if ((jit_nofacts == 0) && (res == TG_BOOL)) {
+          } else {
+            const VVal *v_1 = (const VVal *)&js->v[(int)REG_T0];
+            int res_1 = 0;
+            switch ((int)v_1->loc) {
+              case LOC_CONST: {
+                res_1 = val_tag(v_1->kval);
+                break;
+              }
+              case LOC_VOBJ: {
+                res_1 = (int)v_1->fact.tag;
+                break;
+              }
+              case LOC_VVIEW: {
+                res_1 = TG_GROW;
+                break;
+              }
+              case LOC_REG: case LOC_FP: case LOC_RET: {
+                res_1 = (v_1->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v_1->fact.tag;
+                break;
+              }
+              default: {
+              }
+            }
+            if ((jit_nofacts == 0) && (res_1 > 0)) {
+              const VVal *v_2 = (const VVal *)&js->v[(int)REG_T0];
+              int res_2 = 0;
+              switch ((int)v_2->loc) {
+                case LOC_CONST: {
+                  res_2 = val_tag(v_2->kval);
+                  break;
+                }
+                case LOC_VOBJ: {
+                  res_2 = (int)v_2->fact.tag;
+                  break;
+                }
+                case LOC_VVIEW: {
+                  res_2 = TG_GROW;
+                  break;
+                }
+                case LOC_REG: case LOC_FP: case LOC_RET: {
+                  res_2 = (v_2->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v_2->fact.tag;
+                  break;
+                }
+                default: {
+                }
+              }
+              set_vconst(cx, (int)REG_T0, MKBOOL((int)(res_2 != TG_NIL)));
+            } else {
+              int ra = to_box(cx, (int)REG_T0, (uint32_t)0);
+              int dst = (int)REG_T0;
+              tile(UOP_NOT_R + dst * NREGS + ra, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+              tile(UOP_NOT_R + dst * NREGS + dst, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+              Ctx *cp = (Ctx *)cx;
+              if (cp != NULL) {
+                cp->bail = NULL;
+                cp->peek = NULL;
+                cp->peek_fp = NULL;
+                cp->peek_fregs = NULL;
+              }
+              vval_set(js, &js->v[REG_T0], v_dead());
+              js->phys[dst].rep = (uint8_t)REP_BOX;
+              js->phys[dst].sloc = (uint8_t)0;
+              vval_set(js, &js->v[REG_T0], v_reg(dst, (jit_nofacts != 0) ? fk_any() : fk_typed(TG_BOOL)));
+            }
+          }
+        }
+      } else {
+        if (jit_nofacts != 0) {
+          int r = to_box(cx, (int)REG_T0, (uint32_t)0);
+          vval_set(js, &js->v[REG_T0], v_reg(r, fk_any()));
+        }
       }
-      js->depth = rdep;
+      js->depth = (uint8_t)1;
     }
   } else {
     load_vval(cx, 0, js->v[REG_T0]);
     vval_set(js, &js->v[REG_T0], v_dead());
     js->depth = (uint8_t)0;
   }
-  compact_spills(cx, (uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)caller_vspill);
+  compact_spills(cx, (uint32_t)js->bias + (uint32_t)js->proto->nlocals);
   for (int i = 0; i < (int)NREGS; i++) {
     js->phys[i].sloc = (uint8_t)0;
   }
@@ -31885,6 +32494,8 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
     }
     uint8_t sl = (uint8_t)next_sl;
     next_sl = next_sl + (uint32_t)1;
+    uint32_t s = (uint32_t)(uint32_t)sl;
+    fp_note_write(cx, s);
     Ctx *c_p = (Ctx *)cx;
     Ctx *cp = (Ctx *)c_p;
     if (cp != NULL) {
@@ -31896,22 +32507,23 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
     int f_op = UOP_STORE_FP_F + (int)FHOME[0];
     switch ((int)c_p->js->phys[0].rep) {
       case REP_INT: {
-        tile(UOP_STORE_FP_I + 0, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+        tile(UOP_STORE_FP_I + 0, 8ull * (uint64_t)s, 0, 0, 0, 0);
         break;
       }
       case REP_PTR: {
-        tile(UOP_STORE_FP_P + 0, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+        tile(UOP_STORE_FP_P + 0, 8ull * (uint64_t)s, 0, 0, 0, 0);
         break;
       }
       case REP_F: {
-        tile(f_op, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+        tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
         break;
       }
       default: {
-        tile(UOP_STORE_FP + 0, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+        tile(UOP_STORE_FP + 0, 8ull * (uint64_t)s, 0, 0, 0, 0);
       }
     }
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == 0)) {
         (&js->v[i])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->v[i])->fact);
       }
@@ -31919,7 +32531,8 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
     if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == 0)) {
       (&js->clo)[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->clo)->fact);
     }
-    for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+    int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == 0)) {
         (&js->loc[i])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->loc[i])->fact);
       }
@@ -31952,7 +32565,8 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
           (&fr->saved[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->saved[i_1])->fact);
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == 0)) {
           (&fr->loc[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->loc[i_1])->fact);
         }
@@ -31974,6 +32588,8 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
       }
       uint8_t sl = (uint8_t)next_sl;
       next_sl = next_sl + (uint32_t)1;
+      uint32_t s = (uint32_t)(uint32_t)sl;
+      fp_note_write(cx, s);
       Ctx *c_p = (Ctx *)cx;
       Ctx *cp = (Ctx *)c_p;
       if (cp != NULL) {
@@ -31985,22 +32601,23 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
       int f_op = UOP_STORE_FP_F + (int)FHOME[i];
       switch ((int)c_p->js->phys[i].rep) {
         case REP_INT: {
-          tile(UOP_STORE_FP_I + i, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_I + i, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_PTR: {
-          tile(UOP_STORE_FP_P + i, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_P + i, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_F: {
-          tile(f_op, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         default: {
-          tile(UOP_STORE_FP + i, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP + i, 8ull * (uint64_t)s, 0, 0, 0, 0);
         }
       }
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i_1])->reg == i)) {
           (&js->v[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->v[i_1])->fact);
         }
@@ -32008,7 +32625,8 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == i)) {
         (&js->clo)[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->clo)->fact);
       }
-      for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl; i_1++) {
         if (((&js->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i_1])->reg == i)) {
           (&js->loc[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->loc[i_1])->fact);
         }
@@ -32041,7 +32659,8 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
             (&fr->saved[i_2])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->saved[i_2])->fact);
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == i)) {
             (&fr->loc[i_2])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->loc[i_2])->fact);
           }
@@ -32069,7 +32688,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
     }
     if (js->v[i].loc == (uint8_t)LOC_REG) {
       int r = (int)js->v[i].reg;
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i_1])->reg == r)) {
           (&js->v[i_1])->flags = (&js->v[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -32077,7 +32697,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
         (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
       }
-      for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl; i_1++) {
         if (((&js->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i_1])->reg == r)) {
           (&js->loc[i_1])->flags = (&js->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -32110,7 +32731,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
             (&fr->saved[i_2])->flags = (&fr->saved[i_2])->flags & (uint8_t)~VF_FRESH;
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == r)) {
             (&fr->loc[i_2])->flags = (&fr->loc[i_2])->flags & (uint8_t)~VF_FRESH;
           }
@@ -32129,7 +32751,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
     }
     if (js->v[cr_slot].loc == (uint8_t)LOC_REG) {
       int r = (int)js->v[cr_slot].reg;
-      for (int i = 0; i < (int)NREGS; i++) {
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
         if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
           (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
         }
@@ -32137,7 +32760,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
         (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
       }
-      for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
         if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
           (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
         }
@@ -32170,7 +32794,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
             (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
           }
         }
-        for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
           if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
             (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
           }
@@ -32209,6 +32834,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       }
       uint8_t sl = (uint8_t)next_sl;
       next_sl = next_sl + (uint32_t)1;
+      uint32_t s = (uint32_t)(uint32_t)sl;
+      fp_note_write(cx, s);
       Ctx *c_p = (Ctx *)cx;
       Ctx *cp = (Ctx *)c_p;
       if (cp != NULL) {
@@ -32220,22 +32847,23 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       int f_op = UOP_STORE_FP_F + (int)FHOME[0];
       switch ((int)c_p->js->phys[0].rep) {
         case REP_INT: {
-          tile(UOP_STORE_FP_I + 0, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_I + 0, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_PTR: {
-          tile(UOP_STORE_FP_P + 0, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_P + 0, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_F: {
-          tile(f_op, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         default: {
-          tile(UOP_STORE_FP + 0, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP + 0, 8ull * (uint64_t)s, 0, 0, 0, 0);
         }
       }
-      for (int i = 0; i < (int)NREGS; i++) {
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
         if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == 0)) {
           (&js->v[i])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->v[i])->fact);
         }
@@ -32243,7 +32871,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == 0)) {
         (&js->clo)[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->clo)->fact);
       }
-      for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
         if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == 0)) {
           (&js->loc[i])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->loc[i])->fact);
         }
@@ -32276,7 +32905,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
             (&fr->saved[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->saved[i_1])->fact);
           }
         }
-        for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
           if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == 0)) {
             (&fr->loc[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->loc[i_1])->fact);
           }
@@ -32292,6 +32922,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       }
       uint8_t sl = (uint8_t)next_sl;
       next_sl = next_sl + (uint32_t)1;
+      uint32_t s = (uint32_t)(uint32_t)sl;
+      fp_note_write(cx, s);
       Ctx *c_p = (Ctx *)cx;
       Ctx *cp = (Ctx *)c_p;
       if (cp != NULL) {
@@ -32303,22 +32935,23 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       int f_op = UOP_STORE_FP_F + (int)FHOME[i];
       switch ((int)c_p->js->phys[i].rep) {
         case REP_INT: {
-          tile(UOP_STORE_FP_I + i, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_I + i, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_PTR: {
-          tile(UOP_STORE_FP_P + i, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_P + i, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_F: {
-          tile(f_op, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         default: {
-          tile(UOP_STORE_FP + i, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP + i, 8ull * (uint64_t)s, 0, 0, 0, 0);
         }
       }
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i_1])->reg == i)) {
           (&js->v[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->v[i_1])->fact);
         }
@@ -32326,7 +32959,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == i)) {
         (&js->clo)[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->clo)->fact);
       }
-      for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl; i_1++) {
         if (((&js->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i_1])->reg == i)) {
           (&js->loc[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->loc[i_1])->fact);
         }
@@ -32359,7 +32993,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
             (&fr->saved[i_2])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->saved[i_2])->fact);
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == i)) {
             (&fr->loc[i_2])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->loc[i_2])->fact);
           }
@@ -32375,6 +33010,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       }
       uint8_t sl = (uint8_t)next_sl;
       next_sl = next_sl + (uint32_t)1;
+      uint32_t s = (uint32_t)(uint32_t)sl;
+      fp_note_write(cx, s);
       Ctx *c_p = (Ctx *)cx;
       Ctx *cp = (Ctx *)c_p;
       if (cp != NULL) {
@@ -32386,22 +33023,23 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       int f_op = UOP_STORE_FP_F + (int)FHOME[(int)REG_T0];
       switch ((int)c_p->js->phys[(int)REG_T0].rep) {
         case REP_INT: {
-          tile(UOP_STORE_FP_I + (int)REG_T0, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_I + (int)REG_T0, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_PTR: {
-          tile(UOP_STORE_FP_P + (int)REG_T0, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP_P + (int)REG_T0, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         case REP_F: {
-          tile(f_op, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(f_op, 8ull * (uint64_t)s, 0, 0, 0, 0);
           break;
         }
         default: {
-          tile(UOP_STORE_FP + (int)REG_T0, 8ull * (uint64_t)(uint32_t)sl, 0, 0, 0, 0);
+          tile(UOP_STORE_FP + (int)REG_T0, 8ull * (uint64_t)s, 0, 0, 0, 0);
         }
       }
-      for (int i = 0; i < (int)NREGS; i++) {
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
         if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == (int)REG_T0)) {
           (&js->v[i])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->v[i])->fact);
         }
@@ -32409,7 +33047,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == (int)REG_T0)) {
         (&js->clo)[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->clo)->fact);
       }
-      for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
         if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == (int)REG_T0)) {
           (&js->loc[i])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&js->loc[i])->fact);
         }
@@ -32442,7 +33081,8 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot) {
             (&fr->saved[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->saved[i_1])->fact);
           }
         }
-        for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
           if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == (int)REG_T0)) {
             (&fr->loc[i_1])[0] = v_fp(sl, (jit_nofacts != 0) ? fk_any() : (&fr->loc[i_1])->fact);
           }
@@ -32549,7 +33189,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       }
       if (js->v[i].loc == (uint8_t)LOC_REG) {
         int r = (int)js->v[i].reg;
-        for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+        int vlim = (int)NREGS;
+        for (int i_1 = 0; i_1 < vlim; i_1++) {
           if (((&js->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i_1])->reg == r)) {
             (&js->v[i_1])->flags = (&js->v[i_1])->flags & (uint8_t)~VF_FRESH;
           }
@@ -32557,7 +33198,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
         if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
           (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
         }
-        for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+        int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+        for (int i_1 = 0; i_1 < jnl; i_1++) {
           if (((&js->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i_1])->reg == r)) {
             (&js->loc[i_1])->flags = (&js->loc[i_1])->flags & (uint8_t)~VF_FRESH;
           }
@@ -32590,7 +33232,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
               (&fr->saved[i_2])->flags = (&fr->saved[i_2])->flags & (uint8_t)~VF_FRESH;
             }
           }
-          for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_2 = 0; i_2 < fnl; i_2++) {
             if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == r)) {
               (&fr->loc[i_2])->flags = (&fr->loc[i_2])->flags & (uint8_t)~VF_FRESH;
             }
@@ -32670,7 +33313,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
     JitState *js_1 = c->js;
     int hit = (int)(js_1->nksh > (uint8_t)0);
     if (hit == 0) {
-      for (int i = 0; i < (int)NREGS; i++) {
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
         if (((int)(&js_1->v[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->v[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->v[i])->fact.tag == TG_GROW) && ((((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
           hit = 1;
         }
@@ -32678,7 +33322,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       if (((int)(&js_1->clo)->fact.kind == FK_SHAPE) && !(((int)(&js_1->clo)->fact.tag == TG_ACTOR) || (((int)(&js_1->clo)->fact.tag == TG_GROW) && ((((&js_1->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
         hit = 1;
       }
-      for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+      int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
         if (((int)(&js_1->loc[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->loc[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->loc[i])->fact.tag == TG_GROW) && ((((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
           hit = 1;
         }
@@ -32711,7 +33356,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
             hit = 1;
           }
         }
-        for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
           if (((int)(&fr->loc[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->loc[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->loc[i_1])->fact.tag == TG_GROW) && ((((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
             hit = 1;
           }
@@ -32720,6 +33366,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
     }
     int save_ep = (int)((is_tail == 0) && (jit_nofacts == 0) && ((int)q->shape_pure == 0) && (hit != 0) && (((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill + (uint32_t)1) < (uint32_t)255));
     uint32_t ep_slot = (uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill;
+    fp_check_extent(js_1, "postcall");
     if (save_ep != 0) {
       Ctx *cp = (Ctx *)c;
       if (cp != NULL) {
@@ -32802,6 +33449,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       }
     }
     ubuf_flush();
+    fp_clamp_hwm(js_1);
     if (tail_inl != 0) {
       ubuf_flush();
       g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -32926,6 +33574,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
           }
         }
       }
+      compact_spills(c, (uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals);
       JitState rk;
       ret_key(&rk, c->js, next);
       VEntry *ve = vlookup_entry(&rk);
@@ -33008,7 +33657,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       if ((vid < 0) || (((uint32_t)rest_vobj & ((uint32_t)1 << vid)) != (uint32_t)0) || (ok == 0)) {
         continue;
       }
-      if ((js->vobjs[vid].kind == (uint8_t)VK_LIST) && (vobj_sole_use_for_call(js, vid, after, next, real_tail, is_tail, (int)arg_uses[vid]) == 0)) {
+      if (((js->vobjs[vid].kind == (uint8_t)VK_LIST) || (js->vobjs[vid].kind == (uint8_t)VK_OBJ)) && (vobj_sole_use_for_call(js, vid, after, next, real_tail, is_tail, (int)arg_uses[vid]) == 0)) {
         continue;
       }
       int nslots = (int)js->vobjs[vid].n;
@@ -33084,7 +33733,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
   for (int i = 0; i < (int)NREGS; i++) {
     if (js->v[i].loc == (uint8_t)LOC_REG) {
       int r = (int)js->v[i].reg;
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i_1])->reg == r)) {
           (&js->v[i_1])->flags = (&js->v[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -33092,7 +33742,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
         (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
       }
-      for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl; i_1++) {
         if (((&js->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i_1])->reg == r)) {
           (&js->loc[i_1])->flags = (&js->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -33125,7 +33776,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
             (&fr->saved[i_2])->flags = (&fr->saved[i_2])->flags & (uint8_t)~VF_FRESH;
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == r)) {
             (&fr->loc[i_2])->flags = (&fr->loc[i_2])->flags & (uint8_t)~VF_FRESH;
           }
@@ -33169,7 +33821,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
           VObj *ev = &ek.vobjs[eid];
           memset(ev, 0, sizeof(VObj));
           ev->kind = sv->kind;
-          ev->proto_id = sv->proto_id;
+          ev->aux = sv->aux;
           ev->n = sv->n;
           ev->stk = sv->stk;
           ev->used = (uint8_t)1;
@@ -33185,7 +33837,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
           }
         }
         int eid_1 = eid;
-        vval_set(&ek, &ek.v[i], (js->vobjs[arg_vid[i]].kind == (uint8_t)VK_LIST) ? v_vlist((uint32_t)eid_1) : v_vclo((uint32_t)eid_1));
+        uint8_t ek_k = js->vobjs[arg_vid[i]].kind;
+        vval_set(&ek, &ek.v[i], (ek_k == (uint8_t)VK_LIST) ? v_vlist((uint32_t)eid_1) : (ek_k == (uint8_t)VK_OBJ) ? v_vtable((uint32_t)eid_1) : v_vclo((uint32_t)eid_1));
       }
     }
     if (clo_vid >= 0) {
@@ -33198,7 +33851,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
         VObj *ev = &ek.vobjs[eid];
         memset(ev, 0, sizeof(VObj));
         ev->kind = sv->kind;
-        ev->proto_id = sv->proto_id;
+        ev->aux = sv->aux;
         ev->n = sv->n;
         ev->stk = sv->stk;
         ev->used = (uint8_t)1;
@@ -33349,7 +34002,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
   JitState *js_1 = c->js;
   int hit = (int)(js_1->nksh > (uint8_t)0);
   if (hit == 0) {
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if (((int)(&js_1->v[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->v[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->v[i])->fact.tag == TG_GROW) && ((((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
         hit = 1;
       }
@@ -33357,7 +34011,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
     if (((int)(&js_1->clo)->fact.kind == FK_SHAPE) && !(((int)(&js_1->clo)->fact.tag == TG_ACTOR) || (((int)(&js_1->clo)->fact.tag == TG_GROW) && ((((&js_1->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
       hit = 1;
     }
-    for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+    int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if (((int)(&js_1->loc[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->loc[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->loc[i])->fact.tag == TG_GROW) && ((((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
         hit = 1;
       }
@@ -33390,7 +34045,8 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
           hit = 1;
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if (((int)(&fr->loc[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->loc[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->loc[i_1])->fact.tag == TG_GROW) && ((((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
           hit = 1;
         }
@@ -33399,6 +34055,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
   }
   int save_ep = (int)((is_tail == 0) && (jit_nofacts == 0) && ((int)q->shape_pure == 0) && (hit != 0) && (((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill + (uint32_t)1) < (uint32_t)255));
   uint32_t ep_slot = (uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill;
+  fp_check_extent(js_1, "postcall");
   if (save_ep != 0) {
     Ctx *cp = (Ctx *)c;
     if (cp != NULL) {
@@ -33504,6 +34161,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
     }
   }
   ubuf_flush();
+  fp_clamp_hwm(js_1);
   if (tail_inl != 0) {
     ubuf_flush();
     g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -33628,6 +34286,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
         }
       }
     }
+    compact_spills(c, (uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals);
     JitState rk;
     ret_key(&rk, c->js, next);
     VEntry *ve_1 = vlookup_entry(&rk);
@@ -33703,7 +34362,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
         m_1 = m_1 | ((uint32_t)1 << i);
       }
     }
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
       }
@@ -33711,7 +34371,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
     }
-    for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+    int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
       }
@@ -33744,7 +34405,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
         }
@@ -33763,7 +34425,9 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
       cp->peek_fp = NULL;
       cp->peek_fregs = NULL;
     }
+    fp_check_extent(js_1, "call_meta_dyn");
     tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+    fp_clamp_hwm(js_1);
     if (tail_inl != 0) {
       ubuf_flush();
       g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -33830,7 +34494,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     }
     if (js->v[i].loc == (uint8_t)LOC_REG) {
       int r = (int)js->v[i].reg;
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i_1])->reg == r)) {
           (&js->v[i_1])->flags = (&js->v[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -33838,7 +34503,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
         (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
       }
-      for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl; i_1++) {
         if (((&js->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i_1])->reg == r)) {
           (&js->loc[i_1])->flags = (&js->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -33871,7 +34537,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
             (&fr->saved[i_2])->flags = (&fr->saved[i_2])->flags & (uint8_t)~VF_FRESH;
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == r)) {
             (&fr->loc[i_2])->flags = (&fr->loc[i_2])->flags & (uint8_t)~VF_FRESH;
           }
@@ -33889,7 +34556,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
   }
   if (js->v[top].loc == (uint8_t)LOC_REG) {
     int r = (int)js->v[top].reg;
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
         (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
       }
@@ -33897,7 +34565,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
       (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
     }
-    for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+    int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
         (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
       }
@@ -33930,7 +34599,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
           (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
           (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -34129,7 +34799,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
   uint32_t ext_now = (uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill;
   int hit = (int)(js->nksh > (uint8_t)0);
   if (hit == 0) {
-    for (int i = 0; i < (int)NREGS; i++) {
+    int vlim = (int)NREGS;
+    for (int i = 0; i < vlim; i++) {
       if (((int)(&js->v[i])->fact.kind == FK_SHAPE) && !(((int)(&js->v[i])->fact.tag == TG_ACTOR) || (((int)(&js->v[i])->fact.tag == TG_GROW) && ((((&js->v[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->v[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
         hit = 1;
       }
@@ -34137,7 +34808,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     if (((int)(&js->clo)->fact.kind == FK_SHAPE) && !(((int)(&js->clo)->fact.tag == TG_ACTOR) || (((int)(&js->clo)->fact.tag == TG_GROW) && ((((&js->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
       hit = 1;
     }
-    for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+    int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+    for (int i = 0; i < jnl; i++) {
       if (((int)(&js->loc[i])->fact.kind == FK_SHAPE) && !(((int)(&js->loc[i])->fact.tag == TG_ACTOR) || (((int)(&js->loc[i])->fact.tag == TG_GROW) && ((((&js->loc[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->loc[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
         hit = 1;
       }
@@ -34170,7 +34842,8 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
           hit = 1;
         }
       }
-      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_1 = 0; i_1 < fnl; i_1++) {
         if (((int)(&fr->loc[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->loc[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->loc[i_1])->fact.tag == TG_GROW) && ((((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) {
           hit = 1;
         }
@@ -34450,7 +35123,9 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     }
     vval_set(js, &js->v[REG_T0], v_dead());
   }
+  fp_check_extent(js, "call_dyn");
   tile(UOP_CALL_DYN + (int)REG_T0, (uint64_t)(8ull * (uint64_t)(ext_now + (uint32_t)save_ep)), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+  fp_clamp_hwm(js);
   if (g_jit.unbuf > 0) {
     g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = new_stub(SK_ERR_STACK, js);
   } else {
@@ -34735,7 +35410,8 @@ static int try_emit_ffi_actor(Ctx *cx, ObjActor *act, int nargs, uint32_t next, 
     }
     if (js->v[i].loc == (uint8_t)LOC_REG) {
       int r = (int)js->v[i].reg;
-      for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+      int vlim = (int)NREGS;
+      for (int i_1 = 0; i_1 < vlim; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i_1])->reg == r)) {
           (&js->v[i_1])->flags = (&js->v[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -34743,7 +35419,8 @@ static int try_emit_ffi_actor(Ctx *cx, ObjActor *act, int nargs, uint32_t next, 
       if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
         (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
       }
-      for (int i_1 = 0; i_1 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_1++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_1 = 0; i_1 < jnl; i_1++) {
         if (((&js->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i_1])->reg == r)) {
           (&js->loc[i_1])->flags = (&js->loc[i_1])->flags & (uint8_t)~VF_FRESH;
         }
@@ -34776,7 +35453,8 @@ static int try_emit_ffi_actor(Ctx *cx, ObjActor *act, int nargs, uint32_t next, 
             (&fr->saved[i_2])->flags = (&fr->saved[i_2])->flags & (uint8_t)~VF_FRESH;
           }
         }
-        for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_2 = 0; i_2 < fnl; i_2++) {
           if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == r)) {
             (&fr->loc[i_2])->flags = (&fr->loc[i_2])->flags & (uint8_t)~VF_FRESH;
           }
@@ -35296,6 +35974,65 @@ static int string_cmp(Ctx *cx, int p, int dst_slot, int a, int b, int pop_from) 
   return 1;
 }
 
+static int nilcmp_needs_hook(Ctx *cx, int p, int idx, int t, uint32_t pin) {
+  if ((idx < 0) || ((t != TG_TABLE) && (t != TG_GROW))) {
+    return 0;
+  }
+  JitState *js = cx->js;
+  ObjTable *m = NULL;
+  if (t == TG_TABLE) {
+    if (js->v[idx].loc == (uint8_t)LOC_CONST) {
+      m = shape_meta(((ObjHeader *)AS_PTR(js->v[idx].kval))->aux);
+    } else {
+      uint32_t sh = (uint32_t)0;
+      int ws = emit_want_aux(cx, idx, &sh, TG_TABLE, pin);
+      if (ws == 0) {
+        return -1;
+      }
+      if (ws != 1) {
+        return 1;
+      }
+      m = shape_meta(sh);
+    }
+  } else {
+    uint32_t g = (uint32_t)0;
+    int wg = emit_want_aux(cx, idx, &g, TG_GROW, pin);
+    if (wg == 0) {
+      return -1;
+    }
+    if (wg != 1) {
+      return 1;
+    }
+    m = ((g & (uint32_t)255) == (uint32_t)GK_CARRAY) ? (ObjTable *)NULL : class_meta(g >> 8);
+  }
+  if (m == NULL) {
+    return 0;
+  }
+  ObjClosure *hook = NULL;
+  int res = 0;
+  if (m != NULL) {
+    uint32_t ms = m->h.aux;
+    guard_shape_k(cx, m, ms);
+    int idx_1 = shape_find(ms, sym_of_prim(p));
+    if (idx_1 >= 0) {
+      res = -1;
+      Val hv = 0;
+      if ((shape_field_const(ms, idx_1, &hv) != 0) && (val_tag(hv) == TG_CLOSURE)) {
+        (&hook)[0] = (ObjClosure *)AS_PTR(hv);
+        res = 1;
+      }
+    }
+  }
+  int found = res;
+  if ((found == 1) && ((hook->proto->cfunc == str_at_eq) || (hook->proto->cfunc == str_at_ne))) {
+    return 0;
+  }
+  if (found != 0) {
+    return 1;
+  }
+  return (int)((p == PRIM_NE) && (shape_find(m->h.aux, (uint32_t)SYM_AT_EQ) >= 0));
+}
+
 static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
   int dst_slot = (int)pd.dst;
   int pop_from = (int)pd.pop_from;
@@ -35328,7 +36065,7 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
       }
     }
   }
-  int skip_eq_fold = (int)((eq_ne != 0) && aconst0 && bconst0 && (av0 != V_NIL) && (bv != V_NIL) && (av0 != V_TRUE) && (av0 != V_FALSE) && (bv != V_TRUE) && (bv != V_FALSE) && ((res != 0) || (res_1 != 0)));
+  int skip_eq_fold = (int)((eq_ne != 0) && aconst0 && bconst0 && ((res != 0) || (res_1 != 0)));
   Val r = (uint64_t)0;
   if ((jit_nofacts == 0) && (aconst0 != 0) && (bconst0 != 0) && (skip_eq_fold == 0)) {
     int folded = 0;
@@ -35376,8 +36113,67 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
     set_vconst(cx, dst_slot, MKBOOL((p == PRIM_EQ) ? eq : (int)(eq == 0)));
     return;
   }
-  int eq_meta_ok = (int)((eq_ne == 0) || ((t != TG_NIL) && (tb != TG_NIL) && (t != TG_BOOL) && (tb != TG_BOOL)));
-  int check_meta = (int)((jit_nofacts == 0) && ((t == TG_TABLE) || (tb == TG_TABLE)) && (eq_meta_ok != 0));
+  if ((jit_nofacts == 0) && (eq_ne != 0) && (t == TG_TABLE) && (tb == TG_TABLE) && (b >= 0) && ((js->v[a].loc == (uint8_t)LOC_VOBJ) || (js->v[b].loc == (uint8_t)LOC_VOBJ))) {
+    ObjTable *ma0 = NULL;
+    ObjTable *mb0 = NULL;
+    int i_1 = b;
+    JitState *js_1 = cx->js;
+    int ok = 1;
+    (&ma0)[0] = (ObjTable *)NULL;
+    if (t == TG_TABLE) {
+      if (js_1->v[a].loc == (uint8_t)LOC_CONST) {
+        (&ma0)[0] = shape_meta(((ObjHeader *)AS_PTR(js_1->v[a].kval))->aux);
+      } else {
+        uint32_t sh = (uint32_t)0;
+        int ws = emit_want_aux(cx, a, &sh, TG_TABLE, ((i_1 >= 0) && (vval_uses_reg(&js->v[i_1]) != 0)) ? ((uint32_t)1 << (int)js->v[i_1].reg) : (uint32_t)0);
+        if (ws == 0) {
+          ok = 0;
+        } else {
+          if (ws == 1) {
+            (&ma0)[0] = shape_meta(sh);
+          }
+        }
+      }
+    }
+    if (ok == 0) {
+      return;
+    }
+    int i_2 = a;
+    JitState *js_2 = cx->js;
+    int ok_1 = 1;
+    (&mb0)[0] = (ObjTable *)NULL;
+    if (tb == TG_TABLE) {
+      if (js_2->v[b].loc == (uint8_t)LOC_CONST) {
+        (&mb0)[0] = shape_meta(((ObjHeader *)AS_PTR(js_2->v[b].kval))->aux);
+      } else {
+        uint32_t sh = (uint32_t)0;
+        int ws = emit_want_aux(cx, b, &sh, TG_TABLE, ((i_2 >= 0) && (vval_uses_reg(&js->v[i_2]) != 0)) ? ((uint32_t)1 << (int)js->v[i_2].reg) : (uint32_t)0);
+        if (ws == 0) {
+          ok_1 = 0;
+        } else {
+          if (ws == 1) {
+            (&mb0)[0] = shape_meta(sh);
+          }
+        }
+      }
+    }
+    if (ok_1 == 0) {
+      return;
+    }
+    if ((ma0 == NULL) && (mb0 == NULL)) {
+      int eq = (int)((js->v[a].loc == (uint8_t)LOC_VOBJ) && (js->v[b].loc == (uint8_t)LOC_VOBJ) && (js->v[a].reg == js->v[b].reg));
+      JitState *js_3 = cx->js;
+      int cur_top = (int)REG_T0 + (int)js_3->depth;
+      for (int i_3 = pop_from; i_3 < cur_top; i_3++) {
+        js_3->depth = js_3->depth - (uint8_t)1;
+        vval_set(js_3, &js_3->v[(int)REG_T0 + (int)js_3->depth], v_dead());
+      }
+      set_vconst(cx, dst_slot, MKBOOL((p == PRIM_EQ) ? eq : (int)(eq == 0)));
+      return;
+    }
+  }
+  int nilcmp = (int)((eq_ne != 0) && ((t == TG_NIL) || (tb == TG_NIL) || (t == TG_BOOL) || (tb == TG_BOOL)));
+  int check_meta = (int)((jit_nofacts == 0) && ((t == TG_TABLE) || (tb == TG_TABLE)) && (nilcmp == 0));
   PrimSel sel = {0};
   int gen = (int)((t < 0) || (tb < 0) || (prim_select(p, t, tb, cx->force_dbl, &sel) == 0));
   int res_2 = 0;
@@ -35402,8 +36198,20 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
       return;
     }
   }
-  if (((t == TG_GROW) || (tb == TG_GROW)) && (eq_meta_ok != 0)) {
+  if (((t == TG_GROW) || (tb == TG_GROW)) && (nilcmp == 0)) {
     gen = 1;
+  }
+  if ((nilcmp != 0) && (gen == 0)) {
+    int a_nb = (int)((t == TG_NIL) || (t == TG_BOOL));
+    int oi = (a_nb != 0) ? b : a;
+    int i_1 = (a_nb != 0) ? a : b;
+    int nh = nilcmp_needs_hook(cx, p, oi, (a_nb != 0) ? tb : t, ((i_1 >= 0) && (vval_uses_reg(&js->v[i_1]) != 0)) ? ((uint32_t)1 << (int)js->v[i_1].reg) : (uint32_t)0);
+    if (nh < 0) {
+      return;
+    }
+    if (nh != 0) {
+      gen = 1;
+    }
   }
   if ((check_meta != 0) && ((gen != 0) || (eq_ne != 0))) {
     int i_1 = b;
@@ -35528,7 +36336,8 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
           m_1 = m_1 | ((uint32_t)1 << i_2);
         }
       }
-      for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
+      int vlim = (int)NREGS;
+      for (int i_2 = 0; i_2 < vlim; i_2++) {
         if (((&js->v[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i_2])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i_2])->reg);
         }
@@ -35536,7 +36345,8 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
       if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
       }
-      for (int i_2 = 0; i_2 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_2++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_2 = 0; i_2 < jnl; i_2++) {
         if (((&js->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i_2])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i_2])->reg);
         }
@@ -35569,7 +36379,8 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_3])->reg);
           }
         }
-        for (int i_3 = 0; i_3 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_3++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_3 = 0; i_3 < fnl; i_3++) {
           if (((&fr->loc[i_3])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_3])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_3])->reg);
           }
@@ -35589,7 +36400,8 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
           m_1 = m_1 | ((uint32_t)1 << i_2);
         }
       }
-      for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
+      int vlim = (int)NREGS;
+      for (int i_2 = 0; i_2 < vlim; i_2++) {
         if (((&js->v[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i_2])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i_2])->reg);
         }
@@ -35597,7 +36409,8 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
       if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
       }
-      for (int i_2 = 0; i_2 < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i_2++) {
+      int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+      for (int i_2 = 0; i_2 < jnl; i_2++) {
         if (((&js->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i_2])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i_2])->reg);
         }
@@ -35630,7 +36443,8 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_3])->reg);
           }
         }
-        for (int i_3 = 0; i_3 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_3++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_3 = 0; i_3 < fnl; i_3++) {
           if (((&fr->loc[i_3])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_3])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_3])->reg);
           }
@@ -36282,6 +37096,11 @@ static void getf(Ctx *c, uint32_t sym, uint32_t next) {
   if (sh == 1) {
     int idx = shape_find(shape, sym);
     Val cv = (uint64_t)0;
+    if (js->v[o].loc == (uint8_t)LOC_VOBJ) {
+      VVal u = js->vobjs[(int)js->v[o].reg].el[idx];
+      load_vval(c, o, u);
+      return;
+    }
     if (shape_field_const(shape, idx, &cv) != 0) {
       set_vconst(c, o, cv);
       return;
@@ -36354,7 +37173,8 @@ static void getf(Ctx *c, uint32_t sym, uint32_t next) {
       m_1 = m_1 | ((uint32_t)1 << i);
     }
   }
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
     if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
       m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
     }
@@ -36362,7 +37182,8 @@ static void getf(Ctx *c, uint32_t sym, uint32_t next) {
   if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
     m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
       m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
     }
@@ -36395,7 +37216,8 @@ static void getf(Ctx *c, uint32_t sym, uint32_t next) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
       }
@@ -36409,6 +37231,87 @@ static void getf(Ctx *c, uint32_t sym, uint32_t next) {
 static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
   JitState *js = cx->js;
   int done = 0;
+  if ((jit_nofacts == 0) && (js->v[o].loc == (uint8_t)LOC_VOBJ) && (js->v[o].fact.tag == (uint8_t)TG_TABLE) && (((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill) < (uint32_t)255)) {
+    int vid = (int)js->v[o].reg;
+    if (sym == (uint32_t)SYM_META) {
+      if ((js->v[v].loc == (uint8_t)LOC_CONST) && ((js->v[v].kval == V_NIL) || (val_tag(js->v[v].kval) == TG_TABLE))) {
+        ObjTable *mt = (js->v[v].kval == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(js->v[v].kval);
+        js->vobjs[vid].aux = shape_set_meta(js->vobjs[vid].aux, mt);
+        for (int i = 0; i < npop; i++) {
+          js->depth = js->depth - (uint8_t)1;
+          vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+        }
+        return;
+      }
+      JitState *js_1 = cx->js;
+      if (js_1->v[o].loc == (uint8_t)LOC_VOBJ) {
+        materialize_vobj_tree(cx, (uint32_t)js_1->v[o].reg, o, (uint32_t)0);
+      }
+    } else {
+      uint32_t sh0 = js->vobjs[vid].aux;
+      int idx0 = shape_find(sh0, sym);
+      int can_vset = 1;
+      if (idx0 < 0) {
+        ObjTable *m0 = shape_meta(sh0);
+        if (m0 != NULL) {
+          guard_shape_k(cx, m0, m0->h.aux);
+          if (shape_find(m0->h.aux, (uint32_t)SYM_AT_SET) >= 0) {
+            can_vset = 0;
+          }
+        }
+        if (js->vobjs[vid].n >= (uint8_t)TABLE_INLINE) {
+          can_vset = 0;
+        }
+      }
+      if ((js->v[v].loc == (uint8_t)LOC_VOBJ) && (vobj_reaches(js, (int)js->v[v].reg, vid) != 0)) {
+        can_vset = 0;
+      }
+      if (can_vset != 0) {
+        int vc_const = (int)(js->v[v].loc == (uint8_t)LOC_CONST);
+        Val vc_val = (vc_const != 0) ? js->v[v].kval : (uint64_t)0;
+        const VVal *v_1 = (const VVal *)&js->v[v];
+        int res = 0;
+        switch ((int)v_1->loc) {
+          case LOC_CONST: {
+            res = val_tag(v_1->kval);
+            break;
+          }
+          case LOC_VOBJ: {
+            res = (int)v_1->fact.tag;
+            break;
+          }
+          case LOC_VVIEW: {
+            res = TG_GROW;
+            break;
+          }
+          case LOC_REG: case LOC_FP: case LOC_RET: {
+            res = (v_1->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v_1->fact.tag;
+            break;
+          }
+          default: {
+          }
+        }
+        int vc_vt = res;
+        uint32_t ns0 = (idx0 >= 0) ? ((vc_const != 0) ? shape_store_v(sh0, idx0, vc_val) : shape_store(sh0, idx0, vc_vt)) : (vc_const != 0) ? shape_child_v(sh0, sym, vc_val) : shape_child(sh0, sym, vc_vt);
+        int at0 = (idx0 >= 0) ? idx0 : (int)js->vobjs[vid].n;
+        VVal cv = capture_vval(cx, v);
+        vval_set(js, &js->vobjs[vid].el[at0], cv);
+        js->vobjs[vid].aux = ns0;
+        if (idx0 < 0) {
+          js->vobjs[vid].n = js->vobjs[vid].n + (uint8_t)1;
+        }
+        for (int i = 0; i < npop; i++) {
+          js->depth = js->depth - (uint8_t)1;
+          vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+        }
+        return;
+      }
+      JitState *js_1 = cx->js;
+      if (js_1->v[o].loc == (uint8_t)LOC_VOBJ) {
+        materialize_vobj_tree(cx, (uint32_t)js_1->v[o].reg, o, (uint32_t)0);
+      }
+    }
+  }
   int t = want_tag(cx, o, (uint32_t)0);
   if (t == 0) {
     done = 1;
@@ -36467,7 +37370,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
                   int is_vv = (int)(js_1->v[o].loc == (uint8_t)LOC_VVIEW);
                   if (js_1->v[v].loc == (uint8_t)LOC_REG) {
                     int r = (int)js_1->v[v].reg;
-                    for (int i = 0; i < (int)NREGS; i++) {
+                    int vlim = (int)NREGS;
+                    for (int i = 0; i < vlim; i++) {
                       if (((&js_1->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->v[i])->reg == r)) {
                         (&js_1->v[i])->flags = (&js_1->v[i])->flags & (uint8_t)~VF_FRESH;
                       }
@@ -36475,7 +37379,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
                     if (((&js_1->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js_1->clo)->reg == r)) {
                       (&js_1->clo)->flags = (&js_1->clo)->flags & (uint8_t)~VF_FRESH;
                     }
-                    for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+                    int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+                    for (int i = 0; i < jnl; i++) {
                       if (((&js_1->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->loc[i])->reg == r)) {
                         (&js_1->loc[i])->flags = (&js_1->loc[i])->flags & (uint8_t)~VF_FRESH;
                       }
@@ -36508,7 +37413,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
                           (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
                         }
                       }
-                      for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                      for (int i_1 = 0; i_1 < fnl; i_1++) {
                         if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
                           (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
                         }
@@ -36763,7 +37669,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
       }
       if (js->v[v].loc == (uint8_t)LOC_REG) {
         int r = (int)js->v[v].reg;
-        for (int i = 0; i < (int)NREGS; i++) {
+        int vlim = (int)NREGS;
+        for (int i = 0; i < vlim; i++) {
           if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
             (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
           }
@@ -36771,7 +37678,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
         if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
           (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
         }
-        for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+        int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+        for (int i = 0; i < jnl; i++) {
           if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
             (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
           }
@@ -36804,7 +37712,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
               (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_1 = 0; i_1 < fnl; i_1++) {
             if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
               (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
             }
@@ -36919,7 +37828,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
                   m_1 = m_1 | ((uint32_t)1 << i);
                 }
               }
-              for (int i = 0; i < (int)NREGS; i++) {
+              int vlim = (int)NREGS;
+              for (int i = 0; i < vlim; i++) {
                 if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
                 }
@@ -36927,7 +37837,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
               if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
               }
-              for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+              int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+              for (int i = 0; i < jnl; i++) {
                 if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
                 }
@@ -36960,7 +37871,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                   }
                 }
-                for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                for (int i_1 = 0; i_1 < fnl; i_1++) {
                   if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                   }
@@ -36969,7 +37881,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
               tile(UOP_GENERIC_SETF + rob * NREGS + rv, (uint64_t)sym, (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0);
               if (js->v[o].loc == (uint8_t)LOC_REG) {
                 int r = (int)js->v[o].reg;
-                for (int i = 0; i < (int)NREGS; i++) {
+                int vlim_1 = (int)NREGS;
+                for (int i = 0; i < vlim_1; i++) {
                   if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
                     (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
                   }
@@ -36977,7 +37890,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
                 if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
                   (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
                 }
-                for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+                int jnl_1 = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+                for (int i = 0; i < jnl_1; i++) {
                   if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
                     (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
                   }
@@ -37010,7 +37924,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
                       (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
                     }
                   }
-                  for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                  int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                  for (int i_1 = 0; i_1 < fnl; i_1++) {
                     if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
                       (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
                     }
@@ -37063,7 +37978,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
             m_1 = m_1 | ((uint32_t)1 << i);
           }
         }
-        for (int i = 0; i < (int)NREGS; i++) {
+        int vlim = (int)NREGS;
+        for (int i = 0; i < vlim; i++) {
           if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
           }
@@ -37071,7 +37987,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
         if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
         }
-        for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+        int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+        for (int i = 0; i < jnl; i++) {
           if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
           }
@@ -37104,7 +38021,8 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_1 = 0; i_1 < fnl; i_1++) {
             if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
             }
@@ -37146,7 +38064,8 @@ static void call_cfunc_direct(Ctx *cx, Proto *q, int nargs, int is_tail) {
       m_1 = m_1 | ((uint32_t)1 << i);
     }
   }
-  for (int i = 0; i < (int)NREGS; i++) {
+  int vlim = (int)NREGS;
+  for (int i = 0; i < vlim; i++) {
     if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
       m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
     }
@@ -37154,7 +38073,8 @@ static void call_cfunc_direct(Ctx *cx, Proto *q, int nargs, int is_tail) {
   if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
     m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
   }
-  for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+  int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+  for (int i = 0; i < jnl; i++) {
     if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
       m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
     }
@@ -37187,7 +38107,8 @@ static void call_cfunc_direct(Ctx *cx, Proto *q, int nargs, int is_tail) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
       }
     }
-    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+    for (int i_1 = 0; i_1 < fnl; i_1++) {
       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
       }
@@ -37206,7 +38127,9 @@ static void call_cfunc_direct(Ctx *cx, Proto *q, int nargs, int is_tail) {
     cp->peek_fp = NULL;
     cp->peek_fregs = NULL;
   }
+  fp_check_extent(js, "call_cfunc_direct");
   tile(UOP_CALL_CFUNC, (uint64_t)nargs | ((uint64_t)rm << 8), (uint64_t)((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill), (uint64_t)lm, (uint64_t)(uintptr_t)q->cfunc, (uint64_t)0);
+  fp_clamp_hwm(js);
   if (tail_inl != 0) {
     ubuf_flush();
     g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -37271,43 +38194,33 @@ static int proto_call_ok(JitState *js, Proto *q, int nargs, int self_first, int 
     if (self_tail != 0) {
       res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nr) <= (uint32_t)240);
     } else {
-      if ((tail_f != 0) && (js->idepth > (uint8_t)0)) {
-        IFrame *top_f = &js->istack[(int)js->idepth - 1];
-        if (top_f->tail_hops < (uint8_t)MAX_TAIL_HOPS) {
-          uint8_t *t;
-          if (js->idepth == (uint8_t)0) {
-            t = &js->proto->nver[js->pc];
-          } else {
-            uint64_t h = ((uint64_t)(uintptr_t)js->istack[0].proto ^ ((uint64_t)js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
-            h = (h ^ (uint64_t)(uintptr_t)js->proto ^ ((uint64_t)js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
-            t = &g_jit.iver[h >> (64 - IVER_BITS)];
-          }
-          int tnv = (int)t[0];
-          int tsh = (int)js->idepth + (int)(tnv >= 4) + (int)(tnv >= 16);
-          uint32_t tlim = (tsh >= 8) ? (uint32_t)0 : ((uint32_t)MAX_INLINE_WORDS >> (uint32_t)tsh);
-          if (q->ncode <= tlim) {
-            res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nr) <= (uint32_t)240);
+      if (((tail_f != 0) && (js->idepth > (uint8_t)0)) || ((tail_f == 0) && (js->idepth < (uint8_t)MAX_INLINE_DEPTH))) {
+        int virt = 0;
+        for (int i = 0; i < 8; i++) {
+          if (js->v[i].loc == (uint8_t)LOC_VOBJ) {
+            virt = 1;
           }
         }
-      } else {
-        if ((tail_f == 0) && (js->idepth < (uint8_t)MAX_INLINE_DEPTH)) {
+        if ((js->depth > (uint8_t)0) && (js->v[REG_T0 + (int)js->depth - 1 - 0].loc == (uint8_t)LOC_VOBJ)) {
+          virt = 1;
+        }
+        uint32_t used = (js->idepth > (uint8_t)0) ? js->proto->ncode : (uint32_t)0;
+        for (int i = 1; i < (int)js->idepth; i++) {
+          used = used + js->istack[i].proto->ncode;
+        }
+        int fits = (int)((q->ncode <= (uint32_t)INLINE_TINY_WORDS) || (virt != 0) || ((used + q->ncode) <= (uint32_t)INLINE_PATH_WORDS));
+        int room = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nr) <= (uint32_t)240);
+        if (tail_f != 0) {
+          if (js->istack[(int)js->idepth - 1].tail_hops < (uint8_t)MAX_TAIL_HOPS) {
+            res = fits * room;
+          }
+        } else {
           int self_n = (int)(js->proto == q);
           for (int i = 0; i < (int)js->idepth; i++) {
             self_n = self_n + (int)(js->istack[i].proto == q);
           }
-          uint8_t *t;
-          if (js->idepth == (uint8_t)0) {
-            t = &js->proto->nver[js->pc];
-          } else {
-            uint64_t h = ((uint64_t)(uintptr_t)js->istack[0].proto ^ ((uint64_t)js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
-            h = (h ^ (uint64_t)(uintptr_t)js->proto ^ ((uint64_t)js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
-            t = &g_jit.iver[h >> (64 - IVER_BITS)];
-          }
-          int nv = (int)t[0];
-          int sh = (int)js->idepth + ((self_n > 0) ? 2 : 0) + (int)(nv >= 4) + (int)(nv >= 16);
-          uint32_t lim = (sh >= 8) ? (uint32_t)0 : ((uint32_t)MAX_INLINE_WORDS >> (uint32_t)sh);
-          if ((self_n < jit_self_inline) && (q->ncode <= lim)) {
-            res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nr) <= (uint32_t)240);
+          if (self_n < jit_self_inline) {
+            res = fits * room;
             if ((res != 0) && ((int)js->proto->nlocals > INLOC)) {
               int hi = ((int)js->proto->nlocals < NLOC) ? (int)js->proto->nlocals : NLOC;
               for (int i = INLOC; i < hi; i++) {
@@ -37328,6 +38241,140 @@ static int proto_call_ok(JitState *js, Proto *q, int nargs, int self_first, int 
   return (int)((jit_nofacts == 0) && ((m + 1) <= 8));
 }
 
+static int try_fold_builtin(Ctx *cx, Proto *q, int nargs, int pop_callee, int is_tail) {
+  if (nargs != 1) {
+    return 0;
+  }
+  JitState *js = cx->js;
+  int has_kv = 0;
+  Val kv = V_NIL;
+  if (q->cfunc == meta_of_fn) {
+    const VVal *v = (const VVal *)&js->v[0];
+    int res = 0;
+    switch ((int)v->loc) {
+      case LOC_CONST: {
+        res = val_tag(v->kval);
+        break;
+      }
+      case LOC_VOBJ: {
+        res = (int)v->fact.tag;
+        break;
+      }
+      case LOC_VVIEW: {
+        res = TG_GROW;
+        break;
+      }
+      case LOC_REG: case LOC_FP: case LOC_RET: {
+        res = (v->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v->fact.tag;
+        break;
+      }
+      default: {
+      }
+    }
+    int t0 = res;
+    if (t0 == TG_TABLE) {
+      uint32_t sh = (uint32_t)0;
+      int ws = emit_want_aux(cx, 0, &sh, TG_TABLE, (uint32_t)0);
+      if (ws == 0) {
+        return 1;
+      }
+      if (ws == 1) {
+        ObjTable *m = shape_meta(sh);
+        kv = (m != NULL) ? MKPTR(m) : V_NIL;
+        has_kv = 1;
+      }
+    } else {
+      if (t0 == TG_GROW) {
+        uint32_t ga = (uint32_t)0;
+        int wg = emit_want_aux(cx, 0, &ga, TG_GROW, (uint32_t)0);
+        if (wg == 0) {
+          return 1;
+        }
+        if (wg == 1) {
+          ObjTable *m = ((ga & (uint32_t)255) == (uint32_t)GK_CARRAY) ? (ObjTable *)NULL : class_meta(ga >> 8);
+          kv = (m != NULL) ? MKPTR(m) : V_NIL;
+          has_kv = 1;
+        }
+      } else {
+        if (t0 > 0) {
+          kv = V_NIL;
+          has_kv = 1;
+        }
+      }
+    }
+  } else {
+    if (q->cfunc == vm_arity_fn) {
+      const VVal *v = (const VVal *)&js->v[0];
+      Fact res = fk_any();
+      switch ((int)v->loc) {
+        case LOC_CONST: {
+          res = fk_typed(val_tag(v->kval));
+          break;
+        }
+        case LOC_VOBJ: {
+          res = vobj_mat_fact(&js->vobjs[(int)v->reg]);
+          break;
+        }
+        case LOC_VVIEW: case LOC_REG: case LOC_FP: case LOC_RET: {
+          res = v->fact;
+          break;
+        }
+        default: {
+        }
+      }
+      Fact f0 = res;
+      if ((js->v[0].loc == (uint8_t)LOC_CONST) && (val_tag(js->v[0].kval) == TG_CLOSURE)) {
+        Proto *p0 = (Proto *)((ObjClosure *)AS_PTR(js->v[0].kval))->proto;
+        kv = MKINT((int32_t)(int32_t)p0->nargs);
+        has_kv = 1;
+      } else {
+        if (f0.kind == (uint8_t)FK_CLOSURE) {
+          kv = MKINT((int32_t)(int32_t)g_prog->protos[f0.aux]->nargs);
+          has_kv = 1;
+        }
+      }
+    }
+  }
+  if (has_kv == 0) {
+    return 0;
+  }
+  if (pop_callee != 0) {
+    js->depth = js->depth - (uint8_t)1;
+    vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+  }
+  if (js->last_nrets >= (int8_t)2) {
+    for (int i = 1; i < (int)js->last_nrets; i++) {
+      vval_set(js, &js->ret[i], v_dead());
+    }
+  }
+  js->last_nrets = (int8_t)-1;
+  memset(js->ret, 0, sizeof(js->ret));
+  js->last_nrets = (int8_t)1;
+  set_vconst(cx, 0, kv);
+  if (is_tail != 0) {
+    JitState *js_1 = cx->js;
+    if (js_1->idepth > (uint8_t)0) {
+      inline_ret(cx, 0, 1);
+    } else {
+      if (js_1->v[0].loc == (uint8_t)LOC_VOBJ) {
+        JitState *js_2 = cx->js;
+        if (js_2->v[0].loc == (uint8_t)LOC_VOBJ) {
+          materialize_vobj_tree(cx, (uint32_t)js_2->v[0].reg, 0, (uint32_t)0);
+        }
+      }
+      if (js_1->v[0].loc == (uint8_t)LOC_VVIEW) {
+        materialize_view_reg(cx, (int)js_1->v[0].reg);
+      }
+      MoveItem item[1] = {0};
+      item[0] = (MoveItem){ .dst = (uint8_t)0, .rep = (js_1->v[0].loc == (uint8_t)LOC_REG) ? js_1->phys[(int)js_1->v[0].reg].rep : (uint8_t)REP_BOX, .want_box = (uint8_t)1, ._pad = (uint8_t)0, .val = js_1->v[0] };
+      emit_abi_moves(cx, item, 1, 8ull * (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), NULL);
+      tile(false ? UOP_RET_PASS : UOP_RET, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+      cx->ended = 1;
+    }
+  }
+  return 1;
+}
+
 static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, int nargs, uint32_t next, int is_tail) {
   JitState *js = cx->js;
   int self_first = (int)(mode == -2);
@@ -37339,6 +38386,9 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
     return 1;
   }
   if (q->cfunc != NULL) {
+    if ((jit_nofacts == 0) && (const_clo != NULL) && (try_fold_builtin(cx, q, nargs, 1, is_tail) != 0)) {
+      return 1;
+    }
     int done = 0;
     if (const_clo != NULL) {
       if ((done == 0) && (q->cfunc == gb_push_fn) && (nargs == 2)) {
@@ -37385,7 +38435,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
             if (fast != 0) {
               if (js_1->v[1].loc == (uint8_t)LOC_REG) {
                 int r = (int)js_1->v[1].reg;
-                for (int i = 0; i < (int)NREGS; i++) {
+                int vlim = (int)NREGS;
+                for (int i = 0; i < vlim; i++) {
                   if (((&js_1->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->v[i])->reg == r)) {
                     (&js_1->v[i])->flags = (&js_1->v[i])->flags & (uint8_t)~VF_FRESH;
                   }
@@ -37393,7 +38444,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                 if (((&js_1->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js_1->clo)->reg == r)) {
                   (&js_1->clo)->flags = (&js_1->clo)->flags & (uint8_t)~VF_FRESH;
                 }
-                for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+                int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+                for (int i = 0; i < jnl; i++) {
                   if (((&js_1->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->loc[i])->reg == r)) {
                     (&js_1->loc[i])->flags = (&js_1->loc[i])->flags & (uint8_t)~VF_FRESH;
                   }
@@ -37426,7 +38478,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                       (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
                     }
                   }
-                  for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                  int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                  for (int i_1 = 0; i_1 < fnl; i_1++) {
                     if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
                       (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
                     }
@@ -37447,6 +38500,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                     cp->peek_fp = NULL;
                     cp->peek_fregs = NULL;
                   }
+                  fp_check_extent(js_1, "tGC");
                   uint32_t m = 0;
                   for (int i = 0; i < (int)NREGS; i++) {
                     if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -37459,7 +38513,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                       m_1 = m_1 | ((uint32_t)1 << i);
                     }
                   }
-                  for (int i = 0; i < (int)NREGS; i++) {
+                  int vlim = (int)NREGS;
+                  for (int i = 0; i < vlim; i++) {
                     if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
                     }
@@ -37467,7 +38522,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                   if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
                   }
-                  for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+                  int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+                  for (int i = 0; i < jnl; i++) {
                     if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
                     }
@@ -37500,13 +38556,15 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                       }
                     }
-                    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                    for (int i_1 = 0; i_1 < fnl; i_1++) {
                       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                       }
                     }
                   }
                   tile(UOP_GROW_PUSH_F64 + rg * NFREGS + fv, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+                  fp_clamp_hwm(js_1);
                   res = 1;
                 }
               } else {
@@ -37520,6 +38578,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                     cp->peek_fp = NULL;
                     cp->peek_fregs = NULL;
                   }
+                  fp_check_extent(js_1, "tGC");
                   uint32_t m = 0;
                   for (int i = 0; i < (int)NREGS; i++) {
                     if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -37532,7 +38591,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                       m_1 = m_1 | ((uint32_t)1 << i);
                     }
                   }
-                  for (int i = 0; i < (int)NREGS; i++) {
+                  int vlim = (int)NREGS;
+                  for (int i = 0; i < vlim; i++) {
                     if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
                     }
@@ -37540,7 +38600,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                   if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
                   }
-                  for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+                  int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+                  for (int i = 0; i < jnl; i++) {
                     if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
                     }
@@ -37573,13 +38634,15 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                       }
                     }
-                    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                    for (int i_1 = 0; i_1 < fnl; i_1++) {
                       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                       }
                     }
                   }
                   tile(((ek == (uint32_t)GK_U8) ? UOP_GROW_PUSH_U8 : UOP_GROW_PUSH_I32) + rg * NREGS + rv, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+                  fp_clamp_hwm(js_1);
                   res = 1;
                 } else {
                   int rv = to_box(cx, 1, (vval_uses_reg(&js_1->v[0]) != 0) ? ((uint32_t)1 << (int)js_1->v[0].reg) : (uint32_t)0);
@@ -37591,6 +38654,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                     cp->peek_fp = NULL;
                     cp->peek_fregs = NULL;
                   }
+                  fp_check_extent(js_1, "tGC");
                   uint32_t m = 0;
                   for (int i = 0; i < (int)NREGS; i++) {
                     if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -37603,7 +38667,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                       m_1 = m_1 | ((uint32_t)1 << i);
                     }
                   }
-                  for (int i = 0; i < (int)NREGS; i++) {
+                  int vlim = (int)NREGS;
+                  for (int i = 0; i < vlim; i++) {
                     if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
                     }
@@ -37611,7 +38676,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                   if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
                   }
-                  for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+                  int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+                  for (int i = 0; i < jnl; i++) {
                     if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
                     }
@@ -37644,13 +38710,15 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                       }
                     }
-                    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                    for (int i_1 = 0; i_1 < fnl; i_1++) {
                       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                       }
                     }
                   }
                   tile(UOP_GROW_PUSH_VAL + rg * NREGS + rv, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+                  fp_clamp_hwm(js_1);
                   res = 1;
                 }
               }
@@ -37675,6 +38743,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                 cp->peek_fp = NULL;
                 cp->peek_fregs = NULL;
               }
+              fp_check_extent(js_1, "tGC");
               uint32_t m = 0;
               for (int i = 0; i < (int)NREGS; i++) {
                 if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -37687,7 +38756,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                   m_1 = m_1 | ((uint32_t)1 << i);
                 }
               }
-              for (int i = 0; i < (int)NREGS; i++) {
+              int vlim = (int)NREGS;
+              for (int i = 0; i < vlim; i++) {
                 if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
                 }
@@ -37695,7 +38765,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
               if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
               }
-              for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+              int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+              for (int i = 0; i < jnl; i++) {
                 if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
                 }
@@ -37728,13 +38799,15 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                   }
                 }
-                for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                for (int i_1 = 0; i_1 < fnl; i_1++) {
                   if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                   }
                 }
               }
               tile(UOP_GENERIC_PUSH + rg * NREGS + rv, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+              fp_clamp_hwm(js_1);
               widen_shapes(js_1, -1);
               res = 1;
             }
@@ -37839,7 +38912,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
             if (fast != 0) {
               if (js_1->v[1].loc == (uint8_t)LOC_REG) {
                 int r = (int)js_1->v[1].reg;
-                for (int i = 0; i < (int)NREGS; i++) {
+                int vlim = (int)NREGS;
+                for (int i = 0; i < vlim; i++) {
                   if (((&js_1->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->v[i])->reg == r)) {
                     (&js_1->v[i])->flags = (&js_1->v[i])->flags & (uint8_t)~VF_FRESH;
                   }
@@ -37847,7 +38921,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                 if (((&js_1->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js_1->clo)->reg == r)) {
                   (&js_1->clo)->flags = (&js_1->clo)->flags & (uint8_t)~VF_FRESH;
                 }
-                for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+                int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+                for (int i = 0; i < jnl; i++) {
                   if (((&js_1->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->loc[i])->reg == r)) {
                     (&js_1->loc[i])->flags = (&js_1->loc[i])->flags & (uint8_t)~VF_FRESH;
                   }
@@ -37880,7 +38955,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                       (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
                     }
                   }
-                  for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                  int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                  for (int i_1 = 0; i_1 < fnl; i_1++) {
                     if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
                       (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
                     }
@@ -37901,6 +38977,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                     cp->peek_fp = NULL;
                     cp->peek_fregs = NULL;
                   }
+                  fp_check_extent(js_1, "tGC");
                   uint32_t m = 0;
                   for (int i = 0; i < (int)NREGS; i++) {
                     if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -37913,7 +38990,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                       m_1 = m_1 | ((uint32_t)1 << i);
                     }
                   }
-                  for (int i = 0; i < (int)NREGS; i++) {
+                  int vlim = (int)NREGS;
+                  for (int i = 0; i < vlim; i++) {
                     if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
                     }
@@ -37921,7 +38999,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                   if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
                   }
-                  for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+                  int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+                  for (int i = 0; i < jnl; i++) {
                     if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
                     }
@@ -37954,13 +39033,15 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                       }
                     }
-                    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                    for (int i_1 = 0; i_1 < fnl; i_1++) {
                       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                       }
                     }
                   }
                   tile(UOP_GROW_PUSH_F64 + rg * NFREGS + fv, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+                  fp_clamp_hwm(js_1);
                   res = 1;
                 }
               } else {
@@ -37974,6 +39055,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                     cp->peek_fp = NULL;
                     cp->peek_fregs = NULL;
                   }
+                  fp_check_extent(js_1, "tGC");
                   uint32_t m = 0;
                   for (int i = 0; i < (int)NREGS; i++) {
                     if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -37986,7 +39068,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                       m_1 = m_1 | ((uint32_t)1 << i);
                     }
                   }
-                  for (int i = 0; i < (int)NREGS; i++) {
+                  int vlim = (int)NREGS;
+                  for (int i = 0; i < vlim; i++) {
                     if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
                     }
@@ -37994,7 +39077,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                   if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
                   }
-                  for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+                  int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+                  for (int i = 0; i < jnl; i++) {
                     if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
                     }
@@ -38027,13 +39111,15 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                       }
                     }
-                    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                    for (int i_1 = 0; i_1 < fnl; i_1++) {
                       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                       }
                     }
                   }
                   tile(((ek == (uint32_t)GK_U8) ? UOP_GROW_PUSH_U8 : UOP_GROW_PUSH_I32) + rg * NREGS + rv, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+                  fp_clamp_hwm(js_1);
                   res = 1;
                 } else {
                   int rv = to_box(cx, 1, (vval_uses_reg(&js_1->v[0]) != 0) ? ((uint32_t)1 << (int)js_1->v[0].reg) : (uint32_t)0);
@@ -38045,6 +39131,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                     cp->peek_fp = NULL;
                     cp->peek_fregs = NULL;
                   }
+                  fp_check_extent(js_1, "tGC");
                   uint32_t m = 0;
                   for (int i = 0; i < (int)NREGS; i++) {
                     if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -38057,7 +39144,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                       m_1 = m_1 | ((uint32_t)1 << i);
                     }
                   }
-                  for (int i = 0; i < (int)NREGS; i++) {
+                  int vlim = (int)NREGS;
+                  for (int i = 0; i < vlim; i++) {
                     if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
                     }
@@ -38065,7 +39153,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                   if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
                   }
-                  for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+                  int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+                  for (int i = 0; i < jnl; i++) {
                     if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
                     }
@@ -38098,13 +39187,15 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                       }
                     }
-                    for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                    int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                    for (int i_1 = 0; i_1 < fnl; i_1++) {
                       if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                         m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                       }
                     }
                   }
                   tile(UOP_GROW_PUSH_VAL + rg * NREGS + rv, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+                  fp_clamp_hwm(js_1);
                   res = 1;
                 }
               }
@@ -38129,6 +39220,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                 cp->peek_fp = NULL;
                 cp->peek_fregs = NULL;
               }
+              fp_check_extent(js_1, "tGC");
               uint32_t m = 0;
               for (int i = 0; i < (int)NREGS; i++) {
                 if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -38141,7 +39233,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                   m_1 = m_1 | ((uint32_t)1 << i);
                 }
               }
-              for (int i = 0; i < (int)NREGS; i++) {
+              int vlim = (int)NREGS;
+              for (int i = 0; i < vlim; i++) {
                 if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
                 }
@@ -38149,7 +39242,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
               if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
               }
-              for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+              int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+              for (int i = 0; i < jnl; i++) {
                 if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
                 }
@@ -38182,13 +39276,15 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                   }
                 }
-                for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                for (int i_1 = 0; i_1 < fnl; i_1++) {
                   if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                   }
                 }
               }
               tile(UOP_GENERIC_PUSH + rg * NREGS + rv, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+              fp_clamp_hwm(js_1);
               widen_shapes(js_1, -1);
               res = 1;
             }
@@ -38290,6 +39386,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
             cp->peek_fp = NULL;
             cp->peek_fregs = NULL;
           }
+          fp_check_extent(js_1, "tGC");
           uint32_t m = 0;
           for (int i = 0; i < (int)NREGS; i++) {
             if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -38302,7 +39399,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
               m_1 = m_1 | ((uint32_t)1 << i);
             }
           }
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
             }
@@ -38310,7 +39408,8 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
           if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
           }
-          for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
             }
@@ -38343,13 +39442,15 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
               }
             }
           }
           tile(UOP_GROW_APPEND_U8 + p0 * NREGS + p1, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+          fp_clamp_hwm(js_1);
           js->depth = js->depth - (uint8_t)1;
           vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
           if (js->last_nrets >= (int8_t)2) {
@@ -38477,7 +39578,7 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         break;
       }
       case LOC_VOBJ: {
-        res = fk_typed((int)v->fact.tag);
+        res = vobj_mat_fact(&js->vobjs[(int)v->reg]);
         break;
       }
       case LOC_VVIEW: case LOC_REG: case LOC_FP: case LOC_RET: {
@@ -38789,7 +39890,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             m_2 = m_2 | ((uint32_t)1 << i);
           }
         }
-        for (int i = 0; i < (int)NREGS; i++) {
+        int vlim = (int)NREGS;
+        for (int i = 0; i < vlim; i++) {
           if (((&js_2->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i])->reg < (int)NREGS)) {
             m_2 = m_2 & ~((uint32_t)1 << (int)(&js_2->v[i])->reg);
           }
@@ -38797,7 +39899,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
           m_2 = m_2 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
         }
-        for (int i = 0; i < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i++) {
+        int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+        for (int i = 0; i < jnl; i++) {
           if (((&js_2->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i])->reg < (int)NREGS)) {
             m_2 = m_2 & ~((uint32_t)1 << (int)(&js_2->loc[i])->reg);
           }
@@ -38830,7 +39933,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               m_2 = m_2 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_1 = 0; i_1 < fnl; i_1++) {
             if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
               m_2 = m_2 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
             }
@@ -38849,7 +39953,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           cp->peek_fp = NULL;
           cp->peek_fregs = NULL;
         }
+        fp_check_extent(js_2, "call_meta_dyn");
         tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+        fp_clamp_hwm(js_2);
         if (tail_inl != 0) {
           ubuf_flush();
           g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -38905,7 +40011,7 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
       break;
     }
     case LOC_VOBJ: {
-      res = fk_typed((int)v->fact.tag);
+      res = vobj_mat_fact(&js->vobjs[(int)v->reg]);
       break;
     }
     case LOC_VVIEW: case LOC_REG: case LOC_FP: case LOC_RET: {
@@ -38948,7 +40054,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             m_1 = m_1 | ((uint32_t)1 << i);
           }
         }
-        for (int i = 0; i < (int)NREGS; i++) {
+        int vlim = (int)NREGS;
+        for (int i = 0; i < vlim; i++) {
           if (((&js_2->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i])->reg);
           }
@@ -38956,7 +40063,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
         }
-        for (int i = 0; i < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i++) {
+        int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+        for (int i = 0; i < jnl; i++) {
           if (((&js_2->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i])->reg);
           }
@@ -38989,7 +40097,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_1 = 0; i_1 < fnl; i_1++) {
             if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
             }
@@ -39008,7 +40117,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           cp->peek_fp = NULL;
           cp->peek_fregs = NULL;
         }
+        fp_check_extent(js_2, "call_meta_dyn");
         tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+        fp_clamp_hwm(js_2);
         if (tail_inl != 0) {
           ubuf_flush();
           g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -39055,7 +40166,7 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
     }
   }
   if ((done == 0) && (jit_nofacts == 0) && (tv.loc == (uint8_t)LOC_VOBJ) && (tv.fact.tag == (uint8_t)TG_CLOSURE)) {
-    Proto *q = g_prog->protos[js->vobjs[(int)tv.reg].proto_id];
+    Proto *q = g_prog->protos[js->vobjs[(int)tv.reg].aux];
     if (emit_call_proto(cx, NULL, q, top, nargs, next, is_tail) != 0) {
       done = 1;
     }
@@ -39090,7 +40201,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             m_1 = m_1 | ((uint32_t)1 << i);
           }
         }
-        for (int i = 0; i < (int)NREGS; i++) {
+        int vlim = (int)NREGS;
+        for (int i = 0; i < vlim; i++) {
           if (((&js_2->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i])->reg);
           }
@@ -39098,7 +40210,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
         }
-        for (int i = 0; i < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i++) {
+        int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+        for (int i = 0; i < jnl; i++) {
           if (((&js_2->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i])->reg);
           }
@@ -39131,7 +40244,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_1 = 0; i_1 < fnl; i_1++) {
             if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
             }
@@ -39150,7 +40264,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           cp->peek_fp = NULL;
           cp->peek_fregs = NULL;
         }
+        fp_check_extent(js_2, "call_meta_dyn");
         tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+        fp_clamp_hwm(js_2);
         if (tail_inl != 0) {
           ubuf_flush();
           g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -39222,7 +40338,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           m_1 = m_1 | ((uint32_t)1 << i);
         }
       }
-      for (int i = 0; i < (int)NREGS; i++) {
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
         if (((&js_2->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i])->reg);
         }
@@ -39230,7 +40347,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
       if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
       }
-      for (int i = 0; i < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i++) {
+      int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
         if (((&js_2->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i])->reg);
         }
@@ -39263,7 +40381,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
           }
         }
-        for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
           if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
           }
@@ -39282,7 +40401,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         cp->peek_fp = NULL;
         cp->peek_fregs = NULL;
       }
+      fp_check_extent(js_2, "call_meta_dyn");
       tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+      fp_clamp_hwm(js_2);
       if (tail_inl != 0) {
         ubuf_flush();
         g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -39354,7 +40475,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           m_1 = m_1 | ((uint32_t)1 << i);
         }
       }
-      for (int i = 0; i < (int)NREGS; i++) {
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
         if (((&js_2->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i])->reg);
         }
@@ -39362,7 +40484,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
       if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
       }
-      for (int i = 0; i < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i++) {
+      int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
         if (((&js_2->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i])->reg);
         }
@@ -39395,7 +40518,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
           }
         }
-        for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
           if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
           }
@@ -39414,7 +40538,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         cp->peek_fp = NULL;
         cp->peek_fregs = NULL;
       }
+      fp_check_extent(js_2, "call_meta_dyn");
       tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+      fp_clamp_hwm(js_2);
       if (tail_inl != 0) {
         ubuf_flush();
         g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -39644,7 +40770,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             m_1 = m_1 | ((uint32_t)1 << i);
           }
         }
-        for (int i = 0; i < (int)NREGS; i++) {
+        int vlim = (int)NREGS;
+        for (int i = 0; i < vlim; i++) {
           if (((&js_3->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->v[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->v[i])->reg);
           }
@@ -39652,7 +40779,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         if (((&js_3->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->clo)->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->clo)->reg);
         }
-        for (int i = 0; i < (((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC); i++) {
+        int jnl = ((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC;
+        for (int i = 0; i < jnl; i++) {
           if (((&js_3->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->loc[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->loc[i])->reg);
           }
@@ -39685,7 +40813,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_1 = 0; i_1 < fnl; i_1++) {
             if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
             }
@@ -39704,7 +40833,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           cp->peek_fp = NULL;
           cp->peek_fregs = NULL;
         }
+        fp_check_extent(js_3, "call_meta_dyn");
         tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+        fp_clamp_hwm(js_3);
         if (tail_inl != 0) {
           ubuf_flush();
           g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -39912,7 +41043,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               m_1 = m_1 | ((uint32_t)1 << i);
             }
           }
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_3->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->v[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->v[i])->reg);
             }
@@ -39920,7 +41052,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           if (((&js_3->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->clo)->reg);
           }
-          for (int i = 0; i < (((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_3->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->loc[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->loc[i])->reg);
             }
@@ -39953,7 +41086,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
               }
@@ -39972,7 +41106,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             cp->peek_fp = NULL;
             cp->peek_fregs = NULL;
           }
+          fp_check_extent(js_3, "call_meta_dyn");
           tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+          fp_clamp_hwm(js_3);
           if (tail_inl != 0) {
             ubuf_flush();
             g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -40021,8 +41157,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
   }
   if ((done == 0) && (jit_nofacts == 0) && (tv.loc == (uint8_t)LOC_CONST) && (nargs == 1) && (val_tag(tv.kval) == TG_TABLE)) {
     ObjTable *mt = (ObjTable *)AS_PTR(tv.kval);
-    if ((g_meta_type != NULL) && (shape_meta(mt->h.aux) == g_meta_type)) {
+    if ((g_meta_type != NULL) && (shape_meta(mt->h.aux) == g_meta_type) && !((table_get(mt, (uint32_t)FSYM_AT_CHECKED) == V_TRUE) && (shape_find(mt->h.aux, (uint32_t)SYM_AT_CHECK) >= 0))) {
       if (!((js->v[0].loc == (uint8_t)LOC_CONST) && (val_tag(js->v[0].kval) != TG_TABLE)) && !((js->v[0].loc == (uint8_t)LOC_VOBJ) && (js->v[0].fact.tag != (uint8_t)TG_TABLE))) {
+        guard_shape_k(cx, mt, mt->h.aux);
         int ta = want_tag(cx, 0, (uint32_t)0);
         if (ta == 0) {
           done = 1;
@@ -40046,21 +41183,25 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             js->last_nrets = (int8_t)-1;
             memset(js->ret, 0, sizeof(js->ret));
             js->last_nrets = (int8_t)1;
-            int r0 = to_ptr(cx, 0, (uint32_t)0);
-            if (ns != sh) {
-              Ctx *cp = (Ctx *)cx;
-              if (cp != NULL) {
-                cp->bail = NULL;
-                cp->peek = NULL;
-                cp->peek_fp = NULL;
-                cp->peek_fregs = NULL;
+            if ((js->v[0].loc == (uint8_t)LOC_VOBJ) && (js->vobjs[(int)js->v[0].reg].kind == (uint8_t)VK_OBJ)) {
+              js->vobjs[(int)js->v[0].reg].aux = ns;
+            } else {
+              int r0 = to_ptr(cx, 0, (uint32_t)0);
+              if (ns != sh) {
+                Ctx *cp = (Ctx *)cx;
+                if (cp != NULL) {
+                  cp->bail = NULL;
+                  cp->peek = NULL;
+                  cp->peek_fp = NULL;
+                  cp->peek_fregs = NULL;
+                }
+                tile(UOP_SET_SHAPE + r0, (uint64_t)(uint64_t)ns, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+                if (is_fr == 0) {
+                  tile(UOP_BUMP_EPOCH, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+                }
+                widen_shapes(js, r0);
+                refine_reg_fact(js, r0, fk_shape(TG_TABLE, ns));
               }
-              tile(UOP_SET_SHAPE + r0, (uint64_t)(uint64_t)ns, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
-              if (is_fr == 0) {
-                tile(UOP_BUMP_EPOCH, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
-              }
-              widen_shapes(js, r0);
-              refine_reg_fact(js, r0, fk_shape(TG_TABLE, ns));
             }
             if (is_tail != 0) {
               JitState *js_2 = cx->js;
@@ -40169,7 +41310,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           m_1 = m_1 | ((uint32_t)1 << i);
         }
       }
-      for (int i = 0; i < (int)NREGS; i++) {
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
         if (((&js_2->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i])->reg);
         }
@@ -40177,7 +41319,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
       if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
       }
-      for (int i = 0; i < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i++) {
+      int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
         if (((&js_2->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i])->reg);
         }
@@ -40210,7 +41353,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
           }
         }
-        for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
           if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
           }
@@ -40229,7 +41373,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         cp->peek_fp = NULL;
         cp->peek_fregs = NULL;
       }
+      fp_check_extent(js_2, "call_meta_dyn");
       tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+      fp_clamp_hwm(js_2);
       if (tail_inl != 0) {
         ubuf_flush();
         g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -40419,7 +41565,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                   m_1 = m_1 | ((uint32_t)1 << i);
                 }
               }
-              for (int i = 0; i < (int)NREGS; i++) {
+              int vlim = (int)NREGS;
+              for (int i = 0; i < vlim; i++) {
                 if (((&js_3->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->v[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->v[i])->reg);
                 }
@@ -40427,7 +41574,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               if (((&js_3->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->clo)->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->clo)->reg);
               }
-              for (int i = 0; i < (((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC); i++) {
+              int jnl = ((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC;
+              for (int i = 0; i < jnl; i++) {
                 if (((&js_3->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->loc[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->loc[i])->reg);
                 }
@@ -40460,7 +41608,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                   }
                 }
-                for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                for (int i_1 = 0; i_1 < fnl; i_1++) {
                   if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                   }
@@ -40479,7 +41628,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                 cp->peek_fp = NULL;
                 cp->peek_fregs = NULL;
               }
+              fp_check_extent(js_3, "call_meta_dyn");
               tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+              fp_clamp_hwm(js_3);
               if (tail_inl != 0) {
                 ubuf_flush();
                 g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -40628,7 +41779,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                   m_1 = m_1 | ((uint32_t)1 << i);
                 }
               }
-              for (int i = 0; i < (int)NREGS; i++) {
+              int vlim = (int)NREGS;
+              for (int i = 0; i < vlim; i++) {
                 if (((&js_3->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->v[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->v[i])->reg);
                 }
@@ -40636,7 +41788,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               if (((&js_3->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->clo)->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->clo)->reg);
               }
-              for (int i = 0; i < (((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC); i++) {
+              int jnl = ((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC;
+              for (int i = 0; i < jnl; i++) {
                 if (((&js_3->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->loc[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_3->loc[i])->reg);
                 }
@@ -40669,7 +41822,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                   }
                 }
-                for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                for (int i_1 = 0; i_1 < fnl; i_1++) {
                   if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                   }
@@ -40688,7 +41842,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                 cp->peek_fp = NULL;
                 cp->peek_fregs = NULL;
               }
+              fp_check_extent(js_3, "call_meta_dyn");
               tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+              fp_clamp_hwm(js_3);
               if (tail_inl != 0) {
                 ubuf_flush();
                 g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -40851,7 +42007,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                     m_2 = m_2 | ((uint32_t)1 << i);
                   }
                 }
-                for (int i = 0; i < (int)NREGS; i++) {
+                int vlim = (int)NREGS;
+                for (int i = 0; i < vlim; i++) {
                   if (((&js_3->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->v[i])->reg < (int)NREGS)) {
                     m_2 = m_2 & ~((uint32_t)1 << (int)(&js_3->v[i])->reg);
                   }
@@ -40859,7 +42016,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                 if (((&js_3->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->clo)->reg < (int)NREGS)) {
                   m_2 = m_2 & ~((uint32_t)1 << (int)(&js_3->clo)->reg);
                 }
-                for (int i = 0; i < (((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC); i++) {
+                int jnl = ((js_3->proto != NULL) && ((int)js_3->proto->nlocals < NLOC)) ? (int)js_3->proto->nlocals : NLOC;
+                for (int i = 0; i < jnl; i++) {
                   if (((&js_3->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_3->loc[i])->reg < (int)NREGS)) {
                     m_2 = m_2 & ~((uint32_t)1 << (int)(&js_3->loc[i])->reg);
                   }
@@ -40892,7 +42050,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                       m_2 = m_2 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                     }
                   }
-                  for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                  int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                  for (int i_1 = 0; i_1 < fnl; i_1++) {
                     if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                       m_2 = m_2 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                     }
@@ -40911,7 +42070,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                   cp->peek_fp = NULL;
                   cp->peek_fregs = NULL;
                 }
+                fp_check_extent(js_3, "call_meta_dyn");
                 tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+                fp_clamp_hwm(js_3);
                 if (tail_inl != 0) {
                   ubuf_flush();
                   g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -40991,7 +42152,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           m_1 = m_1 | ((uint32_t)1 << i);
         }
       }
-      for (int i = 0; i < (int)NREGS; i++) {
+      int vlim = (int)NREGS;
+      for (int i = 0; i < vlim; i++) {
         if (((&js_2->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i])->reg);
         }
@@ -40999,7 +42161,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
       if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
         m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
       }
-      for (int i = 0; i < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i++) {
+      int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+      for (int i = 0; i < jnl; i++) {
         if (((&js_2->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i])->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i])->reg);
         }
@@ -41032,7 +42195,8 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
           }
         }
-        for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+        int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+        for (int i_1 = 0; i_1 < fnl; i_1++) {
           if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
           }
@@ -41051,7 +42215,9 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         cp->peek_fp = NULL;
         cp->peek_fregs = NULL;
       }
+      fp_check_extent(js_2, "call_meta_dyn");
       tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
+      fp_clamp_hwm(js_2);
       if (tail_inl != 0) {
         ubuf_flush();
         g_jit.cur_frames_skip_top = (uint8_t)0;
@@ -41174,6 +42340,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
       js->phys[i].sloc = (uint8_t)0;
     }
     js->vspill = (uint8_t)0;
+    js->fp_hwm = js->proto->nlocals;
     if (js->last_nrets >= (int8_t)2) {
       for (int i = 1; i < (int)js->last_nrets; i++) {
         vval_set(js, &js->ret[i], v_dead());
@@ -41227,6 +42394,10 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
     c->block_start = 0;
     c->jumped = 0;
     c->bail = NULL;
+    if ((js->clo.loc == (uint8_t)LOC_VOBJ) && (P->clo_live != NULL) && (P->clo_live[pc] == (uint8_t)0)) {
+      vval_set(js, &js->clo, v_dead());
+      sweep_vobjs(js);
+    }
     Ins ins = bc_decode(P->code, pc);
     const BcInfo *bi = &bc_info[ins.op];
     int cls = (int)bi->cls;
@@ -41364,7 +42535,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 }
               }
             }
-            int skip_eq_fold = (int)((eq_ne != 0) && aconst0 && bconst0 && (av0 != V_NIL) && (bv0 != V_NIL) && (av0 != V_TRUE) && (av0 != V_FALSE) && (bv0 != V_TRUE) && (bv0 != V_FALSE) && ((res != 0) || (res_1 != 0)));
+            int skip_eq_fold = (int)((eq_ne != 0) && aconst0 && bconst0 && ((res != 0) || (res_1 != 0)));
             int known = -1;
             Val r = (uint64_t)0;
             if ((aconst0 != 0) && (bconst0 != 0) && (skip_eq_fold == 0) && (prim_fold2(p, av0, bv0, &r) != 0)) {
@@ -41389,13 +42560,76 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 int eq = (int)((js_2->v[a_1].loc == (uint8_t)LOC_VOBJ) && (js_2->v[b_1].loc == (uint8_t)LOC_VOBJ) && (js_2->v[a_1].reg == js_2->v[b_1].reg));
                 known = (p == PRIM_EQ) ? eq : (int)(eq == 0);
               }
+              if ((done_1 == 0) && (known < 0) && (jit_nofacts == 0) && (eq_ne != 0) && (ta == TG_TABLE) && (tb == TG_TABLE) && ((js_2->v[a_1].loc == (uint8_t)LOC_VOBJ) || (js_2->v[b_1].loc == (uint8_t)LOC_VOBJ))) {
+                ObjTable *ma0 = NULL;
+                ObjTable *mb0 = NULL;
+                JitState *js_3 = c->js;
+                int ok = 1;
+                (&ma0)[0] = (ObjTable *)NULL;
+                if (ta == TG_TABLE) {
+                  if (js_3->v[a_1].loc == (uint8_t)LOC_CONST) {
+                    (&ma0)[0] = shape_meta(((ObjHeader *)AS_PTR(js_3->v[a_1].kval))->aux);
+                  } else {
+                    uint32_t sh = (uint32_t)0;
+                    int ws = emit_want_aux(c, a_1, &sh, TG_TABLE, (uint32_t)0);
+                    if (ws == 0) {
+                      ok = 0;
+                    } else {
+                      if (ws == 1) {
+                        (&ma0)[0] = shape_meta(sh);
+                      }
+                    }
+                  }
+                }
+                if (ok == 0) {
+                  done_1 = 1;
+                } else {
+                  JitState *js_4 = c->js;
+                  int ok_1 = 1;
+                  (&mb0)[0] = (ObjTable *)NULL;
+                  if (tb == TG_TABLE) {
+                    if (js_4->v[b_1].loc == (uint8_t)LOC_CONST) {
+                      (&mb0)[0] = shape_meta(((ObjHeader *)AS_PTR(js_4->v[b_1].kval))->aux);
+                    } else {
+                      uint32_t sh = (uint32_t)0;
+                      int ws = emit_want_aux(c, b_1, &sh, TG_TABLE, (uint32_t)0);
+                      if (ws == 0) {
+                        ok_1 = 0;
+                      } else {
+                        if (ws == 1) {
+                          (&mb0)[0] = shape_meta(sh);
+                        }
+                      }
+                    }
+                  }
+                  if (ok_1 == 0) {
+                    done_1 = 1;
+                  } else {
+                    if ((ma0 == NULL) && (mb0 == NULL)) {
+                      int eq = (int)((js_2->v[a_1].loc == (uint8_t)LOC_VOBJ) && (js_2->v[b_1].loc == (uint8_t)LOC_VOBJ) && (js_2->v[a_1].reg == js_2->v[b_1].reg));
+                      known = (p == PRIM_EQ) ? eq : (int)(eq == 0);
+                    }
+                  }
+                }
+              }
               if ((done_1 == 0) && (known < 0)) {
                 gen = (int)((ta < 0) || (tb < 0) || (prim_select(p, ta, tb, 0, &sel) == 0));
-                int eq_meta_ok = (int)((eq_ne == 0) || ((ta != TG_NIL) && (tb != TG_NIL) && (ta != TG_BOOL) && (tb != TG_BOOL)));
-                if ((gen == 0) && ((ta == TG_GROW) || (tb == TG_GROW)) && (eq_meta_ok != 0)) {
+                int nilcmp = (int)((eq_ne != 0) && ((ta == TG_NIL) || (tb == TG_NIL) || (ta == TG_BOOL) || (tb == TG_BOOL)));
+                if ((gen == 0) && ((ta == TG_GROW) || (tb == TG_GROW)) && (nilcmp == 0)) {
                   gen = 1;
                 }
-                if ((gen == 0) && ((ta == TG_TABLE) || (tb == TG_TABLE)) && (eq_meta_ok != 0)) {
+                if ((gen == 0) && (nilcmp != 0)) {
+                  int a_nb = (int)((ta == TG_NIL) || (ta == TG_BOOL));
+                  int nh = nilcmp_needs_hook(c, p, (a_nb != 0) ? b_1 : a_1, (a_nb != 0) ? tb : ta, (uint32_t)0);
+                  if (nh < 0) {
+                    done_1 = 1;
+                  } else {
+                    if (nh != 0) {
+                      gen = 1;
+                    }
+                  }
+                }
+                if ((done_1 == 0) && (gen == 0) && ((ta == TG_TABLE) || (tb == TG_TABLE)) && (nilcmp == 0)) {
                   ObjTable *ma = NULL;
                   ObjTable *mb = NULL;
                   JitState *js_3 = c->js;
@@ -41879,7 +43113,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 | ((uint32_t)1 << i);
               }
             }
-            for (int i = 0; i < (int)NREGS; i++) {
+            int vlim = (int)NREGS;
+            for (int i = 0; i < vlim; i++) {
               if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
               }
@@ -41887,7 +43122,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
             if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
             }
-            for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+            int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+            for (int i = 0; i < jnl; i++) {
               if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
               }
@@ -41920,7 +43156,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                 }
               }
-              for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+              int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+              for (int i_1 = 0; i_1 < fnl; i_1++) {
                 if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                 }
@@ -42017,7 +43254,11 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
       }
       case CLS_CALL_STATIC: case CLS_TAILCALL_STATIC: {
         ObjClosure *clo = (ObjClosure *)AS_PTR(P->consts[ins.a]);
-        emit_call_direct(c, clo, (Proto *)clo->proto, -1, -1, next, (int)(cls == CLS_TAILCALL_STATIC));
+        Proto *q = (Proto *)clo->proto;
+        if ((jit_nofacts == 0) && (q->cfunc != NULL) && (try_fold_builtin(c, q, (int)q->nargs, 0, (int)(cls == CLS_TAILCALL_STATIC)) != 0)) {
+        } else {
+          emit_call_direct(c, clo, q, -1, -1, next, (int)(cls == CLS_TAILCALL_STATIC));
+        }
         break;
       }
       case CLS_CALL_S: case CLS_TAILCALL_S: {
@@ -42329,7 +43570,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 | ((uint32_t)1 << i);
             }
           }
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
             }
@@ -42337,7 +43579,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
           }
-          for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
             }
@@ -42370,7 +43613,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
               }
@@ -42406,7 +43650,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
         int a = REG_T0 + (int)js->depth - 1 - 0;
         if (js->v[a].loc == (uint8_t)LOC_REG) {
           int r = (int)js->v[a].reg;
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
               (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
             }
@@ -42414,7 +43659,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
             (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
           }
-          for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+          int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
               (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
             }
@@ -42447,7 +43693,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
                 (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
               }
@@ -42482,86 +43729,99 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
       }
       case CLS_NEWOBJ: {
         JitState *js_1 = c->js;
-        js_1->depth = js_1->depth + (uint8_t)1;
-        int top = REG_T0 + (int)js_1->depth - 1 - 0;
-        int rd = pick_dst_reg(c, top, 0, (uint32_t)0, top + 1);
-        Ctx *cp = (Ctx *)c;
-        if (cp != NULL) {
-          cp->bail = NULL;
-          cp->peek = NULL;
-          cp->peek_fp = NULL;
-          cp->peek_fregs = NULL;
-        }
-        uint32_t m = 0;
-        for (int i = 0; i < (int)NREGS; i++) {
-          if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
-            m = m | ((uint32_t)1 << i);
+        int vid = vobj_alloc(js_1, (uint8_t)VK_OBJ, (uint32_t)0, (uint8_t)0, 0);
+        if (vid >= 0) {
+          js_1->depth = js_1->depth + (uint8_t)1;
+          vval_set(js_1, &js_1->v[REG_T0 + (int)js_1->depth - 1 - 0], v_vtable((uint32_t)vid));
+        } else {
+          int op = false ? UOP_ALLOC_TABLE_S0 : false ? UOP_ALLOC_TABLE_S1 : UOP_ALLOC_TABLE;
+          JitState *js_2 = c->js;
+          js_2->depth = js_2->depth + (uint8_t)1;
+          int top = REG_T0 + (int)js_2->depth - 1 - 0;
+          int rd = pick_dst_reg(c, top, 0, (uint32_t)0, top + 1);
+          Ctx *cp = (Ctx *)c;
+          if (cp != NULL) {
+            cp->bail = NULL;
+            cp->peek = NULL;
+            cp->peek_fp = NULL;
+            cp->peek_fregs = NULL;
           }
-        }
-        uint32_t m_1 = 0;
-        for (int i = 0; i < (int)NREGS; i++) {
-          if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_PTR)) {
-            m_1 = m_1 | ((uint32_t)1 << i);
-          }
-        }
-        for (int i = 0; i < (int)NREGS; i++) {
-          if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
-            m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
-          }
-        }
-        if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
-          m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
-        }
-        for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
-          if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
-            m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
-          }
-        }
-        if (js_1->last_nrets >= (int8_t)2) {
-          for (int i = 1; i < (int)js_1->last_nrets; i++) {
-            if (((&js_1->ret[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->ret[i])->reg < (int)NREGS)) {
-              m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->ret[i])->reg);
+          fp_check_extent(js_2, "tGC");
+          uint32_t m = 0;
+          for (int i = 0; i < (int)NREGS; i++) {
+            if ((js_2->phys[i].refs > (uint8_t)0) && (js_2->phys[i].rep == (uint8_t)REP_BOX)) {
+              m = m | ((uint32_t)1 << i);
             }
           }
-        }
-        if (js_1->nvobjs != (uint8_t)0) {
-          for (int i = 0; i < MAX_VOBJS; i++) {
-            if (js_1->vobjs[i].used != (uint8_t)0) {
-              for (int i_1 = 0; i_1 < (int)js_1->vobjs[i].n; i_1++) {
-                if (((&js_1->vobjs[i].el[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->vobjs[i].el[i_1])->reg < (int)NREGS)) {
-                  m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->vobjs[i].el[i_1])->reg);
+          uint32_t m_1 = 0;
+          for (int i = 0; i < (int)NREGS; i++) {
+            if ((js_2->phys[i].refs > (uint8_t)0) && (js_2->phys[i].rep == (uint8_t)REP_PTR)) {
+              m_1 = m_1 | ((uint32_t)1 << i);
+            }
+          }
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
+            if (((&js_2->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i])->reg < (int)NREGS)) {
+              m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i])->reg);
+            }
+          }
+          if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
+            m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
+          }
+          int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
+            if (((&js_2->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i])->reg < (int)NREGS)) {
+              m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i])->reg);
+            }
+          }
+          if (js_2->last_nrets >= (int8_t)2) {
+            for (int i = 1; i < (int)js_2->last_nrets; i++) {
+              if (((&js_2->ret[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->ret[i])->reg < (int)NREGS)) {
+                m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->ret[i])->reg);
+              }
+            }
+          }
+          if (js_2->nvobjs != (uint8_t)0) {
+            for (int i = 0; i < MAX_VOBJS; i++) {
+              if (js_2->vobjs[i].used != (uint8_t)0) {
+                for (int i_1 = 0; i_1 < (int)js_2->vobjs[i].n; i_1++) {
+                  if (((&js_2->vobjs[i].el[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->vobjs[i].el[i_1])->reg < (int)NREGS)) {
+                    m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->vobjs[i].el[i_1])->reg);
+                  }
                 }
               }
             }
           }
-        }
-        for (int i = 0; i < (int)js_1->idepth; i++) {
-          IFrame *fr = &js_1->istack[i];
-          if (((&fr->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->clo)->reg < (int)NREGS)) {
-            m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->clo)->reg);
-          }
-          for (int i_1 = 0; i_1 < 8; i_1++) {
-            if (((&fr->saved[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->saved[i_1])->reg < (int)NREGS)) {
-              m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
+          for (int i = 0; i < (int)js_2->idepth; i++) {
+            IFrame *fr = &js_2->istack[i];
+            if (((&fr->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->clo)->reg < (int)NREGS)) {
+              m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->clo)->reg);
+            }
+            for (int i_1 = 0; i_1 < 8; i_1++) {
+              if (((&fr->saved[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->saved[i_1])->reg < (int)NREGS)) {
+                m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
+              }
+            }
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
+              if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
+                m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
+              }
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
-            if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
-              m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
-            }
+          tile(op + rd, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uint64_t)0, (uint64_t)0);
+          fp_clamp_hwm(js_2);
+          vval_set(js_2, &js_2->v[top], v_dead());
+          if (jit_nofacts != 0) {
+            tile(UOP_BOX_PTR + rd, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+            js_2->phys[rd].rep = (uint8_t)REP_BOX;
+            js_2->phys[rd].sloc = (uint8_t)0;
+            vval_set(js_2, &js_2->v[top], v_reg(rd, fk_any()));
+          } else {
+            js_2->phys[rd].rep = (uint8_t)REP_PTR;
+            js_2->phys[rd].sloc = (uint8_t)0;
+            vval_set(js_2, &js_2->v[top], v_reg_fresh(rd, fk_shape(TG_TABLE, (uint32_t)0)));
           }
-        }
-        tile(UOP_ALLOC_TABLE + rd, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uint64_t)0, (uint64_t)0);
-        vval_set(js_1, &js_1->v[top], v_dead());
-        if (jit_nofacts != 0) {
-          tile(UOP_BOX_PTR + rd, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
-          js_1->phys[rd].rep = (uint8_t)REP_BOX;
-          js_1->phys[rd].sloc = (uint8_t)0;
-          vval_set(js_1, &js_1->v[top], v_reg(rd, fk_any()));
-        } else {
-          js_1->phys[rd].rep = (uint8_t)REP_PTR;
-          js_1->phys[rd].sloc = (uint8_t)0;
-          vval_set(js_1, &js_1->v[top], v_reg_fresh(rd, fk_shape(TG_TABLE, (uint32_t)0)));
         }
         break;
       }
@@ -42575,86 +43835,99 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
       }
       case CLS_NEWOBJ_S: {
         JitState *js_1 = c->js;
-        js_1->depth = js_1->depth + (uint8_t)1;
-        int top = REG_T0 + (int)js_1->depth - 1 - 0;
-        int rd = pick_dst_reg(c, top, 0, (uint32_t)0, top + 1);
-        Ctx *cp = (Ctx *)c;
-        if (cp != NULL) {
-          cp->bail = NULL;
-          cp->peek = NULL;
-          cp->peek_fp = NULL;
-          cp->peek_fregs = NULL;
-        }
-        uint32_t m = 0;
-        for (int i = 0; i < (int)NREGS; i++) {
-          if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
-            m = m | ((uint32_t)1 << i);
+        int vid = vobj_alloc(js_1, (uint8_t)VK_OBJ, (uint32_t)0, (uint8_t)0, (int)(ins.a & 1) + 1);
+        if (vid >= 0) {
+          js_1->depth = js_1->depth + (uint8_t)1;
+          vval_set(js_1, &js_1->v[REG_T0 + (int)js_1->depth - 1 - 0], v_vtable((uint32_t)vid));
+        } else {
+          int op = (((int)(ins.a & 1) + 1) == 1) ? UOP_ALLOC_TABLE_S0 : (((int)(ins.a & 1) + 1) == 2) ? UOP_ALLOC_TABLE_S1 : UOP_ALLOC_TABLE;
+          JitState *js_2 = c->js;
+          js_2->depth = js_2->depth + (uint8_t)1;
+          int top = REG_T0 + (int)js_2->depth - 1 - 0;
+          int rd = pick_dst_reg(c, top, 0, (uint32_t)0, top + 1);
+          Ctx *cp = (Ctx *)c;
+          if (cp != NULL) {
+            cp->bail = NULL;
+            cp->peek = NULL;
+            cp->peek_fp = NULL;
+            cp->peek_fregs = NULL;
           }
-        }
-        uint32_t m_1 = 0;
-        for (int i = 0; i < (int)NREGS; i++) {
-          if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_PTR)) {
-            m_1 = m_1 | ((uint32_t)1 << i);
-          }
-        }
-        for (int i = 0; i < (int)NREGS; i++) {
-          if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
-            m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
-          }
-        }
-        if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
-          m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
-        }
-        for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
-          if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
-            m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
-          }
-        }
-        if (js_1->last_nrets >= (int8_t)2) {
-          for (int i = 1; i < (int)js_1->last_nrets; i++) {
-            if (((&js_1->ret[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->ret[i])->reg < (int)NREGS)) {
-              m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->ret[i])->reg);
+          fp_check_extent(js_2, "tGC");
+          uint32_t m = 0;
+          for (int i = 0; i < (int)NREGS; i++) {
+            if ((js_2->phys[i].refs > (uint8_t)0) && (js_2->phys[i].rep == (uint8_t)REP_BOX)) {
+              m = m | ((uint32_t)1 << i);
             }
           }
-        }
-        if (js_1->nvobjs != (uint8_t)0) {
-          for (int i = 0; i < MAX_VOBJS; i++) {
-            if (js_1->vobjs[i].used != (uint8_t)0) {
-              for (int i_1 = 0; i_1 < (int)js_1->vobjs[i].n; i_1++) {
-                if (((&js_1->vobjs[i].el[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->vobjs[i].el[i_1])->reg < (int)NREGS)) {
-                  m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->vobjs[i].el[i_1])->reg);
+          uint32_t m_1 = 0;
+          for (int i = 0; i < (int)NREGS; i++) {
+            if ((js_2->phys[i].refs > (uint8_t)0) && (js_2->phys[i].rep == (uint8_t)REP_PTR)) {
+              m_1 = m_1 | ((uint32_t)1 << i);
+            }
+          }
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
+            if (((&js_2->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i])->reg < (int)NREGS)) {
+              m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i])->reg);
+            }
+          }
+          if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
+            m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
+          }
+          int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
+            if (((&js_2->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i])->reg < (int)NREGS)) {
+              m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i])->reg);
+            }
+          }
+          if (js_2->last_nrets >= (int8_t)2) {
+            for (int i = 1; i < (int)js_2->last_nrets; i++) {
+              if (((&js_2->ret[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->ret[i])->reg < (int)NREGS)) {
+                m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->ret[i])->reg);
+              }
+            }
+          }
+          if (js_2->nvobjs != (uint8_t)0) {
+            for (int i = 0; i < MAX_VOBJS; i++) {
+              if (js_2->vobjs[i].used != (uint8_t)0) {
+                for (int i_1 = 0; i_1 < (int)js_2->vobjs[i].n; i_1++) {
+                  if (((&js_2->vobjs[i].el[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->vobjs[i].el[i_1])->reg < (int)NREGS)) {
+                    m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->vobjs[i].el[i_1])->reg);
+                  }
                 }
               }
             }
           }
-        }
-        for (int i = 0; i < (int)js_1->idepth; i++) {
-          IFrame *fr = &js_1->istack[i];
-          if (((&fr->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->clo)->reg < (int)NREGS)) {
-            m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->clo)->reg);
-          }
-          for (int i_1 = 0; i_1 < 8; i_1++) {
-            if (((&fr->saved[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->saved[i_1])->reg < (int)NREGS)) {
-              m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
+          for (int i = 0; i < (int)js_2->idepth; i++) {
+            IFrame *fr = &js_2->istack[i];
+            if (((&fr->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->clo)->reg < (int)NREGS)) {
+              m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->clo)->reg);
+            }
+            for (int i_1 = 0; i_1 < 8; i_1++) {
+              if (((&fr->saved[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->saved[i_1])->reg < (int)NREGS)) {
+                m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
+              }
+            }
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
+              if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
+                m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
+              }
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
-            if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
-              m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
-            }
+          tile(op + rd, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uint64_t)0, (uint64_t)0);
+          fp_clamp_hwm(js_2);
+          vval_set(js_2, &js_2->v[top], v_dead());
+          if (jit_nofacts != 0) {
+            tile(UOP_BOX_PTR + rd, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+            js_2->phys[rd].rep = (uint8_t)REP_BOX;
+            js_2->phys[rd].sloc = (uint8_t)0;
+            vval_set(js_2, &js_2->v[top], v_reg(rd, fk_any()));
+          } else {
+            js_2->phys[rd].rep = (uint8_t)REP_PTR;
+            js_2->phys[rd].sloc = (uint8_t)0;
+            vval_set(js_2, &js_2->v[top], v_reg_fresh(rd, fk_shape(TG_TABLE, (uint32_t)0)));
           }
-        }
-        tile((((ins.a & 1) == 0) ? UOP_ALLOC_TABLE_S0 : UOP_ALLOC_TABLE_S1) + rd, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uint64_t)0, (uint64_t)0);
-        vval_set(js_1, &js_1->v[top], v_dead());
-        if (jit_nofacts != 0) {
-          tile(UOP_BOX_PTR + rd, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
-          js_1->phys[rd].rep = (uint8_t)REP_BOX;
-          js_1->phys[rd].sloc = (uint8_t)0;
-          vval_set(js_1, &js_1->v[top], v_reg(rd, fk_any()));
-        } else {
-          js_1->phys[rd].rep = (uint8_t)REP_PTR;
-          js_1->phys[rd].sloc = (uint8_t)0;
-          vval_set(js_1, &js_1->v[top], v_reg_fresh(rd, fk_shape(TG_TABLE, (uint32_t)0)));
         }
         break;
       }
@@ -42671,6 +43944,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           cp->peek_fp = NULL;
           cp->peek_fregs = NULL;
         }
+        fp_check_extent(js_1, "tGC");
         uint32_t m = 0;
         for (int i = 0; i < (int)NREGS; i++) {
           if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -42683,7 +43957,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
             m_1 = m_1 | ((uint32_t)1 << i);
           }
         }
-        for (int i = 0; i < (int)NREGS; i++) {
+        int vlim = (int)NREGS;
+        for (int i = 0; i < vlim; i++) {
           if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
           }
@@ -42691,7 +43966,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
         if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
         }
-        for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+        int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+        for (int i = 0; i < jnl; i++) {
           if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
           }
@@ -42724,13 +44000,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_1 = 0; i_1 < fnl; i_1++) {
             if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
             }
           }
         }
         tile((((ins.a & 1) == 0) ? UOP_ALLOC_GROW_S0 : UOP_ALLOC_GROW_S1) + rd, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uint64_t)gk, (uint64_t)0);
+        fp_clamp_hwm(js_1);
         vval_set(js_1, &js_1->v[top], v_dead());
         if (jit_nofacts != 0) {
           tile(UOP_BOX_PTR + rd, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
@@ -42745,9 +44023,10 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
         break;
       }
       case CLS_SCOPE_ENTER: case CLS_SCOPE_EXIT: {
-        int sk = (int)(ins.a & 1);
-        uint32_t slot = (uint32_t)(ins.a >> 1);
-        uint64_t off = 8ull * (uint64_t)((uint32_t)js->bias + slot);
+        JitState *js_1 = c->js;
+        int sk = (int)ins.a & 1;
+        uint32_t slot = (uint32_t)((int)ins.a >> 1);
+        uint64_t off = 8ull * (uint64_t)((uint32_t)js_1->bias + slot);
         Ctx *cp = (Ctx *)c;
         if (cp != NULL) {
           cp->bail = NULL;
@@ -42755,14 +44034,17 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           cp->peek_fp = NULL;
           cp->peek_fregs = NULL;
         }
-        if (cls == CLS_SCOPE_ENTER) {
-          if (js->nvobjs != (uint8_t)0) {
-            for (int i = 0; i < MAX_VOBJS; i++) {
-              if ((js->vobjs[i].used != (uint8_t)0) && (js->vobjs[i].stk == (uint8_t)(sk + 1))) {
-                js->vobjs[i].stk = (uint8_t)0;
-              }
+        if ((int)(cls == CLS_SCOPE_ENTER) == 0) {
+          sweep_vobjs(js_1);
+        }
+        if (js_1->nvobjs != (uint8_t)0) {
+          for (int i = 0; i < MAX_VOBJS; i++) {
+            if ((js_1->vobjs[i].used != (uint8_t)0) && (js_1->vobjs[i].stk == (uint8_t)(sk + 1))) {
+              js_1->vobjs[i].stk = (uint8_t)0;
             }
           }
+        }
+        if ((int)(cls == CLS_SCOPE_ENTER) != 0) {
           tile((sk == 0) ? UOP_SCOPE_ENTER_0 : UOP_SCOPE_ENTER_1, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
         } else {
           if (gc_audit != 0) {
@@ -42773,11 +44055,11 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
         }
         if (slot < (uint32_t)NLOC) {
           for (int i = 0; i < (int)NREGS; i++) {
-            if (js->phys[i].sloc == (uint8_t)(slot + (uint32_t)1)) {
-              js->phys[i].sloc = (uint8_t)0;
+            if (js_1->phys[i].sloc == (uint8_t)(slot + (uint32_t)1)) {
+              js_1->phys[i].sloc = (uint8_t)0;
             }
           }
-          vval_set(js, &js->loc[slot], v_fp((uint8_t)((uint32_t)js->bias + slot), fk_any()));
+          vval_set(js_1, &js_1->loc[slot], v_fp((uint8_t)((uint32_t)js_1->bias + slot), fk_any()));
         }
         break;
       }
@@ -42793,6 +44075,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           cp->peek_fp = NULL;
           cp->peek_fregs = NULL;
         }
+        fp_check_extent(js_1, "tGC");
         uint32_t m = 0;
         for (int i = 0; i < (int)NREGS; i++) {
           if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -42805,7 +44088,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
             m_1 = m_1 | ((uint32_t)1 << i);
           }
         }
-        for (int i = 0; i < (int)NREGS; i++) {
+        int vlim = (int)NREGS;
+        for (int i = 0; i < vlim; i++) {
           if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
           }
@@ -42813,7 +44097,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
         if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
         }
-        for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+        int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+        for (int i = 0; i < jnl; i++) {
           if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
           }
@@ -42846,13 +44131,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_1 = 0; i_1 < fnl; i_1++) {
             if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
             }
           }
         }
         tile(UOP_ALLOC_GROW + rd, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uint64_t)(uint32_t)ins.a, (uint64_t)0);
+        fp_clamp_hwm(js_1);
         vval_set(js_1, &js_1->v[top], v_dead());
         if (jit_nofacts != 0) {
           tile(UOP_BOX_PTR + rd, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
@@ -43005,19 +44292,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
             int ri = ensure_gpr(c, idx, 0, (uint32_t)1 << rg);
             int rd = pick_dst_reg(c, g, 0, ((uint32_t)1 << rg) | ((uint32_t)1 << ri), idx);
             uint32_t base = (uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals;
-            uint64_t used = spill_used_mask(js_1, NULL);
-            uint32_t bslot = (uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill;
-            for (uint32_t i = base; i < ((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill); i++) {
-              if ((i < (base + (uint32_t)64)) && ((used & (1ull << (i - base))) == (uint64_t)0)) {
-                bslot = i;
-                break;
-              }
-            }
+            uint32_t ext = (uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill;
+            int free_sl = find_free_spill_slot(js_1, base, ext);
+            uint32_t bslot = (free_sl >= 0) ? (uint32_t)free_sl : ext;
             StubInfo *bstub = new_stub(SK_ERR_BOUNDS, js_1);
             if (bslot < (uint32_t)255) {
-              if (bslot == ((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill)) {
+              if (bslot == ext) {
                 js_1->vspill = js_1->vspill + (uint8_t)1;
               }
+              fp_note_write(c, bslot);
               tile(UOP_GROW_GET_ELEM_PTR + (rd * NREGS + rg) * NREGS + ri, (uint64_t)(8ull * (uint64_t)bslot), (uint64_t)0, (uint64_t)0, (uint64_t)(uintptr_t)cs, (uint64_t)0);
               if (g_jit.unbuf > 0) {
                 g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = bstub;
@@ -43048,6 +44331,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               js_1->phys[rd].sloc = (uint8_t)0;
               vval_set(js_1, &js_1->v[g], v_vview(rd, (uint8_t)bslot, (uint32_t)GK_RAW | (cs->cid << 8)));
             } else {
+              fp_check_extent(js_1, "tGC");
               uint32_t m = 0;
               for (int i = 0; i < (int)NREGS; i++) {
                 if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -43060,7 +44344,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                   m_1 = m_1 | ((uint32_t)1 << i);
                 }
               }
-              for (int i = 0; i < (int)NREGS; i++) {
+              int vlim = (int)NREGS;
+              for (int i = 0; i < vlim; i++) {
                 if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
                 }
@@ -43068,7 +44353,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
               }
-              for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+              int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+              for (int i = 0; i < jnl; i++) {
                 if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
                 }
@@ -43101,13 +44387,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                   }
                 }
-                for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                for (int i_1 = 0; i_1 < fnl; i_1++) {
                   if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                   }
                 }
               }
               tile(UOP_GROW_GET_CSTRUCT + (rd * NREGS + rg) * NREGS + ri, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uintptr_t)cs, (uint64_t)0);
+              fp_clamp_hwm(js_1);
               if (g_jit.unbuf > 0) {
                 g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = bstub;
               } else {
@@ -43233,6 +44521,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           int rg = to_box(c, g, (uint32_t)0);
           int ri = to_box(c, idx, (uint32_t)1 << rg);
           int rd = pick_dst_reg(c, g, 0, ((uint32_t)1 << rg) | ((uint32_t)1 << ri), idx);
+          fp_check_extent(js_1, "tGC");
           uint32_t m = 0;
           for (int i = 0; i < (int)NREGS; i++) {
             if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -43245,7 +44534,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 | ((uint32_t)1 << i);
             }
           }
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
             }
@@ -43253,7 +44543,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
           }
-          for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
             }
@@ -43286,13 +44577,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
               }
             }
           }
           tile(UOP_GENERIC_GETI + (rd * NREGS + rg) * NREGS + ri, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+          fp_clamp_hwm(js_1);
           commit_dst_reg(c, g, idx, rd, (uint8_t)REP_BOX, fk_any());
           widen_shapes(js_1, -1);
         }
@@ -43386,7 +44679,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (fast != 0) {
             if (js_1->v[val].loc == (uint8_t)LOC_REG) {
               int r = (int)js_1->v[val].reg;
-              for (int i = 0; i < (int)NREGS; i++) {
+              int vlim = (int)NREGS;
+              for (int i = 0; i < vlim; i++) {
                 if (((&js_1->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->v[i])->reg == r)) {
                   (&js_1->v[i])->flags = (&js_1->v[i])->flags & (uint8_t)~VF_FRESH;
                 }
@@ -43394,7 +44688,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               if (((&js_1->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js_1->clo)->reg == r)) {
                 (&js_1->clo)->flags = (&js_1->clo)->flags & (uint8_t)~VF_FRESH;
               }
-              for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+              int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+              for (int i = 0; i < jnl; i++) {
                 if (((&js_1->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->loc[i])->reg == r)) {
                   (&js_1->loc[i])->flags = (&js_1->loc[i])->flags & (uint8_t)~VF_FRESH;
                 }
@@ -43427,7 +44722,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                     (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
                   }
                 }
-                for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+                int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                for (int i_1 = 0; i_1 < fnl; i_1++) {
                   if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
                     (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
                   }
@@ -43600,6 +44896,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               cp->peek_fp = NULL;
               cp->peek_fregs = NULL;
             }
+            fp_check_extent(js_1, "tGC");
             uint32_t m = 0;
             for (int i = 0; i < (int)NREGS; i++) {
               if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -43612,7 +44909,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 | ((uint32_t)1 << i);
               }
             }
-            for (int i = 0; i < (int)NREGS; i++) {
+            int vlim = (int)NREGS;
+            for (int i = 0; i < vlim; i++) {
               if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
               }
@@ -43620,7 +44918,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
             if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
             }
-            for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+            int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+            for (int i = 0; i < jnl; i++) {
               if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
               }
@@ -43653,13 +44952,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
                 }
               }
-              for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+              int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+              for (int i_1 = 0; i_1 < fnl; i_1++) {
                 if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
                 }
               }
             }
             tile(UOP_GENERIC_SETI + (rg * NREGS + ri) * NREGS + rv, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+            fp_clamp_hwm(js_1);
             widen_shapes(js_1, -1);
             for (int i = 0; i < 3; i++) {
               js_1->depth = js_1->depth - (uint8_t)1;
@@ -43701,7 +45002,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (fast != 0) {
             if (js_2->v[REG_T0 + (int)js_1->depth - 1 - 0].loc == (uint8_t)LOC_REG) {
               int r = (int)js_2->v[REG_T0 + (int)js_1->depth - 1 - 0].reg;
-              for (int i_1 = 0; i_1 < (int)NREGS; i_1++) {
+              int vlim = (int)NREGS;
+              for (int i_1 = 0; i_1 < vlim; i_1++) {
                 if (((&js_2->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js_2->v[i_1])->reg == r)) {
                   (&js_2->v[i_1])->flags = (&js_2->v[i_1])->flags & (uint8_t)~VF_FRESH;
                 }
@@ -43709,7 +45011,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               if (((&js_2->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js_2->clo)->reg == r)) {
                 (&js_2->clo)->flags = (&js_2->clo)->flags & (uint8_t)~VF_FRESH;
               }
-              for (int i_1 = 0; i_1 < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i_1++) {
+              int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+              for (int i_1 = 0; i_1 < jnl; i_1++) {
                 if (((&js_2->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js_2->loc[i_1])->reg == r)) {
                   (&js_2->loc[i_1])->flags = (&js_2->loc[i_1])->flags & (uint8_t)~VF_FRESH;
                 }
@@ -43742,7 +45045,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                     (&fr->saved[i_2])->flags = (&fr->saved[i_2])->flags & (uint8_t)~VF_FRESH;
                   }
                 }
-                for (int i_2 = 0; i_2 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_2++) {
+                int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                for (int i_2 = 0; i_2 < fnl; i_2++) {
                   if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == r)) {
                     (&fr->loc[i_2])->flags = (&fr->loc[i_2])->flags & (uint8_t)~VF_FRESH;
                   }
@@ -43764,6 +45068,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                   cp->peek_fp = NULL;
                   cp->peek_fregs = NULL;
                 }
+                fp_check_extent(js_2, "tGC");
                 uint32_t m = 0;
                 for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
                   if ((js_2->phys[i_2].refs > (uint8_t)0) && (js_2->phys[i_2].rep == (uint8_t)REP_BOX)) {
@@ -43776,7 +45081,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                     m_1 = m_1 | ((uint32_t)1 << i_2);
                   }
                 }
-                for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
+                int vlim = (int)NREGS;
+                for (int i_2 = 0; i_2 < vlim; i_2++) {
                   if (((&js_2->v[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i_2])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i_2])->reg);
                   }
@@ -43784,7 +45090,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
                 }
-                for (int i_2 = 0; i_2 < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i_2++) {
+                int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+                for (int i_2 = 0; i_2 < jnl; i_2++) {
                   if (((&js_2->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i_2])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i_2])->reg);
                   }
@@ -43817,13 +45124,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_3])->reg);
                     }
                   }
-                  for (int i_3 = 0; i_3 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_3++) {
+                  int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                  for (int i_3 = 0; i_3 < fnl; i_3++) {
                     if (((&fr->loc[i_3])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_3])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_3])->reg);
                     }
                   }
                 }
                 tile(UOP_GROW_PUSH_F64 + rg * NFREGS + fv, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+                fp_clamp_hwm(js_2);
                 res = 1;
               }
             } else {
@@ -43838,6 +45147,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                   cp->peek_fp = NULL;
                   cp->peek_fregs = NULL;
                 }
+                fp_check_extent(js_2, "tGC");
                 uint32_t m = 0;
                 for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
                   if ((js_2->phys[i_2].refs > (uint8_t)0) && (js_2->phys[i_2].rep == (uint8_t)REP_BOX)) {
@@ -43850,7 +45160,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                     m_1 = m_1 | ((uint32_t)1 << i_2);
                   }
                 }
-                for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
+                int vlim = (int)NREGS;
+                for (int i_2 = 0; i_2 < vlim; i_2++) {
                   if (((&js_2->v[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i_2])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i_2])->reg);
                   }
@@ -43858,7 +45169,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
                 }
-                for (int i_2 = 0; i_2 < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i_2++) {
+                int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+                for (int i_2 = 0; i_2 < jnl; i_2++) {
                   if (((&js_2->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i_2])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i_2])->reg);
                   }
@@ -43891,13 +45203,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_3])->reg);
                     }
                   }
-                  for (int i_3 = 0; i_3 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_3++) {
+                  int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                  for (int i_3 = 0; i_3 < fnl; i_3++) {
                     if (((&fr->loc[i_3])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_3])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_3])->reg);
                     }
                   }
                 }
                 tile(((ek == (uint32_t)GK_U8) ? UOP_GROW_PUSH_U8 : UOP_GROW_PUSH_I32) + rg * NREGS + rv, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+                fp_clamp_hwm(js_2);
                 res = 1;
               } else {
                 int i_1 = REG_T0 + (int)js_1->depth - 1 - 1;
@@ -43910,6 +45224,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                   cp->peek_fp = NULL;
                   cp->peek_fregs = NULL;
                 }
+                fp_check_extent(js_2, "tGC");
                 uint32_t m = 0;
                 for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
                   if ((js_2->phys[i_2].refs > (uint8_t)0) && (js_2->phys[i_2].rep == (uint8_t)REP_BOX)) {
@@ -43922,7 +45237,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                     m_1 = m_1 | ((uint32_t)1 << i_2);
                   }
                 }
-                for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
+                int vlim = (int)NREGS;
+                for (int i_2 = 0; i_2 < vlim; i_2++) {
                   if (((&js_2->v[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i_2])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i_2])->reg);
                   }
@@ -43930,7 +45246,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
                 }
-                for (int i_2 = 0; i_2 < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i_2++) {
+                int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+                for (int i_2 = 0; i_2 < jnl; i_2++) {
                   if (((&js_2->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i_2])->reg < (int)NREGS)) {
                     m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i_2])->reg);
                   }
@@ -43963,13 +45280,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_3])->reg);
                     }
                   }
-                  for (int i_3 = 0; i_3 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_3++) {
+                  int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                  for (int i_3 = 0; i_3 < fnl; i_3++) {
                     if (((&fr->loc[i_3])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_3])->reg < (int)NREGS)) {
                       m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_3])->reg);
                     }
                   }
                 }
                 tile(UOP_GROW_PUSH_VAL + rg * NREGS + rv, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+                fp_clamp_hwm(js_2);
                 res = 1;
               }
             }
@@ -43995,6 +45314,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               cp->peek_fp = NULL;
               cp->peek_fregs = NULL;
             }
+            fp_check_extent(js_2, "tGC");
             uint32_t m = 0;
             for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
               if ((js_2->phys[i_2].refs > (uint8_t)0) && (js_2->phys[i_2].rep == (uint8_t)REP_BOX)) {
@@ -44007,7 +45327,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 | ((uint32_t)1 << i_2);
               }
             }
-            for (int i_2 = 0; i_2 < (int)NREGS; i_2++) {
+            int vlim = (int)NREGS;
+            for (int i_2 = 0; i_2 < vlim; i_2++) {
               if (((&js_2->v[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->v[i_2])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->v[i_2])->reg);
               }
@@ -44015,7 +45336,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
             if (((&js_2->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->clo)->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->clo)->reg);
             }
-            for (int i_2 = 0; i_2 < (((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC); i_2++) {
+            int jnl = ((js_2->proto != NULL) && ((int)js_2->proto->nlocals < NLOC)) ? (int)js_2->proto->nlocals : NLOC;
+            for (int i_2 = 0; i_2 < jnl; i_2++) {
               if (((&js_2->loc[i_2])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_2->loc[i_2])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&js_2->loc[i_2])->reg);
               }
@@ -44048,13 +45370,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_3])->reg);
                 }
               }
-              for (int i_3 = 0; i_3 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_3++) {
+              int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+              for (int i_3 = 0; i_3 < fnl; i_3++) {
                 if (((&fr->loc[i_3])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_3])->reg < (int)NREGS)) {
                   m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_3])->reg);
                 }
               }
             }
             tile(UOP_GENERIC_PUSH + rg * NREGS + rv, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+            fp_clamp_hwm(js_2);
             widen_shapes(js_2, -1);
             res = 1;
           }
@@ -44083,7 +45407,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               break;
             }
             case LOC_VOBJ: {
-              res = fk_typed((int)v_1->fact.tag);
+              res = vobj_mat_fact(&js_1->vobjs[(int)v_1->reg]);
               break;
             }
             case LOC_VVIEW: case LOC_REG: case LOC_FP: case LOC_RET: {
@@ -44199,7 +45523,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               }
             } else {
               if (tid == TY_STR) {
-                if ((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_GROW) && ((fv.aux & (uint32_t)255) == (uint32_t)GK_U8)) {
+                if (((js_1->v[v].loc == (uint8_t)LOC_CONST) && IS_PTR(js_1->v[v].kval) && (((ObjHeader *)AS_PTR(js_1->v[v].kval))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(js_1->v[v].kval))->h.aux & 255u) == GK_U8)) || ((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_GROW) && ((fv.aux & (uint32_t)255) == (uint32_t)GK_U8))) {
                   js_1->depth = js_1->depth - (uint8_t)1;
                   vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
                   done = 1;
@@ -44430,7 +45754,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                     if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
                       res_5 = (int)(shape_meta(fv.aux) == tt);
                     } else {
-                      if (tm == g_union_meta) {
+                      if ((tm == g_union_meta) || (table_get(tt, (uint32_t)FSYM_IS_UNION) == V_TRUE)) {
                         ObjTable *vm = shape_meta(fv.aux);
                         res_5 = (int)((vm != NULL) && (table_get(vm, (uint32_t)FSYM_UNION) == MKPTR(tt)));
                       } else {
@@ -44513,7 +45837,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                       done = 1;
                     }
                   }
-                  if ((done == 0) && ((fv.kind == (uint8_t)FK_ANY) || ((fv.kind == (uint8_t)FK_TYPED) && (fv.tag == (uint8_t)TG_TABLE))) && ((shape_meta(tt->h.aux) == NULL) || (shape_meta(tt->h.aux) == g_union_meta) || (table_get(tt, (uint32_t)FSYM_INST_META) != V_NIL) || ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)))) {
+                  if ((done == 0) && ((fv.kind == (uint8_t)FK_ANY) || ((fv.kind == (uint8_t)FK_TYPED) && (fv.tag == (uint8_t)TG_TABLE))) && ((shape_meta(tt->h.aux) == NULL) || (shape_meta(tt->h.aux) == g_union_meta) || (table_get(tt, (uint32_t)FSYM_IS_UNION) == V_TRUE) || (table_get(tt, (uint32_t)FSYM_INST_META) != V_NIL) || ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)))) {
                     int res_5 = 0;
                     if (jit_nofacts != 0) {
                       res_5 = 1;
@@ -44553,7 +45877,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                           if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
                             res_6 = (int)(shape_meta(po->h.aux) == tt);
                           } else {
-                            if (tm == g_union_meta) {
+                            if ((tm == g_union_meta) || (table_get(tt, (uint32_t)FSYM_IS_UNION) == V_TRUE)) {
                               ObjTable *vm = shape_meta(po->h.aux);
                               res_6 = (int)((vm != NULL) && (table_get(vm, (uint32_t)FSYM_UNION) == MKPTR(tt)));
                             } else {
@@ -44725,6 +46049,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           int rv = to_box(c, v, (uint32_t)0);
           int rt = to_box(c, ty, (uint32_t)1 << rv);
           int rd = pick_dst_reg(c, v, 0, ((uint32_t)1 << rv) | ((uint32_t)1 << rt), ty);
+          fp_check_extent(js_1, "tGC");
           uint32_t m = 0;
           for (int i = 0; i < (int)NREGS; i++) {
             if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -44737,7 +46062,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 | ((uint32_t)1 << i);
             }
           }
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
             }
@@ -44745,7 +46071,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
           }
-          for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
             }
@@ -44778,13 +46105,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
               }
             }
           }
           tile(UOP_GENERIC_CHECK + (rd * NREGS + rv) * NREGS + rt, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+          fp_clamp_hwm(js_1);
           commit_dst_reg(c, v, ty, rd, (uint8_t)REP_BOX, fk_any());
           widen_shapes(js_1, -1);
         }
@@ -44806,7 +46135,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               break;
             }
             case LOC_VOBJ: {
-              res = fk_typed((int)v_1->fact.tag);
+              res = vobj_mat_fact(&js_1->vobjs[(int)v_1->reg]);
               break;
             }
             case LOC_VVIEW: case LOC_REG: case LOC_FP: case LOC_RET: {
@@ -44894,148 +46223,316 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
               done = 1;
             } else {
-              if ((tid < 0) && IS_PTR(tyv) && (((ObjHeader *)AS_PTR(tyv))->type == OBJ_TABLE)) {
-                ObjTable *tt = (ObjTable *)AS_PTR(tyv);
-                if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
-                  if (js_1->v[v].loc == (uint8_t)LOC_CONST) {
-                    Val kv = js_1->v[v].kval;
-                    int ok = (int)(((val_tag(kv) == TG_TABLE) && (shape_meta(((ObjTable *)AS_PTR(kv))->h.aux) == tt)) || ((val_tag(kv) == TG_GROW) && (((ObjGrow *)AS_PTR(kv))->meta == tt)));
-                    set_vconst(c, v, MKBOOL(ok));
+              if (tid == TY_STR) {
+                if (js_1->v[v].loc == (uint8_t)LOC_CONST) {
+                  set_vconst(c, v, MKBOOL((int)(IS_PTR(js_1->v[v].kval) && (((ObjHeader *)AS_PTR(js_1->v[v].kval))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(js_1->v[v].kval))->h.aux & 255u) == GK_U8))));
+                  js_1->depth = js_1->depth - (uint8_t)1;
+                  vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                  done = 1;
+                } else {
+                  if ((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_GROW)) {
+                    set_vconst(c, v, MKBOOL((int)((fv.aux & (uint32_t)255) == (uint32_t)GK_U8)));
                     js_1->depth = js_1->depth - (uint8_t)1;
                     vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
                     done = 1;
                   } else {
-                    if ((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_TABLE)) {
-                      set_vconst(c, v, MKBOOL((int)(shape_meta(fv.aux) == tt)));
+                    if ((cur_t > 0) && (cur_t != TG_GROW)) {
+                      set_vconst(c, v, V_FALSE);
+                      js_1->depth = js_1->depth - (uint8_t)1;
+                      vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                      done = 1;
+                    }
+                  }
+                }
+              } else {
+                if ((tid < 0) && IS_PTR(tyv) && (((ObjHeader *)AS_PTR(tyv))->type == OBJ_TABLE)) {
+                  ObjTable *tt = (ObjTable *)AS_PTR(tyv);
+                  if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
+                    if (js_1->v[v].loc == (uint8_t)LOC_CONST) {
+                      Val kv = js_1->v[v].kval;
+                      int ok = (int)(((val_tag(kv) == TG_TABLE) && (shape_meta(((ObjTable *)AS_PTR(kv))->h.aux) == tt)) || ((val_tag(kv) == TG_GROW) && (((ObjGrow *)AS_PTR(kv))->meta == tt)));
+                      set_vconst(c, v, MKBOOL(ok));
                       js_1->depth = js_1->depth - (uint8_t)1;
                       vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
                       done = 1;
                     } else {
-                      if ((cur_t > 0) && (cur_t != TG_TABLE) && (cur_t != TG_GROW)) {
-                        set_vconst(c, v, V_FALSE);
+                      if ((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_TABLE)) {
+                        set_vconst(c, v, MKBOOL((int)(shape_meta(fv.aux) == tt)));
                         js_1->depth = js_1->depth - (uint8_t)1;
                         vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
                         done = 1;
+                      } else {
+                        if ((cur_t > 0) && (cur_t != TG_TABLE) && (cur_t != TG_GROW)) {
+                          set_vconst(c, v, V_FALSE);
+                          js_1->depth = js_1->depth - (uint8_t)1;
+                          vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                          done = 1;
+                        }
                       }
                     }
                   }
-                }
-                Val cidv = table_get(tt, (uint32_t)FSYM_CID);
-                uint32_t cid = (IS_INT(cidv) && (AS_INT(cidv) > 0)) ? (uint32_t)AS_INT(cidv) : (uint32_t)0;
-                int res_3 = -1;
-                if (cid != (uint32_t)0) {
-                  res_3 = (int)(fv.aux == ((uint32_t)GK_RAW | (cid << 8)));
-                } else {
-                  if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
-                    ObjTable *m = ((fv.aux & (uint32_t)255) == (uint32_t)GK_CARRAY) ? (ObjTable *)NULL : class_meta(fv.aux >> 8);
-                    res_3 = (int)(m == tt);
-                  }
-                }
-                if ((done == 0) && (fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_GROW) && (res_3 >= 0)) {
-                  Val cidv_1 = table_get(tt, (uint32_t)FSYM_CID);
-                  uint32_t cid_1 = (IS_INT(cidv_1) && (AS_INT(cidv_1) > 0)) ? (uint32_t)AS_INT(cidv_1) : (uint32_t)0;
-                  int res_4 = -1;
-                  if (cid_1 != (uint32_t)0) {
-                    res_4 = (int)(fv.aux == ((uint32_t)GK_RAW | (cid_1 << 8)));
+                  Val cidv = table_get(tt, (uint32_t)FSYM_CID);
+                  uint32_t cid = (IS_INT(cidv) && (AS_INT(cidv) > 0)) ? (uint32_t)AS_INT(cidv) : (uint32_t)0;
+                  int res_3 = -1;
+                  if (cid != (uint32_t)0) {
+                    res_3 = (int)(fv.aux == ((uint32_t)GK_RAW | (cid << 8)));
                   } else {
                     if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
                       ObjTable *m = ((fv.aux & (uint32_t)255) == (uint32_t)GK_CARRAY) ? (ObjTable *)NULL : class_meta(fv.aux >> 8);
-                      res_4 = (int)(m == tt);
+                      res_3 = (int)(m == tt);
                     }
                   }
-                  set_vconst(c, v, MKBOOL(res_4));
-                  js_1->depth = js_1->depth - (uint8_t)1;
-                  vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
-                  done = 1;
-                }
-                if ((done == 0) && (fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_TABLE)) {
-                  ObjTable *tm = shape_meta(tt->h.aux);
-                  int res_4 = 1;
-                  if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
-                    res_4 = (int)(shape_meta(fv.aux) == tt);
-                  } else {
-                    if (tm == g_union_meta) {
-                      ObjTable *vm = shape_meta(fv.aux);
-                      res_4 = (int)((vm != NULL) && (table_get(vm, (uint32_t)FSYM_UNION) == MKPTR(tt)));
+                  if ((done == 0) && (fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_GROW) && (res_3 >= 0)) {
+                    Val cidv_1 = table_get(tt, (uint32_t)FSYM_CID);
+                    uint32_t cid_1 = (IS_INT(cidv_1) && (AS_INT(cidv_1) > 0)) ? (uint32_t)AS_INT(cidv_1) : (uint32_t)0;
+                    int res_4 = -1;
+                    if (cid_1 != (uint32_t)0) {
+                      res_4 = (int)(fv.aux == ((uint32_t)GK_RAW | (cid_1 << 8)));
                     } else {
-                      Val im = table_get(tt, (uint32_t)FSYM_INST_META);
-                      if (im != V_NIL) {
-                        ObjTable *vm = shape_meta(fv.aux);
-                        res_4 = (int)((vm != NULL) && (MKPTR(vm) == im));
-                      } else {
-                        if (!((shape_meta(tt->h.aux) == NULL) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0))) {
-                          res_4 = 0;
+                      if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
+                        ObjTable *m = ((fv.aux & (uint32_t)255) == (uint32_t)GK_CARRAY) ? (ObjTable *)NULL : class_meta(fv.aux >> 8);
+                        res_4 = (int)(m == tt);
+                      }
+                    }
+                    set_vconst(c, v, MKBOOL(res_4));
+                    js_1->depth = js_1->depth - (uint8_t)1;
+                    vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                    done = 1;
+                  }
+                  if (done == 0) {
+                    int is_uni = (int)((shape_meta(tt->h.aux) == g_union_meta) || (table_get(tt, (uint32_t)FSYM_IS_UNION) == V_TRUE));
+                    if ((is_uni != 0) || (table_get(tt, (uint32_t)FSYM_INST_META) != V_NIL)) {
+                      if ((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_TABLE)) {
+                        ObjTable *tm = shape_meta(tt->h.aux);
+                        int res_4 = 1;
+                        if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
+                          res_4 = (int)(shape_meta(fv.aux) == tt);
                         } else {
-                          uint32_t tsh = tt->h.aux;
-                          uint32_t nf = shape_nfields(tsh);
-                          for (uint32_t i = (uint32_t)0; i < nf; i++) {
-                            uint32_t sym = shape_field_sym(tsh, (int)i);
-                            Val ft = (i < (uint32_t)TABLE_INLINE) ? tt->slot[i] : tt->ext->v[i - (uint32_t)TABLE_INLINE];
-                            int tid_1 = type_prim_id(ft);
-                            if ((tid_1 < 0) || (tid_1 == TY_STR) || (tid_1 == TY_VOID)) {
-                              res_4 = 0;
-                              break;
+                          if ((tm == g_union_meta) || (table_get(tt, (uint32_t)FSYM_IS_UNION) == V_TRUE)) {
+                            ObjTable *vm = shape_meta(fv.aux);
+                            res_4 = (int)((vm != NULL) && (table_get(vm, (uint32_t)FSYM_UNION) == MKPTR(tt)));
+                          } else {
+                            Val im = table_get(tt, (uint32_t)FSYM_INST_META);
+                            if (im != V_NIL) {
+                              ObjTable *vm = shape_meta(fv.aux);
+                              res_4 = (int)((vm != NULL) && (MKPTR(vm) == im));
+                            } else {
+                              if (!((shape_meta(tt->h.aux) == NULL) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0))) {
+                                res_4 = 0;
+                              } else {
+                                uint32_t tsh = tt->h.aux;
+                                uint32_t nf = shape_nfields(tsh);
+                                for (uint32_t i = (uint32_t)0; i < nf; i++) {
+                                  uint32_t sym = shape_field_sym(tsh, (int)i);
+                                  Val ft = (i < (uint32_t)TABLE_INLINE) ? tt->slot[i] : tt->ext->v[i - (uint32_t)TABLE_INLINE];
+                                  int tid_1 = type_prim_id(ft);
+                                  if ((tid_1 < 0) || (tid_1 == TY_STR) || (tid_1 == TY_VOID)) {
+                                    res_4 = 0;
+                                    break;
+                                  }
+                                  int vi = shape_find(fv.aux, sym);
+                                  if (vi < 0) {
+                                    res_4 = 0;
+                                    break;
+                                  }
+                                  int res_5 = 0;
+                                  switch (tid_1) {
+                                    case TY_INT: {
+                                      res_5 = TG_INT;
+                                      break;
+                                    }
+                                    case TY_DBL: {
+                                      res_5 = TG_DBL;
+                                      break;
+                                    }
+                                    case TY_NIL: {
+                                      res_5 = TG_NIL;
+                                      break;
+                                    }
+                                    case TY_BOOL: {
+                                      res_5 = TG_BOOL;
+                                      break;
+                                    }
+                                    case TY_FN: {
+                                      res_5 = TG_CLOSURE;
+                                      break;
+                                    }
+                                    case TY_TABLE: {
+                                      res_5 = TG_TABLE;
+                                      break;
+                                    }
+                                    case TY_GROW: {
+                                      res_5 = TG_GROW;
+                                      break;
+                                    }
+                                    case TY_ACTOR: {
+                                      res_5 = TG_ACTOR;
+                                      break;
+                                    }
+                                    case TY_CPTR: {
+                                      res_5 = TG_CPTR;
+                                      break;
+                                    }
+                                    default: {
+                                    }
+                                  }
+                                  if ((tid_1 != TY_VAL) && (shape_field_tag(fv.aux, vi) != res_5)) {
+                                    res_4 = 0;
+                                    break;
+                                  }
+                                }
+                              }
                             }
-                            int vi = shape_find(fv.aux, sym);
-                            if (vi < 0) {
-                              res_4 = 0;
-                              break;
-                            }
-                            int res_5 = 0;
-                            switch (tid_1) {
-                              case TY_INT: {
-                                res_5 = TG_INT;
+                          }
+                        }
+                        set_vconst(c, v, MKBOOL(res_4));
+                        js_1->depth = js_1->depth - (uint8_t)1;
+                        vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                        done = 1;
+                      } else {
+                        if ((cur_t > 0) && (cur_t != TG_TABLE) && ((is_uni != 0) || (cur_t != TG_GROW))) {
+                          set_vconst(c, v, V_FALSE);
+                          js_1->depth = js_1->depth - (uint8_t)1;
+                          vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                          done = 1;
+                        }
+                      }
+                    }
+                  }
+                  if ((done == 0) && (fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_TABLE)) {
+                    ObjTable *tm = shape_meta(tt->h.aux);
+                    int res_4 = 1;
+                    if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
+                      res_4 = (int)(shape_meta(fv.aux) == tt);
+                    } else {
+                      if ((tm == g_union_meta) || (table_get(tt, (uint32_t)FSYM_IS_UNION) == V_TRUE)) {
+                        ObjTable *vm = shape_meta(fv.aux);
+                        res_4 = (int)((vm != NULL) && (table_get(vm, (uint32_t)FSYM_UNION) == MKPTR(tt)));
+                      } else {
+                        Val im = table_get(tt, (uint32_t)FSYM_INST_META);
+                        if (im != V_NIL) {
+                          ObjTable *vm = shape_meta(fv.aux);
+                          res_4 = (int)((vm != NULL) && (MKPTR(vm) == im));
+                        } else {
+                          if (!((shape_meta(tt->h.aux) == NULL) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0))) {
+                            res_4 = 0;
+                          } else {
+                            uint32_t tsh = tt->h.aux;
+                            uint32_t nf = shape_nfields(tsh);
+                            for (uint32_t i = (uint32_t)0; i < nf; i++) {
+                              uint32_t sym = shape_field_sym(tsh, (int)i);
+                              Val ft = (i < (uint32_t)TABLE_INLINE) ? tt->slot[i] : tt->ext->v[i - (uint32_t)TABLE_INLINE];
+                              int tid_1 = type_prim_id(ft);
+                              if ((tid_1 < 0) || (tid_1 == TY_STR) || (tid_1 == TY_VOID)) {
+                                res_4 = 0;
                                 break;
                               }
-                              case TY_DBL: {
-                                res_5 = TG_DBL;
+                              int vi = shape_find(fv.aux, sym);
+                              if (vi < 0) {
+                                res_4 = 0;
                                 break;
                               }
-                              case TY_NIL: {
-                                res_5 = TG_NIL;
+                              int res_5 = 0;
+                              switch (tid_1) {
+                                case TY_INT: {
+                                  res_5 = TG_INT;
+                                  break;
+                                }
+                                case TY_DBL: {
+                                  res_5 = TG_DBL;
+                                  break;
+                                }
+                                case TY_NIL: {
+                                  res_5 = TG_NIL;
+                                  break;
+                                }
+                                case TY_BOOL: {
+                                  res_5 = TG_BOOL;
+                                  break;
+                                }
+                                case TY_FN: {
+                                  res_5 = TG_CLOSURE;
+                                  break;
+                                }
+                                case TY_TABLE: {
+                                  res_5 = TG_TABLE;
+                                  break;
+                                }
+                                case TY_GROW: {
+                                  res_5 = TG_GROW;
+                                  break;
+                                }
+                                case TY_ACTOR: {
+                                  res_5 = TG_ACTOR;
+                                  break;
+                                }
+                                case TY_CPTR: {
+                                  res_5 = TG_CPTR;
+                                  break;
+                                }
+                                default: {
+                                }
+                              }
+                              if ((tid_1 != TY_VAL) && (shape_field_tag(fv.aux, vi) != res_5)) {
+                                res_4 = 0;
                                 break;
                               }
-                              case TY_BOOL: {
-                                res_5 = TG_BOOL;
-                                break;
-                              }
-                              case TY_FN: {
-                                res_5 = TG_CLOSURE;
-                                break;
-                              }
-                              case TY_TABLE: {
-                                res_5 = TG_TABLE;
-                                break;
-                              }
-                              case TY_GROW: {
-                                res_5 = TG_GROW;
-                                break;
-                              }
-                              case TY_ACTOR: {
-                                res_5 = TG_ACTOR;
-                                break;
-                              }
-                              case TY_CPTR: {
-                                res_5 = TG_CPTR;
-                                break;
-                              }
-                              default: {
-                              }
-                            }
-                            if ((tid_1 != TY_VAL) && (shape_field_tag(fv.aux, vi) != res_5)) {
-                              res_4 = 0;
-                              break;
                             }
                           }
                         }
                       }
                     }
+                    if (res_4 != 0) {
+                      set_vconst(c, v, V_TRUE);
+                      js_1->depth = js_1->depth - (uint8_t)1;
+                      vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                      done = 1;
+                    }
                   }
-                  if (res_4 != 0) {
-                    set_vconst(c, v, V_TRUE);
-                    js_1->depth = js_1->depth - (uint8_t)1;
-                    vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
-                    done = 1;
+                  if ((done == 0) && (js_1->depth == (uint8_t)2) && (v == (int)REG_T0)) {
+                    ObjTable *tm = shape_meta(tt->h.aux);
+                    ObjClosure *chk_hook = NULL;
+                    int chk_found = 0;
+                    if ((tm != NULL) && (tm != g_meta_type)) {
+                      int res_4 = 0;
+                      if (tm != NULL) {
+                        uint32_t ms = tm->h.aux;
+                        guard_shape_k(c, tm, ms);
+                        int idx = shape_find(ms, (uint32_t)SYM_AT_CHECK);
+                        if (idx >= 0) {
+                          res_4 = -1;
+                          Val hv = 0;
+                          if ((shape_field_const(ms, idx, &hv) != 0) && (val_tag(hv) == TG_CLOSURE)) {
+                            (&chk_hook)[0] = (ObjClosure *)AS_PTR(hv);
+                            res_4 = 1;
+                          }
+                        }
+                      }
+                      chk_found = res_4;
+                    }
+                    if (chk_found == 0) {
+                      int res_4 = 0;
+                      if (tt != NULL) {
+                        uint32_t ms = tt->h.aux;
+                        guard_shape_k(c, tt, ms);
+                        int idx = shape_find(ms, (uint32_t)SYM_AT_CHECK);
+                        if (idx >= 0) {
+                          res_4 = -1;
+                          Val hv = 0;
+                          if ((shape_field_const(ms, idx, &hv) != 0) && (val_tag(hv) == TG_CLOSURE)) {
+                            (&chk_hook)[0] = (ObjClosure *)AS_PTR(hv);
+                            res_4 = 1;
+                          }
+                        }
+                      }
+                      chk_found = res_4;
+                    }
+                    if (chk_found == 1) {
+                      int cargs[2] = { ty, v };
+                      if (try_inline_meta(c, chk_hook, cargs, 2, v, (uint8_t)255, next) != 0) {
+                        done = 1;
+                      }
+                    }
                   }
                 }
               }
@@ -45056,6 +46553,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           int rv = to_box(c, v, (uint32_t)0);
           int rt = to_box(c, ty, (uint32_t)1 << rv);
           int rd = pick_dst_reg(c, v, 0, ((uint32_t)1 << rv) | ((uint32_t)1 << rt), ty);
+          fp_check_extent(js_1, "tGC");
           uint32_t m = 0;
           for (int i = 0; i < (int)NREGS; i++) {
             if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -45068,7 +46566,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 | ((uint32_t)1 << i);
             }
           }
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
             }
@@ -45076,7 +46575,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
           }
-          for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
             }
@@ -45109,13 +46609,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
               }
             }
           }
           tile(UOP_GENERIC_IS + (rd * NREGS + rv) * NREGS + rt, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)0, (uint64_t)0);
+          fp_clamp_hwm(js_1);
           commit_dst_reg(c, v, ty, rd, (uint8_t)REP_BOX, fk_typed(TG_BOOL));
           widen_shapes(js_1, -1);
         }
@@ -45123,9 +46625,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
       }
       case CLS_NEWCLO: {
         JitState *js_1 = c->js;
-        int vid = vobj_alloc(js_1, (uint8_t)VK_CLO, ((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->id, ((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->nupv, 1);
+        int vid = vobj_alloc(js_1, (uint8_t)VK_CLO, (uint32_t)((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->id, ((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->nupv, 0);
         if (vid >= 0) {
-          js_1->vobjs[vid].stk = (uint8_t)0;
           js_1->depth = js_1->depth + (uint8_t)1;
           vval_set(js_1, &js_1->v[REG_T0 + (int)js_1->depth - 1 - 0], v_vclo((uint32_t)vid));
         } else {
@@ -45133,6 +46634,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           int top = REG_T0 + (int)js_1->depth - 1 - 0;
           int rd = pick_dst_reg(c, top, 0, (uint32_t)0, top + 1);
           int uop = false ? UOP_ALLOC_CLOSURE_S0 : false ? UOP_ALLOC_CLOSURE_S1 : UOP_ALLOC_CLOSURE;
+          fp_check_extent(js_1, "tGC");
           uint32_t m = 0;
           for (int i = 0; i < (int)NREGS; i++) {
             if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -45145,7 +46647,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 | ((uint32_t)1 << i);
             }
           }
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
             }
@@ -45153,7 +46656,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
           }
-          for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
             }
@@ -45186,22 +46690,23 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
               }
             }
           }
           tile(uop + rd, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uintptr_t)(Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto, (uint64_t)(uint64_t)((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->nupv);
+          fp_clamp_hwm(js_1);
           commit_dst_reg(c, top, top + 1, rd, (uint8_t)REP_PTR, fk_clo((uint32_t)((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->id));
         }
         break;
       }
       case CLS_NEWCLO_S0: {
         JitState *js_1 = c->js;
-        int vid = vobj_alloc(js_1, (uint8_t)VK_CLO, ((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->id, ((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->nupv, 1);
+        int vid = vobj_alloc(js_1, (uint8_t)VK_CLO, (uint32_t)((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->id, ((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->nupv, 1);
         if (vid >= 0) {
-          js_1->vobjs[vid].stk = (uint8_t)1;
           js_1->depth = js_1->depth + (uint8_t)1;
           vval_set(js_1, &js_1->v[REG_T0 + (int)js_1->depth - 1 - 0], v_vclo((uint32_t)vid));
         } else {
@@ -45209,6 +46714,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           int top = REG_T0 + (int)js_1->depth - 1 - 0;
           int rd = pick_dst_reg(c, top, 0, (uint32_t)0, top + 1);
           int uop = true ? UOP_ALLOC_CLOSURE_S0 : false ? UOP_ALLOC_CLOSURE_S1 : UOP_ALLOC_CLOSURE;
+          fp_check_extent(js_1, "tGC");
           uint32_t m = 0;
           for (int i = 0; i < (int)NREGS; i++) {
             if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -45221,7 +46727,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 | ((uint32_t)1 << i);
             }
           }
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
             }
@@ -45229,7 +46736,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
           }
-          for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
             }
@@ -45262,22 +46770,23 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
               }
             }
           }
           tile(uop + rd, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uintptr_t)(Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto, (uint64_t)(uint64_t)((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->nupv);
+          fp_clamp_hwm(js_1);
           commit_dst_reg(c, top, top + 1, rd, (uint8_t)REP_PTR, fk_clo((uint32_t)((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->id));
         }
         break;
       }
       case CLS_NEWCLO_S1: {
         JitState *js_1 = c->js;
-        int vid = vobj_alloc(js_1, (uint8_t)VK_CLO, ((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->id, ((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->nupv, 1);
+        int vid = vobj_alloc(js_1, (uint8_t)VK_CLO, (uint32_t)((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->id, ((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->nupv, 2);
         if (vid >= 0) {
-          js_1->vobjs[vid].stk = (uint8_t)2;
           js_1->depth = js_1->depth + (uint8_t)1;
           vval_set(js_1, &js_1->v[REG_T0 + (int)js_1->depth - 1 - 0], v_vclo((uint32_t)vid));
         } else {
@@ -45285,6 +46794,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           int top = REG_T0 + (int)js_1->depth - 1 - 0;
           int rd = pick_dst_reg(c, top, 0, (uint32_t)0, top + 1);
           int uop = false ? UOP_ALLOC_CLOSURE_S0 : true ? UOP_ALLOC_CLOSURE_S1 : UOP_ALLOC_CLOSURE;
+          fp_check_extent(js_1, "tGC");
           uint32_t m = 0;
           for (int i = 0; i < (int)NREGS; i++) {
             if ((js_1->phys[i].refs > (uint8_t)0) && (js_1->phys[i].rep == (uint8_t)REP_BOX)) {
@@ -45297,7 +46807,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 | ((uint32_t)1 << i);
             }
           }
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_1->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->v[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->v[i])->reg);
             }
@@ -45305,7 +46816,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (((&js_1->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->clo)->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->clo)->reg);
           }
-          for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_1->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js_1->loc[i])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&js_1->loc[i])->reg);
             }
@@ -45338,13 +46850,15 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
                 m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
               }
             }
           }
           tile(uop + rd, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)m, (uint64_t)m_1, (uint64_t)(uintptr_t)(Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto, (uint64_t)(uint64_t)((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->nupv);
+          fp_clamp_hwm(js_1);
           commit_dst_reg(c, top, top + 1, rd, (uint8_t)REP_PTR, fk_clo((uint32_t)((Proto *)((ObjClosure *)AS_PTR(P->consts[ins.a]))->proto)->id));
         }
         break;
@@ -45355,7 +46869,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
         int v = REG_T0 + (int)js_1->depth - 1 - 0;
         if (js_1->v[v].loc == (uint8_t)LOC_REG) {
           int r = (int)js_1->v[v].reg;
-          for (int i = 0; i < (int)NREGS; i++) {
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
             if (((&js_1->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->v[i])->reg == r)) {
               (&js_1->v[i])->flags = (&js_1->v[i])->flags & (uint8_t)~VF_FRESH;
             }
@@ -45363,7 +46878,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           if (((&js_1->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js_1->clo)->reg == r)) {
             (&js_1->clo)->flags = (&js_1->clo)->flags & (uint8_t)~VF_FRESH;
           }
-          for (int i = 0; i < (((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC); i++) {
+          int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
             if (((&js_1->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js_1->loc[i])->reg == r)) {
               (&js_1->loc[i])->flags = (&js_1->loc[i])->flags & (uint8_t)~VF_FRESH;
             }
@@ -45396,7 +46912,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                 (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
               }
             }
-            for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
               if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
                 (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
               }
@@ -45406,7 +46923,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
           js_1->v[v].flags = js_1->v[v].flags & (uint8_t)~VF_FRESH;
         }
         int done = 0;
-        if ((jit_nofacts == 0) && (js_1->v[o].loc == (uint8_t)LOC_VOBJ) && (((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill) < (uint32_t)255)) {
+        if ((jit_nofacts == 0) && (js_1->v[o].loc == (uint8_t)LOC_VOBJ) && (js_1->vobjs[(int)js_1->v[o].reg].kind == (uint8_t)VK_CLO) && (((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill) < (uint32_t)255)) {
           VObj *vc = &js_1->vobjs[(int)js_1->v[o].reg];
           if ((uint32_t)ins.a < (uint32_t)vc->n) {
             vval_set(js_1, &vc->el[(uint32_t)ins.a], capture_vval(c, v));
@@ -45426,7 +46943,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               break;
             }
             case LOC_VOBJ: {
-              res = fk_typed((int)v_1->fact.tag);
+              res = vobj_mat_fact(&js_1->vobjs[(int)v_1->reg]);
               break;
             }
             case LOC_VVIEW: case LOC_REG: case LOC_FP: case LOC_RET: {
@@ -45526,7 +47043,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
             m_1 = m_1 | ((uint32_t)1 << i);
           }
         }
-        for (int i = 0; i < (int)NREGS; i++) {
+        int vlim = (int)NREGS;
+        for (int i = 0; i < vlim; i++) {
           if (((&js->v[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->v[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js->v[i])->reg);
           }
@@ -45534,7 +47052,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
         if (((&js->clo)->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->clo)->reg < (int)NREGS)) {
           m_1 = m_1 & ~((uint32_t)1 << (int)(&js->clo)->reg);
         }
-        for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
+        int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+        for (int i = 0; i < jnl; i++) {
           if (((&js->loc[i])->loc == (uint8_t)LOC_VVIEW) && ((int)(&js->loc[i])->reg < (int)NREGS)) {
             m_1 = m_1 & ~((uint32_t)1 << (int)(&js->loc[i])->reg);
           }
@@ -45567,7 +47086,8 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->saved[i_1])->reg);
             }
           }
-          for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
+          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+          for (int i_1 = 0; i_1 < fnl; i_1++) {
             if (((&fr->loc[i_1])->loc == (uint8_t)LOC_VVIEW) && ((int)(&fr->loc[i_1])->reg < (int)NREGS)) {
               m_1 = m_1 & ~((uint32_t)1 << (int)(&fr->loc[i_1])->reg);
             }
@@ -45624,6 +47144,105 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
   g_jit.cur_frames_n = (uint8_t)0;
 }
 
+static Val reconstruct_elem(const JitState *jsp, const VVal *u, const Val *rp, const Val *fpp, const double *fpv) {
+  if (u->loc == (uint8_t)LOC_CONST) {
+    return u->kval;
+  }
+  if (u->loc == (uint8_t)LOC_REG) {
+    int ur = (int)u->reg;
+    uint8_t urep = jsp->phys[ur].rep;
+    int fh = (int)FHOME[ur];
+    return (urep == (uint8_t)REP_INT) ? MKINT((int32_t)(int32_t)(uint32_t)rp[ur]) : (urep == (uint8_t)REP_PTR) ? MKPTR((void *)(uintptr_t)rp[ur]) : ((urep == (uint8_t)REP_F) && (fh >= 0) && (fpv != NULL)) ? val_mkdbl(fpv[fh]) : rp[ur];
+  }
+  if ((u->loc == (uint8_t)LOC_FP) && (fpp != NULL)) {
+    return fpp[u->fp_slot];
+  }
+  return V_NIL;
+}
+
+static Val reconstruct_slot(const JitState *jsp, int sidx, const Val *rp, const Val *fpp, const double *fpv) {
+  Val rv = V_NIL;
+  if ((sidx >= 0) && (sidx < (int)NREGS)) {
+    const VVal *v = (const VVal *)&jsp->v[sidx];
+    switch ((int)v->loc) {
+      case LOC_DEAD: {
+        rv = V_NIL;
+        break;
+      }
+      case LOC_CONST: {
+        rv = v->kval;
+        break;
+      }
+      case LOC_FP: {
+        rv = (fpp != NULL) ? fpp[v->fp_slot] : V_NIL;
+        break;
+      }
+      case LOC_VOBJ: {
+        const VObj *vc = (const VObj *)&jsp->vobjs[(int)v->reg];
+        if (vc->kind == (uint8_t)VK_LIST) {
+          Val gv = MKPTR(grow_new((uint8_t)GK_VAL, (uint32_t)vc->n, NULL, NULL));
+          for (int i = 0; i < (int)vc->n; i++) {
+            grow_push_raw(gv, reconstruct_elem(jsp, (const VVal *)&vc->el[i], rp, fpp, fpv), NULL);
+          }
+          rv = gv;
+        } else {
+          if (vc->kind == (uint8_t)VK_OBJ) {
+            ObjTable *t = table_new_unrooted();
+            t->h.aux = vc->aux;
+            for (int i = 0; i < (int)vc->n; i++) {
+              t->slot[i] = reconstruct_elem(jsp, (const VVal *)&vc->el[i], rp, fpp, fpv);
+            }
+            rv = MKPTR(t);
+          } else {
+            rv = MKPTR(g_prog->protos[vc->aux]->closure);
+          }
+        }
+        break;
+      }
+      case LOC_VVIEW: {
+        CStructMeta *cs = cstruct_by_aux(v->fact.aux);
+        if (cs != NULL) {
+          ObjGrow *g = grow_new((uint8_t)GK_RAW, cs->size, NULL, NULL);
+          g->h.aux = v->fact.aux;
+          g->data = (uint8_t *)(uintptr_t)rp[(int)v->reg];
+          g->len = cs->size;
+          if ((fpp != NULL) && IS_PTR(fpp[v->fp_slot])) {
+            g->buf = (ObjHeader *)AS_PTR(fpp[v->fp_slot]);
+          }
+          rv = MKPTR(g);
+        }
+        break;
+      }
+      case LOC_REG: {
+        int r = (int)v->reg;
+        switch ((int)jsp->phys[r].rep) {
+          case REP_INT: {
+            rv = MKINT((int32_t)(int32_t)(uint32_t)rp[r]);
+            break;
+          }
+          case REP_PTR: {
+            rv = MKPTR((void *)(uintptr_t)rp[r]);
+            break;
+          }
+          case REP_F: {
+            int fh = (int)FHOME[r];
+            rv = ((fh >= 0) && (fpv != NULL)) ? val_mkdbl(fpv[fh]) : rp[r];
+            break;
+          }
+          default: {
+            rv = rp[r];
+          }
+        }
+        break;
+      }
+      default: {
+        rv = V_NIL;
+      }
+    }
+  }
+  return rv;
+}
+
 void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
   StubInfo *si = (StubInfo *)stub;
   void *res = __atomic_load_n(&si->result, __ATOMIC_ACQUIRE);
@@ -45657,98 +47276,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
           IFrame *f = &(&sjs)->istack[(int)idep - (int)i];
           g_jit.err_frames[i] = (FrameLoc){ .proto = f->proto, .pc = f->call_pc, .has_pc = (uint8_t)1 };
         }
-        JitState *jsp = &sjs;
-        int sidx = (int)si->aux;
-        Val *rp = regs;
-        Val *fpp = fp;
-        double *fpv = fregs;
-        Val rv = V_NIL;
-        if ((sidx >= 0) && (sidx < (int)NREGS)) {
-          VVal *v = &jsp->v[sidx];
-          switch ((int)v->loc) {
-            case LOC_DEAD: {
-              rv = V_NIL;
-              break;
-            }
-            case LOC_CONST: {
-              rv = v->kval;
-              break;
-            }
-            case LOC_FP: {
-              rv = (fpp != NULL) ? fpp[v->fp_slot] : V_NIL;
-              break;
-            }
-            case LOC_VOBJ: {
-              VObj *vc = &jsp->vobjs[(int)v->reg];
-              if (vc->kind == (uint8_t)VK_LIST) {
-                Val gv = MKPTR(grow_new((uint8_t)GK_VAL, (uint32_t)vc->n, NULL, NULL));
-                for (int i = 0; i < (int)vc->n; i++) {
-                  VVal *u = &vc->el[i];
-                  if (u->loc == (uint8_t)LOC_CONST) {
-                    grow_push_raw(gv, u->kval, NULL);
-                  } else {
-                    if (u->loc == (uint8_t)LOC_REG) {
-                      int ur = (int)u->reg;
-                      uint8_t urep = jsp->phys[ur].rep;
-                      int fh = (int)FHOME[ur];
-                      grow_push_raw(gv, (urep == (uint8_t)REP_INT) ? MKINT((int32_t)(int32_t)(uint32_t)rp[ur]) : (urep == (uint8_t)REP_PTR) ? MKPTR((void *)(uintptr_t)rp[ur]) : ((urep == (uint8_t)REP_F) && (fh >= 0) && (fpv != NULL)) ? val_mkdbl(fpv[fh]) : rp[ur], NULL);
-                    } else {
-                      if ((u->loc == (uint8_t)LOC_FP) && (fpp != NULL)) {
-                        grow_push_raw(gv, fpp[u->fp_slot], NULL);
-                      } else {
-                        grow_push_raw(gv, V_NIL, NULL);
-                      }
-                    }
-                  }
-                }
-                rv = gv;
-              } else {
-                rv = MKPTR(g_prog->protos[vc->proto_id]->closure);
-              }
-              break;
-            }
-            case LOC_VVIEW: {
-              CStructMeta *cs = cstruct_by_aux(v->fact.aux);
-              if (cs != NULL) {
-                ObjGrow *g = grow_new((uint8_t)GK_RAW, cs->size, NULL, NULL);
-                g->h.aux = v->fact.aux;
-                g->data = (uint8_t *)(uintptr_t)rp[(int)v->reg];
-                g->len = cs->size;
-                if ((fpp != NULL) && IS_PTR(fpp[v->fp_slot])) {
-                  g->buf = (ObjHeader *)AS_PTR(fpp[v->fp_slot]);
-                }
-                rv = MKPTR(g);
-              }
-              break;
-            }
-            case LOC_REG: {
-              int r = (int)v->reg;
-              switch ((int)jsp->phys[r].rep) {
-                case REP_INT: {
-                  rv = MKINT((int32_t)(int32_t)(uint32_t)rp[r]);
-                  break;
-                }
-                case REP_PTR: {
-                  rv = MKPTR((void *)(uintptr_t)rp[r]);
-                  break;
-                }
-                case REP_F: {
-                  int fh = (int)FHOME[r];
-                  rv = ((fh >= 0) && (fpv != NULL)) ? val_mkdbl(fpv[fh]) : rp[r];
-                  break;
-                }
-                default: {
-                  rv = rp[r];
-                }
-              }
-              break;
-            }
-            default: {
-              rv = V_NIL;
-            }
-          }
-        }
-        Val cv = rv;
+        Val cv = reconstruct_slot(&sjs, (int)si->aux, regs, fp, fregs);
         vm_error("attempt to call %s (not a function)", val_type_name(cv));
         break;
       }
@@ -45764,98 +47292,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
           IFrame *f = &(&sjs)->istack[(int)idep - (int)i];
           g_jit.err_frames[i] = (FrameLoc){ .proto = f->proto, .pc = f->call_pc, .has_pc = (uint8_t)1 };
         }
-        JitState *jsp = &sjs;
-        int sidx = (int)si->aux;
-        Val *rp = regs;
-        Val *fpp = fp;
-        double *fpv = fregs;
-        Val rv = V_NIL;
-        if ((sidx >= 0) && (sidx < (int)NREGS)) {
-          VVal *v = &jsp->v[sidx];
-          switch ((int)v->loc) {
-            case LOC_DEAD: {
-              rv = V_NIL;
-              break;
-            }
-            case LOC_CONST: {
-              rv = v->kval;
-              break;
-            }
-            case LOC_FP: {
-              rv = (fpp != NULL) ? fpp[v->fp_slot] : V_NIL;
-              break;
-            }
-            case LOC_VOBJ: {
-              VObj *vc = &jsp->vobjs[(int)v->reg];
-              if (vc->kind == (uint8_t)VK_LIST) {
-                Val gv = MKPTR(grow_new((uint8_t)GK_VAL, (uint32_t)vc->n, NULL, NULL));
-                for (int i = 0; i < (int)vc->n; i++) {
-                  VVal *u = &vc->el[i];
-                  if (u->loc == (uint8_t)LOC_CONST) {
-                    grow_push_raw(gv, u->kval, NULL);
-                  } else {
-                    if (u->loc == (uint8_t)LOC_REG) {
-                      int ur = (int)u->reg;
-                      uint8_t urep = jsp->phys[ur].rep;
-                      int fh = (int)FHOME[ur];
-                      grow_push_raw(gv, (urep == (uint8_t)REP_INT) ? MKINT((int32_t)(int32_t)(uint32_t)rp[ur]) : (urep == (uint8_t)REP_PTR) ? MKPTR((void *)(uintptr_t)rp[ur]) : ((urep == (uint8_t)REP_F) && (fh >= 0) && (fpv != NULL)) ? val_mkdbl(fpv[fh]) : rp[ur], NULL);
-                    } else {
-                      if ((u->loc == (uint8_t)LOC_FP) && (fpp != NULL)) {
-                        grow_push_raw(gv, fpp[u->fp_slot], NULL);
-                      } else {
-                        grow_push_raw(gv, V_NIL, NULL);
-                      }
-                    }
-                  }
-                }
-                rv = gv;
-              } else {
-                rv = MKPTR(g_prog->protos[vc->proto_id]->closure);
-              }
-              break;
-            }
-            case LOC_VVIEW: {
-              CStructMeta *cs = cstruct_by_aux(v->fact.aux);
-              if (cs != NULL) {
-                ObjGrow *g = grow_new((uint8_t)GK_RAW, cs->size, NULL, NULL);
-                g->h.aux = v->fact.aux;
-                g->data = (uint8_t *)(uintptr_t)rp[(int)v->reg];
-                g->len = cs->size;
-                if ((fpp != NULL) && IS_PTR(fpp[v->fp_slot])) {
-                  g->buf = (ObjHeader *)AS_PTR(fpp[v->fp_slot]);
-                }
-                rv = MKPTR(g);
-              }
-              break;
-            }
-            case LOC_REG: {
-              int r = (int)v->reg;
-              switch ((int)jsp->phys[r].rep) {
-                case REP_INT: {
-                  rv = MKINT((int32_t)(int32_t)(uint32_t)rp[r]);
-                  break;
-                }
-                case REP_PTR: {
-                  rv = MKPTR((void *)(uintptr_t)rp[r]);
-                  break;
-                }
-                case REP_F: {
-                  int fh = (int)FHOME[r];
-                  rv = ((fh >= 0) && (fpv != NULL)) ? val_mkdbl(fpv[fh]) : rp[r];
-                  break;
-                }
-                default: {
-                  rv = rp[r];
-                }
-              }
-              break;
-            }
-            default: {
-              rv = V_NIL;
-            }
-          }
-        }
-        Val cv = rv;
+        Val cv = reconstruct_slot(&sjs, (int)si->aux, regs, fp, fregs);
         Proto *q = (Proto *)((ObjClosure *)AS_PTR(cv))->proto;
         vm_error("wrong number of arguments to %s (expected %d, got %d)", q->name, (int)q->nargs, (int)si->aux2);
         break;
@@ -45872,98 +47309,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
           IFrame *f = &(&sjs)->istack[(int)idep - (int)i];
           g_jit.err_frames[i] = (FrameLoc){ .proto = f->proto, .pc = f->call_pc, .has_pc = (uint8_t)1 };
         }
-        JitState *jsp = &sjs;
-        int sidx = (int)si->aux;
-        Val *rp = regs;
-        Val *fpp = fp;
-        double *fpv = fregs;
-        Val rv = V_NIL;
-        if ((sidx >= 0) && (sidx < (int)NREGS)) {
-          VVal *v = &jsp->v[sidx];
-          switch ((int)v->loc) {
-            case LOC_DEAD: {
-              rv = V_NIL;
-              break;
-            }
-            case LOC_CONST: {
-              rv = v->kval;
-              break;
-            }
-            case LOC_FP: {
-              rv = (fpp != NULL) ? fpp[v->fp_slot] : V_NIL;
-              break;
-            }
-            case LOC_VOBJ: {
-              VObj *vc = &jsp->vobjs[(int)v->reg];
-              if (vc->kind == (uint8_t)VK_LIST) {
-                Val gv = MKPTR(grow_new((uint8_t)GK_VAL, (uint32_t)vc->n, NULL, NULL));
-                for (int i = 0; i < (int)vc->n; i++) {
-                  VVal *u = &vc->el[i];
-                  if (u->loc == (uint8_t)LOC_CONST) {
-                    grow_push_raw(gv, u->kval, NULL);
-                  } else {
-                    if (u->loc == (uint8_t)LOC_REG) {
-                      int ur = (int)u->reg;
-                      uint8_t urep = jsp->phys[ur].rep;
-                      int fh = (int)FHOME[ur];
-                      grow_push_raw(gv, (urep == (uint8_t)REP_INT) ? MKINT((int32_t)(int32_t)(uint32_t)rp[ur]) : (urep == (uint8_t)REP_PTR) ? MKPTR((void *)(uintptr_t)rp[ur]) : ((urep == (uint8_t)REP_F) && (fh >= 0) && (fpv != NULL)) ? val_mkdbl(fpv[fh]) : rp[ur], NULL);
-                    } else {
-                      if ((u->loc == (uint8_t)LOC_FP) && (fpp != NULL)) {
-                        grow_push_raw(gv, fpp[u->fp_slot], NULL);
-                      } else {
-                        grow_push_raw(gv, V_NIL, NULL);
-                      }
-                    }
-                  }
-                }
-                rv = gv;
-              } else {
-                rv = MKPTR(g_prog->protos[vc->proto_id]->closure);
-              }
-              break;
-            }
-            case LOC_VVIEW: {
-              CStructMeta *cs = cstruct_by_aux(v->fact.aux);
-              if (cs != NULL) {
-                ObjGrow *g = grow_new((uint8_t)GK_RAW, cs->size, NULL, NULL);
-                g->h.aux = v->fact.aux;
-                g->data = (uint8_t *)(uintptr_t)rp[(int)v->reg];
-                g->len = cs->size;
-                if ((fpp != NULL) && IS_PTR(fpp[v->fp_slot])) {
-                  g->buf = (ObjHeader *)AS_PTR(fpp[v->fp_slot]);
-                }
-                rv = MKPTR(g);
-              }
-              break;
-            }
-            case LOC_REG: {
-              int r = (int)v->reg;
-              switch ((int)jsp->phys[r].rep) {
-                case REP_INT: {
-                  rv = MKINT((int32_t)(int32_t)(uint32_t)rp[r]);
-                  break;
-                }
-                case REP_PTR: {
-                  rv = MKPTR((void *)(uintptr_t)rp[r]);
-                  break;
-                }
-                case REP_F: {
-                  int fh = (int)FHOME[r];
-                  rv = ((fh >= 0) && (fpv != NULL)) ? val_mkdbl(fpv[fh]) : rp[r];
-                  break;
-                }
-                default: {
-                  rv = rp[r];
-                }
-              }
-              break;
-            }
-            default: {
-              rv = V_NIL;
-            }
-          }
-        }
-        Val vv = rv;
+        Val vv = reconstruct_slot(&sjs, (int)si->aux, regs, fp, fregs);
         if (si->aux_val != (uint64_t)0) {
           (void)vm_check_type(vv, si->aux_val, NULL, NULL, (uint32_t)0, (uint32_t)0, (uint32_t)0);
         }

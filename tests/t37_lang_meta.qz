@@ -10,7 +10,7 @@ meta Vec2 = def
     else Vec2 [x = a * b.x, y = a * b.y] end                   -- scalar * vec
   end
   fun @neg a = Vec2 [x = -a.x, y = -a.y]
-  fun @eq(a, b) = if a.x == b.x then a.y == b.y else false end
+  fun @eq(a, b) = if b is Vec2 and a.x == b.x then a.y == b.y else false end   -- `v == nil` asks @eq too
   fun @lt(a, b) = (a.x * a.x + a.y * a.y) < (b.x * b.x + b.y * b.y)
 end
 fun vec2(x, y) = Vec2 [x = x, y = y]

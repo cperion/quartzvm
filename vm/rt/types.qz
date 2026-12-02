@@ -495,7 +495,7 @@ c.unit types_mod = do
     meta_set_target(a[0], null, r)
   end
 
-  static fun meta_of_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  export fun meta_of_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)r;"
     let m = val_meta (a[0])
     select(m != null, mk_ptr m, V_NIL)
@@ -664,100 +664,103 @@ c.unit types_mod = do
   end
 
   export fun types_init(dot: ptr ObjTable): ptr ObjTable =
-    let root = select(dot != null, dot, table_new_unrooted ())
-    let gr   = grow_init ()
-    let act  = actor_init ()
+    var (ptr ObjTable) root = null
+    with_immortal:
+      root = select(dot != null, dot, table_new_unrooted ())
+      let gr   = grow_init ()
+      let act  = actor_init ()
 
-    g_meta_type = table_new_unrooted ()
-    reg_builtins g_meta_type "@meta_type." [
-      [ name = "@call",  nargs = 2, fn = meta_type_at_call, world = true ],
-      [ name = "@check", nargs = 2, fn = meta_type_at_check ],
-      [ name = "@str",   nargs = 1, fn = meta_type_at_str ]
-    ]
-    g_meta_named_meta = table_new_unrooted ()
-    reg_builtins g_meta_named_meta "@meta_named." [
-      [ name = "@call", nargs = 2, fn = meta_named_at_call, world = true ]
-    ]
-    g_meta_clear_clo = vm_mk_builtin("@meta.clear", 1, BuiltinFn meta_clear_fn, 0)
+      g_meta_type = table_new_unrooted ()
+      reg_builtins g_meta_type "@meta_type." [
+        [ name = "@call",  nargs = 2, fn = meta_type_at_call, world = true ],
+        [ name = "@check", nargs = 2, fn = meta_type_at_check ],
+        [ name = "@str",   nargs = 1, fn = meta_type_at_str ]
+      ]
+      g_meta_named_meta = table_new_unrooted ()
+      reg_builtins g_meta_named_meta "@meta_named." [
+        [ name = "@call", nargs = 2, fn = meta_named_at_call, world = true ]
+      ]
+      g_meta_clear_clo = vm_mk_builtin("@meta.clear", 1, BuiltinFn meta_clear_fn, 0)
 
-    let meta_ns = table_new_unrooted ()
-    let meta_ns_m = table_new_unrooted ()
-    reg_builtins meta_ns_m "@meta." [
-      [ name = "@call",  nargs = 2, fn = meta_ns_at_call, world = true ],
-      [ name = "@named", nargs = 2, fn = meta_ns_at_named ]
-    ]
-    var Val meta_ns_v = mk_ptr meta_ns
-    table_set_raw(ref meta_ns_v, SYM_META, mk_ptr meta_ns_m, null)
-    vm_set_field(meta_ns, "of",    mk_ptr (vm_mk_builtin("@meta.of", 1, BuiltinFn meta_of_fn, 1)))
-    vm_set_field(meta_ns, "clear", mk_ptr g_meta_clear_clo)
+      let meta_ns = table_new_unrooted ()
+      let meta_ns_m = table_new_unrooted ()
+      reg_builtins meta_ns_m "@meta." [
+        [ name = "@call",  nargs = 2, fn = meta_ns_at_call, world = true ],
+        [ name = "@named", nargs = 2, fn = meta_ns_at_named ]
+      ]
+      var Val meta_ns_v = mk_ptr meta_ns
+      table_set_raw(ref meta_ns_v, SYM_META, mk_ptr meta_ns_m, null)
+      vm_set_field(meta_ns, "of",    mk_ptr (vm_mk_builtin("@meta.of", 1, BuiltinFn meta_of_fn, 1)))
+      vm_set_field(meta_ns, "clear", mk_ptr g_meta_clear_clo)
 
-    g_type_meta = table_new_unrooted ()
-    reg_builtins g_type_meta "@type." [
-      [ name = "@str",  nargs = 1,   fn = type_at_str ],
-      [ name = "@call", nargs = 255, fn = type_at_call ]
-    ]
-    g_arrow_meta = table_new_unrooted ()
-    var Val smv = mk_ptr g_string_meta
-    table_set_raw(ref smv, FSYM_AT_NAME, mk_ptr (grow_from_str("string", 6, null)), null)
-    table_set_raw(ref smv, SYM_META, mk_ptr g_meta_type, null)
-    var Val amv = mk_ptr g_arrow_meta
-    table_set_raw(ref amv, FSYM_AT_NAME, mk_ptr (grow_from_str("arrow", 5, null)), null)
-    table_set_raw(ref amv, SYM_META, mk_ptr g_meta_type, null)
+      g_type_meta = table_new_unrooted ()
+      reg_builtins g_type_meta "@type." [
+        [ name = "@str",  nargs = 1,   fn = type_at_str ],
+        [ name = "@call", nargs = 255, fn = type_at_call ]
+      ]
+      g_arrow_meta = table_new_unrooted ()
+      var Val smv = mk_ptr g_string_meta
+      table_set_raw(ref smv, FSYM_AT_NAME, mk_ptr (grow_from_str("string", 6, null)), null)
+      table_set_raw(ref smv, SYM_META, mk_ptr g_meta_type, null)
+      var Val amv = mk_ptr g_arrow_meta
+      table_set_raw(ref amv, FSYM_AT_NAME, mk_ptr (grow_from_str("arrow", 5, null)), null)
+      table_set_raw(ref amv, SYM_META, mk_ptr g_meta_type, null)
 
-    g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, BuiltinFn union_fallback_fn, 1)
-    g_union_check_clo    = vm_mk_builtin("@union.@check",   2, BuiltinFn union_check_fn, 1)
-    g_variant_check_clo  = vm_mk_builtin("@variant.@check", 2, BuiltinFn variant_check_fn, 1)
-    g_variant_str_clo    = vm_mk_builtin("@variant.@str",   1, BuiltinFn variant_str_fn, 1)
-    g_variant_eq_clo     = vm_mk_builtin("@variant.@eq",    2, BuiltinFn variant_eq_fn, 1)
-    g_union_meta = table_new_unrooted ()
-    vm_set_field(g_union_meta, "@check", mk_ptr g_union_check_clo)
-    vm_set_field(g_union_meta, "@str",   mk_ptr (vm_mk_builtin("@union.@str", 1, BuiltinFn union_str_fn, 1)))
+      g_union_fallback_clo = vm_mk_builtin("@union.fallback", 2, BuiltinFn union_fallback_fn, 1)
+      g_union_check_clo    = vm_mk_builtin("@union.@check",   2, BuiltinFn union_check_fn, 1)
+      g_variant_check_clo  = vm_mk_builtin("@variant.@check", 2, BuiltinFn variant_check_fn, 1)
+      g_variant_str_clo    = vm_mk_builtin("@variant.@str",   1, BuiltinFn variant_str_fn, 1)
+      g_variant_eq_clo     = vm_mk_builtin("@variant.@eq",    2, BuiltinFn variant_eq_fn, 1)
+      g_union_meta = table_new_unrooted ()
+      vm_set_field(g_union_meta, "@check", mk_ptr g_union_check_clo)
+      vm_set_field(g_union_meta, "@str",   mk_ptr (vm_mk_builtin("@union.@str", 1, BuiltinFn union_str_fn, 1)))
 
-    fun attach_type_ns ns id_val name_s = c.within do
-      var Val nsv = mk_ptr ns
-      table_set_slot(ref nsv, SYM_META, mk_ptr g_type_meta, null, null, 0, 0)
-      vm_set_field(ns, "id", mk_int id_val)
-      vm_set_field(ns, "name", mk_ptr (grow_from_str(name_s, u32 (name_s.len), null)))
-      g_prim_types[id_val] = ns
-    end
-    attach_type_ns gr  TY_GROW  "grow"
-    attach_type_ns act TY_ACTOR "actor"
-
-    vm_set_field(root, "grow",   mk_ptr gr)
-    vm_set_field(root, "actor",  mk_ptr act)
-    vm_set_field(root, "string", mk_ptr g_string_meta)
-
-    g_type_named_meta = table_new_unrooted ()
-    reg_builtins g_type_named_meta "@type_named." [
-      [ name = "@call", nargs = 2, fn = type_named_at_call, world = true ]
-    ]
-    let type_ns = table_new_unrooted ()
-    let type_ns_m = table_new_unrooted ()
-    reg_builtins type_ns_m "@type_ns." [
-      [ name = "@call",  nargs = 2, fn = type_ns_at_call, world = true ],
-      [ name = "@named", nargs = 2, fn = type_ns_at_named ],
-      [ name = "@check", nargs = 2, fn = type_ns_at_check ],
-      [ name = "@str",   nargs = 1, fn = type_ns_at_str ]
-    ]
-    var Val type_ns_v = mk_ptr type_ns
-    table_set_raw(ref type_ns_v, SYM_META, mk_ptr type_ns_m, null)
-
-    vm_set_field(root, "meta",  mk_ptr meta_ns)
-    vm_set_field(root, "type",  mk_ptr type_ns)
-    vm_set_field(root, "arrow", mk_ptr g_arrow_meta)
-    vm_set_field(root, "union", mk_ptr (vm_mk_builtin("union", 1, BuiltinFn vm_union_fn, 1)))
-
-    for pt in ABI.PRIM_TYPES do
-      if pt.name != "grow" and pt.name != "actor" then
-        vm_set_field(root, pt.name, mk_ptr (mk_prim_type(lit(int, pt.id), pt.name)))
+      fun attach_type_ns ns id_val name_s = c.within do
+        var Val nsv = mk_ptr ns
+        table_set_slot(ref nsv, SYM_META, mk_ptr g_type_meta, null, null, 0, 0)
+        vm_set_field(ns, "id", mk_int id_val)
+        vm_set_field(ns, "name", mk_ptr (grow_from_str(name_s, u32 (name_s.len), null)))
+        g_prim_types[id_val] = ns
       end
+      attach_type_ns gr  TY_GROW  "grow"
+      attach_type_ns act TY_ACTOR "actor"
+
+      vm_set_field(root, "grow",   mk_ptr gr)
+      vm_set_field(root, "actor",  mk_ptr act)
+      vm_set_field(root, "string", mk_ptr g_string_meta)
+
+      g_type_named_meta = table_new_unrooted ()
+      reg_builtins g_type_named_meta "@type_named." [
+        [ name = "@call", nargs = 2, fn = type_named_at_call, world = true ]
+      ]
+      let type_ns = table_new_unrooted ()
+      let type_ns_m = table_new_unrooted ()
+      reg_builtins type_ns_m "@type_ns." [
+        [ name = "@call",  nargs = 2, fn = type_ns_at_call, world = true ],
+        [ name = "@named", nargs = 2, fn = type_ns_at_named ],
+        [ name = "@check", nargs = 2, fn = type_ns_at_check ],
+        [ name = "@str",   nargs = 1, fn = type_ns_at_str ]
+      ]
+      var Val type_ns_v = mk_ptr type_ns
+      table_set_raw(ref type_ns_v, SYM_META, mk_ptr type_ns_m, null)
+
+      vm_set_field(root, "meta",  mk_ptr meta_ns)
+      vm_set_field(root, "type",  mk_ptr type_ns)
+      vm_set_field(root, "arrow", mk_ptr g_arrow_meta)
+      vm_set_field(root, "union", mk_ptr (vm_mk_builtin("union", 1, BuiltinFn vm_union_fn, 1)))
+
+      for pt in ABI.PRIM_TYPES do
+        if pt.name != "grow" and pt.name != "actor" then
+          vm_set_field(root, pt.name, mk_ptr (mk_prim_type(lit(int, pt.id), pt.name)))
+        end
+      end
+      vm_set_field(root, "ptr", mk_ptr (g_prim_types[TY_TABLE]))
+      grow_init_s root
+      reg_builtins root "@" [
+        [ name = "_s0_str", nargs = 1, fn = str_s0_fn ],
+        [ name = "_s1_str", nargs = 1, fn = str_s1_fn ]
+      ]
     end
-    vm_set_field(root, "ptr", mk_ptr (g_prim_types[TY_TABLE]))
-    grow_init_s root
-    reg_builtins root "@" [
-      [ name = "_s0_str", nargs = 1, fn = str_s0_fn ],
-      [ name = "_s1_str", nargs = 1, fn = str_s1_fn ]
-    ]
     root
   end
 end

@@ -1,0 +1,5 @@
+1. jump-threading, unreachable block removal & iterated DSE ok
+2. copy coalescing & interference coloring ok
+3. loop-depth weighted regalloc pins hot loop vars in g0..g6 ok
+4. end-to-end SK_PEEK, native loop & policies (cap 1, nofuse, noloops) ok
+done

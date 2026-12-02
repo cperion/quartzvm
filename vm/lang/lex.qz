@@ -175,6 +175,45 @@ fun emit_lang_lex () = c.within do
     p
   end
 
+  -- Level of a Lua-style long-bracket opener `[[` / `[=[` / `[==[` … at `s`, or -1 if `s` is not one.
+  static fun long_open_level(s: cstr): int =
+    if s[0] != char 91 then return -1 end
+    var int n = 1
+    for s[n] == char 61 do n = n + 1 end
+    select(s[n] == char 91, n - 1, -1)
+  end
+
+  -- Lua-style long string `[=*[ … ]=*]`: no escapes; a newline right after the opener is dropped;
+  -- closes only on `]` + the same number of `=` + `]`. Advances `line_p` past embedded newlines.
+  static fun lex_long_string(s: cstr, level: int, line_p: ptr int, out_t: ptr Tok): cstr =
+    let line0 = line_p[0]
+    var cstr p = s + level + 2
+    if p[0] == char 13 and p[1] == char 10 then p = p + 2
+    else if p[0] == char 10 then p = p + 1 end end
+    if p != s + level + 2 then line_p[0] = line_p[0] + 1 end
+    activity S0:
+      var buf = tmp Chars 32
+      var int closed = 0
+      for closed == 0 do
+        if p[0] == char 0 then lerr(line0, "unterminated long string literal") end
+        if p[0] == char 93 then
+          var int n = 1
+          for n <= level and p[n] == char 61 do n = n + 1 end
+          if n == level + 1 and p[n] == char 93 then
+            p = p + level + 2; closed = 1; continue ()
+          end
+        end
+        if p[0] == char 10 then line_p[0] = line_p[0] + 1 end
+        buf:push p[0]
+        p = p + 1
+      end
+      out_t.k = TK_STR
+      out_t.str = str_intern_n (buf.data) (buf.len)
+      out_t.slen = u32 (buf.len)
+    end
+    p
+  end
+
   static fun lex_number(s: cstr, line: int, out_t: ptr Tok): cstr =
     var (ptr char) e = null
     var int isf = 0
@@ -273,6 +312,12 @@ fun emit_lang_lex () = c.within do
       end
       if s[0] == char 34 then
         s = lex_string(s, line, ref t)
+        stamp_tok_span(ref t, fid, src, tstart, s)
+        push_tok t; continue ()
+      end
+      let lvl = long_open_level s
+      if lvl >= 0 then
+        s = lex_long_string(s, lvl, ref line, ref t)
         stamp_tok_span(ref t, fid, src, tstart, s)
         push_tok t; continue ()
       end

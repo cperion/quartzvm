@@ -31,7 +31,7 @@ fun emit_ctx () = c.within do
   enum FactKind = [ FK_ANY = 0, FK_TYPED = 1, FK_SHAPE = 2, FK_CLOSURE = 3 ]
   enum LocKind  = [ LOC_DEAD = 0, LOC_CONST = 1, LOC_VOBJ = 2, LOC_REG = 3, LOC_VVIEW = 4, LOC_FP = 5, LOC_RET = 6 ]
   enum RepKind  = [ REP_BOX = 0, REP_INT = 1, REP_PTR = 2, REP_F = 3 ]
-  enum VObjKind = [ VK_CLO = 0, VK_LIST = 1 ]
+  enum VObjKind = [ VK_CLO = 0, VK_LIST = 1, VK_OBJ = 2 ]
   enum StubKind = [
     SK_EDGE = 0, SK_PEEK = 1, SK_OVERFLOW = 2, SK_RETURN = 3, SK_ENTRY = 4,
     SK_ERR_CALL = 5, SK_ERR_ARITY = 6, SK_ERR_TYPE = 7, SK_ERR_BOUNDS = 8, SK_ERR_STACK = 9, SK_ERR_HOLE = 10
@@ -61,6 +61,8 @@ fun emit_ctx () = c.within do
   define VF_FRESH         = 1
   define CAP              = 255
   define MAX_INLINE_WORDS = 256
+  define INLINE_TINY_WORDS = 32
+  define INLINE_PATH_WORDS = 512
   define NLOC             = 64
   define INLOC            = 16
   define MAX_STUB_SITES   = 16
@@ -93,12 +95,12 @@ fun emit_ctx () = c.within do
 
   struct MoveItem = [ dst = u8, rep = u8, want_box = u8, _pad = u8, val = VVal ]
 
-  struct VObj = [ proto_id = u16, n = u8, used = u8, kind = u8, stk = u8, el = arr VVal 8 ]
+  struct VObj = [ aux = u32, n = u8, used = u8, kind = u8, stk = u8, el = arr VVal 8 ]
   struct KShape = [ obj = u64, shape = u32 ]
 
   struct IFrame = [
     ret_pc = u32, call_pc = u32, proto = ptr Proto,
-    bias = u8, vspill = u8, ret_dst = i8, ret_depth = u8,
+    bias = u8, ret_dst = i8, ret_depth = u8,
     tail_hops = u8,
     clo = VVal,
     saved = arr VVal 8,
@@ -110,7 +112,7 @@ fun emit_ctx () = c.within do
     v = arr VVal 11,
     clo = VVal,
     ret = arr VVal 8,
-    depth = u8, idepth = u8, bias = u8, vspill = u8,
+    depth = u8, idepth = u8, bias = u8, vspill = u8, fp_hwm = u8,
     entry = u8, nksh = u8, nvobjs = u8, last_nrets = i8,
     ksh = arr KShape 8,
     proto = ptr Proto, pc = u32,

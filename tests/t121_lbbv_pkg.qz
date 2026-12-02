@@ -10,7 +10,6 @@ end
 let Flow = lbbv.tree.Flow
 let Cond = lbbv.tree.Cond
 let spec = lbbv.kit.spec
-let Val  = spec.Val
 
 -- ── 1. lbbv.kit.uid & lbbv.kit.spec helpers ─────────────────────────────────
 let u = lbbv.kit.uid ()
@@ -32,19 +31,18 @@ let prog_d = [
 ]
 
 let disp = lbbv.kit.dispatch(prog_d.len, 2)
-let m_disp = lbbv.machine 2 fun w do
-  let ..w
+let m_disp = lbbv.machine 2:
   let ins = prog_d[pc]
   if ins.op == 0 then
-    compute(0, operand 0 .. " + " .. str ins.b)
+    set(0, reg 0 + ins.b)
     advance ()
   else if ins.op == 1 then
-    compute(1, str ins.b)
+    set(1, ins.b)
     jump (ins.a)
   else if ins.op == 2 then
-    disp:emit_tail(w, operand 1, [operand 0, operand 1])
+    disp:emit_tail(vm, reg 1, [reg 0, reg 1])
   else
-    halt (operand (ins.a))
+    halt (reg (ins.a))
   end end end
 end
 disp:bind m_disp
@@ -129,14 +127,13 @@ def my_jit_handlers =
     s def
       fun Set(r, v) =
         if v is table then
-          (w.compute)(r, (w.operand)(v.add[0]) .. " + " .. (w.operand)(v.add[1]))
+          (w.set)(r, (w.reg)(v.add[0]) + (w.reg)(v.add[1]))
         else
-          (w.const)(r, v)
+          (w.set_const)(r, v)
         end
       end
       fun Inc(r, d) =
-        if (w.known) r then (w.const)(r, (w.value) r + d)
-        else (w.compute)(r, (w.operand) r .. " + " .. str d) end
+        (w.set)(r, (w.reg) r + d)
       end
       fun IfEq(r, k, t, e) = nil; fun IfConst(b, t, e) = nil
       fun WhileLt(a, b, body) = nil; fun Seq ss = nil
@@ -145,10 +142,10 @@ def my_jit_handlers =
   end
   fun emit_cond(w, c) =
     if c.k == "const" then Cond.Const (c.b)
-    else if c.k == "eq" then Cond.Expr ((w.operand)(c.r) .. " == " .. str (c.v))
-    else Cond.Expr ((w.operand)(c.a) .. " < " .. (w.operand)(c.b)) end end
+    else if c.k == "eq" then Cond.Expr ((w.reg)(c.r) == c.v)
+    else Cond.Expr ((w.reg)(c.a) < (w.reg)(c.b)) end end
   end
-  fun emit_ret(w, r) = (w.operand) r
+  fun emit_ret(w, r) = (w.reg) r
 end
 
 let tw_bc   = walk_my(ast_bc, 20)
@@ -207,29 +204,28 @@ end
 
 fun dyn_add(a, b) = if (a is str) or (b is str) then str a .. str b else a + b end
 
-fun emit_e(w, e: Expr): Val =
+fun emit_e(w, e: Expr) =
   e def
-    fun Lit v = Val.Const v
-    fun Var r = spec.val_of_reg(w, r)
+    fun Lit v = v
+    fun Var r = (w.reg) r
     fun Lt(l, r) =
       l def fun Var x = spec.refine(w, x, spec.NUM); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
       r def fun Var x = spec.refine(w, x, spec.NUM); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
-      Val.Code("(" .. spec.val_expr (emit_e(w, l)) .. " < " .. spec.val_expr (emit_e(w, r)) .. ")", "bool")
+      emit_e(w, l) < emit_e(w, r)
     end
     fun Add(l, r) =
       l def fun Var x = spec.refine(w, x, spec.VAL); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
       r def fun Var x = spec.refine(w, x, spec.VAL); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
       let vl = emit_e(w, l)
       let vr = emit_e(w, r)
-      let lt = spec.val_tag vl
-      let rt = spec.val_tag vr
-      let le = spec.val_expr vl
-      let re = spec.val_expr vr
-      if lt == "str" or rt == "str" then Val.Code("(" .. le .. " .. " .. re .. ")", "str")
+      let lt = spec.tag_of vl
+      let rt = spec.tag_of vr
+      if lt == "str" or rt == "str" then
+        if (w.is_sym) vl or (w.is_sym) vr then vl .. vr else str vl .. str vr end
       else if spec.is_num lt and spec.is_num rt then
-        Val.Code("(" .. le .. " + " .. re .. ")", if lt == "dbl" or rt == "dbl" then "dbl" else "int" end)
+        vl + vr
       else
-        Val.Code((w.host) dyn_add .. "(" .. le .. ", " .. re .. ")", nil)
+        ((w.host) dyn_add)(vl, vr)
       end end
     end
   end
@@ -250,8 +246,8 @@ let mini_jit = lbbv.tree.compile(4, parsed_ast, def
       fun While(c, b) = nil; fun Seq ss = nil; fun Ret e = nil
     end
   end
-  fun emit_cond(w, c) = Cond.Expr (spec.val_expr (emit_e(w, c)))
-  fun emit_ret(w, e)  = spec.val_expr (emit_e(w, e))
+  fun emit_cond(w, c) = Cond.Expr (emit_e(w, c))
+  fun emit_ret(w, e)  = emit_e(w, e)
 end)
 
 ensure((mini_jit.run)(0, 3, 0, 100) == 300, "polymorphic int")
@@ -276,8 +272,8 @@ let mini_cap1 = lbbv.tree.cap 1 do
         fun While(c, b) = nil; fun Seq ss = nil; fun Ret e = nil
       end
     end
-    fun emit_cond(w, c) = Cond.Expr (spec.val_expr (emit_e(w, c)))
-    fun emit_ret(w, e)  = spec.val_expr (emit_e(w, e))
+    fun emit_cond(w, c) = Cond.Expr (emit_e(w, c))
+    fun emit_ret(w, e)  = emit_e(w, e)
   end)
 end
 ensure((mini_cap1.run)(0, 3, 0, 100) == 300, "cap 1 fallback int")
@@ -291,33 +287,30 @@ let expr = lbbv.expr
 
 lbbv.activity BaseVM 4 = def
   R0 = 0; R1 = 1; R2 = 2; R3 = 3
-  fun set(r, k) = do const(r, k) end
+  fun set(r, k) = do set_const(r, k) end
   fun addi(r, k) = do
-    if known r then const(r, value r + k)
-    else compute(r, operand r .. " + " .. str k) end
+    set(r, reg r + k)
   end
   fun add(d, a, b) = do
-    if known a and known b then const(d, value a + value b)
-    else compute(d, operand a .. " + " .. operand b) end
+    set(d, reg a + reg b)
   end
   fun lt(a, b) = cond do
     if known a and known b then Cond.Const (value a < value b)
-    else Cond.Expr (operand a .. " < " .. operand b) end
+    else Cond.Expr (reg a < reg b) end
   end
   fun eqi(r, k) = cond do
     if known r then Cond.Const (value r == k)
-    else Cond.Expr (operand r .. " == " .. str k) end
+    else Cond.Expr (reg r == k) end
   end
   fun sum_of(a, b) = expr do
-    operand a .. " + " .. operand b
+    reg a + reg b
   end
 end
 
 -- Extend activity handlers cleanly via `:extend` (handler table spread, no parens around `def`!)
 let ExtVM = BaseVM:extend def
   fun mul(d, a, b) = do
-    if known a and known b then const(d, value a * value b)
-    else compute(d, operand a .. " * " .. operand b) end
+    set(d, reg a * reg b)
   end
 end
 
@@ -373,12 +366,12 @@ ensure(prog_act_nf(0, 0, 0, 0) == 120, "activity:nofuse loop_ + extended mul (5!
 -- Activity operating on a `grow.f64` buffer (index read/write + sum)
 let VecVM = lbbv.activity 4 def
   ARR = 0; I = 1; N = 2; ACC = 3
-  fun init_len(dst, arr) = do compute_as(dst, "int", "(" .. operand arr .. ").len") end
-  fun set(r, k)          = do const(r, k) end
-  fun addi(r, k)         = do compute_as(r, "int", operand r .. " + " .. str k) end
-  fun scale_at(arr, i, f) = do line (operand arr .. "[" .. operand i .. "] = " .. operand arr .. "[" .. operand i .. "] * " .. str f) end
-  fun add_at(acc, arr, i) = do compute(acc, operand acc .. " + " .. operand arr .. "[" .. operand i .. "]") end
-  fun lt(a, b) = cond do Cond.Expr (operand a .. " < " .. operand b) end
+  fun init_len(dst, arr) = do set_as(dst, "int", (reg arr).len) end
+  fun set(r, k)          = do set_const(r, k) end
+  fun addi(r, k)         = do set_as(r, "int", reg r + k) end
+  fun scale_at(arr, i, f) = do (reg arr)[reg i] = (reg arr)[reg i] * f end
+  fun add_at(acc, arr, i) = do set(acc, reg acc + (reg arr)[reg i]) end
+  fun lt(a, b) = cond do Cond.Expr (reg a < reg b) end
 end
 
 let scale_and_sum = VecVM:
@@ -405,15 +398,15 @@ let PolyAct = lbbv.cap 6 do
       let ta = refine(acc, spec.NUM)
       let ts = refine(step, spec.NUM)
       let rt = if ta == "dbl" or ts == "dbl" then "dbl" else "int" end
-      compute_as(acc, rt, operand acc .. " + " .. operand step)
+      set_as(acc, rt, reg acc + reg step)
     end
     fun dec_n r = do
       refine(r, spec.NUM)
-      compute_as(r, "int", operand r .. " - 1")
+      set_as(r, "int", reg r - 1)
     end
     fun has_more r = cond do
       refine(r, spec.NUM)
-      Cond.Expr (operand r .. " > 0")
+      Cond.Expr (reg r > 0)
     end
   end
 end
@@ -434,7 +427,7 @@ let RangeVM = lbbv.activity 4 def
     let ta = refine(acc, spec.NUM)
     let ts = refine(step, spec.NUM)
     let rt = if ta == "dbl" or ts == "dbl" then "dbl" else "int" end
-    compute_as(acc, rt, operand acc .. " + " .. operand step)
+    set_as(acc, rt, reg acc + reg step)
   end
 end
 let sum_for_range = RangeVM:

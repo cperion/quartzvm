@@ -2366,8 +2366,13 @@ Val vm_extern_path_fn(Val *a, int n, GcRoots *roots) {
 }
 
 ObjTable *vm_extern_init(void) {
+  gc_immortal_begin();
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+  t_unwind = &unw;
   g_extern_lib_meta = table_new_unrooted();
   vm_set_field(g_extern_lib_meta, "@call", MKPTR(vm_mk_builtin("@extern.@call", 2, (BuiltinFn)extern_apply_fn, 0)));
+  t_unwind = unw.prev;
+  gc_immortal_end();
   return g_extern_lib_meta;
 }
 

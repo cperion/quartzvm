@@ -25,14 +25,10 @@ typedef struct Chars {
 typedef struct VmFile {
   FILE *fp;
   uint32_t flags;
-  uint32_t chunk;
 } VmFile;
 
 #define FILE_OWNED 1u
 #define FILE_PIPE 2u
-#define FILE_ITER_CHUNKS 4u
-#define FILE_ITER_BYTES 8u
-#define FILE_ITER_MASK 12u
 extern void *malloc(size_t);
 extern void *realloc(void *, size_t);
 extern void free(void *);
@@ -46,39 +42,10 @@ static inline CStackMark cstk_mark(int id);
 static inline void cstk_rewind(int id, CStackMark m);
 void vm_set_args(int argc, char **argv);
 static int decode_wait_status(int st);
-static Val mk_result(Val v, ObjTable *m, GcRoots *r);
-static Val ret_ok(Val v, GcRoots *r);
-static Val ret_err_msg(const char *msg, GcRoots *r);
-static Val ret_errno(const char *what, int code, GcRoots *r);
-static Val result_val(Val res);
-static Val result_dispatch(Val self, Val hval, uint32_t sym_tag, const char *tag_name, GcRoots *r);
-static Val result_ok_at_call(Val *a, int n, GcRoots *r);
-static Val result_err_at_call(Val *a, int n, GcRoots *r);
-static Val result_str_impl(Val res, const char *pfx, GcRoots *r);
-static Val result_ok_at_str(Val *a, int n, GcRoots *r);
-static Val result_err_at_str(Val *a, int n, GcRoots *r);
-static Val result_at_eq(Val *a, int n, GcRoots *r);
-static Val result_variant_check(Val *a, int n, GcRoots *r);
-static Val result_ok_ctor_fn(Val *a, int n, GcRoots *r);
-static Val result_err_ctor_fn(Val *a, int n, GcRoots *r);
-static Val result_ok_unwrap(Val *a, int n, GcRoots *r);
-static Val result_ok_unwrap_or(Val *a, int n, GcRoots *r);
-static Val result_ok_expect(Val *a, int n, GcRoots *r);
-static Val result_ok_is_ok(Val *a, int n, GcRoots *r);
-static Val result_ok_is_err(Val *a, int n, GcRoots *r);
-static Val result_ok_ok(Val *a, int n, GcRoots *r);
-static Val result_ok_err(Val *a, int n, GcRoots *r);
-static Val result_ok_map(Val *a, int n, GcRoots *r);
-static Val result_ok_and_then(Val *a, int n, GcRoots *r);
-static Val result_err_unwrap(Val *a, int n, GcRoots *r);
-static Val result_err_unwrap_or(Val *a, int n, GcRoots *r);
-static Val result_err_expect(Val *a, int n, GcRoots *r);
-static Val result_err_is_ok(Val *a, int n, GcRoots *r);
-static Val result_err_is_err(Val *a, int n, GcRoots *r);
-static Val result_err_ok(Val *a, int n, GcRoots *r);
-static Val result_err_err(Val *a, int n, GcRoots *r);
-static Val result_err_map(Val *a, int n, GcRoots *r);
-static Val result_err_and_then(Val *a, int n, GcRoots *r);
+static Val ok_leaf(Val v);
+static Val err_val_leaf(Val ev);
+static Val err_msg_leaf(const char *msg, GcRoots *r);
+static Val err_errno_leaf(const char *what, int code, GcRoots *r);
 static Val vm_iter_fn(Val *a, int n, GcRoots *r);
 static Val vm_iter_next_fn(Val *a, int n, GcRoots *r);
 static Val fallback_str_method(const char *mname, Val *a, int n, GcRoots *r);
@@ -88,13 +55,11 @@ Val io_append_fn(Val *a, int n, GcRoots *r);
 Val io_append_byte_fn(Val *a, int n, GcRoots *r);
 static Val string_slice_fn(Val *a, int n, GcRoots *r);
 static Val string_clear_fn(Val *a, int n, GcRoots *r);
-static Val str_find_impl(ObjGrow *hay, ObjGrow *ndl, int32_t st_in);
-static Val string_find_fn(Val *a, int n, GcRoots *r);
 static Val string_find_from_fn(Val *a, int n, GcRoots *r);
+static Val string_eq_at_fn(Val *a, int n, GcRoots *r);
 static Val string_sub_on(int dst, Val *a, int n, GcRoots *r);
 static Val string_sub_fn(Val *a, int n, GcRoots *r);
 static Val string_tail_on(int dst, Val *a, int n, GcRoots *r);
-static Val string_tail_fn(Val *a, int n, GcRoots *r);
 static Val string_replace_fn(Val *a, int n, GcRoots *r);
 static Val string_upper_on(int dst, Val *a, int n, GcRoots *r);
 static Val string_upper_fn(Val *a, int n, GcRoots *r);
@@ -110,8 +75,6 @@ static Val str_s1_sub(Val *a, int n, GcRoots *r);
 static Val str_s1_tail(Val *a, int n, GcRoots *r);
 static Val str_s1_lower(Val *a, int n, GcRoots *r);
 static Val str_s1_upper(Val *a, int n, GcRoots *r);
-static Val string_starts_with_fn(Val *a, int n, GcRoots *r);
-static Val string_ends_with_fn(Val *a, int n, GcRoots *r);
 static Val string_to_int_fn(Val *a, int n, GcRoots *r);
 static Val string_cstr_fn(Val *a, int n, GcRoots *r);
 static Val string_hash_fn(Val *a, int n, GcRoots *r);
@@ -130,19 +93,13 @@ static int write_bytes(FILE *fp, const void *data, uint32_t len);
 static Val file_write_fn(Val *a, int n, GcRoots *r);
 static Val file_writeln_fn(Val *a, int n, GcRoots *r);
 static Val file_flush_fn(Val *a, int n, GcRoots *r);
-static Val file_seek_impl(VmFile *vf, int64_t off, int has_w, Val wv, GcRoots *r);
-static Val file_seek_fn(Val *a, int n, GcRoots *r);
 static Val file_seek_from_fn(Val *a, int n, GcRoots *r);
 static Val file_close_fn(Val *a, int n, GcRoots *r);
 static Val file_is_open_fn(Val *a, int n, GcRoots *r);
 static Val file_at_str_fn(Val *a, int n, GcRoots *r);
-static Val file_at_iter_fn(Val *a, int n, GcRoots *r);
-static Val file_lines_fn(Val *a, int n, GcRoots *r);
-static Val file_chunks_fn(Val *a, int n, GcRoots *r);
-static Val file_bytes_fn(Val *a, int n, GcRoots *r);
-static Val file_line_step_fn(Val *a, int n, GcRoots *r);
-static Val file_chunk_step_fn(Val *a, int n, GcRoots *r);
-static Val file_byte_step_fn(Val *a, int n, GcRoots *r);
+static Val file_next_line_fn(Val *a, int n, GcRoots *r);
+static Val file_next_chunk_fn(Val *a, int n, GcRoots *r);
+static Val file_next_byte_fn(Val *a, int n, GcRoots *r);
 static Val io_open_fn(Val *a, int n, GcRoots *r);
 static Val io_popen_fn(Val *a, int n, GcRoots *r);
 static Val io_exec_fn(Val *a, int n, GcRoots *r);
@@ -172,23 +129,6 @@ static int g_script_argc = 0;
 static char **g_script_argv = NULL;
 static uint64_t io_write_seq = 0;
 static ObjTable *g_file_meta = NULL;
-static ObjClosure *g_file_line_step_clo = NULL;
-static ObjClosure *g_file_chunk_step_clo = NULL;
-static ObjClosure *g_file_byte_step_clo = NULL;
-static ObjTable *g_result_union = NULL;
-static ObjTable *g_ok_meta = NULL;
-static ObjTable *g_err_meta = NULL;
-static ObjTable *g_ok_ctor_meta = NULL;
-static ObjTable *g_err_ctor_meta = NULL;
-static ObjClosure *g_io_open_clo = NULL;
-static ObjClosure *g_io_popen_clo = NULL;
-static ObjClosure *g_io_write_file_clo = NULL;
-static ObjClosure *g_fs_rename_clo = NULL;
-static ObjClosure *g_str_replace_clo = NULL;
-static ObjClosure *g_str_slice_clo = NULL;
-static ObjClosure *g_str_sub_clo = NULL;
-static ObjClosure *g_str_find_from_clo = NULL;
-static ObjClosure *g_file_seek_from_clo = NULL;
 static __thread char *t_line_buf = NULL;
 static __thread size_t t_line_cap = 0;
 static inline size_t cstk_used_id(int id) {
@@ -260,325 +200,26 @@ static int decode_wait_status(int st) {
   return st;
 }
 
-static Val mk_result(Val v, ObjTable *m, GcRoots *r) {
-  Val rv[2] = { V_NIL, v };
-  GcRoots rg = { .regs = rv, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
-  if (r != NULL) {
-    GcRoots *rp = &rg;
-    gc_push_roots(rp);
-    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
-    t_unwind = &unw;
-    ObjTable *tbl = table_new_unrooted();
-    rv[0] = MKPTR(tbl);
-    table_set_raw(&rv[0], SYM_META, MKPTR(m), r);
-    table_set_raw(&rv[0], FSYM_FIELD0, rv[1], r);
-    t_unwind = unw.prev;
-    gc_pop_roots();
-  } else {
-    ObjTable *tbl = table_new_unrooted();
-    rv[0] = MKPTR(tbl);
-    table_set_raw(&rv[0], SYM_META, MKPTR(m), NULL);
-    table_set_raw(&rv[0], FSYM_FIELD0, rv[1], NULL);
-  }
-  return rv[0];
+static Val ok_leaf(Val v) {
+  g_vm.rets[1] = v;
+  g_vm.nrets = (uint32_t)2;
+  return V_TRUE;
 }
 
-static Val ret_ok(Val v, GcRoots *r) {
-  return mk_result(v, g_ok_meta, r);
+static Val err_val_leaf(Val ev) {
+  g_vm.rets[1] = ev;
+  g_vm.nrets = (uint32_t)2;
+  return V_FALSE;
 }
 
-static Val ret_err_msg(const char *msg, GcRoots *r) {
-  ObjGrow *e = grow_from_str(msg, (uint32_t)strlen(msg), r);
-  return mk_result(MKPTR(e), g_err_meta, r);
+static Val err_msg_leaf(const char *msg, GcRoots *r) {
+  return err_val_leaf(MKPTR(grow_from_str(msg, (uint32_t)strlen(msg), r)));
 }
 
-static Val ret_errno(const char *what, int code, GcRoots *r) {
+static Val err_errno_leaf(const char *what, int code, GcRoots *r) {
   char ebuf[256];
   snprintf(ebuf, sizeof(ebuf), "%s: %s", what, strerror(code));
-  return ret_err_msg(ebuf, r);
-}
-
-static Val result_val(Val res) {
-  return table_get((ObjTable *)AS_PTR(res), FSYM_FIELD0);
-}
-
-static Val result_dispatch(Val self, Val hval, uint32_t sym_tag, const char *tag_name, GcRoots *r) {
-  if (!(IS_PTR(hval) && (((ObjHeader *)AS_PTR(hval))->type == OBJ_TABLE))) {
-    vm_error("Result switch expects a handler table");
-  }
-  ObjTable *h = (ObjTable *)AS_PTR(hval);
-  Val fn = table_get(h, sym_tag);
-  if (fn != V_NIL) {
-    if (IS_PTR(fn) && (((ObjHeader *)AS_PTR(fn))->type == OBJ_CLOSURE)) {
-      ObjClosure *clo = (ObjClosure *)AS_PTR(fn);
-      Proto *q = (Proto *)clo->proto;
-      if (q->nargs == 0) {
-        return vm_call_closure(clo, NULL, 0, r);
-      }
-      if (q->nargs == 1) {
-        Val v0 = result_val(self);
-        return vm_call_closure(clo, &v0, 1, r);
-      }
-      vm_error("Result switch handler '%s' must take 0 or 1 argument", tag_name);
-    }
-    return fn;
-  }
-  Val under = table_get(h, FSYM_UNDERSCORE);
-  if (under != V_NIL) {
-    if (IS_PTR(under) && (((ObjHeader *)AS_PTR(under))->type == OBJ_CLOSURE)) {
-      ObjClosure *clo = (ObjClosure *)AS_PTR(under);
-      Proto *q = (Proto *)clo->proto;
-      if (q->nargs == 0) {
-        return vm_call_closure(clo, NULL, 0, r);
-      }
-      if (q->nargs == 1) {
-        Val sv = self;
-        return vm_call_closure(clo, &sv, 1, r);
-      }
-      vm_error("Result fallback handler '_' must take 0 or 1 argument");
-    }
-    return under;
-  }
-  vm_error("Result switch: missing handler for '%s'", tag_name);
-  return V_NIL;
-}
-
-static Val result_ok_at_call(Val *a, int n, GcRoots *r) {
-  (void)n;
-  return result_dispatch(a[0], a[1], FSYM_OK, "Ok", r);
-}
-
-static Val result_err_at_call(Val *a, int n, GcRoots *r) {
-  (void)n;
-  return result_dispatch(a[0], a[1], FSYM_ERR, "Err", r);
-}
-
-static Val result_str_impl(Val res, const char *pfx, GcRoots *r) {
-  ObjGrow *s0 = grow_from_str(pfx, (uint32_t)strlen(pfx), r);
-  Val out = MKPTR(s0);
-  Val _rv = out;
-  GcRoots _rg = { .regs = &_rv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
-  if (r != NULL) {
-    GcRoots *rp = &_rg;
-    gc_push_roots(rp);
-    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
-    t_unwind = &unw;
-    Val tmp = grow_concat_raw(_rv, vm_to_str(result_val(res), r), r);
-    Val _rv_1 = tmp;
-    GcRoots _rg_1 = { .regs = &_rv_1, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
-    if (r != NULL) {
-      GcRoots *rp_1 = &_rg_1;
-      gc_push_roots(rp_1);
-      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp_1 };
-      t_unwind = &unw_1;
-      tmp = grow_concat_raw(_rv_1, MKPTR(grow_from_str(")", 1, r)), r);
-      t_unwind = unw_1.prev;
-      gc_pop_roots();
-    } else {
-      tmp = grow_concat_raw(_rv_1, MKPTR(grow_from_str(")", 1, r)), r);
-    }
-    out = tmp;
-    t_unwind = unw.prev;
-    gc_pop_roots();
-  } else {
-    Val tmp = grow_concat_raw(_rv, vm_to_str(result_val(res), r), r);
-    Val _rv_1 = tmp;
-    GcRoots _rg_1 = { .regs = &_rv_1, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
-    if (r != NULL) {
-      GcRoots *rp = &_rg_1;
-      gc_push_roots(rp);
-      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
-      t_unwind = &unw;
-      tmp = grow_concat_raw(_rv_1, MKPTR(grow_from_str(")", 1, r)), r);
-      t_unwind = unw.prev;
-      gc_pop_roots();
-    } else {
-      tmp = grow_concat_raw(_rv_1, MKPTR(grow_from_str(")", 1, r)), r);
-    }
-    out = tmp;
-  }
-  return out;
-}
-
-static Val result_ok_at_str(Val *a, int n, GcRoots *r) {
-  (void)n;
-  return result_str_impl(a[0], "Ok(", r);
-}
-
-static Val result_err_at_str(Val *a, int n, GcRoots *r) {
-  (void)n;
-  return result_str_impl(a[0], "Err(", r);
-}
-
-static Val result_at_eq(Val *a, int n, GcRoots *r) {
-  (void)n;
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE)) || !(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_TABLE))) {
-    return V_FALSE;
-  }
-  ObjTable *ta = (ObjTable *)AS_PTR(a[0]);
-  ObjTable *tb = (ObjTable *)AS_PTR(a[1]);
-  ObjTable *ma = shape_meta(ta->h.aux);
-  ObjTable *mb = shape_meta(tb->h.aux);
-  if ((ma == NULL) || (ma != mb)) {
-    return V_FALSE;
-  }
-  if ((ma != g_ok_meta) && (ma != g_err_meta)) {
-    return V_FALSE;
-  }
-  uint32_t sym0 = FSYM_FIELD0;
-  return MKBOOL(vm_vals_eq(table_get(ta, sym0), table_get(tb, sym0), r) != 0);
-}
-
-static Val result_variant_check(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_TABLE)) || !(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_TABLE))) {
-    return V_FALSE;
-  }
-  Val im = table_get((ObjTable *)AS_PTR(a[0]), FSYM_INST_META);
-  ObjTable *vm = shape_meta(((ObjTable *)AS_PTR(a[1]))->h.aux);
-  return MKBOOL((vm != NULL) && (MKPTR(vm) == im));
-}
-
-static Val result_ok_ctor_fn(Val *a, int n, GcRoots *r) {
-  (void)n;
-  return mk_result(a[1], g_ok_meta, r);
-}
-
-static Val result_err_ctor_fn(Val *a, int n, GcRoots *r) {
-  (void)n;
-  if (!(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[1]))->h.aux & 255u) == GK_U8))) {
-    vm_error("Err: expected str message");
-  }
-  return mk_result(a[1], g_err_meta, r);
-}
-
-static Val result_ok_unwrap(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  return result_val(a[0]);
-}
-
-static Val result_ok_unwrap_or(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  return result_val(a[0]);
-}
-
-static Val result_ok_expect(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  return result_val(a[0]);
-}
-
-static Val result_ok_is_ok(Val *a, int n, GcRoots *r) {
-  (void)a; (void)n; (void)r;
-  return V_TRUE;
-}
-
-static Val result_ok_is_err(Val *a, int n, GcRoots *r) {
-  (void)a; (void)n; (void)r;
-  return V_FALSE;
-}
-
-static Val result_ok_ok(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  return result_val(a[0]);
-}
-
-static Val result_ok_err(Val *a, int n, GcRoots *r) {
-  (void)a; (void)n; (void)r;
-  return V_NIL;
-}
-
-static Val result_ok_map(Val *a, int n, GcRoots *r) {
-  (void)n;
-  if (!(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_CLOSURE))) {
-    vm_error("Result:map: expected function");
-  }
-  Val v0 = result_val(a[0]);
-  Val mapped = vm_call_closure((ObjClosure *)AS_PTR(a[1]), &v0, 1, r);
-  return mk_result(mapped, g_ok_meta, r);
-}
-
-static Val result_ok_and_then(Val *a, int n, GcRoots *r) {
-  (void)n;
-  if (!(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_CLOSURE))) {
-    vm_error("Result:and_then: expected function");
-  }
-  Val v0 = result_val(a[0]);
-  return vm_call_closure((ObjClosure *)AS_PTR(a[1]), &v0, 1, r);
-}
-
-static Val result_err_unwrap(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  Val ev = result_val(a[0]);
-  if (IS_PTR(ev) && (((ObjHeader *)AS_PTR(ev))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ev))->h.aux & 255u) == GK_U8)) {
-    ObjGrow *eg = (ObjGrow *)AS_PTR(ev);
-    vm_error("%.*s", (int)eg->len, (const char *)eg->data);
-  } else {
-    char buf[128];
-    vm_format(ev, buf, sizeof(buf));
-    vm_error("%s", buf);
-  }
-  return V_NIL;
-}
-
-static Val result_err_unwrap_or(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  return a[1];
-}
-
-static Val result_err_expect(Val *a, int n, GcRoots *r) {
-  (void)n;
-  Val vv = a[1];
-  GcRoots *rv = r;
-  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
-    vm_error("%s: expected string or byte buffer", "Err:expect");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
-  if ((g->h.aux & 255) == GK_EMPTY) {
-    grow_widen(g, (uint8_t)GK_U8, rv);
-  }
-  if ((g->h.aux & 255) != GK_U8) {
-    vm_error("%s: expected u8 buffer / string", "Err:expect");
-  }
-  Val ev = result_val(a[0]);
-  if (IS_PTR(ev) && (((ObjHeader *)AS_PTR(ev))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(ev))->h.aux & 255u) == GK_U8)) {
-    ObjGrow *eg = (ObjGrow *)AS_PTR(ev);
-    vm_error("%.*s: %.*s", (int)g->len, (const char *)g->data, (int)eg->len, (const char *)eg->data);
-  } else {
-    char buf[128];
-    vm_format(ev, buf, sizeof(buf));
-    vm_error("%.*s: %s", (int)g->len, (const char *)g->data, buf);
-  }
-  return V_NIL;
-}
-
-static Val result_err_is_ok(Val *a, int n, GcRoots *r) {
-  (void)a; (void)n; (void)r;
-  return V_FALSE;
-}
-
-static Val result_err_is_err(Val *a, int n, GcRoots *r) {
-  (void)a; (void)n; (void)r;
-  return V_TRUE;
-}
-
-static Val result_err_ok(Val *a, int n, GcRoots *r) {
-  (void)a; (void)n; (void)r;
-  return V_NIL;
-}
-
-static Val result_err_err(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  return result_val(a[0]);
-}
-
-static Val result_err_map(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  return a[0];
-}
-
-static Val result_err_and_then(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  return a[0];
+  return err_msg_leaf(ebuf, r);
 }
 
 static Val vm_iter_fn(Val *a, int n, GcRoots *r) {
@@ -741,9 +382,7 @@ Val io_append_byte_fn(Val *a, int n, GcRoots *r) {
 }
 
 static Val string_slice_fn(Val *a, int n, GcRoots *r) {
-  if (n != 4) {
-    vm_error("string:slice: expected 3 arguments (src, off, len)");
-  }
+  (void)n;
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -803,67 +442,8 @@ static Val string_clear_fn(Val *a, int n, GcRoots *r) {
   return a[0];
 }
 
-static Val str_find_impl(ObjGrow *hay, ObjGrow *ndl, int32_t st_in) {
-  int32_t st = st_in;
-  if (st < 0) {
-    st = 0;
-  }
-  if ((uint32_t)st > hay->len) {
-    return MKINT((int32_t)-1);
-  }
-  if (ndl->len == 0) {
-    return MKINT((int32_t)st);
-  }
-  if (ndl->len > (hay->len - (uint32_t)st)) {
-    return MKINT((int32_t)-1);
-  }
-  const uint8_t *h = (const uint8_t *)hay->data;
-  const uint8_t *p = (const uint8_t *)ndl->data;
-  uint32_t lim = hay->len - ndl->len;
-  for (uint32_t i = (uint32_t)st; i < (lim + 1); i++) {
-    if ((h[i] == p[0]) && (memcmp(h + i, p, (size_t)ndl->len) == 0)) {
-      return MKINT((int32_t)(int32_t)i);
-    }
-  }
-  return MKINT((int32_t)-1);
-}
-
-static Val string_find_fn(Val *a, int n, GcRoots *r) {
-  if ((n < 2) || (n > 3)) {
-    vm_error("string:find: expected 1 or 2 arguments (pat[, start])");
-  }
-  Val vv = a[0];
-  GcRoots *rv = r;
-  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
-    vm_error("%s: expected string or byte buffer", "string:find");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
-  if ((g->h.aux & 255) == GK_EMPTY) {
-    grow_widen(g, (uint8_t)GK_U8, rv);
-  }
-  if ((g->h.aux & 255) != GK_U8) {
-    vm_error("%s: expected u8 buffer / string", "string:find");
-  }
-  Val vv_1 = a[1];
-  GcRoots *rv_1 = r;
-  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
-    vm_error("%s: expected string or byte buffer", "string:find");
-  }
-  ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
-  if ((g_1->h.aux & 255) == GK_EMPTY) {
-    grow_widen(g_1, (uint8_t)GK_U8, rv_1);
-  }
-  if ((g_1->h.aux & 255) != GK_U8) {
-    vm_error("%s: expected u8 buffer / string", "string:find");
-  }
-  int32_t st = ((n == 3) && IS_INT(a[2])) ? AS_INT(a[2]) : (int32_t)0;
-  return str_find_impl(g, g_1, st);
-}
-
 static Val string_find_from_fn(Val *a, int n, GcRoots *r) {
-  if (n != 3) {
-    vm_error("string:find_from: expected 2 arguments (start, pat)");
-  }
+  (void)n;
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -889,7 +469,60 @@ static Val string_find_from_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "string:find_from");
   }
   int32_t st = (int32_t)(IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]));
-  return str_find_impl(g, g_1, st);
+  if (st < 0) {
+    st = 0;
+  }
+  if ((uint32_t)st > g->len) {
+    return MKINT((int32_t)-1);
+  }
+  if (g_1->len == 0) {
+    return MKINT((int32_t)st);
+  }
+  if (g_1->len > (g->len - (uint32_t)st)) {
+    return MKINT((int32_t)-1);
+  }
+  const uint8_t *h = (const uint8_t *)g->data;
+  const uint8_t *p = (const uint8_t *)g_1->data;
+  uint32_t lim = g->len - g_1->len;
+  for (uint32_t i = (uint32_t)st; i < (lim + 1); i++) {
+    if ((h[i] == p[0]) && (memcmp(h + i, p, (size_t)g_1->len) == 0)) {
+      return MKINT((int32_t)(int32_t)i);
+    }
+  }
+  return MKINT((int32_t)-1);
+}
+
+static Val string_eq_at_fn(Val *a, int n, GcRoots *r) {
+  (void)n;
+  Val vv = a[0];
+  GcRoots *rv = r;
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+    vm_error("%s: expected string or byte buffer", "string:eq_at");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  if ((g->h.aux & 255) == GK_EMPTY) {
+    grow_widen(g, (uint8_t)GK_U8, rv);
+  }
+  if ((g->h.aux & 255) != GK_U8) {
+    vm_error("%s: expected u8 buffer / string", "string:eq_at");
+  }
+  Val vv_1 = a[2];
+  GcRoots *rv_1 = r;
+  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
+    vm_error("%s: expected string or byte buffer", "string:eq_at");
+  }
+  ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
+  if ((g_1->h.aux & 255) == GK_EMPTY) {
+    grow_widen(g_1, (uint8_t)GK_U8, rv_1);
+  }
+  if ((g_1->h.aux & 255) != GK_U8) {
+    vm_error("%s: expected u8 buffer / string", "string:eq_at");
+  }
+  int64_t off = IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]);
+  if ((off < 0) || (((uint64_t)off + (uint64_t)g_1->len) > (uint64_t)g->len)) {
+    return V_FALSE;
+  }
+  return MKBOOL((g_1->len == 0) || (memcmp((uint8_t *)g->data + off, g_1->data, (size_t)g_1->len) == 0));
 }
 
 static Val string_sub_on(int dst, Val *a, int n, GcRoots *r) {
@@ -959,14 +592,8 @@ static Val string_tail_on(int dst, Val *a, int n, GcRoots *r) {
   return MKPTR(grow_from_str_on(dst, (const char *)g->data + st, (uint32_t)((int64_t)g->len - st), r));
 }
 
-static Val string_tail_fn(Val *a, int n, GcRoots *r) {
-  return string_tail_on(0, a, n, r);
-}
-
 static Val string_replace_fn(Val *a, int n, GcRoots *r) {
-  if (n != 3) {
-    vm_error("string:replace: expected 2 arguments (pat, rep)");
-  }
+  (void)n;
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -1174,70 +801,6 @@ static Val str_s1_lower(Val *a, int n, GcRoots *r) {
 static Val str_s1_upper(Val *a, int n, GcRoots *r) {
   (void)a; (void)n; (void)r;
   return string_upper_on(2, a, n, r);
-}
-
-static Val string_starts_with_fn(Val *a, int n, GcRoots *r) {
-  (void)n;
-  Val vv = a[0];
-  GcRoots *rv = r;
-  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
-    vm_error("%s: expected string or byte buffer", "string:starts_with");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
-  if ((g->h.aux & 255) == GK_EMPTY) {
-    grow_widen(g, (uint8_t)GK_U8, rv);
-  }
-  if ((g->h.aux & 255) != GK_U8) {
-    vm_error("%s: expected u8 buffer / string", "string:starts_with");
-  }
-  Val vv_1 = a[1];
-  GcRoots *rv_1 = r;
-  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
-    vm_error("%s: expected string or byte buffer", "string:starts_with");
-  }
-  ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
-  if ((g_1->h.aux & 255) == GK_EMPTY) {
-    grow_widen(g_1, (uint8_t)GK_U8, rv_1);
-  }
-  if ((g_1->h.aux & 255) != GK_U8) {
-    vm_error("%s: expected u8 buffer / string", "string:starts_with");
-  }
-  if (g_1->len > g->len) {
-    return V_FALSE;
-  }
-  return MKBOOL((g_1->len == 0) || (memcmp(g->data, g_1->data, (size_t)g_1->len) == 0));
-}
-
-static Val string_ends_with_fn(Val *a, int n, GcRoots *r) {
-  (void)n;
-  Val vv = a[0];
-  GcRoots *rv = r;
-  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
-    vm_error("%s: expected string or byte buffer", "string:ends_with");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
-  if ((g->h.aux & 255) == GK_EMPTY) {
-    grow_widen(g, (uint8_t)GK_U8, rv);
-  }
-  if ((g->h.aux & 255) != GK_U8) {
-    vm_error("%s: expected u8 buffer / string", "string:ends_with");
-  }
-  Val vv_1 = a[1];
-  GcRoots *rv_1 = r;
-  if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
-    vm_error("%s: expected string or byte buffer", "string:ends_with");
-  }
-  ObjGrow *g_1 = (ObjGrow *)AS_PTR(vv_1);
-  if ((g_1->h.aux & 255) == GK_EMPTY) {
-    grow_widen(g_1, (uint8_t)GK_U8, rv_1);
-  }
-  if ((g_1->h.aux & 255) != GK_U8) {
-    vm_error("%s: expected u8 buffer / string", "string:ends_with");
-  }
-  if (g_1->len > g->len) {
-    return V_FALSE;
-  }
-  return MKBOOL((g_1->len == 0) || (memcmp((uint8_t *)g->data + g->len - g_1->len, g_1->data, (size_t)g_1->len) == 0));
 }
 
 static Val string_to_int_fn(Val *a, int n, GcRoots *r) {
@@ -1531,9 +1094,7 @@ static int read_stream_line(FILE *fp, GcRoots *r, Val *out_val, int *out_err_cod
 }
 
 static Val file_read_fn(Val *a, int n, GcRoots *r) {
-  if ((n < 1) || (n > 2)) {
-    vm_error("File:read: expected 0 or 1 argument ([bytes])");
-  }
+  (void)n;
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
     vm_error("%s: expected File", "File:read");
   }
@@ -1542,29 +1103,26 @@ static Val file_read_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected File", "File:read");
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
-  if (vf->fp == NULL) {
-    return ret_err_msg("File:read: file is closed", r);
+  if (!IS_INT(a[1])) {
+    vm_error("File:read: expected int byte count");
   }
-  int64_t want = 65536;
-  if (n == 2) {
-    if (!IS_INT(a[1])) {
-      vm_error("File:read: expected int byte count");
-    }
-    want = (int64_t)AS_INT(a[1]);
-    if (want < 0) {
-      return ret_err_msg("File:read: negative byte count", r);
-    }
+  if (vf->fp == NULL) {
+    return err_msg_leaf("File:read: file is closed", r);
+  }
+  int64_t want = (int64_t)AS_INT(a[1]);
+  if (want < 0) {
+    return err_msg_leaf("File:read: negative byte count", r);
   }
   ObjGrow *g_1 = grow_new((uint8_t)GK_U8, (uint32_t)want, g_string_meta, r);
   if (want > 0) {
     size_t got = fread(g_1->data, 1, (size_t)want, vf->fp);
     if ((got == 0) && (ferror(vf->fp) != 0)) {
-      return ret_errno("File:read", errno, r);
+      return err_errno_leaf("File:read", errno, r);
     }
     g_1->len = (uint32_t)got;
     ((uint8_t *)g_1->data)[g_1->len] = 0;
   }
-  return ret_ok(MKPTR(g_1), r);
+  return ok_leaf(MKPTR(g_1));
 }
 
 static Val file_read_line_fn(Val *a, int n, GcRoots *r) {
@@ -1578,18 +1136,18 @@ static Val file_read_line_fn(Val *a, int n, GcRoots *r) {
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
   if (vf->fp == NULL) {
-    return ret_err_msg("File:read_line: file is closed", r);
+    return err_msg_leaf("File:read_line: file is closed", r);
   }
   Val lv = V_NIL;
   int ec = 0;
   int st = read_stream_line(vf->fp, r, &lv, &ec);
   if (st < 0) {
-    return ret_errno("File:read_line", ec, r);
+    return err_errno_leaf("File:read_line", ec, r);
   }
   if (st == 0) {
-    return ret_ok(V_NIL, r);
+    return ok_leaf(V_NIL);
   }
-  return ret_ok(lv, r);
+  return ok_leaf(lv);
 }
 
 static Val file_read_all_fn(Val *a, int n, GcRoots *r) {
@@ -1603,15 +1161,15 @@ static Val file_read_all_fn(Val *a, int n, GcRoots *r) {
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
   if (vf->fp == NULL) {
-    return ret_err_msg("File:read_all: file is closed", r);
+    return err_msg_leaf("File:read_all: file is closed", r);
   }
   Val ov = V_NIL;
   Val ev = V_NIL;
   int ok = read_stream_all(vf->fp, "File:read_all", r, &ov, &ev);
   if (ok == 0) {
-    return mk_result(ev, g_err_meta, r);
+    return err_val_leaf(ev);
   }
-  return ret_ok(ov, r);
+  return ok_leaf(ov);
 }
 
 static int write_bytes(FILE *fp, const void *data, uint32_t len) {
@@ -1632,7 +1190,7 @@ static Val file_write_fn(Val *a, int n, GcRoots *r) {
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
   if (vf->fp == NULL) {
-    return ret_err_msg("File:write: file is closed", r);
+    return err_msg_leaf("File:write: file is closed", r);
   }
   Val vv = a[1];
   GcRoots *rv = r;
@@ -1647,9 +1205,9 @@ static Val file_write_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "File:write");
   }
   if (write_bytes(vf->fp, g_1->data, g_1->len) == 0) {
-    return ret_errno("File:write", errno, r);
+    return err_errno_leaf("File:write", errno, r);
   }
-  return ret_ok(MKINT((int32_t)(int32_t)g_1->len), r);
+  return ok_leaf(MKINT((int32_t)(int32_t)g_1->len));
 }
 
 static Val file_writeln_fn(Val *a, int n, GcRoots *r) {
@@ -1663,7 +1221,7 @@ static Val file_writeln_fn(Val *a, int n, GcRoots *r) {
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
   if (vf->fp == NULL) {
-    return ret_err_msg("File:writeln: file is closed", r);
+    return err_msg_leaf("File:writeln: file is closed", r);
   }
   Val vv = a[1];
   GcRoots *rv = r;
@@ -1678,9 +1236,9 @@ static Val file_writeln_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "File:writeln");
   }
   if ((write_bytes(vf->fp, g_1->data, g_1->len) == 0) || (fputc(10, vf->fp) == EOF)) {
-    return ret_errno("File:writeln", errno, r);
+    return err_errno_leaf("File:writeln", errno, r);
   }
-  return ret_ok(MKINT((int32_t)((int32_t)g_1->len + 1)), r);
+  return ok_leaf(MKINT((int32_t)((int32_t)g_1->len + 1)));
 }
 
 static Val file_flush_fn(Val *a, int n, GcRoots *r) {
@@ -1694,91 +1252,68 @@ static Val file_flush_fn(Val *a, int n, GcRoots *r) {
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
   if (vf->fp == NULL) {
-    return ret_err_msg("File:flush: file is closed", r);
+    return err_msg_leaf("File:flush: file is closed", r);
   }
   if (fflush(vf->fp) != 0) {
-    return ret_errno("File:flush", errno, r);
+    return err_errno_leaf("File:flush", errno, r);
   }
-  return ret_ok(V_NIL, r);
+  return ok_leaf(V_NIL);
 }
 
-static Val file_seek_impl(VmFile *vf, int64_t off, int has_w, Val wv, GcRoots *r) {
+static Val file_seek_from_fn(Val *a, int n, GcRoots *r) {
+  (void)n;
+  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
+    vm_error("%s: expected File", "File:seek");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
+  if ((g->meta != g_file_meta) || ((g->h.aux & 255) != (uint32_t)GK_RAW)) {
+    vm_error("%s: expected File", "File:seek");
+  }
+  VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
+  if (vf->fp == NULL) {
+    return err_msg_leaf("File:seek: file is closed", r);
+  }
+  Val wv = a[1];
   int w = SEEK_SET;
-  if (has_w != 0) {
+  if (wv != V_NIL) {
     if (IS_INT(wv)) {
       w = AS_INT(wv);
     } else {
-      Val vv = wv;
       GcRoots *rv = r;
-      if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
+      if (!(IS_PTR(wv) && (((ObjHeader *)AS_PTR(wv))->type == OBJ_GROW))) {
         vm_error("%s: expected string or byte buffer", "File:seek");
       }
-      ObjGrow *g = (ObjGrow *)AS_PTR(vv);
-      if ((g->h.aux & 255) == GK_EMPTY) {
-        grow_widen(g, (uint8_t)GK_U8, rv);
+      ObjGrow *g_1 = (ObjGrow *)AS_PTR(wv);
+      if ((g_1->h.aux & 255) == GK_EMPTY) {
+        grow_widen(g_1, (uint8_t)GK_U8, rv);
       }
-      if ((g->h.aux & 255) != GK_U8) {
+      if ((g_1->h.aux & 255) != GK_U8) {
         vm_error("%s: expected u8 buffer / string", "File:seek");
       }
-      if ((g->len == 3) && (memcmp(g->data, "set", 3) == 0)) {
+      if ((g_1->len == 3) && (memcmp(g_1->data, "set", 3) == 0)) {
         w = SEEK_SET;
       } else {
-        if ((g->len == 3) && (memcmp(g->data, "cur", 3) == 0)) {
+        if ((g_1->len == 3) && (memcmp(g_1->data, "cur", 3) == 0)) {
           w = SEEK_CUR;
         } else {
-          if ((g->len == 3) && (memcmp(g->data, "end", 3) == 0)) {
+          if ((g_1->len == 3) && (memcmp(g_1->data, "end", 3) == 0)) {
             w = SEEK_END;
           } else {
-            return ret_err_msg("File:seek: expected whence 'set', 'cur', or 'end'", r);
+            return err_msg_leaf("File:seek: expected whence 'set', 'cur', or 'end'", r);
           }
         }
       }
     }
   }
+  int64_t off = IS_INT(a[2]) ? (int64_t)AS_INT(a[2]) : (int64_t)val_todbl(a[2]);
   if (fseeko(vf->fp, off, w) != 0) {
-    return ret_errno("File:seek", errno, r);
+    return err_errno_leaf("File:seek", errno, r);
   }
   int64_t pos = ftello(vf->fp);
   if (pos < 0) {
-    return ret_errno("File:seek", errno, r);
+    return err_errno_leaf("File:seek", errno, r);
   }
-  return ret_ok(((pos <= (int64_t)INT32_MAX) && (pos >= (int64_t)INT32_MIN)) ? MKINT((int32_t)(int32_t)pos) : val_mkdbl((double)pos), r);
-}
-
-static Val file_seek_fn(Val *a, int n, GcRoots *r) {
-  if ((n < 2) || (n > 3)) {
-    vm_error("File:seek: expected 1 or 2 arguments (offset[, whence])");
-  }
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
-    vm_error("%s: expected File", "File:seek");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
-  if ((g->meta != g_file_meta) || ((g->h.aux & 255) != (uint32_t)GK_RAW)) {
-    vm_error("%s: expected File", "File:seek");
-  }
-  VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
-  if (vf->fp == NULL) {
-    return ret_err_msg("File:seek: file is closed", r);
-  }
-  return file_seek_impl(vf, IS_INT(a[1]) ? (int64_t)AS_INT(a[1]) : (int64_t)val_todbl(a[1]), (n == 3) ? 1 : 0, (n == 3) ? a[2] : V_NIL, r);
-}
-
-static Val file_seek_from_fn(Val *a, int n, GcRoots *r) {
-  if (n != 3) {
-    vm_error("File:seek_from: expected 2 arguments (whence, offset)");
-  }
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
-    vm_error("%s: expected File", "File:seek_from");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
-  if ((g->meta != g_file_meta) || ((g->h.aux & 255) != (uint32_t)GK_RAW)) {
-    vm_error("%s: expected File", "File:seek_from");
-  }
-  VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
-  if (vf->fp == NULL) {
-    return ret_err_msg("File:seek_from: file is closed", r);
-  }
-  return file_seek_impl(vf, IS_INT(a[2]) ? (int64_t)AS_INT(a[2]) : (int64_t)val_todbl(a[2]), 1, a[1], r);
+  return ok_leaf(((pos <= (int64_t)INT32_MAX) && (pos >= (int64_t)INT32_MIN)) ? MKINT((int32_t)(int32_t)pos) : val_mkdbl((double)pos));
 }
 
 static Val file_close_fn(Val *a, int n, GcRoots *r) {
@@ -1792,25 +1327,25 @@ static Val file_close_fn(Val *a, int n, GcRoots *r) {
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
   if (vf->fp == NULL) {
-    return ret_ok(V_NIL, r);
+    return ok_leaf(V_NIL);
   }
   if ((vf->flags & FILE_OWNED) == 0) {
     fflush(vf->fp);
-    return ret_ok(V_NIL, r);
+    return ok_leaf(V_NIL);
   }
   FILE *fp = vf->fp;
   vf->fp = NULL;
   if ((vf->flags & FILE_PIPE) != 0) {
     int st = pclose(fp);
     if (st < 0) {
-      return ret_errno("File:close", errno, r);
+      return err_errno_leaf("File:close", errno, r);
     }
-    return ret_ok(MKINT((int32_t)decode_wait_status(st)), r);
+    return ok_leaf(MKINT((int32_t)decode_wait_status(st)));
   }
   if (fclose(fp) != 0) {
-    return ret_errno("File:close", errno, r);
+    return err_errno_leaf("File:close", errno, r);
   }
-  return ret_ok(V_NIL, r);
+  return ok_leaf(V_NIL);
 }
 
 static Val file_is_open_fn(Val *a, int n, GcRoots *r) {
@@ -1840,88 +1375,17 @@ static Val file_at_str_fn(Val *a, int n, GcRoots *r) {
   return MKPTR(grow_from_str(msg, (uint32_t)strlen(msg), r));
 }
 
-static Val file_at_iter_fn(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
-    vm_error("%s: expected File", "File:@iter");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
-  if ((g->meta != g_file_meta) || ((g->h.aux & 255) != (uint32_t)GK_RAW)) {
-    vm_error("%s: expected File", "File:@iter");
-  }
-  VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
-  uint32_t mode = vf->flags & FILE_ITER_MASK;
-  vf->flags = vf->flags & ~FILE_ITER_MASK;
-  g_vm.rets[1] = a[0];
-  g_vm.nrets = 2;
-  return MKPTR((mode == FILE_ITER_CHUNKS) ? g_file_chunk_step_clo : (mode == FILE_ITER_BYTES) ? g_file_byte_step_clo : g_file_line_step_clo);
-}
-
-static Val file_lines_fn(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
-    vm_error("%s: expected File", "File:lines");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
-  if ((g->meta != g_file_meta) || ((g->h.aux & 255) != (uint32_t)GK_RAW)) {
-    vm_error("%s: expected File", "File:lines");
-  }
-  VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
-  vf->flags = vf->flags & ~FILE_ITER_MASK;
-  return a[0];
-}
-
-static Val file_chunks_fn(Val *a, int n, GcRoots *r) {
-  if ((n < 1) || (n > 2)) {
-    vm_error("File:chunks: expected 0 or 1 argument ([chunk_size])");
-  }
-  (void)r;
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
-    vm_error("%s: expected File", "File:chunks");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
-  if ((g->meta != g_file_meta) || ((g->h.aux & 255) != (uint32_t)GK_RAW)) {
-    vm_error("%s: expected File", "File:chunks");
-  }
-  VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
-  int32_t sz = 65536;
-  if (n == 2) {
-    if (!IS_INT(a[1]) || (AS_INT(a[1]) <= 0)) {
-      vm_error("File:chunks: expected positive int size");
-    }
-    sz = AS_INT(a[1]);
-  }
-  vf->flags = (vf->flags & ~FILE_ITER_MASK) | FILE_ITER_CHUNKS;
-  vf->chunk = (uint32_t)sz;
-  return a[0];
-}
-
-static Val file_bytes_fn(Val *a, int n, GcRoots *r) {
-  (void)n; (void)r;
-  if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
-    vm_error("%s: expected File", "File:bytes");
-  }
-  ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
-  if ((g->meta != g_file_meta) || ((g->h.aux & 255) != (uint32_t)GK_RAW)) {
-    vm_error("%s: expected File", "File:bytes");
-  }
-  VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
-  vf->flags = (vf->flags & ~FILE_ITER_MASK) | FILE_ITER_BYTES;
-  return a[0];
-}
-
-static Val file_line_step_fn(Val *a, int n, GcRoots *r) {
+static Val file_next_line_fn(Val *a, int n, GcRoots *r) {
   (void)n;
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
-    vm_error("%s: expected File", "File:@iter");
+    vm_error("%s: expected File", "File:lines");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(a[0]);
   if ((g->meta != g_file_meta) || ((g->h.aux & 255) != (uint32_t)GK_RAW)) {
-    vm_error("%s: expected File", "File:@iter");
+    vm_error("%s: expected File", "File:lines");
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
   if (vf->fp == NULL) {
-    g_vm.nrets = 0;
     return V_NIL;
   }
   Val lv = V_NIL;
@@ -1931,15 +1395,12 @@ static Val file_line_step_fn(Val *a, int n, GcRoots *r) {
     vm_error("File line stream: %s", strerror(ec));
   }
   if (st == 0) {
-    g_vm.nrets = 0;
     return V_NIL;
   }
-  g_vm.rets[1] = lv;
-  g_vm.nrets = 2;
-  return a[0];
+  return lv;
 }
 
-static Val file_chunk_step_fn(Val *a, int n, GcRoots *r) {
+static Val file_next_chunk_fn(Val *a, int n, GcRoots *r) {
   (void)n;
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
     vm_error("%s: expected File", "File:chunks");
@@ -1949,28 +1410,27 @@ static Val file_chunk_step_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected File", "File:chunks");
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
+  if (!IS_INT(a[1]) || (AS_INT(a[1]) <= 0)) {
+    vm_error("File:chunks: expected positive int size");
+  }
   if (vf->fp == NULL) {
-    g_vm.nrets = 0;
     return V_NIL;
   }
-  uint32_t want = vf->chunk;
+  uint32_t want = (uint32_t)AS_INT(a[1]);
   ObjGrow *g_1 = grow_new((uint8_t)GK_U8, want, g_string_meta, r);
   size_t got = fread(g_1->data, 1, (size_t)want, vf->fp);
   if (got == 0) {
     if (ferror(vf->fp) != 0) {
       vm_error("File chunk stream: %s", strerror(errno));
     }
-    g_vm.nrets = 0;
     return V_NIL;
   }
   g_1->len = (uint32_t)got;
   ((uint8_t *)g_1->data)[g_1->len] = 0;
-  g_vm.rets[1] = MKPTR(g_1);
-  g_vm.nrets = 2;
-  return a[0];
+  return MKPTR(g_1);
 }
 
-static Val file_byte_step_fn(Val *a, int n, GcRoots *r) {
+static Val file_next_byte_fn(Val *a, int n, GcRoots *r) {
   (void)n; (void)r;
   if (!(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW))) {
     vm_error("%s: expected File", "File:bytes");
@@ -1981,7 +1441,6 @@ static Val file_byte_step_fn(Val *a, int n, GcRoots *r) {
   }
   VmFile *vf = (VmFile *)((ObjGrow *)AS_PTR(a[0]))->data;
   if (vf->fp == NULL) {
-    g_vm.nrets = 0;
     return V_NIL;
   }
   int ch = fgetc(vf->fp);
@@ -1989,18 +1448,13 @@ static Val file_byte_step_fn(Val *a, int n, GcRoots *r) {
     if (ferror(vf->fp) != 0) {
       vm_error("File byte stream: %s", strerror(errno));
     }
-    g_vm.nrets = 0;
     return V_NIL;
   }
-  g_vm.rets[1] = MKINT((int32_t)ch);
-  g_vm.nrets = 2;
-  return a[0];
+  return MKINT((int32_t)ch);
 }
 
 static Val io_open_fn(Val *a, int n, GcRoots *r) {
-  if (n != 2) {
-    vm_error("@io.open: expected 2 arguments (path, mode)");
-  }
+  (void)n;
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -2026,7 +1480,7 @@ static Val io_open_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@io.open");
   }
   if ((memchr(g->data, 0, (size_t)g->len) != NULL) || (memchr(g_1->data, 0, (size_t)g_1->len) != NULL)) {
-    return ret_err_msg("@io.open: argument contains NUL byte", r);
+    return err_msg_leaf("@io.open: argument contains NUL byte", r);
   }
   FILE *fp = NULL;
   int ec = 0;
@@ -2047,20 +1501,17 @@ static Val io_open_fn(Val *a, int n, GcRoots *r) {
   cstk_rewind(0, mark_1);
   cstk_rewind(0, mark);
   if (fp == NULL) {
-    return ret_errno("@io.open", ec, r);
+    return err_errno_leaf("@io.open", ec, r);
   }
   ObjGrow *g_2 = grow_new((uint8_t)GK_RAW, (uint32_t)sizeof(VmFile), g_file_meta, r);
   VmFile *vf = (VmFile *)g_2->data;
   vf->fp = fp;
   vf->flags = FILE_OWNED;
-  vf->chunk = 0;
-  return ret_ok(MKPTR(g_2), r);
+  return ok_leaf(MKPTR(g_2));
 }
 
 static Val io_popen_fn(Val *a, int n, GcRoots *r) {
-  if (n != 2) {
-    vm_error("@io.popen: expected 2 arguments (cmd, mode)");
-  }
+  (void)n;
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -2086,7 +1537,7 @@ static Val io_popen_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@io.popen");
   }
   if ((memchr(g->data, 0, (size_t)g->len) != NULL) || (memchr(g_1->data, 0, (size_t)g_1->len) != NULL)) {
-    return ret_err_msg("@io.popen: argument contains NUL byte", r);
+    return err_msg_leaf("@io.popen: argument contains NUL byte", r);
   }
   FILE *fp = NULL;
   int ec = 0;
@@ -2107,14 +1558,13 @@ static Val io_popen_fn(Val *a, int n, GcRoots *r) {
   cstk_rewind(0, mark_1);
   cstk_rewind(0, mark);
   if (fp == NULL) {
-    return ret_errno("@io.popen", ec, r);
+    return err_errno_leaf("@io.popen", ec, r);
   }
   ObjGrow *g_2 = grow_new((uint8_t)GK_RAW, (uint32_t)sizeof(VmFile), g_file_meta, r);
   VmFile *vf = (VmFile *)g_2->data;
   vf->fp = fp;
   vf->flags = FILE_OWNED | FILE_PIPE;
-  vf->chunk = 0;
-  return ret_ok(MKPTR(g_2), r);
+  return ok_leaf(MKPTR(g_2));
 }
 
 static Val io_exec_fn(Val *a, int n, GcRoots *r) {
@@ -2132,7 +1582,7 @@ static Val io_exec_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@io.exec");
   }
   if (memchr(g->data, 0, (size_t)g->len) != NULL) {
-    return ret_err_msg("@io.exec: command contains NUL byte", r);
+    return err_msg_leaf("@io.exec: command contains NUL byte", r);
   }
   FILE *fp = NULL;
   int ec = 0;
@@ -2147,39 +1597,22 @@ static Val io_exec_fn(Val *a, int n, GcRoots *r) {
   }
   cstk_rewind(0, mark);
   if (fp == NULL) {
-    return ret_errno("@io.exec", ec, r);
+    return err_errno_leaf("@io.exec", ec, r);
   }
   Val ov = V_NIL;
   Val ev = V_NIL;
   int ok = read_stream_all(fp, "@io.exec", r, &ov, &ev);
   int wst = pclose(fp);
   if (ok == 0) {
-    return mk_result(ev, g_err_meta, r);
+    return err_val_leaf(ev);
   }
   if (wst < 0) {
-    return ret_errno("@io.exec pclose", errno, r);
+    return err_errno_leaf("@io.exec pclose", errno, r);
   }
-  int code = decode_wait_status(wst);
-  Val rv_1[2] = { V_NIL, ov };
-  GcRoots rg = { .regs = rv_1, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
-  if (r != NULL) {
-    GcRoots *rp = &rg;
-    gc_push_roots(rp);
-    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
-    t_unwind = &unw;
-    ObjTable *tbl = table_new_unrooted();
-    rv_1[0] = MKPTR(tbl);
-    table_set_raw(&rv_1[0], FSYM_OUT, rv_1[1], r);
-    table_set_raw(&rv_1[0], FSYM_CODE, MKINT((int32_t)code), r);
-    t_unwind = unw.prev;
-    gc_pop_roots();
-  } else {
-    ObjTable *tbl = table_new_unrooted();
-    rv_1[0] = MKPTR(tbl);
-    table_set_raw(&rv_1[0], FSYM_OUT, rv_1[1], NULL);
-    table_set_raw(&rv_1[0], FSYM_CODE, MKINT((int32_t)code), NULL);
-  }
-  return ret_ok(rv_1[0], r);
+  g_vm.rets[1] = ov;
+  g_vm.rets[2] = MKINT((int32_t)decode_wait_status(wst));
+  g_vm.nrets = (uint32_t)3;
+  return V_TRUE;
 }
 
 static Val io_read_file_fn(Val *a, int n, GcRoots *r) {
@@ -2197,7 +1630,7 @@ static Val io_read_file_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@io.read_file");
   }
   if (memchr(g->data, 0, (size_t)g->len) != NULL) {
-    return ret_err_msg("@io.read_file: path contains NUL byte", r);
+    return err_msg_leaf("@io.read_file: path contains NUL byte", r);
   }
   Val ov = V_NIL;
   Val ev = V_NIL;
@@ -2225,18 +1658,16 @@ static Val io_read_file_fn(Val *a, int n, GcRoots *r) {
   }
   cstk_rewind(0, mark);
   if (opened == 0) {
-    return ret_errno("@io.read_file", open_ec, r);
+    return err_errno_leaf("@io.read_file", open_ec, r);
   }
   if (ok == 0) {
-    return mk_result(ev, g_err_meta, r);
+    return err_val_leaf(ev);
   }
-  return ret_ok(ov, r);
+  return ok_leaf(ov);
 }
 
 static Val io_write_file_fn(Val *a, int n, GcRoots *r) {
-  if (n != 2) {
-    vm_error("@io.write_file: expected 2 arguments (path, data)");
-  }
+  (void)n;
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -2262,7 +1693,7 @@ static Val io_write_file_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@io.write_file");
   }
   if (memchr(g->data, 0, (size_t)g->len) != NULL) {
-    return ret_err_msg("@io.write_file: path contains NUL byte", r);
+    return err_msg_leaf("@io.write_file: path contains NUL byte", r);
   }
   int fail_ec = 0;
   const char *fail_step = NULL;
@@ -2310,9 +1741,9 @@ static Val io_write_file_fn(Val *a, int n, GcRoots *r) {
   }
   cstk_rewind(0, mark);
   if (fail_step != NULL) {
-    return ret_errno(fail_step, fail_ec, r);
+    return err_errno_leaf(fail_step, fail_ec, r);
   }
-  return ret_ok(V_NIL, r);
+  return ok_leaf(V_NIL);
 }
 
 static Val io_eprint_fn(Val *a, int n, GcRoots *r) {
@@ -2352,7 +1783,7 @@ static Val fs_stat_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@fs.stat");
   }
   if (memchr(g->data, 0, (size_t)g->len) != NULL) {
-    return ret_err_msg("@fs.stat: path contains NUL byte", r);
+    return err_msg_leaf("@fs.stat: path contains NUL byte", r);
   }
   struct stat st;
   int rc = 0;
@@ -2368,34 +1799,16 @@ static Val fs_stat_fn(Val *a, int n, GcRoots *r) {
   }
   cstk_rewind(0, mark);
   if (rc != 0) {
-    return ret_errno("@fs.stat", ec, r);
+    return err_errno_leaf("@fs.stat", ec, r);
   }
   const char *kstr = S_ISREG(st.st_mode) ? "file" : S_ISDIR(st.st_mode) ? "dir" : S_ISLNK(st.st_mode) ? "link" : "other";
-  ObjGrow *kind_s = grow_from_str(kstr, (uint32_t)strlen(kstr), r);
-  Val rv_1[2] = { V_NIL, MKPTR(kind_s) };
-  GcRoots rg = { .regs = rv_1, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
-  if (r != NULL) {
-    GcRoots *rp = &rg;
-    gc_push_roots(rp);
-    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
-    t_unwind = &unw;
-    ObjTable *tbl = table_new_unrooted();
-    rv_1[0] = MKPTR(tbl);
-    Val szv = ((st.st_size <= (int64_t)INT32_MAX) && (st.st_size >= 0)) ? MKINT((int32_t)(int32_t)st.st_size) : val_mkdbl((double)st.st_size);
-    table_set_raw(&rv_1[0], FSYM_SIZE, szv, r);
-    table_set_raw(&rv_1[0], FSYM_KIND, rv_1[1], r);
-    table_set_raw(&rv_1[0], FSYM_MTIME, val_mkdbl((double)st.st_mtime), r);
-    t_unwind = unw.prev;
-    gc_pop_roots();
-  } else {
-    ObjTable *tbl = table_new_unrooted();
-    rv_1[0] = MKPTR(tbl);
-    Val szv = ((st.st_size <= (int64_t)INT32_MAX) && (st.st_size >= 0)) ? MKINT((int32_t)(int32_t)st.st_size) : val_mkdbl((double)st.st_size);
-    table_set_raw(&rv_1[0], FSYM_SIZE, szv, NULL);
-    table_set_raw(&rv_1[0], FSYM_KIND, rv_1[1], NULL);
-    table_set_raw(&rv_1[0], FSYM_MTIME, val_mkdbl((double)st.st_mtime), NULL);
-  }
-  return ret_ok(rv_1[0], r);
+  Val kind_v = MKPTR(grow_from_str(kstr, (uint32_t)strlen(kstr), r));
+  Val szv = ((st.st_size <= (int64_t)INT32_MAX) && (st.st_size >= 0)) ? MKINT((int32_t)(int32_t)st.st_size) : val_mkdbl((double)st.st_size);
+  g_vm.rets[1] = szv;
+  g_vm.rets[2] = kind_v;
+  g_vm.rets[3] = val_mkdbl((double)st.st_mtime);
+  g_vm.nrets = (uint32_t)4;
+  return V_TRUE;
 }
 
 static Val fs_exists_fn(Val *a, int n, GcRoots *r) {
@@ -2441,7 +1854,7 @@ static Val fs_remove_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@fs.remove");
   }
   if (memchr(g->data, 0, (size_t)g->len) != NULL) {
-    return ret_err_msg("@fs.remove: path contains NUL byte", r);
+    return err_msg_leaf("@fs.remove: path contains NUL byte", r);
   }
   int rc = 0;
   int ec = 0;
@@ -2456,15 +1869,13 @@ static Val fs_remove_fn(Val *a, int n, GcRoots *r) {
   }
   cstk_rewind(0, mark);
   if (rc != 0) {
-    return ret_errno("@fs.remove", ec, r);
+    return err_errno_leaf("@fs.remove", ec, r);
   }
-  return ret_ok(V_NIL, r);
+  return ok_leaf(V_NIL);
 }
 
 static Val fs_rename_fn(Val *a, int n, GcRoots *r) {
-  if (n != 2) {
-    vm_error("@fs.rename: expected 2 arguments (old, new)");
-  }
+  (void)n;
   Val vv = a[0];
   GcRoots *rv = r;
   if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW))) {
@@ -2490,7 +1901,7 @@ static Val fs_rename_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@fs.rename");
   }
   if ((memchr(g->data, 0, (size_t)g->len) != NULL) || (memchr(g_1->data, 0, (size_t)g_1->len) != NULL)) {
-    return ret_err_msg("@fs.rename: path contains NUL byte", r);
+    return err_msg_leaf("@fs.rename: path contains NUL byte", r);
   }
   int rc = 0;
   int ec = 0;
@@ -2511,9 +1922,9 @@ static Val fs_rename_fn(Val *a, int n, GcRoots *r) {
   cstk_rewind(0, mark_1);
   cstk_rewind(0, mark);
   if (rc != 0) {
-    return ret_errno("@fs.rename", ec, r);
+    return err_errno_leaf("@fs.rename", ec, r);
   }
-  return ret_ok(V_NIL, r);
+  return ok_leaf(V_NIL);
 }
 
 static Val fs_mkdir_fn(Val *a, int n, GcRoots *r) {
@@ -2531,7 +1942,7 @@ static Val fs_mkdir_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@fs.mkdir");
   }
   if (memchr(g->data, 0, (size_t)g->len) != NULL) {
-    return ret_err_msg("@fs.mkdir: path contains NUL byte", r);
+    return err_msg_leaf("@fs.mkdir: path contains NUL byte", r);
   }
   int rc = 0;
   int ec = 0;
@@ -2546,9 +1957,9 @@ static Val fs_mkdir_fn(Val *a, int n, GcRoots *r) {
   }
   cstk_rewind(0, mark);
   if (rc != 0) {
-    return ret_errno("@fs.mkdir", ec, r);
+    return err_errno_leaf("@fs.mkdir", ec, r);
   }
-  return ret_ok(V_NIL, r);
+  return ok_leaf(V_NIL);
 }
 
 static Val fs_listdir_fn(Val *a, int n, GcRoots *r) {
@@ -2566,7 +1977,7 @@ static Val fs_listdir_fn(Val *a, int n, GcRoots *r) {
     vm_error("%s: expected u8 buffer / string", "@fs.listdir");
   }
   if (memchr(g->data, 0, (size_t)g->len) != NULL) {
-    return ret_err_msg("@fs.listdir: path contains NUL byte", r);
+    return err_msg_leaf("@fs.listdir: path contains NUL byte", r);
   }
   DIR *dp = NULL;
   int ec = 0;
@@ -2581,7 +1992,7 @@ static Val fs_listdir_fn(Val *a, int n, GcRoots *r) {
   }
   cstk_rewind(0, mark);
   if (dp == NULL) {
-    return ret_errno("@fs.listdir", ec, r);
+    return err_errno_leaf("@fs.listdir", ec, r);
   }
   ObjGrow *out_init = grow_new((uint8_t)GK_VAL, 8, NULL, r);
   Val res = V_NIL;
@@ -2623,7 +2034,7 @@ static Val fs_listdir_fn(Val *a, int n, GcRoots *r) {
     res = _rv;
   }
   closedir(dp);
-  return ret_ok(res, r);
+  return ok_leaf(res);
 }
 
 static Val sys_env_fn(Val *a, int n, GcRoots *r) {
@@ -2661,9 +2072,9 @@ static Val sys_cwd_fn(Val *a, int n, GcRoots *r) {
   (void)a; (void)n;
   char buf[4096];
   if (getcwd(buf, sizeof(buf)) == NULL) {
-    return ret_errno("@sys.cwd", errno, r);
+    return err_errno_leaf("@sys.cwd", errno, r);
   }
-  return ret_ok(MKPTR(grow_from_str(buf, (uint32_t)strlen(buf), r)), r);
+  return ok_leaf(MKPTR(grow_from_str(buf, (uint32_t)strlen(buf), r)));
 }
 
 static Val sys_clock_fn(Val *a, int n, GcRoots *r) {
@@ -2689,33 +2100,71 @@ void io_init(ObjTable *dot) {
   gc_immortal_begin();
   UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
   t_unwind = &unw;
-  g_str_slice_clo = vm_mk_builtin("@string.slice", 255, (BuiltinFn)string_slice_fn, 0);
-  g_str_replace_clo = vm_mk_builtin("@string.replace", 255, (BuiltinFn)string_replace_fn, 1);
-  g_str_sub_clo = vm_mk_builtin("@string.sub", 255, (BuiltinFn)string_sub_fn, 1);
-  g_str_find_from_clo = vm_mk_builtin("@string.find_from", 255, (BuiltinFn)string_find_from_fn, 1);
-  g_file_seek_from_clo = vm_mk_builtin("@File.seek_from", 255, (BuiltinFn)file_seek_from_fn, 0);
-  g_io_open_clo = vm_mk_builtin("@.io.open", 255, (BuiltinFn)io_open_fn, 0);
-  g_io_popen_clo = vm_mk_builtin("@.io.popen", 255, (BuiltinFn)io_popen_fn, 0);
-  g_io_write_file_clo = vm_mk_builtin("@.io.write_file", 255, (BuiltinFn)io_write_file_fn, 0);
-  g_fs_rename_clo = vm_mk_builtin("@.fs.rename", 255, (BuiltinFn)fs_rename_fn, 0);
   ObjTable *core = table_new_unrooted();
-  ObjTable *core_string = table_new_unrooted();
-  vm_set_field(core_string, "sub", MKPTR(g_str_sub_clo));
-  vm_set_field(core_string, "slice", MKPTR(g_str_slice_clo));
-  vm_set_field(core_string, "replace", MKPTR(g_str_replace_clo));
-  vm_set_field(core_string, "find_from", MKPTR(g_str_find_from_clo));
-  ObjTable *core_file = table_new_unrooted();
-  vm_set_field(core_file, "seek_from", MKPTR(g_file_seek_from_clo));
-  ObjTable *core_io = table_new_unrooted();
-  vm_set_field(core_io, "open", MKPTR(g_io_open_clo));
-  vm_set_field(core_io, "popen", MKPTR(g_io_popen_clo));
-  vm_set_field(core_io, "write_file", MKPTR(g_io_write_file_clo));
-  ObjTable *core_fs = table_new_unrooted();
-  vm_set_field(core_fs, "rename", MKPTR(g_fs_rename_clo));
-  vm_set_field(core, "string", MKPTR(core_string));
-  vm_set_field(core, "File", MKPTR(core_file));
-  vm_set_field(core, "io", MKPTR(core_io));
-  vm_set_field(core, "fs", MKPTR(core_fs));
+  ObjTable *atbl = table_new_unrooted();
+  ObjClosure *clo = vm_mk_builtin("@core.string.sub", 3, string_sub_fn, 1);
+  vm_set_field(atbl, "sub", MKPTR(clo));
+  ObjClosure *clo_1 = vm_mk_builtin("@core.string.slice", 4, string_slice_fn, 0);
+  vm_set_field(atbl, "slice", MKPTR(clo_1));
+  ObjClosure *clo_2 = vm_mk_builtin("@core.string.replace", 3, string_replace_fn, 1);
+  vm_set_field(atbl, "replace", MKPTR(clo_2));
+  ObjClosure *clo_3 = vm_mk_builtin("@core.string.find_from", 3, string_find_from_fn, 1);
+  vm_set_field(atbl, "find_from", MKPTR(clo_3));
+  ObjClosure *clo_4 = vm_mk_builtin("@core.string.eq_at", 3, string_eq_at_fn, 1);
+  vm_set_field(atbl, "eq_at", MKPTR(clo_4));
+  vm_set_field(core, "string", MKPTR(atbl));
+  ObjTable *atbl_1 = table_new_unrooted();
+  ObjClosure *clo_5 = vm_mk_builtin("@core.io.open", 2, io_open_fn, 0);
+  vm_set_field(atbl_1, "open", MKPTR(clo_5));
+  ObjClosure *clo_6 = vm_mk_builtin("@core.io.popen", 2, io_popen_fn, 0);
+  vm_set_field(atbl_1, "popen", MKPTR(clo_6));
+  ObjClosure *clo_7 = vm_mk_builtin("@core.io.exec", 1, io_exec_fn, 0);
+  vm_set_field(atbl_1, "exec", MKPTR(clo_7));
+  ObjClosure *clo_8 = vm_mk_builtin("@core.io.read_file", 1, io_read_file_fn, 0);
+  vm_set_field(atbl_1, "read_file", MKPTR(clo_8));
+  ObjClosure *clo_9 = vm_mk_builtin("@core.io.write_file", 2, io_write_file_fn, 0);
+  vm_set_field(atbl_1, "write_file", MKPTR(clo_9));
+  vm_set_field(core, "io", MKPTR(atbl_1));
+  ObjTable *atbl_2 = table_new_unrooted();
+  ObjClosure *clo_10 = vm_mk_builtin("@core.fs.stat", 1, fs_stat_fn, 0);
+  vm_set_field(atbl_2, "stat", MKPTR(clo_10));
+  ObjClosure *clo_11 = vm_mk_builtin("@core.fs.remove", 1, fs_remove_fn, 0);
+  vm_set_field(atbl_2, "remove", MKPTR(clo_11));
+  ObjClosure *clo_12 = vm_mk_builtin("@core.fs.rename", 2, fs_rename_fn, 0);
+  vm_set_field(atbl_2, "rename", MKPTR(clo_12));
+  ObjClosure *clo_13 = vm_mk_builtin("@core.fs.mkdir", 1, fs_mkdir_fn, 0);
+  vm_set_field(atbl_2, "mkdir", MKPTR(clo_13));
+  ObjClosure *clo_14 = vm_mk_builtin("@core.fs.listdir", 1, fs_listdir_fn, 0);
+  vm_set_field(atbl_2, "listdir", MKPTR(clo_14));
+  vm_set_field(core, "fs", MKPTR(atbl_2));
+  ObjTable *atbl_3 = table_new_unrooted();
+  ObjClosure *clo_15 = vm_mk_builtin("@core.sys.cwd", 0, sys_cwd_fn, 0);
+  vm_set_field(atbl_3, "cwd", MKPTR(clo_15));
+  vm_set_field(core, "sys", MKPTR(atbl_3));
+  ObjTable *atbl_4 = table_new_unrooted();
+  ObjClosure *clo_16 = vm_mk_builtin("@core.File.read", 2, file_read_fn, 0);
+  vm_set_field(atbl_4, "read", MKPTR(clo_16));
+  ObjClosure *clo_17 = vm_mk_builtin("@core.File.read_line", 1, file_read_line_fn, 0);
+  vm_set_field(atbl_4, "read_line", MKPTR(clo_17));
+  ObjClosure *clo_18 = vm_mk_builtin("@core.File.read_all", 1, file_read_all_fn, 0);
+  vm_set_field(atbl_4, "read_all", MKPTR(clo_18));
+  ObjClosure *clo_19 = vm_mk_builtin("@core.File.write", 2, file_write_fn, 0);
+  vm_set_field(atbl_4, "write", MKPTR(clo_19));
+  ObjClosure *clo_20 = vm_mk_builtin("@core.File.writeln", 2, file_writeln_fn, 0);
+  vm_set_field(atbl_4, "writeln", MKPTR(clo_20));
+  ObjClosure *clo_21 = vm_mk_builtin("@core.File.flush", 1, file_flush_fn, 0);
+  vm_set_field(atbl_4, "flush", MKPTR(clo_21));
+  ObjClosure *clo_22 = vm_mk_builtin("@core.File.seek_from", 3, file_seek_from_fn, 0);
+  vm_set_field(atbl_4, "seek_from", MKPTR(clo_22));
+  ObjClosure *clo_23 = vm_mk_builtin("@core.File.close", 1, file_close_fn, 0);
+  vm_set_field(atbl_4, "close", MKPTR(clo_23));
+  ObjClosure *clo_24 = vm_mk_builtin("@core.File.next_line", 1, file_next_line_fn, 0);
+  vm_set_field(atbl_4, "next_line", MKPTR(clo_24));
+  ObjClosure *clo_25 = vm_mk_builtin("@core.File.next_chunk", 2, file_next_chunk_fn, 0);
+  vm_set_field(atbl_4, "next_chunk", MKPTR(clo_25));
+  ObjClosure *clo_26 = vm_mk_builtin("@core.File.next_byte", 1, file_next_byte_fn, 0);
+  vm_set_field(atbl_4, "next_byte", MKPTR(clo_26));
+  vm_set_field(core, "File", MKPTR(atbl_4));
   vm_set_field(dot, "core", MKPTR(core));
   t_unwind = unw.prev;
   gc_immortal_end();
@@ -2724,12 +2173,8 @@ void io_init(ObjTable *dot) {
     vm_set_field(g_string_meta, "put", MKPTR(vm_mk_builtin("@string.put", 2, (BuiltinFn)io_append_fn, 0)));
     vm_set_field(g_string_meta, "byte", MKPTR(vm_mk_builtin("@string.byte", 2, (BuiltinFn)io_append_byte_fn, 0)));
     vm_set_field(g_string_meta, "clear", MKPTR(vm_mk_builtin("@string.clear", 1, (BuiltinFn)string_clear_fn, 0)));
-    vm_set_field(g_string_meta, "find", MKPTR(vm_mk_builtin("@string.find", 255, (BuiltinFn)string_find_fn, 1)));
-    vm_set_field(g_string_meta, "tail", MKPTR(vm_mk_builtin("@string.tail", 2, (BuiltinFn)string_tail_fn, 1)));
     vm_set_field(g_string_meta, "upper", MKPTR(vm_mk_builtin("@string.upper", 1, (BuiltinFn)string_upper_fn, 1)));
     vm_set_field(g_string_meta, "lower", MKPTR(vm_mk_builtin("@string.lower", 1, (BuiltinFn)string_lower_fn, 1)));
-    vm_set_field(g_string_meta, "starts_with", MKPTR(vm_mk_builtin("@string.starts_with", 2, (BuiltinFn)string_starts_with_fn, 1)));
-    vm_set_field(g_string_meta, "ends_with", MKPTR(vm_mk_builtin("@string.ends_with", 2, (BuiltinFn)string_ends_with_fn, 1)));
     vm_set_field(g_string_meta, "to_int", MKPTR(vm_mk_builtin("@string.to_int", 1, (BuiltinFn)string_to_int_fn, 1)));
     vm_set_field(g_string_meta, "cstr", MKPTR(vm_mk_builtin("@string.cstr", 2, (BuiltinFn)string_cstr_fn, 1)));
     vm_set_field(g_string_meta, "hash", MKPTR(vm_mk_builtin("@string.hash", 1, (BuiltinFn)string_hash_fn, 1)));
@@ -2752,131 +2197,45 @@ void io_init(ObjTable *dot) {
   ObjGrow *stdin_g = NULL;
   ObjGrow *stdout_g = NULL;
   ObjGrow *stderr_g = NULL;
-  ObjTable *ok_ctor = NULL;
-  ObjTable *err_ctor = NULL;
   gc_immortal_begin();
   UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
   t_unwind = &unw_1;
-  g_result_union = table_new_unrooted();
-  Val ruv = MKPTR(g_result_union);
-  if (g_union_meta != NULL) {
-    table_set_raw(&ruv, SYM_META, MKPTR(g_union_meta), NULL);
-  }
-  g_ok_meta = table_new_unrooted();
-  vm_set_field(g_ok_meta, "_union", MKPTR(g_result_union));
-  vm_set_field(g_ok_meta, "_tag", MKPTR(grow_from_str("Ok", 2, NULL)));
-  vm_set_field(g_ok_meta, "_arity", MKINT((int32_t)1));
-  vm_set_field(g_ok_meta, "@call", MKPTR(vm_mk_builtin("@Result.Ok.@call", 2, (BuiltinFn)result_ok_at_call, 0)));
-  vm_set_field(g_ok_meta, "@str", MKPTR(vm_mk_builtin("@Result.Ok.@str", 1, (BuiltinFn)result_ok_at_str, 1)));
-  vm_set_field(g_ok_meta, "@eq", MKPTR(vm_mk_builtin("@Result.Ok.@eq", 2, (BuiltinFn)result_at_eq, 1)));
-  vm_set_field(g_ok_meta, "unwrap", MKPTR(vm_mk_builtin("@Result.Ok.unwrap", 1, (BuiltinFn)result_ok_unwrap, 1)));
-  vm_set_field(g_ok_meta, "unwrap_or", MKPTR(vm_mk_builtin("@Result.Ok.unwrap_or", 2, (BuiltinFn)result_ok_unwrap_or, 1)));
-  vm_set_field(g_ok_meta, "expect", MKPTR(vm_mk_builtin("@Result.Ok.expect", 2, (BuiltinFn)result_ok_expect, 1)));
-  vm_set_field(g_ok_meta, "is_ok", MKPTR(vm_mk_builtin("@Result.Ok.is_ok", 1, (BuiltinFn)result_ok_is_ok, 1)));
-  vm_set_field(g_ok_meta, "is_err", MKPTR(vm_mk_builtin("@Result.Ok.is_err", 1, (BuiltinFn)result_ok_is_err, 1)));
-  vm_set_field(g_ok_meta, "ok", MKPTR(vm_mk_builtin("@Result.Ok.ok", 1, (BuiltinFn)result_ok_ok, 1)));
-  vm_set_field(g_ok_meta, "err", MKPTR(vm_mk_builtin("@Result.Ok.err", 1, (BuiltinFn)result_ok_err, 1)));
-  vm_set_field(g_ok_meta, "map", MKPTR(vm_mk_builtin("@Result.Ok.map", 2, (BuiltinFn)result_ok_map, 0)));
-  vm_set_field(g_ok_meta, "and_then", MKPTR(vm_mk_builtin("@Result.Ok.and_then", 2, (BuiltinFn)result_ok_and_then, 0)));
-  g_err_meta = table_new_unrooted();
-  vm_set_field(g_err_meta, "_union", MKPTR(g_result_union));
-  vm_set_field(g_err_meta, "_tag", MKPTR(grow_from_str("Err", 3, NULL)));
-  vm_set_field(g_err_meta, "_arity", MKINT((int32_t)1));
-  vm_set_field(g_err_meta, "@call", MKPTR(vm_mk_builtin("@Result.Err.@call", 2, (BuiltinFn)result_err_at_call, 0)));
-  vm_set_field(g_err_meta, "@str", MKPTR(vm_mk_builtin("@Result.Err.@str", 1, (BuiltinFn)result_err_at_str, 1)));
-  vm_set_field(g_err_meta, "@eq", MKPTR(vm_mk_builtin("@Result.Err.@eq", 2, (BuiltinFn)result_at_eq, 1)));
-  vm_set_field(g_err_meta, "unwrap", MKPTR(vm_mk_builtin("@Result.Err.unwrap", 1, (BuiltinFn)result_err_unwrap, 0)));
-  vm_set_field(g_err_meta, "unwrap_or", MKPTR(vm_mk_builtin("@Result.Err.unwrap_or", 2, (BuiltinFn)result_err_unwrap_or, 1)));
-  vm_set_field(g_err_meta, "expect", MKPTR(vm_mk_builtin("@Result.Err.expect", 2, (BuiltinFn)result_err_expect, 0)));
-  vm_set_field(g_err_meta, "is_ok", MKPTR(vm_mk_builtin("@Result.Err.is_ok", 1, (BuiltinFn)result_err_is_ok, 1)));
-  vm_set_field(g_err_meta, "is_err", MKPTR(vm_mk_builtin("@Result.Err.is_err", 1, (BuiltinFn)result_err_is_err, 1)));
-  vm_set_field(g_err_meta, "ok", MKPTR(vm_mk_builtin("@Result.Err.ok", 1, (BuiltinFn)result_err_ok, 1)));
-  vm_set_field(g_err_meta, "err", MKPTR(vm_mk_builtin("@Result.Err.err", 1, (BuiltinFn)result_err_err, 1)));
-  vm_set_field(g_err_meta, "map", MKPTR(vm_mk_builtin("@Result.Err.map", 2, (BuiltinFn)result_err_map, 0)));
-  vm_set_field(g_err_meta, "and_then", MKPTR(vm_mk_builtin("@Result.Err.and_then", 2, (BuiltinFn)result_err_and_then, 0)));
-  Val type_str = (g_type_meta != NULL) ? table_get(g_type_meta, SYM_AT_STR) : V_NIL;
-  g_ok_ctor_meta = table_new_unrooted();
-  vm_set_field(g_ok_ctor_meta, "@call", MKPTR(vm_mk_builtin("@Result.OkCtor.@call", 2, (BuiltinFn)result_ok_ctor_fn, 1)));
-  vm_set_field(g_ok_ctor_meta, "@check", MKPTR(vm_mk_builtin("@Result.OkCtor.@check", 2, (BuiltinFn)result_variant_check, 1)));
-  if (type_str != V_NIL) {
-    vm_set_field(g_ok_ctor_meta, "@str", type_str);
-  }
-  g_err_ctor_meta = table_new_unrooted();
-  vm_set_field(g_err_ctor_meta, "@call", MKPTR(vm_mk_builtin("@Result.ErrCtor.@call", 2, (BuiltinFn)result_err_ctor_fn, 1)));
-  vm_set_field(g_err_ctor_meta, "@check", MKPTR(vm_mk_builtin("@Result.ErrCtor.@check", 2, (BuiltinFn)result_variant_check, 1)));
-  if (type_str != V_NIL) {
-    vm_set_field(g_err_ctor_meta, "@str", type_str);
-  }
-  ok_ctor = table_new_unrooted();
-  Val okcv = MKPTR(ok_ctor);
-  table_set_raw(&okcv, SYM_META, MKPTR(g_ok_ctor_meta), NULL);
-  vm_set_field(ok_ctor, "_inst_meta", MKPTR(g_ok_meta));
-  vm_set_field(ok_ctor, "name", MKPTR(grow_from_str("Ok", 2, NULL)));
-  err_ctor = table_new_unrooted();
-  Val errcv = MKPTR(err_ctor);
-  table_set_raw(&errcv, SYM_META, MKPTR(g_err_ctor_meta), NULL);
-  vm_set_field(err_ctor, "_inst_meta", MKPTR(g_err_meta));
-  vm_set_field(err_ctor, "name", MKPTR(grow_from_str("Err", 3, NULL)));
-  vm_set_field(g_result_union, "Ok", okcv);
-  vm_set_field(g_result_union, "Err", errcv);
-  g_file_line_step_clo = vm_mk_builtin("@File.@iter_step", 1, (BuiltinFn)file_line_step_fn, 0);
-  g_file_chunk_step_clo = vm_mk_builtin("@File.chunks_step", 1, (BuiltinFn)file_chunk_step_fn, 0);
-  g_file_byte_step_clo = vm_mk_builtin("@File.bytes_step", 1, (BuiltinFn)file_byte_step_fn, 0);
   g_file_meta = table_new_unrooted();
-  vm_set_field(g_file_meta, "read", MKPTR(vm_mk_builtin("@File.read", 255, (BuiltinFn)file_read_fn, 0)));
-  vm_set_field(g_file_meta, "read_line", MKPTR(vm_mk_builtin("@File.read_line", 1, (BuiltinFn)file_read_line_fn, 0)));
-  vm_set_field(g_file_meta, "read_all", MKPTR(vm_mk_builtin("@File.read_all", 1, (BuiltinFn)file_read_all_fn, 0)));
-  vm_set_field(g_file_meta, "write", MKPTR(vm_mk_builtin("@File.write", 2, (BuiltinFn)file_write_fn, 0)));
-  vm_set_field(g_file_meta, "writeln", MKPTR(vm_mk_builtin("@File.writeln", 2, (BuiltinFn)file_writeln_fn, 0)));
-  vm_set_field(g_file_meta, "flush", MKPTR(vm_mk_builtin("@File.flush", 1, (BuiltinFn)file_flush_fn, 0)));
-  vm_set_field(g_file_meta, "seek", MKPTR(vm_mk_builtin("@File.seek", 255, (BuiltinFn)file_seek_fn, 0)));
-  vm_set_field(g_file_meta, "close", MKPTR(vm_mk_builtin("@File.close", 1, (BuiltinFn)file_close_fn, 0)));
+  if (g_meta_type != NULL) {
+    Val fmv = MKPTR(g_file_meta);
+    table_set_raw(&fmv, FSYM_AT_NAME, MKPTR(grow_from_str("File", 4, NULL)), NULL);
+    table_set_raw(&fmv, SYM_META, MKPTR(g_meta_type), NULL);
+  }
   vm_set_field(g_file_meta, "is_open", MKPTR(vm_mk_builtin("@File.is_open", 1, (BuiltinFn)file_is_open_fn, 0)));
-  vm_set_field(g_file_meta, "@iter", MKPTR(vm_mk_builtin("@File.@iter", 1, (BuiltinFn)file_at_iter_fn, 0)));
-  vm_set_field(g_file_meta, "lines", MKPTR(vm_mk_builtin("@File.lines", 1, (BuiltinFn)file_lines_fn, 0)));
-  vm_set_field(g_file_meta, "chunks", MKPTR(vm_mk_builtin("@File.chunks", 255, (BuiltinFn)file_chunks_fn, 0)));
-  vm_set_field(g_file_meta, "bytes", MKPTR(vm_mk_builtin("@File.bytes", 1, (BuiltinFn)file_bytes_fn, 0)));
   vm_set_field(g_file_meta, "@str", MKPTR(vm_mk_builtin("@File.@str", 1, (BuiltinFn)file_at_str_fn, 0)));
   ObjGrow *g = grow_new((uint8_t)GK_RAW, (uint32_t)sizeof(VmFile), g_file_meta, NULL);
   VmFile *vf = (VmFile *)g->data;
   vf->fp = stdin;
   vf->flags = 0;
-  vf->chunk = 0;
   stdin_g = g;
   ObjGrow *g_1 = grow_new((uint8_t)GK_RAW, (uint32_t)sizeof(VmFile), g_file_meta, NULL);
   VmFile *vf_1 = (VmFile *)g_1->data;
   vf_1->fp = stdout;
   vf_1->flags = 0;
-  vf_1->chunk = 0;
   stdout_g = g_1;
   ObjGrow *g_2 = grow_new((uint8_t)GK_RAW, (uint32_t)sizeof(VmFile), g_file_meta, NULL);
   VmFile *vf_2 = (VmFile *)g_2->data;
   vf_2->fp = stderr;
   vf_2->flags = 0;
-  vf_2->chunk = 0;
   stderr_g = g_2;
   t_unwind = unw_1.prev;
   gc_immortal_end();
   vm_set_field(dot, "iter", MKPTR(vm_mk_builtin("@.iter", 1, (BuiltinFn)vm_iter_fn, 0)));
   vm_set_field(dot, "iter_next", MKPTR(vm_mk_builtin("@.iter_next", 2, (BuiltinFn)vm_iter_next_fn, 0)));
   ObjTable *io = table_new_unrooted();
-  vm_set_field(io, "exec", MKPTR(vm_mk_builtin("@.io.exec", 1, (BuiltinFn)io_exec_fn, 0)));
-  vm_set_field(io, "read_file", MKPTR(vm_mk_builtin("@.io.read_file", 1, (BuiltinFn)io_read_file_fn, 0)));
   vm_set_field(io, "eprint", MKPTR(vm_mk_builtin("@.io.eprint", 1, (BuiltinFn)io_eprint_fn, 0)));
-  vm_set_field(io, "Result", MKPTR(g_result_union));
-  vm_set_field(io, "Ok", MKPTR(ok_ctor));
-  vm_set_field(io, "Err", MKPTR(err_ctor));
   vm_set_field(io, "File", MKPTR(g_file_meta));
   vm_set_field(io, "stdin", MKPTR(stdin_g));
   vm_set_field(io, "stdout", MKPTR(stdout_g));
   vm_set_field(io, "stderr", MKPTR(stderr_g));
   vm_set_field(dot, "io", MKPTR(io));
   ObjTable *fs = table_new_unrooted();
-  vm_set_field(fs, "stat", MKPTR(vm_mk_builtin("@.fs.stat", 1, (BuiltinFn)fs_stat_fn, 0)));
   vm_set_field(fs, "exists", MKPTR(vm_mk_builtin("@.fs.exists", 1, (BuiltinFn)fs_exists_fn, 0)));
-  vm_set_field(fs, "remove", MKPTR(vm_mk_builtin("@.fs.remove", 1, (BuiltinFn)fs_remove_fn, 0)));
-  vm_set_field(fs, "mkdir", MKPTR(vm_mk_builtin("@.fs.mkdir", 1, (BuiltinFn)fs_mkdir_fn, 0)));
-  vm_set_field(fs, "listdir", MKPTR(vm_mk_builtin("@.fs.listdir", 1, (BuiltinFn)fs_listdir_fn, 0)));
   vm_set_field(dot, "fs", MKPTR(fs));
   ObjGrow *argv_g = grow_new((uint8_t)GK_VAL, (g_script_argc > 0) ? (uint32_t)g_script_argc : (uint32_t)1, NULL, NULL);
   for (int i = 0; i < g_script_argc; i++) {
@@ -2885,7 +2244,6 @@ void io_init(ObjTable *dot) {
   vm_set_field(dot, "args", MKPTR(argv_g));
   ObjTable *sys = table_new_unrooted();
   vm_set_field(sys, "env", MKPTR(vm_mk_builtin("@.sys.env", 1, (BuiltinFn)sys_env_fn, 0)));
-  vm_set_field(sys, "cwd", MKPTR(vm_mk_builtin("@.sys.cwd", 0, (BuiltinFn)sys_cwd_fn, 0)));
   vm_set_field(sys, "clock", MKPTR(vm_mk_builtin("@.sys.clock", 0, (BuiltinFn)sys_clock_fn, 0)));
   vm_set_field(sys, "pid", MKPTR(vm_mk_builtin("@.sys.pid", 0, (BuiltinFn)sys_pid_fn, 0)));
   vm_set_field(sys, "exit", MKPTR(vm_mk_builtin("@.sys.exit", 255, (BuiltinFn)sys_exit_fn, 0)));

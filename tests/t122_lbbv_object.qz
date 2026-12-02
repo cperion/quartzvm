@@ -1,9 +1,9 @@
--- t122: lbbv.object — browser-grade lazy stateful & self-specializing `meta` objects
--- Tests: shape-keyed `lazy n_args` (zero recompile on varying args), opt-in `staged`,
+-- t122: lbbv.object — staged OOP `meta` objects, reactive graphs & typed SoA arenas
+-- Tests: shape-keyed `lazy fun` (zero recompile on varying args), opt-in `staged fun`,
 -- `batch` auto-flushing, `plan_cap` 1-op fallback, `@get`/`@set` transparent forcing,
--- self-specializing `query`/`proc` (`int`/`dbl`/`str` + self-loops + uncalled = 0),
--- 3-level OOP hierarchy (subtype `is`, 3-level fused `super`), wide 12-field `:uses`/`cold`,
--- and `cap 1` policy degradation.
+-- self-specializing `query`/`memo`/`proc` (`int`/`dbl`/`str` + `cap 1` generic fallback + uncalled = 0),
+-- 3-level OOP hierarchy (subtype `is`, 3-level fused `super`), wide 12-field automatic hot/read/write tracking,
+-- and homogeneous typed SoA arenas (`Class:arena ()`).
 
 import lbbv.lbbv
 
@@ -11,68 +11,37 @@ fun ensure(ok: bool, msg: str) =
   if not ok then @.error ("t122_lbbv_object failed: " .. msg) end
 end
 
-let lazy   = lbbv.lazy
-let staged = lbbv.staged
-let query  = lbbv.query
-let memo   = lbbv.memo
-let proc   = lbbv.proc
+lbbv.object Account = do
+  fields [ balance = 0, rate = 1, mode = 1 ]
 
-lbbv.object Account = def
-  fields = [ balance = 0, rate = 1, mode = 1 ]
-
-  open    = lazy 0 do const(mode, 1) end
-  freeze  = lazy 0 do const(mode, 0) end
-  deposit = lazy 1 do
-    if known mode and value mode == 0 then
-      nil
-    else if known mode and value mode == 1 then
-      compute(balance, operand balance .. " + " .. arg0)
-    else
-      compute(balance, "if " .. operand mode .. " == 1 then " ..
-                       operand balance .. " + " .. arg0 .. " else " .. operand balance .. " end")
-    end end
-  end
-  scale = lazy 1 do
-    compute(balance, operand balance .. " * " .. arg0)
-  end
-
-  fun reset_to v = staged do const(balance, v) end
-  fun scale_k  k = staged do
-    if known balance then const(balance, value balance * k)
-    else compute(balance, operand balance .. " * " .. str k) end
-  end
-
-  projected = query 1 do
-    refine(balance, spec.NUM)
-    refine(rate, spec.NUM)
-    refine(arg0, spec.NUM)
-    "(" .. operand balance .. " + " .. operand rate .. " * " .. operand arg0 .. ")"
-  end
-
-  never_called = query 0 do
-    operand balance .. " + 42"
-  end
-
-  compound = proc(1, 1) do
-    step do const(tmp0, 0) end
-    while_ (cond do
-      refine(tmp0, spec.NUM)
-      refine(arg0, spec.NUM)
-      Cond.Expr (operand tmp0 .. " < " .. operand arg0)
-    end):
-      step do
-        let tb = refine(balance, spec.VAL)
-        let tr = refine(rate, spec.VAL)
-        if tb == "str" or tr == "str" then
-          compute_as(balance, "str", "(" .. operand balance .. " .. " .. operand rate .. ")")
-        else
-          let rt = if tb == "dbl" or tr == "dbl" then "dbl" else "int" end
-          compute_as(balance, rt, "(" .. operand balance .. " + " .. operand rate .. ")")
-        end
-      end
-      step do compute_as(tmp0, "int", operand tmp0 .. " + 1") end
+  lazy fun open self = self.mode = 1
+  lazy fun freeze self = self.mode = 0
+  lazy fun deposit(self, amt) =
+    if self.mode == 1 then
+      self.balance = self.balance + amt
     end
-    ret balance
+  end
+  lazy fun scale(self, k) =
+    self.balance = self.balance * k
+  end
+
+  staged fun reset_to(self, v) = self.balance = v
+  staged fun scale_k(self, k)  = self.balance = self.balance * k
+
+  query fun projected(self, n) = self.balance + self.rate * n
+  query fun never_called self  = self.balance + 42
+
+  proc fun compound(self, n) =
+    for i in range(0, n) do
+      if is_ty(self.balance, str) or is_ty(self.rate, str) then
+        self.balance = self.balance .. self.rate
+      else if is_ty(self.balance, dbl) or is_ty(self.rate, dbl) then
+        self.balance = dbl (self.balance) + dbl (self.rate)
+      else
+        self.balance = self.balance + self.rate
+      end end
+    end
+    self.balance
   end
 end
 
@@ -108,10 +77,29 @@ a5:deposit 5
 a5.rate = 9
 ensure(a5:pending == 0 and a5.balance == 15 and a5.rate == 9, "@set forces pending ops cleanly")
 
+let a5_off = Account [ balance = 10, mode = 0 ]
+a5_off:deposit 99
+ensure(a5_off.balance == 10, "dynamic mode == 0 preserves balance across symbolic if")
+
+-- Soundness of constant demotion before dynamic `if` and dynamic `for` loops
+lbbv.object LoopBranch = do
+  fields [ x = 0, flag = 0 ]
+  proc fun run_cf(self, cond_v, n) =
+    self.x = 10
+    if cond_v != 0 then self.x = self.x + 5 end
+    for i in range(0, n) do self.x = self.x + 1 end
+    self.x
+  end
+end
+let lb1 = LoopBranch []
+let lb2 = LoopBranch []
+ensure(lb1:run_cf(1, 3) == 18 and lb2:run_cf(0, 3) == 13,
+       "const demotion across dynamic if and dynamic loop is exact")
+
 -- `batch` auto-flush (32-op batch): 100 deposits -> 3 auto-flushes, 4 remaining
 let a6 = Account [ balance = 0 ]
 var bi = 1
-for bi <= 100:
+for bi <= 100 do
   a6:deposit bi
   bi = bi + 1
 end
@@ -120,7 +108,7 @@ ensure(a6.balance == 5050, "auto-flushed batch sum exact")
 ensure((Account:stats).auto_flushes == 3, "3 auto-flushes for 100 ops at batch=32")
 print "1. shape-keyed lazy, staged, @get/@set & batch ok"
 
--- ── 2. Self-specializing `query` & `proc` (int / dbl / str + lazy compile) ──
+-- ── 2. Self-specializing `query` & `proc` (`int`/`dbl`/`str` + `cap 1`) ────
 let mi = Account [ balance = 0, rate = 3 ]
 let md = Account [ balance = 0.0, rate = 0.5 ]
 let ms = Account [ balance = "", rate = "ab" ]
@@ -133,57 +121,76 @@ ensure(mi:projected 5 == 325 and md:projected 10 == 55.0, "query specializes int
 
 let st = Account:stats
 ensure(st.compiled_methods == 2, "uncalled method (`never_called`) was never compiled")
-ensure(st.method_loops >= 3, "int, dbl, and str loops all settled into self-tail-calls")
+ensure(st.method_versions >= 3, "int, dbl, and str versions compiled")
+
+-- `cap 1` degrades cleanly to 1 generic polymorphic version handling int/dbl/str
+let Cap1Acc = lbbv.cap 1 do
+  object do
+    fields [ balance = 0, rate = 1 ]
+    proc fun compound(self, n) =
+      for i in range(0, n) do
+        if is_ty(self.balance, str) or is_ty(self.rate, str) then
+          self.balance = self.balance .. self.rate
+        else if is_ty(self.balance, dbl) or is_ty(self.rate, dbl) then
+          self.balance = dbl (self.balance) + dbl (self.rate)
+        else
+          self.balance = self.balance + self.rate
+        end end
+      end
+      self.balance
+    end
+  end
+end
+let ci = Cap1Acc [ balance = 10, rate = 3 ]
+let cd = Cap1Acc [ balance = 0.0, rate = 0.5 ]
+let cs = Cap1Acc [ balance = "", rate = "ab" ]
+ensure(ci:compound 100 == 310 and cd:compound 100 == 50.0 and cs:compound 4 == "abababab",
+       "cap 1 generic fallback handles int/dbl/str")
+ensure((Cap1Acc:stats).method_versions == 1, "cap 1 compiles exactly 1 generic version")
 print "2. self-specializing meta methods ok"
 
 -- ── 3. Multi-level OOP hierarchy: subtype `is` + 3-level fused `super` ─────
-let BonusAccount = Account:extend def
-  fields = [ bonus = 0 ]
+let BonusAccount = Account:extend do
+  fields [ bonus = 0 ]
 
-  deposit = lazy 1 do
-    super ()
-    compute(bonus, operand bonus .. " + 1")
+  lazy fun deposit(self, amt) =
+    super(self, amt)
+    self.bonus = self.bonus + 1
   end
 
-  projected = query 1 do
-    let base_e = super ()
-    refine(bonus, spec.NUM)
-    "(" .. base_e .. " + " .. operand bonus .. ")"
+  query fun projected(self, n) =
+    super(self, n) + self.bonus
   end
 
-  total_with_bonus = query 0 do
-    refine(balance, spec.NUM)
-    refine(bonus, spec.NUM)
-    "(" .. operand balance .. " + " .. operand bonus .. ")"
+  query fun total_with_bonus self =
+    self.balance + self.bonus
   end
 end
 
-let VipAccount = BonusAccount:extend def
-  fields = [ perk = 10 ]
+let VipAccount = BonusAccount:extend do
+  fields [ perk = 10 ]
 
-  deposit = lazy 1 do
-    super ("(" .. arg0 .. " * 2)")
-    compute(perk, operand perk .. " + 5")
+  lazy fun deposit(self, amt) =
+    super(self, amt * 2)
+    self.perk = self.perk + 5
   end
 
-  projected = query 1 do
-    let parent_e = super ()
-    refine(perk, spec.NUM)
-    "(" .. parent_e .. " + " .. operand perk .. ")"
+  query fun projected(self, n) =
+    super(self, n) + self.perk
   end
 end
 
-lbbv.object Stepper = def
-  fields = [ x = 0, step_sz = 1 ]
-  bump = proc(0, 0) do
-    step do compute(x, operand x .. " + " .. operand step_sz) end
+lbbv.object Stepper = do
+  fields [ x = 0, step_sz = 1 ]
+  proc fun bump self =
+    self.x = self.x + self.step_sz
   end
 end
-let DoubleStepper = Stepper:extend def
-  bump = proc(0, 0) do
-    super ()
-    super ()
-    ret x
+let DoubleStepper = Stepper:extend do
+  proc fun bump self =
+    super self
+    super self
+    self.x
   end
 end
 
@@ -206,61 +213,54 @@ ensure(va:projected 4 == 61, "3-level query `super`")
 
 let ds = DoubleStepper [ x = 10, step_sz = 3 ]
 ensure(ds is DoubleStepper and ds is Stepper, "DoubleStepper is Stepper")
-ensure(ds:bump () == 16 and ds.x == 16, "proc `super ()` splices parent proc body")
+ensure(ds:bump () == 16 and ds.x == 16, "proc `super` splices parent proc body")
 print "3. hierarchy (subtype `is`, 3-level `super`) ok"
 
--- ── 4. Wide 12-field object (`:uses [...]` hot slices + `cold`) & `plan_cap` ─
-lbbv.object Widget = def
-  fields = [
+-- ── 4. Wide 12-field object (zero `:uses`/`cold` boilerplate) & `plan_cap` ─
+lbbv.object Widget = do
+  fields [
     x = 0, y = 0, w = 100, h = 40,
     vx = 0, vy = 0,
     r = 255, g = 255, b = 255, a = 255,
     visible = 1, z_index = 0
   ]
 
-  move = (lazy 2 do
-    compute(x, operand x .. " + " .. arg0)
-    compute(y, operand y .. " + " .. arg1)
-  end):uses ["x", "y"]
+  lazy fun move(self, dx, dy) =
+    self.x = self.x + dx
+    self.y = self.y + dy
+  end
 
-  resize = (lazy 2 do
-    compute(w, arg0)
-    compute(h, arg1)
-  end):uses ["w", "h"]
+  lazy fun resize(self, nw, nh) =
+    self.w = nw
+    self.h = nh
+  end
 
-  tint = (lazy 3 do
-    compute(r, arg0)
-    compute(g, arg1)
-    compute(b, arg2)
-  end):uses ["r", "g", "b", "a"]
+  lazy fun tint(self, nr, ng, nb) =
+    self.r = nr
+    self.g = ng
+    self.b = nb
+  end
 
-  visible_area = (memo 0 do
-    refine(w, spec.NUM)
-    refine(h, spec.NUM)
-    "(if " .. cold "visible" .. " != 0 then " .. operand w .. " * " .. operand h .. " else 0 end)"
-  end):uses ["w", "h"]
+  memo fun visible_area self =
+    if self.visible != 0 then self.w * self.h else 0 end
+  end
 
-  scaled_area = (memo 1 do
-    refine(w, spec.NUM)
-    refine(h, spec.NUM)
-    refine(arg0, spec.NUM)
-    "(" .. operand w .. " * " .. operand h .. " * " .. operand arg0 .. ")"
-  end):uses ["w", "h"]
+  memo fun scaled_area(self, s) =
+    self.w * self.h * s
+  end
 
-  simulate = (proc(1, 1) do
-    for_range(tmp0, arg0):
-      step do
-        compute(x, operand x .. " + " .. operand vx)
-        compute(y, operand y .. " + " .. operand vy)
-      end
+  proc fun simulate(self, n) =
+    for i in range(0, n) do
+      self.x = self.x + self.vx
+      self.y = self.y + self.vy
     end
-    ret x
-  end):uses ["x", "y", "vx", "vy"]
+    self.x
+  end
 end
 
 let w = Widget [ x = 10, y = 20, vx = 3, vy = -1 ]
 w:move(5, 10):resize(200, 50):tint(30, 60, 90)
-ensure(w:simulate 10 == 45 and w.x == 45 and w.y == 20, "wide object :uses slices fuse & simulate")
+ensure(w:simulate 10 == 45 and w.x == 45 and w.y == 20, "wide object automatic field tracking fuses & simulates")
 ensure(w.w == 200 and w.h == 50 and w.r == 30 and w.g == 60 and w.b == 90, "wide object fields written back")
 ensure(w:visible_area () == 10000, "memo 0 initial miss computes 10000")
 -- Mutating unrelated fields (x, y, r, g, b) MUST NOT invalidate `visible_area`!
@@ -269,10 +269,10 @@ ensure(w:visible_area () == 10000, "memo 0 hit after unrelated move+tint")
 ensure((Widget:stats).memo_hits == 1 and (Widget:stats).memo_misses == 1,
        "unrelated field mutations preserve memo cache")
 
--- Mutating auto-tracked `cold "visible"` MUST invalidate `visible_area`!
+-- Mutating auto-tracked `visible` MUST invalidate `visible_area`!
 w.visible = 0
-ensure(w:visible_area () == 0, "cold field mutation invalidates memo 0")
-ensure((Widget:stats).memo_misses == 2, "cold mutation caused recompute")
+ensure(w:visible_area () == 0, "visible field mutation invalidates memo 0")
+ensure((Widget:stats).memo_misses == 2, "visible mutation caused recompute")
 ensure(w:visible_area () == 0 and (Widget:stats).memo_hits == 2, "memo 0 caches updated value")
 
 -- Mutating `w, h` via lazy `resize` invalidates `visible_area` & `scaled_area`!
@@ -293,10 +293,10 @@ ensure(w:scaled_area 2 == 200, "memo 1 invalidated after resize")
 -- Verify `plan_cap 1` falls back cleanly to bounded 1-op cached plans
 let Bounded = lbbv.object.plan_cap 1 do
   cap 1 do
-    define def
-      fields = [ v = 0 ]
-      inc = lazy 1 do compute(v, operand v .. " + " .. arg0) end
-      mul = lazy 1 do compute(v, operand v .. " * " .. arg0) end
+    define do
+      fields [ v = 0 ]
+      lazy fun inc(self, d) = self.v = self.v + d
+      lazy fun mul(self, k) = self.v = self.v * k
     end
   end
 end
@@ -311,11 +311,12 @@ let bst = Bounded:stats
 ensure(bst.fused_plans == 1 and bst.plan_fallbacks == 1 and bst.single_plans == 2,
        "plan_cap bounds fused_plans and falls back to 1-op cached plans")
 
--- Verify memo keys: reference args are never cached, string args never collide
+-- Backwards-compatible `def ... end` class + memo key checks (reference args never cached, strings never collide)
+let lmemo = lbbv.memo
 lbbv.object Keyed = def
   fields = [ x = 1 ]
-  f = memo 1 do "(" .. operand x .. " + " .. operand arg0 .. ".n)" end
-  g = memo 2 do "(" .. operand arg0 .. " .. " .. operand arg1 .. ")" end
+  f = lmemo fun (self, t) do self.x + t.n end
+  g = lmemo fun (self, a, b) do a .. b end
 end
 let kd = Keyed []
 ensure(kd:f [ n = 10 ] == 11 and kd:f [ n = 20 ] == 21, "memo table args are not cached under one key")
@@ -331,55 +332,35 @@ ensure(kd:g("p", "q") == "pq" and kd:g("p", "q") == "pq" and (Keyed:stats).memo_
 -- Zero-boilerplate opened-block `lbbv.object` + root `lbbv.cap` policy spine!
 let BlockObj = lbbv.cap 4 do
   object do
-    def
-      fields = [ n = 10 ]
-      add    = lazy 1 do compute(n, operand n .. " + " .. arg0) end
-      twice  = memo 0 do
-        refine(n, spec.NUM)
-        "(" .. operand n .. " * 2)"
-      end
-    end
+    fields [ n = 10 ]
+    lazy fun add(self, d) = self.n = self.n + d
+    memo fun twice self   = self.n * 2
   end
 end
 let bo = BlockObj []
 bo:add 5:add 3
 ensure(bo is BlockObj and bo:twice () == 36 and bo:twice () == 36 and (BlockObj:stats).memo_hits == 1,
-       "opened-block lbbv.object opens lazy/memo/spec and inherits root lbbv.cap")
+       "opened-block lbbv.object opens lazy/memo and inherits root lbbv.cap")
 
-print "4. wide objects (:uses/cold), reactive memo & plan_cap ok"
+print "4. wide objects (auto field-tracking), reactive memo & plan_cap ok"
 
 -- ── 5. Cross-object pull-based reactive `memo` graphs ───────────────────────
 lbbv.object Theme = do
-  def
-    fields = [ font = 12, scale = 1 ]
-    bump_font = lazy 1 do compute(font, operand font .. " + " .. arg0) end
-    -- Plain `query` (NOT memo) touching ONLY `font` (via `:uses ["font"]`)
-    double_font = (query 0 do
-      refine(font, spec.NUM)
-      "(" .. operand font .. " * 2)"
-    end):uses ["font"]
-  end
+  fields [ font = 12, scale = 1 ]
+  lazy fun bump_font(self, d) = self.font = self.font + d
+  -- Plain `query` (NOT memo) touching ONLY `font` automatically!
+  query fun double_font self = self.font * 2
 end
 
 lbbv.object Box = do
-  def
-    fields = [ pad = 8, theme = nil ]
-    inner_w = memo 0 do
-      "(" .. operand pad .. " * 2 + " .. operand theme .. ".font * 4)"
-    end
-    query_dep_w = memo 0 do
-      "(" .. operand pad .. " + " .. operand theme .. ":double_font ())"
-    end
-  end
+  fields [ pad = 8, theme = nil ]
+  memo fun inner_w self = self.pad * 2 + self.theme.font * 4
+  memo fun query_dep_w self = self.pad + self.theme:double_font ()
 end
 
 lbbv.object ChildBox = do
-  def
-    fields = [ margin = 4, parent = nil ]
-    layout_w = memo 0 do
-      "(" .. operand parent .. ":inner_w () + " .. operand margin .. " * 2)"
-    end
-  end
+  fields [ margin = 4, parent = nil ]
+  memo fun layout_w self = self.parent:inner_w () + self.margin * 2
 end
 
 let th = Theme [ font = 12, scale = 1 ]
@@ -416,10 +397,10 @@ ensure(ch:layout_w () == 112 and (ChildBox:stats).memo_hits == ch_hits_before + 
 bx2.pad = 30   -- new parent mutated -> MUST invalidate `ch`!
 ensure(ch:layout_w () == 132, "new parent mutation invalidates re-parented memo")
 
--- Memo calling upstream plain `query` (`th:double_font ()`) tracks upstream `font`!
+-- Memo calling upstream plain `query` (`th:double_font ()`) tracks upstream `font` automatically!
 ensure(bx1:query_dep_w () == 999 + 32, "memo depending on upstream query computes")
 let bh_before = (Box:stats).memo_hits
-th.scale = 42  -- unrelated to `double_font`:uses ["font"]!
+th.scale = 42  -- unrelated to `double_font`!
 ensure(bx1:query_dep_w () == 999 + 32 and (Box:stats).memo_hits == bh_before + 1,
        "unrelated upstream mutation preserves memo-over-query hit")
 th:bump_font 2 -- changes `font` 16 -> 18
@@ -427,18 +408,14 @@ ensure(bx1:query_dep_w () == 999 + 36, "upstream lazy mutation invalidates memo-
 
 -- Parameterized `memo 1` tracks cross-object deps independently per scalar key!
 lbbv.object Cell = do
-  def
-    fields = [ v = 0 ]
-    add = lazy 1 do compute(v, operand v .. " + " .. arg0) end
-  end
+  fields [ v = 0 ]
+  lazy fun add(self, d) = self.v = self.v + d
 end
 
 lbbv.object Picker = do
-  def
-    fields = [ left = nil, right = nil ]
-    pick = memo 1 do
-      "(if " .. operand arg0 .. " == 0 then " .. operand left .. ".v else " .. operand right .. ".v end)"
-    end
+  fields [ left = nil, right = nil ]
+  memo fun pick(self, side) =
+    if side == 0 then self.left.v else self.right.v end
   end
 end
 
@@ -454,15 +431,13 @@ ensure(pk:pick 0 == 15, "parameterized memo key 0 auto-flushes c0 and recomputes
 
 -- Wide fan-out scaling & O(1) epoch-stamp deduplication probe (1000 objects, 2001 unique deps)
 lbbv.object Item = do
-  def
-    fields = [ w = 1, h = 2 ]
-  end
+  fields [ w = 1, h = 2 ]
 end
 
 fun sum_items_twice(items: grow): int =
   var s = 0
   var i = 0
-  for i < items.len:
+  for i < items.len do
     let it = items[i]
     -- Read `w` twice per object to verify O(1) per-frame epoch deduplication!
     s = s + it.w + it.h + it.w
@@ -472,18 +447,13 @@ fun sum_items_twice(items: grow): int =
 end
 
 lbbv.object WideScene = do
-  def
-    fields = [ items = nil ]
-    total = memo 0 do
-      let h_sum = host sum_items_twice
-      h_sum .. " (" .. operand items .. ")"
-    end
-  end
+  fields [ items = nil ]
+  memo fun total self = (lift sum_items_twice)(self.items)
 end
 
 let many = grow ()
 var mi2 = 0
-for mi2 < 1000:
+for mi2 < 1000 do
   many:push (Item [ w = 2, h = 3 ])
   mi2 = mi2 + 1
 end
@@ -498,12 +468,10 @@ print "5. cross-object reactive memo graphs ok"
 -- ── 6. Homogeneous typed SoA arenas (`Class:arena ()`) ──────────────────────
 -- 6a. Typed columns (`grow.i32`, `grow.f64`, `grow.val`), fused lazy + staged + super
 lbbv.object Particle = do
-  def
-    fields = [ id = 0, mass = 1.0, label = "" ]
-    shift = lazy 1 do compute(id, operand id .. " + " .. arg0) end
-    scale_m = lazy 1 do compute(mass, operand mass .. " * " .. arg0) end
-    fun tag_k s = staged do const(label, s) end
-  end
+  fields [ id = 0, mass = 1.0, label = "" ]
+  lazy fun shift(self, d)   = self.id = self.id + d
+  lazy fun scale_m(self, k) = self.mass = self.mass * k
+  staged fun tag_k(self, s) = self.label = s
 end
 
 let ps = Particle:arena ()
@@ -526,22 +494,20 @@ ensure(vips:get(0, "balance") == 26 and vips:get(0, "bonus") == 7 and vips:get(0
 ensure(vips:get(1, "balance") == 36 and vips:get(1, "bonus") == 3 and vips:get(1, "perk") == 10,
        "arena 3-level super row 1")
 
--- 6c. Wide `Widget:arena ()`: `:uses`, `proc`, `@iter`, `cols`, `icols`, `eval`, `batch`, and reactive `memo`!
+-- 6c. Wide `Widget:arena ()`: `proc`, `@iter`, `cols`, `icols`, `eval`, `batch`, and reactive `memo`!
 lbbv.object ArenaObserver = do
-  def
-    fields = [ ui = nil ]
-    -- Native Quartz stateful iterator fold (AVX2-vectorizable, zero host helpers!)
-    total_w = memo 0 do
-      "(for acc = 0, w in " .. operand ui .. ":col \"w\" do acc + w end)"
-    end
-    -- Multi-column zero-alloc zip iterator tracking BOTH `w` and `h`!
-    total_area = memo 0 do
-      "(for acc = 0, w, h in " .. operand ui .. ":cols(\"w\", \"h\") do acc + w * h end)"
-    end
-    first_h = memo 0 do
-      "(" .. operand ui .. ":get(0, \"h\"))"
-    end
+  fields [ ui = nil ]
+  memo fun total_w self =
+    var val acc = 0
+    for w in self.ui:col "w" do acc = acc + w end
+    acc
   end
+  memo fun total_area self =
+    var val acc = 0
+    for w, h in self.ui:cols("w", "h") do acc = acc + w * h end
+    acc
+  end
+  memo fun first_h self = self.ui:get(0, "h")
 end
 
 let ui = Widget:arena ()
@@ -616,29 +582,29 @@ let acc_ar = Account:arena ()
 acc_ar:spawn [ balance = 0 ]
 acc_ar:spawn [ balance = 10 ]
 var ai2 = 1
-for ai2 <= 40:
+for ai2 <= 40 do
   acc_ar:deposit ai2
   ai2 = ai2 + 1
 end
 ensure(acc_ar:pending == 8 and (acc_ar:stats).auto_flushes == 1, "arena batch=32 auto-flushes")
 ensure(acc_ar:get(0, "balance") == 820 and acc_ar:get(1, "balance") == 830, "arena batch sum exact")
 
--- Verify a memo over `arena:eval` / `eval_into` tracks the arena's columns, not the scratch row
-lbbv.object Tile = def
-  fields = [ tile_w = 1, tile_h = 2, tile_c = 0 ]
-  resize = lazy 2 do
-    compute(tile_w, arg0)
-    compute(tile_h, arg1)
+-- Verify a memo over `arena:eval` / `eval_into` tracks only the arena columns actually read!
+lbbv.object Tile = do
+  fields [ tile_w = 1, tile_h = 2, tile_c = 0 ]
+  lazy fun resize(self, w, h) =
+    self.tile_w = w
+    self.tile_h = h
   end
-  paint = lazy 1 do compute(tile_c, arg0) end
-  area = (query 0 do operand tile_w .. " * " .. operand tile_h end):uses ["tile_w", "tile_h"]
+  lazy fun paint(self, c)     = self.tile_c = c
+  query fun area self         = self.tile_w * self.tile_h
 end
 fun tile_sum_eval ar = for acc = 0, v in ar:eval "area" do acc + v end
 fun tile_sum_into ar = for acc = 0, v in ar:eval_into(grow (), "area") do acc + v end
-lbbv.object TileSum = def
-  fields = [ ar = nil ]
-  by_eval = memo 0 do (host tile_sum_eval) .. " (" .. operand ar .. ")" end
-  by_into = memo 0 do (host tile_sum_into) .. " (" .. operand ar .. ")" end
+lbbv.object TileSum = do
+  fields [ ar = nil ]
+  memo fun by_eval self = (lift tile_sum_eval)(self.ar)
+  memo fun by_into self = (lift tile_sum_into)(self.ar)
 end
 let tiles = Tile:arena ()
 tiles:spawn [ tile_w = 1, tile_h = 2 ]

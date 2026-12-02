@@ -39,11 +39,10 @@ fun is_structural_type tt = c.within do
   shape_meta (tt.h.aux) == null and shape_find(tt.h.aux, u32 SYM_AT_CHECK) < 0
 end
 
--- Skip compile-time `==`/`!=` folding when either operand carries a metatable (may define `@eq`/`@ne`).
+-- Skip compile-time `==`/`!=` folding when either operand carries a metatable (may define `@eq`/`@ne`),
+-- also against `nil` and booleans: the hook sees those comparisons too.
 fun fold_skips_eq eq_ne ca cb va vb = c.within do
-  int (eq_ne != 0 and ca and cb and va != V_NIL and vb != V_NIL and
-       va != V_TRUE and va != V_FALSE and vb != V_TRUE and vb != V_FALSE and
-       (has_meta_val va != 0 or has_meta_val vb != 0))
+  int (eq_ne != 0 and ca and cb and (has_meta_val va != 0 or has_meta_val vb != 0))
 end
 
 -- Builtins lowered inline once a call resolves to them and each argument satisfies its contract.

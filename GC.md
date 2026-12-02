@@ -39,7 +39,7 @@ every expression or variable it flows into must be harmless:
 | binding it to a variable declared in the site's scope or a scope inside it | that variable dies with the scope |
 | passing it to a known function whose parameter does not escape (§2.4), in a call that is not a tail call | the callee keeps nothing |
 | primitive type checks (`v is T`, `v: T` where `T` is in `sa_prim_type`) | built-in tag checks never retain `v` |
-| non-escaping builtins/methods: `print v`, `@.scope`, `@.fields`, `@.arity`, `@.same`, string methods (`put`, `byte`, `slice`, `clear`, `find`, `find_from`, `starts_with`, `ends_with`, `hash`, `to_int`, `cstr`, `pop`), grow methods (`push`, `pop`, `clear`) | read/mutate `v` without storing `v` outward |
+| non-escaping builtins/methods: `print v`, `@.scope`, `@.fields`, `@.arity`, `@.same`, saturated `string` calls (`put`, `byte`, `clear`, and `slice`/`find_from`/`replace`/`starts_with`/`ends_with`/`find` at exact arity `np.n`), grow methods (`push`, `pop`, `clear`) | read/mutate `v` without storing `v` outward (partial application conservatively escapes receiver/arguments into the stage closure) |
 
 **Any other use escapes**, except returning (§2.2). That includes:
 - storing `v` anywhere: into another object (local or not), a global, an upvalue;
@@ -154,7 +154,7 @@ referenced from a stack, because it scans both stacks as roots.
 
 - **`--gc-audit`:** `vm_sexit_audit` overwrites popped scope-stack slices with `0xDD` (`221`). Any use of a freed object hits an invalid type tag or poisoned pointer at runtime (`visit_obj` skips non-heap blocks without an explicit `0xDD` abort check).
 - **The full suite across all modes (`make test` / `make test-gc`):** [`tests/run.sh`](tests/run.sh) runs `--gc-audit` across Tier 0 (`--jit`), Tier 1 (`--interp`), and `--tier=stack` by default (plus `--gc-stress` with `make test-gc`), ensuring scope allocation never changes program behavior.
-- **Dedicated scope-stack & escape tests:** [`tests/t78_scope_stacks.qasm`](tests/t78_scope_stacks.qasm), [`tests/t79_lang_scope_alloc.qz`](tests/t79_lang_scope_alloc.qz), and [`tests/t109_scope_types_activities.qz`](tests/t109_scope_types_activities.qz) cover loop and function temporaries, destination-built constructors and strings, pass-through returns, escape rules, non-escaping parameters, scope-allocated closures (`NEWCLO_S0`/`NEWCLO_S1`), and `@.scope` / `@.return_to` unwinding.
+- **Dedicated scope-stack & escape tests:** [`tests/t78_scope_stacks.qasm`](tests/t78_scope_stacks.qasm), [`tests/t79_lang_scope_alloc.qz`](tests/t79_lang_scope_alloc.qz), [`tests/t109_scope_types_activities.qz`](tests/t109_scope_types_activities.qz), and [`tests/t124_boundary_vk_obj.qz`](tests/t124_boundary_vk_obj.qz) cover loop and function temporaries, destination-built constructors and strings, pass-through returns, escape rules, non-escaping parameters, scope-allocated closures (`NEWCLO_S0`/`NEWCLO_S1`), `sa_pass` curried string capture safety, and `@.scope` / `@.return_to` unwinding.
 - **Measurements:** `--stats` reports JIT and GC statistics alongside `bench/`.
 
 ## 6. Implementation
@@ -162,7 +162,7 @@ referenced from a stack, because it scans both stacks as roots.
 1. **Runtime ([`vm/rt/gc.qz`](vm/rt/gc.qz), [`vm/rt/grow.qz`](vm/rt/grow.qz), [`vm/rt/control.qz`](vm/rt/control.qz)):** `g_sstk[2]`, `g_sdepth[2]`, `vm_salloc`, `gc_alloc_for`, `gc_sextend`, `sstack_trace`, `NlRec` save/restore, and `vm_sexit_audit` (`0xDD` poisoning).
 2. **Verifier ([`vm/bc/verify.qz`](vm/bc/verify.qz)):** Balanced `sdep` across CFG merges and `sdep == 0` at every `RET*` / `TAILCALL*`.
 3. **Frontend & Codegen ([`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz), [`vm/lang/codegen.qz`](vm/lang/codegen.qz)):** `sa_pass` escape summaries, `sa_version` destination specialization, and emission of `SCOPE_ENTER`/`SCOPE_EXIT`/`NEWOBJ_S`/`NEWGROW_S`/`NEWCLO_S0`/`NEWCLO_S1` and `@._s{0,1}_*` builtins.
-4. **Transition 1 & Transition 2 ([`vm/sym/`](vm/sym/unit.qz), [`vm/jit/`](vm/jit/unit.qz)):** Symbolic tracking/reclamation of scoped `Rec`s (`scid`/`sop`) and native `ALLOC_*_S{0,1}` / `SCOPE_ENTER_{0,1}` / `SCOPE_EXIT_{0,1}` / `SCOPE_EXIT_AUD_{0,1}` micro-op lowering.
+4. **Transition 1 & Transition 2 ([`vm/sym/`](vm/sym/unit.qz), [`vm/jit/`](vm/jit/unit.qz)):** Symbolic tracking/reclamation of scoped `Rec`s (`scid`/`sop`) and native `ALLOC_*_S{0,1}` / `SCOPE_ENTER_{0,1}` / `SCOPE_EXIT_{0,1}` / `SCOPE_EXIT_AUD_{0,1}` micro-op lowering (plus `VK_OBJ` `stk` demotion across `SCOPE_ENTER`/`SCOPE_EXIT` to prevent out-of-scope slab emission).
 
 ## 7. Possible future extensions
 

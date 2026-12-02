@@ -82,6 +82,7 @@ c.unit bc_verify = do
     if pv.live != null then free (pv.live); pv.live = null end
     if pv.ret_live != null then free (pv.ret_live); pv.ret_live = null end
     if pv.loc_live != null then free (pv.loc_live); pv.loc_live = null end
+    if pv.clo_live != null then free (pv.clo_live); pv.clo_live = null end
     nil
   end
 
@@ -295,15 +296,21 @@ c.unit bc_verify = do
         var u8 out = 0
         var u8 rout = 0
         var u64 lout = 0
+        var u8 cout = 0
         if cls_where cls (do(k) k.jump != nil) then
           let t = u32 (i64 next + i64 (ins.a))
-          out = out | pv.live[t]; rout = rout | pv.ret_live[t]; lout = lout | pv.loc_live[t]
+          out = out | pv.live[t]; rout = rout | pv.ret_live[t]; lout = lout | pv.loc_live[t]; cout = cout | pv.clo_live[t]
           if cls_where cls (do(k) k.jump == "cond") then
             out = out | pv.live[next]; rout = rout | pv.ret_live[next]; lout = lout | pv.loc_live[next]
+            cout = cout | pv.clo_live[next]
           end
         else if not (cls_where cls (do(k) k.ret != nil or k.tail == true)) then
-          out = pv.live[next]; rout = pv.ret_live[next]; lout = pv.loc_live[next]
+          out = pv.live[next]; rout = pv.ret_live[next]; lout = pv.loc_live[next]; cout = pv.clo_live[next]
         end end
+
+        -- the running closure is live while a GETU can still be reached
+        let cin = cout | u8 (select(cls == CLS_GETU, 1, 0))
+        if cin != pv.clo_live[pc] then pv.clo_live[pc] = cin; changed = 1 end
 
         var u8 use_m = 0
         var u8 def_m = 0
@@ -367,6 +374,7 @@ c.unit bc_verify = do
     p.live     = (ptr u8) (calloc(sz1, usize 1)); oom_check (p.live)
     p.ret_live = (ptr u8) (calloc(sz1, usize 1)); oom_check (p.ret_live)
     p.loc_live = (ptr u64) (calloc(sz1, sizeof u64)); oom_check (p.loc_live)
+    p.clo_live = (ptr u8) (calloc(sz1, usize 1)); oom_check (p.clo_live)
 
     scoped S0:
       let cnt = i32 (n + u32 1)
