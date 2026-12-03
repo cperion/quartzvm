@@ -642,6 +642,7 @@ enum {
   BC_HOLE, BC_HOLE_LAST_ = BC_HOLE + 0,
   BC_NEWCLO_S0, BC_NEWCLO_S0_LAST_ = BC_NEWCLO_S0 + 0,
   BC_NEWCLO_S1, BC_NEWCLO_S1_LAST_ = BC_NEWCLO_S1 + 0,
+  BC_PATCH, BC_PATCH_LAST_ = BC_PATCH + 0,
   BC__COUNT
 };
 enum {
@@ -699,6 +700,7 @@ enum {
   CLS_NEWCLO_S0 = 51,
   CLS_NEWCLO_S1 = 52,
   CLS_HOLE = 53,
+  CLS_PATCH = 54,
 };
 
 extern const BcInfo bc_info[BC__COUNT];

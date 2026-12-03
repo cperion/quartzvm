@@ -239,6 +239,20 @@ c.unit svm = do
     sc
   end
 
+  export fun svm_patch_resolve(p: ptr Proto, stub_id: u32, regs: ptr Val, fp: ptr Val): ptr void =
+    let patch_pc = micro_arena_patch_pc(p.arena_id, stub_id)
+    let na = int (p.nargs)
+    let ext = u32 (p.nlocals)
+    var GcRoots rr = [
+      regs = regs, mask = u32 255, fp = fp, extent = ext,
+      rawmask = u32 0, prev = null
+    ]
+    let npc = micro_arena_resolve_patch(p, patch_pc, stub_id, regs, na, ref rr)
+    p.svm = null
+    p.entry = svm_thread p
+    (ptr void) (ref (p.svm.code[p.svm.at[npc]]))
+  end
+
   export fun svm_load(prog: ptr Program): void =
     svm_on = 1
     jit_tier = 1

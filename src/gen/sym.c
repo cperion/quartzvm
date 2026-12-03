@@ -64698,6 +64698,486 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
         }
         break;
       }
+      case CLS_PATCH: {
+        int cls_1 = (int)bc_info[op].cls;
+        if ((int)((cls_1 != CLS_GETF) && (cls_1 != CLS_GETI)) != 0) {
+          for (int i = d - 0; i < d; i++) {
+            Val wv = regs_1[REG_T0 + i];
+            if (SYM_IS_V(wv)) {
+              (void)mat_rec((uint32_t)SYM_PAYLOAD(wv));
+            } else {
+              if (IS_PTR(wv)) {
+                escape_real((ObjHeader *)(ObjHeader *)AS_PTR(wv));
+              }
+            }
+          }
+        }
+        int first = -1;
+        int mixed = 0;
+        for (int i = d - 0; i < d; i++) {
+          if (!SYM_IS_U(regs_1[REG_T0 + i])) {
+            if (first < 0) {
+              first = i;
+            }
+          } else {
+            if (first >= 0) {
+              mixed = 1;
+            }
+          }
+        }
+        if (first >= 0) {
+          if (mixed != 0) {
+            for (int i = d; i-- > first; ) {
+              if (SYM_IS_U(regs_1[REG_T0 + i])) {
+                RFn *r_1 = g_sym.fr->rf;
+                int found = -1;
+                for (int i_1 = 0; i_1 < 2; i_1++) {
+                  for (int i_2 = 0; i_2 < 255; i_2++) {
+                    if ((r_1->loc_used[i_2 >> 6] & ((uint64_t)1 << (uint64_t)(i_2 & 63))) == (uint64_t)0) {
+                      int ll = i_2;
+                      if ((ll >= 0) && (ll < 255)) {
+                        RFn *r_2 = g_sym.fr->rf;
+                        r_2->loc_used[ll >> 6] = r_2->loc_used[ll >> 6] | ((uint64_t)1 << (uint64_t)(ll & 63));
+                        if ((ll + 1) > r_2->max_loc) {
+                          r_2->max_loc = ll + 1;
+                        }
+                      }
+                      found = i_2;
+                      break;
+                    }
+                  }
+                  if (found >= 0) {
+                    break;
+                  }
+                  if (i_1 == 0) {
+                    loc_gc_keep(V_NIL);
+                  }
+                }
+                if (found < 0) {
+                  vm_error("the residue of %s needs more than 255 locals", r_1->proto->name);
+                  found = 0;
+                }
+                g_sym.tmp[i] = found;
+                int opp = BC_POP_L;
+                if (g_sym.fr != NULL) {
+                  uint64_t sp = (uint64_t)0;
+                  if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                    sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                    if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                      sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                    }
+                  }
+                  asm_set_span(sp);
+                  uint64_t gsp = (uint64_t)0;
+                  if (g_sym.fr != NULL) {
+                    Frame *f = g_sym.fr;
+                    while ((f->parent != NULL) && (f->top == 0)) {
+                      if (f->call_span != (uint64_t)0) {
+                        gsp = f->call_span;
+                        break;
+                      }
+                      f = f->parent;
+                    }
+                    if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                      gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                    }
+                  }
+                  asm_set_gen_span(gsp);
+                }
+                asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)(int32_t)g_sym.tmp[i]);
+                g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+              }
+            }
+          }
+          for (int i = first; i < d; i++) {
+            Val w_1 = regs_1[REG_T0 + i];
+            if (SYM_IS_U(w_1)) {
+              int opp = BC_PUSH_L;
+              if (g_sym.fr != NULL) {
+                uint64_t sp = (uint64_t)0;
+                if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                  sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                  if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                    sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                  }
+                }
+                asm_set_span(sp);
+                uint64_t gsp = (uint64_t)0;
+                if (g_sym.fr != NULL) {
+                  Frame *f = g_sym.fr;
+                  while ((f->parent != NULL) && (f->top == 0)) {
+                    if (f->call_span != (uint64_t)0) {
+                      gsp = f->call_span;
+                      break;
+                    }
+                    f = f->parent;
+                  }
+                  if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                    gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                  }
+                }
+                asm_set_gen_span(gsp);
+              }
+              asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)(int32_t)g_sym.tmp[i]);
+              g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+              int ll = g_sym.tmp[i];
+              if ((ll >= 0) && (ll < 255)) {
+                RFn *r_1 = g_sym.fr->rf;
+                r_1->loc_used[ll >> 6] = r_1->loc_used[ll >> 6] & ~((uint64_t)1 << (uint64_t)(ll & 63));
+              }
+              g_sym.tmp[i] = -1;
+            } else {
+              if (SYM_IS_V(w_1)) {
+                int opp = BC_PUSH_L;
+                if (g_sym.fr != NULL) {
+                  uint64_t sp = (uint64_t)0;
+                  if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                    sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                    if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                      sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                    }
+                  }
+                  asm_set_span(sp);
+                  uint64_t gsp = (uint64_t)0;
+                  if (g_sym.fr != NULL) {
+                    Frame *f = g_sym.fr;
+                    while ((f->parent != NULL) && (f->top == 0)) {
+                      if (f->call_span != (uint64_t)0) {
+                        gsp = f->call_span;
+                        break;
+                      }
+                      f = f->parent;
+                    }
+                    if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                      gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                    }
+                  }
+                  asm_set_gen_span(gsp);
+                }
+                asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)(int32_t)mat_rec((uint32_t)SYM_PAYLOAD(w_1)));
+                g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+              } else {
+                if (SYM_IS_U(w_1)) {
+                  uint32_t loc = SYM_PAYLOAD(w_1);
+                  if (loc == U_HERE) {
+                    vm_error("internal: implicit unknown pushed");
+                  } else {
+                    if ((loc >= SYM_RETS) && (loc < (SYM_RETS + (uint32_t)8))) {
+                      int opp = BC_GET_RET;
+                      if (g_sym.fr != NULL) {
+                        uint64_t sp = (uint64_t)0;
+                        if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                          sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                          if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                            sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                          }
+                        }
+                        asm_set_span(sp);
+                        uint64_t gsp = (uint64_t)0;
+                        if (g_sym.fr != NULL) {
+                          Frame *f = g_sym.fr;
+                          while ((f->parent != NULL) && (f->top == 0)) {
+                            if (f->call_span != (uint64_t)0) {
+                              gsp = f->call_span;
+                              break;
+                            }
+                            f = f->parent;
+                          }
+                          if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                            gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                          }
+                        }
+                        asm_set_gen_span(gsp);
+                      }
+                      asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)(int32_t)(loc - SYM_RETS));
+                      g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+                    } else {
+                      if (loc == LOC_NRETS) {
+                        int opp = BC_PUSH_NRETS;
+                        if (g_sym.fr != NULL) {
+                          uint64_t sp = (uint64_t)0;
+                          if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                            sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                            if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                              sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                            }
+                          }
+                          asm_set_span(sp);
+                          uint64_t gsp = (uint64_t)0;
+                          if (g_sym.fr != NULL) {
+                            Frame *f = g_sym.fr;
+                            while ((f->parent != NULL) && (f->top == 0)) {
+                              if (f->call_span != (uint64_t)0) {
+                                gsp = f->call_span;
+                                break;
+                              }
+                              f = f->parent;
+                            }
+                            if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                              gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                            }
+                          }
+                          asm_set_gen_span(gsp);
+                        }
+                        asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)0);
+                        g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+                      } else {
+                        if (loc == LOC_HEAP) {
+                          vm_error("internal: heap location pushed without object");
+                        } else {
+                          int opp = BC_PUSH_L;
+                          if (g_sym.fr != NULL) {
+                            uint64_t sp = (uint64_t)0;
+                            if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                              sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                              if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                                sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                              }
+                            }
+                            asm_set_span(sp);
+                            uint64_t gsp = (uint64_t)0;
+                            if (g_sym.fr != NULL) {
+                              Frame *f = g_sym.fr;
+                              while ((f->parent != NULL) && (f->top == 0)) {
+                                if (f->call_span != (uint64_t)0) {
+                                  gsp = f->call_span;
+                                  break;
+                                }
+                                f = f->parent;
+                              }
+                              if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                                gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                              }
+                            }
+                            asm_set_gen_span(gsp);
+                          }
+                          asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)(int32_t)(loc - (uint32_t)1));
+                          g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+                        }
+                      }
+                    }
+                  }
+                } else {
+                  if (w_1 == g_globals[0]) {
+                    int opp = BC_GETG;
+                    if (g_sym.fr != NULL) {
+                      uint64_t sp = (uint64_t)0;
+                      if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                        sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                        if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                          sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                        }
+                      }
+                      asm_set_span(sp);
+                      uint64_t gsp = (uint64_t)0;
+                      if (g_sym.fr != NULL) {
+                        Frame *f = g_sym.fr;
+                        while ((f->parent != NULL) && (f->top == 0)) {
+                          if (f->call_span != (uint64_t)0) {
+                            gsp = f->call_span;
+                            break;
+                          }
+                          f = f->parent;
+                        }
+                        if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                          gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                        }
+                      }
+                      asm_set_gen_span(gsp);
+                    }
+                    asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)0);
+                    g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+                  } else {
+                    if (w_1 == V_NIL) {
+                      int opp = BC_PUSH_NIL;
+                      if (g_sym.fr != NULL) {
+                        uint64_t sp = (uint64_t)0;
+                        if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                          sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                          if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                            sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                          }
+                        }
+                        asm_set_span(sp);
+                        uint64_t gsp = (uint64_t)0;
+                        if (g_sym.fr != NULL) {
+                          Frame *f = g_sym.fr;
+                          while ((f->parent != NULL) && (f->top == 0)) {
+                            if (f->call_span != (uint64_t)0) {
+                              gsp = f->call_span;
+                              break;
+                            }
+                            f = f->parent;
+                          }
+                          if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                            gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                          }
+                        }
+                        asm_set_gen_span(gsp);
+                      }
+                      asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)0);
+                      g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+                    } else {
+                      if (w_1 == V_TRUE) {
+                        int opp = BC_PUSH_TRUE;
+                        if (g_sym.fr != NULL) {
+                          uint64_t sp = (uint64_t)0;
+                          if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                            sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                            if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                              sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                            }
+                          }
+                          asm_set_span(sp);
+                          uint64_t gsp = (uint64_t)0;
+                          if (g_sym.fr != NULL) {
+                            Frame *f = g_sym.fr;
+                            while ((f->parent != NULL) && (f->top == 0)) {
+                              if (f->call_span != (uint64_t)0) {
+                                gsp = f->call_span;
+                                break;
+                              }
+                              f = f->parent;
+                            }
+                            if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                              gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                            }
+                          }
+                          asm_set_gen_span(gsp);
+                        }
+                        asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)0);
+                        g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+                      } else {
+                        if (w_1 == V_FALSE) {
+                          int opp = BC_PUSH_FALSE;
+                          if (g_sym.fr != NULL) {
+                            uint64_t sp = (uint64_t)0;
+                            if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                              sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                              if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                                sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                              }
+                            }
+                            asm_set_span(sp);
+                            uint64_t gsp = (uint64_t)0;
+                            if (g_sym.fr != NULL) {
+                              Frame *f = g_sym.fr;
+                              while ((f->parent != NULL) && (f->top == 0)) {
+                                if (f->call_span != (uint64_t)0) {
+                                  gsp = f->call_span;
+                                  break;
+                                }
+                                f = f->parent;
+                              }
+                              if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                                gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                              }
+                            }
+                            asm_set_gen_span(gsp);
+                          }
+                          asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)0);
+                          g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+                        } else {
+                          if (IS_INT(w_1) && (AS_INT(w_1) >= -32768) && (AS_INT(w_1) <= 32767)) {
+                            int opp = BC_PUSH_I;
+                            if (g_sym.fr != NULL) {
+                              uint64_t sp = (uint64_t)0;
+                              if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                                sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                                if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                                  sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                                }
+                              }
+                              asm_set_span(sp);
+                              uint64_t gsp = (uint64_t)0;
+                              if (g_sym.fr != NULL) {
+                                Frame *f = g_sym.fr;
+                                while ((f->parent != NULL) && (f->top == 0)) {
+                                  if (f->call_span != (uint64_t)0) {
+                                    gsp = f->call_span;
+                                    break;
+                                  }
+                                  f = f->parent;
+                                }
+                                if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                                  gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                                }
+                              }
+                              asm_set_gen_span(gsp);
+                            }
+                            asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)AS_INT(w_1));
+                            g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+                          } else {
+                            int opp = BC_PUSH_K;
+                            if (g_sym.fr != NULL) {
+                              uint64_t sp = (uint64_t)0;
+                              if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+                                sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                                if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+                                  sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+                                }
+                              }
+                              asm_set_span(sp);
+                              uint64_t gsp = (uint64_t)0;
+                              if (g_sym.fr != NULL) {
+                                Frame *f = g_sym.fr;
+                                while ((f->parent != NULL) && (f->top == 0)) {
+                                  if (f->call_span != (uint64_t)0) {
+                                    gsp = f->call_span;
+                                    break;
+                                  }
+                                  f = f->parent;
+                                }
+                                if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+                                  gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+                                }
+                              }
+                              asm_set_gen_span(gsp);
+                            }
+                            asm_fn_op(g_sym.fr->rf->fid, opp, (int32_t)(int32_t)asm_fn_const_val(g_sym.fr->rf->fid, w_1));
+                            g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (g_sym.fr != NULL) {
+          uint64_t sp = (uint64_t)0;
+          if ((g_sym.fr != NULL) && (g_sym.fr->proto != NULL)) {
+            sp = proto_pc_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+            if ((sp == (uint64_t)0) && (g_sym.fr->proto->dbg != NULL) && (g_sym.fr->proto->dbg->file_id != (uint16_t)0)) {
+              sp = MK_SPAN((uint16_t)g_sym.fr->proto->dbg->file_id, (uint32_t)g_sym.fr->proto->dbg->anchor, (uint16_t)g_sym.fr->proto->dbg->decl_len);
+            }
+          }
+          asm_set_span(sp);
+          uint64_t gsp = (uint64_t)0;
+          if (g_sym.fr != NULL) {
+            Frame *f = g_sym.fr;
+            while ((f->parent != NULL) && (f->top == 0)) {
+              if (f->call_span != (uint64_t)0) {
+                gsp = f->call_span;
+                break;
+              }
+              f = f->parent;
+            }
+            if ((gsp == (uint64_t)0) && (g_sym.fr->proto != NULL)) {
+              gsp = proto_pc_gen_span(g_sym.fr->proto, g_sym.fr->cur_pc);
+            }
+          }
+          asm_set_gen_span(gsp);
+        }
+        asm_fn_op(g_sym.fr->rf->fid, op, (int32_t)(int32_t)a);
+        g_sym.rd = g_sym.rd - (int)bc_info[op].pop + (int)bc_info[op].push;
+        for (int i = d - 0; i < (d - 0 + 0); i++) {
+          regs_1[REG_T0 + i] = SYM_U((uint32_t)U_HERE);
+        }
+        break;
+      }
       case CLS_SCOPE_ENTER: {
         int slot = (int)(a >> 1);
         int sk = (int)(a & 1);

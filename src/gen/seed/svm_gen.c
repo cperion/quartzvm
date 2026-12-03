@@ -52838,6 +52838,81 @@ P0:; { /* SYM_RT */
 #undef BAIL
 #undef BAIL2
 }
+static Val VM_CC sv_PATCH_d0(VM_IARGS) {
+P0:; { /* SVM_PATCH */
+#define HOLE_A ((char*)(uintptr_t)(ip[1]))
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)(ip[1]))
+#define AU ((uint32_t)(ip[1]))
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  SPILL; const uint64_t* nip = (const uint64_t*)svm_patch_resolve(g_vm.cf->closure->proto, AU, regs, fp); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
+static Val VM_CC ss_PATCH_d0(VM_IARGS) {
+P0:; { /* SYM_RT */
+#define HOLE_A ((char*)(uintptr_t)__svm_unbound_A)
+#define HOLE_B ((char*)(uintptr_t)__svm_unbound_B)
+#define HOLE_C ((char*)(uintptr_t)__svm_unbound_C)
+#define A32 ((int32_t)__svm_unbound_A)
+#define AU ((uint32_t)__svm_unbound_A)
+#define B32 ((int32_t)__svm_unbound_B)
+#define BU ((uint32_t)__svm_unbound_B)
+#define C32 ((int32_t)__svm_unbound_C)
+#define CU ((uint32_t)__svm_unbound_C)
+#define K64() ((uint64_t)__svm_unbound_K)
+#define K64B() ((uint64_t)__svm_unbound_K2)
+#define TARGET() do { ip = (const uint64_t*)__svm_unbound_T; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() __svm_unbound_T
+#define BAIL() __svm_no_bail()
+#define BAIL2() __svm_no_bail2()
+#define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+  SPILL; { const uint64_t* _nip = sym_rt(regs, fp, ip); RELOAD; ip = _nip; }
+  VM_MUSTTAIL return vm_dispatch(VM_IPASS);
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+}
 static Val VM_CC sv_ENTRY_0(VM_IARGS) {
 P0:; { /* PROLOGUE */
 #define HOLE_A ((char*)(uintptr_t)((ip[1] + 7)))
@@ -57266,6 +57341,7 @@ const void* const svm_fn[] = {
   (const void*)sv_NEWCLO_S1_d0,
   (const void*)sv_NEWCLO_S1_d1,
   (const void*)sv_NEWCLO_S1_d2,
+  (const void*)sv_PATCH_d0,
   (const void*)sv_ENTRY_0,
   (const void*)sv_ENTRY_1,
   (const void*)sv_ENTRY_2,
@@ -57759,6 +57835,7 @@ const void* const svm_sym_fn[] = {
   (const void*)ss_NEWCLO_S1_d0,
   (const void*)ss_NEWCLO_S1_d1,
   (const void*)ss_NEWCLO_S1_d2,
+  (const void*)ss_PATCH_d0,
   (const void*)ss_ENTRY_0,
   (const void*)ss_ENTRY_1,
   (const void*)ss_ENTRY_2,
@@ -57771,8 +57848,8 @@ const void* const svm_sym_fn[] = {
 };
 const void* const svm_sym_leader = (const void*)ss_LEADER;
 const void* const svm_sym_exit = (const void*)ss_EXIT;
-const int svm_nhandlers = 491;
-const uint8_t svm_nops[] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,1,2,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,3,3,3,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,};
+const int svm_nhandlers = 492;
+const uint8_t svm_nops[] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,1,2,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,3,3,3,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,};
 const uint8_t svm_opk[][4] = {
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NONE,SVK_NONE,SVK_NONE,SVK_NONE,},
@@ -58256,6 +58333,7 @@ const uint8_t svm_opk[][4] = {
   {SVK_PROTO,SVK_NUPV,SVK_NONE,SVK_NONE,},
   {SVK_PROTO,SVK_NUPV,SVK_NONE,SVK_NONE,},
   {SVK_PROTO,SVK_NUPV,SVK_NONE,SVK_NONE,},
+  {SVK_A,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NLOC,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NLOC,SVK_NONE,SVK_NONE,SVK_NONE,},
   {SVK_NLOC,SVK_NONE,SVK_NONE,SVK_NONE,},
@@ -58750,8 +58828,9 @@ const uint16_t svm_index[BC__COUNT][4][SVM_NV] = {
   [BC_NEWCLO_S1 + 0][0][0] = 480,
   [BC_NEWCLO_S1 + 0][1][0] = 481,
   [BC_NEWCLO_S1 + 0][2][0] = 482,
+  [BC_PATCH + 0][0][0] = 483,
 };
-const uint16_t svm_entry[SVM_NV] = { 483, 484, 485, 486, 487, 488, 489, 490, 491, };
+const uint16_t svm_entry[SVM_NV] = { 484, 485, 486, 487, 488, 489, 490, 491, 492, };
 const uint8_t svm_sel[BC__COUNT] = {
   [BC_RET_N + 0] = SVS_A,
   [BC_GET_RET + 0] = SVS_A0,

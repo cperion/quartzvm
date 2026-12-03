@@ -32,26 +32,22 @@ fun is_fail m =
   end
 end
 
--- Differential helper: runs interpreter, default LBBV JIT, cap-1 JIT, and nofuse JIT
+-- Differential helper: runs interpreter, default LBBV JIT, and cap-1 JIT
 fun check_diff(pat, inputs, label: str) =
   let prog   = qpeg.lower pat
   let j_def  = qpeg.compile prog
   let j_cap1 = qpeg.cap 1 do compile prog end
-  let j_nof  = qpeg.nofuse do compile prog end
   for s in inputs:
     let ri = qpeg.interpret(prog, s)
     let r1 = j_def:parse s
     let r2 = j_cap1:parse s
-    let r3 = j_nof:parse s
     let pi = match_pos ri
     ensure(match_pos r1 == pi, label .. " def pos mismatch on '" .. s .. "'")
     ensure(match_pos r2 == pi, label .. " cap1 pos mismatch on '" .. s .. "'")
-    ensure(match_pos r3 == pi, label .. " nofuse pos mismatch on '" .. s .. "'")
     if pi >= 0 then
       let vi = match_val ri
       ensure(match_val r1 == vi, label .. " def val mismatch on '" .. s .. "'")
       ensure(match_val r2 == vi, label .. " cap1 val mismatch on '" .. s .. "'")
-      ensure(match_val r3 == vi, label .. " nofuse val mismatch on '" .. s .. "'")
     end
   end
 end

@@ -86,8 +86,8 @@ c.unit bc_verify = do
     nil
   end
 
-  fun verify_forward(p, n, nglobals, sc) = c.within do
-    let pv = p; let nv = n; let ngv = nglobals; let scv = sc
+  fun verify_forward(p, start_pc, n, nglobals, def0, sc) = c.within do
+    let pv = p; let spv = start_pc; let nv = n; let ngv = nglobals; let scv = sc
     let defmask = scv.defmask
     let fresh   = scv.fresh
     let freshl  = scv.freshl
@@ -96,12 +96,12 @@ c.unit bc_verify = do
     let isstart = scv.isstart
     let work    = scv.work
     var int nw = 1
-    pv.depth[0] = u8 0
-    defmask[0] = u8 ((u32 1 << pv.nargs) - u32 1)
-    fresh[0] = u8 0
-    freshl[0] = u64 0
-    seen[0] = u8 1
-    work[0] = u32 0
+    pv.depth[spv] = u8 0
+    defmask[spv] = def0
+    fresh[spv] = u8 0
+    freshl[spv] = u64 0
+    seen[spv] = u8 1
+    work[0] = spv
 
     for nw != 0 do
       nw = nw - 1
@@ -214,6 +214,11 @@ c.unit bc_verify = do
         pv.wmask = pv.wmask | u8 1
         if is_tail then continue () end
       end
+      if cls == CLS_PATCH then
+        if d != 0 then vfail_fn(pv, pc, "scratch stack must be empty at PATCH") end
+        if sd != u8 0 then vfail_fn(pv, pc, "PATCH with %d open scope(s)", int sd) end
+        continue ()
+      end
       if cls_where cls (do(k) k.ret != nil) and sd != u8 0 then
         vfail_fn(pv, pc, "return with %d open scope(s)", int sd)
       end
@@ -239,8 +244,11 @@ c.unit bc_verify = do
       var int ns = 0
       if cls_where cls (do(k) k.jump != nil) then
         let t = i64 next + i64 (ins.a)
-        if t < i64 0 or t >= i64 nv or isstart[t] == u8 0 then vfail_fn(pv, pc, "bad branch target") end
-        if u32 t <= pc then
+        if t < i64 0 or t >= i64 nv then vfail_fn(pv, pc, "bad branch target") end
+        if u32 t < spv then
+          if pv.leader[t] == u8 0 or pv.depth[t] != u8 0 then vfail_fn(pv, pc, "bad cross-slice branch target") end
+          if nd != 0 then vfail_fn(pv, pc, "cross-slice jump with non-empty stack") end
+          if sd != u8 0 then vfail_fn(pv, pc, "cross-slice jump with open scope") end
           var int has_idx = 0
           var u32 q = u32 t
           for q <= pc do
@@ -249,13 +257,27 @@ c.unit bc_verify = do
             if qcls == CLS_GETI or qcls == CLS_SETI or qcls == CLS_PUSH_NRETS then has_idx = 1; break () end
             q = q + u32 (qins.len)
           end
-          if has_idx != 0 then pv.leader[t] = u8 2
-          else if pv.leader[t] == u8 0 then pv.leader[t] = u8 1 end end
-        else if pv.leader[t] == u8 0 then
-          pv.leader[t] = u8 1
-        end end
-        succ[ns] = u32 t; ns = ns + 1
-        if cls_where cls (do(k) k.jump == "cond") then succ[ns] = next; ns = ns + 1 end
+          if has_idx != 0 then pv.leader[t] = u8 2 end
+          if cls_where cls (do(k) k.jump == "cond") then succ[ns] = next; ns = ns + 1 end
+        else
+          if isstart[t] == u8 0 then vfail_fn(pv, pc, "bad branch target") end
+          if u32 t <= pc then
+            var int has_idx = 0
+            var u32 q = u32 t
+            for q <= pc do
+              let qins = bc_decode(pv.code, q)
+              let qcls = int (bc_info[qins.op].cls)
+              if qcls == CLS_GETI or qcls == CLS_SETI or qcls == CLS_PUSH_NRETS then has_idx = 1; break () end
+              q = q + u32 (qins.len)
+            end
+            if has_idx != 0 then pv.leader[t] = u8 2
+            else if pv.leader[t] == u8 0 then pv.leader[t] = u8 1 end end
+          else if pv.leader[t] == u8 0 then
+            pv.leader[t] = u8 1
+          end end
+          succ[ns] = u32 t; ns = ns + 1
+          if cls_where cls (do(k) k.jump == "cond") then succ[ns] = next; ns = ns + 1 end
+        end
       else
         succ[ns] = next; ns = ns + 1
       end
@@ -280,14 +302,14 @@ c.unit bc_verify = do
     nil
   end
 
-  fun verify_liveness(p, n, sc) = c.within do
-    let pv = p; let nv = n; let scv = sc
+  fun verify_liveness(p, start_pc, n, sc) = c.within do
+    let pv = p; let spv = start_pc; let nv = n; let scv = sc
     let seen    = scv.seen
     let isstart = scv.isstart
     var int changed = 1
     for changed != 0 do
       changed = 0
-      for pc in down(nv, u32 0) do
+      for pc in down(nv, spv) do
         if isstart[pc] == u8 0 or seen[pc] == u8 0 then continue () end
         let ins = bc_decode(pv.code, pc)
         let bi = ref (bc_info[ins.op])
@@ -304,7 +326,7 @@ c.unit bc_verify = do
             out = out | pv.live[next]; rout = rout | pv.ret_live[next]; lout = lout | pv.loc_live[next]
             cout = cout | pv.clo_live[next]
           end
-        else if not (cls_where cls (do(k) k.ret != nil or k.tail == true)) then
+        else if not (cls_where cls (do(k) k.ret != nil or k.tail == true or k.name == "patch")) then
           out = pv.live[next]; rout = pv.ret_live[next]; lout = pv.loc_live[next]; cout = pv.clo_live[next]
         end end
 
@@ -326,6 +348,7 @@ c.unit bc_verify = do
         if cls_where cls (do(k) k.ret == "r0") then use_m = use_m | u8 1 end
         if cls_where cls (do(k) k.ret == "n") and ins.a > i32 0 then use_m = use_m | u8 ((u32 1 << ins.a) - u32 1) end
         if cls == CLS_GET_RET and ins.a == i32 0 then use_m = use_m | u8 1 end
+        if cls == CLS_PATCH then use_m = use_m | (scv.defmask[pc] & u8 ((u32 1 << pv.nargs) - u32 1)) end
         var u8 in_m = (out & u8 (~def_m)) | use_m
         if bi.rread != u8 0 and bi.rwrite != u8 0 then in_m = in_m | bit end
         if in_m != pv.live[pc] then pv.live[pc] = in_m; changed = 1 end
@@ -354,7 +377,9 @@ c.unit bc_verify = do
         else if cls == CLS_SCOPE_ENTER then
           let sl = ins.a >> 1
           if sl >= i32 0 and sl < i32 64 then ldef = u64 1 << u64 sl end
-        end end end end
+        else if cls == CLS_PATCH then
+          luse = select(pv.nlocals == u8 0, u64 0, select(pv.nlocals >= u8 64, ~u64 0, (u64 1 << pv.nlocals) - u64 1))
+        end end end end end
         let lin = (lout & ~ldef) | luse
         if lin != pv.loc_live[pc] then pv.loc_live[pc] = lin; changed = 1 end
       end
@@ -396,8 +421,43 @@ c.unit bc_verify = do
         defmask = defmask.data, fresh = fresh.data, freshl = freshl.data, sdep = sdep.data,
         seen = seen.data, isstart = isstart.data, work = work.data
       ]
-      verify_forward(p, n, nglobals, ref sc)
-      verify_liveness(p, n, ref sc)
+      verify_forward(p, u32 0, n, nglobals, u8 ((u32 1 << p.nargs) - u32 1), ref sc)
+      verify_liveness(p, u32 0, n, ref sc)
+    end
+  end
+
+  export fun bc_verify_slice(p: ptr Proto, start_pc: u32, nglobals: u32, is_loop_hdr: int): void =
+    let n = p.ncode
+    if start_pc >= n then return end
+    for i in range(start_pc, n) do
+      p.depth[i] = u8 255; p.leader[i] = u8 0; p.nver[i] = u8 0
+      p.live[i] = u8 0; p.ret_live[i] = u8 0; p.loc_live[i] = u64 0; p.clo_live[i] = u8 0
+    end
+    p.leader[start_pc] = select(is_loop_hdr != 0, u8 2, u8 1)
+    let def0 = u8 ((u32 1 << p.nargs) - u32 1) | p.wmask
+
+    scoped S0:
+      let cnt = i32 (n + u32 1)
+      var defmask = grow_on S0 VecU8 cnt;  defmask:resize_zero cnt
+      var fresh   = grow_on S0 VecU8 cnt;  fresh:resize_zero cnt
+      var freshl  = grow_on S0 VecU64 cnt; freshl:resize_zero cnt
+      var sdep    = grow_on S0 VecU8 cnt;  sdep:resize_zero cnt
+      var seen    = grow_on S0 VecU8 cnt;  seen:resize_zero cnt
+      var isstart = grow_on S0 VecU8 cnt;  isstart:resize_zero cnt
+      var work    = grow_on S0 VecU32 cnt; work:resize_zero cnt
+
+      var u32 spc = start_pc
+      for spc < n do
+        isstart.data[spc] = u8 1
+        spc = spc + u32 ((bc_decode(p.code, spc)).len)
+      end
+
+      var VScratch sc = [
+        defmask = defmask.data, fresh = fresh.data, freshl = freshl.data, sdep = sdep.data,
+        seen = seen.data, isstart = isstart.data, work = work.data
+      ]
+      verify_forward(p, start_pc, n, nglobals, def0, ref sc)
+      verify_liveness(p, start_pc, n, ref sc)
     end
   end
 end

@@ -11,11 +11,30 @@
 --   ./quartz examples/mini_lang.qz
 --   ./quartz examples/mini_lang.qz show     -- also dump IR, regalloc mapping & generated LBBV versions
 
-import lib.staged
 import lbbv.lbbv
 
-let SHOW = @.args.len >= 1 and @.args[0] == "show"
-let spec = lbbv.kit.spec
+let SHOW    = @.args.len >= 1 and @.args[0] == "show"
+let spec    = lbbv.kit.spec
+let stencil = lbbv.stencil
+
+let st_neg     = stencil fun a do -a end
+let st_add     = stencil fun (a, b) do a + b end
+let st_dadd    = stencil fun (a, b) do dbl a + dbl b end
+let st_cat     = stencil fun (a, b) do a .. b end
+let st_dyn_add = stencil fun (a, b) do if (a is str) or (b is str) then a .. b else a + b end end
+let st_sub     = stencil fun (a, b) do a - b end
+let st_dsub    = stencil fun (a, b) do dbl a - dbl b end
+let st_mul     = stencil fun (a, b) do a * b end
+let st_dmul    = stencil fun (a, b) do dbl a * dbl b end
+let st_ddiv    = stencil fun (a, b) do dbl a / dbl b end
+let st_mod     = stencil fun (a, b) do a % b end
+let st_lt      = stencil fun (a, b) do a < b end
+let st_le      = stencil fun (a, b) do a <= b end
+let st_gt      = stencil fun (a, b) do a > b end
+let st_ge      = stencil fun (a, b) do a >= b end
+let st_eq      = stencil fun (a, b) do a == b end
+let st_ne      = stencil fun (a, b) do a != b end
+let st_truthy  = stencil fun v do v != nil and v != false and v != 0 end
 
 fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
 fun fmt_x(a, b) = str (int (a / (if b <= 0.00001 then 0.00001 else b end))) .. "x"
@@ -584,27 +603,29 @@ fun compile_source(params, src: str) =
 
   fun make_bin(w, op: int, ta: str, tb: str, a, b) =
     if op == TK_ADD then
-      if ta == "str" or tb == "str" then return a .. b end
-      if ta == "dbl" or tb == "dbl" then return (w.dbl a) + (w.dbl b) end
-      if ta == "int" and tb == "int" then return a + b end
-      return (if (w.is_ty_rt)(a, w.str) or (w.is_ty_rt)(b, w.str) then a .. b else a + b end)
+      if ta == "str" or tb == "str" then return (w.as_tag)("str", st_cat(a, b)) end
+      if ta == "dbl" or tb == "dbl" then return (w.as_tag)("dbl", st_dadd(a, b)) end
+      if ta == "int" and tb == "int" then return (w.as_tag)("int", st_add(a, b)) end
+      return st_dyn_add(a, b)
     end
     if op == TK_SUB then
-      if ta == "dbl" or tb == "dbl" then return (w.dbl a) - (w.dbl b) end
-      return a - b
+      if ta == "dbl" or tb == "dbl" then return (w.as_tag)("dbl", st_dsub(a, b)) end
+      if ta == "int" and tb == "int" then return (w.as_tag)("int", st_sub(a, b)) end
+      return st_sub(a, b)
     end
     if op == TK_MUL then
-      if ta == "dbl" or tb == "dbl" then return (w.dbl a) * (w.dbl b) end
-      return a * b
+      if ta == "dbl" or tb == "dbl" then return (w.as_tag)("dbl", st_dmul(a, b)) end
+      if ta == "int" and tb == "int" then return (w.as_tag)("int", st_mul(a, b)) end
+      return st_mul(a, b)
     end
-    if op == TK_DIV then return (w.dbl a) / (w.dbl b) end
-    if op == TK_MOD then return a % b end
-    if op == TK_LT then return a < b end
-    if op == TK_LE then return a <= b end
-    if op == TK_GT then return a > b end
-    if op == TK_GE then return a >= b end
-    if op == TK_EQ then return a == b end
-    a != b
+    if op == TK_DIV then return (w.as_tag)("dbl", st_ddiv(a, b)) end
+    if op == TK_MOD then return (w.as_tag)("int", st_mod(a, b)) end
+    if op == TK_LT then return st_lt(a, b) end
+    if op == TK_LE then return st_le(a, b) end
+    if op == TK_GT then return st_gt(a, b) end
+    if op == TK_GE then return st_ge(a, b) end
+    if op == TK_EQ then return st_eq(a, b) end
+    st_ne(a, b)
   end
 
   fun emit_bin_expr(w, op: int, pr_a: int, lit_a, pr_b: int, lit_b) =
@@ -627,7 +648,7 @@ fun compile_source(params, src: str) =
 
   fun check_truthy(w, v) =
     if not ((w.is_sym) v) then v != false and v != nil and v != 0
-    else (staged.ne_nil) v and v != false and v != 0 end
+    else st_truthy v end
   end
 
   let comp = lbbv.ir.compile(prog, def
@@ -639,7 +660,7 @@ fun compile_source(params, src: str) =
           let pa = cmap[av]
           let ta = spec.refine(w, pa, spec.NUM)
           if ta != nil then
-            spec.store(w, cmap[dst], -((w.reg) pa))
+            spec.store(w, cmap[dst], (w.as_tag)(ta, st_neg ((w.reg) pa)))
           end
         end
         fun Bin(dst, op, av, bv) =
@@ -732,7 +753,7 @@ print ("  dbl (200k): " .. str r_dbl .. " | str (10x): \"" .. r_str .. "\"")
 print ("  stats: nvregs=" .. str (poly_jit.ir_stats.nvregs) .. "->nreg=" .. str (poly_jit.nreg) ..
        " coalesced=" .. str (poly_jit.ir_stats.coalesced) ..
        " versions=" .. str (poly_jit.stats.versions) ..
-       " native_loops=" .. str (poly_jit.stats.native_loops) ..
+       " self_loops=" .. str (poly_jit.stats.self_loops) ..
        " peeks=" .. str (poly_jit.stats.peeks))
 
 -- ════════════════════════════════════════════════════════════════════════════
@@ -783,7 +804,7 @@ print ("  oracle(500): " .. str p_oracle .. " primes | LBBV-IR(30k): " .. str p_
 print ("  stats: nvregs=" .. str (primes_jit.ir_stats.nvregs) .. "->nreg=" .. str (primes_jit.nreg) ..
        " coalesced=" .. str (primes_jit.ir_stats.coalesced) ..
        " versions=" .. str (primes_jit.stats.versions) ..
-       " native_loops=" .. str (primes_jit.stats.native_loops) ..
+       " self_loops=" .. str (primes_jit.stats.self_loops) ..
        " scrubbed=" .. str (primes_jit.stats.scrubbed))
 
 -- ════════════════════════════════════════════════════════════════════════════
@@ -829,7 +850,7 @@ if r_wide != 9000 or wide_jit.nreg != 12 then
 end
 print ("\n=== 4. Wide Flat " .. str wide_jit.nreg .. "-Register Loop (nvregs=" .. str (wide_jit.ir_stats.nvregs) .. "->12, No Currying!) ===")
 print ("  run(1000) = " .. str r_wide .. " | versions=" .. str (wide_jit.stats.versions) ..
-       " native_loops=" .. str (wide_jit.stats.native_loops))
+       " self_loops=" .. str (wide_jit.stats.self_loops))
 
 -- ════════════════════════════════════════════════════════════════════════════
 -- Demo 5: Loop-Depth Regalloc Coloring (many virtual locals -> compact hot g0..g6!)
@@ -853,7 +874,7 @@ end
 print "\n=== 5. Loop-Depth Live-Range Register Coloring ==="
 print ("  result=" .. str r_reg_jit .. " (oracle==" .. str r_reg_int ..
        ") | nvregs=" .. str (reg_jit.ir_stats.nvregs) .. " compressed to nreg=" .. str (reg_jit.nreg) ..
-       " (coalesced=" .. str (reg_jit.ir_stats.coalesced) .. ", native_loops=" .. str (reg_jit.stats.native_loops) .. ")")
+       " (coalesced=" .. str (reg_jit.ir_stats.coalesced) .. ", self_loops=" .. str (reg_jit.stats.self_loops) .. ")")
 
 if SHOW then
   print "\n=== IR & LBBV Code (Polymorphic Accumulator) ==="

@@ -14,5 +14,5 @@ sieve:1899:ok
 fib:2584:ok
 ack:125:ok
 inline_exit:200:ok
-nofuse:121:fused=0
+cap2:121:versions=true
 done

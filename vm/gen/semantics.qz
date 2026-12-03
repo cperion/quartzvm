@@ -1271,6 +1271,9 @@ end)
 sv_def("hole", "SVS_NONE", 1, fun (b, d, k, v, ps) do
   sv_add(ps, "ERROR_HOLE", [ ], [ ])
 end)
+sv_def("patch", "SVS_NONE", 1, fun (b, d, k, v, ps) do
+  sv_add(ps, "SVM_PATCH", [ ], [ A = "{a}" ])
+end)
 -- a proto's entry, for nargs = v: clear the frame (locals and save slots), then the registers past the arguments
 fun sv_entry(v, ps) =
   sv_bail(sv_add(ps, "PROLOGUE", [ ], [ A = SV_EXT ]), "stack")
@@ -1285,7 +1288,7 @@ fun sv_depth_ok(b, d) =
   let po = if b.pop != nil then b.pop else 0 end
   let pu = if b.push != nil then b.push else 0 end
   let k = class_named b.cls
-  let fixed = k.call != nil or k.ret != nil
+  let fixed = k.call != nil or k.ret != nil or k.name == "patch"
   if d < po or d - po + pu > 3 then false else if fixed then d == po else true end end
 end
 
@@ -1298,6 +1301,8 @@ fun svtpl(name, args, body, interp) =
   sdict_set(SV_TSEEN, name, [ name = name, args = args, body = body, interp = interp, spec = nil, nv = 0, chunk = 0 ])
 end
 svtpl("SYM_CHK",  "d",  "if (__builtin_expect(SYM_IS_U($D), 0)) BAIL(); NEXT();", nil)
+svtpl("SVM_PATCH", "",
+  "SPILL; const uint64_t* nip = (const uint64_t*)svm_patch_resolve(g_vm.cf->closure->proto, AU, regs, fp); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);", nil)
 svtpl("SYM_CHK2", "ds", "if (__builtin_expect(SYM_IS_U($D) && SYM_IS_U($S), 0)) BAIL(); NEXT();", nil)
 svtpl("SYM_PRIM2", "das",
   "Val _a = $A, _b = $B, _r;\n" ..

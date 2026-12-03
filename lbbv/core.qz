@@ -1,102 +1,158 @@
--- lbbv/core.qz — Lazy Basic Block Versioning with CFG, Natural Loops, Runtime Peeking & Sub-Inlining
+-- lbbv/core.qz — Copy-and-Patch Plain-Quartz Bytecode Stencil LBBV Engine
 --
--- Models any guest machine (`1..255` registers: `1..8` live in `r0..r7`; `9..255` keep `g0..g6`
--- in `r0..r6` and pass `g7..` via virtualized 8-field overflow chunks) on `lib/staged.qz`.
---
--- Five core mechanisms matching QuartzVM's host JIT (`vm/jit/`):
---   1. CFG & Liveness (`with_cfg (lbbv.cfg.analyze ...)`): Cooper-Harvey-Kennedy dominators, exact
---      natural loop headers (`leader == 2`), backward liveness (`scrub` dead registers on edges).
---   2. `hdrmap` Back-Edge Generalization: preserves loop-invariant constants across back-edges while
---      automatically widening varying induction constants to their type tags (`"int"`, `"dbl"`).
---   3. Native `for true do ... end` Loop Regions: loop headers compile to structured Quartz loops with
---      `var rK = gK` SSA-phi updates and direct `return` exits (vectorizable by the host AVX2 JIT!).
---   4. Runtime Value Peeking (`peek r`, `want_tag r`, `want_guard`): one-shot `SK_PEEK` stubs inspect
---      actual runtime arguments and emit a single direct guard with shared per-instruction bail cells.
---   5. Guest Subroutine Inlining (`call_sub`, `ret_sub`, `idepth`): carries constants/tags cleanly across
---      nested guest calls with configurable `inline_depth` and `self_inline` caps.
---
--- Policies stack in front of `machine`:
---   cap n / fuse n / nofuse / with_cfg g / noloops / inline_depth n / self_inline n
-
-import lib.staged
+-- Built directly on QuartzVM's appendable `@micro.arena` + `BC_PATCH` + `@micro.stamp`:
+--   1. Author guest op semantics ONCE in 100% PLAIN QUARTZ (`stencil fun` / `effect fun`):
+--      ordinary `if`, `for`, `var`, tables, `grow`, and closures over host state —
+--      ZERO `TM`, ZERO `BV`, ZERO `@loadstring`, ZERO `can_fuse`, ZERO staging golden rules.
+--   2. Quartz's own compiler compiles each handler ONCE AOT into a `Proto` bytecode stencil.
+--   3. At runtime, LBBV copies & patches those pre-compiled `u16` bytecode stencils straight
+--      into ONE `@micro.arena` via `@micro.stamp`, and patches uncompiled exits via 2-word
+--      `BC_PATCH` -> `BC_JMP` + host `SK_EDGE` / `inplace_ok`.
 
 fun lbbv_core_module () =
-  fun make_machine(cfg, nreg: int, translate_ins) =
-    if not (nreg is int) or nreg < 1 or nreg > 255 then
-      @.error "lbbv.machine: nreg must be 1..255"
+  let M = @micro
+
+  -- ── 1. Stencil Descriptors (`Reg`, `Stamp`, `stencil fun`, `effect fun`) ──
+  meta Reg   = []
+  meta Stamp = []
+
+  fun is_reg v   = v is Reg
+  fun is_stamp v = v is Stamp
+  fun is_sym v   = v is Reg or v is Stamp
+
+  fun call_plain(fn, args: grow) =
+    let n = args.len
+    if n == 0 then fn ()
+    else if n == 1 then fn (args[0])
+    else if n == 2 then fn(args[0], args[1])
+    else if n == 3 then fn(args[0], args[1], args[2])
+    else if n == 4 then fn(args[0], args[1], args[2], args[3])
+    else if n == 5 then fn(args[0], args[1], args[2], args[3], args[4])
+    else if n == 6 then fn(args[0], args[1], args[2], args[3], args[4], args[5])
+    else if n == 7 then fn(args[0], args[1], args[2], args[3], args[4], args[5], args[6])
+    else fn(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]) end end end end end end end end
+  end
+
+  fun wrap_stencil(fn, pure: bool) =
+    if not (fn is @.fn) then @.error "lbbv.stencil: expected a Quartz function" end
+    fun (args...) do
+      let al = if args is grow then args else [args] end
+      if pure then
+        var has_dyn = false
+        for a in al do if is_sym a then has_dyn = true end end
+        if not has_dyn then return call_plain(fn, al) end
+      end
+      Stamp [ fn = fn, args = al, tag = nil ]
     end
-    let CAP          = cfg.cap
-    let FUSE         = cfg.fuse
-    let CFG          = cfg.cfg
-    let LOOPS        = cfg.loops
+  end
+
+  let stencil = meta [
+    @call = fun (self, fn) do wrap_stencil(fn, true) end
+  ] []
+  let effect = meta [
+    @call = fun (self, fn) do wrap_stencil(fn, false) end
+  ] []
+
+  -- Tiny AOT built-in stencils (dogfooding `@micro.stamp` for guards, PICs & wide entry)
+  fun _is_type(v, T)     = v is T
+  fun _box_ne(box, k)    = box[0] != k
+  fun _box_reset(box)    = box[0] = 0
+  fun _box_set(box, v)   = box[0] = v
+  fun _extra_get(arr, i) = arr[i]
+
+  fun is_small_int v = not (is_sym v) and v != nil and v is int and v >= -32768 and v <= 32767
+
+  fun as_tag(t, v) =
+    if is_stamp v then Stamp [ fn = v.fn, args = v.args, tag = t ]
+    else v end
+  end
+
+  fun infer_tag v =
+    if v == nil then "nil"
+    else if is_reg v or is_stamp v then v.tag
+    else if v is bool then "bool"
+    else if v is int then "int"
+    else if v is dbl then "dbl"
+    else if v is str then "str"
+    else nil end end end end end end
+  end
+
+  fun runtime_tag_of v =
+    if v == nil then "nil"
+    else if v is bool then "bool"
+    else if v is int then "int"
+    else if v is dbl then "dbl"
+    else if v is str then "str"
+    else if v is grow then "grow"
+    else if v is table then "table"
+    else "dyn" end end end end end end end
+  end
+
+  fun type_of_tag t =
+    if t == "int" then int
+    else if t == "dbl" then dbl
+    else if t == "bool" then bool
+    else if t == "str" then str
+    else if t == "grow" then grow
+    else if t == "table" then table
+    else nil end end end end end end
+  end
+
+  -- ── 2. Bytecode Stencil LBBV Machine Builder ──────────────────────────────
+  fun make_machine(cfg, nreg: int, translate_ins) =
+    if not (nreg is int) or nreg < 1 or nreg > 230 then
+      @.error "lbbv.machine: nreg must be 1..230"
+    end
+    let CAP           = cfg.cap
+    let CFG           = cfg.cfg
     let INLINE_DEPTH  = cfg.inline_depth
     let SELF_INLINE   = cfg.self_inline
     let TAIL_HOPS     = cfg.tail_hops
     let INLINE_BUDGET = cfg.inline_budget
 
-    let versions         = []        -- key -> compiled closure
-    let generic_versions = []        -- key -> non-deferring generic closure (when CAP exceeded)
-    let sources          = []        -- key -> generated Quartz source
-    let order    = grow ()           -- keys in creation order
-    let per_pc   = []                -- str pc -> versions created
-    let hdrmap   = []                -- str pc -> first entry ctx for loop header
-    let dyn_loop_hdr = []            -- str pc -> true (dynamic loop headers declared via `loop t`)
+    let nargs   = if nreg <= 8 then nreg else 8 end
+    let n_extra = if nreg > 8 then nreg - 8 else 0 end
+    -- Locals layout:
+    --   [0..n_extra-1]               = guest regs 8..nreg-1
+    --   [scratch_base..+8]           = Path-2 hardware register save slots (8) + return slot (1)
+    --   [temp_base..+15]             = up to 16 temp locals for nested Stamp args
+    let scratch_base = n_extra
+    let temp_base    = n_extra + 9
+    let nlocals      = n_extra + 25
+
+    let versions     = []           -- key -> committed pc: int
+    let order        = grow ()      -- keys in creation order
+    let per_pc       = []           -- str pc -> version count
+    let hdrmap       = []           -- str pc -> first entry ctx for loop header
+    let dyn_loop_hdr = []           -- str pc -> true (dynamic headers via `loop t`)
+    let stubs        = grow ()      -- stub_id -> descriptor table
+    let entries      = grow ()      -- entry_id -> [ gpc, ctx ]
+    let entry_cache  = []           -- entry_key -> callable wrapper
+    let entry_id_box = grow.i32 1   -- entry_id_box[0] == 0 at rest
+    let disp_box     = grow.i32 1   -- scratch box for in-arena indirect dispatch PIC
+    let init_extra   = if n_extra > 0 then grow.val n_extra else nil end
+
     let stats = [
-      versions     = 0,
-      exits        = 0,
-      linked       = 0,
-      self_loops   = 0,
-      native_loops = 0,
-      fused        = 0,
-      peeks        = 0,
-      inlined      = 0,
-      scrubbed     = 0,
-      bytes        = 0
+      versions   = 0,
+      stamps     = 0,
+      patches    = 0,
+      linked     = 0,
+      self_loops = 0,
+      peeks      = 0,
+      scrubbed   = 0,
+      inlined    = 0
     ]
 
-    let param_names = grow ()
-    let params = string:new
-    var pi = 0
-    for pi < nreg:
-      let pn = "g" .. str pi
-      param_names:push pn
-      if pi > 0 then params:put ", " end
-      params:put pn
-      pi = pi + 1
+    -- Pre-allocated scratch grows for `@micro.stamp` (16 nesting levels, zero per-stamp alloc)
+    let tmp_regs_stk = grow ()
+    let tmp_vals_stk = grow ()
+    var si = 0
+    for si < 16 do
+      tmp_regs_stk:push (grow.i32 8)
+      tmp_vals_stk:push (grow.val 8)
+      si = si + 1
     end
 
-    -- ── value type-tag helpers ───────────────────────────────────────────────
-    fun infer_tag v =
-      if v == nil then "nil"
-      else if v is bool then "bool"
-      else if v is int then "int"
-      else if v is dbl then "dbl"
-      else if v is string then "str"
-      else nil end end end end end
-    end
-
-    fun runtime_tag_of v =
-      if v == nil then "nil"
-      else if v is bool then "bool"
-      else if v is int then "int"
-      else if v is dbl then "dbl"
-      else if v is str then "str"
-      else if v is grow then "grow"
-      else if v is table then "table"
-      else "dyn" end end end end end end end
-    end
-
-    fun staged_type_for t =
-      if t == "int" then staged.int
-      else if t == "dbl" then staged.dbl
-      else if t == "bool" then staged.bool
-      else if t == "str" then staged.str
-      else if t == "grow" then staged.grow
-      else if t == "table" then staged.table
-      else nil end end end end end end
-    end
-
-    -- ── contexts: constant + type/shape tag facts + inline call stack ────────
     fun ctx () = [
       known    = grow.i32 nreg,
       val      = grow.val nreg,
@@ -116,27 +172,9 @@ fun lbbv_core_module () =
         r = r + 1
       end
       if x.istack != nil then
-        for rp in x.istack do (y.istack):push rp end
-      end
-      if x.itargets != nil then
-        for tp in x.itargets do (y.itargets):push tp end
-      end
-      if x.ihops != nil then
-        for hp in x.ihops do (y.ihops):push hp end
-      end
-      y
-    end
-
-    fun widen_for_cap x =
-      let y = ctx ()
-      if x.istack != nil then
-        for rp in x.istack do (y.istack):push rp end
-      end
-      if x.itargets != nil then
-        for tp in x.itargets do (y.itargets):push tp end
-      end
-      if x.ihops != nil then
-        for hp in x.ihops do (y.ihops):push hp end
+        for v in x.istack do (y.istack):push v end
+        for v in x.itargets do (y.itargets):push v end
+        for v in x.ihops do (y.ihops):push v end
       end
       y
     end
@@ -150,33 +188,30 @@ fun lbbv_core_module () =
         else if x.tag[r] != nil then k:put ("|" .. str r .. ":" .. str (x.tag[r])) end end
         r = r + 1
       end
-      if x.istack != nil and x.istack.len > 0 then
-        k:put "@"
+      if x.istack != nil and (x.istack).len > 0 then
+        k:put "@I"
         var ii = 0
-        for ii < x.istack.len:
-          if ii > 0 then k:put "," end
-          if x.itargets != nil and ii < x.itargets.len then
-            k:put (str (x.itargets[ii]) .. ">" .. str (x.istack[ii]))
-          else
-            k:put (str (x.istack[ii]))
-          end
-          if x.ihops != nil and ii < x.ihops.len and x.ihops[ii] > 0 then
-            k:put ("+h" .. str (x.ihops[ii]))
-          end
+        for ii < (x.istack).len:
+          k:put ("," .. str (x.istack[ii]))
           ii = ii + 1
         end
       end
       k
     end
 
-    fun scrub_ctx(cx, tpc) =
+    fun count_of pc =
+      let n = per_pc[str pc]
+      if n == nil then 0 else n end
+    end
+
+    fun scrub_ctx(cx, tpc, dirty_opt) =
       if CFG == nil or not CFG.has_liveness then return cx end
+      if tpc < 0 or tpc >= CFG.n_pcs then return cx end
       var r = 0
       for r < nreg:
         if (cx.known[r] != 0 or cx.tag[r] != nil) and not ((CFG.is_live)(tpc, r)) then
-          cx.known[r] = 0
-          cx.val[r]   = nil
-          cx.tag[r]   = nil
+          cx.known[r] = 0; cx.val[r] = nil; cx.tag[r] = nil
+          if dirty_opt != nil then dirty_opt[r] = 0 end
           stats.scrubbed = stats.scrubbed + 1
         end
         r = r + 1
@@ -184,12 +219,19 @@ fun lbbv_core_module () =
       cx
     end
 
-    -- Back-edge constant generalization (`hdrmap`): keep loop-invariant constants,
-    -- widen induction constants that changed since loop header entry to their type tags.
+    fun is_cfg_loop_hdr pc =
+      CFG != nil and pc >= 0 and pc < CFG.n_pcs and (CFG.leader_of pc) == 2
+    end
+
+    fun is_cfg_back_edge(from_pc, tpc) =
+      CFG != nil and from_pc >= 0 and from_pc < CFG.n_pcs and tpc >= 0 and tpc < CFG.n_pcs and
+      (CFG.is_back_edge)(from_pc, tpc)
+    end
+
     fun prepare_edge_ctx(cur_pc, tpc, cx) =
       let tx = ctx_copy cx
-      if CFG != nil then scrub_ctx(tx, tpc) end
-      let is_cfg_be  = CFG != nil and (CFG.is_back_edge)(cur_pc, tpc)
+      if CFG != nil then scrub_ctx(tx, tpc, nil) end
+      let is_cfg_be  = is_cfg_back_edge(cur_pc, tpc)
       let is_dyn_hdr = dyn_loop_hdr[str tpc] != nil
       if is_cfg_be or is_dyn_hdr then
         let hctx = hdrmap[str tpc]
@@ -197,8 +239,8 @@ fun lbbv_core_module () =
           var r = 0
           for r < nreg:
             if tx.known[r] != 0 then
-              let same_const = hctx != nil and hctx.known[r] != 0 and hctx.val[r] == tx.val[r]
-              if not same_const then
+              let same_c = hctx != nil and hctx.known[r] != 0 and hctx.val[r] == tx.val[r]
+              if not same_c then
                 tx.tag[r]   = infer_tag (tx.val[r])
                 tx.known[r] = 0
                 tx.val[r]   = nil
@@ -211,14 +253,22 @@ fun lbbv_core_module () =
       tx
     end
 
-    fun count_of pc =
-      let n = per_pc[str pc]
-      if n == nil then 0 else n end
+    fun generic_ctx x =
+      let gx = ctx ()
+      var r = 0
+      for r < nreg do gx.tag[r] = "dyn"; r = r + 1 end
+      if x != nil and x.istack != nil then
+        for v in x.istack do (gx.istack):push v end
+        for v in x.itargets do (gx.itargets):push v end
+        for v in x.ihops do (gx.ihops):push v end
+      end
+      gx
     end
 
     fun resolve(pc, x) =
       let k = key_of(pc, x)
-      if versions[k] != nil or count_of pc < CAP then k else key_of(pc, widen_for_cap x) end
+      if versions[k] != nil or count_of pc < CAP then k
+      else key_of(pc, generic_ctx x) end
     end
 
     fun ctx_mut_vocab cx =
@@ -239,846 +289,661 @@ fun lbbv_core_module () =
       end
     end
 
-    let self_ref = [ version = nil, peek_version = nil ]
+    -- ── 3. Low-Level Arena Helpers ──────────────────────────────────────────
+    var arena = -1
 
-    -- Exit & peek stubs: two factories per machine supporting up to 255 flat registers
-    let make_stub = (@loadstring(
-      "fun make(cell, tpc, cx, R) =\n" ..
-      "  fun stub(" .. params .. ") =\n" ..
-      "    let target = R.version(tpc, cx)\n" ..
-      "    cell.f = target\n" ..
-      "    target(" .. params .. ")\n" ..
-      "  end\n" ..
-      "  stub\n" ..
-      "end\nmake\n", "lbbv_stub")) ()
+    fun emit_store_const(q: int, v) =
+      if q < 8 then
+        if is_small_int v then M.opr(arena, M.MOVI_R, q, v)
+        else M.opr(arena, M.MOVK_R, q, M.const(arena, v)) end
+      else
+        if v == nil then M.op(arena, M.PUSH_NIL, 0)
+        else if v is bool then M.op(arena, (if v then M.PUSH_TRUE else M.PUSH_FALSE end), 0)
+        else if is_small_int v then M.op(arena, M.PUSH_I, v)
+        else M.op(arena, M.PUSH_K, M.const(arena, v)) end end end
+        M.op(arena, M.POP_L, q - 8)
+      end
+    end
 
-    let make_peek_stub = (@loadstring(
-      "fun make(cell, tpc, cx, R) =\n" ..
-      "  fun stub(" .. params .. ") =\n" ..
-      "    let target = R.peek_version(tpc, cx, [" .. params .. "])\n" ..
-      "    cell.f = target\n" ..
-      "    target(" .. params .. ")\n" ..
-      "  end\n" ..
-      "  stub\n" ..
-      "end\nmake\n", "lbbv_peek_stub")) ()
+    fun emit_push_reg(q: int) =
+      if q < 8 then M.opr(arena, M.PUSH_R, q, 0)
+      else M.op(arena, M.PUSH_L, q - 8) end
+    end
 
-    fun mentions_var(expr: str, vname: str): bool =
-      let n  = expr.len
-      let vn = vname.len
-      if n < vn then return false end
+    fun emit_store_reg(q: int) =
+      if q < 8 then M.opr(arena, M.POP_R, q, 0)
+      else M.op(arena, M.POP_L, q - 8) end
+    end
+
+    fun emit_stamp_at(fn, args: grow, dst_mode: int, dst_arg: int, t_base: int) =
+      if t_base >= 16 then @.error "lbbv: stencil nesting depth exceeded (max 16)" end
+      let regs = tmp_regs_stk[t_base]
+      let vals = tmp_vals_stk[t_base]
+      let na   = args.len
+      var next_t = t_base
       var i = 0
-      for i <= n - vn:
-        var eq = true
-        var j = 0
-        for j < vn and eq:
-          if expr[i + j] != vname[j] then eq = false end
-          j = j + 1
-        end
-        if eq then
-          let ok_l = i == 0 or not ((expr[i - 1] >= 97 and expr[i - 1] <= 122) or (expr[i - 1] >= 65 and expr[i - 1] <= 90) or (expr[i - 1] >= 48 and expr[i - 1] <= 57) or expr[i - 1] == 95)
-          let ok_r = i + vn == n or not ((expr[i + vn] >= 97 and expr[i + vn] <= 122) or (expr[i + vn] >= 65 and expr[i + vn] <= 90) or (expr[i + vn] >= 48 and expr[i + vn] <= 57) or expr[i + vn] == 95)
-          if ok_l and ok_r then return true end
-        end
+      for i < na:
+        let a = args[i]
+        if is_reg a then
+          regs[i] = a.r
+          vals[i] = nil
+        else if is_stamp a then
+          if next_t >= 16 then @.error "lbbv: stencil nesting depth exceeded (max 16)" end
+          let tr = 8 + temp_base + next_t
+          next_t = next_t + 1
+          emit_stamp_at(a.fn, a.args, 0, tr, next_t)
+          regs[i] = tr
+          vals[i] = nil
+        else
+          regs[i] = -1
+          vals[i] = a
+        end end
         i = i + 1
       end
-      false
+      stats.stamps = stats.stamps + 1
+      M.stamp(arena, fn, regs, vals, dst_mode, dst_arg, scratch_base)
     end
 
-    -- ── translating one version ──────────────────────────────────────────────
-    fun translate(pc0, entry, peek_vals0, peek_key_opt, force_capped: bool) =
-      let is_peek  = peek_key_opt != nil
-      let self_key = if is_peek then peek_key_opt else key_of(pc0, entry) end
-      if not is_peek and hdrmap[str pc0] == nil then
-        hdrmap[str pc0] = ctx_copy entry
-      end
+    fun emit_stamp(fn, args: grow, dst_mode: int, dst_arg: int) =
+      emit_stamp_at(fn, args, dst_mode, dst_arg, 0)
+    end
 
-      let is_loop_hdr = CFG != nil and LOOPS and not is_peek and (CFG.leader_of pc0) == 2
-      let is_loop_var = grow.u8 nreg
-      if is_loop_hdr then
-        var q = 0
-        for q < nreg:
-          let live_ok  = not CFG.has_liveness or (CFG.is_live)(pc0, q)
-          let write_ok = not CFG.has_writes or (CFG.loop_writes_reg)(pc0, q)
-          if entry.known[q] == 0 and live_ok and write_ok then
-            is_loop_var[q] = 1
-          end
-          q = q + 1
+    fun emit_halt_val expr =
+      if not (is_sym expr) then
+        emit_store_const(0, expr)
+        M.op(arena, M.RET, 0)
+      else if is_reg expr then
+        if expr.r != 0 then emit_push_reg (expr.r); M.opr(arena, M.POP_R, 0, 0) end
+        M.op(arena, M.RET, 0)
+      else
+        emit_stamp(expr.fn, expr.args, 4, 0)
+      end end
+    end
+
+    fun flush_dirty(cx, dirty: grow, tpc) =
+      var q = 0
+      for q < nreg:
+        if dirty[q] != 0 and cx.known[q] != 0 then
+          let need = CFG == nil or not CFG.has_liveness or tpc == nil or tpc < 0 or tpc >= CFG.n_pcs or (CFG.is_live)(tpc, q)
+          if need then emit_store_const(q, cx.val[q]) end
         end
+        q = q + 1
+      end
+    end
+
+    fun copy_dirty(d: grow) =
+      let out = grow.u8 nreg
+      var q = 0
+      for q < nreg do out[q] = d[q]; q = q + 1 end
+      out
+    end
+
+    fun emit_load_extra () =
+      var ei = 0
+      for ei < n_extra:
+        emit_stamp(_extra_get, [init_extra, ei], 0, 8 + ei)
+        ei = ei + 1
+      end
+    end
+
+    -- ── 4. Translating One Basic-Block Version via `@micro.stamp` ───────────
+    fun compile_version(pc0: int, entry_in, peek_vals0) =
+      var entry = ctx_copy entry_in
+      scrub_ctx(entry, pc0, nil)
+      if versions[key_of(pc0, entry)] == nil and count_of pc0 >= CAP then
+        entry = generic_ctx entry
+      end
+      let self_key = key_of(pc0, entry)
+      if versions[self_key] != nil then return versions[self_key] end
+      if hdrmap[str pc0] == nil then hdrmap[str pc0] = ctx_copy entry end
+
+      let is_hdr = is_cfg_loop_hdr pc0 or dyn_loop_hdr[str pc0] != nil
+      let l_self = M.label arena
+      M.bind(arena, l_self)
+
+      let x           = ctx_copy entry
+      let dirty_const = grow.u8 nreg
+      let peek_box    = [ vals = peek_vals0 ]
+      let peek_valid  = grow.u8 nreg
+      if peek_vals0 != nil then
+        var qi = 0
+        for qi < nreg and qi < peek_vals0.len do peek_valid[qi] = 1; qi = qi + 1 end
+      end
+      let pending      = grow ()
+      let vis_in_slice = []
+      vis_in_slice[str pc0 .. "@" .. str (x.istack.len)] = true
+      var slice_steps  = 0
+      var inl_ins      = 0
+
+      let flow = [
+        pc         = pc0,
+        next       = nil,
+        goto       = nil,
+        force_exit = false,
+        halted     = false,
+        locked     = false,
+        deferred   = false
+      ]
+
+      fun emit_edge(from_pc: int, tpc: int, src_x, src_dirty) =
+        let bx = prepare_edge_ctx(from_pc, tpc, src_x)
+        let tk = resolve(tpc, bx)
+        flush_dirty(src_x, src_dirty, tpc)
+        if tk == self_key then
+          stats.self_loops = stats.self_loops + 1
+          M.jmp(arena, M.JMP, l_self)
+        else if versions[tk] != nil then
+          stats.linked = stats.linked + 1
+          M.jmp_pc(arena, M.JMP, versions[tk])
+        else
+          let sid = stubs.len
+          stubs:push [ kind = "edge", gpc = tpc, ctx = bx ]
+          stats.patches = stats.patches + 1
+          M.patch(arena, sid)
+        end end
       end
 
-      let built = staged.build_fn(
-        [ name = "blk", params = param_names, base_ind = 1, elide_imm = true, chunk_name = (if is_peek then peek_key_opt else "lbbv_" .. str pc0 end) ],
-        fun s do
-          let top_anc    = (s.anchor) ()
-          let host_vals  = grow ()
-          let host_terms = grow ()
-          let mutated    = grow.u8 nreg
-          let did_loop   = [ v = false ]
-          var nexit      = 0
-          var nhost      = 0
-          var ntmp       = 0
-          var nfused     = 0
-
-          fun format_args(x, name) =
-            let a = string:new
-            a:put "("
-            var q = 0
-            for q < nreg:
-              if q > 0 then a:put ", " end
-              let rv = if x.known[q] != 0 then x.val[q] else (s.term_imm)(name[q], x.tag[q]) end
-              a:put ((s.code) rv)
-              q = q + 1
-            end
-            a:put ")"
-            a
+      fun emit_cond_jump(cond, tpc: int, negate: bool, refine_opt) =
+        if flow.halted or flow.locked or flow.deferred then return nil end
+        if not (is_sym cond) then
+          let truthy = cond != false and cond != nil
+          let taken  = if negate then not truthy else truthy end
+          if taken then
+            if refine_opt != nil then refine_opt (ctx_mut_vocab x) end
+            flow.goto   = tpc
+            flow.locked = true
           end
+          return nil
+        end
+        let tx = ctx_copy x
+        if refine_opt != nil then refine_opt (ctx_mut_vocab tx) end
+        let l_taken = M.label arena
+        if is_stamp cond then
+          emit_stamp(cond.fn, cond.args, (if negate then 2 else 1 end), l_taken)
+        else
+          emit_push_reg (cond.r)
+          M.jmp(arena, (if negate then M.JF else M.JT end), l_taken)
+        end
+        pending:push [ kind = "edge", lbl = l_taken, from_pc = flow.pc, tpc = tpc, ctx = tx, dirty = copy_dirty dirty_const ]
+      end
 
-          fun alloc_exit_cell(tpc, cx_cp, is_pk: bool) =
-            let cname = (if is_pk then "P" else "X" end) .. str nexit
-            nexit = nexit + 1
-            let cell = [ f = nil ]
-            cell.f = if is_pk then make_peek_stub(cell, tpc, cx_cp, self_ref)
-                     else make_stub(cell, tpc, cx_cp, self_ref) end
-            (s.env_bind)(cname, cell)
-            cname .. ".f"
+      fun emit_ret_if(cond, expr, negate: bool) =
+        if flow.halted or flow.locked or flow.deferred then return nil end
+        if not (is_sym cond) then
+          let truthy = cond != false and cond != nil
+          let taken  = if negate then not truthy else truthy end
+          if taken then
+            emit_halt_val expr
+            flow.halted = true
           end
+          return nil
+        end
+        let l_ret = M.label arena
+        if is_stamp cond then
+          emit_stamp(cond.fn, cond.args, (if negate then 2 else 1 end), l_ret)
+        else
+          emit_push_reg (cond.r)
+          M.jmp(arena, (if negate then M.JF else M.JT end), l_ret)
+        end
+        pending:push [ kind = "ret", lbl = l_ret, expr = expr ]
+      end
 
-          fun exit_to_ctx_raw(tpc, dst_ctx, src_x, name) =
-            let k = resolve(tpc, dst_ctx)
-            if k == self_key and not is_peek then
-              stats.self_loops = stats.self_loops + 1
-              return "blk" .. format_args(src_x, name)
-            end
-            stats.exits = stats.exits + 1
-            let target = versions[k]
-            if target != nil then
-              let cname = "X" .. str nexit
-              nexit = nexit + 1
-              stats.linked = stats.linked + 1
-              (s.env_bind)(cname, target)
-              return cname .. format_args(src_x, name)
-            end
-            alloc_exit_cell(tpc, ctx_copy dst_ctx, false) .. format_args(src_x, name)
+      fun peek_fn q =
+        if flow.deferred then return [ ok = false, val = nil ] end
+        if x.known[q] != 0 then return [ ok = true, val = x.val[q] ] end
+        if peek_valid[q] != 0 and peek_box.vals != nil then
+          return [ ok = true, val = peek_box.vals[q] ]
+        end
+        flow.deferred = true
+        [ ok = false, val = nil ]
+      end
+
+      fun do_set(q, v) =
+        if flow.halted or flow.locked or flow.deferred then return nil end
+        peek_valid[q] = 0
+        if not (is_sym v) then
+          x.known[q] = 1; x.val[q] = v; x.tag[q] = infer_tag v; dirty_const[q] = 1
+        else if is_reg v then
+          if v.r != q then emit_push_reg (v.r); emit_store_reg q end
+          x.known[q] = 0; x.tag[q] = v.tag; dirty_const[q] = 0
+        else
+          emit_stamp(v.fn, v.args, 0, q)
+          x.known[q] = 0; x.tag[q] = v.tag; dirty_const[q] = 0
+        end end
+      end
+
+      fun count_in_itargets(target: int): int =
+        var c = 0
+        for tg in x.itargets do if tg == target then c = c + 1 end end
+        c
+      end
+
+      let words = def
+        pc       = pc0
+        entry_pc = pc0
+        at_entry = true
+        vm       = nil
+        is_sym   = is_sym
+        is_reg   = is_reg
+        is_stamp = is_stamp
+        tag_of   = infer_tag
+        as_tag   = as_tag
+        stencil  = stencil
+        effect   = effect
+        fun known q = x.known[q] != 0
+        fun value q = x.val[q]
+        fun set_const(q, v) =
+          peek_valid[q]  = 0
+          x.known[q]     = 1
+          x.val[q]       = v
+          x.tag[q]       = infer_tag v
+          dirty_const[q] = 1
+        end
+        fun has_tag q = x.tag[q] != nil
+        fun tag q = x.tag[q]
+        fun set_tag(q, t) =
+          if x.known[q] != 0 and infer_tag (x.val[q]) != t then x.known[q] = 0 end
+          x.tag[q] = t
+        end
+        fun clear q =
+          if x.known[q] != 0 and dirty_const[q] != 0 then
+            emit_store_const(q, x.val[q])
+            dirty_const[q] = 0
           end
-
-          -- Translate one path `[cur_pc, cur_x, cur_names]` recursively.
-          -- In `in_region = true`, we sit inside a native loop body: exits emit `return ...`,
-          -- matching back-edges to `pc0` update `r<q>` and terminate the path cleanly, and
-          -- intra-loop branches fork recursively as structured `if ... then ... else ... end`.
-          fun run_path(start_pc: int, init_x, init_names, in_region: bool, pk_init, vis_set, budget_box, inline_box) =
-            let x    = ctx_copy init_x
-            let name = grow ()
-            for nm in init_names do name:push nm end
-            let peek_box   = [ vals = pk_init ]
-            let peek_valid = grow.u8 nreg
-            if pk_init != nil then
-              var qi = 0
-              for qi < nreg and qi < pk_init.len do peek_valid[qi] = 1; qi = qi + 1 end
-            end
-            let flow = [
-              pc         = start_pc,
-              next       = nil,
-              goto       = nil,
-              nofuse     = false,
-              halted     = false,
-              branched   = false,
-              locked     = false,
-              deferred   = false,
-              defer_pc   = start_pc,
-              defer_pos  = 0,
-              defer_ctx  = nil,
-              defer_open = 0
-            ]
-            var open_ifs = 0
-            let ins_bail = [ callee = nil, ctx_snap = nil, names_snap = nil ]
-
-            fun emit_prefixed(line: str) =
-              (s.emit) line
-            end
-
-            fun reg_val q =
-              if x.known[q] != 0 then x.val[q] else (s.term_imm)(name[q], x.tag[q]) end
-            end
-
-            fun copy_names () =
-              let out = grow ()
-              for nm in name do out:push nm end
-              out
-            end
-
-            fun ret_prefix () = if in_region then "return " else "" end
-
-            fun emit_backedge_to_self () =
-              did_loop.v = true
-              stats.self_loops = stats.self_loops + 1
-              let ops = grow ()
-              var q = 0
-              for q < nreg:
-                if is_loop_var[q] != 0 then
-                  let want_rn = "r" .. str q
-                  if x.known[q] != 0 or name[q] != want_rn then
-                    let rhs = (s.code)(reg_val q)
-                    ops:push [ q = q, lhs = want_rn, rhs = rhs ]
-                    mutated[q] = 1
-                  end
-                end
-                q = q + 1
-              end
-              if ops.len == 0 then return nil end
-              -- Stage any RHS that mentions another mutated loop variable before overwriting `rK`
-              let safe_rhs = grow ()
-              var i = 0
-              for i < ops.len:
-                let op = ops[i]
-                var clash = false
-                var j = 0
-                for j < ops.len and not clash:
-                  if j != i and mentions_var(op.rhs, ops[j].lhs) then clash = true end
-                  j = j + 1
-                end
-                if clash then
-                  ntmp = ntmp + 1
-                  let tn = "_b" .. str ntmp
-                  emit_prefixed ("let " .. tn .. " = " .. op.rhs)
-                  safe_rhs:push tn
-                else
-                  safe_rhs:push (op.rhs)
-                end
-                i = i + 1
-              end
-              i = 0
-              for i < ops.len:
-                emit_prefixed (ops[i].lhs .. " = " .. safe_rhs[i])
-                i = i + 1
-              end
-              nil
-            end
-
-            fun exit_edge(tpc: int, tx, tx_names) =
-              let bx = prepare_edge_ctx(flow.pc, tpc, tx)
-              let rk = resolve(tpc, bx)
-              if in_region and tpc == pc0 and rk == self_key and (bx.istack).len == (entry.istack).len then
-                emit_backedge_to_self ()
-                return ""
-              end
-              ret_prefix () .. exit_to_ctx_raw(tpc, bx, tx, tx_names)
-            end
-
-            fun ensure_ins_bail () =
-              if ins_bail.callee == nil then
-                ins_bail.callee = alloc_exit_cell(flow.pc, ins_bail.ctx_snap, true)
-              end
-              ins_bail.callee .. format_args(ins_bail.ctx_snap, ins_bail.names_snap)
-            end
-
-            fun can_fuse tpc =
-              let bx = prepare_edge_ctx(flow.pc, tpc, x)
-              let k  = resolve(tpc, bx)
-              if k == self_key and not is_peek then return false end
-              if nfused >= FUSE then return false end
-              if dyn_loop_hdr[str tpc] != nil then return false end
-              if CFG != nil then
-                if (CFG.is_back_edge)(flow.pc, tpc) then return false end
-                if (CFG.leader_of tpc) == 2 and x.istack.len == 0 then return false end
-              end
-              if in_region and CFG != nil and not ((CFG.in_loop)(pc0, tpc)) then return false end
-              versions[k] == nil
-            end
-
-            fun emit_set(q, has_tag, tag_v, v) =
-              if flow.halted or flow.locked or flow.deferred then return nil end
-              peek_valid[q] = 0
-              if not ((s.is_t) v) then
-                x.known[q] = 1
-                x.val[q]   = v
-                x.tag[q]   = infer_tag v
-                return nil
-              end
-              ntmp = ntmp + 1
-              let nm = "v" .. str ntmp
-              emit_prefixed ("let " .. nm .. " = " .. (s.code) v)
-              name[q]    = nm
-              x.known[q] = 0
-              x.tag[q]   = if has_tag then tag_v else nil end
-            end
-
-            fun emit_cond_edge(is_branch: bool, test, t: int, tx_opt, refine_opt) =
-              if flow.halted or flow.locked or flow.deferred then return nil end
-              if not ((s.is_t) test) then
-                if test != false and test != nil then
-                  if refine_opt != nil then refine_opt (ctx_mut_vocab x) end
-                  flow.goto   = t
-                  flow.locked = true
-                else if is_branch then
-                  flow.branched = true
-                end end
-                return nil
-              end
-              let tx = if refine_opt != nil then
-                let cp = ctx_copy x
-                refine_opt (ctx_mut_vocab cp)
-                cp
-              else tx_opt end
-              let t_str = (s.code) test
-
-              -- Inside a native loop region:
-              if in_region then
-                let tx_e = prepare_edge_ctx(flow.pc, t, tx)
-                let rk   = resolve(t, tx_e)
-                -- Case 1: Conditional back-edge matching the loop header -> `if test then rK = ... else`
-                if t == pc0 and rk == self_key and (tx_e.istack).len == (entry.istack).len then
-                  emit_prefixed ("if " .. t_str .. " then")
-                  (s.indent) ()
-                  let saved_x = ctx_copy x
-                  let saved_n = copy_names ()
-                  -- Temporarily compute back-edge assignments under pre-widened `tx`
-                  var r = 0
-                  for r < nreg:
-                    x.known[r] = tx.known[r]; x.val[r] = tx.val[r]; x.tag[r] = tx.tag[r]
-                    r = r + 1
-                  end
-                  emit_backedge_to_self ()
-                  r = 0
-                  for r < nreg:
-                    x.known[r] = saved_x.known[r]; x.val[r] = saved_x.val[r]; x.tag[r] = saved_x.tag[r]
-                    name[r]    = saved_n[r]
-                    r = r + 1
-                  end
-                  (s.dedent) ()
-                  emit_prefixed "else"
-                  (s.indent) ()
-                  open_ifs = open_ifs + 1
-                  if is_branch then flow.branched = true end
-                  return nil
-                end
-
-                -- Case 2: Intra-loop branch diamond (taken stays in loop, not nested header, budget > 0)
-                if is_branch and CFG != nil and (CFG.in_loop)(pc0, t) and t != pc0 and (CFG.leader_of t) != 2 and
-                   vis_set[str t] == nil and budget_box.n > 0 and versions[rk] == nil then
-                  budget_box.n = budget_box.n - 1
-                  let nvis = [ ..vis_set ]
-                  nvis[str t] = true
-                  emit_prefixed ("if " .. t_str .. " then")
-                  (s.indent) ()
-                  run_path(t, tx_e, copy_names (), true, nil, nvis, budget_box, inline_box)
-                  (s.dedent) ()
-                  emit_prefixed "else"
-                  (s.indent) ()
-                  open_ifs = open_ifs + 1
-                  flow.branched = true
-                  return nil
-                end
-
-                -- Case 3: Loop exit or already-compiled/inner-loop jump -> single-line `if test then return X(...) end`
-                let rhs = exit_to_ctx_raw(t, tx_e, tx, name)
-                emit_prefixed ("if " .. t_str .. " then return " .. rhs .. " end")
-                if is_branch then flow.branched = true end
-                return nil
-              end
-
-              -- Tail-call mode: emit `if test then <exit> else`
-              let tx_e = prepare_edge_ctx(flow.pc, t, tx)
-              emit_prefixed ("if " .. t_str .. " then " .. exit_to_ctx_raw(t, tx_e, tx, name) .. " else")
-              open_ifs = open_ifs + 1
-              if is_branch then flow.branched = true end
-            end
-
-            fun peek_fn q =
-              if flow.deferred then return [ ok = false, val = nil ] end
-              if x.known[q] != 0 then return [ ok = true, val = x.val[q] ] end
-              if peek_valid[q] != 0 and peek_box.vals != nil then
-                return [ ok = true, val = peek_box.vals[q] ]
-              end
-              flow.deferred = true
-              [ ok = false, val = nil ]
-            end
-
-            let words = def
-              pc       = start_pc
-              entry_pc = pc0
-              at_entry = true
-              vm       = nil
-              self_fn  = (s.term_imm) "blk"
-              is_sym   = s.is_t
-              same_sym = s.same_t
-              sym_code = s.code_of_t
-              fun sym v =
-                if (s.is_t) v then v else (s.term)((s.code) v, infer_tag v) end
-              end
-              int      = staged.int
-              dbl      = staged.dbl
-              bool     = staged.bool
-              str      = staged.str
-              val      = staged.val
-              range    = staged.range
-              down     = staged.down
-              forever  = staged.forever
-              is_ty    = staged.is_ty
-              is_ty_rt = staged.is_ty_rt
-              tag_of   = staged.tag_of
-              gpush    = staged.push
-              gpop     = staged.pop
-              call_fn  = staged.call
-              fun known q = x.known[q] != 0
-              fun value q = x.val[q]
-              fun set_const(q, v) =
-                peek_valid[q] = 0
-                x.known[q] = 1
-                x.val[q]   = v
-                x.tag[q]   = infer_tag v
-              end
-              fun has_tag q = x.tag[q] != nil
-              fun tag q = x.tag[q]
-              fun set_tag(q, t) =
-                if x.known[q] != 0 and infer_tag (x.val[q]) != t then x.known[q] = 0 end
-                x.tag[q] = t
-              end
-              fun clear q =
-                peek_valid[q] = 0
-                x.known[q] = 0
-                x.tag[q]   = nil
-              end
-              fun capped () = force_capped or CAP <= 1 or count_of (flow.pc) >= CAP
-              fun reg q = reg_val q
-              fun reg_id q = if x.known[q] != 0 then nil else name[q] end
-              fun set(q, v) = emit_set(q, false, nil, v)
-              fun set_as(q, t, v) = emit_set(q, true, t, v)
-              fun move(dst, src_r) =
-                if dst != src_r then
-                  peek_valid[dst] = peek_valid[src_r]
-                  if peek_box.vals != nil and src_r < (peek_box.vals).len then
-                    peek_box.vals[dst] = peek_box.vals[src_r]
-                  end
-                  name[dst]    = name[src_r]
-                  x.known[dst] = x.known[src_r]
-                  x.val[dst]   = x.val[src_r]
-                  x.tag[dst]   = x.tag[src_r]
-                end
-              end
-              fun swap(a, b) =
-                if a != b then
-                  let pv = peek_valid[a]; peek_valid[a] = peek_valid[b]; peek_valid[b] = pv
-                  if peek_box.vals != nil and a < (peek_box.vals).len and b < (peek_box.vals).len then
-                    let tp = peek_box.vals[a]
-                    peek_box.vals[a] = peek_box.vals[b]
-                    peek_box.vals[b] = tp
-                  end
-                  let tn = name[a];    name[a]    = name[b];    name[b]    = tn
-                  let tk = x.known[a]; x.known[a] = x.known[b]; x.known[b] = tk
-                  let tv = x.val[a];   x.val[a]   = x.val[b];   x.val[b]   = tv
-                  let tt = x.tag[a];   x.tag[a]   = x.tag[b];   x.tag[b]   = tt
-                end
-              end
-              fun host v =
-                if v is @.fn or v is grow or (v is table and meta.of v == nil) then
-                  var hi = 0
-                  for hi < host_vals.len:
-                    if host_vals[hi] == v then return host_terms[hi] end
-                    hi = hi + 1
-                  end
-                end
-                let nm = "H" .. str nhost
-                let tm = (s.env_bind)(nm, v)
-                if v is @.fn or v is grow or (v is table and meta.of v == nil) then
-                  host_vals:push v
-                  host_terms:push tm
-                end
-                nhost = nhost + 1
-                tm
-              end
-              peek = peek_fn
-              fun want_tag q =
-                if flow.deferred then return nil end
-                if x.tag[q] != nil then return x.tag[q] end
-                if force_capped or CAP <= 1 or count_of (flow.pc) >= CAP then
-                  x.tag[q] = "dyn"
-                  return "dyn"
-                end
-                let pk = peek_fn q
-                if not pk.ok then return nil end
-                let at = runtime_tag_of (pk.val)
-                if at != "dyn" then
-                  let bcall = ensure_ins_bail ()
-                  let fcode = if at == "nil" then
-                    (s.code)((staged.ne_nil)(reg_val q))
-                  else
-                    (s.code)(not ((staged.is_ty_rt)(reg_val q, staged_type_for at)))
-                  end
-                  emit_prefixed ("if " .. fcode .. " then return " .. bcall .. " end")
-                end
-                x.tag[q] = at
-                at
-              end
-              fun want_guard(q, classify_fn) =
-                if flow.deferred then return nil end
-                if x.tag[q] != nil then return x.tag[q] end
-                if force_capped or CAP <= 1 or count_of (flow.pc) >= CAP then
-                  x.tag[q] = "dyn"
-                  return "dyn"
-                end
-                let pk = peek_fn q
-                if not pk.ok then return nil end
-                let info = classify_fn(pk.val, reg_val q)
-                if info == nil then
-                  x.tag[q] = "dyn"
-                  return "dyn"
-                end
-                if (s.is_t)(info.fail_cond) or (info.fail_cond != nil and info.fail_cond != false) then
-                  let bcall = ensure_ins_bail ()
-                  emit_prefixed ("if " .. (s.code)(info.fail_cond) .. " then return " .. bcall .. " end")
-                end
-                x.tag[q] = info.tag
-                info.tag
-              end
-              fun call_sub(target: int, ret_pc: int): bool =
-                if flow.halted or flow.locked or flow.deferred then return false end
-                if x.istack.len >= INLINE_DEPTH then return false end
-                if inline_box.n >= INLINE_BUDGET then return false end
-                var sc = 0
-                for tp in x.itargets do if tp == target then sc = sc + 1 end end
-                if sc >= SELF_INLINE then return false end
-                if count_of (flow.pc) >= CAP then return false end
-                (x.istack):push ret_pc
-                (x.itargets):push target
-                (x.ihops):push 0
-                stats.inlined = stats.inlined + 1
-                flow.goto = target
-                true
-              end
-              fun tail_sub(target: int): bool =
-                if flow.halted or flow.locked or flow.deferred then return false end
-                let d = x.istack.len
-                if d == 0 then return false end
-                if inline_box.n >= INLINE_BUDGET then return false end
-                let top = d - 1
-                if x.itargets[top] == target then
-                  dyn_loop_hdr[str target] = true
-                  flow.goto   = target
-                  flow.nofuse = true
-                  return true
-                end
-                if x.ihops[top] >= TAIL_HOPS then return false end
-                x.itargets[top] = target
-                x.ihops[top]    = x.ihops[top] + 1
-                stats.inlined   = stats.inlined + 1
-                flow.goto = target
-                true
-              end
-              fun ret_sub (): bool =
-                if flow.halted or flow.locked or flow.deferred then return false end
-                if x.istack.len == 0 then return false end
-                let ret_pc = (x.istack):pop ()
-                if x.itargets.len > 0 then (x.itargets):pop () end
-                if x.ihops.len > 0 then (x.ihops):pop () end
-                flow.goto = ret_pc
-                true
-              end
-              fun idepth (): int = x.istack.len
-              fun drain_istack () =
-                let out = grow ()
-                for rp in x.istack do out:push rp end
-                x.istack   = grow.i32 0
-                x.itargets = grow.i32 0
-                x.ihops    = grow.i32 0
-                out
-              end
-              fun branch(test, t) = emit_cond_edge(true, test, t, x, nil)
-              fun branch_as(test, t) refine = emit_cond_edge(true, test, t, nil, refine)
-              fun guard(test, t) refine = emit_cond_edge(false, test, t, nil, refine)
-              fun ret_if(test, expr) =
-                if flow.halted or flow.locked or flow.deferred then return nil end
-                if not ((s.is_t) test) then
-                  if test != false and test != nil then
-                    emit_prefixed (ret_prefix () .. (s.code) expr)
-                    flow.halted = true
-                  end
-                  return nil
-                end
-                if in_region then
-                  emit_prefixed ("if " .. (s.code) test .. " then return " .. (s.code) expr .. " end")
-                else
-                  emit_prefixed ("if " .. (s.code) test .. " then " .. (s.code) expr .. " else")
-                  open_ifs = open_ifs + 1
-                end
-              end
-              fun advance () = flow.next = flow.pc + 1
-              fun advance_to t = flow.next = t
-              fun jump t =
-                if not flow.locked and not flow.deferred then flow.goto = t end
-              end
-              fun exit t =
-                if not flow.locked and not flow.deferred then
-                  flow.goto   = t
-                  flow.nofuse = true
-                end
-              end
-              fun loop t =
-                if not flow.locked and not flow.deferred then
-                  dyn_loop_hdr[str t] = true
-                  flow.goto   = t
-                  flow.nofuse = true
-                end
-              end
-              fun halt expr =
-                if flow.halted or flow.locked or flow.deferred then return nil end
-                emit_prefixed (ret_prefix () .. (s.code) expr)
-                flow.halted = true
-              end
-            end
-            words.vm = words
-
-            var cur_pc = start_pc
-            var first_ins = not in_region
-            for cur_pc != nil:
-              flow.pc         = cur_pc
-              flow.next       = nil
-              flow.goto       = nil
-              flow.nofuse     = false
-              flow.branched   = false
-              flow.locked     = false
-              flow.deferred   = false
-              flow.defer_pc   = cur_pc
-              flow.defer_pos  = (s.line_count) ()
-              flow.defer_open = open_ifs
-              ins_bail.callee     = nil
-              ins_bail.ctx_snap   = ctx_copy x
-              ins_bail.names_snap = copy_names ()
-
-              words.pc       = cur_pc
-              words.at_entry = first_ins
-              first_ins      = false
-              if x.istack.len > 0 then inline_box.n = inline_box.n + 1 end
-
-              translate_ins words
-
-              if flow.deferred then
-                (s.truncate)(flow.defer_pos)
-                for open_ifs > flow.defer_open:
-                  (s.dedent) ()
-                  open_ifs = open_ifs - 1
-                end
-                let pk_call = ensure_ins_bail ()
-                emit_prefixed (ret_prefix () .. pk_call)
-                cur_pc = nil
-              else
-                -- Consume single-instruction peek values when stepping past this instruction
-                peek_box.vals = nil
-                var pqi = 0
-                for pqi < nreg do peek_valid[pqi] = 0; pqi = pqi + 1 end
-                if flow.branched and flow.next != nil and not flow.halted and flow.goto == nil then
-                  flow.goto = flow.next
-                  flow.next = nil
-                end
-                if flow.halted then
-                  cur_pc = nil
-                else if flow.goto != nil then
-                  let t = flow.goto
-                  if in_region then
-                    let bx = prepare_edge_ctx(flow.pc, t, x)
-                    let rk = resolve(t, bx)
-                    if t == pc0 and rk == self_key and (bx.istack).len == (entry.istack).len then
-                      emit_backedge_to_self ()
-                      cur_pc = nil
-                    else if not flow.nofuse and can_fuse t and vis_set[str t] == nil then
-                      var r = 0
-                      for r < nreg do x.known[r] = bx.known[r]; x.val[r] = bx.val[r]; x.tag[r] = bx.tag[r]; r = r + 1 end
-                      vis_set[str t] = true
-                      nfused = nfused + 1
-                      stats.fused = stats.fused + 1
-                      cur_pc = t
-                    else
-                      emit_prefixed (ret_prefix () .. exit_to_ctx_raw(t, bx, x, name))
-                      cur_pc = nil
-                    end end
-                  else
-                    if not flow.nofuse and can_fuse t then
-                      let sx = prepare_edge_ctx(flow.pc, t, x)
-                      var r = 0
-                      for r < nreg do x.known[r] = sx.known[r]; x.val[r] = sx.val[r]; x.tag[r] = sx.tag[r]; r = r + 1 end
-                      nfused = nfused + 1
-                      stats.fused = stats.fused + 1
-                      cur_pc = t
-                    else
-                      let sx = prepare_edge_ctx(flow.pc, t, x)
-                      emit_prefixed (exit_to_ctx_raw(t, sx, x, name))
-                      cur_pc = nil
-                    end
-                  end
-                else if flow.next != nil then
-                  let t = flow.next
-                  if in_region then
-                    if CFG != nil and ((CFG.is_back_edge)(flow.pc, t) or not ((CFG.in_loop)(pc0, t)) or (t != pc0 and (CFG.leader_of t) == 2)) then
-                      let edge_txt = exit_edge(t, x, name)
-                      if edge_txt != "" then emit_prefixed edge_txt end
-                      cur_pc = nil
-                    else if vis_set[str t] != nil then
-                      emit_prefixed (exit_edge(t, x, name))
-                      cur_pc = nil
-                    else
-                      let sx = prepare_edge_ctx(flow.pc, t, x)
-                      var r = 0
-                      for r < nreg do x.known[r] = sx.known[r]; x.val[r] = sx.val[r]; x.tag[r] = sx.tag[r]; r = r + 1 end
-                      vis_set[str t] = true
-                      cur_pc = t
-                    end end
-                  else
-                    if CFG != nil and (CFG.is_back_edge)(flow.pc, t) then
-                      let sx = prepare_edge_ctx(flow.pc, t, x)
-                      emit_prefixed (exit_to_ctx_raw(t, sx, x, name))
-                      cur_pc = nil
-                    else if CFG != nil and (CFG.leader_of t) == 2 and x.istack.len == 0 then
-                      let sx = prepare_edge_ctx(flow.pc, t, x)
-                      emit_prefixed (exit_to_ctx_raw(t, sx, x, name))
-                      cur_pc = nil
-                    else
-                      let sx = prepare_edge_ctx(flow.pc, t, x)
-                      var r = 0
-                      for r < nreg do x.known[r] = sx.known[r]; x.val[r] = sx.val[r]; x.tag[r] = sx.tag[r]; r = r + 1 end
-                      cur_pc = t
-                    end end
-                  end
-                else
-                  @.error ("lbbv: the instruction at pc " .. str cur_pc .. " must end with advance (), jump t or halt expr")
-                end end end
-              end
-            end
-
-            for open_ifs > 0:
-              if in_region then (s.dedent) () end
-              (s.emit) "end"
-              open_ifs = open_ifs - 1
-            end
-            nil
+          peek_valid[q] = 0
+          x.known[q]    = 0
+          x.tag[q]      = nil
+        end
+        fun capped () = CAP <= 1 or count_of (flow.pc) >= CAP
+        fun reg q =
+          if x.known[q] != 0 then x.val[q] else Reg [ r = q, tag = x.tag[q] ] end
+        end
+        set = do_set
+        fun set_as(q, t, v) =
+          do_set(q, v)
+          x.tag[q] = t
+        end
+        fun exec v =
+          if flow.halted or flow.locked or flow.deferred then return nil end
+          if is_stamp v then emit_stamp(v.fn, v.args, 3, 0) end
+        end
+        fun move(dst, src) =
+          if dst == src then return nil end
+          peek_valid[dst] = peek_valid[src]
+          if peek_box.vals != nil and src < (peek_box.vals).len then
+            peek_box.vals[dst] = peek_box.vals[src]
           end
-
-          let init_names = grow ()
-          var r = 0
-          for r < nreg:
-            init_names:push (if is_loop_var[r] != 0 then "r" .. str r else "g" .. str r end)
-            r = r + 1
-          end
-
-          if is_loop_hdr then
-            (s.indent) ()     -- level 2 inside `for true do`
-            let vis = []
-            vis[str pc0] = true
-            let budget = [ n = FUSE ]
-            run_path(pc0, entry, init_names, true, peek_vals0, vis, budget, [ n = 0 ])
-            (s.dedent) ()
-            if did_loop.v then
-              stats.native_loops = stats.native_loops + 1
-              var q = 0
-              for q < nreg:
-                if is_loop_var[q] != 0 then
-                  let decl = if mutated[q] != 0 then "var " else "let " end
-                  (s.emit_at)(top_anc, 1, decl .. "r" .. str q .. " = g" .. str q)
-                end
-                q = q + 1
-              end
-              (s.emit_at)(top_anc, 1, "for true do")
-              (s.emit) "end"
-            else
-              var q = 0
-              for q < nreg:
-                if is_loop_var[q] != 0 then
-                  (s.emit_at)(top_anc, 1, "let r" .. str q .. " = g" .. str q)
-                end
-                q = q + 1
-              end
-            end
+          if x.known[src] != 0 then
+            x.known[dst] = 1; x.val[dst] = x.val[src]; x.tag[dst] = x.tag[src]; dirty_const[dst] = 1
           else
-            run_path(pc0, entry, init_names, false, peek_vals0, [], [ n = FUSE ], [ n = 0 ])
+            emit_push_reg src
+            emit_store_reg dst
+            x.known[dst] = 0; x.tag[dst] = x.tag[src]; dirty_const[dst] = 0
           end
         end
-      )
-
-      sources[self_key] = built.src
-      order:push self_key
-      stats.bytes = stats.bytes + (built.src).len
-      built.fn
-    end
-
-    -- ── the version table ────────────────────────────────────────────────────
-    fun version(pc, x) =
-      var cx = ctx_copy x
-      scrub_ctx(cx, pc)
-      if versions[key_of(pc, cx)] == nil and count_of pc >= CAP then cx = widen_for_cap cx end
-      let k = key_of(pc, cx)
-      var clo = versions[k]
-      if clo == nil then
-        clo = translate(pc, cx, nil, nil, false)
-        versions[k] = clo
-        per_pc[str pc] = count_of pc + 1
-        stats.versions = stats.versions + 1
-      end
-      clo
-    end
-
-    fun peek_version(pc, x, pv) =
-      var cx = ctx_copy x
-      scrub_ctx(cx, pc)
-      if CAP <= 1 or count_of pc >= CAP then
-        let gx = widen_for_cap cx
-        let gk = key_of(pc, gx)
-        var gclo = generic_versions[gk]
-        if gclo == nil then
-          stats.versions = stats.versions + 1
-          gclo = translate(pc, gx, nil, gk .. "#gen", true)
-          generic_versions[gk] = gclo
+        fun swap(a, b) =
+          if a == b then return nil end
+          if x.known[a] != 0 and x.known[b] != 0 then
+            let tv = x.val[a]; x.val[a] = x.val[b]; x.val[b] = tv
+            let tt = x.tag[a]; x.tag[a] = x.tag[b]; x.tag[b] = tt
+            dirty_const[a] = 1; dirty_const[b] = 1
+          else
+            if x.known[a] != 0 and dirty_const[a] != 0 then emit_store_const(a, x.val[a]); dirty_const[a] = 0 end
+            if x.known[b] != 0 and dirty_const[b] != 0 then emit_store_const(b, x.val[b]); dirty_const[b] = 0 end
+            emit_push_reg a; emit_push_reg b
+            emit_store_reg a; emit_store_reg b
+            let tk = x.known[a]; x.known[a] = x.known[b]; x.known[b] = tk
+            let tv = x.val[a];   x.val[a]   = x.val[b];   x.val[b]   = tv
+            let tt = x.tag[a];   x.tag[a]   = x.tag[b];   x.tag[b]   = tt
+            dirty_const[a] = 0; dirty_const[b] = 0
+          end
         end
-        return gclo
+        peek = peek_fn
+        fun want_tag q =
+          if flow.deferred then return nil end
+          let cur_t = x.tag[q]
+          if cur_t != nil and (cur_t.len == 0 or cur_t[0] != 33) then return cur_t end
+          if q >= nargs or CAP <= 1 or count_of (flow.pc) >= CAP then x.tag[q] = "dyn"; return "dyn" end
+          let pk = peek_fn q
+          if not pk.ok then return nil end
+          let at = runtime_tag_of (pk.val)
+          let ty = type_of_tag at
+          if ty != nil then
+            let l_bail = M.label arena
+            emit_stamp(_is_type, [Reg [ r = q, tag = nil ], ty], 2, l_bail)
+            let bx = ctx_copy x
+            bx.tag[q] = (if cur_t != nil then cur_t else "" end) .. "!" .. at
+            pending:push [ kind = "edge", lbl = l_bail, from_pc = flow.pc, tpc = flow.pc, ctx = bx, dirty = copy_dirty dirty_const ]
+          end
+          x.tag[q] = at
+          at
+        end
+        fun want_guard(q, classify_fn) =
+          if flow.deferred then return nil end
+          let cur_t = x.tag[q]
+          if cur_t != nil and (cur_t.len == 0 or cur_t[0] != 33) then return cur_t end
+          if q >= nargs or CAP <= 1 or count_of (flow.pc) >= CAP then x.tag[q] = "dyn"; return "dyn" end
+          let pk = peek_fn q
+          if not pk.ok then return nil end
+          let info = classify_fn(pk.val, Reg [ r = q, tag = nil ])
+          if info == nil then x.tag[q] = "dyn"; return "dyn" end
+          if is_stamp (info.fail_cond) then
+            let l_bail = M.label arena
+            emit_stamp(info.fail_cond.fn, info.fail_cond.args, 1, l_bail)
+            let bx = ctx_copy x
+            bx.tag[q] = (if cur_t != nil then cur_t else "" end) .. "!" .. info.tag
+            pending:push [ kind = "edge", lbl = l_bail, from_pc = flow.pc, tpc = flow.pc, ctx = bx, dirty = copy_dirty dirty_const ]
+          end
+          x.tag[q] = info.tag
+          info.tag
+        end
+        fun call_sub(target: int, ret_pc: int): bool =
+          if flow.halted or flow.locked or flow.deferred then return false end
+          if x.istack.len >= INLINE_DEPTH then return false end
+          if count_in_itargets target >= SELF_INLINE then return false end
+          if inl_ins >= INLINE_BUDGET then return false end
+          if count_of (flow.pc) >= CAP then return false end
+          (x.istack):push ret_pc
+          (x.itargets):push target
+          (x.ihops):push 0
+          stats.inlined = stats.inlined + 1
+          flow.next = target
+          true
+        end
+        fun tail_sub(target: int): bool =
+          if flow.halted or flow.locked or flow.deferred then return false end
+          let d = x.istack.len
+          if d == 0 then return false end
+          if inl_ins >= INLINE_BUDGET then return false end
+          let top = d - 1
+          if x.itargets[top] == target then
+            dyn_loop_hdr[str target] = true
+            flow.goto       = target
+            flow.force_exit = true
+            return true
+          end
+          if x.ihops[top] >= TAIL_HOPS then return false end
+          x.itargets[top] = target
+          x.ihops[top]    = x.ihops[top] + 1
+          stats.inlined   = stats.inlined + 1
+          flow.next = target
+          true
+        end
+        fun ret_sub (): bool =
+          if flow.halted or flow.locked or flow.deferred then return false end
+          if x.istack.len == 0 then return false end
+          let ret_pc = (x.istack):pop ()
+          if x.itargets.len > 0 then (x.itargets):pop () end
+          if x.ihops.len > 0 then (x.ihops):pop () end
+          flow.next = ret_pc
+          true
+        end
+        fun idepth (): int = x.istack.len
+        fun drain_istack () =
+          let out = grow ()
+          for rp in x.istack do out:push rp end
+          x.istack   = grow.i32 0
+          x.itargets = grow.i32 0
+          x.ihops    = grow.i32 0
+          out
+        end
+        fun dispatch target_expr =
+          if flow.halted or flow.locked or flow.deferred then return nil end
+          if not (is_sym target_expr) then
+            flow.goto = target_expr
+            return nil
+          end
+          emit_stamp(_box_set, [disp_box, target_expr], 3, 0)
+          flush_dirty(x, dirty_const, nil)
+          let sid = stubs.len
+          stubs:push [ kind = "pic", ctx = ctx_copy x ]
+          stats.patches = stats.patches + 1
+          M.patch(arena, sid)
+          flow.halted = true
+        end
+        fun branch(cond, t) = emit_cond_jump(cond, t, false, nil)
+        fun branch_not(cond, t) = emit_cond_jump(cond, t, true, nil)
+        fun guard(cond, t) refine = emit_cond_jump(cond, t, false, refine)
+        fun guard_not(cond, t) refine = emit_cond_jump(cond, t, true, refine)
+        fun ret_if(cond, expr) = emit_ret_if(cond, expr, false)
+        fun ret_if_not(cond, expr) = emit_ret_if(cond, expr, true)
+        fun advance () = flow.next = flow.pc + 1
+        fun advance_to t = flow.next = t
+        fun jump t = if not flow.locked and not flow.deferred then flow.goto = t end
+        fun exit t =
+          if not flow.locked and not flow.deferred then
+            flow.goto       = t
+            flow.force_exit = true
+          end
+        end
+        fun loop t =
+          if not flow.locked and not flow.deferred then
+            dyn_loop_hdr[str t] = true
+            flow.goto           = t
+            flow.force_exit     = true
+          end
+        end
+        fun halt expr =
+          if flow.halted or flow.locked or flow.deferred then return nil end
+          emit_halt_val expr
+          flow.halted = true
+        end
       end
-      stats.peeks = stats.peeks + 1
-      let pk_key = key_of(pc, cx) .. "#p" .. str (stats.peeks)
-      let pclo = translate(pc, cx, pv, pk_key, false)
-      per_pc[str pc] = count_of pc + 1
-      stats.versions = stats.versions + 1
-      pclo
+      words.vm = words
+
+      var cur_pc = pc0
+      var first_ins = true
+      for cur_pc != nil:
+        flow.pc         = cur_pc
+        flow.next       = nil
+        flow.goto       = nil
+        flow.force_exit = false
+        flow.locked     = false
+        flow.deferred   = false
+        words.pc        = cur_pc
+        words.at_entry  = first_ins
+        first_ins       = false
+        if x.istack.len > 0 then inl_ins = inl_ins + 1 end
+
+        translate_ins words
+
+        if flow.deferred then
+          flush_dirty(x, dirty_const, cur_pc)
+          let sid = stubs.len
+          stubs:push [ kind = "edge", gpc = cur_pc, ctx = ctx_copy x ]
+          stats.patches = stats.patches + 1
+          stats.peeks   = stats.peeks + 1
+          M.patch(arena, sid)
+          cur_pc = nil
+        else
+          peek_box.vals = nil
+          var pqi = 0
+          for pqi < nreg do peek_valid[pqi] = 0; pqi = pqi + 1 end
+          if flow.halted then
+            cur_pc = nil
+          else
+            let t = if flow.goto != nil then flow.goto else flow.next end
+            if t == nil then
+              @.error ("lbbv: instruction at pc " .. str cur_pc .. " must end with advance (), jump t, exit t, dispatch e or halt expr")
+            end
+            let vkey = str t .. "@" .. str (x.istack.len)
+            let stop_hdr = flow.force_exit or
+              dyn_loop_hdr[str t] != nil or
+              is_cfg_back_edge(flow.pc, t) or
+              is_cfg_loop_hdr t or
+              vis_in_slice[vkey] != nil or
+              slice_steps >= 16
+            if stop_hdr then
+              emit_edge(flow.pc, t, x, dirty_const)
+              cur_pc = nil
+            else
+              vis_in_slice[vkey] = true
+              slice_steps = slice_steps + 1
+              if CFG != nil then scrub_ctx(x, t, dirty_const) end
+              cur_pc = t
+            end
+          end
+        end
+      end
+
+      for pe in pending do
+        M.bind(arena, pe.lbl)
+        if pe.kind == "ret" then
+          emit_halt_val (pe.expr)
+        else
+          emit_edge(pe.from_pc, pe.tpc, pe.ctx, pe.dirty)
+        end
+      end
+
+      let committed_pc = M.commit(arena, is_hdr)
+      versions[self_key] = committed_pc
+      order:push self_key
+      per_pc[str pc0] = count_of pc0 + 1
+      stats.versions  = stats.versions + 1
+      committed_pc
     end
 
-    self_ref.version      = version
-    self_ref.peek_version = peek_version
+    fun on_patch(sid: int, peek: grow) =
+      let st = stubs[sid]
+      if st.kind == "pic" then
+        let tpc       = disp_box[0]
+        let target_pc = compile_version(tpc, st.ctx, peek)
+        let next_sid  = stubs.len
+        stubs:push [ kind = "pic", ctx = st.ctx ]
+        stats.patches = stats.patches + 1
+        let l_miss = M.label arena
+        emit_stamp(_box_ne, [disp_box, tpc], 1, l_miss)
+        M.jmp_pc(arena, M.JMP, target_pc)
+        M.bind(arena, l_miss)
+        M.patch(arena, next_sid)
+        return M.commit arena
+      end
+      if st.kind == "entry_pic" then
+        let eid       = entry_id_box[0]
+        let e         = entries[eid]
+        let target_pc = compile_version(e.gpc, e.ctx, peek)
+        let next_sid  = stubs.len
+        stubs:push [ kind = "entry_pic" ]
+        stats.patches = stats.patches + 1
+        let l_miss = M.label arena
+        emit_stamp(_box_ne, [entry_id_box, eid], 1, l_miss)
+        emit_stamp(_box_reset, [entry_id_box], 3, 0)
+        M.jmp_pc(arena, M.JMP, target_pc)
+        M.bind(arena, l_miss)
+        M.patch(arena, next_sid)
+        return M.commit arena
+      end
+      compile_version(st.gpc, st.ctx, peek)
+    end
 
-    fun show () =
-      for k in order:
-        print ("── version " .. k .. " ──")
-        print (sources[k])
+    arena = M.arena("lbbv", nargs, nlocals, on_patch)
+    var arena_clo = nil
+
+    fun call_arena(args: grow) =
+      if n_extra > 0 then
+        var ei = 0
+        for ei < n_extra:
+          init_extra[ei] = if 8 + ei < args.len then args[8 + ei] else nil end
+          ei = ei + 1
+        end
+        return arena_clo(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+      end
+      call_plain(arena_clo, args)
+    end
+
+    fun version_fn(pc0: int, seed_ctx) =
+      let cx = ctx_copy seed_ctx
+      let ek = key_of(pc0, cx)
+      if entry_cache[ek] != nil then return entry_cache[ek] end
+      let eid = entries.len
+      entries:push [ gpc = pc0, ctx = cx ]
+      if eid == 0 then
+        let sid0 = stubs.len
+        stubs:push [ kind = "edge", gpc = pc0, ctx = cx ]
+        let sid_m = stubs.len
+        stubs:push [ kind = "entry_pic" ]
+        stats.patches = stats.patches + 1
+        let l_multi = M.label arena
+        emit_stamp(_box_ne, [entry_id_box, 0], 1, l_multi)
+        if n_extra > 0 then emit_load_extra () end
+        M.patch(arena, sid0)
+        M.bind(arena, l_multi)
+        if n_extra > 0 then emit_load_extra () end
+        M.patch(arena, sid_m)
+        M.commit arena
+        arena_clo = M.closure arena
+        let fn0 = if n_extra == 0 then
+          arena_clo
+        else
+          fun (args...) do
+            let al = if args is grow then args else [args] end
+            call_arena al
+          end
+        end
+        entry_cache[ek] = fn0
+        return fn0
+      end
+      let fn_e = fun (args...) do
+        let al = if args is grow then args else [args] end
+        entry_id_box[0] = eid
+        call_arena al
+      end
+      entry_cache[ek] = fn_e
+      fn_e
+    end
+
+    fun entry_args_fn(pc0: int, seed_ctx) =
+      let _ = version_fn(pc0, seed_ctx)
+      let cx = ctx_copy seed_ctx
+      let ek = key_of(pc0, cx)
+      var eid = 0
+      var i = 0
+      for i < entries.len:
+        if key_of(entries[i].gpc, entries[i].ctx) == ek then eid = i end
+        i = i + 1
+      end
+      fun (al: grow) do
+        if eid != 0 then entry_id_box[0] = eid end
+        call_arena al
       end
     end
 
     [
-      entry   = fun pc do version(pc, ctx ()) end,
-      version = version,
-      ctx     = ctx,
-      cfg     = CFG,
-      stats   = stats,
-      sources = sources,
-      order   = order,
-      show    = show
+      entry      = fun pc0 do version_fn(pc0, ctx ()) end,
+      entry_args = fun pc0 do entry_args_fn(pc0, ctx ()) end,
+      version    = version_fn,
+      ctx        = ctx,
+      cfg        = CFG,
+      stats      = stats,
+      versions   = versions,
+      order      = order,
+      show       = fun () do
+        print ("lbbv: versions=" .. str stats.versions .. " stamps=" .. str stats.stamps ..
+               " patches=" .. str stats.patches .. " linked=" .. str stats.linked ..
+               " self_loops=" .. str stats.self_loops .. " peeks=" .. str stats.peeks ..
+               " scrubbed=" .. str stats.scrubbed .. " inlined=" .. str stats.inlined)
+        for k in order do print ("  pc " .. str (versions[k]) .. ": " .. k) end
+      end
     ]
   end
 
-  let DEFAULTS = [
-    cap           = 128,
-    fuse          = 16,
-    inline_depth  = 4,
-    self_inline   = 2,
-    tail_hops     = 2,
-    inline_budget = 256
-  ]
-
-  -- ── policies, stacked in front of `machine` ───────────────────────────────
+  -- ── 5. Stacked Policy Spine (NO `fuse` / `nofuse` / `noloops`!) ──────────
   fun policy_vocab cfg =
     def
-      DEFAULTS = DEFAULTS
+      stencil  = stencil
+      effect   = effect
+      as_tag   = as_tag
+      is_sym   = is_sym
+      is_reg   = is_reg
+      is_stamp = is_stamp
+      tag_of   = infer_tag
       cap = fun (n: int) body do
         if n < 1 then @.error "lbbv.cap: at least 1 version per pc" end
         body (policy_vocab [ ..cfg, cap = n ])
       end
-      fuse = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
-      nofuse = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
-      with_cfg = fun g body do body (policy_vocab [ ..cfg, cfg = g ]) end
-      noloops = fun body do body (policy_vocab [ ..cfg, loops = false ]) end
+      with_cfg = fun g body do
+        body (policy_vocab [ ..cfg, cfg = g ])
+      end
       inline_depth = fun (n: int) body do
         if n < 0 then @.error "lbbv.inline_depth: must be >= 0" end
         body (policy_vocab [ ..cfg, inline_depth = n ])
@@ -1100,14 +965,12 @@ fun lbbv_core_module () =
   end
 
   policy_vocab [
-    cap           = DEFAULTS.cap,
-    fuse          = DEFAULTS.fuse,
+    cap           = 128,
     cfg           = nil,
-    loops         = true,
-    inline_depth  = DEFAULTS.inline_depth,
-    self_inline   = DEFAULTS.self_inline,
-    tail_hops     = DEFAULTS.tail_hops,
-    inline_budget = DEFAULTS.inline_budget
+    inline_depth  = 4,
+    self_inline   = 2,
+    tail_hops     = 2,
+    inline_budget = 256
   ]
 end
 

@@ -25,11 +25,16 @@ c.unit micro = do
   stable_pool ProtoPool = Proto
 
   struct MBuilder = [
-    p        = ptr Proto,
-    root_idx = u32,
-    items    = PbItems,
-    lbl_item = Ints,
-    finished = int
+    p            = ptr Proto,
+    root_idx     = u32,
+    items        = PbItems,
+    lbl_item     = Ints,
+    finished     = int,
+    is_arena     = int,
+    cap          = u32,
+    patch_target = Ints,
+    patch_pc     = Ints,
+    registered   = int
   ]
   grow_vec MBuilders = MBuilder
 
@@ -108,13 +113,286 @@ c.unit micro = do
     end
 
     var MBuilder b = zero
-    b.p            = p
-    b.root_idx     = ridx
-    b.items.stk    = i32 (-1)
-    b.lbl_item.stk = i32 (-1)
+    b.p                = p
+    b.root_idx         = ridx
+    b.items.stk        = i32 (-1)
+    b.lbl_item.stk     = i32 (-1)
+    b.patch_target.stk = i32 (-1)
+    b.patch_pc.stk     = i32 (-1)
     let id = int (g_builders.len)
     g_builders:push b
     mk_int (i32 id)
+  end
+
+  static fun arena_grow_arrays(p: ptr Proto, old_cap: u32, new_cap: u32): void =
+    let sz1 = usize (new_cap + u32 1)
+    let osz = usize (old_cap + u32 1)
+    p.code     = (ptr u16) (realloc(p.code,     sz1 * usize 2)); oom_check (p.code)
+    p.depth    = (ptr u8)  (realloc(p.depth,    sz1));           oom_check (p.depth)
+    p.leader   = (ptr u8)  (realloc(p.leader,   sz1));           oom_check (p.leader)
+    p.nver     = (ptr u8)  (realloc(p.nver,     sz1));           oom_check (p.nver)
+    p.live     = (ptr u8)  (realloc(p.live,     sz1));           oom_check (p.live)
+    p.ret_live = (ptr u8)  (realloc(p.ret_live, sz1));           oom_check (p.ret_live)
+    p.loc_live = (ptr u64) (realloc(p.loc_live, sz1 * sizeof u64)); oom_check (p.loc_live)
+    p.clo_live = (ptr u8)  (realloc(p.clo_live, sz1));           oom_check (p.clo_live)
+    if new_cap > old_cap then
+      let diff = usize (new_cap - old_cap)
+      let start = select(old_cap == u32 0, usize 0, osz)
+      let cnt   = select(old_cap == u32 0, sz1, diff)
+      memset(p.code + start,     0,   cnt * usize 2)
+      memset(p.depth + start,    255, cnt)
+      memset(p.leader + start,   0,   cnt)
+      memset(p.nver + start,     0,   cnt)
+      memset(p.live + start,     0,   cnt)
+      memset(p.ret_live + start, 0,   cnt)
+      memset(p.loc_live + start, 0,   cnt * sizeof u64)
+      memset(p.clo_live + start, 0,   cnt)
+    end
+  end
+
+  static fun mb_arena(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    var (arr char 40) nm = zero
+    req_str_buf(a[0], nm, sizeof nm, "name")
+    let nargs = req_int(a[1], "nargs")
+    if nargs < 0 or nargs > 8 then vm_error("micro: nargs %d out of range (0..8)", nargs) end
+    let nlocals = req_int(a[2], "nlocals")
+    if nlocals < 0 or nlocals > 255 then vm_error("micro: nlocals %d out of range (0..255)", nlocals) end
+    if not (is_obj (a[3]) OBJ_CLOSURE) then vm_error "micro: arena on_patch must be a function" end
+    let cb = as_ptr ObjClosure (a[3])
+    if cb.proto.vararg == u8 0 and cb.proto.nargs != u8 1 and cb.proto.nargs != u8 2 then
+      vm_error "micro: arena on_patch must accept (stub_id) or (stub_id, peek)"
+    end
+    let p = g_mprotos:alloc ()
+    memset(p, 0, sizeof Proto)
+    memcpy(p.name, nm, sizeof (p.name))
+    p.nargs = u8 nargs
+    p.nlocals = u8 nlocals
+    p.closure = closure_new p
+
+    var (arr Val 3) rv = [ mk_ptr (p.closure), V_NIL, a[3] ]
+    var GcRoots rcg = [ regs = rv, mask = u32 7, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    var u32 ridx = 0
+    if roots != null then
+      with_root (ref rcg):
+        let cg = grow_new(u8 GK_VAL, u32 16, null, roots)
+        rv[1] = mk_ptr cg
+        ridx = g_micro_roots.len
+        grow_push_raw(mk_ptr g_micro_roots, rv[1], roots)
+        grow_push_raw(mk_ptr g_micro_roots, rv[0], roots)
+        grow_push_raw(mk_ptr g_micro_roots, rv[2], roots)
+      end
+    else
+      let cg = grow_new(u8 GK_VAL, u32 16, null, null)
+      ridx = g_micro_roots.len
+      grow_push_raw(mk_ptr g_micro_roots, mk_ptr cg, null)
+      grow_push_raw(mk_ptr g_micro_roots, rv[0], null)
+      grow_push_raw(mk_ptr g_micro_roots, rv[2], null)
+    end
+
+    let init_cap = u32 256
+    arena_grow_arrays(p, u32 0, init_cap)
+
+    let id = int (g_builders.len)
+    p.arena_id = i32 (id + 1)
+
+    var MBuilder b = zero
+    b.p                = p
+    b.root_idx         = ridx
+    b.items.stk        = i32 (-1)
+    b.lbl_item.stk     = i32 (-1)
+    b.patch_target.stk = i32 (-1)
+    b.patch_pc.stk     = i32 (-1)
+    b.is_arena         = 1
+    b.cap              = init_cap
+    g_builders:push b
+    mk_int (i32 id)
+  end
+
+  static fun mb_patch(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    if b.is_arena == 0 then vm_error "micro: patch requires an arena" end
+    let sid = req_int(a[1], "stub_id")
+    if sid < 0 or sid > 65535 then vm_error("micro: stub_id %d out of range (0..65535)", sid) end
+    for b.patch_target.len <= i32 sid do
+      b.patch_target:push (-1)
+      b.patch_pc:push (-1)
+    end
+    var PbItem it = [ op = BC_PATCH, a = i32 sid, kind = ARG_U, lbl = -1, is_long = 1, pos = u32 0 ]
+    b.items:push it
+    V_NIL
+  end
+
+  static fun mb_jmp_pc(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    if b.is_arena == 0 then vm_error "micro: jmp_pc requires an arena" end
+    let opc = req_int(a[1], "opcode")
+    let tpc = req_int(a[2], "target_pc")
+    if opc != BC_JMP and opc != BC_JF and opc != BC_JT then vm_error("micro: bad jump opcode %d", opc) end
+    if tpc < 0 or u32 tpc >= b.p.ncode or b.p.leader[tpc] == u8 0 then
+      vm_error("micro: jmp_pc target %d is not a committed leader", tpc)
+    end
+    var PbItem it = [ op = opc, a = i32 tpc, kind = ARG_J, lbl = -2, is_long = 1, pos = u32 0 ]
+    b.items:push it
+    V_NIL
+  end
+
+  static fun mb_commit(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)roots;"
+    if n < 1 or n > 2 then vm_error "micro: commit expects (arena[, is_loop_hdr])" end
+    let b = get_b (a[0])
+    if b.is_arena == 0 then vm_error "micro: commit requires an arena" end
+    if b.items.len == i32 0 then vm_error "micro: empty commit" end
+    let is_hdr = select(n >= 2 and not (is_falsy (a[1])), 1, 0)
+    for j in range(i32 0, b.lbl_item.len) do
+      if b.lbl_item.data[j] < 0 then vm_error("micro: unbound label %d", int j) end
+    end
+
+    let p = b.p
+    let start_pc = p.ncode
+    let nitems = int (b.items.len)
+    var u32 slice_len = 0
+    for forever do
+      var u32 pos = 0
+      for i in range(0, nitems) do
+        b.items.data[i].pos = pos
+        pos = pos + select(b.items.data[i].is_long != 0, u32 2, u32 1)
+      end
+      var int changed = 0
+      for i in range(0, nitems) do
+        let it = ref (b.items.data[i])
+        if it.kind != ARG_J or it.lbl == -2 then continue () end
+        let li = b.lbl_item.data[it.lbl]
+        let tpos = select(li < nitems, b.items.data[li].pos, pos)
+        let off = i32 tpos - i32 (it.pos + select(it.is_long != 0, u32 2, u32 1))
+        if off < -32768 or off > 32767 then vm_error "micro: jump offset out of range" end
+        it.a = off
+        if it.is_long == 0 and (off < -128 or off > 127) then it.is_long = 1; changed = 1 end
+      end
+      if changed == 0 then slice_len = pos; break () end
+    end
+
+    let end_pc = start_pc + slice_len
+    if end_pc > u32 32767 then vm_error "micro: arena exceeds 32767 words" end
+
+    jit_lock ()
+    if end_pc + u32 1 > b.cap then
+      var u32 ncap = b.cap
+      for ncap < end_pc + u32 1 do ncap = ncap * u32 2 end
+      if ncap > u32 32768 then ncap = u32 32768 end
+      arena_grow_arrays(p, b.cap, ncap)
+      b.cap = ncap
+    end
+
+    var u32 wp = start_pc
+    for i in range(0, nitems) do
+      let it = ref (b.items.data[i])
+      var i32 aval = it.a
+      if it.kind == ARG_J and it.lbl == -2 then
+        let off = it.a - i32 (start_pc + it.pos + u32 2)
+        if off < -32768 or off > 32767 then jit_unlock (); vm_error "micro: jmp_pc offset out of range" end
+        aval = off
+      end
+      if it.op == BC_PATCH then
+        b.patch_pc.data[it.a] = int wp
+      end
+      let v = u32 aval
+      if it.is_long != 0 then
+        p.code[wp] = u16 ((BC_EXT << 8) | int ((v >> 8) & u32 255)); wp = wp + u32 1
+      end
+      p.code[wp] = u16 ((it.op << 8) | int (v & u32 255)); wp = wp + u32 1
+    end
+
+    let cgv = ((ptr Val) (g_micro_roots.data))[b.root_idx]
+    let cg = as_ptr ObjGrow cgv
+    if cg.len > p.nconsts then
+      p.consts = (ptr Val) (realloc(p.consts, usize (cg.len) * sizeof Val))
+      oom_check (p.consts)
+      memcpy(p.consts, cg.data, usize (cg.len) * sizeof Val)
+      p.nconsts = cg.len
+    end
+
+    p.ncode = end_pc
+    bc_verify_slice(p, start_pc, g_prog.nglobals, is_hdr)
+    jit_unlock ()
+
+    if b.registered == 0 then
+      b.registered = 1
+      asm_register_proto p
+    end
+
+    b.items:clear ()
+    b.lbl_item:clear ()
+    mk_int (i32 start_pc)
+  end
+
+  static fun mb_closure(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    if b.is_arena != 0 and b.p.ncode == u32 0 then vm_error "micro: arena has no committed code" end
+    mk_ptr (b.p.closure)
+  end
+
+  export fun micro_arena_get_patch(arena_id: i32, stub_id: u32): i32 =
+    if arena_id <= i32 0 or arena_id > g_builders.len then return -1 end
+    let b = ref (g_builders.data[arena_id - i32 1])
+    if i32 stub_id >= b.patch_target.len then return -1 end
+    b.patch_target.data[stub_id]
+  end
+
+  export fun micro_arena_patch_pc(arena_id: i32, stub_id: u32): u32 =
+    let b = ref (g_builders.data[arena_id - i32 1])
+    u32 (b.patch_pc.data[stub_id])
+  end
+
+  export fun micro_arena_resolve_patch(p: ptr Proto, patch_pc: u32, stub_id: u32, peek_vals: ptr (const Val), npeek: int, roots: ptr GcRoots): u32 =
+    let aid = p.arena_id
+    if aid <= i32 0 or aid > g_builders.len then vm_error "micro: invalid arena proto" end
+    var b = ref (g_builders.data[aid - i32 1])
+    if i32 stub_id < b.patch_target.len and b.patch_target.data[stub_id] >= i32 0 then
+      return u32 (b.patch_target.data[stub_id])
+    end
+
+    let cbv = ((ptr Val) (g_micro_roots.data))[b.root_idx + u32 2]
+    let cb  = as_ptr ObjClosure cbv
+    let saved_nrets = g_vm.nrets
+    var Val ret = V_NIL
+    if cb.proto.vararg == u8 0 and cb.proto.nargs == u8 1 then
+      var Val arg0 = mk_int (i32 stub_id)
+      ret = vm_call_closure(cb, ref arg0, 1, roots)
+    else
+      let gcap = u32 (select(npeek > 0, npeek, 1))
+      let pg = grow_new(u8 GK_VAL, gcap, null, roots)
+      let pdata = (ptr Val) (pg.data)
+      for i in range(0, npeek) do pdata[i] = peek_vals[i] end
+      pg.len = u32 (select(npeek > 0, npeek, 0))
+      var (arr Val 2) cba = [ mk_int (i32 stub_id), mk_ptr pg ]
+      ret = vm_call_closure(cb, cba, 2, roots)
+    end
+    g_vm.nrets = saved_nrets
+
+    if not (is_int ret) then vm_error "micro: arena on_patch must return an int pc" end
+    let npc = i32 (as_int ret)
+    if npc < i32 0 or u32 npc >= p.ncode or p.leader[npc] == u8 0 or p.depth[npc] != u8 0 then
+      vm_error("micro: arena on_patch returned invalid target pc %d", int npc)
+    end
+    let off = npc - i32 (patch_pc + u32 2)
+    if off < -32768 or off > 32767 then vm_error "micro: patch jump offset out of range" end
+
+    jit_lock ()
+    b = ref (g_builders.data[aid - i32 1])
+    for b.patch_target.len <= i32 stub_id do
+      b.patch_target:push (-1)
+      b.patch_pc:push (-1)
+    end
+    b.patch_target.data[stub_id] = npc
+    let v = u32 off
+    p.code[patch_pc]         = u16 ((BC_EXT << 8) | int ((v >> 8) & u32 255))
+    p.code[patch_pc + u32 1] = u16 ((BC_JMP << 8) | int (v & u32 255))
+    jit_unlock ()
+    u32 npc
   end
 
   static fun mb_proto(a: ptr Val, n: int, roots: ptr GcRoots): Val =
@@ -222,6 +500,7 @@ c.unit micro = do
   static fun mb_finish(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)roots;"
     let b = get_b (a[0])
+    if b.is_arena != 0 then vm_error "micro: use commit on an arena, not finish" end
     if b.items.len == i32 0 then vm_error "micro: empty function" end
     for j in range(i32 0, b.lbl_item.len) do
       if b.lbl_item.data[j] < 0 then vm_error("micro: unbound label %d", int j) end
@@ -250,6 +529,274 @@ c.unit micro = do
     mk_ptr (p.closure)
   end
 
+  static fun builder_add_const(b: ptr MBuilder, v: Val, roots: ptr GcRoots): i32 =
+    let cgv = ((ptr Val) (g_micro_roots.data))[b.root_idx]
+    let cg = as_ptr ObjGrow cgv
+    let vals = (ptr Val) (cg.data)
+    for i in range(u32 0, cg.len) do
+      if vals[i] == v then return i32 i end
+    end
+    if cg.len >= u32 65535 then vm_error "micro: constant pool overflow" end
+    let idx = cg.len
+    grow_push_raw(cgv, v, roots)
+    i32 idx
+  end
+
+  static fun emit_push_const(b: ptr MBuilder, v: Val, roots: ptr GcRoots): void =
+    if v == V_NIL then add_item(b, BC_PUSH_NIL, i32 0, ARG_N, -1)
+    else if v == V_TRUE then add_item(b, BC_PUSH_TRUE, i32 0, ARG_N, -1)
+    else if v == V_FALSE then add_item(b, BC_PUSH_FALSE, i32 0, ARG_N, -1)
+    else if is_int v and as_int v >= i32 (-32768) and as_int v <= i32 32767 then
+      add_item(b, BC_PUSH_I, as_int v, ARG_I, -1)
+    else
+      let k = builder_add_const(b, v, roots)
+      add_item(b, BC_PUSH_K, k, ARG_U, -1)
+    end end end end
+  end
+
+  static fun emit_push_arg(b: ptr MBuilder, r: i32, v: Val, roots: ptr GcRoots): void =
+    if r < i32 0 then emit_push_const(b, v, roots)
+    else if r < i32 8 then add_item(b, BC_PUSH_R + int r, i32 0, ARG_N, -1)
+    else add_item(b, BC_PUSH_L, r - i32 8, ARG_U, -1) end end
+  end
+
+  static fun emit_dst_from_tos(b: ptr MBuilder, dst_mode: int, dst_arg: int): void =
+    if dst_mode == 0 then
+      if dst_arg < 8 then add_item(b, BC_POP_R + dst_arg, i32 0, ARG_N, -1)
+      else add_item(b, BC_POP_L, i32 (dst_arg - 8), ARG_U, -1) end
+    else if dst_mode == 1 then
+      add_item(b, BC_JT, i32 0, ARG_J, dst_arg)
+    else if dst_mode == 2 then
+      add_item(b, BC_JF, i32 0, ARG_J, dst_arg)
+    else if dst_mode == 3 then
+      add_item(b, BC_DROP, i32 0, ARG_N, -1)
+    else
+      add_item(b, BC_POP_R, i32 0, ARG_N, -1)
+      add_item(b, BC_RET, i32 0, ARG_N, -1)
+    end end end end
+  end
+
+  static fun new_lbl_slot(b: ptr MBuilder): int =
+    let id = int (b.lbl_item.len)
+    b.lbl_item:push (-1)
+    id
+  end
+
+  static fun is_const_cls(cls: int): int =
+    int (cls == CLS_PUSH_K or cls == CLS_MOVK or cls == CLS_CALL_STATIC or
+         cls == CLS_TAILCALL_STATIC or cls == CLS_NEWCLO or cls == CLS_NEWCLO_S0 or cls == CLS_NEWCLO_S1)
+  end
+
+  static fun mb_stamp(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let b = get_b (a[0])
+    if not (is_obj (a[1]) OBJ_CLOSURE) then vm_error "micro.stamp: expected Quartz function" end
+    let src_clo = as_ptr ObjClosure (a[1])
+    let src_p   = (ptr Proto) (src_clo.proto)
+    if src_p.cfunc != null then vm_error "micro.stamp: cannot stamp C builtin" end
+    if src_p.vararg != u8 0 or src_p.over != u8 0 then vm_error "micro.stamp: variadic/wide stencils not supported" end
+    if src_p.ncode == u32 0 then vm_error "micro.stamp: empty stencil" end
+
+    if not (is_obj (a[2]) OBJ_GROW) then vm_error "micro.stamp: arg_regs must be grow.i32" end
+    if not (is_obj (a[3]) OBJ_GROW) then vm_error "micro.stamp: arg_vals must be grow.val" end
+    let gr = as_ptr ObjGrow (a[2])
+    let gv = as_ptr ObjGrow (a[3])
+    if (gr.h.aux & u32 255) != u32 GK_I32 then vm_error "micro.stamp: arg_regs must be grow.i32" end
+    if (gv.h.aux & u32 255) != u32 GK_VAL then vm_error "micro.stamp: arg_vals must be grow.val" end
+    let na = int (src_p.nargs)
+    if int (gr.len) < na or int (gv.len) < na then vm_error "micro.stamp: too few args for stencil" end
+
+    let dst_mode     = req_int(a[4], "dst_mode")
+    let dst_arg      = req_int(a[5], "dst_arg")
+    let scratch_base = req_int(a[6], "scratch_base")
+    if dst_mode < 0 or dst_mode > 4 then vm_error "micro.stamp: bad dst_mode" end
+    if (dst_mode == 1 or dst_mode == 2) and (dst_arg < 0 or dst_arg >= int (b.lbl_item.len)) then
+      vm_error "micro.stamp: bad branch label"
+    end
+
+    let aregs = (ptr i32) (gr.data)
+    let avals = (ptr Val) (gv.data)
+    let ncode = src_p.ncode
+
+    scoped S0:
+      var pc_to_lbl = grow_on S0 Ints (i32 (ncode + u32 1))
+      for i in range(u32 0, ncode + u32 1) do pc_to_lbl:push (-1) end
+
+      -- Pass 1: discover internal jump targets + check Path 1 (zero-save direct remap) eligibility
+      var int fast_ok = int (src_p.nlocals == u8 0)
+      var int nrets = 0
+      var u32 ret_pc = u32 0
+      var u32 prev_pc = lit(u32, "~0u")
+      var int prev_op = -1
+      var u8 scratch_mask = u8 0
+
+      var u32 pc = u32 0
+      for pc < ncode do
+        let ins  = bc_decode(src_p.code, pc)
+        let bi   = ref (bc_info[ins.op])
+        let cls  = int (bi.cls)
+        let next = pc + u32 (ins.len)
+        if int (bi.kind) == ARG_J then
+          let t = u32 (i64 next + i64 (ins.a))
+          if t < ncode then pc_to_lbl.data[t] = 1 end
+        end
+        if cls == CLS_RET then
+          nrets = nrets + 1
+          ret_pc = pc
+          if next != ncode then fast_ok = 0 end
+        else if cls == CLS_CALL_STATIC or cls == CLS_CALL_S or cls == CLS_TAILCALL_STATIC or cls == CLS_TAILCALL_S or
+                cls == CLS_ITER or cls == CLS_RET_N or cls == CLS_RET_PASS or cls == CLS_GET_RET or
+                cls == CLS_PUSH_NRETS or cls == CLS_PATCH or cls == CLS_SCOPE_ENTER or cls == CLS_SCOPE_EXIT or
+                cls == CLS_LDL or cls == CLS_STL or cls == CLS_PUSH_L or cls == CLS_POP_L then
+          fast_ok = 0
+        else
+          let is_final_r0 = int (next < ncode and (bc_decode(src_p.code, next)).op == BC_RET and
+                                 (next + u32 ((bc_decode(src_p.code, next)).len) == ncode) and
+                                 ins.k == 0 and (cls == CLS_POP_R or cls == CLS_MOVI or cls == CLS_MOVK))
+          if is_final_r0 != 0 then
+            prev_pc = pc; prev_op = cls
+          else
+            if bi.rwrite != u8 0 then
+              if ins.k < na then fast_ok = 0
+              else scratch_mask = scratch_mask | u8 (u32 1 << (u32 (ins.k) & u32 7)) end
+            end
+            if bi.rread != u8 0 then
+              if ins.k >= na then scratch_mask = scratch_mask | u8 (u32 1 << (u32 (ins.k) & u32 7))
+              else if cls != CLS_PUSH_R then fast_ok = 0 end end
+            end
+          end
+        end end
+        pc = next
+      end
+      if nrets != 1 or pc_to_lbl.data[ret_pc] >= 0 then fast_ok = 0 end
+      if prev_pc == lit(u32, "~0u") and na == 0 then fast_ok = 0 end
+
+      var (arr int 8) rmap = [ 0, 1, 2, 3, 4, 5, 6, 7 ]
+      if fast_ok != 0 and scratch_mask != u8 0 then
+        var u8 live_hw = u8 ((u32 1 << b.p.nargs) - u32 1)
+        for i in range(0, na) do
+          if aregs[i] >= i32 0 and aregs[i] < i32 8 then live_hw = live_hw | u8 (u32 1 << u32 (aregs[i])) end
+        end
+        if dst_mode == 0 and dst_arg >= 0 and dst_arg < 8 then live_hw = live_hw | u8 (u32 1 << u32 dst_arg) end
+        var u8 used_free = u8 0
+        for s in range(0, 8) do
+          if (scratch_mask & u8 (u32 1 << u32 s)) != u8 0 then
+            var int picked = -1
+            for fr in range(0, 8) do
+              if ((live_hw | used_free) & u8 (u32 1 << u32 fr)) == u8 0 then picked = fr; break () end
+            end
+            if picked < 0 then fast_ok = 0; break () end
+            rmap[s] = picked
+            used_free = used_free | u8 (u32 1 << u32 picked)
+          end
+        end
+      end
+
+      -- Path 1: Zero-save direct register remapping!
+      if fast_ok != 0 then
+        for i in range(u32 0, ncode + u32 1) do
+          if pc_to_lbl.data[i] >= 0 then pc_to_lbl.data[i] = new_lbl_slot b end
+        end
+        pc = u32 0
+        for pc < ncode do
+          if pc_to_lbl.data[pc] >= 0 then
+            b.lbl_item.data[pc_to_lbl.data[pc]] = int (b.items.len)
+          end
+          let ins  = bc_decode(src_p.code, pc)
+          let bi   = ref (bc_info[ins.op])
+          let cls  = int (bi.cls)
+          let next = pc + u32 (ins.len)
+          if pc == prev_pc then
+            if prev_op == CLS_MOVI then add_item(b, BC_PUSH_I, ins.a, ARG_I, -1)
+            else if prev_op == CLS_MOVK then
+              let k = builder_add_const(b, src_p.consts[ins.a], roots)
+              add_item(b, BC_PUSH_K, k, ARG_U, -1)
+            end end
+            emit_dst_from_tos(b, dst_mode, dst_arg)
+            break ()
+          end
+          if pc == ret_pc then
+            emit_push_arg(b, aregs[0], avals[0], roots)
+            emit_dst_from_tos(b, dst_mode, dst_arg)
+            break ()
+          end
+          if cls == CLS_PUSH_R and ins.k < na then
+            emit_push_arg(b, aregs[ins.k], avals[ins.k], roots)
+          else if cls == CLS_GETU then
+            emit_push_const(b, src_clo.upv[ins.a], roots)
+          else if int (bi.kind) == ARG_J then
+            let t = u32 (i64 next + i64 (ins.a))
+            add_item(b, ins.op, i32 0, ARG_J, pc_to_lbl.data[t])
+          else
+            let op_out  = select(bi.banked != u8 0, ins.op + rmap[ins.k], ins.op)
+            let arg_out = select(is_const_cls cls != 0, builder_add_const(b, src_p.consts[ins.a], roots), ins.a)
+            add_item(b, op_out, arg_out, int (bi.kind), -1)
+          end end end
+          pc = next
+        end
+        return V_NIL
+      end
+
+      -- Path 2: General direct-call path (supports CALLs, nlocals, scopes, multi-RET, 8-live-reg arenas)
+      -- Emits save r0..r{n_live-1} -> load args -> PUSH_K src_clo; CALL_S na -> restore -> deliver dst.
+      -- Compact (~(2*n_live + na + 4) words vs copying bodies) and inlined natively by QuartzVM's host JIT.
+      let save_base = scratch_base
+      let res_slot  = scratch_base + 8
+      if res_slot + 1 > int (b.p.nlocals) then
+        vm_error("micro.stamp: arena needs at least %d locals (has %d)", res_slot + 1, int (b.p.nlocals))
+      end
+
+      let n_live = int (b.p.nargs)
+      for r in range(0, n_live) do add_item(b, BC_STL_R + r, i32 (save_base + r), ARG_U, -1) end
+      for i in range(0, na) do
+        let ar = aregs[i]
+        if ar < i32 0 then
+          let av = avals[i]
+          if is_int av and as_int av >= i32 (-32768) and as_int av <= i32 32767 then
+            add_item(b, BC_MOVI_R + i, as_int av, ARG_I, -1)
+          else
+            let k = builder_add_const(b, av, roots)
+            add_item(b, BC_MOVK_R + i, k, ARG_U, -1)
+          end
+        else if ar < i32 n_live then
+          add_item(b, BC_LDL_R + i, i32 (save_base + int ar), ARG_U, -1)
+        else if ar < i32 8 then
+          add_item(b, BC_PUSH_R + int ar, i32 0, ARG_N, -1)
+          add_item(b, BC_POP_R + i, i32 0, ARG_N, -1)
+        else
+          add_item(b, BC_LDL_R + i, ar - i32 8, ARG_U, -1)
+        end end end
+      end
+
+      let k_clo = builder_add_const(b, a[1], roots)
+      add_item(b, BC_PUSH_K, k_clo, ARG_U, -1)
+      add_item(b, BC_CALL_S, i32 na, ARG_U, -1)
+
+      if dst_mode == 4 then
+        add_item(b, BC_RET, i32 0, ARG_N, -1)
+      else if dst_mode == 3 then
+        for r in range(0, n_live) do add_item(b, BC_LDL_R + r, i32 (save_base + r), ARG_U, -1) end
+      else
+        add_item(b, BC_STL_R, i32 res_slot, ARG_U, -1)
+        for r in range(0, n_live) do add_item(b, BC_LDL_R + r, i32 (save_base + r), ARG_U, -1) end
+        if dst_mode == 0 then
+          if dst_arg < 8 then add_item(b, BC_LDL_R + dst_arg, i32 res_slot, ARG_U, -1)
+          else
+            add_item(b, BC_PUSH_L, i32 res_slot, ARG_U, -1)
+            add_item(b, BC_POP_L, i32 (dst_arg - 8), ARG_U, -1)
+          end
+        else if dst_mode == 1 then
+          add_item(b, BC_PUSH_L, i32 res_slot, ARG_U, -1)
+          add_item(b, BC_JT, i32 0, ARG_J, dst_arg)
+        else
+          add_item(b, BC_PUSH_L, i32 res_slot, ARG_U, -1)
+          add_item(b, BC_JF, i32 0, ARG_J, dst_arg)
+        end end
+      end end
+    end
+    V_NIL
+  end
+
   export fun micro_init(): ptr ObjTable =
     let t = table_new_unrooted ()
     g_micro_roots = grow_new(u8 GK_VAL, u32 32, null, null)
@@ -273,7 +820,13 @@ c.unit micro = do
       [ name = "op",      nargs = 3, fn = mb_op      ],
       [ name = "opr",     nargs = 4, fn = mb_opr     ],
       [ name = "jmp",     nargs = 3, fn = mb_jmp     ],
-      [ name = "finish",  nargs = 1, fn = mb_finish  ]
+      [ name = "finish",  nargs = 1, fn = mb_finish  ],
+      [ name = "arena",   nargs = 4, fn = mb_arena   ],
+      [ name = "patch",   nargs = 2, fn = mb_patch   ],
+      [ name = "jmp_pc",  nargs = 3, fn = mb_jmp_pc  ],
+      [ name = "commit",  nargs = 255, fn = mb_commit ],
+      [ name = "closure", nargs = 1, fn = mb_closure ],
+      [ name = "stamp",   nargs = 7, fn = mb_stamp   ]
     ] do
       vm_set_field(t, b.name, mk_ptr (vm_mk_builtin("@micro." .. b.name, b.nargs, BuiltinFn (b.fn), 0)))
     end

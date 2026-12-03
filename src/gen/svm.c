@@ -30,6 +30,7 @@ static inline void cstk_rewind(int id, CStackMark m);
 void *svm_thread(Proto *p);
 int svm_pc_of_ip(const Proto *p, uintptr_t w, uint32_t *out_pc);
 SymCode *svm_thread_sym(Proto *p);
+void *svm_patch_resolve(Proto *p, uint32_t stub_id, Val *regs, Val *fp);
 void svm_load(Program *prog);
 static inline PosVec PosVec_new(int stk, int32_t cap);
 static inline void PosVec_resize_zero(PosVec *g, int32_t n);
@@ -576,6 +577,17 @@ SymCode *svm_thread_sym(Proto *p) {
   cstk_rewind(0, mark);
   p->sym = sc;
   return sc;
+}
+
+void *svm_patch_resolve(Proto *p, uint32_t stub_id, Val *regs, Val *fp) {
+  uint32_t patch_pc = micro_arena_patch_pc(p->arena_id, stub_id);
+  int na = (int)p->nargs;
+  uint32_t ext = (uint32_t)p->nlocals;
+  GcRoots rr = { .regs = regs, .mask = (uint32_t)255, .fp = fp, .extent = ext, .rawmask = (uint32_t)0, .prev = NULL };
+  uint32_t npc = micro_arena_resolve_patch(p, patch_pc, stub_id, regs, na, &rr);
+  p->svm = NULL;
+  p->entry = svm_thread(p);
+  return (void *)&p->svm->code[p->svm->at[npc]];
 }
 
 void svm_load(Program *prog) {

@@ -1345,4 +1345,5 @@ const BcInfo bc_info[BC__COUNT] = {
   { "HOLE", 0, ARG_U, CLS_HOLE, 1, 1, 0, 0, -1, 0, 0, 0 },
   { "NEWCLO_S0", 0, ARG_U, CLS_NEWCLO_S0, 0, 1, 0, 0, -1, 0, 0, 0 },
   { "NEWCLO_S1", 0, ARG_U, CLS_NEWCLO_S1, 0, 1, 0, 0, -1, 0, 0, 0 },
+  { "PATCH", 0, ARG_U, CLS_PATCH, 0, 0, 0, 0, -1, 0, 0, 0 },
 };

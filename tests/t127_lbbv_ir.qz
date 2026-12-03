@@ -39,6 +39,14 @@ union TCond = def
   EqK = [int, int]
 end
 
+let stencil = lbbv.stencil
+let op_add  = stencil fun (a, b) do a + b end
+let op_dadd = stencil fun (a, b) do dbl a + dbl b end
+let op_mul  = stencil fun (a, b) do a * b end
+let op_dmul = stencil fun (a, b) do dbl a * dbl b end
+let op_lt   = stencil fun (a, b) do a < b end
+let op_eq   = stencil fun (a, b) do a == b end
+
 fun make_handlers spec_mode =
   def
     fun emit_op(w, payload, cmap) =
@@ -52,22 +60,30 @@ fun make_handlers spec_mode =
             let tb = (lbbv.kit.spec.refine)(w, pb, lbbv.kit.spec.NUM)
             if ta != nil and tb != nil then
               if ta == "dbl" or tb == "dbl" then
-                (lbbv.kit.spec.store)(w, cmap[dst], (w.dbl ((w.reg) pa)) + (w.dbl ((w.reg) pb)))
+                (w.set_as)(cmap[dst], "dbl", op_dadd((w.reg) pa, (w.reg) pb))
+              else if ta == "int" and tb == "int" then
+                (w.set_as)(cmap[dst], "int", op_add((w.reg) pa, (w.reg) pb))
               else
-                (lbbv.kit.spec.store)(w, cmap[dst], (w.reg) pa + (w.reg) pb)
-              end
+                (w.set)(cmap[dst], op_add((w.reg) pa, (w.reg) pb))
+              end end
             end
           else
-            (w.set)(cmap[dst], (w.reg)(cmap[a]) + (w.reg)(cmap[b]))
+            (w.set)(cmap[dst], op_add((w.reg)(cmap[a]), (w.reg)(cmap[b])))
           end
         end
         fun AddK(dst, a, kv) =
           if spec_mode then
             let pa = cmap[a]
             let ta = (lbbv.kit.spec.refine)(w, pa, lbbv.kit.spec.NUM)
-            if ta != nil then (lbbv.kit.spec.store)(w, cmap[dst], (w.reg) pa + kv) end
+            if ta != nil then
+              if ta == "int" or ta == "dbl" then
+                (w.set_as)(cmap[dst], ta, op_add((w.reg) pa, kv))
+              else
+                (w.set)(cmap[dst], op_add((w.reg) pa, kv))
+              end
+            end
           else
-            (w.set)(cmap[dst], (w.reg)(cmap[a]) + kv)
+            (w.set)(cmap[dst], op_add((w.reg)(cmap[a]), kv))
           end
         end
         fun Mul(dst, a, b) =
@@ -77,13 +93,15 @@ fun make_handlers spec_mode =
             let tb = (lbbv.kit.spec.refine)(w, pb, lbbv.kit.spec.NUM)
             if ta != nil and tb != nil then
               if ta == "dbl" or tb == "dbl" then
-                (lbbv.kit.spec.store)(w, cmap[dst], (w.dbl ((w.reg) pa)) * (w.dbl ((w.reg) pb)))
+                (w.set_as)(cmap[dst], "dbl", op_dmul((w.reg) pa, (w.reg) pb))
+              else if ta == "int" and tb == "int" then
+                (w.set_as)(cmap[dst], "int", op_mul((w.reg) pa, (w.reg) pb))
               else
-                (lbbv.kit.spec.store)(w, cmap[dst], (w.reg) pa * (w.reg) pb)
-              end
+                (w.set)(cmap[dst], op_mul((w.reg) pa, (w.reg) pb))
+              end end
             end
           else
-            (w.set)(cmap[dst], (w.reg)(cmap[a]) * (w.reg)(cmap[b]))
+            (w.set)(cmap[dst], op_mul((w.reg)(cmap[a]), (w.reg)(cmap[b])))
           end
         end
       end
@@ -95,18 +113,18 @@ fun make_handlers spec_mode =
             let pa = cmap[a]; let pb = cmap[b]
             let ta = (lbbv.kit.spec.refine)(w, pa, lbbv.kit.spec.NUM)
             let tb = (lbbv.kit.spec.refine)(w, pb, lbbv.kit.spec.NUM)
-            if ta != nil and tb != nil then (w.reg) pa < (w.reg) pb else nil end
+            if ta != nil and tb != nil then op_lt((w.reg) pa, (w.reg) pb) else nil end
           else
-            (w.reg)(cmap[a]) < (w.reg)(cmap[b])
+            op_lt((w.reg)(cmap[a]), (w.reg)(cmap[b]))
           end
         end
         fun EqK(a, kv) =
           if spec_mode then
             let pa = cmap[a]
             let ta = (lbbv.kit.spec.refine)(w, pa, lbbv.kit.spec.NUM)
-            if ta != nil then (w.reg) pa == kv else nil end
+            if ta != nil then op_eq((w.reg) pa, kv) else nil end
           else
-            (w.reg)(cmap[a]) == kv
+            op_eq((w.reg)(cmap[a]), kv)
           end
         end
       end
@@ -219,8 +237,8 @@ let prog3 = b3:finalize ()
 ensure(prog3.color[hot_i] < 7 and prog3.color[hot_acc] < 7 and prog3.color[hot_n] < 7,
        "loop-depth weighting pinned inner loop vars into g0..g6")
 let comp3 = prog3:compile (make_handlers true)
-ensure((comp3.call_args) [1, 2, 3, 4, 5, 6, 7, 8] == 4950 + 36 and comp3.stats.native_loops >= 1,
-       "wide hot/cold loop result and native loop")
+ensure((comp3.call_args) [1, 2, 3, 4, 5, 6, 7, 8] == 4950 + 36 and comp3.stats.self_loops >= 1,
+       "wide hot/cold loop result and self-loop")
 print "3. loop-depth weighted regalloc pins hot loop vars in g0..g6 ok"
 
 -- ── 4. Polymorphic `SK_PEEK` Loop + Intra-Loop Diamond Across All Policies ──
@@ -255,20 +273,11 @@ let prog4 = b4:finalize ()
 let h4_spec = make_handlers true
 let c4_def = lbbv.ir.compile(prog4, h4_spec)
 let c4_c1  = lbbv.cap 1 do ir.compile(prog4, h4_spec) end
-let c4_nf  = lbbv.nofuse do ir.compile(prog4, h4_spec) end
-let c4_nl  = lbbv.ir.noloops do compile(prog4, h4_spec) end
 
 -- sum 0..9 + bonus when i==3 => 10*2 + 2 = 22 (for step=2), or 5*0.5 + 0.5 = 3.0 for dbl
 ensure(c4_def(0, 10, 0, 2) == 22 and c4_def(0, 5, 0.0, 0.5) == 3.0, "c4 default int/dbl SK_PEEK")
 ensure(c4_c1(0, 10, 0, 2) == 22 and c4_c1(0, 5, 0.0, 0.5) == 3.0, "c4 cap 1 generic")
-ensure(c4_nf(0, 10, 0, 2) == 22 and c4_nf(0, 5, 0.0, 0.5) == 3.0, "c4 nofuse")
-ensure(c4_nl(0, 10, 0, 2) == 22 and c4_nl.stats.native_loops == 0, "c4 noloops")
-ensure(c4_def.stats.native_loops >= 2, "c4 native loops for int and dbl")
-var saw_for = false
-for k in c4_def.order do
-  if str_contains(c4_def.sources[k], "for true do") then saw_for = true end
-end
-ensure(saw_for, "c4 generated native `for true do`")
-print "4. end-to-end SK_PEEK, native loop & policies (cap 1, nofuse, noloops) ok"
+ensure(c4_def.stats.self_loops >= 2, "c4 self-loops for int and dbl")
+print "4. end-to-end SK_PEEK, arena loops & cap 1 ok"
 
 print "done"

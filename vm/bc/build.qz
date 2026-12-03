@@ -1154,7 +1154,7 @@ c.unit bc_build = do
 
   export fun asm_register_proto(p: ptr Proto): ptr Proto =
     add_proto p
-    bc_verify_proto(p, P.nglobals)
+    if p.arena_id == i32 0 then bc_verify_proto(p, P.nglobals) end
     if p.mutates_upv != u8 0 then P.upv_immutable = u8 0 end
     p.shape_pure = u8 0
     if p.closure == null then p.closure = closure_new p end

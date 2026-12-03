@@ -1836,6 +1836,25 @@ static void emit_stmt(QParseCtx *c, int32_t id) {
         asm_fn_op_raw(fid, BC_POP_L, (int32_t)res, line);
         return;
       }
+      bool cond_9 = strcmp(op + 1, "atch") == 0;
+      if (cond_9) {
+        if (k != (int32_t)2) {
+          asm_die("patch stub");
+        }
+        QParseCtx *cp_2 = c;
+        int32_t iv_2 = a1;
+        if ((iv_2 < (int32_t)0) || (cp_2->nodes.data[iv_2].k != QN_ATOM)) {
+          asm_die("expected %s", "stub");
+        }
+        char *sv = cp_2->nodes.data[iv_2].s;
+        char *e = NULL;
+        long v = strtol(sv, &e, 0);
+        if ((e[0] != (char)0) || (sv[0] == (char)0)) {
+          asm_die("expected integer, got '%s'", sv);
+        }
+        asm_fn_op_raw(fid, BC_PATCH, (int32_t)v, line);
+        return;
+      }
       break;
     }
     case 100: {
@@ -11080,6 +11099,10 @@ void asm_dump(Program *prog, FILE *out) {
         }
         case BC_HOLE: {
           fprintf(out, "    hole %d\n", (int)ins.a);
+          break;
+        }
+        case BC_PATCH: {
+          fprintf(out, "    patch %d\n", (int)ins.a);
           break;
         }
         case BC_SCOPE_ENTER: {

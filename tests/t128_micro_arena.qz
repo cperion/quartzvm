@@ -1,0 +1,200 @@
+-- t128_micro_arena.qz — Appendable @micro bytecode arenas & in-place BC_PATCH
+-- Tests:
+--   1. Lazy entry (BC_PATCH at PC 0) + arity-1 on_patch (zero-alloc)
+--   2. Multi-block lazy loop with unboxed int/dbl arithmetic & cross-slice jmp_pc
+--   3. Peeking (arity-2 on_patch(sid, peek)) specializing on runtime values
+--   4. Locals (LDL_R/STL_R) surviving across BC_PATCH edges (>8 guest state slots)
+--   5. GC allocation inside on_patch while live heap objects sit in caller regs & locals
+--   6. Lazily-patched grow.f64 loop (vectorizable by host AVX2+FMA vectorizer!)
+
+let M = @micro
+
+fun assert_eq(a, b, msg) =
+  if a != b then @.error ("FAIL " .. msg .. ": got " .. str a .. ", expected " .. str b) end
+end
+
+-- ── Test 1 & 2: Lazy entry + multi-block loop sum_{k=1..n} (k * scale) ──────
+-- r0 = n, r1 = scale, r2 = acc, r3 = k
+var t1_patches = 0
+var t1_hdr_pc  = -1
+var t1_a       = -1
+
+fun t1_on_patch sid =
+  t1_patches = t1_patches + 1
+  if sid == 0 then
+    -- Entry block: acc = 0, k = 1, patch -> loop header (sid 1)
+    M.opr(t1_a, M.MOVI_R, 2, 0)
+    M.opr(t1_a, M.MOVI_R, 3, 1)
+    M.patch(t1_a, 1)
+    M.commit t1_a
+  else if sid == 1 then
+    -- Loop header: if k > n goto exit (sid 3), else goto body (sid 2)
+    let l_exit = M.label t1_a
+    M.opr(t1_a, M.PUSH_R, 0, 0)    -- n
+    M.opr(t1_a, M.PUSH_R, 3, 0)    -- k
+    M.op(t1_a, M.LT_S, 0)          -- n < k  <=>  k > n
+    M.jmp(t1_a, M.JT, l_exit)
+    M.patch(t1_a, 2)
+    M.bind(t1_a, l_exit)
+    M.patch(t1_a, 3)
+    t1_hdr_pc = M.commit(t1_a, true)
+    t1_hdr_pc
+  else if sid == 2 then
+    -- Loop body: acc = acc + k * scale; k = k + 1; jmp_pc -> t1_hdr_pc
+    M.opr(t1_a, M.PUSH_R, 2, 0)
+    M.opr(t1_a, M.PUSH_R, 3, 0)
+    M.opr(t1_a, M.PUSH_R, 1, 0)
+    M.op(t1_a, M.MUL_S, 0)
+    M.op(t1_a, M.ADD_S, 0)
+    M.opr(t1_a, M.POP_R, 2, 0)
+    M.opr(t1_a, M.INC_R, 3, 0)
+    M.jmp_pc(t1_a, M.JMP, t1_hdr_pc)
+    M.commit t1_a
+  else
+    -- Exit block: r0 = acc; ret
+    M.opr(t1_a, M.PUSH_R, 2, 0)
+    M.opr(t1_a, M.POP_R, 0, 0)
+    M.op(t1_a, M.RET, 0)
+    M.commit t1_a
+  end end end
+end
+
+t1_a = M.arena("t1_sum", 4, 0, t1_on_patch)
+M.patch(t1_a, 0)
+assert_eq(M.commit t1_a, 0, "t1 entry pc 0")
+let t1_fn = M.closure t1_a
+
+-- First call resolves sid 0 -> 1 -> 2 -> 3 (4 patches)
+assert_eq(t1_fn(100, 3, 0, 0), 15150, "t1 first call int")
+assert_eq(t1_patches, 4, "t1 exact patch count")
+-- Subsequent calls hit patched jumps directly (0 extra patches!)
+assert_eq(t1_fn(1000, 2, 0, 0), 1001000, "t1 second call int")
+assert_eq(t1_fn(10, 2.5, 0, 0), 137.5, "t1 dbl scale call")
+assert_eq(t1_fn(0, 7, 0, 0), 0, "t1 zero-iter call")
+assert_eq(t1_patches, 4, "t1 still 4 patches after warm calls")
+
+-- ── Test 3: Peeking (arity-2 on_patch(sid, peek)) ───────────────────────────
+var t3_seen_tag = ""
+var t3_a = -1
+fun t3_on_patch(sid, peek) =
+  let v = peek[0]
+  if v is int then
+    t3_seen_tag = "int:" .. str v
+    M.opr(t3_a, M.ADD_RI, 0, 10)
+    M.op(t3_a, M.RET, 0)
+    M.commit t3_a
+  else
+    t3_seen_tag = "other"
+    M.op(t3_a, M.RET, 0)
+    M.commit t3_a
+  end
+end
+t3_a = M.arena("t3_peek", 1, 0, t3_on_patch)
+M.patch(t3_a, 0)
+M.commit t3_a
+let t3_fn = M.closure t3_a
+assert_eq(t3_fn 32, 42, "t3 peek first call")
+assert_eq(t3_seen_tag, "int:32", "t3 observed peek[0]")
+assert_eq(t3_fn 100, 110, "t3 warm call")
+
+-- ── Test 4 & 5: Locals (>8 state) + GC pressure inside on_patch ─────────────
+-- r0 = tbl1, r1 = tbl2, r2 = n; locals 0..11 hold heap tables & ints across BC_PATCH!
+var t4_a = -1
+let sym_x = M.sym "x"
+fun t4_on_patch(sid, peek) =
+  -- Allocate plenty of garbage inside on_patch to exercise GcRoots pinning!
+  let junk = grow ()
+  var i = 0
+  for i < 400:
+    junk:push [ a = i, b = "str_" .. str i ]
+    i = i + 1
+  end
+  if sid == 0 then
+    -- Save r0 into local 0, r1 into local 9, r2 into local 10, then patch -> sid 1
+    M.opr(t4_a, M.STL_R, 0, 0)
+    M.opr(t4_a, M.STL_R, 1, 9)
+    M.opr(t4_a, M.STL_R, 2, 10)
+    M.patch(t4_a, 1)
+    M.commit t4_a
+  else
+    -- Reload local 0 (.x) + local 9 (.x) + local 10 + r2
+    M.opr(t4_a, M.LDL_R, 3, 0)
+    M.opr(t4_a, M.PUSH_R, 3, 0)
+    M.op(t4_a, M.GETF, sym_x)
+    M.opr(t4_a, M.LDL_R, 4, 9)
+    M.opr(t4_a, M.PUSH_R, 4, 0)
+    M.op(t4_a, M.GETF, sym_x)
+    M.op(t4_a, M.ADD_S, 0)
+    M.opr(t4_a, M.LDL_R, 5, 10)
+    M.opr(t4_a, M.PUSH_R, 5, 0)
+    M.op(t4_a, M.ADD_S, 0)
+    M.opr(t4_a, M.PUSH_R, 2, 0)
+    M.op(t4_a, M.ADD_S, 0)
+    M.opr(t4_a, M.POP_R, 0, 0)
+    M.op(t4_a, M.RET, 0)
+    M.commit t4_a
+  end
+end
+t4_a = M.arena("t4_locals_gc", 3, 12, t4_on_patch)
+M.patch(t4_a, 0)
+M.commit t4_a
+let t4_fn = M.closure t4_a
+assert_eq(t4_fn([ x = 100 ], [ x = 23 ], 5), 133, "t4 locals + GC across patch")
+assert_eq(t4_fn([ x = 7 ],   [ x = 8 ],  1), 17,  "t4 warm call")
+
+-- ── Test 6: Lazily-patched grow.f64 reduction loop (AVX2 vectorizable!) ─────
+-- r0 = arr (grow.f64), r1 = n (int), r2 = i (int), r3 = acc (dbl)
+var t6_a = -1
+var t6_hdr = -1
+fun t6_on_patch sid =
+  if sid == 0 then
+    let k0 = M.const(t6_a, 0.0)
+    M.opr(t6_a, M.MOVI_R, 2, 0)
+    M.opr(t6_a, M.MOVK_R, 3, k0)
+    M.patch(t6_a, 1)
+    M.commit t6_a
+  else if sid == 1 then
+    let l_done = M.label t6_a
+    M.opr(t6_a, M.PUSH_R, 2, 0)
+    M.opr(t6_a, M.PUSH_R, 1, 0)
+    M.op(t6_a, M.GE_S, 0)
+    M.jmp(t6_a, M.JT, l_done)
+    -- body inline in header slice so back-edge closes on t6_hdr:
+    M.opr(t6_a, M.PUSH_R, 3, 0)
+    M.opr(t6_a, M.PUSH_R, 0, 0)
+    M.opr(t6_a, M.PUSH_R, 2, 0)
+    M.op(t6_a, M.GETI, 0)
+    M.op(t6_a, M.ADD_S, 0)
+    M.opr(t6_a, M.POP_R, 3, 0)
+    M.opr(t6_a, M.INC_R, 2, 0)
+    M.patch(t6_a, 2)
+    M.bind(t6_a, l_done)
+    M.patch(t6_a, 3)
+    t6_hdr = M.commit(t6_a, true)
+    t6_hdr
+  else if sid == 2 then
+    -- Back-edge patch resolves straight to t6_hdr!
+    t6_hdr
+  else
+    M.opr(t6_a, M.PUSH_R, 3, 0)
+    M.opr(t6_a, M.POP_R, 0, 0)
+    M.op(t6_a, M.RET, 0)
+    M.commit t6_a
+  end end end
+end
+t6_a = M.arena("t6_f64_sum", 4, 0, t6_on_patch)
+M.patch(t6_a, 0)
+M.commit t6_a
+let t6_fn = M.closure t6_a
+
+let arr = grow.f64 0
+var idx = 0
+for idx < 256:
+  arr:push (dbl idx + 0.5)
+  idx = idx + 1
+end
+-- sum_{i=0..255} (i + 0.5) = 255*256/2 + 128 = 32640 + 128 = 32768.0
+assert_eq(t6_fn(arr, 256, 0, 0.0), 32768.0, "t6 f64 sum first call")
+assert_eq(t6_fn(arr, 256, 0, 0.0), 32768.0, "t6 f64 sum second call (warm/vec)")
+
+print "t128_micro_arena OK"

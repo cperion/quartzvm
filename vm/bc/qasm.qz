@@ -988,6 +988,7 @@ c.unit bc_qasm = do
     end
     add_u_arg "upv.get" BC_GETU "index"; add_u_arg "upv.set.s" BC_SETU "index"
     add_u_arg "hole" BC_HOLE "kind"
+    add_u_arg "patch" BC_PATCH "stub"
     add_rule "upv.set" (fun () do
       if k != i32 4 then asm_die "upv.set clo idx val" end
       let idx = i32 (parse_int (q_need_atom(c, a2, "index")))
@@ -1616,6 +1617,7 @@ c.unit bc_qasm = do
         case(BC_NEWOBJ_S)   do fprintf(out, "    obj.new.s%d ()\n", int (ins.a)) end
         case(BC_NEWGROW_S)  do fprintf(out, "    grow.new.s%d %s\n", int (ins.a & i32 1), gk_names[select((ins.a >> 1) < i32 5, ins.a >> 1, 0)]) end
         case(BC_HOLE)       do fprintf(out, "    hole %d\n", int (ins.a)) end
+        case(BC_PATCH)      do fprintf(out, "    patch %d\n", int (ins.a)) end
         case(BC_SCOPE_ENTER) do fprintf(out, "    scope.enter.s%d %d\n", int (ins.a & i32 1), int (ins.a >> 1)) end
         case(BC_SCOPE_EXIT)  do fprintf(out, "    scope.exit.s%d %d\n", int (ins.a & i32 1), int (ins.a >> 1)) end
         case(BC_GETF)       do fprintf(out, "    obj.get.s sym.%s\n", sym_name (u32 (ins.a))) end

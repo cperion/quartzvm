@@ -16,10 +16,29 @@
 
 import lbbv.lbbv
 
-let SHOW = @.args.len >= 1 and @.args[0] == "show"
-let spec = lbbv.kit.spec
-let Flow = lbbv.tree.Flow
-let Cond = lbbv.tree.Cond
+let SHOW    = @.args.len >= 1 and @.args[0] == "show"
+let spec    = lbbv.kit.spec
+let Flow    = lbbv.tree.Flow
+let Cond    = lbbv.tree.Cond
+let stencil = lbbv.stencil
+let effect  = lbbv.effect
+
+let st_neg     = stencil fun a do -a end
+let st_add     = stencil fun (a, b) do a + b end
+let st_cat     = stencil fun (a, b) do a .. b end
+let st_dyn_add = stencil fun (a, b) do if (a is str) or (b is str) then str a .. str b else a + b end end
+let st_sub     = stencil fun (a, b) do a - b end
+let st_mul     = stencil fun (a, b) do a * b end
+let st_div     = stencil fun (a, b) do a / b end
+let st_mod     = stencil fun (a, b) do a % b end
+let st_eq      = stencil fun (a, b) do a == b end
+let st_ne      = stencil fun (a, b) do a != b end
+let st_lt      = stencil fun (a, b) do a < b end
+let st_le      = stencil fun (a, b) do a <= b end
+let st_gt      = stencil fun (a, b) do a > b end
+let st_ge      = stencil fun (a, b) do a >= b end
+let ef_get     = effect fun (arr, i) do arr[i] end
+let ef_set     = effect fun (arr, i, v) do arr[i] = v; nil end
 
 fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
 
@@ -230,7 +249,7 @@ fun compile_program(params: grow, src: str) =
   let NEXT  = [ next = true ]            -- what a statement returns when the program goes on
   let cache = grow ()                    -- compiled statements, in source order
   let pulled = [ pos = 0 ]
-  let stats = [ stmts = 0, versions = 0, self_loops = 0, fused = 0, max_nreg = 0 ]
+  let stats = [ stmts = 0, versions = 0, self_loops = 0, stamps = 0, max_nreg = 0 ]
 
   fun slot_of(nm: str): int =
     var k = fslot[nm]
@@ -271,20 +290,23 @@ fun compile_program(params: grow, src: str) =
       let lt = spec.tag_of a
       let rt = spec.tag_of b
       if op == "+" then
-        if lt == "str" or rt == "str" then return a .. b end
-        if spec.is_num lt and spec.is_num rt then return a + b end
-        return ((w.host) dyn_add)(a, b)
+        if lt == "str" or rt == "str" then return (w.as_tag)("str", st_cat(a, b)) end
+        if spec.is_num lt and spec.is_num rt then
+          let rt_n = if lt == "dbl" or rt == "dbl" then "dbl" else "int" end
+          return (w.as_tag)(rt_n, st_add(a, b))
+        end
+        return st_dyn_add(a, b)
       end
-      if op == "-" then return a - b end
-      if op == "*" then return a * b end
-      if op == "/" then return a / b end
-      if op == "%" then return a % b end
-      if op == "==" then return a == b end
-      if op == "!=" then return a != b end
-      if op == "<" then return a < b end
-      if op == "<=" then return a <= b end
-      if op == ">" then return a > b end
-      a >= b
+      if op == "-" then return st_sub(a, b) end
+      if op == "*" then return st_mul(a, b) end
+      if op == "/" then return st_div(a, b) end
+      if op == "%" then return st_mod(a, b) end
+      if op == "==" then return st_eq(a, b) end
+      if op == "!=" then return st_ne(a, b) end
+      if op == "<" then return st_lt(a, b) end
+      if op == "<=" then return st_le(a, b) end
+      if op == ">" then return st_gt(a, b) end
+      st_ge(a, b)
     end
     emit_e = fun (w, rg: int, e: Expr) do
       e def
@@ -293,22 +315,21 @@ fun compile_program(params: grow, src: str) =
         fun Var nm = (w.reg) (reg_of(rg, nm))
         fun Neg x =
           refine_e(w, rg, x, spec.NUM)
-          -(emit_e(w, rg, x))
+          st_neg (emit_e(w, rg, x))
         end
         fun Bin(op, l, r) = emit_bin(w, rg, op, l, r)
       end
     end
 
-    -- Move from region `a`'s registers to region `b`'s: variables leaving are stored to the frame, the
-    -- rest are snapshot first (a parallel move), then placed; unused registers become the constant 0.
-    -- Entering a loop (`widen`), a constant the loop assigns becomes a value of its type, so the first
-    -- iteration and the back-edge agree and the loop settles into one version.
     fun remap(w, a: int, b: int, widen: bool) =
       let ra = regions[a]
       let rb = regions[b]
-      let hf = (w.host) frame
       for nm in ra.vars do
-        if rb.reg[nm] == nil then hf[fslot[nm]] = (w.reg) (ra.reg[nm]) end
+        let a_r = ra.reg[nm]
+        let b_r = rb.reg[nm]
+        if b_r == nil or b_r != a_r then
+          (w.exec) (ef_set(frame, fslot[nm], (w.reg) a_r))
+        end
       end
       let src_v = grow ()
       let src_t = grow ()
@@ -321,12 +342,12 @@ fun compile_program(params: grow, src: str) =
           src_k[r] = 1
           src_v:push ((w.value) a_r)
           src_t:push nil
-        else if a_r != nil then
+        else if a_r != nil and a_r == r then
           src_v:push ((w.reg) a_r)
           src_t:push ((w.tag) a_r)
         else
-          src_v:push (hf[fslot[nm]])
-          src_t:push nil
+          src_v:push (ef_get(frame, fslot[nm]))
+          src_t:push (if a_r != nil then (w.tag) a_r else nil end)
         end end
         r = r + 1
       end
@@ -336,7 +357,10 @@ fun compile_program(params: grow, src: str) =
         else if src_k[r] == 1 then
           let v = src_v[r]
           let t = spec.tag_of v
-          if widen and rb.assigned[rb.vars[r]] != nil and t != nil then (w.set_as)(r, t, (w.sym) v)
+          if widen and rb.assigned[rb.vars[r]] != nil and t != nil then
+            (w.set_const)(r, v)
+            (w.clear) r
+            (w.set_tag)(r, t)
           else (w.set_const)(r, v) end
         else if src_t[r] != nil then (w.set_as)(r, src_t[r], src_v[r])
         else (w.set)(r, src_v[r]) end end end
@@ -356,10 +380,9 @@ fun compile_program(params: grow, src: str) =
       end
       fun emit_ret(w, p) = emit_e(w, p.rg, p.e)
       fun on_halt w =
-        let hf = (w.host) frame
         let r0 = regions[0]
-        for nm in r0.vars do hf[fslot[nm]] = (w.reg) (r0.reg[nm]) end
-        (w.host) NEXT
+        for nm in r0.vars do (w.exec) (ef_set(frame, fslot[nm], (w.reg) (r0.reg[nm]))) end
+        NEXT
       end
     end)
     stats.stmts = stats.stmts + 1
@@ -415,11 +438,11 @@ fun compile_program(params: grow, src: str) =
   fun collect_stats () =
     stats.versions = 0
     stats.self_loops = 0
-    stats.fused = 0
+    stats.stamps = 0
     for s in cache do
       stats.versions = stats.versions + s.c.stats.versions
       stats.self_loops = stats.self_loops + s.c.stats.self_loops
-      stats.fused = stats.fused + s.c.stats.fused
+      stats.stamps = stats.stamps + s.c.stats.stamps
     end
     stats
   end

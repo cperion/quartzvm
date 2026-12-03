@@ -1848,8 +1848,8 @@ fun lbbv_object_module () =
     ClassMeta [ _meta = inst_meta, _fields = fnames ]
   end
 
-  -- ── 7. Policy Vocabulary (`cap`, `fuse`, `nofuse`, `batch`, `plan_cap`) ───
-  let DEFAULT_CFG = [ cap = 128, fuse = 16, batch = 32, plan_cap = 64 ]
+  -- ── 7. Policy Vocabulary (`cap`, `batch`, `plan_cap`) ─────────────────────
+  let DEFAULT_CFG = [ cap = 128, batch = 32, plan_cap = 64 ]
 
   fun make_object_word cfg =
     meta ObjectWord = def
@@ -1867,8 +1867,6 @@ fun lbbv_object_module () =
         if n < 1 then @.error "lbbv.object.cap: at least 1 version per pc" end
         body (policy_vocab [ ..cfg, cap = n ])
       end
-      fuse     = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
-      nofuse   = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
       batch    = fun (n: int) body do
         if n < 1 then @.error "lbbv.object.batch: at least 1 op per batch" end
         body (policy_vocab [ ..cfg, batch = n ])
@@ -1890,8 +1888,6 @@ fun lbbv_object_module () =
     ObjectEntry [
       ..TopDsl,
       cap       = pv.cap,
-      fuse      = pv.fuse,
-      nofuse    = pv.nofuse,
       batch     = pv.batch,
       plan_cap  = pv.plan_cap,
       define    = pv.define,

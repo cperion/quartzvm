@@ -9,10 +9,10 @@
 --       - DUP, DROP, SWAP, OVER, ROT, -ROT, NIP, TUCK, 2DUP, 2DROP, 2SWAP, 2OVER, >R, R>, R@
 --         are pure compile-time SSA register renamings (`move`/`swap`) — ZERO emitted instructions!
 --       - Dead cache slots are canonicalized to constant `0` so loop back-edges always converge
---         to self-tail-calls (`blk(...)`) even after `cap` fallback.
+--         to direct arena backward jumps (`BC_JMP`) even after `cap` fallback.
 --   * Constant folding, algebraic/bit-shift strength reduction (`2 mod 0=` -> `(x & 1) == 0`,
---     even `2 /` -> `x >> 1`, power-of-2 multiply -> `<<`), comparison+branch fusion, and
---     short pure IF..ELSE..THEN diamond fusion keep hot inner loops as single self-tail-calls.
+--     even `2 /` -> `x >> 1`, power-of-2 multiply -> `<<`), and comparison+branch fusion keep
+--     hot inner loops as tight native bytecode loops in `@micro.arena`.
 --   * Non-recursive colon words inline cleanly (including early `exit`); recursive words
 --     (`recurse` / self-call) compile to native-stack LBBV sub-functions.
 --   * Includes `variable`, `constant`, `create`/`allot`/`here`/`cells`/`cell+`/`@`/`!`/`+!`/`c@`/`c!`,
@@ -24,8 +24,8 @@
 --   let f = forth_jit.compile ": sq dup * ; sq"
 --   f.call1 12           -- => 144
 --   f.run [12]           -- => 144 (arbitrary input stack)
---   f.stats              -- LBBV stats (versions, self_loops, fused, bytes, ...)
---   f.show ()            -- inspect generated Quartz versions
+--   f.stats              -- LBBV stats (versions, stamps, patches, linked, self_loops, ...)
+--   f.show ()            -- inspect compiled arena versions
 
 import lib.lbbv
 
@@ -787,7 +787,10 @@ fun forth_jit_module () =
     if ds.len > 0 then ds[ds.len - 1] else 0 end
   end
 
-  -- ── 4. Pure Symbolic Diamond Evaluator (IF..ELSE..THEN fusion) ─────────────
+  -- ── 4. AOT Plain-Quartz Bytecode Stencils (compiled ONCE at module load) ───
+  let stencil = lbbv.stencil
+  let effect  = lbbv.effect
+
   fun pow2_shift k =
     if k <= 0 or (k & (k - 1)) != 0 then return nil end
     var s = 0
@@ -799,232 +802,77 @@ fun forth_jit_module () =
     s
   end
 
-  -- Try simulating `ops[from .. to_excl - 1]` purely symbolically over a copy of the cache.
-  -- Returns `[ dc, rc, de, re ]` or nil if impure / overflows / traps.
-  fun sim_pure_arm(ops, from, to_excl, dc0, rc0, d0, r0, nonneg_set, is_sym, same_sym, sym_code, s_int) =
-    var dc = dc0
-    var rc = rc0
-    let de = grow.val N_DS
-    var j = 0
-    for j < N_DS:
-      de[j] = d0[j]
-      j = j + 1
-    end
-    let re = grow.val N_RS
-    j = 0
-    for j < N_RS:
-      re[j] = r0[j]
-      j = j + 1
-    end
+  let st_add      = stencil fun (a, b) do a + b end
+  let st_sub      = stencil fun (a, b) do a - b end
+  let st_mul      = stencil fun (a, b) do a * b end
+  let st_div      = stencil fun (a, b) do int (a / b) end
+  let st_mod      = stencil fun (a, b) do a % b end
+  let st_neg      = stencil fun a do -a end
+  let st_abs      = stencil fun a do if a < 0 then -a else a end end
+  let st_min      = stencil fun (a, b) do if a < b then a else b end end
+  let st_max      = stencil fun (a, b) do if a > b then a else b end end
+  let st_inc      = stencil fun a do a + 1 end
+  let st_dec      = stencil fun a do a - 1 end
+  let st_twomul   = stencil fun a do a << 1 end
+  let st_twodiv   = stencil fun a do if a < 0 then (a >> 1) | (1 << 31) else a >> 1 end end
+  let st_band     = stencil fun (a, b) do a & b end
+  let st_bor      = stencil fun (a, b) do a | b end
+  let st_bxor     = stencil fun (a, b) do a ^ b end
+  let st_bnot     = stencil fun a do ~a end
+  let st_shl      = stencil fun (a, b) do a << b end
+  let st_shr      = stencil fun (a, b) do a >> b end
+  let st_odd      = stencil fun a do (a & 1) != 0 end
+  let st_eq       = stencil fun (a, b) do a == b end
+  let st_ne       = stencil fun (a, b) do a != b end
+  let st_lt       = stencil fun (a, b) do a < b end
+  let st_gt       = stencil fun (a, b) do a > b end
+  let st_le       = stencil fun (a, b) do a <= b end
+  let st_ge       = stencil fun (a, b) do a >= b end
+  let st_zeq      = stencil fun a do a == 0 end
+  let st_zne      = stencil fun a do a != 0 end
+  let st_zlt      = stencil fun a do a < 0 end
+  let st_zgt      = stencil fun a do a > 0 end
+  let st_zle      = stencil fun a do a <= 0 end
+  let st_zge      = stencil fun a do a >= 0 end
+  let st_feq      = stencil fun (a, b) do if a == b then -1 else 0 end end
+  let st_fne      = stencil fun (a, b) do if a != b then -1 else 0 end end
+  let st_flt      = stencil fun (a, b) do if a < b then -1 else 0 end end
+  let st_fgt      = stencil fun (a, b) do if a > b then -1 else 0 end end
+  let st_fle      = stencil fun (a, b) do if a <= b then -1 else 0 end end
+  let st_fge      = stencil fun (a, b) do if a >= b then -1 else 0 end end
+  let st_fzeq     = stencil fun a do if a == 0 then -1 else 0 end end
+  let st_fzne     = stencil fun a do if a != 0 then -1 else 0 end end
+  let st_fzlt     = stencil fun a do if a < 0 then -1 else 0 end end
+  let st_fzgt     = stencil fun a do if a > 0 then -1 else 0 end end
+  let st_pl_cond  = stencil fun (step, idx, lim) do if step >= 0 then idx < lim else idx >= lim end end
 
-    fun is_known x = not (is_sym x)
-    fun sim_push v =
-      if dc >= N_DS then return false end
-      de[dc] = v
-      dc = dc + 1
-      true
-    end
+  let ef_gpop       = effect fun g do g:pop () end
+  let ef_gpush      = effect fun (g, v) do g:push v; nil end
+  let ef_loopj      = effect fun (r, off) do r[r.len - off] end
+  let ef_fetch      = effect fun (mem, a) do mem[a] end
+  let ef_store      = effect fun (mem, a, v) do mem[a] = v; nil end
+  let ef_plus_store = effect fun (mem, a, d) do mem[a] = mem[a] + d; nil end
+  let ef_cfetch     = effect fun (mem, a) do mem[a] & 255 end
+  let ef_cstore     = effect fun (mem, a, v) do mem[a] = v & 255; nil end
+  let ef_halt_ds    = effect fun ds do if ds.len > 0 then ds[ds.len - 1] else 0 end end
 
-    var ip = from
-    for ip < to_excl:
-      let op = ops[ip]
-      var ok = true
-      op def
-        fun Lit k = ok = sim_push k
-        fun Dup () =
-          if dc < 1 or dc >= N_DS then ok = false
-          else ok = sim_push (de[dc - 1]) end
-        end
-        fun Drop () =
-          if dc < 1 then ok = false
-          else dc = dc - 1; de[dc] = 0 end
-        end
-        fun Swap () =
-          if dc < 2 then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            let sw = [ v = de[a] ]
-            de[a] = de[b]
-            de[b] = sw.v
-          end
-        end
-        fun Over () =
-          if dc < 2 or dc >= N_DS then ok = false
-          else ok = sim_push (de[dc - 2]) end
-        end
-        fun Nip () =
-          if dc < 2 then ok = false
-          else
-            de[dc - 2] = de[dc - 1]
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun Tuck () =
-          if dc < 2 or dc >= N_DS then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            de[dc] = de[b]
-            de[b] = de[a]
-            de[a] = de[dc]
-            dc = dc + 1
-          end
-        end
-        fun ToR () =
-          if dc < 1 or rc >= N_RS then ok = false
-          else
-            re[rc] = de[dc - 1]
-            rc = rc + 1
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun RFrom () =
-          if rc < 1 or dc >= N_DS then ok = false
-          else
-            de[dc] = re[rc - 1]
-            dc = dc + 1
-            rc = rc - 1; re[rc] = 0
-          end
-        end
-        fun RFetch () =
-          if rc < 1 or dc >= N_DS then ok = false
-          else ok = sim_push (re[rc - 1]) end
-        end
-        fun Add () =
-          if dc < 2 then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            if is_known (de[b]) and de[b] == 0 then nil
-            else if is_known (de[a]) and de[a] == 0 then de[a] = de[b]
-            else de[a] = de[a] + de[b] end end
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun Sub () =
-          if dc < 2 then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            if is_known (de[b]) and de[b] == 0 then nil
-            else if same_sym(de[a], de[b]) then de[a] = 0
-            else de[a] = de[a] - de[b] end end
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun Mul () =
-          if dc < 2 then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            if (is_known (de[b]) and de[b] == 0) or (is_known (de[a]) and de[a] == 0) then
-              de[a] = 0
-            else if is_known (de[b]) and de[b] == 1 then
-              nil
-            else if is_known (de[a]) and de[a] == 1 then
-              de[a] = de[b]
-            else if is_known (de[a]) and is_known (de[b]) then
-              de[a] = de[a] * de[b]
-            else
-              let sh = if is_known (de[b]) then pow2_shift (de[b]) else nil end
-              if sh != nil then de[a] = de[a] << sh
-              else de[a] = de[a] * de[b] end
-            end end end end
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun Div () =
-          -- Only allow division in a pure diamond arm when divisor is a known non-zero constant!
-          if dc < 2 or is_sym (de[dc - 1]) or de[dc - 1] == 0 then ok = false
-          else
-            let a = dc - 2; let kv = de[dc - 1]
-            if is_known (de[a]) then
-              de[a] = trunc_div(de[a], kv)
-            else if kv == 1 then
-              nil
-            else if kv == 2 and nonneg_set != nil and nonneg_set[sym_code (de[a])] != nil then
-              de[a] = de[a] >> 1
-            else
-              de[a] = s_int (de[a] / kv)
-            end end end
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun Mod () =
-          if dc < 2 or is_sym (de[dc - 1]) or de[dc - 1] == 0 then ok = false
-          else
-            let a = dc - 2; let kv = de[dc - 1]
-            de[a] = de[a] % kv
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun Neg () =
-          if dc < 1 then ok = false
-          else de[dc - 1] = -(de[dc - 1]) end
-        end
-        fun Inc () =
-          if dc < 1 then ok = false
-          else de[dc - 1] = de[dc - 1] + 1 end
-        end
-        fun Dec () =
-          if dc < 1 then ok = false
-          else de[dc - 1] = de[dc - 1] - 1 end
-        end
-        fun TwoMul () =
-          if dc < 1 then ok = false
-          else de[dc - 1] = de[dc - 1] << 1 end
-        end
-        fun TwoDiv () =
-          if dc < 1 then ok = false
-          else
-            let a = dc - 1
-            if is_known (de[a]) then de[a] = arith_shr1 (de[a])
-            else if nonneg_set != nil and nonneg_set[sym_code (de[a])] != nil then de[a] = de[a] >> 1
-            else ok = false end end
-          end
-        end
-        fun And () =
-          if dc < 2 then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            de[a] = de[a] & de[b]
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun Or () =
-          if dc < 2 then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            de[a] = de[a] | de[b]
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun Xor () =
-          if dc < 2 then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            de[a] = de[a] ^ de[b]
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun LShift () =
-          if dc < 2 then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            de[a] = de[a] << de[b]
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun RShift () =
-          if dc < 2 then ok = false
-          else
-            let a = dc - 2; let b = dc - 1
-            de[a] = de[a] >> de[b]
-            dc = dc - 1; de[dc] = 0
-          end
-        end
-        fun _ () = ok = false
-      end
-      if not ok then return nil end
-      ip = ip + 1
-    end
-    [ dc = dc, rc = rc, de = de, re = re ]
+  let ef_call0 = effect fun cell do (cell.f)(0, 0, 0, 0, 0, 0, 0, 0) end
+  let ef_call1 = effect fun (cell, a) do (cell.f)(a, 0, 0, 0, 0, 0, 0, 0) end
+  let ef_call2 = effect fun (cell, a, b) do (cell.f)(a, b, 0, 0, 0, 0, 0, 0) end
+  let ef_call3 = effect fun (cell, a, b, c) do (cell.f)(a, b, c, 0, 0, 0, 0, 0) end
+  let ef_call4 = effect fun (cell, a, b, c, d) do (cell.f)(a, b, c, d, 0, 0, 0, 0) end
+  let ef_call5 = effect fun (cell, a, b, c, d, e) do (cell.f)(a, b, c, d, e, 0, 0, 0) end
+  let ef_call6 = effect fun (cell, a, b, c, d, e, f) do (cell.f)(a, b, c, d, e, f, 0, 0) end
+
+  fun make_direct_call(cell, args: grow) =
+    let k = args.len
+    if k == 0 then ef_call0 cell
+    else if k == 1 then ef_call1(cell, args[0])
+    else if k == 2 then ef_call2(cell, args[0], args[1])
+    else if k == 3 then ef_call3(cell, args[0], args[1], args[2])
+    else if k == 4 then ef_call4(cell, args[0], args[1], args[2], args[3])
+    else if k == 5 then ef_call5(cell, args[0], args[1], args[2], args[3], args[4])
+    else ef_call6(cell, args[0], args[1], args[2], args[3], args[4], args[5]) end end end end end end
   end
 
   -- ── 5. LBBV Stack-Caching Compiler ─────────────────────────────────────────
@@ -1032,19 +880,12 @@ fun forth_jit_module () =
 
   fun compile_machine(cfg, ops, ds, rs, mem, word_callers, word_defs, is_direct_word, self_wid) =
     let m = lbbv.cap (cfg.cap):
-      fuse (cfg.fuse):
       machine 8:
         let raw_pc = pc
         let ip = raw_pc >> 8
         var dc = (raw_pc >> 4) & 15
         var rc = raw_pc & 15
 
-        fun val_eq(a, b) =
-          if not (is_sym a) and not (is_sym b) then a == b
-          else same_sym(a, b) end
-        end
-
-        -- Ensure at least `need` data-stack slots are in cache g0..g5 (refilling bottom from ds)
         fun ensure_d need =
           for dc < need:
             var k = dc
@@ -1052,24 +893,22 @@ fun forth_jit_module () =
               move(k, k - 1)
               k = k - 1
             end
-            set_as(0, "int", gpop (host ds))
+            set_as(0, "int", ef_gpop ds)
             dc = dc + 1
           end
         end
 
-        -- Ensure at least `need` return-stack slots are in cache g6..g7
         fun ensure_r need =
           for rc < need:
             if rc == 1 then move(RBASE + 1, RBASE) end
-            set_as(RBASE, "int", gpop (host rs))
+            set_as(RBASE, "int", ef_gpop rs)
             rc = rc + 1
           end
         end
 
-        -- Make room for `need` new data-stack pushes (spilling bottom to ds)
         fun room_d need =
           for dc + need > N_DS:
-            gpush(host ds, reg 0)
+            exec (ef_gpush(ds, reg 0))
             var k = 0
             for k < dc - 1:
               move(k, k + 1)
@@ -1080,10 +919,9 @@ fun forth_jit_module () =
           end
         end
 
-        -- Make room for `need` new return-stack pushes (spilling bottom to rs)
         fun room_r need =
           for rc + need > N_RS:
-            gpush(host rs, reg RBASE)
+            exec (ef_gpush(rs, reg RBASE))
             if rc == 2 then move(RBASE, RBASE + 1) end
             rc = rc - 1
             set_const(RBASE + rc, 0)
@@ -1112,11 +950,10 @@ fun forth_jit_module () =
           set_const(RBASE + rc, 0)
         end
 
-        -- Flush entire data stack cache to `ds` (used for general recursive calls)
         fun spill_all_d () =
           var k = 0
           for k < dc:
-            gpush(host ds, reg k)
+            exec (ef_gpush(ds, reg k))
             set_const(k, 0)
             k = k + 1
           end
@@ -1126,190 +963,9 @@ fun forth_jit_module () =
         fun next_at nip = jump (pack_pc(nip, dc, rc))
         fun step_next () = jump (pack_pc(ip + 1, dc, rc))
 
-        fun collect_nonneg () =
-          let nn = []
-          var j = 0
-          for j < dc:
-            if tag j == "nonneg" or (known j and value j >= 0) then
-              let rid = reg_id j
-              if rid != nil then nn[rid] = true end
-            end
-            j = j + 1
-          end
-          j = 0
-          for j < rc:
-            let rs_slot = RBASE + j
-            if tag rs_slot == "nonneg" or (known rs_slot and value rs_slot >= 0) then
-              let rid = reg_id rs_slot
-              if rid != nil then nn[rid] = true end
-            end
-            j = j + 1
-          end
-          nn
-        end
-
-        fun try_early_exit(cond_true, cond_end_ip, else_ip) =
-          if not is_direct_word or else_ip <= cond_end_ip or else_ip - cond_end_ip > 10 then return false end
-          let last_is_exit = ops[else_ip - 1] def
-            fun Exit () = true
-            fun _ ()    = false
-          end
-          if not last_is_exit then return false end
-
-          -- Check if the op immediately before Exit is a direct tail Call `wid`
-          var body_end = else_ip - 1
-          var tail_wid = nil
-          if body_end > cond_end_ip then
-            tail_wid = ops[body_end - 1] def
-              fun Call wid = if (word_defs[wid]).direct then wid else nil end
-              fun _ ()     = nil
-            end
-            if tail_wid != nil then body_end = body_end - 1 end
-          end
-
-          -- Snapshot cache for pure symbolic evaluation of the early-exit arm
-          let d0 = grow.val N_DS
-          var j = 0
-          for j < N_DS:
-            d0[j] = if j < dc then reg j else 0 end
-            j = j + 1
-          end
-          let r0 = grow.val N_RS
-          j = 0
-          for j < N_RS:
-            r0[j] = if j < rc then reg (RBASE + j) else 0 end
-            j = j + 1
-          end
-
-          let t_res = sim_pure_arm(ops, cond_end_ip, body_end, dc, rc, d0, r0, collect_nonneg (),
-                                   is_sym, same_sym, sym_code, int)
-          if t_res == nil then return false end
-
-          if tail_wid != nil then
-            let twdef = word_defs[tail_wid]
-            let k = twdef.in_k
-            if t_res.dc < k then return false end
-            let args = grow ()
-            var ai = 0
-            for ai < 8:
-              if ai < k then args:push (t_res.de[t_res.dc - k + ai]) else args:push 0 end
-              ai = ai + 1
-            end
-            let is_self_entry = self_wid != nil and tail_wid == self_wid and entry_pc == pack_pc(0, k, 0)
-            let callee = if is_self_entry then self_fn else (host (word_callers[tail_wid])).f end
-            ret_if(cond_true, call_fn(callee, args))
-            jump (pack_pc(else_ip, dc, rc))
-            return true
-          end
-
-          if t_res.dc < 1 then return false end
-          ret_if(cond_true, t_res.de[t_res.dc - 1])
-          jump (pack_pc(else_ip, dc, rc))
-          true
-        end
-
-        -- Try pure IF..ELSE..THEN diamond fusion for a forward `JZ(else_ip)` right after `cond_end_ip`
-        fun try_diamond(cond_true, cond_end_ip, else_ip) =
-          if try_early_exit(cond_true, cond_end_ip, else_ip) then return true end
-          if else_ip <= cond_end_ip or else_ip - cond_end_ip > 10 then return false end
-          var then_end = else_ip
-          var else_start = else_ip
-          var join_ip = else_ip
-          let last_then = ops[else_ip - 1]
-          let maybe_join = last_then def
-            fun Jmp t = t
-            fun _ ()   = nil
-          end
-          if maybe_join != nil then
-            if maybe_join < else_ip or maybe_join - else_ip > 10 then return false end
-            then_end = else_ip - 1
-            join_ip = maybe_join
-          end
-
-          -- Snapshot current cache state
-          let d0 = grow.val N_DS
-          var j = 0
-          for j < N_DS:
-            d0[j] = if j < dc then reg j else 0 end
-            j = j + 1
-          end
-          let r0 = grow.val N_RS
-          j = 0
-          for j < N_RS:
-            r0[j] = if j < rc then reg (RBASE + j) else 0 end
-            j = j + 1
-          end
-
-          let nn = collect_nonneg ()
-          let t_res = sim_pure_arm(ops, cond_end_ip, then_end, dc, rc, d0, r0, nn,
-                                   is_sym, same_sym, sym_code, int)
-          if t_res == nil then return false end
-          let e_res = sim_pure_arm(ops, else_start, join_ip, dc, rc, d0, r0, nn,
-                                   is_sym, same_sym, sym_code, int)
-          if e_res == nil then return false end
-          if t_res.dc != e_res.dc or t_res.rc != e_res.rc then return false end
-
-          let ndc = t_res.dc
-          let nrc = t_res.rc
-          let diff = [ cnt = 0, slot = -1, te = nil, ee = nil ]
-          var s = 0
-          for s < ndc:
-            if not (val_eq(t_res.de[s], e_res.de[s])) then
-              diff.cnt = diff.cnt + 1
-              diff.slot = s
-              diff.te = t_res.de[s]
-              diff.ee = e_res.de[s]
-            end
-            s = s + 1
-          end
-          s = 0
-          for s < nrc:
-            if not (val_eq(t_res.re[s], e_res.re[s])) then
-              diff.cnt = diff.cnt + 1
-              diff.slot = RBASE + s
-              diff.te = t_res.re[s]
-              diff.ee = e_res.re[s]
-            end
-            s = s + 1
-          end
-          if diff.cnt > 1 then return false end
-
-          -- Apply all unchanged/identical slots first, then emit single SSA `if` for the differing slot
-          s = 0
-          for s < ndc:
-            if s != diff.slot and not (val_eq(t_res.de[s], d0[s])) then
-              set_as(s, "int", t_res.de[s])
-            end
-            s = s + 1
-          end
-          for s < N_DS:
-            set_const(s, 0)
-            s = s + 1
-          end
-          s = 0
-          for s < nrc:
-            let rs_slot = RBASE + s
-            if rs_slot != diff.slot and not (val_eq(t_res.re[s], r0[s])) then
-              set_as(rs_slot, "int", t_res.re[s])
-            end
-            s = s + 1
-          end
-          for s < N_RS:
-            set_const(RBASE + s, 0)
-            s = s + 1
-          end
-          if diff.cnt == 1 then
-            set_as(diff.slot, "int", if cond_true then diff.te else diff.ee end)
-          end
-          dc = ndc
-          rc = nrc
-          jump (pack_pc(join_ip, dc, rc))
-          true
-        end
-
         var handled = false
 
-        -- ── Peephole 1: `2 mod 0= JZ(t)` -> `(x & 1) == 0` with evenness tag ─
+        -- ── Peephole 1: `2 mod 0= JZ(t)` -> `(x & 1) != 0` ────────────────
         if ip + 3 < ops.len then
           let is_2mod_zeq_jz = ops[ip] def
             fun Lit k = k == 2
@@ -1329,10 +985,8 @@ fun forth_jit_module () =
               else
                 let vx = reg top
                 pop_d_dead ()
-                if not (try_diamond((vx & 1) == 0, ip + 4, jz_t)) then
-                  branch((vx & 1) != 0, pack_pc(jz_t, dc, rc))
-                  next_at (ip + 4)
-                end
+                branch(st_odd vx, pack_pc(jz_t, dc, rc))
+                next_at (ip + 4)
               end
               handled = true
             end
@@ -1350,87 +1004,46 @@ fun forth_jit_module () =
             let is_jz = br_kind.is_jz
             let tgt = br_kind.target
 
-            -- Binary comparison + JZ/JNZ
             let bin_cmp = ops[ip] def
-              fun Eq () = [ op = "==", fn = (fun (a, b) do a == b end), inv_fn = (fun (a, b) do a != b end) ]
-              fun Ne () = [ op = "!=", fn = (fun (a, b) do a != b end), inv_fn = (fun (a, b) do a == b end) ]
-              fun Lt () = [ op = "<",  fn = (fun (a, b) do a < b end),  inv_fn = (fun (a, b) do a >= b end) ]
-              fun Gt () = [ op = ">",  fn = (fun (a, b) do a > b end),  inv_fn = (fun (a, b) do a <= b end) ]
-              fun Le () = [ op = "<=", fn = (fun (a, b) do a <= b end), inv_fn = (fun (a, b) do a > b end) ]
-              fun Ge () = [ op = ">=", fn = (fun (a, b) do a >= b end), inv_fn = (fun (a, b) do a < b end) ]
+              fun Eq () = [ fn = st_eq, inv_fn = st_ne ]
+              fun Ne () = [ fn = st_ne, inv_fn = st_eq ]
+              fun Lt () = [ fn = st_lt, inv_fn = st_ge ]
+              fun Gt () = [ fn = st_gt, inv_fn = st_le ]
+              fun Le () = [ fn = st_le, inv_fn = st_gt ]
+              fun Ge () = [ fn = st_ge, inv_fn = st_lt ]
               fun _ ()  = nil
             end
             if bin_cmp != nil then
               ensure_d 2
               let a = dc - 2; let b = dc - 1
-              if known a and known b then
-                let res = bin_cmp.fn(value a, value b)
-                pop_d_dead (); pop_d_dead ()
-                let take = if is_jz then not res else res end
-                next_at (if take then tgt else ip + 2 end)
+              let va = reg a; let vb = reg b
+              pop_d_dead (); pop_d_dead ()
+              if is_jz then
+                branch((bin_cmp.inv_fn)(va, vb), pack_pc(tgt, dc, rc))
               else
-                let va = reg a; let vb = reg b
-                let va_id = reg_id a
-                let b_known = known b
-                let b_val = if b_known then value b else 0 end
-                let proves_nn = is_jz and b_known and ((bin_cmp.op == ">" and b_val >= -1) or (bin_cmp.op == ">=" and b_val >= 0))
-                pop_d_dead (); pop_d_dead ()
-                if is_jz then
-                  if not (try_diamond(bin_cmp.fn(va, vb), ip + 2, tgt)) then
-                    branch(bin_cmp.inv_fn(va, vb), pack_pc(tgt, dc, rc))
-                    if proves_nn and va_id != nil then
-                      var k = 0
-                      for k < dc:
-                        if reg_id k == va_id then set_tag(k, "nonneg") end
-                        k = k + 1
-                      end
-                    end
-                    next_at (ip + 2)
-                  end
-                else
-                  branch(bin_cmp.fn(va, vb), pack_pc(tgt, dc, rc))
-                  next_at (ip + 2)
-                end
+                branch((bin_cmp.fn)(va, vb), pack_pc(tgt, dc, rc))
               end
+              next_at (ip + 2)
               handled = true
             else
-              -- Unary zero-comparison + JZ/JNZ
               let un_cmp = ops[ip] def
-                fun ZEq () = [ op = "==", fn = (fun a do a == 0 end), inv_fn = (fun a do a != 0 end) ]
-                fun ZNe () = [ op = "!=", fn = (fun a do a != 0 end), inv_fn = (fun a do a == 0 end) ]
-                fun ZLt () = [ op = "<",  fn = (fun a do a < 0 end),  inv_fn = (fun a do a >= 0 end) ]
-                fun ZGt () = [ op = ">",  fn = (fun a do a > 0 end),  inv_fn = (fun a do a <= 0 end) ]
+                fun ZEq () = [ fn = st_zeq, inv_fn = st_zne ]
+                fun ZNe () = [ fn = st_zne, inv_fn = st_zeq ]
+                fun ZLt () = [ fn = st_zlt, inv_fn = st_zge ]
+                fun ZGt () = [ fn = st_zgt, inv_fn = st_zle ]
                 fun _ ()   = nil
               end
               if un_cmp != nil then
                 ensure_d 1
                 let a = dc - 1
-                if known a then
-                  let res = un_cmp.fn (value a)
-                  pop_d_dead ()
-                  let take = if is_jz then not res else res end
-                  next_at (if take then tgt else ip + 2 end)
+                let va = reg a
+                pop_d_dead ()
+                if is_jz then
+                  branch((un_cmp.inv_fn) va, pack_pc(tgt, dc, rc))
                 else
-                  let va = reg a
-                  let va_id = reg_id a
-                  pop_d_dead ()
-                  if is_jz then
-                    if not (try_diamond(un_cmp.fn va, ip + 2, tgt)) then
-                      branch(un_cmp.inv_fn va, pack_pc(tgt, dc, rc))
-                      if un_cmp.op == ">" and va_id != nil then
-                        var k = 0
-                        for k < dc:
-                          if reg_id k == va_id then set_tag(k, "nonneg") end
-                          k = k + 1
-                        end
-                      end
-                      next_at (ip + 2)
-                    end
-                  else
-                    branch(un_cmp.fn va, pack_pc(tgt, dc, rc))
-                    next_at (ip + 2)
-                  end
+                  branch((un_cmp.fn) va, pack_pc(tgt, dc, rc))
                 end
+                next_at (ip + 2)
                 handled = true
               end
             end
@@ -1445,7 +1058,6 @@ fun forth_jit_module () =
               step_next ()
             end
 
-            -- Stack shuffles: ZERO emitted code when operands are in cache!
             fun Dup () =
               ensure_d 1
               room_d 1
@@ -1455,7 +1067,7 @@ fun forth_jit_module () =
             end
             fun Drop () =
               if dc > 0 then pop_d_dead ()
-              else gpop (host ds) end
+              else exec (ef_gpop ds) end
               step_next ()
             end
             fun Swap () =
@@ -1472,14 +1084,12 @@ fun forth_jit_module () =
             end
             fun Rot () =
               ensure_d 3
-              -- a b c -> b c a
               swap(dc - 3, dc - 2)
               swap(dc - 2, dc - 1)
               step_next ()
             end
             fun MRot () =
               ensure_d 3
-              -- a b c -> c a b
               swap(dc - 2, dc - 1)
               swap(dc - 3, dc - 2)
               step_next ()
@@ -1493,7 +1103,6 @@ fun forth_jit_module () =
             fun Tuck () =
               ensure_d 2
               room_d 1
-              -- a b -> b a b
               move(dc, dc - 1)
               move(dc - 1, dc - 2)
               move(dc - 2, dc)
@@ -1513,7 +1122,7 @@ fun forth_jit_module () =
               else
                 var k = 0
                 for k < 2:
-                  if dc > 0 then pop_d_dead () else gpop (host ds) end
+                  if dc > 0 then pop_d_dead () else exec (ef_gpop ds) end
                   k = k + 1
                 end
               end
@@ -1544,15 +1153,13 @@ fun forth_jit_module () =
                 end
                 return step_next ()
               end
-              -- If 0, skip dup (stay at dc); else dup (go to dc + 1)
-              branch(reg top == 0, pack_pc(ip + 1, dc, rc))
+              branch(st_zeq (reg top), pack_pc(ip + 1, dc, rc))
               room_d 1
               move(dc, dc - 1)
               dc = dc + 1
               step_next ()
             end
 
-            -- Return stack: ZERO emitted code when in g6..g7!
             fun ToR () =
               ensure_d 1
               room_r 1
@@ -1578,17 +1185,16 @@ fun forth_jit_module () =
             end
             fun RDrop () =
               if rc > 0 then pop_r_dead ()
-              else gpop (host rs) end
+              else exec (ef_gpop rs) end
               step_next ()
             end
 
-            -- Arithmetic (with constant folding + strength reduction)
             fun Add () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
               if known b and value b == 0 then nil
               else if known a and value a == 0 then move(a, b)
-              else set_as(a, "int", reg a + reg b) end end
+              else set_as(a, "int", st_add(reg a, reg b)) end end
               pop_d_dead ()
               step_next ()
             end
@@ -1596,8 +1202,7 @@ fun forth_jit_module () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
               if known b and value b == 0 then nil
-              else if val_eq(reg a, reg b) then set_const(a, 0)
-              else set_as(a, "int", reg a - reg b) end end
+              else set_as(a, "int", st_sub(reg a, reg b)) end
               pop_d_dead ()
               step_next ()
             end
@@ -1616,11 +1221,11 @@ fun forth_jit_module () =
                 let sh_b = if known b then pow2_shift (value b) else nil end
                 let sh_a = if known a then pow2_shift (value a) else nil end
                 if sh_b != nil then
-                  set_as(a, "int", reg a << sh_b)
+                  set_as(a, "int", st_shl(reg a, sh_b))
                 else if sh_a != nil then
-                  set_as(a, "int", reg b << sh_a)
+                  set_as(a, "int", st_shl(reg b, sh_a))
                 else
-                  set_as(a, "int", reg a * reg b)
+                  set_as(a, "int", st_mul(reg a, reg b))
                 end end
               end end end end
               pop_d_dead ()
@@ -1633,18 +1238,16 @@ fun forth_jit_module () =
                 set_const(a, trunc_div(value a, value b))
               else if known b and value b == 1 then
                 nil
-              else if known b and value b == 2 and tag a == "nonneg" then
-                set_as(a, "nonneg", reg a >> 1)
               else
-                set_as(a, "int", int (reg a / reg b))
-              end end end
+                set_as(a, "int", st_div(reg a, reg b))
+              end end
               pop_d_dead ()
               step_next ()
             end
             fun Mod () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
-              set_as(a, "int", reg a % reg b)
+              set_as(a, "int", st_mod(reg a, reg b))
               pop_d_dead ()
               step_next ()
             end
@@ -1657,207 +1260,191 @@ fun forth_jit_module () =
                 set_const(b, trunc_div(va, vb))
               else
                 let oa = reg a; let ob = reg b
-                set_as(a, "int", oa % ob)
-                set_as(b, "int", int (oa / ob))
+                if dc < N_DS then
+                  set_as(dc, "int", st_mod(oa, ob))
+                  set_as(b, "int", st_div(oa, ob))
+                  move(a, dc)
+                  set_const(dc, 0)
+                else
+                  exec (ef_gpush(ds, oa))
+                  set_as(a, "int", st_mod(oa, ob))
+                  set_as(b, "int", st_div(ef_gpop ds, ob))
+                end
               end
               step_next ()
             end
             fun Neg () =
               ensure_d 1
               let a = dc - 1
-              set_as(a, "int", -(reg a))
+              set_as(a, "int", st_neg (reg a))
               step_next ()
             end
             fun Abs () =
               ensure_d 1
               let a = dc - 1
-              let oa = reg a
-              set_as(a, "int", if oa < 0 then -oa else oa end)
+              set_as(a, "int", st_abs (reg a))
               step_next ()
             end
             fun Min () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
-              let oa = reg a; let ob = reg b
-              set_as(a, "int", if oa < ob then oa else ob end)
+              set_as(a, "int", st_min(reg a, reg b))
               pop_d_dead ()
               step_next ()
             end
             fun Max () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
-              let oa = reg a; let ob = reg b
-              set_as(a, "int", if oa > ob then oa else ob end)
+              set_as(a, "int", st_max(reg a, reg b))
               pop_d_dead ()
               step_next ()
             end
             fun Inc () =
               ensure_d 1
               let a = dc - 1
-              set_as(a, "int", reg a + 1)
+              set_as(a, "int", st_inc (reg a))
               step_next ()
             end
             fun Dec () =
               ensure_d 1
               let a = dc - 1
-              set_as(a, "int", reg a - 1)
+              set_as(a, "int", st_dec (reg a))
               step_next ()
             end
             fun TwoMul () =
               ensure_d 1
               let a = dc - 1
-              set_as(a, "even", reg a << 1)
+              set_as(a, "int", st_twomul (reg a))
               step_next ()
             end
             fun TwoDiv () =
               ensure_d 1
               let a = dc - 1
               if known a then set_const(a, arith_shr1 (value a))
-              else if tag a == "nonneg" then set_as(a, "nonneg", reg a >> 1)
-              else
-                let oa = reg a
-                set_as(a, "int", if oa < 0 then (oa >> 1) | (1 << 31) else oa >> 1 end)
-              end end
+              else set_as(a, "int", st_twodiv (reg a)) end
               step_next ()
             end
 
-            -- Bitwise
             fun And () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
-              set_as(a, "int", reg a & reg b)
+              set_as(a, "int", st_band(reg a, reg b))
               pop_d_dead ()
               step_next ()
             end
             fun Or () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
-              set_as(a, "int", reg a | reg b)
+              set_as(a, "int", st_bor(reg a, reg b))
               pop_d_dead ()
               step_next ()
             end
             fun Xor () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
-              set_as(a, "int", reg a ^ reg b)
+              set_as(a, "int", st_bxor(reg a, reg b))
               pop_d_dead ()
               step_next ()
             end
             fun Invert () =
               ensure_d 1
               let a = dc - 1
-              set_as(a, "int", ~(reg a))
+              set_as(a, "int", st_bnot (reg a))
               step_next ()
             end
             fun LShift () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
-              set_as(a, "int", reg a << reg b)
+              set_as(a, "int", st_shl(reg a, reg b))
               pop_d_dead ()
               step_next ()
             end
             fun RShift () =
               ensure_d 2
               let a = dc - 2; let b = dc - 1
-              set_as(a, "int", reg a >> reg b)
+              set_as(a, "int", st_shr(reg a, reg b))
               pop_d_dead ()
               step_next ()
             end
 
-            -- Materialized comparisons (when not immediately followed by JZ/JNZ)
             fun Eq () =
               ensure_d 2; let a = dc - 2; let b = dc - 1
-              set_as(a, "int", if reg a == reg b then -1 else 0 end)
+              set_as(a, "int", st_feq(reg a, reg b))
               pop_d_dead (); step_next ()
             end
             fun Ne () =
               ensure_d 2; let a = dc - 2; let b = dc - 1
-              set_as(a, "int", if reg a != reg b then -1 else 0 end)
+              set_as(a, "int", st_fne(reg a, reg b))
               pop_d_dead (); step_next ()
             end
             fun Lt () =
               ensure_d 2; let a = dc - 2; let b = dc - 1
-              set_as(a, "int", if reg a < reg b then -1 else 0 end)
+              set_as(a, "int", st_flt(reg a, reg b))
               pop_d_dead (); step_next ()
             end
             fun Gt () =
               ensure_d 2; let a = dc - 2; let b = dc - 1
-              set_as(a, "int", if reg a > reg b then -1 else 0 end)
+              set_as(a, "int", st_fgt(reg a, reg b))
               pop_d_dead (); step_next ()
             end
             fun Le () =
               ensure_d 2; let a = dc - 2; let b = dc - 1
-              set_as(a, "int", if reg a <= reg b then -1 else 0 end)
+              set_as(a, "int", st_fle(reg a, reg b))
               pop_d_dead (); step_next ()
             end
             fun Ge () =
               ensure_d 2; let a = dc - 2; let b = dc - 1
-              set_as(a, "int", if reg a >= reg b then -1 else 0 end)
+              set_as(a, "int", st_fge(reg a, reg b))
               pop_d_dead (); step_next ()
             end
             fun ZEq () =
               ensure_d 1; let a = dc - 1
-              set_as(a, "int", if reg a == 0 then -1 else 0 end)
+              set_as(a, "int", st_fzeq (reg a))
               step_next ()
             end
             fun ZNe () =
               ensure_d 1; let a = dc - 1
-              set_as(a, "int", if reg a != 0 then -1 else 0 end)
+              set_as(a, "int", st_fzne (reg a))
               step_next ()
             end
             fun ZLt () =
               ensure_d 1; let a = dc - 1
-              set_as(a, "int", if reg a < 0 then -1 else 0 end)
+              set_as(a, "int", st_fzlt (reg a))
               step_next ()
             end
             fun ZGt () =
               ensure_d 1; let a = dc - 1
-              set_as(a, "int", if reg a > 0 then -1 else 0 end)
+              set_as(a, "int", st_fzgt (reg a))
               step_next ()
             end
 
-            -- Control flow
             fun Jmp t = next_at t
             fun LoopBack t = exit (pack_pc(t, dc, rc))
             fun JZ t =
               ensure_d 1
               let a = dc - 1
-              if known a then
-                let z = value a == 0
-                pop_d_dead ()
-                return next_at (if z then t else ip + 1 end)
-              end
               let oa = reg a
               pop_d_dead ()
-              if try_diamond(oa != 0, ip + 1, t) then return nil end
-              branch(oa == 0, pack_pc(t, dc, rc))
+              branch(st_zeq oa, pack_pc(t, dc, rc))
               step_next ()
             end
             fun JNZ t =
               ensure_d 1
               let a = dc - 1
-              if known a then
-                let nz = value a != 0
-                pop_d_dead ()
-                return next_at (if nz then t else ip + 1 end)
-              end
               let oa = reg a
               pop_d_dead ()
-              branch(oa != 0, pack_pc(t, dc, rc))
+              branch(st_zne oa, pack_pc(t, dc, rc))
               step_next ()
             end
 
-            -- DO .. LOOP (limit in g6, index in g7 — ZERO memory!)
             fun Do () =
               ensure_d 2
               room_r 2
-              -- Data stack: limit (dc-2), index (dc-1) -> Return stack: limit (RBASE), index (RBASE+1)
               move(RBASE + rc, dc - 2)
               move(RBASE + rc + 1, dc - 1)
               rc = rc + 2
               pop_d_dead ()
               pop_d_dead ()
-              -- Break block at loop header so the body's Loop back-edge immediately matches self_key!
               exit (pack_pc(ip + 1, dc, rc))
             end
             fun LoopI () =
@@ -1868,18 +1455,15 @@ fun forth_jit_module () =
               step_next ()
             end
             fun LoopJ () =
-              -- Outer loop's index sits 2 slots below inner loop's (limit, index), i.e., top of `rs`!
-              -- When rc == 2, outer index is rs[rs.len - 1]; when rc == 1, rs[rs.len - 2]; when rc == 0, rs[rs.len - 3].
-              let r = host rs
               let off = 3 - rc
-              push_d_expr (r[r.len - off])
+              push_d_expr (ef_loopj(rs, off))
               step_next ()
             end
             fun Loop t =
               ensure_r 2
               let lim_r = RBASE + rc - 2
               let idx_r = RBASE + rc - 1
-              set_as(idx_r, "int", reg idx_r + 1)
+              set_as(idx_r, "int", st_inc (reg idx_r))
               if known idx_r and known lim_r then
                 if value idx_r != value lim_r then
                   return exit (pack_pc(t, dc, rc))
@@ -1888,7 +1472,7 @@ fun forth_jit_module () =
                   return step_next ()
                 end
               end
-              branch(reg idx_r != reg lim_r, pack_pc(t, dc, rc))
+              branch(st_ne(reg idx_r, reg lim_r), pack_pc(t, dc, rc))
               pop_r_dead ()
               pop_r_dead ()
               step_next ()
@@ -1903,7 +1487,7 @@ fun forth_jit_module () =
               let step_val = if step_known then value step_r else 0 end
               let ostep = reg step_r
               pop_d_dead ()
-              set_as(idx_r, "int", reg idx_r + ostep)
+              set_as(idx_r, "int", st_add(reg idx_r, ostep))
               if step_known and known idx_r and known lim_r then
                 let take = if step_val >= 0 then value idx_r < value lim_r else value idx_r >= value lim_r end
                 if take then
@@ -1913,12 +1497,10 @@ fun forth_jit_module () =
                   return step_next ()
                 end
               end
-              let oidx = reg idx_r
-              let olim = reg lim_r
               let cond = if step_known then
-                if step_val >= 0 then oidx < olim else oidx >= olim end
+                if step_val >= 0 then st_lt(reg idx_r, reg lim_r) else st_ge(reg idx_r, reg lim_r) end
               else
-                if ostep >= 0 then oidx < olim else oidx >= olim end
+                st_pl_cond(ostep, reg idx_r, reg lim_r)
               end
               branch(cond, pack_pc(t, dc, rc))
               pop_r_dead ()
@@ -1930,7 +1512,7 @@ fun forth_jit_module () =
               else
                 var k = 0
                 for k < 2:
-                  if rc > 0 then pop_r_dead () else gpop (host rs) end
+                  if rc > 0 then pop_r_dead () else exec (ef_gpop rs) end
                   k = k + 1
                 end
               end
@@ -1941,51 +1523,47 @@ fun forth_jit_module () =
               else
                 var k = 0
                 for k < 2:
-                  if rc > 0 then pop_r_dead () else gpop (host rs) end
+                  if rc > 0 then pop_r_dead () else exec (ef_gpop rs) end
                   k = k + 1
                 end
               end
               next_at t
             end
 
-            -- Linear Memory (`mem`: grow.i32)
             fun Fetch () =
               ensure_d 1
               let a = dc - 1
-              set_as(a, "int", (host mem)[reg a])
+              set_as(a, "int", ef_fetch(mem, reg a))
               step_next ()
             end
             fun Store () =
               ensure_d 2
               let v = dc - 2; let a = dc - 1
-              (host mem)[reg a] = reg v
+              exec (ef_store(mem, reg a, reg v))
               pop_d_dead (); pop_d_dead ()
               step_next ()
             end
             fun PlusStore () =
               ensure_d 2
               let d = dc - 2; let a = dc - 1
-              let mref = host mem
-              let oa = reg a
-              mref[oa] = mref[oa] + reg d
+              exec (ef_plus_store(mem, reg a, reg d))
               pop_d_dead (); pop_d_dead ()
               step_next ()
             end
             fun CFetch () =
               ensure_d 1
               let a = dc - 1
-              set_as(a, "int", (host mem)[reg a] & 255)
+              set_as(a, "int", ef_cfetch(mem, reg a))
               step_next ()
             end
             fun CStore () =
               ensure_d 2
               let v = dc - 2; let a = dc - 1
-              (host mem)[reg a] = reg v & 255
+              exec (ef_cstore(mem, reg a, reg v))
               pop_d_dead (); pop_d_dead ()
               step_next ()
             end
 
-            -- Sub-word calls (native Quartz call stack for direct `(k -- 1)` recursive words!)
             fun Call wid =
               let wdef = word_defs[wid]
               let cell = word_callers[wid]
@@ -1994,14 +1572,11 @@ fun forth_jit_module () =
                 ensure_d k
                 let args = grow ()
                 var j = 0
-                for j < 8:
-                  if j < k then args:push (reg (dc - k + j)) else args:push 0 end
+                for j < k:
+                  args:push (reg (dc - k + j))
                   j = j + 1
                 end
-                let is_self_entry = self_wid != nil and wid == self_wid and entry_pc == pack_pc(0, k, 0)
-                let callee = if is_self_entry then self_fn else (host cell).f end
-                let call_expr = call_fn(callee, args)
-                -- Tail-call directly if followed by Exit or Halt in a direct word!
+                let call_expr = make_direct_call(cell, args)
                 let is_tail_pos = is_direct_word and ip + 1 < ops.len and (ops[ip + 1] def
                   fun Exit () = true
                   fun Halt () = true
@@ -2018,7 +1593,7 @@ fun forth_jit_module () =
                 set_as(dc - 1, "int", call_expr)
               else
                 spill_all_d ()
-                let _ = call_fn((host cell).f, [0, 0, 0, 0, 0, 0, 0, 0])
+                exec (ef_call0 cell)
               end
               step_next ()
             end
@@ -2036,19 +1611,16 @@ fun forth_jit_module () =
             fun Halt () =
               if is_direct_word then
                 if dc > 0 then halt (reg (dc - 1))
-                else halt (gpop (host ds)) end
+                else halt (ef_gpop ds) end
               else
                 if dc > 0 then halt (reg (dc - 1))
-                else
-                  let dref = host ds
-                  halt (if dref.len > 0 then dref[dref.len - 1] else 0 end)
-                end
+                else halt (ef_halt_ds ds) end
               end
             end
           end
         end
       end
-    end end
+    end
     m
   end
 
@@ -2177,7 +1749,7 @@ fun forth_jit_module () =
       interpret = fun args do interpret_prog(prog, args) end,
       mem       = mem,
       stats     = main_m.stats,
-      sources   = main_m.sources,
+      versions  = main_m.versions,
       order     = main_m.order,
       machine   = main_m,
       word_machines = word_machines,
@@ -2189,14 +1761,12 @@ fun forth_jit_module () =
   fun policy_vocab cfg =
     def
       cap       = fun (n: int) body do body (policy_vocab [ ..cfg, cap = n ]) end
-      fuse      = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
-      nofuse    = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
       compile   = fun src do compile_with(cfg, src) end
       interpret = fun (src, args) do interpret_prog(parse_program src, args) end
     end
   end
 
-  policy_vocab [ cap = 4, fuse = 16 ]
+  policy_vocab [ cap = 4 ]
 end
 
 let forth_jit = forth_jit_module ()

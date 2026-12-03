@@ -85,10 +85,9 @@ check("inline_exit",
   "dup clamp swap 50 + clamp + swap 200 + clamp +",
   [-10, 25])
 
--- 7. Policy spine (`cap` + `nofuse`)
-let f_nf = forth_jit.cap 2:
-  nofuse:
+-- 7. Policy spine (`cap`)
+let f_c2 = forth_jit.cap 2:
   compile ": sq dup * ; sq"
-end end
-print ("nofuse:" .. str (f_nf.call1 11) .. ":fused=" .. str (f_nf.stats.fused))
+end
+print ("cap2:" .. str (f_c2.call1 11) .. ":versions=" .. str (f_c2.stats.versions >= 1))
 print "done"

@@ -60,6 +60,11 @@ typedef struct MBuilder {
   PbItems items;
   Ints lbl_item;
   int finished;
+  int is_arena;
+  uint32_t cap;
+  Ints patch_target;
+  Ints patch_pc;
+  int registered;
 } MBuilder;
 
 typedef struct MBuilders {
@@ -81,6 +86,15 @@ static inline void *cstk_alloc(int id, size_t sz);
 static inline CStackMark cstk_mark(int id);
 static inline void cstk_rewind(int id, CStackMark m);
 static Val mb_begin(Val *a, int n, GcRoots *roots);
+static void arena_grow_arrays(Proto *p, uint32_t old_cap, uint32_t new_cap);
+static Val mb_arena(Val *a, int n, GcRoots *roots);
+static Val mb_patch(Val *a, int n, GcRoots *roots);
+static Val mb_jmp_pc(Val *a, int n, GcRoots *roots);
+static Val mb_commit(Val *a, int n, GcRoots *roots);
+static Val mb_closure(Val *a, int n, GcRoots *roots);
+int32_t micro_arena_get_patch(int32_t arena_id, uint32_t stub_id);
+uint32_t micro_arena_patch_pc(int32_t arena_id, uint32_t stub_id);
+uint32_t micro_arena_resolve_patch(Proto *p, uint32_t patch_pc, uint32_t stub_id, const Val *peek_vals, int npeek, GcRoots *roots);
 static Val mb_proto(Val *a, int n, GcRoots *roots);
 static Val mb_nlocals(Val *a, int n, GcRoots *roots);
 static Val mb_const(Val *a, int n, GcRoots *roots);
@@ -91,6 +105,13 @@ static Val mb_op(Val *a, int n, GcRoots *roots);
 static Val mb_opr(Val *a, int n, GcRoots *roots);
 static Val mb_jmp(Val *a, int n, GcRoots *roots);
 static Val mb_finish(Val *a, int n, GcRoots *roots);
+static int32_t builder_add_const(MBuilder *b, Val v, GcRoots *roots);
+static void emit_push_const(MBuilder *b, Val v, GcRoots *roots);
+static void emit_push_arg(MBuilder *b, int32_t r, Val v, GcRoots *roots);
+static void emit_dst_from_tos(MBuilder *b, int dst_mode, int dst_arg);
+static int new_lbl_slot(MBuilder *b);
+static int is_const_cls(int cls);
+static Val mb_stamp(Val *a, int n, GcRoots *roots);
 ObjTable *micro_init(void);
 void micro_load_builtins(void);
 __attribute__((noinline)) static Proto *ProtoPool_alloc(ProtoPool *p);
@@ -99,6 +120,7 @@ static inline void Ints_push(Ints *g, int v);
 static inline void PbItems_push(PbItems *g, PbItem v);
 static inline void PbItems_free(PbItems *g);
 static inline void Ints_free(Ints *g);
+static inline Ints Ints_new(int stk, int32_t cap);
 static inline ProtoPoolPage ProtoPoolPage_new(int stk, int32_t cap);
 static inline void ProtoPoolPages_push(ProtoPoolPages *g, ProtoPoolPage v);
 __attribute__((noinline)) static void MBuilders_grow(MBuilders *g, int32_t need);
@@ -217,9 +239,428 @@ static Val mb_begin(Val *a, int n, GcRoots *roots) {
   b.root_idx = ridx;
   b.items.stk = (int32_t)-1;
   b.lbl_item.stk = (int32_t)-1;
+  b.patch_target.stk = (int32_t)-1;
+  b.patch_pc.stk = (int32_t)-1;
   int id = (int)g_builders.len;
   MBuilders_push(&g_builders, b);
   return MKINT((int32_t)(int32_t)id);
+}
+
+static void arena_grow_arrays(Proto *p, uint32_t old_cap, uint32_t new_cap) {
+  size_t sz1 = (size_t)(new_cap + (uint32_t)1);
+  size_t osz = (size_t)(old_cap + (uint32_t)1);
+  p->code = (uint16_t *)realloc(p->code, sz1 * (size_t)2);
+  if (p->code == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  p->depth = (uint8_t *)realloc(p->depth, sz1);
+  if (p->depth == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  p->leader = (uint8_t *)realloc(p->leader, sz1);
+  if (p->leader == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  p->nver = (uint8_t *)realloc(p->nver, sz1);
+  if (p->nver == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  p->live = (uint8_t *)realloc(p->live, sz1);
+  if (p->live == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  p->ret_live = (uint8_t *)realloc(p->ret_live, sz1);
+  if (p->ret_live == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  p->loc_live = (uint64_t *)realloc(p->loc_live, sz1 * sizeof(uint64_t));
+  if (p->loc_live == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  p->clo_live = (uint8_t *)realloc(p->clo_live, sz1);
+  if (p->clo_live == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  if (new_cap > old_cap) {
+    size_t diff = (size_t)(new_cap - old_cap);
+    size_t start = (old_cap == (uint32_t)0) ? (size_t)0 : osz;
+    size_t cnt = (old_cap == (uint32_t)0) ? sz1 : diff;
+    memset(p->code + start, 0, cnt * (size_t)2);
+    memset(p->depth + start, 255, cnt);
+    memset(p->leader + start, 0, cnt);
+    memset(p->nver + start, 0, cnt);
+    memset(p->live + start, 0, cnt);
+    memset(p->ret_live + start, 0, cnt);
+    memset(p->loc_live + start, 0, cnt * sizeof(uint64_t));
+    memset(p->clo_live + start, 0, cnt);
+  }
+}
+
+static Val mb_arena(Val *a, int n, GcRoots *roots) {
+  (void)n;
+  char nm[40] = {0};
+  Val vv = a[0];
+  char *dp = nm;
+  size_t cv = sizeof(nm);
+  if (!(IS_PTR(vv) && (((ObjHeader *)AS_PTR(vv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(vv))->h.aux & 255u) == GK_U8))) {
+    vm_error("micro: expected string for %s", "name");
+  }
+  ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  size_t n_1 = (size_t)g->len;
+  if (n_1 >= cv) {
+    n_1 = cv - (size_t)1;
+  }
+  if (n_1 > (size_t)0) {
+    memcpy(dp, g->data, n_1);
+  }
+  dp[n_1] = (char)0;
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "nargs");
+  }
+  int nargs = (int)AS_INT(vv_1);
+  if ((nargs < 0) || (nargs > 8)) {
+    vm_error("micro: nargs %d out of range (0..8)", nargs);
+  }
+  Val vv_2 = a[2];
+  if (!IS_INT(vv_2)) {
+    vm_error("micro: expected int for %s", "nlocals");
+  }
+  int nlocals = (int)AS_INT(vv_2);
+  if ((nlocals < 0) || (nlocals > 255)) {
+    vm_error("micro: nlocals %d out of range (0..255)", nlocals);
+  }
+  if (!(IS_PTR(a[3]) && (((ObjHeader *)AS_PTR(a[3]))->type == OBJ_CLOSURE))) {
+    vm_error("micro: arena on_patch must be a function");
+  }
+  ObjClosure *cb = (ObjClosure *)AS_PTR(a[3]);
+  if ((cb->proto->vararg == (uint8_t)0) && (cb->proto->nargs != (uint8_t)1) && (cb->proto->nargs != (uint8_t)2)) {
+    vm_error("micro: arena on_patch must accept (stub_id) or (stub_id, peek)");
+  }
+  Proto *p = ProtoPool_alloc(&g_mprotos);
+  memset(p, 0, sizeof(Proto));
+  memcpy(p->name, nm, sizeof(p->name));
+  p->nargs = (uint8_t)nargs;
+  p->nlocals = (uint8_t)nlocals;
+  p->closure = closure_new(p);
+  Val rv[3] = { MKPTR(p->closure), V_NIL, a[3] };
+  GcRoots rcg = { .regs = rv, .mask = (uint32_t)7, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  uint32_t ridx = 0;
+  if (roots != NULL) {
+    GcRoots *rp = &rcg;
+    gc_push_roots(rp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+    t_unwind = &unw;
+    ObjGrow *cg = grow_new((uint8_t)GK_VAL, (uint32_t)16, NULL, roots);
+    rv[1] = MKPTR(cg);
+    ridx = g_micro_roots->len;
+    grow_push_raw(MKPTR(g_micro_roots), rv[1], roots);
+    grow_push_raw(MKPTR(g_micro_roots), rv[0], roots);
+    grow_push_raw(MKPTR(g_micro_roots), rv[2], roots);
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    ObjGrow *cg = grow_new((uint8_t)GK_VAL, (uint32_t)16, NULL, NULL);
+    ridx = g_micro_roots->len;
+    grow_push_raw(MKPTR(g_micro_roots), MKPTR(cg), NULL);
+    grow_push_raw(MKPTR(g_micro_roots), rv[0], NULL);
+    grow_push_raw(MKPTR(g_micro_roots), rv[2], NULL);
+  }
+  uint32_t init_cap = (uint32_t)256;
+  arena_grow_arrays(p, (uint32_t)0, init_cap);
+  int id = (int)g_builders.len;
+  p->arena_id = (int32_t)(id + 1);
+  MBuilder b = {0};
+  b.p = p;
+  b.root_idx = ridx;
+  b.items.stk = (int32_t)-1;
+  b.lbl_item.stk = (int32_t)-1;
+  b.patch_target.stk = (int32_t)-1;
+  b.patch_pc.stk = (int32_t)-1;
+  b.is_arena = 1;
+  b.cap = init_cap;
+  MBuilders_push(&g_builders, b);
+  return MKINT((int32_t)(int32_t)id);
+}
+
+static Val mb_patch(Val *a, int n, GcRoots *roots) {
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  if (b->is_arena == 0) {
+    vm_error("micro: patch requires an arena");
+  }
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "stub_id");
+  }
+  int sid = (int)AS_INT(vv_1);
+  if ((sid < 0) || (sid > 65535)) {
+    vm_error("micro: stub_id %d out of range (0..65535)", sid);
+  }
+  while (b->patch_target.len <= (int32_t)sid) {
+    Ints_push(&b->patch_target, -1);
+    Ints_push(&b->patch_pc, -1);
+  }
+  PbItem it = { .op = BC_PATCH, .a = (int32_t)sid, .kind = ARG_U, .lbl = -1, .is_long = 1, .pos = (uint32_t)0 };
+  PbItems_push(&b->items, it);
+  return V_NIL;
+}
+
+static Val mb_jmp_pc(Val *a, int n, GcRoots *roots) {
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  if (b->is_arena == 0) {
+    vm_error("micro: jmp_pc requires an arena");
+  }
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "opcode");
+  }
+  int opc = (int)AS_INT(vv_1);
+  Val vv_2 = a[2];
+  if (!IS_INT(vv_2)) {
+    vm_error("micro: expected int for %s", "target_pc");
+  }
+  int tpc = (int)AS_INT(vv_2);
+  if ((opc != BC_JMP) && (opc != BC_JF) && (opc != BC_JT)) {
+    vm_error("micro: bad jump opcode %d", opc);
+  }
+  if ((tpc < 0) || ((uint32_t)tpc >= b->p->ncode) || (b->p->leader[tpc] == (uint8_t)0)) {
+    vm_error("micro: jmp_pc target %d is not a committed leader", tpc);
+  }
+  PbItem it = { .op = opc, .a = (int32_t)tpc, .kind = ARG_J, .lbl = -2, .is_long = 1, .pos = (uint32_t)0 };
+  PbItems_push(&b->items, it);
+  return V_NIL;
+}
+
+static Val mb_commit(Val *a, int n, GcRoots *roots) {
+  (void)roots;
+  if ((n < 1) || (n > 2)) {
+    vm_error("micro: commit expects (arena[, is_loop_hdr])");
+  }
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  if (b->is_arena == 0) {
+    vm_error("micro: commit requires an arena");
+  }
+  if (b->items.len == (int32_t)0) {
+    vm_error("micro: empty commit");
+  }
+  int is_hdr = ((n >= 2) && !IS_FALSY(a[1])) ? 1 : 0;
+  for (int32_t i = (int32_t)0; i < b->lbl_item.len; i++) {
+    if (b->lbl_item.data[i] < 0) {
+      vm_error("micro: unbound label %d", (int)i);
+    }
+  }
+  Proto *p = b->p;
+  uint32_t start_pc = p->ncode;
+  int nitems = (int)b->items.len;
+  uint32_t slice_len = 0;
+  for (;;) {
+    uint32_t pos = 0;
+    for (int i = 0; i < nitems; i++) {
+      b->items.data[i].pos = pos;
+      pos = pos + ((b->items.data[i].is_long != 0) ? (uint32_t)2 : (uint32_t)1);
+    }
+    int changed = 0;
+    for (int i = 0; i < nitems; i++) {
+      PbItem *it = &b->items.data[i];
+      if ((it->kind != ARG_J) || (it->lbl == -2)) {
+        continue;
+      }
+      int li = b->lbl_item.data[it->lbl];
+      uint32_t tpos = (li < nitems) ? b->items.data[li].pos : pos;
+      int32_t off = (int32_t)tpos - (int32_t)(it->pos + ((it->is_long != 0) ? (uint32_t)2 : (uint32_t)1));
+      if ((off < -32768) || (off > 32767)) {
+        vm_error("micro: jump offset out of range");
+      }
+      it->a = off;
+      if ((it->is_long == 0) && ((off < -128) || (off > 127))) {
+        it->is_long = 1;
+        changed = 1;
+      }
+    }
+    if (changed == 0) {
+      slice_len = pos;
+      break;
+    }
+  }
+  uint32_t end_pc = start_pc + slice_len;
+  if (end_pc > (uint32_t)32767) {
+    vm_error("micro: arena exceeds 32767 words");
+  }
+  jit_lock();
+  if ((end_pc + (uint32_t)1) > b->cap) {
+    uint32_t ncap = b->cap;
+    while (ncap < (end_pc + (uint32_t)1)) {
+      ncap = ncap * (uint32_t)2;
+    }
+    if (ncap > (uint32_t)32768) {
+      ncap = (uint32_t)32768;
+    }
+    arena_grow_arrays(p, b->cap, ncap);
+    b->cap = ncap;
+  }
+  uint32_t wp = start_pc;
+  for (int i = 0; i < nitems; i++) {
+    PbItem *it = &b->items.data[i];
+    int32_t aval = it->a;
+    if ((it->kind == ARG_J) && (it->lbl == -2)) {
+      int32_t off = it->a - (int32_t)(start_pc + it->pos + (uint32_t)2);
+      if ((off < -32768) || (off > 32767)) {
+        jit_unlock();
+        vm_error("micro: jmp_pc offset out of range");
+      }
+      aval = off;
+    }
+    if (it->op == BC_PATCH) {
+      b->patch_pc.data[it->a] = (int)wp;
+    }
+    uint32_t v = (uint32_t)aval;
+    if (it->is_long != 0) {
+      p->code[wp] = (uint16_t)((BC_EXT << 8) | (int)((v >> 8) & (uint32_t)255));
+      wp = wp + (uint32_t)1;
+    }
+    p->code[wp] = (uint16_t)((it->op << 8) | (int)(v & (uint32_t)255));
+    wp = wp + (uint32_t)1;
+  }
+  Val cgv = ((Val *)g_micro_roots->data)[b->root_idx];
+  ObjGrow *cg = (ObjGrow *)AS_PTR(cgv);
+  if (cg->len > p->nconsts) {
+    p->consts = (Val *)realloc(p->consts, (size_t)cg->len * sizeof(Val));
+    if (p->consts == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    memcpy(p->consts, cg->data, (size_t)cg->len * sizeof(Val));
+    p->nconsts = cg->len;
+  }
+  p->ncode = end_pc;
+  bc_verify_slice(p, start_pc, g_prog->nglobals, is_hdr);
+  jit_unlock();
+  if (b->registered == 0) {
+    b->registered = 1;
+    asm_register_proto(p);
+  }
+  b->items.len = (int32_t)0;
+  b->lbl_item.len = (int32_t)0;
+  return MKINT((int32_t)(int32_t)start_pc);
+}
+
+static Val mb_closure(Val *a, int n, GcRoots *roots) {
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  if ((b->is_arena != 0) && (b->p->ncode == (uint32_t)0)) {
+    vm_error("micro: arena has no committed code");
+  }
+  return MKPTR(b->p->closure);
+}
+
+int32_t micro_arena_get_patch(int32_t arena_id, uint32_t stub_id) {
+  if ((arena_id <= (int32_t)0) || (arena_id > g_builders.len)) {
+    return -1;
+  }
+  MBuilder *b = &g_builders.data[arena_id - (int32_t)1];
+  if ((int32_t)stub_id >= b->patch_target.len) {
+    return -1;
+  }
+  return b->patch_target.data[stub_id];
+}
+
+uint32_t micro_arena_patch_pc(int32_t arena_id, uint32_t stub_id) {
+  MBuilder *b = &g_builders.data[arena_id - (int32_t)1];
+  return (uint32_t)b->patch_pc.data[stub_id];
+}
+
+uint32_t micro_arena_resolve_patch(Proto *p, uint32_t patch_pc, uint32_t stub_id, const Val *peek_vals, int npeek, GcRoots *roots) {
+  int32_t aid = p->arena_id;
+  if ((aid <= (int32_t)0) || (aid > g_builders.len)) {
+    vm_error("micro: invalid arena proto");
+  }
+  MBuilder *b = &g_builders.data[aid - (int32_t)1];
+  if (((int32_t)stub_id < b->patch_target.len) && (b->patch_target.data[stub_id] >= (int32_t)0)) {
+    return (uint32_t)b->patch_target.data[stub_id];
+  }
+  Val cbv = ((Val *)g_micro_roots->data)[b->root_idx + (uint32_t)2];
+  ObjClosure *cb = (ObjClosure *)AS_PTR(cbv);
+  uint32_t saved_nrets = g_vm.nrets;
+  Val ret = V_NIL;
+  if ((cb->proto->vararg == (uint8_t)0) && (cb->proto->nargs == (uint8_t)1)) {
+    Val arg0 = MKINT((int32_t)(int32_t)stub_id);
+    ret = vm_call_closure(cb, &arg0, 1, roots);
+  } else {
+    uint32_t gcap = (uint32_t)((npeek > 0) ? npeek : 1);
+    ObjGrow *pg = grow_new((uint8_t)GK_VAL, gcap, NULL, roots);
+    Val *pdata = (Val *)pg->data;
+    for (int i = 0; i < npeek; i++) {
+      pdata[i] = peek_vals[i];
+    }
+    pg->len = (uint32_t)((npeek > 0) ? npeek : 0);
+    Val cba[2] = { MKINT((int32_t)(int32_t)stub_id), MKPTR(pg) };
+    ret = vm_call_closure(cb, cba, 2, roots);
+  }
+  g_vm.nrets = saved_nrets;
+  if (!IS_INT(ret)) {
+    vm_error("micro: arena on_patch must return an int pc");
+  }
+  int32_t npc = (int32_t)AS_INT(ret);
+  if ((npc < (int32_t)0) || ((uint32_t)npc >= p->ncode) || (p->leader[npc] == (uint8_t)0) || (p->depth[npc] != (uint8_t)0)) {
+    vm_error("micro: arena on_patch returned invalid target pc %d", (int)npc);
+  }
+  int32_t off = npc - (int32_t)(patch_pc + (uint32_t)2);
+  if ((off < -32768) || (off > 32767)) {
+    vm_error("micro: patch jump offset out of range");
+  }
+  jit_lock();
+  while ((&g_builders.data[aid - (int32_t)1])->patch_target.len <= (int32_t)stub_id) {
+    Ints_push(&(&g_builders.data[aid - (int32_t)1])->patch_target, -1);
+    Ints_push(&(&g_builders.data[aid - (int32_t)1])->patch_pc, -1);
+  }
+  (&g_builders.data[aid - (int32_t)1])->patch_target.data[stub_id] = npc;
+  uint32_t v = (uint32_t)off;
+  p->code[patch_pc] = (uint16_t)((BC_EXT << 8) | (int)((v >> 8) & (uint32_t)255));
+  p->code[patch_pc + (uint32_t)1] = (uint16_t)((BC_JMP << 8) | (int)(v & (uint32_t)255));
+  jit_unlock();
+  return (uint32_t)npc;
 }
 
 static Val mb_proto(Val *a, int n, GcRoots *roots) {
@@ -509,6 +950,9 @@ static Val mb_finish(Val *a, int n, GcRoots *roots) {
     vm_error("micro: invalid or finished builder %d", id);
   }
   MBuilder *b = &g_builders.data[id];
+  if (b->is_arena != 0) {
+    vm_error("micro: use commit on an arena, not finish");
+  }
   if (b->items.len == (int32_t)0) {
     vm_error("micro: empty function");
   }
@@ -541,6 +985,994 @@ static Val mb_finish(Val *a, int n, GcRoots *roots) {
   Ints_free(&b->lbl_item);
   b->finished = 1;
   return MKPTR(p->closure);
+}
+
+static int32_t builder_add_const(MBuilder *b, Val v, GcRoots *roots) {
+  Val cgv = ((Val *)g_micro_roots->data)[b->root_idx];
+  ObjGrow *cg = (ObjGrow *)AS_PTR(cgv);
+  Val *vals = (Val *)cg->data;
+  for (uint32_t i = (uint32_t)0; i < cg->len; i++) {
+    if (vals[i] == v) {
+      return (int32_t)i;
+    }
+  }
+  if (cg->len >= (uint32_t)65535) {
+    vm_error("micro: constant pool overflow");
+  }
+  uint32_t idx = cg->len;
+  grow_push_raw(cgv, v, roots);
+  return (int32_t)idx;
+}
+
+static void emit_push_const(MBuilder *b, Val v, GcRoots *roots) {
+  if (v == V_NIL) {
+    MBuilder *bp = b;
+    int opv = BC_PUSH_NIL;
+    int32_t av = (int32_t)0;
+    int kv = ARG_N;
+    PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+    if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+      if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+        vm_error("micro: immediate %d out of range (use const)", (int)av);
+      }
+      it.is_long = 1;
+    }
+    if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+      if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+        vm_error("micro: operand %d out of range", (int)av);
+      }
+      it.is_long = 1;
+    }
+    PbItems_push(&bp->items, it);
+  } else {
+    if (v == V_TRUE) {
+      MBuilder *bp = b;
+      int opv = BC_PUSH_TRUE;
+      int32_t av = (int32_t)0;
+      int kv = ARG_N;
+      PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+      if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+        if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+          vm_error("micro: immediate %d out of range (use const)", (int)av);
+        }
+        it.is_long = 1;
+      }
+      if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+        if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+          vm_error("micro: operand %d out of range", (int)av);
+        }
+        it.is_long = 1;
+      }
+      PbItems_push(&bp->items, it);
+    } else {
+      if (v == V_FALSE) {
+        MBuilder *bp = b;
+        int opv = BC_PUSH_FALSE;
+        int32_t av = (int32_t)0;
+        int kv = ARG_N;
+        PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+        if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+          if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+            vm_error("micro: immediate %d out of range (use const)", (int)av);
+          }
+          it.is_long = 1;
+        }
+        if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+          if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+            vm_error("micro: operand %d out of range", (int)av);
+          }
+          it.is_long = 1;
+        }
+        PbItems_push(&bp->items, it);
+      } else {
+        if (IS_INT(v) && (AS_INT(v) >= (int32_t)-32768) && (AS_INT(v) <= (int32_t)32767)) {
+          MBuilder *bp = b;
+          int opv = BC_PUSH_I;
+          int32_t av = AS_INT(v);
+          int kv = ARG_I;
+          PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+            if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av);
+            }
+            it.is_long = 1;
+          }
+          if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+            if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av);
+            }
+            it.is_long = 1;
+          }
+          PbItems_push(&bp->items, it);
+        } else {
+          int32_t k = builder_add_const(b, v, roots);
+          MBuilder *bp = b;
+          int opv = BC_PUSH_K;
+          int kv = ARG_U;
+          PbItem it = { .op = opv, .a = k, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv == ARG_I) && ((k < (int32_t)-128) || (k > (int32_t)127))) {
+            if ((k < (int32_t)-32768) || (k > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)k);
+            }
+            it.is_long = 1;
+          }
+          if ((kv == ARG_U) && ((k < (int32_t)0) || (k > (int32_t)255))) {
+            if ((k < (int32_t)0) || (k > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)k);
+            }
+            it.is_long = 1;
+          }
+          PbItems_push(&bp->items, it);
+        }
+      }
+    }
+  }
+}
+
+static void emit_push_arg(MBuilder *b, int32_t r, Val v, GcRoots *roots) {
+  if (r < (int32_t)0) {
+    emit_push_const(b, v, roots);
+  } else {
+    if (r < (int32_t)8) {
+      MBuilder *bp = b;
+      int opv = BC_PUSH_R + (int)r;
+      int32_t av = (int32_t)0;
+      int kv = ARG_N;
+      PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+      if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+        if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+          vm_error("micro: immediate %d out of range (use const)", (int)av);
+        }
+        it.is_long = 1;
+      }
+      if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+        if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+          vm_error("micro: operand %d out of range", (int)av);
+        }
+        it.is_long = 1;
+      }
+      PbItems_push(&bp->items, it);
+    } else {
+      MBuilder *bp = b;
+      int opv = BC_PUSH_L;
+      int32_t av = r - (int32_t)8;
+      int kv = ARG_U;
+      PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+      if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+        if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+          vm_error("micro: immediate %d out of range (use const)", (int)av);
+        }
+        it.is_long = 1;
+      }
+      if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+        if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+          vm_error("micro: operand %d out of range", (int)av);
+        }
+        it.is_long = 1;
+      }
+      PbItems_push(&bp->items, it);
+    }
+  }
+}
+
+static void emit_dst_from_tos(MBuilder *b, int dst_mode, int dst_arg) {
+  if (dst_mode == 0) {
+    if (dst_arg < 8) {
+      MBuilder *bp = b;
+      int opv = BC_POP_R + dst_arg;
+      int32_t av = (int32_t)0;
+      int kv = ARG_N;
+      PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+      if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+        if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+          vm_error("micro: immediate %d out of range (use const)", (int)av);
+        }
+        it.is_long = 1;
+      }
+      if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+        if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+          vm_error("micro: operand %d out of range", (int)av);
+        }
+        it.is_long = 1;
+      }
+      PbItems_push(&bp->items, it);
+    } else {
+      MBuilder *bp = b;
+      int opv = BC_POP_L;
+      int32_t av = (int32_t)(dst_arg - 8);
+      int kv = ARG_U;
+      PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+      if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+        if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+          vm_error("micro: immediate %d out of range (use const)", (int)av);
+        }
+        it.is_long = 1;
+      }
+      if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+        if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+          vm_error("micro: operand %d out of range", (int)av);
+        }
+        it.is_long = 1;
+      }
+      PbItems_push(&bp->items, it);
+    }
+  } else {
+    if (dst_mode == 1) {
+      MBuilder *bp = b;
+      int opv = BC_JT;
+      int32_t av = (int32_t)0;
+      int kv = ARG_J;
+      int lv = dst_arg;
+      PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = lv, .is_long = 0, .pos = (uint32_t)0 };
+      if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+        if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+          vm_error("micro: immediate %d out of range (use const)", (int)av);
+        }
+        it.is_long = 1;
+      }
+      if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+        if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+          vm_error("micro: operand %d out of range", (int)av);
+        }
+        it.is_long = 1;
+      }
+      PbItems_push(&bp->items, it);
+    } else {
+      if (dst_mode == 2) {
+        MBuilder *bp = b;
+        int opv = BC_JF;
+        int32_t av = (int32_t)0;
+        int kv = ARG_J;
+        int lv = dst_arg;
+        PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = lv, .is_long = 0, .pos = (uint32_t)0 };
+        if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+          if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+            vm_error("micro: immediate %d out of range (use const)", (int)av);
+          }
+          it.is_long = 1;
+        }
+        if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+          if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+            vm_error("micro: operand %d out of range", (int)av);
+          }
+          it.is_long = 1;
+        }
+        PbItems_push(&bp->items, it);
+      } else {
+        if (dst_mode == 3) {
+          MBuilder *bp = b;
+          int opv = BC_DROP;
+          int32_t av = (int32_t)0;
+          int kv = ARG_N;
+          PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+            if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av);
+            }
+            it.is_long = 1;
+          }
+          if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+            if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av);
+            }
+            it.is_long = 1;
+          }
+          PbItems_push(&bp->items, it);
+        } else {
+          MBuilder *bp = b;
+          int opv = BC_POP_R;
+          int32_t av = (int32_t)0;
+          int kv = ARG_N;
+          PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+            if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av);
+            }
+            it.is_long = 1;
+          }
+          if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+            if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av);
+            }
+            it.is_long = 1;
+          }
+          PbItems_push(&bp->items, it);
+          MBuilder *bp_1 = b;
+          int opv_1 = BC_RET;
+          int32_t av_1 = (int32_t)0;
+          int kv_1 = ARG_N;
+          PbItem it_1 = { .op = opv_1, .a = av_1, .kind = kv_1, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv_1 == ARG_I) && ((av_1 < (int32_t)-128) || (av_1 > (int32_t)127))) {
+            if ((av_1 < (int32_t)-32768) || (av_1 > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av_1);
+            }
+            it_1.is_long = 1;
+          }
+          if ((kv_1 == ARG_U) && ((av_1 < (int32_t)0) || (av_1 > (int32_t)255))) {
+            if ((av_1 < (int32_t)0) || (av_1 > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av_1);
+            }
+            it_1.is_long = 1;
+          }
+          PbItems_push(&bp_1->items, it_1);
+        }
+      }
+    }
+  }
+}
+
+static int new_lbl_slot(MBuilder *b) {
+  int id = (int)b->lbl_item.len;
+  Ints_push(&b->lbl_item, -1);
+  return id;
+}
+
+static int is_const_cls(int cls) {
+  return (int)((cls == CLS_PUSH_K) || (cls == CLS_MOVK) || (cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC) || (cls == CLS_NEWCLO) || (cls == CLS_NEWCLO_S0) || (cls == CLS_NEWCLO_S1));
+}
+
+static Val mb_stamp(Val *a, int n, GcRoots *roots) {
+  (void)n;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  if (!(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_CLOSURE))) {
+    vm_error("micro.stamp: expected Quartz function");
+  }
+  ObjClosure *src_clo = (ObjClosure *)AS_PTR(a[1]);
+  Proto *src_p = (Proto *)src_clo->proto;
+  if (src_p->cfunc != NULL) {
+    vm_error("micro.stamp: cannot stamp C builtin");
+  }
+  if ((src_p->vararg != (uint8_t)0) || (src_p->over != (uint8_t)0)) {
+    vm_error("micro.stamp: variadic/wide stencils not supported");
+  }
+  if (src_p->ncode == (uint32_t)0) {
+    vm_error("micro.stamp: empty stencil");
+  }
+  if (!(IS_PTR(a[2]) && (((ObjHeader *)AS_PTR(a[2]))->type == OBJ_GROW))) {
+    vm_error("micro.stamp: arg_regs must be grow.i32");
+  }
+  if (!(IS_PTR(a[3]) && (((ObjHeader *)AS_PTR(a[3]))->type == OBJ_GROW))) {
+    vm_error("micro.stamp: arg_vals must be grow.val");
+  }
+  ObjGrow *gr = (ObjGrow *)AS_PTR(a[2]);
+  ObjGrow *gv = (ObjGrow *)AS_PTR(a[3]);
+  if ((gr->h.aux & (uint32_t)255) != (uint32_t)GK_I32) {
+    vm_error("micro.stamp: arg_regs must be grow.i32");
+  }
+  if ((gv->h.aux & (uint32_t)255) != (uint32_t)GK_VAL) {
+    vm_error("micro.stamp: arg_vals must be grow.val");
+  }
+  int na = (int)src_p->nargs;
+  if (((int)gr->len < na) || ((int)gv->len < na)) {
+    vm_error("micro.stamp: too few args for stencil");
+  }
+  Val vv_1 = a[4];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "dst_mode");
+  }
+  int dst_mode = (int)AS_INT(vv_1);
+  Val vv_2 = a[5];
+  if (!IS_INT(vv_2)) {
+    vm_error("micro: expected int for %s", "dst_arg");
+  }
+  int dst_arg = (int)AS_INT(vv_2);
+  Val vv_3 = a[6];
+  if (!IS_INT(vv_3)) {
+    vm_error("micro: expected int for %s", "scratch_base");
+  }
+  int scratch_base = (int)AS_INT(vv_3);
+  if ((dst_mode < 0) || (dst_mode > 4)) {
+    vm_error("micro.stamp: bad dst_mode");
+  }
+  if (((dst_mode == 1) || (dst_mode == 2)) && ((dst_arg < 0) || (dst_arg >= (int)b->lbl_item.len))) {
+    vm_error("micro.stamp: bad branch label");
+  }
+  int32_t *aregs = (int32_t *)gr->data;
+  Val *avals = (Val *)gv->data;
+  uint32_t ncode = src_p->ncode;
+  CStackMark mark = cstk_mark(0);
+  Ints pc_to_lbl = Ints_new(0, (int32_t)(ncode + (uint32_t)1));
+  for (uint32_t i = (uint32_t)0; i < (ncode + (uint32_t)1); i++) {
+    Ints_push(&pc_to_lbl, -1);
+  }
+  int fast_ok = (int)(src_p->nlocals == (uint8_t)0);
+  int nrets = 0;
+  uint32_t ret_pc = (uint32_t)0;
+  uint32_t prev_pc = ~0u;
+  int prev_op = -1;
+  uint8_t scratch_mask = (uint8_t)0;
+  uint32_t pc = (uint32_t)0;
+  while (pc < ncode) {
+    Ins ins = bc_decode(src_p->code, pc);
+    const BcInfo *bi = &bc_info[ins.op];
+    int cls = (int)bi->cls;
+    uint32_t next = pc + (uint32_t)ins.len;
+    if ((int)bi->kind == ARG_J) {
+      uint32_t t = (uint32_t)((int64_t)next + (int64_t)ins.a);
+      if (t < ncode) {
+        pc_to_lbl.data[t] = 1;
+      }
+    }
+    if (cls == CLS_RET) {
+      nrets = nrets + 1;
+      ret_pc = pc;
+      if (next != ncode) {
+        fast_ok = 0;
+      }
+    } else {
+      if ((cls == CLS_CALL_STATIC) || (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS) || (cls == CLS_GET_RET) || (cls == CLS_PUSH_NRETS) || (cls == CLS_PATCH) || (cls == CLS_SCOPE_ENTER) || (cls == CLS_SCOPE_EXIT) || (cls == CLS_LDL) || (cls == CLS_STL) || (cls == CLS_PUSH_L) || (cls == CLS_POP_L)) {
+        fast_ok = 0;
+      } else {
+        int is_final_r0 = (int)((next < ncode) && (bc_decode(src_p->code, next).op == BC_RET) && ((next + (uint32_t)bc_decode(src_p->code, next).len) == ncode) && (ins.k == 0) && ((cls == CLS_POP_R) || (cls == CLS_MOVI) || (cls == CLS_MOVK)));
+        if (is_final_r0 != 0) {
+          prev_pc = pc;
+          prev_op = cls;
+        } else {
+          if (bi->rwrite != (uint8_t)0) {
+            if (ins.k < na) {
+              fast_ok = 0;
+            } else {
+              scratch_mask = scratch_mask | (uint8_t)((uint32_t)1 << ((uint32_t)ins.k & (uint32_t)7));
+            }
+          }
+          if (bi->rread != (uint8_t)0) {
+            if (ins.k >= na) {
+              scratch_mask = scratch_mask | (uint8_t)((uint32_t)1 << ((uint32_t)ins.k & (uint32_t)7));
+            } else {
+              if (cls != CLS_PUSH_R) {
+                fast_ok = 0;
+              }
+            }
+          }
+        }
+      }
+    }
+    pc = next;
+  }
+  if ((nrets != 1) || (pc_to_lbl.data[ret_pc] >= 0)) {
+    fast_ok = 0;
+  }
+  if ((prev_pc == ~0u) && (na == 0)) {
+    fast_ok = 0;
+  }
+  int rmap[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+  if ((fast_ok != 0) && (scratch_mask != (uint8_t)0)) {
+    uint8_t live_hw = (uint8_t)(((uint32_t)1 << b->p->nargs) - (uint32_t)1);
+    for (int i = 0; i < na; i++) {
+      if ((aregs[i] >= (int32_t)0) && (aregs[i] < (int32_t)8)) {
+        live_hw = live_hw | (uint8_t)((uint32_t)1 << (uint32_t)aregs[i]);
+      }
+    }
+    if ((dst_mode == 0) && (dst_arg >= 0) && (dst_arg < 8)) {
+      live_hw = live_hw | (uint8_t)((uint32_t)1 << (uint32_t)dst_arg);
+    }
+    uint8_t used_free = (uint8_t)0;
+    for (int i = 0; i < 8; i++) {
+      if ((scratch_mask & (uint8_t)((uint32_t)1 << (uint32_t)i)) != (uint8_t)0) {
+        int picked = -1;
+        for (int i_1 = 0; i_1 < 8; i_1++) {
+          if (((live_hw | used_free) & (uint8_t)((uint32_t)1 << (uint32_t)i_1)) == (uint8_t)0) {
+            picked = i_1;
+            break;
+          }
+        }
+        if (picked < 0) {
+          fast_ok = 0;
+          break;
+        }
+        rmap[i] = picked;
+        used_free = used_free | (uint8_t)((uint32_t)1 << (uint32_t)picked);
+      }
+    }
+  }
+  if (fast_ok != 0) {
+    for (uint32_t i = (uint32_t)0; i < (ncode + (uint32_t)1); i++) {
+      if (pc_to_lbl.data[i] >= 0) {
+        pc_to_lbl.data[i] = new_lbl_slot(b);
+      }
+    }
+    pc = (uint32_t)0;
+    while (pc < ncode) {
+      if (pc_to_lbl.data[pc] >= 0) {
+        b->lbl_item.data[pc_to_lbl.data[pc]] = (int)b->items.len;
+      }
+      Ins ins = bc_decode(src_p->code, pc);
+      const BcInfo *bi = &bc_info[ins.op];
+      int cls = (int)bi->cls;
+      uint32_t next = pc + (uint32_t)ins.len;
+      if (pc == prev_pc) {
+        if (prev_op == CLS_MOVI) {
+          int opv = BC_PUSH_I;
+          int32_t av = ins.a;
+          int kv = ARG_I;
+          PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+            if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av);
+            }
+            it.is_long = 1;
+          }
+          if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+            if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av);
+            }
+            it.is_long = 1;
+          }
+          PbItems_push(&b->items, it);
+        } else {
+          if (prev_op == CLS_MOVK) {
+            int32_t k = builder_add_const(b, src_p->consts[ins.a], roots);
+            int opv = BC_PUSH_K;
+            int kv = ARG_U;
+            PbItem it = { .op = opv, .a = k, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+            if ((kv == ARG_I) && ((k < (int32_t)-128) || (k > (int32_t)127))) {
+              if ((k < (int32_t)-32768) || (k > (int32_t)32767)) {
+                vm_error("micro: immediate %d out of range (use const)", (int)k);
+              }
+              it.is_long = 1;
+            }
+            if ((kv == ARG_U) && ((k < (int32_t)0) || (k > (int32_t)255))) {
+              if ((k < (int32_t)0) || (k > (int32_t)65535)) {
+                vm_error("micro: operand %d out of range", (int)k);
+              }
+              it.is_long = 1;
+            }
+            PbItems_push(&b->items, it);
+          }
+        }
+        emit_dst_from_tos(b, dst_mode, dst_arg);
+        break;
+      }
+      if (pc == ret_pc) {
+        emit_push_arg(b, aregs[0], avals[0], roots);
+        emit_dst_from_tos(b, dst_mode, dst_arg);
+        break;
+      }
+      if ((cls == CLS_PUSH_R) && (ins.k < na)) {
+        emit_push_arg(b, aregs[ins.k], avals[ins.k], roots);
+      } else {
+        if (cls == CLS_GETU) {
+          emit_push_const(b, src_clo->upv[ins.a], roots);
+        } else {
+          if ((int)bi->kind == ARG_J) {
+            uint32_t t = (uint32_t)((int64_t)next + (int64_t)ins.a);
+            int opv = ins.op;
+            int32_t av = (int32_t)0;
+            int kv = ARG_J;
+            int lv = pc_to_lbl.data[t];
+            PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = lv, .is_long = 0, .pos = (uint32_t)0 };
+            if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+              if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+                vm_error("micro: immediate %d out of range (use const)", (int)av);
+              }
+              it.is_long = 1;
+            }
+            if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+              if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+                vm_error("micro: operand %d out of range", (int)av);
+              }
+              it.is_long = 1;
+            }
+            PbItems_push(&b->items, it);
+          } else {
+            int op_out = (bi->banked != (uint8_t)0) ? (ins.op + rmap[ins.k]) : ins.op;
+            int32_t arg_out = (is_const_cls(cls) != 0) ? builder_add_const(b, src_p->consts[ins.a], roots) : ins.a;
+            int kv = (int)bi->kind;
+            PbItem it = { .op = op_out, .a = arg_out, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+            if ((kv == ARG_I) && ((arg_out < (int32_t)-128) || (arg_out > (int32_t)127))) {
+              if ((arg_out < (int32_t)-32768) || (arg_out > (int32_t)32767)) {
+                vm_error("micro: immediate %d out of range (use const)", (int)arg_out);
+              }
+              it.is_long = 1;
+            }
+            if ((kv == ARG_U) && ((arg_out < (int32_t)0) || (arg_out > (int32_t)255))) {
+              if ((arg_out < (int32_t)0) || (arg_out > (int32_t)65535)) {
+                vm_error("micro: operand %d out of range", (int)arg_out);
+              }
+              it.is_long = 1;
+            }
+            PbItems_push(&b->items, it);
+          }
+        }
+      }
+      pc = next;
+    }
+    Val rv = V_NIL;
+    cstk_rewind(0, mark);
+    return rv;
+  }
+  int res_slot = scratch_base + 8;
+  if ((res_slot + 1) > (int)b->p->nlocals) {
+    vm_error("micro.stamp: arena needs at least %d locals (has %d)", res_slot + 1, (int)b->p->nlocals);
+  }
+  int n_live = (int)b->p->nargs;
+  for (int i = 0; i < n_live; i++) {
+    int opv = BC_STL_R + i;
+    int32_t av = (int32_t)(scratch_base + i);
+    int kv = ARG_U;
+    PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+    if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+      if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+        vm_error("micro: immediate %d out of range (use const)", (int)av);
+      }
+      it.is_long = 1;
+    }
+    if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+      if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+        vm_error("micro: operand %d out of range", (int)av);
+      }
+      it.is_long = 1;
+    }
+    PbItems_push(&b->items, it);
+  }
+  for (int i = 0; i < na; i++) {
+    int32_t ar = aregs[i];
+    if (ar < (int32_t)0) {
+      Val av = avals[i];
+      if (IS_INT(av) && (AS_INT(av) >= (int32_t)-32768) && (AS_INT(av) <= (int32_t)32767)) {
+        int opv = BC_MOVI_R + i;
+        int32_t av_1 = AS_INT(av);
+        int kv = ARG_I;
+        PbItem it = { .op = opv, .a = av_1, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+        if ((kv == ARG_I) && ((av_1 < (int32_t)-128) || (av_1 > (int32_t)127))) {
+          if ((av_1 < (int32_t)-32768) || (av_1 > (int32_t)32767)) {
+            vm_error("micro: immediate %d out of range (use const)", (int)av_1);
+          }
+          it.is_long = 1;
+        }
+        if ((kv == ARG_U) && ((av_1 < (int32_t)0) || (av_1 > (int32_t)255))) {
+          if ((av_1 < (int32_t)0) || (av_1 > (int32_t)65535)) {
+            vm_error("micro: operand %d out of range", (int)av_1);
+          }
+          it.is_long = 1;
+        }
+        PbItems_push(&b->items, it);
+      } else {
+        int32_t k = builder_add_const(b, av, roots);
+        int opv = BC_MOVK_R + i;
+        int kv = ARG_U;
+        PbItem it = { .op = opv, .a = k, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+        if ((kv == ARG_I) && ((k < (int32_t)-128) || (k > (int32_t)127))) {
+          if ((k < (int32_t)-32768) || (k > (int32_t)32767)) {
+            vm_error("micro: immediate %d out of range (use const)", (int)k);
+          }
+          it.is_long = 1;
+        }
+        if ((kv == ARG_U) && ((k < (int32_t)0) || (k > (int32_t)255))) {
+          if ((k < (int32_t)0) || (k > (int32_t)65535)) {
+            vm_error("micro: operand %d out of range", (int)k);
+          }
+          it.is_long = 1;
+        }
+        PbItems_push(&b->items, it);
+      }
+    } else {
+      if (ar < (int32_t)n_live) {
+        int opv = BC_LDL_R + i;
+        int32_t av = (int32_t)(scratch_base + (int)ar);
+        int kv = ARG_U;
+        PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+        if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+          if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+            vm_error("micro: immediate %d out of range (use const)", (int)av);
+          }
+          it.is_long = 1;
+        }
+        if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+          if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+            vm_error("micro: operand %d out of range", (int)av);
+          }
+          it.is_long = 1;
+        }
+        PbItems_push(&b->items, it);
+      } else {
+        if (ar < (int32_t)8) {
+          int opv = BC_PUSH_R + (int)ar;
+          int32_t av = (int32_t)0;
+          int kv = ARG_N;
+          PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+            if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av);
+            }
+            it.is_long = 1;
+          }
+          if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+            if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av);
+            }
+            it.is_long = 1;
+          }
+          PbItems_push(&b->items, it);
+          int opv_1 = BC_POP_R + i;
+          int32_t av_1 = (int32_t)0;
+          int kv_1 = ARG_N;
+          PbItem it_1 = { .op = opv_1, .a = av_1, .kind = kv_1, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv_1 == ARG_I) && ((av_1 < (int32_t)-128) || (av_1 > (int32_t)127))) {
+            if ((av_1 < (int32_t)-32768) || (av_1 > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av_1);
+            }
+            it_1.is_long = 1;
+          }
+          if ((kv_1 == ARG_U) && ((av_1 < (int32_t)0) || (av_1 > (int32_t)255))) {
+            if ((av_1 < (int32_t)0) || (av_1 > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av_1);
+            }
+            it_1.is_long = 1;
+          }
+          PbItems_push(&b->items, it_1);
+        } else {
+          int opv = BC_LDL_R + i;
+          int32_t av = ar - (int32_t)8;
+          int kv = ARG_U;
+          PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+            if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av);
+            }
+            it.is_long = 1;
+          }
+          if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+            if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av);
+            }
+            it.is_long = 1;
+          }
+          PbItems_push(&b->items, it);
+        }
+      }
+    }
+  }
+  int32_t k_clo = builder_add_const(b, a[1], roots);
+  int opv = BC_PUSH_K;
+  int kv = ARG_U;
+  PbItem it = { .op = opv, .a = k_clo, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+  if ((kv == ARG_I) && ((k_clo < (int32_t)-128) || (k_clo > (int32_t)127))) {
+    if ((k_clo < (int32_t)-32768) || (k_clo > (int32_t)32767)) {
+      vm_error("micro: immediate %d out of range (use const)", (int)k_clo);
+    }
+    it.is_long = 1;
+  }
+  if ((kv == ARG_U) && ((k_clo < (int32_t)0) || (k_clo > (int32_t)255))) {
+    if ((k_clo < (int32_t)0) || (k_clo > (int32_t)65535)) {
+      vm_error("micro: operand %d out of range", (int)k_clo);
+    }
+    it.is_long = 1;
+  }
+  PbItems_push(&b->items, it);
+  int opv_1 = BC_CALL_S;
+  int32_t av = (int32_t)na;
+  int kv_1 = ARG_U;
+  PbItem it_1 = { .op = opv_1, .a = av, .kind = kv_1, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+  if ((kv_1 == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+    if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
+      vm_error("micro: immediate %d out of range (use const)", (int)av);
+    }
+    it_1.is_long = 1;
+  }
+  if ((kv_1 == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
+    if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+      vm_error("micro: operand %d out of range", (int)av);
+    }
+    it_1.is_long = 1;
+  }
+  PbItems_push(&b->items, it_1);
+  if (dst_mode == 4) {
+    int opv_2 = BC_RET;
+    int32_t av_1 = (int32_t)0;
+    int kv_2 = ARG_N;
+    PbItem it_2 = { .op = opv_2, .a = av_1, .kind = kv_2, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+    if ((kv_2 == ARG_I) && ((av_1 < (int32_t)-128) || (av_1 > (int32_t)127))) {
+      if ((av_1 < (int32_t)-32768) || (av_1 > (int32_t)32767)) {
+        vm_error("micro: immediate %d out of range (use const)", (int)av_1);
+      }
+      it_2.is_long = 1;
+    }
+    if ((kv_2 == ARG_U) && ((av_1 < (int32_t)0) || (av_1 > (int32_t)255))) {
+      if ((av_1 < (int32_t)0) || (av_1 > (int32_t)65535)) {
+        vm_error("micro: operand %d out of range", (int)av_1);
+      }
+      it_2.is_long = 1;
+    }
+    PbItems_push(&b->items, it_2);
+  } else {
+    if (dst_mode == 3) {
+      for (int i = 0; i < n_live; i++) {
+        int opv_2 = BC_LDL_R + i;
+        int32_t av_1 = (int32_t)(scratch_base + i);
+        int kv_2 = ARG_U;
+        PbItem it_2 = { .op = opv_2, .a = av_1, .kind = kv_2, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+        if ((kv_2 == ARG_I) && ((av_1 < (int32_t)-128) || (av_1 > (int32_t)127))) {
+          if ((av_1 < (int32_t)-32768) || (av_1 > (int32_t)32767)) {
+            vm_error("micro: immediate %d out of range (use const)", (int)av_1);
+          }
+          it_2.is_long = 1;
+        }
+        if ((kv_2 == ARG_U) && ((av_1 < (int32_t)0) || (av_1 > (int32_t)255))) {
+          if ((av_1 < (int32_t)0) || (av_1 > (int32_t)65535)) {
+            vm_error("micro: operand %d out of range", (int)av_1);
+          }
+          it_2.is_long = 1;
+        }
+        PbItems_push(&b->items, it_2);
+      }
+    } else {
+      int opv_2 = BC_STL_R;
+      int32_t av_1 = (int32_t)res_slot;
+      int kv_2 = ARG_U;
+      PbItem it_2 = { .op = opv_2, .a = av_1, .kind = kv_2, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+      if ((kv_2 == ARG_I) && ((av_1 < (int32_t)-128) || (av_1 > (int32_t)127))) {
+        if ((av_1 < (int32_t)-32768) || (av_1 > (int32_t)32767)) {
+          vm_error("micro: immediate %d out of range (use const)", (int)av_1);
+        }
+        it_2.is_long = 1;
+      }
+      if ((kv_2 == ARG_U) && ((av_1 < (int32_t)0) || (av_1 > (int32_t)255))) {
+        if ((av_1 < (int32_t)0) || (av_1 > (int32_t)65535)) {
+          vm_error("micro: operand %d out of range", (int)av_1);
+        }
+        it_2.is_long = 1;
+      }
+      PbItems_push(&b->items, it_2);
+      for (int i = 0; i < n_live; i++) {
+        int opv_3 = BC_LDL_R + i;
+        int32_t av_2 = (int32_t)(scratch_base + i);
+        int kv_3 = ARG_U;
+        PbItem it_3 = { .op = opv_3, .a = av_2, .kind = kv_3, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+        if ((kv_3 == ARG_I) && ((av_2 < (int32_t)-128) || (av_2 > (int32_t)127))) {
+          if ((av_2 < (int32_t)-32768) || (av_2 > (int32_t)32767)) {
+            vm_error("micro: immediate %d out of range (use const)", (int)av_2);
+          }
+          it_3.is_long = 1;
+        }
+        if ((kv_3 == ARG_U) && ((av_2 < (int32_t)0) || (av_2 > (int32_t)255))) {
+          if ((av_2 < (int32_t)0) || (av_2 > (int32_t)65535)) {
+            vm_error("micro: operand %d out of range", (int)av_2);
+          }
+          it_3.is_long = 1;
+        }
+        PbItems_push(&b->items, it_3);
+      }
+      if (dst_mode == 0) {
+        if (dst_arg < 8) {
+          int opv_3 = BC_LDL_R + dst_arg;
+          int32_t av_2 = (int32_t)res_slot;
+          int kv_3 = ARG_U;
+          PbItem it_3 = { .op = opv_3, .a = av_2, .kind = kv_3, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv_3 == ARG_I) && ((av_2 < (int32_t)-128) || (av_2 > (int32_t)127))) {
+            if ((av_2 < (int32_t)-32768) || (av_2 > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av_2);
+            }
+            it_3.is_long = 1;
+          }
+          if ((kv_3 == ARG_U) && ((av_2 < (int32_t)0) || (av_2 > (int32_t)255))) {
+            if ((av_2 < (int32_t)0) || (av_2 > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av_2);
+            }
+            it_3.is_long = 1;
+          }
+          PbItems_push(&b->items, it_3);
+        } else {
+          int opv_3 = BC_PUSH_L;
+          int32_t av_2 = (int32_t)res_slot;
+          int kv_3 = ARG_U;
+          PbItem it_3 = { .op = opv_3, .a = av_2, .kind = kv_3, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv_3 == ARG_I) && ((av_2 < (int32_t)-128) || (av_2 > (int32_t)127))) {
+            if ((av_2 < (int32_t)-32768) || (av_2 > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av_2);
+            }
+            it_3.is_long = 1;
+          }
+          if ((kv_3 == ARG_U) && ((av_2 < (int32_t)0) || (av_2 > (int32_t)255))) {
+            if ((av_2 < (int32_t)0) || (av_2 > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av_2);
+            }
+            it_3.is_long = 1;
+          }
+          PbItems_push(&b->items, it_3);
+          int opv_4 = BC_POP_L;
+          int32_t av_3 = (int32_t)(dst_arg - 8);
+          int kv_4 = ARG_U;
+          PbItem it_4 = { .op = opv_4, .a = av_3, .kind = kv_4, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv_4 == ARG_I) && ((av_3 < (int32_t)-128) || (av_3 > (int32_t)127))) {
+            if ((av_3 < (int32_t)-32768) || (av_3 > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av_3);
+            }
+            it_4.is_long = 1;
+          }
+          if ((kv_4 == ARG_U) && ((av_3 < (int32_t)0) || (av_3 > (int32_t)255))) {
+            if ((av_3 < (int32_t)0) || (av_3 > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av_3);
+            }
+            it_4.is_long = 1;
+          }
+          PbItems_push(&b->items, it_4);
+        }
+      } else {
+        if (dst_mode == 1) {
+          int opv_3 = BC_PUSH_L;
+          int32_t av_2 = (int32_t)res_slot;
+          int kv_3 = ARG_U;
+          PbItem it_3 = { .op = opv_3, .a = av_2, .kind = kv_3, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv_3 == ARG_I) && ((av_2 < (int32_t)-128) || (av_2 > (int32_t)127))) {
+            if ((av_2 < (int32_t)-32768) || (av_2 > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av_2);
+            }
+            it_3.is_long = 1;
+          }
+          if ((kv_3 == ARG_U) && ((av_2 < (int32_t)0) || (av_2 > (int32_t)255))) {
+            if ((av_2 < (int32_t)0) || (av_2 > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av_2);
+            }
+            it_3.is_long = 1;
+          }
+          PbItems_push(&b->items, it_3);
+          int opv_4 = BC_JT;
+          int32_t av_3 = (int32_t)0;
+          int kv_4 = ARG_J;
+          PbItem it_4 = { .op = opv_4, .a = av_3, .kind = kv_4, .lbl = dst_arg, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv_4 == ARG_I) && ((av_3 < (int32_t)-128) || (av_3 > (int32_t)127))) {
+            if ((av_3 < (int32_t)-32768) || (av_3 > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av_3);
+            }
+            it_4.is_long = 1;
+          }
+          if ((kv_4 == ARG_U) && ((av_3 < (int32_t)0) || (av_3 > (int32_t)255))) {
+            if ((av_3 < (int32_t)0) || (av_3 > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av_3);
+            }
+            it_4.is_long = 1;
+          }
+          PbItems_push(&b->items, it_4);
+        } else {
+          int opv_3 = BC_PUSH_L;
+          int32_t av_2 = (int32_t)res_slot;
+          int kv_3 = ARG_U;
+          PbItem it_3 = { .op = opv_3, .a = av_2, .kind = kv_3, .lbl = -1, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv_3 == ARG_I) && ((av_2 < (int32_t)-128) || (av_2 > (int32_t)127))) {
+            if ((av_2 < (int32_t)-32768) || (av_2 > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av_2);
+            }
+            it_3.is_long = 1;
+          }
+          if ((kv_3 == ARG_U) && ((av_2 < (int32_t)0) || (av_2 > (int32_t)255))) {
+            if ((av_2 < (int32_t)0) || (av_2 > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av_2);
+            }
+            it_3.is_long = 1;
+          }
+          PbItems_push(&b->items, it_3);
+          int opv_4 = BC_JF;
+          int32_t av_3 = (int32_t)0;
+          int kv_4 = ARG_J;
+          PbItem it_4 = { .op = opv_4, .a = av_3, .kind = kv_4, .lbl = dst_arg, .is_long = 0, .pos = (uint32_t)0 };
+          if ((kv_4 == ARG_I) && ((av_3 < (int32_t)-128) || (av_3 > (int32_t)127))) {
+            if ((av_3 < (int32_t)-32768) || (av_3 > (int32_t)32767)) {
+              vm_error("micro: immediate %d out of range (use const)", (int)av_3);
+            }
+            it_4.is_long = 1;
+          }
+          if ((kv_4 == ARG_U) && ((av_3 < (int32_t)0) || (av_3 > (int32_t)255))) {
+            if ((av_3 < (int32_t)0) || (av_3 > (int32_t)65535)) {
+              vm_error("micro: operand %d out of range", (int)av_3);
+            }
+            it_4.is_long = 1;
+          }
+          PbItems_push(&b->items, it_4);
+        }
+      }
+    }
+  }
+  cstk_rewind(0, mark);
+  return V_NIL;
 }
 
 ObjTable *micro_init(void) {
@@ -625,6 +2057,7 @@ ObjTable *micro_init(void) {
   vm_set_field(t, "HOLE", MKINT((int32_t)BC_HOLE));
   vm_set_field(t, "NEWCLO_S0", MKINT((int32_t)BC_NEWCLO_S0));
   vm_set_field(t, "NEWCLO_S1", MKINT((int32_t)BC_NEWCLO_S1));
+  vm_set_field(t, "PATCH", MKINT((int32_t)BC_PATCH));
   vm_set_field(t, "GK_EMPTY", MKINT((int32_t)GK_EMPTY));
   vm_set_field(t, "GK_U8", MKINT((int32_t)GK_U8));
   vm_set_field(t, "GK_I32", MKINT((int32_t)GK_I32));
@@ -641,6 +2074,12 @@ ObjTable *micro_init(void) {
   vm_set_field(t, "opr", MKPTR(vm_mk_builtin("@micro.opr", 4, (BuiltinFn)mb_opr, 0)));
   vm_set_field(t, "jmp", MKPTR(vm_mk_builtin("@micro.jmp", 3, (BuiltinFn)mb_jmp, 0)));
   vm_set_field(t, "finish", MKPTR(vm_mk_builtin("@micro.finish", 1, (BuiltinFn)mb_finish, 0)));
+  vm_set_field(t, "arena", MKPTR(vm_mk_builtin("@micro.arena", 4, (BuiltinFn)mb_arena, 0)));
+  vm_set_field(t, "patch", MKPTR(vm_mk_builtin("@micro.patch", 2, (BuiltinFn)mb_patch, 0)));
+  vm_set_field(t, "jmp_pc", MKPTR(vm_mk_builtin("@micro.jmp_pc", 3, (BuiltinFn)mb_jmp_pc, 0)));
+  vm_set_field(t, "commit", MKPTR(vm_mk_builtin("@micro.commit", 255, (BuiltinFn)mb_commit, 0)));
+  vm_set_field(t, "closure", MKPTR(vm_mk_builtin("@micro.closure", 1, (BuiltinFn)mb_closure, 0)));
+  vm_set_field(t, "stamp", MKPTR(vm_mk_builtin("@micro.stamp", 7, (BuiltinFn)mb_stamp, 0)));
   return t;
 }
 
@@ -708,6 +2147,23 @@ static inline void Ints_free(Ints *g) {
     g->len = (int32_t)0;
     g->cap = (int32_t)0;
   }
+}
+
+static inline Ints Ints_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (Ints){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(int);
+  int *data = NULL;
+  if (stk < 0) {
+    data = (int *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (int *)cstk_alloc(stk, nbytes);
+  }
+  return (Ints){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
 }
 
 static inline ProtoPoolPage ProtoPoolPage_new(int stk, int32_t cap) {

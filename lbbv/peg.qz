@@ -1,8 +1,8 @@
--- lib/qpeg.qz — LPeg-style PEG Parsing VM compiled with Lazy Basic Block Versioning
+-- lbbv/peg.qz — LPeg-style PEG Parsing VM compiled with Lazy Basic Block Versioning
 --
 -- Quartz-idiomatic Parsing Expression Grammars compiled down to an Ierusalimschy-style
 -- bytecode VM (`union Op`) and executed either by a reference bytecode interpreter or by
--- an 8-register LBBV JIT built on `lib/lbbv.qz`.
+-- an 8-register LBBV JIT built on `lbbv/core.qz` (plain-Quartz bytecode stencils on `@micro.arena`).
 --
 -- Architecture (`DESIGN.md §10`):
 --   1. Describe  — Pure, inspectable pattern/grammar AST (`meta Pat`, `qpeg.grammar:`)
@@ -11,7 +11,7 @@
 --                  head-test lifting (`TestChar`/`TestSet`/`TestAny`), tail-call & jump threading
 --   3. Run       — Two engines over the exact same bytecode:
 --                  * `qpeg.interpret` (reference bytecode interpreter oracle & baseline)
---                  * `qpeg.compile`   (8-register LBBV JIT with stacked `cap`/`fuse`/`nofuse` policies)
+--                  * `qpeg.compile`   (8-register stencil LBBV JIT with configurable `cap` policy)
 --
 -- Hot LBBV registers (`g0..g7`):
 --   g0 = input string `s`           g4 = capture log pointer `cp`
@@ -35,7 +35,6 @@
 --     fun Fail()       = ...
 --   end
 
-import lib.staged
 import lbbv.cfg
 import lbbv.core
 import lbbv.kit
@@ -1406,7 +1405,7 @@ fun qpeg_module () =
 
   fun interpret(pat_or_prog, s: str): Match = interpret_at(pat_or_prog, s, 0)
 
-  -- ── 11. 8-Register LBBV JIT Compiler (`qpeg.compile`) ─────────────────────
+  -- ── 11. 8-Register Copy-and-Patch Stencil LBBV JIT (`qpeg.compile`) ──────
   -- Registers:
   --   0 = s, 1 = len, 2 = pos, 3 = sp, 4 = cp,
   --   5 = ch (lookahead byte cache: nil | tag="ch" | const=c),
@@ -1423,55 +1422,63 @@ fun qpeg_module () =
 
   let FAIL_PC = -1
 
-  fun cs_match_tm(ch, cs, host_fn) =
-    let k = cs.kind
-    if k == "empty" then return false end
-    if k == "full" then return true end
-    if k == "single" then return ch == cs.lo end
-    if k == "range" then return ch >= cs.lo and ch <= cs.hi end
-    if k == "small" then
-      let acc = [ v = (ch == cs.bytes[0]) ]
-      var i = 1
-      for i < cs.bytes.len:
-        acc.v = acc.v or (ch == cs.bytes[i])
-        i = i + 1
-      end
-      return acc.v
+  -- AOT Plain-Quartz Bytecode Stencils (compiled ONCE at module load, stamped via `@micro.stamp`)
+  let stencil = lbbv_core.stencil
+  let effect  = lbbv_core.effect
+
+  let st_add1        = stencil fun x do x + 1 end
+  let st_sub1        = stencil fun x do x - 1 end
+  let st_addk        = stencil fun (x, k) do x + k end
+  let st_subk        = stencil fun (x, k) do x - k end
+  let st_ge          = stencil fun (a, b) do a >= b end
+  let st_lt          = stencil fun (a, b) do a < b end
+  let st_ne          = stencil fun (a, b) do a != b end
+  let st_eq0         = stencil fun a do a == 0 end
+  let st_add_gt      = stencil fun (p, k, n) do p + k > n end
+  let st_byte        = stencil fun (s, p) do s[p] end
+  let st_get         = stencil fun (arr, i) do arr[i] end
+  let st_not_rng     = stencil fun (c, lo, hi) do c < lo or c > hi end
+  let st_not_tbl     = stencil fun (c, tbl) do tbl[c] == 0 end
+  let st_str_nomatch = stencil fun (s, p, lit, i0) do
+    var i = i0
+    let k = lit.len
+    for i < k do
+      if s[p + i] != lit[i] then return true end
+      i = i + 1
     end
-    if k == "neg_small" then
-      let acc = [ v = (ch != cs.bytes[0]) ]
-      var i = 1
-      for i < cs.bytes.len:
-        acc.v = acc.v and (ch != cs.bytes[i])
-        i = i + 1
-      end
-      return acc.v
+    false
+  end
+  let st_span_single = stencil fun (s, p0, n, lo) do
+    var p = p0
+    for p < n and s[p] == lo do p = p + 1 end
+    p
+  end
+  let st_span_range = stencil fun (s, p0, n, lo, hi) do
+    var p = p0
+    for p < n do
+      let c = s[p]
+      if c >= lo and c <= hi then p = p + 1 else return p end
     end
-    if k == "neg_ctl_small" then
-      let acc = [ v = (ch >= 32) ]
-      var i = 0
-      for i < cs.bytes.len:
-        acc.v = acc.v and (ch != cs.bytes[i])
-        i = i + 1
-      end
-      return acc.v
-    end
-    (host_fn (cs.tbl))[ch] != 0
+    p
+  end
+  let st_span_tbl = stencil fun (s, p0, n, tbl) do
+    var p = p0
+    for p < n and tbl[s[p]] != 0 do p = p + 1 end
+    p
   end
 
-  fun cs_nomatch_tm(ch, cs, host_fn) =
+  fun cs_nomatch_stamp(ch, cs) =
     let k = cs.kind
-    if k == "empty" then return true end
-    if k == "full" then return false end
-    if k == "single" then return ch != cs.lo end
-    if k == "range" then return ch < cs.lo or ch > cs.hi end
-    if k == "table" then return (host_fn (cs.tbl))[ch] == 0 end
-    not (cs_match_tm(ch, cs, host_fn))
+    if k == "empty" then true
+    else if k == "full" then false
+    else if k == "single" then st_ne(ch, cs.lo)
+    else if k == "range" then st_not_rng(ch, cs.lo, cs.hi)
+    else st_not_tbl(ch, cs.tbl) end end end end
   end
 
   -- `scan` prefilter: a match can only start on a byte of the pattern's FIRST set (`head_of_in`
-  -- returns a Char/Set head only for non-nullable patterns), so compile a tight loop that skips to
-  -- the next candidate byte, or to `n` when none is left. nil when the head is unknown.
+  -- returns a Char/Set head only for non-nullable patterns), so skip to the next candidate byte,
+  -- or to `n` when none is left. nil when the head is unknown.
   fun scan_first_skip(pat_or_prog) =
     if pat_or_prog is Program then return nil end
     let root = coerce_pat pat_or_prog
@@ -1500,29 +1507,32 @@ fun qpeg_module () =
     end
     let cs = head_cs h
     if cs == nil or cs.kind == "full" then return nil end
-    let built = staged.build_fn(
-      [ name = "skip", params = ["s", "p0", "n"], base_ind = 1, elide_imm = true, chunk_name = "qpeg_scan_skip" ],
-      fun sess do
-        let vs  = (sess.term_imm) "s"
-        let vp0 = (sess.term_imm) "p0"
-        let vn  = (sess.term_imm) "n"
-        var staged.int p = vp0
-        if cs.kind == "single" or cs.kind == "table" then
-          for p < vn and cs_nomatch_tm(vs[p], cs, sess.host) do
-            p = p + 1
-          end
-        else
-          var staged.bool go = true
-          for go and p < vn do
-            let c = vs[p]
-            if cs_nomatch_tm(c, cs, sess.host) then p = p + 1 else go = false end
-            nil
-          end
-        end
-        (sess.finish_val) p
+    if cs.kind == "single" then
+      let lo = cs.lo
+      return fun (s, p0, n) do
+        var p = p0
+        for p < n and s[p] != lo do p = p + 1 end
+        p
       end
-    )
-    built.fn
+    end
+    if cs.kind == "range" then
+      let lo = cs.lo
+      let hi = cs.hi
+      return fun (s, p0, n) do
+        var p = p0
+        for p < n do
+          let c = s[p]
+          if c < lo or c > hi then p = p + 1 else return p end
+        end
+        p
+      end
+    end
+    let tbl = cs.tbl
+    fun (s, p0, n) do
+      var p = p0
+      for p < n and tbl[s[p]] == 0 do p = p + 1 end
+      p
+    end
   end
 
   meta ScanIter = def
@@ -1608,8 +1618,36 @@ fun qpeg_module () =
       grow_val_double cap_a
     end
 
-    -- Lazy generic dispatch table for indirect `Ret` and dynamic `Fail` (`lbbv.kit`)
-    let disp = lbbv_kit.dispatch(code.len, 8)
+    -- Per-matcher plain-Quartz effect stencils closing over private scratch buffers
+    let ef_push_bt = effect fun (sp, target, pos, cp) do
+      if sp >= bt_pc.len then grow_bt () end
+      bt_pc[sp]  = target
+      bt_pos[sp] = pos
+      bt_cap[sp] = cp
+      sp + 1
+    end
+    let ef_push_cap = effect fun (cp, k, pos, aux) do
+      if cp >= cap_k.len then grow_cap () end
+      cap_k[cp] = k
+      cap_p[cp] = pos
+      cap_a[cp] = aux
+      cp + 1
+    end
+    let ef_partial_commit = effect fun (sp, pos, cp) do
+      let idx = sp - 1
+      bt_pos[idx] = pos
+      bt_cap[idx] = cp
+      nil
+    end
+    let ef_unwind_sp = effect fun sp0 do
+      var sp = sp0
+      for sp > 0 and bt_pos[sp - 1] < 0 do sp = sp - 1 end
+      sp
+    end
+    let ef_set_res_cp = effect fun cp do
+      res.cp = cp
+      nil
+    end
 
     let peg_entries = [0]
     for ra in prog.rule_addrs do peg_entries:push ra end
@@ -1647,8 +1685,7 @@ fun qpeg_module () =
 
     let mach = lbbv_core.with_cfg peg_cfg:
       cap (cfg.cap):
-        fuse (cfg.fuse):
-          machine 8:
+        machine 8:
           let cur_pc = pc
 
           fun jump_edge(target: int) =
@@ -1660,432 +1697,362 @@ fun qpeg_module () =
             if not (known R_FAIL) then tx.clear R_RET end
           end
 
-          -- Emit indirect tail-call to dynamic target pc expression `tpc_v`
-          fun emit_indirect(tpc_v, pos_v, sp_v, cp_v) =
-            disp:emit_tail(vm, tpc_v, [
-              reg R_S, reg R_LEN, pos_v, sp_v, cp_v, 0, 0, 0
-            ])
-          end
-
-          fun emit_push_bt(target_v, pos_v, cp_v) =
-            let h_bpc  = host bt_pc
-            let h_bpos = host bt_pos
-            let h_bcap = host bt_cap
-            let h_grow = host grow_bt
-            let sp_e = reg R_SP
-            if sp_e >= h_bpc.len then h_grow (); nil end
-            h_bpc[sp_e]  = target_v
-            h_bpos[sp_e] = pos_v
-            h_bcap[sp_e] = cp_v
-            set(R_SP, sp_e + 1)
-          end
-
-          fun emit_push_cap(k: int, aux_v) =
-            let h_ck   = host cap_k
-            let h_cp   = host cap_p
-            let h_ca   = host cap_a
-            let h_grow = host grow_cap
-            let cp_e = reg R_CP
-            if cp_e >= h_ck.len then h_grow (); nil end
-            h_ck[cp_e] = k
-            h_cp[cp_e] = reg R_POS
-            h_ca[cp_e] = aux_v
-            set(R_CP, cp_e + 1)
-          end
-
           -- Synthetic FAIL_PC (-1): pop known Choice frame directly, or unwind dynamically
           if cur_pc == FAIL_PC then
             if known R_FAIL then
               let target = value R_FAIL
-              let h_bpos = host bt_pos
-              let h_bcap = host bt_cap
-              set(R_SP, reg R_SP - 1)
-              set(R_POS, h_bpos[reg R_SP])
-              set(R_CP,  h_bcap[reg R_SP])
+              set(R_SP, st_sub1 (reg R_SP))
+              set(R_POS, st_get(bt_pos, reg R_SP))
+              set(R_CP,  st_get(bt_cap, reg R_SP))
               clear R_CH
               clear R_FAIL
               jump target
             else
-              let h_bpc  = host bt_pc
-              let h_bpos = host bt_pos
-              let h_bcap = host bt_cap
-              var int fsp = reg R_SP
-              for fsp > 0 and h_bpos[fsp - 1] < 0 do
-                fsp = fsp - 1
-              end
-              ret_if(fsp == 0, -1)
-              let nsp = fsp - 1
-              let fpc = h_bpc[nsp]
-              emit_indirect(fpc, h_bpos[nsp], nsp, h_bcap[nsp])
+              set(R_SP, ef_unwind_sp (reg R_SP))
+              ret_if(st_eq0 (reg R_SP), -1)
+              set(R_SP, st_sub1 (reg R_SP))
+              set(R_POS, st_get(bt_pos, reg R_SP))
+              set(R_CP,  st_get(bt_cap, reg R_SP))
+              clear R_CH
+              clear R_FAIL
+              clear R_RET
+              dispatch (st_get(bt_pc, reg R_SP))
             end
           else
             code[cur_pc] def
-        fun Char c =
-          if known R_CH then
-            if value R_CH == c then
-              set(R_POS, reg R_POS + 1)
-              clear R_CH
-              advance ()
-            else
-              clear R_CH
-              if not (known R_FAIL) then clear R_RET end
-              jump FAIL_PC
-            end
-          else if tag R_CH == "ch" then
-            guard(reg R_CH != c, FAIL_PC) refine_fail
-            set(R_POS, reg R_POS + 1)
-            clear R_CH
-            advance ()
-          else
-            guard(reg R_POS >= reg R_LEN, FAIL_PC) refine_fail
-            set_as(R_CH, "ch", (reg R_S)[reg R_POS])
-            guard(reg R_CH != c, FAIL_PC) refine_fail
-            set(R_POS, reg R_POS + 1)
-            clear R_CH
-            advance ()
-          end end
-        end
+              fun Char c =
+                if known R_CH then
+                  if value R_CH == c then
+                    set(R_POS, st_add1 (reg R_POS))
+                    clear R_CH
+                    advance ()
+                  else
+                    clear R_CH
+                    if not (known R_FAIL) then clear R_RET end
+                    jump FAIL_PC
+                  end
+                else if tag R_CH == "ch" then
+                  guard(st_ne(reg R_CH, c), FAIL_PC) refine_fail
+                  set(R_POS, st_add1 (reg R_POS))
+                  clear R_CH
+                  advance ()
+                else
+                  guard(st_ge(reg R_POS, reg R_LEN), FAIL_PC) refine_fail
+                  set_as(R_CH, "ch", st_byte(reg R_S, reg R_POS))
+                  guard(st_ne(reg R_CH, c), FAIL_PC) refine_fail
+                  set(R_POS, st_add1 (reg R_POS))
+                  clear R_CH
+                  advance ()
+                end end
+              end
 
-        fun Str lit =
-          let k = lit.len
-          if known R_CH and value R_CH != lit[0] then
-            clear R_CH
-            if not (known R_FAIL) then clear R_RET end
-            jump FAIL_PC
-            return nil
-          end
-          let pos_e = reg R_POS
-          let s_e   = reg R_S
-          guard(pos_e + k > reg R_LEN, FAIL_PC) refine_fail
-          let cmp = [ v = nil ]
-          var has_cmp = false
-          var i = 0
-          if known R_CH then
-            i = 1
-          else if tag R_CH == "ch" then
-            cmp.v = (reg R_CH != lit[0])
-            has_cmp = true
-            i = 1
-          end end
-          for i < k:
-            let term = if i == 0 then
-              s_e[pos_e] != lit[0]
-            else
-              s_e[pos_e + i] != lit[i]
-            end
-            if not has_cmp then cmp.v = term; has_cmp = true
-            else cmp.v = cmp.v or term end
-            i = i + 1
-          end
-          if has_cmp then
-            guard(cmp.v, FAIL_PC) refine_fail
-          end
-          set(R_POS, pos_e + k)
-          clear R_CH
-          advance ()
-        end
-
-        fun Set cs =
-          if cs.kind == "empty" then
-            clear R_CH
-            if not (known R_FAIL) then clear R_RET end
-            jump FAIL_PC
-            return nil
-          end
-          if cs.kind == "single" then
-            if known R_CH then
-              if value R_CH == cs.lo then
-                set(R_POS, reg R_POS + 1)
+              fun Str lit =
+                let k = lit.len
+                if known R_CH and value R_CH != lit[0] then
+                  clear R_CH
+                  if not (known R_FAIL) then clear R_RET end
+                  jump FAIL_PC
+                  return nil
+                end
+                guard(st_add_gt(reg R_POS, k, reg R_LEN), FAIL_PC) refine_fail
+                var i0 = 0
+                if known R_CH then
+                  i0 = 1
+                else if tag R_CH == "ch" then
+                  guard(st_ne(reg R_CH, lit[0]), FAIL_PC) refine_fail
+                  i0 = 1
+                end end
+                if i0 < k then
+                  guard(st_str_nomatch(reg R_S, reg R_POS, lit, i0), FAIL_PC) refine_fail
+                end
+                set(R_POS, st_addk(reg R_POS, k))
                 clear R_CH
                 advance ()
-              else
+              end
+
+              fun Set cs =
+                if cs.kind == "empty" then
+                  clear R_CH
+                  if not (known R_FAIL) then clear R_RET end
+                  jump FAIL_PC
+                  return nil
+                end
+                if cs.kind == "single" then
+                  if known R_CH then
+                    if value R_CH == cs.lo then
+                      set(R_POS, st_add1 (reg R_POS))
+                      clear R_CH
+                      advance ()
+                    else
+                      clear R_CH
+                      if not (known R_FAIL) then clear R_RET end
+                      jump FAIL_PC
+                    end
+                  else if tag R_CH == "ch" then
+                    guard(st_ne(reg R_CH, cs.lo), FAIL_PC) refine_fail
+                    set(R_POS, st_add1 (reg R_POS))
+                    clear R_CH
+                    advance ()
+                  else
+                    guard(st_ge(reg R_POS, reg R_LEN), FAIL_PC) refine_fail
+                    set_as(R_CH, "ch", st_byte(reg R_S, reg R_POS))
+                    guard(st_ne(reg R_CH, cs.lo), FAIL_PC) refine_fail
+                    set(R_POS, st_add1 (reg R_POS))
+                    clear R_CH
+                    advance ()
+                  end end
+                  return nil
+                end
+                if known R_CH then
+                  if cs.tbl[value R_CH] != 0 then
+                    set(R_POS, st_add1 (reg R_POS))
+                    clear R_CH
+                    advance ()
+                  else
+                    clear R_CH
+                    if not (known R_FAIL) then clear R_RET end
+                    jump FAIL_PC
+                  end
+                  return nil
+                end
+                if tag R_CH != "ch" then
+                  guard(st_ge(reg R_POS, reg R_LEN), FAIL_PC) refine_fail
+                  if cs.kind != "full" then
+                    set_as(R_CH, "ch", st_byte(reg R_S, reg R_POS))
+                  end
+                end
+                if cs.kind != "full" then
+                  guard(cs_nomatch_stamp(reg R_CH, cs), FAIL_PC) refine_fail
+                end
+                set(R_POS, st_add1 (reg R_POS))
+                clear R_CH
+                advance ()
+              end
+
+              fun Span cs =
+                if cs.kind == "empty" then
+                  advance ()
+                  return nil
+                end
+                if cs.kind == "full" then
+                  move(R_POS, R_LEN)
+                  clear R_CH
+                  advance ()
+                  return nil
+                end
+                if known R_CH and cs.tbl[value R_CH] == 0 then
+                  advance ()
+                  return nil
+                end
+                if cs.kind == "single" then
+                  set(R_POS, st_span_single(reg R_S, reg R_POS, reg R_LEN, cs.lo))
+                else if cs.kind == "range" then
+                  set(R_POS, st_span_range(reg R_S, reg R_POS, reg R_LEN, cs.lo, cs.hi))
+                else
+                  set(R_POS, st_span_tbl(reg R_S, reg R_POS, reg R_LEN, cs.tbl))
+                end end
+                clear R_CH
+                advance ()
+              end
+
+              fun Any k =
+                if k == 1 and (known R_CH or tag R_CH == "ch") then
+                  set(R_POS, st_add1 (reg R_POS))
+                  clear R_CH
+                  advance ()
+                else
+                  let cond = if k == 1 then
+                    st_ge(reg R_POS, reg R_LEN)
+                  else
+                    st_add_gt(reg R_POS, k, reg R_LEN)
+                  end
+                  guard(cond, FAIL_PC) refine_fail
+                  set(R_POS, st_addk(reg R_POS, k))
+                  clear R_CH
+                  advance ()
+                end
+              end
+
+              fun Behind k =
+                guard(st_lt(reg R_POS, k), FAIL_PC) refine_fail
+                set(R_POS, st_subk(reg R_POS, k))
+                clear R_CH
+                advance ()
+              end
+
+              fun Choice t =
+                set(R_SP, ef_push_bt(reg R_SP, t, reg R_POS, reg R_CP))
+                set_const(R_FAIL, t)
+                advance ()
+              end
+
+              fun Commit t =
+                set(R_SP, st_sub1 (reg R_SP))
+                clear R_FAIL
+                jump_edge t
+              end
+
+              fun PartialCommit t =
+                exec (ef_partial_commit(reg R_SP, reg R_POS, reg R_CP))
+                jump_edge t
+              end
+
+              fun BackCommit t =
+                set(R_SP, st_sub1 (reg R_SP))
+                set(R_POS, st_get(bt_pos, reg R_SP))
+                set(R_CP,  st_get(bt_cap, reg R_SP))
+                clear R_CH
+                clear R_FAIL
+                jump_edge t
+              end
+
+              fun Fail() =
                 clear R_CH
                 if not (known R_FAIL) then clear R_RET end
                 jump FAIL_PC
               end
-            else if tag R_CH == "ch" then
-              guard(reg R_CH != cs.lo, FAIL_PC) refine_fail
-              set(R_POS, reg R_POS + 1)
-              clear R_CH
-              advance ()
-            else
-              guard(reg R_POS >= reg R_LEN, FAIL_PC) refine_fail
-              set_as(R_CH, "ch", (reg R_S)[reg R_POS])
-              guard(reg R_CH != cs.lo, FAIL_PC) refine_fail
-              set(R_POS, reg R_POS + 1)
-              clear R_CH
-              advance ()
-            end end
-            return nil
-          end
-          if known R_CH then
-            if cs.tbl[value R_CH] != 0 then
-              set(R_POS, reg R_POS + 1)
-              clear R_CH
-              advance ()
-            else
-              clear R_CH
-              if not (known R_FAIL) then clear R_RET end
-              jump FAIL_PC
+
+              fun FailTwice() =
+                set(R_SP, st_sub1 (reg R_SP))
+                clear R_CH
+                clear R_FAIL
+                clear R_RET
+                jump FAIL_PC
+              end
+
+              fun TestChar(c, t) =
+                if known R_CH then
+                  if value R_CH == c then advance () else jump_edge t end
+                else if tag R_CH == "ch" then
+                  guard(st_ne(reg R_CH, c), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+                  set_const(R_CH, c)
+                  advance ()
+                else
+                  guard(st_ge(reg R_POS, reg R_LEN), t) (fun tx do tx.clear R_CH end)
+                  set_as(R_CH, "ch", st_byte(reg R_S, reg R_POS))
+                  guard(st_ne(reg R_CH, c), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+                  set_const(R_CH, c)
+                  advance ()
+                end end
+              end
+
+              fun TestSet(cs, t) =
+                if cs.kind == "empty" then
+                  jump_edge t
+                  return nil
+                end
+                if cs.kind == "single" then
+                  if known R_CH then
+                    if value R_CH == cs.lo then advance () else jump_edge t end
+                  else if tag R_CH == "ch" then
+                    guard(st_ne(reg R_CH, cs.lo), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+                    set_const(R_CH, cs.lo)
+                    advance ()
+                  else
+                    guard(st_ge(reg R_POS, reg R_LEN), t) (fun tx do tx.clear R_CH end)
+                    set_as(R_CH, "ch", st_byte(reg R_S, reg R_POS))
+                    guard(st_ne(reg R_CH, cs.lo), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+                    set_const(R_CH, cs.lo)
+                    advance ()
+                  end end
+                  return nil
+                end
+                if known R_CH then
+                  if cs.tbl[value R_CH] != 0 then advance () else jump_edge t end
+                  return nil
+                end
+                if tag R_CH == "ch" then
+                  if cs.kind != "full" then
+                    guard(cs_nomatch_stamp(reg R_CH, cs), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+                  end
+                  advance ()
+                else
+                  guard(st_ge(reg R_POS, reg R_LEN), t) (fun tx do tx.clear R_CH end)
+                  if cs.kind != "full" then
+                    set_as(R_CH, "ch", st_byte(reg R_S, reg R_POS))
+                    guard(cs_nomatch_stamp(reg R_CH, cs), t) (fun tx do tx.set_tag(R_CH, "ch") end)
+                  end
+                  advance ()
+                end
+              end
+
+              fun TestAny(k, t) =
+                if k == 1 and (known R_CH or tag R_CH == "ch") then
+                  advance ()
+                else
+                  let cond = if k == 1 then
+                    st_ge(reg R_POS, reg R_LEN)
+                  else
+                    st_add_gt(reg R_POS, k, reg R_LEN)
+                  end
+                  guard(cond, t) (fun tx do tx.clear R_CH end)
+                  advance ()
+                end
+              end
+
+              fun Jmp t = jump_edge t
+
+              fun Call t =
+                let ret_pc = cur_pc + 1
+                set(R_SP, ef_push_bt(reg R_SP, ret_pc, -1, 0))
+                clear R_FAIL
+                set_const(R_RET, ret_pc)
+                exit t
+              end
+
+              fun Ret() =
+                set(R_SP, st_sub1 (reg R_SP))
+                clear R_FAIL
+                if known R_RET then
+                  let target = value R_RET
+                  clear R_RET
+                  jump target
+                else
+                  clear R_CH
+                  clear R_RET
+                  dispatch (st_get(bt_pc, reg R_SP))
+                end
+              end
+
+              fun OpenCap(k, a) =
+                set(R_CP, ef_push_cap(reg R_CP, k, reg R_POS, a))
+                advance ()
+              end
+
+              fun CloseCap() =
+                set(R_CP, ef_push_cap(reg R_CP, CAP_CLOSE, reg R_POS, nil))
+                advance ()
+              end
+
+              fun SimpleCap(k, a) =
+                set(R_CP, ef_push_cap(reg R_CP, k, reg R_POS, a))
+                advance ()
+              end
+
+              fun End() =
+                exec (ef_set_res_cp (reg R_CP))
+                halt (reg R_POS)
+              end
             end
-            return nil
           end
-          if tag R_CH != "ch" then
-            guard(reg R_POS >= reg R_LEN, FAIL_PC) refine_fail
-            if cs.kind != "full" then
-              set_as(R_CH, "ch", (reg R_S)[reg R_POS])
-            end
-          end
-          if cs.kind != "full" then
-            guard(cs_nomatch_tm(reg R_CH, cs, host), FAIL_PC) refine_fail
-          end
-          set(R_POS, reg R_POS + 1)
-          clear R_CH
-          advance ()
-        end
-
-        fun Span cs =
-          if cs.kind == "empty" then
-            advance ()
-            return nil
-          end
-          if cs.kind == "full" then
-            move(R_POS, R_LEN)
-            clear R_CH
-            advance ()
-            return nil
-          end
-          if known R_CH and cs.tbl[value R_CH] == 0 then
-            advance ()
-            return nil
-          end
-          let s_e   = reg R_S
-          let len_e = reg R_LEN
-          var int p = reg R_POS
-          if cs.kind == "single" or cs.kind == "table" then
-            for p < len_e and cs_match_tm(s_e[p], cs, host) do
-              p = p + 1
-            end
-          else
-            var bool go = true
-            for go and p < len_e do
-              let c = s_e[p]
-              if cs_match_tm(c, cs, host) then p = p + 1 else go = false end
-              nil
-            end
-          end
-          set(R_POS, p)
-          clear R_CH
-          advance ()
-        end
-
-        fun Any k =
-          if k == 1 and (known R_CH or tag R_CH == "ch") then
-            set(R_POS, reg R_POS + 1)
-            clear R_CH
-            advance ()
-          else
-            let cond = if k == 1 then
-              reg R_POS >= reg R_LEN
-            else
-              reg R_POS + k > reg R_LEN
-            end
-            guard(cond, FAIL_PC) refine_fail
-            set(R_POS, reg R_POS + k)
-            clear R_CH
-            advance ()
-          end
-        end
-
-        fun Behind k =
-          guard(reg R_POS < k, FAIL_PC) refine_fail
-          set(R_POS, reg R_POS - k)
-          clear R_CH
-          advance ()
-        end
-
-        fun Choice t =
-          emit_push_bt(t, reg R_POS, reg R_CP)
-          set_const(R_FAIL, t)
-          advance ()
-        end
-
-        fun Commit t =
-          set(R_SP, reg R_SP - 1)
-          clear R_FAIL
-          jump_edge t
-        end
-
-        fun PartialCommit t =
-          let h_bpos = host bt_pos
-          let h_bcap = host bt_cap
-          let top_idx = reg R_SP - 1
-          h_bpos[top_idx] = reg R_POS
-          h_bcap[top_idx] = reg R_CP
-          jump_edge t
-        end
-
-        fun BackCommit t =
-          let h_bpos = host bt_pos
-          let h_bcap = host bt_cap
-          set(R_SP, reg R_SP - 1)
-          set(R_POS, h_bpos[reg R_SP])
-          set(R_CP,  h_bcap[reg R_SP])
-          clear R_CH
-          clear R_FAIL
-          jump_edge t
-        end
-
-        fun Fail() =
-          clear R_CH
-          if not (known R_FAIL) then clear R_RET end
-          jump FAIL_PC
-        end
-
-        fun FailTwice() =
-          set(R_SP, reg R_SP - 1)
-          clear R_CH
-          clear R_FAIL
-          clear R_RET
-          jump FAIL_PC
-        end
-
-        fun TestChar(c, t) =
-          if known R_CH then
-            if value R_CH == c then advance () else jump_edge t end
-          else if tag R_CH == "ch" then
-            branch_as(reg R_CH != c, t) (fun tx do tx.set_tag(R_CH, "ch") end)
-            set_const(R_CH, c)
-            advance ()
-          else
-            branch_as(reg R_POS >= reg R_LEN, t) (fun tx do tx.clear R_CH end)
-            set_as(R_CH, "ch", (reg R_S)[reg R_POS])
-            branch_as(reg R_CH != c, t) (fun tx do tx.set_tag(R_CH, "ch") end)
-            set_const(R_CH, c)
-            advance ()
-          end end
-        end
-
-        fun TestSet(cs, t) =
-          if cs.kind == "empty" then
-            jump_edge t
-            return nil
-          end
-          if cs.kind == "single" then
-            if known R_CH then
-              if value R_CH == cs.lo then advance () else jump_edge t end
-            else if tag R_CH == "ch" then
-              branch_as(reg R_CH != cs.lo, t) (fun tx do tx.set_tag(R_CH, "ch") end)
-              set_const(R_CH, cs.lo)
-              advance ()
-            else
-              branch_as(reg R_POS >= reg R_LEN, t) (fun tx do tx.clear R_CH end)
-              set_as(R_CH, "ch", (reg R_S)[reg R_POS])
-              branch_as(reg R_CH != cs.lo, t) (fun tx do tx.set_tag(R_CH, "ch") end)
-              set_const(R_CH, cs.lo)
-              advance ()
-            end end
-            return nil
-          end
-          if known R_CH then
-            if cs.tbl[value R_CH] != 0 then advance () else jump_edge t end
-            return nil
-          end
-          if tag R_CH == "ch" then
-            if cs.kind != "full" then
-              branch_as(cs_nomatch_tm(reg R_CH, cs, host), t) (fun tx do tx.set_tag(R_CH, "ch") end)
-            end
-            advance ()
-          else
-            branch_as(reg R_POS >= reg R_LEN, t) (fun tx do tx.clear R_CH end)
-            if cs.kind != "full" then
-              set_as(R_CH, "ch", (reg R_S)[reg R_POS])
-              branch_as(cs_nomatch_tm(reg R_CH, cs, host), t) (fun tx do tx.set_tag(R_CH, "ch") end)
-            end
-            advance ()
-          end
-        end
-
-        fun TestAny(k, t) =
-          if k == 1 and (known R_CH or tag R_CH == "ch") then
-            advance ()
-          else
-            let cond = if k == 1 then
-              reg R_POS >= reg R_LEN
-            else
-              reg R_POS + k > reg R_LEN
-            end
-            branch_as(cond, t) (fun tx do tx.clear R_CH end)
-            advance ()
-          end
-        end
-
-        fun Jmp t = jump_edge t
-
-        fun Call t =
-          let ret_pc = cur_pc + 1
-          emit_push_bt(ret_pc, -1, 0)
-          clear R_FAIL
-          set_const(R_RET, ret_pc)
-          jump_edge t
-        end
-
-        fun Ret() =
-          set(R_SP, reg R_SP - 1)
-          clear R_FAIL
-          if known R_RET then
-            let target = value R_RET
-            clear R_RET
-            jump target
-          else
-            let h_bpc = host bt_pc
-            let rpc = h_bpc[reg R_SP]
-            emit_indirect(rpc, reg R_POS, reg R_SP, reg R_CP)
-          end
-        end
-
-        fun OpenCap(k, a) =
-          let aux_v = if a == nil then nil else host a end
-          emit_push_cap(k, aux_v)
-          advance ()
-        end
-
-        fun CloseCap() =
-          emit_push_cap(CAP_CLOSE, nil)
-          advance ()
-        end
-
-        fun SimpleCap(k, a) =
-          let aux_v = if a == nil then nil else host a end
-          emit_push_cap(k, aux_v)
-          advance ()
-        end
-
-        fun End() =
-          let h_res = host res
-          h_res.cp = reg R_CP
-          halt (reg R_POS)
         end
       end
     end
-    end end end end
-
-    disp:bind mach
 
     let entry_fn = (mach.entry) 0
     Compiled [
-      _entry  = entry_fn,
-      _skip   = scan_first_skip pat_or_prog,
-      _mach   = mach,
-      _res    = res,
-      _cap_k  = cap_k,
-      _cap_p  = cap_p,
-      _cap_a  = cap_a,
-      cfg     = peg_cfg,
-      program = prog,
-      stats   = mach.stats,
-      sources = mach.sources,
-      order   = mach.order
+      _entry   = entry_fn,
+      _skip    = scan_first_skip pat_or_prog,
+      _mach    = mach,
+      _res     = res,
+      _cap_k   = cap_k,
+      _cap_p   = cap_p,
+      _cap_a   = cap_a,
+      cfg      = peg_cfg,
+      program  = prog,
+      stats    = mach.stats,
+      versions = mach.versions,
+      order    = mach.order
     ]
   end
 
@@ -2105,17 +2072,11 @@ fun qpeg_module () =
         if n < 1 then @.error "qpeg.cap: at least 1 version per pc" end
         body (policy_vocab [ ..cfg, cap = n ])
       end
-      fuse = fun (n: int) body do
-        body (policy_vocab [ ..cfg, fuse = n ])
-      end
-      nofuse = fun body do
-        body (policy_vocab [ ..cfg, fuse = 0 ])
-      end
       compile = fun pat_or_prog do compile_with(cfg, pat_or_prog) end
     end
   end
 
-  policy_vocab [ cap = 128, fuse = 16 ]
+  policy_vocab [ cap = 8 ]
 end
 
 let qpeg = qpeg_module ()

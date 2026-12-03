@@ -3,8 +3,8 @@
 -- Turn any Quartz activity (`MyDSL: ... end`) into a lazily compiled native JIT:
 --   * Handler table (`def ... end`, composable by `..` spread or `:extend`) defines the
 --     verbs opened inside the `:` block.
---   * Every handler speaks the unified enriched LBBV vocabulary (`known`, `value`, `const`,
---     `reg`, `set`, `set_as`, `tag`, `set_tag`, `guard`, `move`, `swap`, `host`,
+--   * Every handler speaks the unified enriched LBBV vocabulary (`known`, `value`, `set_const`,
+--     `reg`, `set`, `set_as`, `exec`, `tag`, `set_tag`, `guard`, `guard_not`, `move`, `swap`,
 --     `refine`, `spec`, `Cond`).
 --   * Built on `lbbv.tree` (`record`, `compile`, `cond`, `expr`, `Compiled` `@call`).
 
@@ -19,22 +19,20 @@ fun lbbv_activity_module () =
 
   fun compile_recorded(cfg, nreg: int, root_flow) =
     lbbv_tree.cap (cfg.cap):
-      fuse (cfg.fuse):
-        compile(nreg, root_flow, def
-          fun shape f = f
-          fun emit_step(w, fn) = fn (lbbv_tree.enrich w)
-          fun emit_cond(w, ch) =
-            let hw = lbbv_tree.enrich w
-            if ch is CondFn then (ch.fn) hw
-            else if ch is bool then Cond.Const ch
-            else ch hw end end
-          end
-          fun emit_ret(w, eh) =
-            let hw = lbbv_tree.enrich w
-            if eh is ExprFn then (eh.fn) hw else eh hw end
-          end
-        end)
-      end
+      compile(nreg, root_flow, def
+        fun shape f = f
+        fun emit_step(w, fn) = fn (lbbv_tree.enrich w)
+        fun emit_cond(w, ch) =
+          let hw = lbbv_tree.enrich w
+          if ch is CondFn then (ch.fn) hw
+          else if ch is bool then Cond.Const ch
+          else ch hw end end
+        end
+        fun emit_ret(w, eh) =
+          let hw = lbbv_tree.enrich w
+          if eh is ExprFn then (eh.fn) hw else eh hw end
+        end
+      end)
     end
   end
 
@@ -78,19 +76,13 @@ fun lbbv_activity_module () =
       if n < 1 then @.error "lbbv.activity.cap: at least 1 version per pc" end
       (ACT_WRAP.mk)(self._nreg, self._handlers, [ ..self._cfg, cap = n ])
     end
-    fun fuse(self, n: int) =
-      (ACT_WRAP.mk)(self._nreg, self._handlers, [ ..self._cfg, fuse = n ])
-    end
-    fun nofuse self =
-      (ACT_WRAP.mk)(self._nreg, self._handlers, [ ..self._cfg, fuse = 0 ])
-    end
     fun extend(self, extra_handlers) =
       (ACT_WRAP.mk)(self._nreg, [ ..self._handlers, ..extra_handlers ], self._cfg)
     end
   end
 
   ACT_WRAP.mk = fun (nreg: int, handlers, cfg) do
-    if nreg < 1 or nreg > 255 then @.error "lbbv.activity: nreg must be 1..255" end
+    if nreg < 1 or nreg > 230 then @.error "lbbv.activity: nreg must be 1..230" end
     Activity [ _nreg = nreg, _handlers = handlers, _cfg = cfg ]
   end
 
@@ -100,7 +92,7 @@ fun lbbv_activity_module () =
 
   def
     make_with = make_with
-    activity  = make_with [ cap = 128, fuse = 16 ]
+    activity  = make_with [ cap = 128 ]
     cond      = lbbv_tree.cond
     expr      = lbbv_tree.expr
     Activity  = Activity

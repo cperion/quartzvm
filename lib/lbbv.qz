@@ -2,8 +2,10 @@
 --
 -- See `lbbv/GUIDE.md` for the complete course, feature atlas & use guide, `lbbv/LBBV.md`
 -- for architecture/VM internals, and `examples/lbbv.qz` for the runnable tour:
---   * `lbbv` / `lbbv.core` — Core Lazy Basic Block Versioning engine (`lbbv/core.qz`)
---   * `lbbv.kit`            — Reusable speculative typing, indirect dispatch & UID helpers (`lbbv/kit.qz`)
+--   * `lbbv` / `lbbv.core` — Plain-Quartz bytecode stencil LBBV on `@micro.arena` + `@micro.stamp` (`lbbv/core.qz`)
+--   * `lbbv.cfg`            — Static CFG, dominators, natural loops & backward liveness (`lbbv/cfg.qz`)
+--   * `lbbv.kit`            — Reusable speculative typing (`spec`) & UID/key helpers (`lbbv/kit.qz`)
+--   * `lbbv.ir`             — Basic-Block IR builder, jump-threading, DSE & regalloc (`lbbv/ir.qz`)
 --   * `lbbv.peg` (`qpeg`)   — LPeg-style PEG Parsing VM (`lbbv/peg.qz`)
 --   * `lbbv.tree`           — Generic structured-AST LBBV runner & tree-walker (`lbbv/tree.qz`)
 --   * `lbbv.activity`       — LBBV-backed Quartz DSL activities (`lbbv/activity.qz`)

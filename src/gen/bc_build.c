@@ -2040,7 +2040,9 @@ Proto *asm_register_proto(Proto *p) {
   P.nglobals = (uint32_t)g_gnames.len;
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
-  bc_verify_proto(p, P.nglobals);
+  if (p->arena_id == (int32_t)0) {
+    bc_verify_proto(p, P.nglobals);
+  }
   if (p->mutates_upv != (uint8_t)0) {
     P.upv_immutable = (uint8_t)0;
   }

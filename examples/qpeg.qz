@@ -156,9 +156,8 @@ end
 
 let json_prog = qpeg.lower json_grammar
 let json_jit = qpeg.cap 8:
-fuse 16:
-compile json_prog
-endall
+  compile json_prog
+end
 
 -- Build a realistic multi-record JSON payload (~18 KB)
 fun build_json_payload(n_items: int): str =
@@ -227,8 +226,8 @@ print ("  qpeg.compile (cold)      " .. fmt_ms dt_cold .. "   (compiled " .. str
 print ("  qpeg.compile (warm)      " .. fmt_ms dt_warm .. "   (" .. fmt_speedup(dt_interp, dt_warm) .. " interpreter)")
 print ("  hand-written lib/json    " .. fmt_ms dt_hand)
 print ("  stats: ops=" .. str (json_prog.code.len) .. " | versions=" .. str (json_jit.stats.versions) ..
-       " | self_loops=" .. str (json_jit.stats.self_loops) .. " | fused=" .. str (json_jit.stats.fused) ..
-       " | bytes=" .. str (json_jit.stats.bytes))
+       " | self_loops=" .. str (json_jit.stats.self_loops) .. " | stamps=" .. str (json_jit.stats.stamps) ..
+       " | patches=" .. str (json_jit.stats.patches))
 
 -- Pure JSON validator (zero captures — measures raw LBBV matching throughput)
 let json_val_grammar = qpeg.grammar:
@@ -251,9 +250,8 @@ let json_val_grammar = qpeg.grammar:
 end
 
 let json_val_jit = qpeg.cap 8:
-fuse 16:
-compile json_val_grammar
-endall
+  compile json_val_grammar
+end
 
 let ok_val = json_val_jit:matches payload
 let tv0 = @sys.clock ()

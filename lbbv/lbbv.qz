@@ -1,14 +1,15 @@
 -- lbbv/lbbv.qz — Unified Facade & Root Policy Spine for the `lbbv` Toolkit
 --
--- One coherent, acyclic package built on `lbbv/core.qz`:
---   * Root policies: `lbbv.cap n:`, `lbbv.fuse n:`, `lbbv.nofuse:` flow uniformly into ALL 5 builders
---   * 0. `lbbv.machine` (`lbbv.core`) — Core LBBV machine (`g0..g7`, staged `reg`/`set`/`set_as`/`const`/`tag`, `guard`/`branch_as`, `exit`, dedup `host`)
---   * 1. `lbbv.kit`                   — Shared primitives (`spec`, `dispatch`, `uid`, `call`, `scalar_key`)
+-- One coherent, acyclic package built on the AOT plain-Quartz bytecode stencil `lbbv/core.qz`:
+--   * Root policies: `lbbv.cap n:`, `with_cfg g:`, `inline_depth n:`, `self_inline n:`,
+--                    `tail_hops n:`, `inline_budget n:` flow uniformly into builders
+--   * 0. `lbbv.machine` (`lbbv.core`) — Copy-and-Patch stencil LBBV on `@micro.arena` + `@micro.stamp`
+--   * 1. `lbbv.kit`                   — Shared primitives (`spec`, `uid`, `call`, `scalar_key`)
 --   * 2. `lbbv.peg`                   — LPeg-style PEG Parsing VM (`grammar:`, `patterns`, `lower`, `interpret`, `compile`, `Match`)
 --   * 3. `lbbv.tree`                  — Generic structured-AST runner & walker (`Flow`, `Cond`, `cond`, `expr`, `record`, `walk`, `compile`)
---   * 4. `lbbv.activity`              — LBBV-backed Quartz activities (`lbbv.activity Name nreg = def ... end`)
---   * 5. `lbbv.object`                — Staged OOP `meta` objects, reactive graphs & SoA arenas
---                                       (`lazy`, `staged`, `query`, `memo`, `proc`, `super`, `is`, `batch`, `plan_cap`)
+--   * 4. `lbbv.ir`                    — Basic-Block IR builder, DSE, regalloc & stencil LBBV compilation
+--   * 5. `lbbv.activity`              — LBBV-backed Quartz activities (`lbbv.activity Name nreg = def ... end`)
+--   * 6. `lbbv.object`                — Staged OOP `meta` objects, reactive graphs & SoA arenas
 
 import lbbv.cfg
 import lbbv.core
@@ -20,21 +21,16 @@ import lbbv.object
 import lbbv.peg
 
 fun lbbv_facade () =
-  fun apply_policy(mod_v, c, f) =
-    if c != nil and f != nil then
-      mod_v.cap c do fuse f do def ..mod_v; compile = compile; cap = cap; fuse = fuse; nofuse = nofuse end end end
-    else if c != nil then
-      mod_v.cap c do def ..mod_v; compile = compile; cap = cap; fuse = fuse; nofuse = nofuse end end
-    else if f != nil then
-      mod_v.fuse f do def ..mod_v; compile = compile; cap = cap; fuse = fuse; nofuse = nofuse end end
+  fun apply_cap(mod_v, c) =
+    if c != nil then
+      mod_v.cap c do def ..mod_v; compile = compile; cap = cap end end
     else
       mod_v
-    end end end
+    end
   end
 
   let DEFAULTS = [
     cap           = 128,
-    fuse          = 16,
     inline_depth  = 4,
     self_inline   = 2,
     tail_hops     = 2,
@@ -46,9 +42,7 @@ fun lbbv_facade () =
   fun machine_for cfg =
     fun run_core(b, r, nreg, fn) =
       if r.cap != nil then return (b.cap (r.cap)) (fun v do run_core(v, [ ..r, cap = nil ], nreg, fn) end) end
-      if r.fuse != nil then return (b.fuse (r.fuse)) (fun v do run_core(v, [ ..r, fuse = nil ], nreg, fn) end) end
       if r.cfg != nil then return (b.with_cfg (r.cfg)) (fun v do run_core(v, [ ..r, cfg = nil ], nreg, fn) end) end
-      if r.noloops then return (b.noloops) (fun v do run_core(v, [ ..r, noloops = false ], nreg, fn) end) end
       if r.inline_depth != nil then return (b.inline_depth (r.inline_depth)) (fun v do run_core(v, [ ..r, inline_depth = nil ], nreg, fn) end) end
       if r.self_inline != nil then return (b.self_inline (r.self_inline)) (fun v do run_core(v, [ ..r, self_inline = nil ], nreg, fn) end) end
       if r.tail_hops != nil then return (b.tail_hops (r.tail_hops)) (fun v do run_core(v, [ ..r, tail_hops = nil ], nreg, fn) end) end
@@ -62,38 +56,30 @@ fun lbbv_facade () =
 
   fun root_vocab cfg =
     let c = cfg.cap
-    let f = cfg.fuse
-    let eff_cap  = if c != nil then c else DEFAULTS.cap end
-    let eff_fuse = if f != nil then f else DEFAULTS.fuse end
-    let obj_entry = if c != nil or f != nil then
-      (lbbv_object.make_with) [ cap = eff_cap, fuse = eff_fuse, batch = DEFAULTS.batch, plan_cap = DEFAULTS.plan_cap ]
+    let eff_cap = if c != nil then c else DEFAULTS.cap end
+    let obj_entry = if c != nil then
+      (lbbv_object.make_with) [ cap = eff_cap, batch = DEFAULTS.batch, plan_cap = DEFAULTS.plan_cap ]
     else
       lbbv_object
     end
-    let act_entry = if c != nil or f != nil then
-      (lbbv_activity.make_with) [ cap = eff_cap, fuse = eff_fuse ]
+    let act_entry = if c != nil then
+      (lbbv_activity.make_with) [ cap = eff_cap ]
     else
       lbbv_activity.activity
+    end
+    fun unified_tag_of v =
+      if lbbv_core.is_sym v then lbbv_core.tag_of v else (obj_entry.tag_of) v end
     end
     def
       DEFAULTS = DEFAULTS
 
-      -- Root policy spine (flows uniformly into `machine`, `peg`, `tree`, `activity`, `object`)
+      -- Root policy spine (flows uniformly into `machine`, `ir`, `peg`, `tree`, `activity`, `object`)
       cap = fun (n: int) body do
         if n < 1 then @.error "lbbv.cap: at least 1 version per pc" end
         body (root_vocab [ ..cfg, cap = n ])
       end
-      fuse = fun (n: int) body do
-        body (root_vocab [ ..cfg, fuse = n ])
-      end
-      nofuse = fun body do
-        body (root_vocab [ ..cfg, fuse = 0 ])
-      end
       with_cfg = fun g body do
         body (root_vocab [ ..cfg, cfg = g ])
-      end
-      noloops = fun body do
-        body (root_vocab [ ..cfg, noloops = true ])
       end
       inline_depth = fun (n: int) body do
         body (root_vocab [ ..cfg, inline_depth = n ])
@@ -113,13 +99,17 @@ fun lbbv_facade () =
       cfg      = lbbv_cfg
       core     = lbbv_core
       kit      = lbbv_kit
-      ir       = apply_policy(lbbv_ir, c, f)
-      peg      = apply_policy(qpeg, c, f)
-      tree     = apply_policy(lbbv_tree, c, f)
+      ir       = apply_cap(lbbv_ir, c)
+      peg      = apply_cap(qpeg, c)
+      tree     = apply_cap(lbbv_tree, c)
       activity = act_entry
       object   = obj_entry
 
-      -- Direct DSL shortcuts (unified across `tree`, `activity`, and `object`)
+      -- Direct DSL shortcuts (unified across `core`, `tree`, `activity`, and `object`)
+      stencil  = lbbv_core.stencil
+      effect   = lbbv_core.effect
+      as_tag   = lbbv_core.as_tag
+      is_sym   = lbbv_core.is_sym
       cond     = lbbv_tree.cond
       expr     = lbbv_tree.expr
       lazy     = obj_entry.lazy
@@ -128,11 +118,11 @@ fun lbbv_facade () =
       memo     = obj_entry.memo
       proc     = obj_entry.proc
       is_ty    = obj_entry.is_ty
-      tag_of   = obj_entry.tag_of
+      tag_of   = unified_tag_of
     end
   end
 
-  root_vocab [ cap = nil, fuse = nil ]
+  root_vocab [ cap = nil ]
 end
 
 let lbbv = lbbv_facade ()

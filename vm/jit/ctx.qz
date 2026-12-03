@@ -34,7 +34,8 @@ fun emit_ctx () = c.within do
   enum VObjKind = [ VK_CLO = 0, VK_LIST = 1, VK_OBJ = 2 ]
   enum StubKind = [
     SK_EDGE = 0, SK_PEEK = 1, SK_OVERFLOW = 2, SK_RETURN = 3, SK_ENTRY = 4,
-    SK_ERR_CALL = 5, SK_ERR_ARITY = 6, SK_ERR_TYPE = 7, SK_ERR_BOUNDS = 8, SK_ERR_STACK = 9, SK_ERR_HOLE = 10
+    SK_ERR_CALL = 5, SK_ERR_ARITY = 6, SK_ERR_TYPE = 7, SK_ERR_BOUNDS = 8, SK_ERR_STACK = 9, SK_ERR_HOLE = 10,
+    SK_PATCH = 11
   ]
   enum TraceKind = [
     TK_OTHER = 0,

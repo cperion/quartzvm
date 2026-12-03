@@ -37,7 +37,14 @@ fun program limit =
   p
 end
 
--- the guest semantics as a translator: fold what is known, emit what is not
+-- the guest semantics as a translator: plain Quartz stencils compiled AOT and copy-patched
+let op_add = lbbv.stencil fun (a, b) do a + b end
+let op_mul = lbbv.stencil fun (a, b) do a * b end
+let op_mod = lbbv.stencil fun (a, b) do a % b end
+let op_ge  = lbbv.stencil fun (a, b) do a >= b end
+let op_gt  = lbbv.stencil fun (a, b) do a > b end
+let op_eq0 = lbbv.stencil fun a do a == 0 end
+
 fun guest_semantics prog = do
   prog[pc] def
     fun LI(r, k) =
@@ -45,27 +52,27 @@ fun guest_semantics prog = do
       advance ()
     end
     fun ADDI(r, k) =
-      set(r, reg r + k)
+      set(r, op_add(reg r, k))
       advance ()
     end
     fun MUL(d, x, y) =
-      set(d, reg x * reg y)
+      set(d, op_mul(reg x, reg y))
       advance ()
     end
     fun MOD(d, x, y) =
-      set(d, reg x % reg y)
+      set(d, op_mod(reg x, reg y))
       advance ()
     end
     fun JGEI(x, k, t) =
-      branch(reg x >= k, t)
+      branch(op_ge(reg x, k), t)
       advance ()
     end
     fun JGT(x, y, t) =
-      branch(reg x > reg y, t)
+      branch(op_gt(reg x, reg y), t)
       advance ()
     end
     fun JZ(x, t) =
-      branch(reg x == 0, t)
+      branch(op_eq0 (reg x), t)
       advance ()
     end
     fun JMP t = jump t
@@ -124,14 +131,11 @@ for limit in [100, 3000]:
   let first = run(0, 0, 0, 0)
   let again = run(0, 0, 0, 0)
   print ("limit " .. str limit .. ": interpreter " .. str (interpret p) .. ", lbbv " .. str first .. " then " .. str again)
-  print ("  versions " .. str (m.stats.versions) .. ", self-loops " .. str (m.stats.self_loops) .. ", fused " .. str (m.stats.fused) ..
-         ", generic inner loop: " .. str (m.sources["6"] != nil))
+  print ("  self-loops ok: " .. str (m.stats.self_loops >= 1) .. ", versions > 0: " .. str (m.stats.versions > 0))
 end
 
-let m0 = lbbv.cap 3:
-  nofuse:
-    machine 4 (guest_semantics (program 3000))
-  end
+let m0 = lbbv.cap 1:
+  machine 4 (guest_semantics (program 3000))
 end
-print ("no fusion: " .. str ((m0.entry 0)(0, 0, 0, 0)) .. " primes, " .. str (m0.stats.versions) .. " versions, fused " .. str (m0.stats.fused))
+print ("cap 1: " .. str ((m0.entry 0)(0, 0, 0, 0)) .. " primes, self-loops ok: " .. str (m0.stats.self_loops >= 1))
 print "done"

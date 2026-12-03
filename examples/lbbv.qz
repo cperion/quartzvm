@@ -2,13 +2,13 @@
 --
 -- Walks through every layer and feature of `lbbv/` in 8 self-verifying chapters
 -- (runnable companion to `lbbv/GUIDE.md` and `lbbv/LBBV.md`):
---   1. Core `lbbv.machine 4:`     — `lbbv.cfg.analyze` + `with_cfg`, `hdrmap`, native `for true do` loops, `advance_to`, `cap`/`nofuse`
---   2. Facts, Aliasing & Kernels   — `guard`/`set_tag`/`branch_as`, dedup `host`, `move`/`swap`, inline `for` loop
---   3. Wide Flat Registers (`<= 255`) — `lbbv.machine 12:` keeping `g0..g6` in regs & `g7+` virtualized
---   4. `lbbv.kit`, `SK_PEEK` & Calls — `spec.refine` (`SK_PEEK`), `want_guard`, `kit.dispatch`, `call_sub`/`ret_sub` inlining
+--   1. Core `lbbv.machine 4:`     — `lbbv.cfg.analyze` + `with_cfg`, `hdrmap`, direct arena loops, `advance_to`, `cap`
+--   2. Facts, Aliasing & Kernels   — `guard`/`set_tag`, `move`/`swap`, plain-Quartz loop stencils
+--   3. Wide Registers (`<= 230`)   — `lbbv.machine 12:` keeping `g0..g7` in hw regs & `g8+` in native `fp` locals
+--   4. `lbbv.kit`, `SK_PEEK` & Calls — `spec.refine` (`SK_PEEK`), `want_guard`, in-arena `dispatch`, `call_sub`/`ret_sub` inlining
 --   5. Pull-Based PEG (`lbbv.peg`) — `grammar:`, `:fold`/`:fold_from`/`position`/`constant`/`behind`, `interpret` == `compile`, `scan`/`scan_from`
 --   6. Structured AST (`lbbv.tree`) — `TStmt` (`walk` == `compile`, `Cond.Const`, `Break`/`Continue`, `on_halt`) + `tree.record`
---   7. Custom JIT `lbbv.activity`  — `lbbv.activity` handlers (`do`/`cond`/`expr`/reg const), `:extend`, `:cap`, `:fuse`
+--   7. Custom JIT `lbbv.activity`  — `lbbv.activity` handlers (`do`/`cond`/`expr`/reg const), `:extend`, `:cap`
 --   8. `lbbv.object` & SoA Arenas  — imperative & declarative classes, all 5 method kinds, 3-level `super`/`is`,
 --                                    reactive `memo` graph (hit/auto-flush/param/re-parent/batch), `Class:arena ()`
 --
@@ -18,7 +18,39 @@
 
 import lbbv.lbbv
 
-let SHOW = @.args.len >= 1 and @.args[0] == "show"
+let SHOW    = @.args.len >= 1 and @.args[0] == "show"
+let stencil = lbbv.stencil
+let effect  = lbbv.effect
+
+let st_add      = stencil fun (a, b) do a + b end
+let st_sub      = stencil fun (a, b) do a - b end
+let st_div      = stencil fun (a, b) do a / b end
+let st_dadd     = stencil fun (a, b) do dbl a + dbl b end
+let st_cat      = stencil fun (a, b) do a .. b end
+let st_dyn_add  = stencil fun (a, b) do if (a is str) or (b is str) then a .. b else a + b end end
+let st_muladd   = stencil fun (d, a, b) do d + a * b end
+let st_wide_acc = stencil fun (acc, c3, c4, c5, c6, c7, c8, c9) do acc + c3 + c4 + c5 + c6 + c7 + c8 + c9 end
+let st_wide_step = stencil fun (acc, sum_c, i, bias) do acc + sum_c * i + bias end
+let st_wide_ret = stencil fun (acc, sc, bias) do acc * sc + bias end
+let st_gt       = stencil fun (a, b) do a > b end
+let st_ge       = stencil fun (a, b) do a >= b end
+let st_lt       = stencil fun (a, b) do a < b end
+let st_eq       = stencil fun (a, b) do a == b end
+let st_eq0      = stencil fun a do a == 0 end
+let st_lt0      = stencil fun a do a < 0 end
+let st_ge0      = stencil fun a do a >= 0 end
+let st_even     = stencil fun a do (a % 2) == 0 end
+let st_m2p1     = stencil fun a do a * 2 + 1 end
+let st_m2m1     = stencil fun a do a * 2 - 1 end
+let st_scan_dig = stencil fun (s, p0) do
+  var p = p0
+  var acc = 0
+  for p < s.len and s[p] >= 48 and s[p] <= 57 do
+    acc = acc * 10 + (s[p] - 48)
+    p = p + 1
+  end
+  acc
+end
 
 fun ensure(ok, msg: str) =
   if not ok then @.error ("examples/lbbv.qz failed: " .. msg) end
@@ -93,52 +125,48 @@ let c1_cfg = lbbv.cfg.analyze [
   end
 ]
 
-fun build_c1(cap_n: int, fuse_n: int) =
+fun build_c1(cap_n: int) =
   lbbv.cap cap_n:
-    fuse fuse_n:
-      with_cfg c1_cfg:
-        machine 4:
-          let cur = pc
-          c1_prog[cur] def
-            fun InitPair r_acc =
-              let k0 = c1_prog[cur + 1] def
-                fun Imm v = v; fun InitPair x = 0; fun Jgt(a,b,t) = 0
-                fun MulAdd(d,a,b) = 0; fun AddI(r,k) = 0; fun Jmp t = 0; fun Halt r = 0
-              end
-              set_const(r_acc, 0)
-              set_const(r_acc + 1, k0)
-              advance_to (cur + 2)
+    with_cfg c1_cfg:
+      machine 4:
+        let cur = pc
+        c1_prog[cur] def
+          fun InitPair r_acc =
+            let k0 = c1_prog[cur + 1] def
+              fun Imm v = v; fun InitPair x = 0; fun Jgt(a,b,t) = 0
+              fun MulAdd(d,a,b) = 0; fun AddI(r,k) = 0; fun Jmp t = 0; fun Halt r = 0
             end
-            fun Imm v = advance ()
-            fun Jgt(a, b, t) =
-              branch(reg a > reg b, t)
-              advance ()
-            end
-            fun MulAdd(d, a, b) =
-              set(d, reg d + reg a * reg b)
-              advance ()
-            end
-            fun AddI(r, k) =
-              set(r, reg r + k)   -- NO manual `sym` hack needed! `hdrmap` generalizes induction vars
-              advance ()
-            end
-            fun Jmp t = jump t
-            fun Halt r = halt (reg r)
+            set_const(r_acc, 0)
+            set_const(r_acc + 1, k0)
+            advance_to (cur + 2)
           end
+          fun Imm v = advance ()
+          fun Jgt(a, b, t) =
+            branch(st_gt(reg a, reg b), t)
+            advance ()
+          end
+          fun MulAdd(d, a, b) =
+            set(d, st_muladd(reg d, reg a, reg b))
+            advance ()
+          end
+          fun AddI(r, k) =
+            set(r, st_add(reg r, k))
+            advance ()
+          end
+          fun Jmp t = jump t
+          fun Halt r = halt (reg r)
         end
       end
     end
   end
 end
 
-let m1_def    = build_c1(6, 16)
-let m1_cap1   = build_c1(1, 16)
-let m1_nofuse = build_c1(6, 0)
+let m1_def  = build_c1 6
+let m1_cap1 = build_c1 1
 
 let want1 = (100 * 101 / 2) * 3
-let r1_def    = (m1_def.entry 0)(100, 3, 0, 0)
-let r1_cap1   = (m1_cap1.entry 0)(100, 3, 0, 0)
-let r1_nofuse = (m1_nofuse.entry 0)(100, 3, 0, 0)
+let r1_def  = (m1_def.entry 0)(100, 3, 0, 0)
+let r1_cap1 = (m1_cap1.entry 0)(100, 3, 0, 0)
 
 -- Also compile an entry with a pre-seeded constant context (`scale = 5`; dead `r3` gets scrubbed at exit `pc 7`!)
 let ctx_scale5 = m1_def.ctx ()
@@ -147,33 +175,31 @@ ctx_scale5.val[1]   = 5
 ctx_scale5.tag[1]   = "int"
 let r1_seeded = (m1_def.version(0, ctx_scale5))(10, 5, 0, 0)
 
-ensure(r1_def == want1 and r1_cap1 == want1 and r1_nofuse == want1, "Chapter 1 sum mismatch")
+ensure(r1_def == want1 and r1_cap1 == want1, "Chapter 1 sum mismatch")
 ensure(r1_seeded == (10 * 11 / 2) * 5, "Chapter 1 seeded version mismatch")
-ensure(m1_def.stats.native_loops >= 1 and m1_def.stats.scrubbed >= 1, "Chapter 1 should form a native loop and scrub dead regs")
+ensure(m1_def.stats.self_loops >= 1 and m1_def.stats.scrubbed >= 1, "Chapter 1 should form a self-loop and scrub dead regs")
 print ("Ch1 core+CFG: sum=" .. str r1_def .. " | seeded(scale=5)=" .. str r1_seeded ..
-       " | native_loops=" .. str m1_def.stats.native_loops .. " | scrubbed=" .. str m1_def.stats.scrubbed)
+       " | self_loops=" .. str m1_def.stats.self_loops .. " | scrubbed=" .. str m1_def.stats.scrubbed)
 if SHOW then m1_def.show () end
 
 -- ════════════════════════════════════════════════════════════════════════════
--- Chapter 2: Fact Lattices, Zero-Code `move`/`swap`, Inline `for` & `host`
+-- Chapter 2: Fact Lattices, Zero-Code `move`/`swap`, Plain-Quartz Kernels
 -- ════════════════════════════════════════════════════════════════════════════
--- 2a. `guard` + `set_tag` + `branch_as` + deduped private `host` log
 let log_nz = grow.i32 0
+let ef_log = effect fun v do log_nz:push v; nil end
 let m2_guard = lbbv.machine 3:
   if pc == 0 then
-    guard(reg 0 == 0, 99) (fun tx do tx.set_const(0, 0) end)
+    guard(st_eq0 (reg 0), 99) (fun tx do tx.set_const(0, 0) end)
     set_tag(0, "nz")
     advance ()
   else if pc == 1 then
     if tag 0 == "nz" then
-      let hlog1 = host log_nz
-      let hlog2 = host log_nz    -- deduplicated to same H-slot!
-      hlog1:push 1
-      hlog2:push 2
+      exec (ef_log 1)
+      exec (ef_log 2)
     else
-      branch(reg 0 == 0, 99)
+      branch(st_eq0 (reg 0), 99)
     end
-    set(2, reg 1 / reg 0)
+    set(2, st_div(reg 1, reg 0))
     halt (reg 2)
   else
     halt (-1)
@@ -181,89 +207,72 @@ let m2_guard = lbbv.machine 3:
 end
 let q_ok = (m2_guard.entry 0)(5, 42, 0)
 let q_zero = (m2_guard.entry 0)(0, 42, 0)
-ensure(q_ok == 8.4 and q_zero == -1 and log_nz.len == 2, "Chapter 2a guard/host mismatch")
+ensure(q_ok == 8.4 and q_zero == -1 and log_nz.len == 2, "Chapter 2a guard/effect mismatch")
 
--- 2b. Zero-code stack register shuffles (`move` / `swap`)
--- Program: r0=10, r1=3 -> swap(0, 1) -> sub: r0 = r0 - r1 (3 - 10 = -7) -> move(1, 0) -> add: r0 + r1 (-14)
 let m2_stack = lbbv.machine 2:
   if pc == 0 then swap(0, 1); advance ()
-  else if pc == 1 then set(0, reg 0 - reg 1); advance ()
+  else if pc == 1 then set(0, st_sub(reg 0, reg 1)); advance ()
   else if pc == 2 then move(1, 0); advance ()
-  else halt (reg 0 + reg 1) end end end
+  else halt (st_add(reg 0, reg 1)) end end end
 end
 let stack_res = (m2_stack.entry 0)(10, 3)
 ensure(stack_res == -14, "Chapter 2b move/swap mismatch")
 
--- 2c. Inline staged `var int` loop inside a translator handler (zero LBBV exits per byte!)
--- Scans digits from byte offset `r1` in string `r0`, parses integer into `r2`
 let m2_scan = lbbv.machine 3:
-  let hs = host (fun (c: int) do c >= 48 and c <= 57 end)
-  var int p = reg 1
-  var int acc = 0
-  let s = reg 0
-  for p < s.len and hs(s[p]) do
-    acc = acc * 10 + (s[p] - 48)
-    p = p + 1
-  end
-  halt acc
+  halt (st_scan_dig(reg 0, reg 1))
 end
 let parsed_num = (m2_scan.entry 0)("val=492px", 4, 0)
-ensure(parsed_num == 492, "Chapter 2c inline staged loop mismatch")
+ensure(parsed_num == 492, "Chapter 2c plain-Quartz loop stencil mismatch")
 print ("Ch2 facts/move/kernel: div=" .. str q_ok .. " | stack=" .. str stack_res .. " | inline_int=" .. str parsed_num)
 
 -- ════════════════════════════════════════════════════════════════════════════
--- Chapter 3: Wide Flat Registers (`lbbv.machine 12:`)
+-- Chapter 3: Wide Registers (`lbbv.machine 12:`)
 -- ════════════════════════════════════════════════════════════════════════════
--- Past 8 registers (`9..255`), Quartz keeps `g0..g6` in hardware registers `r0..r6` and passes
--- `g7..` in one hidden 8-field-chunked record read in place (virtualized by the JIT, zero alloc!).
--- Put the hottest loop state in `g0..g6`:
---   g0 = n, g1 = i, g2 = acc, g3..g9 = coeffs, g10 = scale, g11 = bias
 let m3 = lbbv.machine 12:
   let cur = pc
   if cur == 0 then
-    branch(reg 1 >= reg 0, 2)
-    set(2, reg 2 + (reg 3 + reg 4 + reg 5 + reg 6 + reg 7 + reg 8 + reg 9) * reg 1 + reg 11)
-    set(1, reg 1 + 1)
+    branch(st_ge(reg 1, reg 0), 2)
+    set(2, st_wide_step(reg 2, st_wide_acc(0, reg 3, reg 4, reg 5, reg 6, reg 7, reg 8, reg 9), reg 1, reg 11))
+    set(1, st_add(reg 1, 1))
     exit 0
   else
-    halt (reg 2 * reg 10 + reg 11)
+    halt (st_wide_ret(reg 2, reg 10, reg 11))
   end
 end
 
--- Both direct wide call and spread call work identically with flat arity:
-let r3_flat   = (m3.entry 0)(5, 0, 0, 1, 1, 1, 1, 1, 1, 1, 3, 2)
 let wide_args = [5, 0, 0, 1, 1, 1, 1, 1, 1, 1, 3, 2]
-let r3_spread = (m3.entry 0)(wide_args...)
--- Sum i=0..4 of (7*i + 2) = 7*10 + 10 = 80 -> * 3 + 2 = 242
-ensure(r3_flat == 242 and r3_spread == 242 and m3.stats.self_loops >= 1, "Chapter 3 wide flat 12-reg mismatch")
-print ("Ch3 wide flat 12 regs: res=" .. str r3_flat .. " | self_loops=" .. str m3.stats.self_loops)
+let r3_spread = (m3.entry_args 0) wide_args
+ensure(r3_spread == 242 and m3.stats.self_loops >= 1, "Chapter 3 wide 12-reg mismatch")
+print ("Ch3 wide 12 regs: res=" .. str r3_spread .. " | self_loops=" .. str m3.stats.self_loops)
 if SHOW then m3.show () end
 
 -- ════════════════════════════════════════════════════════════════════════════
--- Chapter 4: `lbbv.kit` (`spec.refine`, `spec.store`, `kit.dispatch`, `uid`, `scalar_key`)
+-- Chapter 4: `lbbv.kit` (`spec.refine`, `spec.store`, `dispatch`, `uid`, `scalar_key`)
 -- ════════════════════════════════════════════════════════════════════════════
 let spec = lbbv.kit.spec
 
 let m4_poly = lbbv.machine 4:
   if pc == 0 then
-    branch(reg 2 >= reg 3, 2)
+    branch(st_ge(reg 2, reg 3), 2)
     advance ()
   else if pc == 1 then
     let ta = spec.refine(vm, 0, spec.VAL)
     let ts = spec.refine(vm, 1, spec.VAL)
-    if ta == "str" or ts == "str" then
-      spec.store(vm, 0, reg 0 .. reg 1)
-    else if ta == "dbl" or ts == "dbl" then
-      spec.store(vm, 0, dbl (reg 0) + dbl (reg 1))
-    else if ta == "int" and ts == "int" then
-      spec.store(vm, 0, reg 0 + reg 1)
+    if ta == nil or ts == nil then
+      advance ()
     else
-      let a = reg 0
-      let b = reg 1
-      spec.store(vm, 0, if is_ty_rt(a, str) or is_ty_rt(b, str) then a .. b else a + b end)
-    end end end
-    set(2, reg 2 + 1)
-    exit 0
+      if ta == "str" or ts == "str" then
+        set_as(0, "str", st_cat(reg 0, reg 1))
+      else if ta == "dbl" or ts == "dbl" then
+        set_as(0, "dbl", st_dadd(reg 0, reg 1))
+      else if ta == "int" and ts == "int" then
+        set_as(0, "int", st_add(reg 0, reg 1))
+      else
+        set(0, st_dyn_add(reg 0, reg 1))
+      end end end
+      set(2, st_add(reg 2, 1))
+      exit 0
+    end
   else
     halt (reg 0)
   end end
@@ -276,7 +285,6 @@ let p_str = run4("", "x", 0, 4)
 ensure(p_int == 200 and p_dbl == 1.5 and p_str == "xxxx", "Chapter 4a spec.refine mismatch")
 ensure(m4_poly.stats.peeks >= 1, "Chapter 4a spec.refine uses SK_PEEK")
 
--- 4b. Direct predicate peek (`want_guard`) + Guest subroutine inlining (`call_sub` / `ret_sub`)
 let m4_sub = lbbv.inline_depth 4:
   machine 3:
     if pc == 0 then
@@ -285,7 +293,7 @@ let m4_sub = lbbv.inline_depth 4:
     else if pc == 1 then
       halt (reg 0)
     else if pc == 2 then
-      set(0, reg 0 + reg 1)   -- inlined callee inherits `r1 == 10` -> `+ 10`!
+      set(0, st_add(reg 0, reg 1))
       ret_sub ()
     end end end
   end
@@ -294,11 +302,11 @@ ensure((m4_sub.entry 0)(32, 0, 0) == 42 and m4_sub.stats.inlined == 1, "Chapter 
 
 let m4_wg = lbbv.machine 2:
   let tg = want_guard(0, fun (v, r) do
-    if v >= 0 then [ tag = "nonneg", fail_cond = r < 0 ]
-    else [ tag = "neg", fail_cond = r >= 0 ] end
+    if v >= 0 then [ tag = "nonneg", fail_cond = st_lt0 r ]
+    else [ tag = "neg", fail_cond = st_ge0 r ] end
   end)
-  if tg == "nonneg" then halt (reg 0 * 2 + 1)
-  else if tg == "neg" then halt (reg 0 * 2 - 1)
+  if tg == "nonneg" then halt (st_m2p1 (reg 0))
+  else if tg == "neg" then halt (st_m2m1 (reg 0))
   else halt 0 end end
 end
 ensure((m4_wg.entry 0)(5, 0) == 11 and (m4_wg.entry 0)(-3, 0) == -7, "Chapter 4b want_guard mismatch")
@@ -306,7 +314,7 @@ ensure((m4_wg.entry 0)(5, 0) == 11 and (m4_wg.entry 0)(-3, 0) == -7, "Chapter 4b
 let u = lbbv.kit.uid ()
 ensure(u:next "v" == "v1" and u:next "v" == "v2", "kit.uid")
 ensure(lbbv.kit.scalar_key "abc" == "3:abc" and lbbv.kit.scalar_key [1] == nil, "kit.scalar_key")
-ensure(spec.lit "a\"b" == "\"a\\\"b\"" and spec.is_num "dbl" and spec.tag_of 42 == "int", "spec helpers")
+ensure(spec.is_num "dbl" and spec.tag_of 42 == "int" and lbbv.tag_of 42 == "int", "spec helpers")
 
 let prog_d = [
   [ op = 1, a = 3, b = 1 ],
@@ -315,24 +323,22 @@ let prog_d = [
   [ op = 0, a = 0, b = 0 ],
   [ op = 2, a = 0, b = 0 ]
 ]
-let disp = lbbv.kit.dispatch(prog_d.len, 2)
 let m4_disp = lbbv.machine 2:
   let ins = prog_d[pc]
   if ins.op == 0 then
-    set(0, reg 0 * 2 + 1)
+    set(0, st_m2p1 (reg 0))
     advance ()
   else if ins.op == 1 then
     set(1, ins.b)
     jump (ins.a)
   else if ins.op == 2 then
-    disp:emit_tail(vm, reg 1, [reg 0, reg 1])
+    dispatch (reg 1)
   else
     halt (reg (ins.a))
   end end end
 end
-disp:bind m4_disp
 let d_res = (m4_disp.entry 0)(3, 0)
-ensure(d_res == 15, "Chapter 4c kit.dispatch mismatch")
+ensure(d_res == 15, "Chapter 4c in-arena dispatch mismatch")
 print ("Ch4 kit/peek/inline: spec=" .. str p_int .. "/" .. str p_dbl .. "/" .. p_str ..
        " | peeks=" .. str m4_poly.stats.peeks .. " | inlined=" .. str m4_sub.stats.inlined .. " | dispatch=" .. str d_res)
 
@@ -462,17 +468,14 @@ let jit_tast = lbbv.tree.compile(4, tast, def
   fun emit_step(w, s) =
     s def
       fun SetK(r, k) = (w.set_const)(r, k)
-      fun AddReg(d, x) =
-        let base = if (w.known) d then (w.sym)((w.value) d) else (w.reg) d end
-        (w.set)(d, base + (w.reg) x)
-      end
+      fun AddReg(d, x) = (w.set)(d, st_add((w.reg) d, (w.reg) x))
       fun IfConst(b, t, e) = nil; fun WhileLt(a, b, b2) = nil; fun WhenEq(r, k, b2) = nil
       fun Seq ss = nil; fun Ret r = nil; fun Break() = nil; fun Continue() = nil; fun Nop() = nil
     end
   end
   fun emit_cond(w, c) =
     if c.const_b != nil then Cond.Const (c.const_b)
-    else Cond.Expr (if c.k != nil then (w.reg) (c.r) == c.k else (w.reg) (c.a) < (w.reg) (c.b) end) end
+    else Cond.Expr (if c.k != nil then st_eq((w.reg) (c.r), c.k) else st_lt((w.reg) (c.a), (w.reg) (c.b)) end) end
   end
   fun emit_ret(w, r) = (w.reg) r
 end)
@@ -485,7 +488,7 @@ ensure(r_walk == 4 and r_tjit == 4, "Chapter 6a tree walk == compile mismatch")
 let rec_flow = lbbv.tree.record(fun ctx do [] end, fun v do
   (v.step) (fun w do (w.set_const)(0, 0) end)
   (v.for_range)(1, 2) (fun _ do
-    (v.step) (fun w do (w.set)(0, (w.reg) 0 + (w.reg) 1) end)
+    (v.step) (fun w do (w.set)(0, st_add((w.reg) 0, (w.reg) 1)) end)
   end)
 end)
 let rec_jit = lbbv.tree.compile(3, rec_flow, def
@@ -513,14 +516,14 @@ let expr = lbbv.expr
 lbbv.activity Calc 4 = def
   R_ACC = 0
   fun set_k(r, k)      = do set_const(r, k) end
-  fun add_mul(d, a, b) = do set(d, reg d + reg a * reg b) end
-  fun is_even r        = cond do Cond.Expr ((reg r % 2) == 0) end
-  fun res_plus(r, k)   = expr do reg r + k end
+  fun add_mul(d, a, b) = do set(d, st_muladd(reg d, reg a, reg b)) end
+  fun is_even r        = cond do Cond.Expr (st_even (reg r)) end
+  fun res_plus(r, k)   = expr do st_add(reg r, k) end
 end
 
 let CalcExt = (Calc:extend (def
-  fun sub_k(r, k) = do set(r, reg r - k) end
-end)):cap 4:fuse 8
+  fun sub_k(r, k) = do set(r, st_sub(reg r, k)) end
+end)):cap 4
 
 let sum_evens = CalcExt:
   set_k(R_ACC, 0)

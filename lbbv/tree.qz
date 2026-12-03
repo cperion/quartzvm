@@ -15,7 +15,9 @@ import lbbv.core
 import lbbv.kit
 
 fun lbbv_tree_module () =
-  let spec = lbbv_kit.spec
+  let spec    = lbbv_kit.spec
+  let _op_inc = lbbv_core.stencil fun x do x + 1 end
+  let _op_lt  = lbbv_core.stencil fun (a, b) do a < b end
 
   -- ── 1. Control-Flow Skeleton, Conditions & Shared Handler Wrappers ────────
   union Flow = def
@@ -96,13 +98,13 @@ fun lbbv_tree_module () =
         push_flow (Flow.Step (fun w do (w.set_const)(idx_r, 0) end))
         let body_flow = capture_sub(blk, v)
         let inc_step  = Flow.Step (fun w do
-          let base = if (w.known) idx_r then (w.sym)((w.value) idx_r) else (w.reg) idx_r end
-          (w.set_as)(idx_r, "int", base + 1)
+          (w.set_as)(idx_r, "int", _op_inc ((w.reg) idx_r))
         end)
         let c = cond (fun w do
-          (w.refine)(idx_r, spec.NUM)
-          (w.refine)(lim_r, spec.NUM)
-          Cond.Expr ((w.reg) idx_r < (w.reg) lim_r)
+          let ti = (w.refine)(idx_r, spec.NUM)
+          let tl = (w.refine)(lim_r, spec.NUM)
+          if ti == nil or tl == nil then Cond.Const false
+          else Cond.Expr (_op_lt((w.reg) idx_r, (w.reg) lim_r)) end
         end)
         push_flow (Flow.Loop(c, Flow.Seq [body_flow, inc_step]))
       end
@@ -291,49 +293,47 @@ fun lbbv_tree_module () =
 
     let mach = lbbv_core.with_cfg tree_cfg:
       cap (cfg.cap):
-        fuse (cfg.fuse):
-          machine nreg:
-            let cur_pc = pc
+        machine nreg:
+          let cur_pc = pc
 
-            fun go(target: int, force_exit: bool) =
-              if force_exit or is_loop_head[target] != 0 then exit target else jump target end
+          fun go(target: int, force_exit: bool) =
+            if force_exit or is_loop_head[target] != 0 then exit target else jump target end
+          end
+
+          nodes[cur_pc] def
+            fun Halt() =
+              if on_halt != nil then halt (on_halt vm) else halt nil end
             end
-
-            nodes[cur_pc] def
-              fun Halt() =
-                if on_halt != nil then halt (on_halt vm) else halt nil end
-              end
-              fun Ret payload =
-                halt (emit_ret(vm, payload))
-              end
-              fun Step payload =
-                emit_step(vm, payload)
-                let nxt = after[cur_pc]
-                go(nxt, is_back[cur_pc] != 0)
-              end
-              fun Branch(cond_p, th_id, el_id) =
-                let c: Cond = emit_cond(vm, cond_p)
-                c def
-                  fun Const b =
-                    let tgt = if b then th_id else el_id end
-                    go(tgt, is_back[cur_pc] != 0)
-                  end
-                  fun Expr e =
-                    branch(e, th_id)
-                    go(el_id, is_back[cur_pc] != 0)
-                  end
+            fun Ret payload =
+              halt (emit_ret(vm, payload))
+            end
+            fun Step payload =
+              emit_step(vm, payload)
+              let nxt = after[cur_pc]
+              go(nxt, is_back[cur_pc] != 0)
+            end
+            fun Branch(cond_p, th_id, el_id) =
+              let c: Cond = emit_cond(vm, cond_p)
+              c def
+                fun Const b =
+                  let tgt = if b then th_id else el_id end
+                  go(tgt, is_back[cur_pc] != 0)
+                end
+                fun Expr e =
+                  branch(e, th_id)
+                  go(el_id, is_back[cur_pc] != 0)
                 end
               end
-              fun Loop(cond_p, body_id, exit_id) =
-                let c: Cond = emit_cond(vm, cond_p)
-                c def
-                  fun Const b =
-                    if b then go(body_id, false) else go(exit_id, false) end
-                  end
-                  fun Expr e =
-                    branch(not e, exit_id)
-                    go(body_id, false)
-                  end
+            end
+            fun Loop(cond_p, body_id, exit_id) =
+              let c: Cond = emit_cond(vm, cond_p)
+              c def
+                fun Const b =
+                  if b then go(body_id, false) else go(exit_id, false) end
+                end
+                fun Expr e =
+                  branch_not(e, exit_id)
+                  go(body_id, false)
                 end
               end
             end
@@ -344,13 +344,13 @@ fun lbbv_tree_module () =
 
     let entry_fn = (mach.entry) (linked.entry)
     Compiled [
-      run     = entry_fn,
-      cfg     = tree_cfg,
-      stats   = mach.stats,
-      sources = mach.sources,
-      order   = mach.order,
-      show    = mach.show,
-      linked  = linked
+      run      = entry_fn,
+      cfg      = tree_cfg,
+      stats    = mach.stats,
+      versions = mach.versions,
+      order    = mach.order,
+      show     = mach.show,
+      linked   = linked
     ]
   end
 
@@ -372,13 +372,11 @@ fun lbbv_tree_module () =
         if n < 1 then @.error "lbbv.tree.cap: at least 1 version per pc" end
         body (policy_vocab [ ..cfg, cap = n ])
       end
-      fuse = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
-      nofuse = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
       compile = fun (nreg: int, root, handlers) do compile_with(cfg, nreg, root, handlers) end
     end
   end
 
-  policy_vocab [ cap = 128, fuse = 16 ]
+  policy_vocab [ cap = 128 ]
 end
 
 let lbbv_tree = lbbv_tree_module ()

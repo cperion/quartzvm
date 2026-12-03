@@ -1,12 +1,13 @@
 -- lbbv/kit.qz — Reusable LBBV VM Building Blocks
 --
 -- Language-agnostic helpers for VMs and AST interpreters built on `lbbv/core.qz`:
---   * `kit.uid ()`              — counter box safe inside `lbbv.machine` translator blocks
---   * `kit.spec`                — literal formatting, staged type tags (`tag_of`, `store`),
---                                 and generic speculative type-tag ladders (`spec.refine`)
---   * `kit.dispatch(npcs, nreg)`— lazy tail-call indirect dispatch table (`LBBV.md §5`)
+--   * `kit.uid ()`      — counter box safe inside `lbbv.machine` translator blocks
+--   * `kit.call`        — fixed-arity invoke from a `grow`
+--   * `kit.scalar_key`  — injective cache-key text for scalars
+--   * `kit.spec`        — value tag inference (`tag_of`, `store`) and speculative runtime
+--                         peeking (`spec.refine`)
 
-import lib.staged
+import lbbv.core
 
 fun lbbv_kit_module () =
   -- ── 1. Shared Primitives (`uid`, `call`, `scalar_key`) ────────────────────
@@ -44,43 +45,9 @@ fun lbbv_kit_module () =
   end
 
   -- ── 2. Speculative Type-Tag & Value Helpers (`kit.spec`) ──────────────────
-  fun quote_str(s: str): str =
-    let out = string:new (s.len + 2)
-    out:byte 34
-    var i = 0
-    for i < s.len:
-      let b = s[i]
-      if b == 34 then out:put "\\\""
-      else if b == 92 then out:put "\\\\"
-      else if b == 10 then out:put "\\n"
-      else if b == 13 then out:put "\\r"
-      else if b == 9  then out:put "\\t"
-      else if b == 0  then out:put "\\0"
-      else out:byte b end end end end end end
-      i = i + 1
-    end
-    out:byte 34
-    out
-  end
-
-  fun lit v =
-    if v == nil then "nil"
-    else if v is bool then if v then "true" else "false" end
-    else if v is str then quote_str v
-    else str v end end end
-  end
-
-  fun tag_of v = staged.tag_of v
+  fun tag_of v = lbbv_core.tag_of v
 
   fun is_num t = t == "int" or t == "dbl"
-
-  fun staged_type_of(tag_name: str) =
-    if tag_name == "int" then staged.int
-    else if tag_name == "dbl" then staged.dbl
-    else if tag_name == "str" then staged.str
-    else if tag_name == "bool" then staged.bool
-    else staged.val end end end end
-  end
 
   fun store(w, r: int, v) =
     if not ((w.is_sym) v) then
@@ -92,9 +59,8 @@ fun lbbv_kit_module () =
     end
   end
 
-  -- Lazily specialize register `r` along a finite tag ladder (e.g. `["int", "dbl", "str"]`).
-  -- Uses runtime value peeking (`w.want_tag`) when available so the first runtime value decides
-  -- the guard directly in 1 version; degrades soundly to `"dyn"` at `cap`.
+  -- Lazily specialize register `r` along a finite tag ladder (e.g. `["int", "dbl", "str"]`)
+  -- via runtime value peeking (`w.want_tag`); degrades soundly to `"dyn"` at `cap`.
   fun refine(w, r: int, ladder: grow) =
     let t0 = (w.tag) r
     if t0 == "dyn" then return "dyn" end
@@ -103,115 +69,27 @@ fun lbbv_kit_module () =
       if t0 == ladder[i] then return t0 end
       i = i + 1
     end
-    if w.want_tag != nil then
-      let wt = (w.want_tag) r
-      if wt == nil then return nil end
-      var j = 0
-      for j < ladder.len:
-        if wt == ladder[j] then return wt end
-        j = j + 1
-      end
-      (w.set_tag)(r, "dyn")
-      return "dyn"
+    let wt = (w.want_tag) r
+    if wt == nil then return nil end
+    var j = 0
+    for j < ladder.len:
+      if wt == ladder[j] then return wt end
+      j = j + 1
     end
-    if (w.capped) () then
-      (w.set_tag)(r, "dyn")
-      return "dyn"
-    end
-    -- Find current rung: `nil` -> rung 0, `"!k"` -> rung k + 1
-    var rung = 0
-    if t0 != nil then
-      var found = false
-      var k = 0
-      for k < ladder.len and not found:
-        if t0 == "!" .. str k then
-          rung = k + 1
-          found = true
-        end
-        k = k + 1
-      end
-      if not found then
-        (w.set_tag)(r, "dyn")
-        return "dyn"
-      end
-    end
-    if rung >= ladder.len then
-      (w.set_tag)(r, "dyn")
-      return "dyn"
-    end
-    let want = ladder[rung]
-    let miss_tag = if rung + 1 < ladder.len then "!" .. str rung else "dyn" end
-    let sty = staged_type_of want
-    ((w.guard)(not (staged.is_ty((w.reg) r, sty)), w.pc)) (fun tx do
-      (tx.set_tag)(r, miss_tag)
-    end)
-    (w.set_tag)(r, want)
-    want
+    (w.set_tag)(r, "dyn")
+    "dyn"
   end
 
   let NUM = ["int", "dbl"]
   let VAL = ["int", "dbl", "str"]
 
   def SpecVocab =
-    NUM        = NUM
-    VAL        = VAL
-    quote      = quote_str
-    lit        = lit
-    tag_of     = tag_of
-    is_num     = is_num
-    store      = store
-    refine     = refine
-  end
-
-  -- ── 3. Lazy Tail-Call Indirect Dispatch Table (`kit.dispatch`) ────────────
-  meta Dispatch = def
-    fun bind(self, mach) =
-      self._ref.m = mach
-      self._ref.empty = (mach.ctx) ()
-      self
-    end
-    fun emit_tail(self, w, tpc, arg_vals: grow) =
-      if arg_vals.len != self._nreg then
-        @.error ("lbbv.kit.dispatch: expected " .. str (self._nreg) .. " args, got " .. str (arg_vals.len))
-      end
-      let fn_v = ((w.host) (self._disp))[tpc]
-      let ind_args = grow ()
-      ind_args:push tpc
-      for a in arg_vals do ind_args:push a end
-      (w.ret_if)((staged.ne_nil) fn_v, staged.call(fn_v, arg_vals))
-      (w.halt)(staged.call((w.host) (self._ind), ind_args))
-    end
-  end
-
-  fun dispatch(n_pcs: int, nreg: int) =
-    if nreg < 1 or nreg > 254 then @.error "lbbv.kit.dispatch: nreg must be 1..254" end
-    let disp = grow.val n_pcs
-    let mref = [ m = nil, empty = nil ]
-    let ps = string:new
-    var i = 0
-    for i < nreg:
-      if i > 0 then ps:put ", " end
-      ps:put ("a" .. str i)
-      i = i + 1
-    end
-    let make_ind = (@loadstring(
-      "fun make(D, R) =\n" ..
-      "  fun ind(tpc, " .. ps .. ") =\n" ..
-      "    var fn = D[tpc]\n" ..
-      "    if fn == nil then\n" ..
-      "      fn = (R.m.version)(tpc, R.empty)\n" ..
-      "      D[tpc] = fn\n" ..
-      "    end\n" ..
-      "    fn(" .. ps .. ")\n" ..
-      "  end\n" ..
-      "  ind\n" ..
-      "end\nmake\n", "lbbv_kit_dispatch")) ()
-    Dispatch [
-      _disp = disp,
-      _ref  = mref,
-      _ind  = make_ind(disp, mref),
-      _nreg = nreg
-    ]
+    NUM    = NUM
+    VAL    = VAL
+    tag_of = tag_of
+    is_num = is_num
+    store  = store
+    refine = refine
   end
 
   def
@@ -219,7 +97,6 @@ fun lbbv_kit_module () =
     call       = call_n
     scalar_key = scalar_key
     spec       = SpecVocab
-    dispatch   = dispatch
   end
 end
 

@@ -7,8 +7,9 @@
 --        - `lbbv.cfg.analyze` backward liveness + pure dead-store elimination (`dse_pass`)
 --        - Loop-depth-weighted interference graph coloring + copy coalescing (`color_vregs`)
 --        - Final physical-register CFG analysis (`build_physical_cfg`)
---   3. `compile(prog, handlers)` lowers onto `lbbv.with_cfg (prog.cfg): machine (prog.nreg)` with native
---      `for true do` loops, intra-loop `if/else` diamonds, `hdrmap`, `scrub_ctx`, and `SK_PEEK`.
+--   3. `compile(prog, handlers)` lowers onto `lbbv.with_cfg (prog.cfg): machine (prog.nreg)`,
+--      stamping plain-Quartz bytecode stencils into `@micro.arena` with `BC_PATCH`, `hdrmap`,
+--      `scrub_ctx`, and runtime peeking (`want_tag` / `want_guard`).
 
 import lbbv.cfg
 import lbbv.core
@@ -490,49 +491,45 @@ fun lbbv_ir_module () =
     let on_entry  = handlers.on_entry
 
     fun run_builder b =
-      let b_cap  = (b.cap (cfg.cap))
-      let b_fuse = fun body do (b_cap (fun v1 do ((v1.fuse (cfg.fuse)) body) end)) end
-      let b_cfg  = fun body do (b_fuse (fun v2 do ((v2.with_cfg (prog.cfg)) body) end)) end
-      let b_loop = fun body do
-        if cfg.loops then b_cfg body
-        else b_cfg (fun v3 do ((v3.noloops) body) end) end
-      end
-      b_loop (fun v do
-        v.machine nreg (fun w do
-          let cur_pc = w.pc
-          if cur_pc == 0 and w.at_entry and on_entry != nil then on_entry(w, prog, color) end
-          let node = ins[cur_pc]
-          if node.kind == "op" then
-            emit_op(w, node.payload, color)
-            if node.next_pc == cur_pc + 1 then (w.advance) () else (w.jump)(node.next_pc) end
-          else if node.kind == "branch" then
-            let cv = emit_cond(w, node.payload, color)
-            if not ((w.is_sym) cv) and cv == nil then
-              (w.advance) ()
-            else if node.then_pc == cur_pc + 1 then
-              (w.branch)(not cv, node.else_pc)
-              (w.advance) ()
-            else if node.else_pc == cur_pc + 1 then
-              (w.branch)(cv, node.then_pc)
-              (w.advance) ()
+      (b.cap (cfg.cap)) (fun v1 do
+        (v1.with_cfg (prog.cfg)) (fun v do
+          v.machine nreg (fun w do
+            let cur_pc = w.pc
+            if cur_pc == 0 and w.at_entry and on_entry != nil then on_entry(w, prog, color) end
+            let node = ins[cur_pc]
+            if node.kind == "op" then
+              emit_op(w, node.payload, color)
+              if node.next_pc == cur_pc + 1 then (w.advance) () else (w.jump)(node.next_pc) end
+            else if node.kind == "branch" then
+              let cv = emit_cond(w, node.payload, color)
+              if not ((w.is_sym) cv) and cv == nil then
+                (w.advance) ()
+              else if node.then_pc == cur_pc + 1 then
+                (w.branch_not)(cv, node.else_pc)
+                (w.advance) ()
+              else if node.else_pc == cur_pc + 1 then
+                (w.branch)(cv, node.then_pc)
+                (w.advance) ()
+              else
+                (w.branch)(cv, node.then_pc)
+                (w.jump)(node.else_pc)
+              end end end
+            else if node.kind == "jmp" then
+              (w.jump)(node.target_pc)
             else
-              (w.branch)(cv, node.then_pc)
-              (w.jump)(node.else_pc)
+              let rv = emit_ret(w, node.payload, color)
+              (w.halt) rv
             end end end
-          else if node.kind == "jmp" then
-            (w.jump)(node.target_pc)
-          else
-            let rv = emit_ret(w, node.payload, color)
-            (w.halt) rv
-          end end end
+          end)
         end)
       end)
     end
 
-    let mach     = run_builder lbbv_core
-    let entry_fn = (mach.entry) 0
-    let pphys    = prog.param_phys
-    let nparam   = pphys.len
+    let mach       = run_builder lbbv_core
+    let entry_fn   = (mach.entry) 0
+    let entry_args = (mach.entry_args) 0
+    let pphys      = prog.param_phys
+    let nparam     = pphys.len
 
     fun call_args args =
       let g = grow.val 0
@@ -544,7 +541,7 @@ fun lbbv_ir_module () =
         if pr >= 0 and pr < nreg then g[pr] = args[i] end
         i = i + 1
       end
-      entry_fn(g...)
+      entry_args g
     end
 
     fun call(args...) = call_args args
@@ -554,6 +551,7 @@ fun lbbv_ir_module () =
     end
 
     CompiledIR [
+      run       = call,
       call      = call,
       call_args = call_args,
       entry     = entry_fn,
@@ -563,7 +561,7 @@ fun lbbv_ir_module () =
       nreg      = nreg,
       stats     = mach.stats,
       ir_stats  = prog.stats,
-      sources   = mach.sources,
+      versions  = mach.versions,
       order     = mach.order,
       show      = mach.show
     ]
@@ -717,15 +715,12 @@ fun lbbv_ir_module () =
         if n < 1 then @.error "lbbv.ir.cap: at least 1 version per pc" end
         body (policy_vocab [ ..cfg, cap = n ])
       end
-      fuse = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
-      nofuse = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
-      noloops = fun body do body (policy_vocab [ ..cfg, loops = false ]) end
       builder = fun () do new_builder cfg end
       compile = fun (prog, handlers) do compile_with(cfg, prog, handlers) end
     end
   end
 
-  policy_vocab [ cap = 128, fuse = 16, loops = true ]
+  policy_vocab [ cap = 128 ]
 end
 
 let lbbv_ir = lbbv_ir_module ()

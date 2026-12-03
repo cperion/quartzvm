@@ -7,19 +7,34 @@ fun ensure(ok: bool, msg: str) =
   if not ok then @.error ("t121_lbbv_pkg failed: " .. msg) end
 end
 
-let Flow = lbbv.tree.Flow
-let Cond = lbbv.tree.Cond
-let spec = lbbv.kit.spec
+let Flow    = lbbv.tree.Flow
+let Cond    = lbbv.tree.Cond
+let spec    = lbbv.kit.spec
+let stencil = lbbv.stencil
+let effect  = lbbv.effect
+
+let op_add     = stencil fun (a, b) do a + b end
+let op_sub     = stencil fun (a, b) do a - b end
+let op_mul     = stencil fun (a, b) do a * b end
+let op_lt      = stencil fun (a, b) do a < b end
+let op_gt      = stencil fun (a, b) do a > b end
+let op_eq      = stencil fun (a, b) do a == b end
+let op_cat     = stencil fun (a, b) do a .. b end
+let op_dyn_add = stencil fun (a, b) do if (a is str) or (b is str) then str a .. str b else a + b end end
+let op_len     = stencil fun arr do arr.len end
+let ef_scale   = effect fun (arr, i, f) do arr[i] = arr[i] * f; nil end
+let ef_add_at  = effect fun (acc, arr, i) do acc + arr[i] end
 
 -- ── 1. lbbv.kit.uid & lbbv.kit.spec helpers ─────────────────────────────────
 let u = lbbv.kit.uid ()
 ensure(u:next "v" == "v1" and u:next "v" == "v2", "uid increments")
-ensure(spec.lit nil == "nil" and spec.lit true == "true" and spec.lit "a\"b" == "\"a\\\"b\"", "spec.lit")
 ensure(spec.tag_of 42 == "int" and spec.tag_of 1.5 == "dbl" and spec.tag_of "hi" == "str", "spec.tag_of")
+let st_sample = ef_add_at(0, [1], 0)
+ensure(lbbv.tag_of 42 == "int" and lbbv.is_sym st_sample and lbbv.tag_of (lbbv.as_tag("dbl", st_sample)) == "dbl", "unified lbbv.tag_of & as_tag")
 print "1. kit.uid & spec helpers ok"
 
--- ── 2. lbbv.kit.dispatch (lazy indirect tail-call dispatch table) ───────────
--- Tiny 3-register VM with a dynamic `CALL_INDIRECT` / `RET` using `lbbv.kit.dispatch`
+-- ── 2. In-arena indirect dispatch PIC (`dispatch`) ──────────────────────────
+-- Tiny 2-register VM with a dynamic `CALL` / `RET` using in-arena `dispatch`
 -- Op codes: 0=ADD(r,k), 1=CALL(target, ret_pc), 2=RET, 3=HALT(r)
 -- Program: main(0) calls add10(3) twice, returns g0
 let prog_d = [
@@ -30,25 +45,23 @@ let prog_d = [
   [ op = 2, a = 0, b = 0 ]    -- 4: ret via g1 (return pc)
 ]
 
-let disp = lbbv.kit.dispatch(prog_d.len, 2)
 let m_disp = lbbv.machine 2:
   let ins = prog_d[pc]
   if ins.op == 0 then
-    set(0, reg 0 + ins.b)
+    set(0, op_add(reg 0, ins.b))
     advance ()
   else if ins.op == 1 then
     set(1, ins.b)
     jump (ins.a)
   else if ins.op == 2 then
-    disp:emit_tail(vm, reg 1, [reg 0, reg 1])
+    dispatch (reg 1)
   else
     halt (reg (ins.a))
   end end end
 end
-disp:bind m_disp
 let r_disp = ((m_disp.entry) 0)(5, 0)
 let r_disp2 = ((m_disp.entry) 0)(22, 0)
-ensure(r_disp == 25 and r_disp2 == 42, "kit.dispatch tail-calls indirect returns")
+ensure(r_disp == 25 and r_disp2 == 42, "in-arena dispatch handles indirect returns")
 print "2. kit.dispatch ok"
 
 -- ── 3. lbbv.tree: Break, Continue, Const branch folding, walk == compile ────
@@ -127,13 +140,13 @@ def my_jit_handlers =
     s def
       fun Set(r, v) =
         if v is table then
-          (w.set)(r, (w.reg)(v.add[0]) + (w.reg)(v.add[1]))
+          (w.set)(r, op_add((w.reg)(v.add[0]), (w.reg)(v.add[1])))
         else
           (w.set_const)(r, v)
         end
       end
       fun Inc(r, d) =
-        (w.set)(r, (w.reg) r + d)
+        (w.set)(r, op_add((w.reg) r, d))
       end
       fun IfEq(r, k, t, e) = nil; fun IfConst(b, t, e) = nil
       fun WhileLt(a, b, body) = nil; fun Seq ss = nil
@@ -142,8 +155,8 @@ def my_jit_handlers =
   end
   fun emit_cond(w, c) =
     if c.k == "const" then Cond.Const (c.b)
-    else if c.k == "eq" then Cond.Expr ((w.reg)(c.r) == c.v)
-    else Cond.Expr ((w.reg)(c.a) < (w.reg)(c.b)) end end
+    else if c.k == "eq" then Cond.Expr (op_eq((w.reg)(c.r), c.v))
+    else Cond.Expr (op_lt((w.reg)(c.a), (w.reg)(c.b))) end end
   end
   fun emit_ret(w, r) = (w.reg) r
 end
@@ -151,23 +164,19 @@ end
 let tw_bc   = walk_my(ast_bc, 20)
 let j_bc    = lbbv.tree.compile(3, ast_bc, my_jit_handlers)
 let j_bc_c1 = lbbv.tree.cap 1 do compile(3, ast_bc, my_jit_handlers) end
-let j_bc_nf = lbbv.tree.nofuse do compile(3, ast_bc, my_jit_handlers) end
 
 ensure(tw_bc == 118, "tree.walk break/continue/const-branch")
 ensure(j_bc(0, 0, 20) == 118, "tree.compile callable directly via @call")
 ensure((j_bc.run)(0, 0, 20) == 118, "tree.compile default .run")
 ensure(j_bc_c1(0, 0, 20) == 118, "tree.compile cap 1")
-ensure(j_bc_nf(0, 0, 20) == 118, "tree.compile nofuse")
-ensure(j_bc.stats.self_loops >= 1, "tree.compile settles loop into self-tail-call")
+ensure(j_bc.stats.self_loops >= 1, "tree.compile settles loop into self-loop")
 
--- Root `lbbv.cap` / `nofuse` policy spine flows uniformly into `tree` and `peg`!
+-- Root `lbbv.cap` policy spine flows uniformly into `tree` and `peg`!
 let j_root_pol = lbbv.cap 2 do
-  nofuse do
-    tree.compile(3, ast_bc, my_jit_handlers)
-  end
+  tree.compile(3, ast_bc, my_jit_handlers)
 end
-ensure(j_root_pol(0, 0, 20) == 118 and j_root_pol.stats.fused == 0,
-       "root lbbv.cap + nofuse flows into tree.compile")
+ensure(j_root_pol(0, 0, 20) == 118,
+       "root lbbv.cap flows into tree.compile")
 print "3. tree walk & compile (break/continue/const/policies) ok"
 
 -- ── 4. End-to-end: lbbv.peg -> custom AST -> lbbv.tree + lbbv.kit.spec ──────
@@ -202,8 +211,6 @@ let parsed_ast = (mini_parser:parse src) def
   fun Fail()       = @.error "t121: mini_parser failed"
 end
 
-fun dyn_add(a, b) = if (a is str) or (b is str) then str a .. str b else a + b end
-
 fun emit_e(w, e: Expr) =
   e def
     fun Lit v = v
@@ -211,7 +218,7 @@ fun emit_e(w, e: Expr) =
     fun Lt(l, r) =
       l def fun Var x = spec.refine(w, x, spec.NUM); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
       r def fun Var x = spec.refine(w, x, spec.NUM); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
-      emit_e(w, l) < emit_e(w, r)
+      op_lt(emit_e(w, l), emit_e(w, r))
     end
     fun Add(l, r) =
       l def fun Var x = spec.refine(w, x, spec.VAL); fun Lit v = nil; fun Add(a, b) = nil; fun Lt(a, b) = nil end
@@ -221,11 +228,12 @@ fun emit_e(w, e: Expr) =
       let lt = spec.tag_of vl
       let rt = spec.tag_of vr
       if lt == "str" or rt == "str" then
-        if (w.is_sym) vl or (w.is_sym) vr then vl .. vr else str vl .. str vr end
+        if (w.is_sym) vl or (w.is_sym) vr then (w.as_tag)("str", op_cat(vl, vr)) else str vl .. str vr end
       else if spec.is_num lt and spec.is_num rt then
-        vl + vr
+        let rt_num = if lt == "dbl" or rt == "dbl" then "dbl" else "int" end
+        (w.as_tag)(rt_num, op_add(vl, vr))
       else
-        ((w.host) dyn_add)(vl, vr)
+        op_dyn_add(vl, vr)
       end end
     end
   end
@@ -289,28 +297,28 @@ lbbv.activity BaseVM 4 = def
   R0 = 0; R1 = 1; R2 = 2; R3 = 3
   fun set(r, k) = do set_const(r, k) end
   fun addi(r, k) = do
-    set(r, reg r + k)
+    set(r, op_add(reg r, k))
   end
   fun add(d, a, b) = do
-    set(d, reg a + reg b)
+    set(d, op_add(reg a, reg b))
   end
   fun lt(a, b) = cond do
     if known a and known b then Cond.Const (value a < value b)
-    else Cond.Expr (reg a < reg b) end
+    else Cond.Expr (op_lt(reg a, reg b)) end
   end
   fun eqi(r, k) = cond do
     if known r then Cond.Const (value r == k)
-    else Cond.Expr (reg r == k) end
+    else Cond.Expr (op_eq(reg r, k)) end
   end
   fun sum_of(a, b) = expr do
-    reg a + reg b
+    op_add(reg a, reg b)
   end
 end
 
 -- Extend activity handlers cleanly via `:extend` (handler table spread, no parens around `def`!)
 let ExtVM = BaseVM:extend def
   fun mul(d, a, b) = do
-    set(d, reg a * reg b)
+    set(d, op_mul(reg a, reg b))
   end
 end
 
@@ -345,7 +353,7 @@ let prog_act_c1 = (ExtVM:cap 1):
   ret R0
 end
 
-let prog_act_nf = (ExtVM:nofuse):
+let prog_act_lp = ExtVM:
   set(R0, 1)
   set(R1, 1)
   loop_:
@@ -359,19 +367,19 @@ let prog_act_nf = (ExtVM:nofuse):
 end
 
 ensure(prog_act(0, 0, 20, 0) == 46, "activity @call with while/when/break/continue/ret_expr")
-ensure(prog_act.stats.self_loops >= 1, "activity loop compiles to self-tail-call")
+ensure(prog_act.stats.self_loops >= 1, "activity loop compiles to self-loop")
 ensure(prog_act_c1(0, 0, 10, 0) == 45, "activity:cap 1")
-ensure(prog_act_nf(0, 0, 0, 0) == 120, "activity:nofuse loop_ + extended mul (5!)")
+ensure(prog_act_lp(0, 0, 0, 0) == 120, "activity loop_ + extended mul (5!)")
 
 -- Activity operating on a `grow.f64` buffer (index read/write + sum)
 let VecVM = lbbv.activity 4 def
   ARR = 0; I = 1; N = 2; ACC = 3
-  fun init_len(dst, arr) = do set_as(dst, "int", (reg arr).len) end
+  fun init_len(dst, arr) = do set_as(dst, "int", op_len (reg arr)) end
   fun set(r, k)          = do set_const(r, k) end
-  fun addi(r, k)         = do set_as(r, "int", reg r + k) end
-  fun scale_at(arr, i, f) = do (reg arr)[reg i] = (reg arr)[reg i] * f end
-  fun add_at(acc, arr, i) = do set(acc, reg acc + (reg arr)[reg i]) end
-  fun lt(a, b) = cond do Cond.Expr (reg a < reg b) end
+  fun addi(r, k)         = do set_as(r, "int", op_add(reg r, k)) end
+  fun scale_at(arr, i, f) = do exec (ef_scale(reg arr, reg i, f)) end
+  fun add_at(acc, arr, i) = do set(acc, ef_add_at(reg acc, reg arr, reg i)) end
+  fun lt(a, b) = cond do Cond.Expr (op_lt(reg a, reg b)) end
 end
 
 let scale_and_sum = VecVM:
@@ -398,15 +406,15 @@ let PolyAct = lbbv.cap 6 do
       let ta = refine(acc, spec.NUM)
       let ts = refine(step, spec.NUM)
       let rt = if ta == "dbl" or ts == "dbl" then "dbl" else "int" end
-      set_as(acc, rt, reg acc + reg step)
+      set_as(acc, rt, op_add(reg acc, reg step))
     end
     fun dec_n r = do
       refine(r, spec.NUM)
-      set_as(r, "int", reg r - 1)
+      set_as(r, "int", op_sub(reg r, 1))
     end
     fun has_more r = cond do
       refine(r, spec.NUM)
-      Cond.Expr (reg r > 0)
+      Cond.Expr (op_gt(reg r, 0))
     end
   end
 end
@@ -420,14 +428,14 @@ end
 ensure(run_poly_act(0, 3, 50) == 150 and run_poly_act(0.0, 0.5, 50) == 25.0,
        "activity opens enriched refine/spec and inherits root lbbv.cap")
 
--- Counted hot-state loop via `for_range` in `lbbv.activity` (zero-guard self-tail-call!)
+-- Counted hot-state loop via `for_range` in `lbbv.activity` (zero-guard self-loop!)
 let RangeVM = lbbv.activity 4 def
   ACC = 0; STEP = 1; IDX = 2; LIM = 3
   fun add_step(acc, step) = do
     let ta = refine(acc, spec.NUM)
     let ts = refine(step, spec.NUM)
     let rt = if ta == "dbl" or ts == "dbl" then "dbl" else "int" end
-    set_as(acc, rt, reg acc + reg step)
+    set_as(acc, rt, op_add(reg acc, reg step))
   end
 end
 let sum_for_range = RangeVM:

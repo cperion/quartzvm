@@ -346,7 +346,8 @@ let PROTO_FIELDS = [
   [ name = "clo_live",    ty = c.ptr c.u8 ],      -- per pc: 1 if a GETU (the running closure) is still reachable
   [ name = "sym",         ty = c.ptr T_SymCode ],
   [ name = "svm",         ty = c.ptr T_SymCode ],
-  [ name = "pure",        ty = c.u8 ]
+  [ name = "pure",        ty = c.u8 ],
+  [ name = "arena_id",    ty = c.i32 ]
 ]
 for f in PROTO_FIELDS do T_Proto.fields:push f end
 
@@ -699,6 +700,7 @@ let VM_FNS_RT = [
   [ "bc_init",       fun (): c.void ],
   [ "bc_decode",     fun (c.ptr (c.const c.u16), c.u32): T_Ins, [ hdr = "none" ] ],
   [ "bc_verify_proto", fun (c.ptr T_Proto, c.u32): c.void ],
+  [ "bc_verify_slice", fun (c.ptr T_Proto, c.u32, c.u32, c.int): c.void ],
   [ "cstk_alloc_slow", fun (c.int, c.usize): c.ptr c.void ],
   [ "cstk_rewind_slow", fun (c.int, T_CStackMark): c.void ],
   [ "cstk_thread_destroy", fun (): c.void ],
@@ -947,8 +949,12 @@ let VM_FNS_UPPER = [
   [ "svm_thread",    fun (c.ptr T_Proto): c.ptr c.void ],
   [ "svm_thread_sym", fun (c.ptr T_Proto): c.ptr T_SymCode ],
   [ "svm_load",      fun (c.ptr T_Program): c.void ],
+  [ "svm_patch_resolve", fun (c.ptr T_Proto, c.u32, c.ptr T_VAL, c.ptr T_VAL): c.ptr c.void ],
   [ "micro_init",    fun (): c.ptr T_ObjTable ],
   [ "micro_load_builtins", fun (): c.void ],
+  [ "micro_arena_get_patch", fun (c.i32, c.u32): c.i32 ],
+  [ "micro_arena_patch_pc",  fun (c.i32, c.u32): c.u32 ],
+  [ "micro_arena_resolve_patch", fun (c.ptr T_Proto, c.u32, c.u32, c.ptr (c.const T_VAL), c.int, c.ptr T_GcRoots): c.u32 ],
   [ "actor_init",    fun (): c.ptr T_ObjTable ],
   [ "actor_by_aux",  fun (c.u32): c.ptr T_ObjActor ],
   [ "cstruct_by_aux", fun (c.u32): c.ptr T_CStructMeta ],
@@ -975,6 +981,8 @@ let VM_FNS_UPPER = [
   [ "vm_set_field",  fun (c.ptr T_ObjTable, c.cstr, T_VAL): c.void ],
   [ "rt_init_addrs", fun (): c.void ],
   [ "jit_init",      fun (): c.void ],
+  [ "jit_lock",      fun (): c.void ],
+  [ "jit_unlock",    fun (): c.void ],
   [ "jit_load",      fun (c.ptr T_Program): c.void ],
   [ "jit_attach_proto", fun (c.ptr T_Proto): c.void ],
   [ "jit_run",       fun (c.ptr T_Program): T_VAL ],

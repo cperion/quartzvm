@@ -1,7 +1,34 @@
--- t126: True LBBV Architecture — CFG/Dominators/Natural Loops, Liveness Scrubbing,
--- `hdrmap` Back-Edge Generalization, Native `for true do` Loops & Diamonds, `SK_PEEK`, and `call_sub` Inlining.
+-- t126: True LBBV Architecture on Plain-Quartz Bytecode Stencils —
+-- CFG/Dominators/Natural Loops, Liveness Scrubbing, `hdrmap` Back-Edge Generalization,
+-- Intra-Loop Diamonds, `SK_PEEK` (`want_tag`/`want_guard`), and `call_sub`/`tail_sub`/`ret_sub` Inlining.
 
 import lbbv.lbbv
+
+let stencil = lbbv.stencil
+let effect  = lbbv.effect
+
+let op_add      = stencil fun (a, b) do a + b end
+let op_sub      = stencil fun (a, b) do a - b end
+let op_mul      = stencil fun (a, b) do a * b end
+let op_mod      = stencil fun (a, b) do a % b end
+let op_madd     = stencil fun (acc, a, b) do acc + a * b end
+let op_dadd     = stencil fun (a, b) do dbl a + dbl b end
+let op_cat      = stencil fun (a, b) do a .. b end
+let op_dyn_add  = stencil fun (a, b) do if (a is str) or (b is str) then a .. b else a + b end end
+let op_le0      = stencil fun a do a <= 0 end
+let op_lt0      = stencil fun a do a < 0 end
+let op_ge0      = stencil fun a do a >= 0 end
+let op_eq0      = stencil fun a do a == 0 end
+let op_ge       = stencil fun (a, b) do a >= b end
+let op_gt       = stencil fun (a, b) do a > b end
+let op_lt0_f    = stencil fun a do a < 0.0 end
+let op_add_mul2 = stencil fun (acc, t) do acc + t * 2.0 end
+let op_pos_res  = stencil fun a do a * 10 + 1 end
+let op_neg_res  = stencil fun a do a * 10 - 1 end
+let op_push_ret = stencil fun (stk, rp) do (stk << 4) | rp end
+let ret_box     = grow.i32 1
+let ef_pop_ret  = effect fun stk do ret_box[0] = stk & 15; stk >> 4 end
+let ef_get_ret  = effect fun () do ret_box[0] end
 
 fun ensure(ok, msg: str) =
   if not ok then @.error ("t126_lbbv_true failed: " .. msg) end
@@ -27,11 +54,6 @@ fun str_contains(hay: str, needle: str): bool =
 end
 
 -- ── 1. CFG Analysis: Dominators, Inverted-PC Loops, Backward Liveness & Scrub ─
--- Graph layout intentionally places loop body `1` BEFORE header `3` so back-edge `1 -> 3`
--- has `target > src` (proves Cooper-Harvey-Kennedy dominators, not naive `t <= pc`!):
---   0 (entry) -> 3 (header, branches to body 1 or exit 4)
---   1 (body)  -> 2 -> 3 (back-edge 2 -> 3!)
---   4 (exit)  -> []
 let inv_cfg = lbbv.cfg.analyze [
   n_pcs = 5,
   entry = 0,
@@ -44,10 +66,10 @@ let inv_cfg = lbbv.cfg.analyze [
     else grow () end end end end
   end,
   reads = fun p do
-    if p == 1 then [1, 0]       -- uses r1, r0
-    else if p == 2 then [0]     -- uses r0
-    else if p == 3 then [0, 1]  -- uses r0, r1
-    else if p == 4 then [2]     -- exit only reads r2! r3 is dead everywhere!
+    if p == 1 then [1, 0]
+    else if p == 2 then [0]
+    else if p == 3 then [0, 1]
+    else if p == 4 then [2]
     else grow () end end end end
   end,
   writes = fun p do
@@ -63,24 +85,21 @@ ensure(inv_cfg.is_back_edge(2, 3) and inv_cfg.leader_of 3 == 2, "inverted-pc bac
 ensure(inv_cfg.in_loop(3, 1) and inv_cfg.in_loop(3, 2) and inv_cfg.in_loop(3, 3) and not inv_cfg.in_loop(3, 4), "natural loop body")
 ensure(inv_cfg.is_live(3, 0) and inv_cfg.is_live(3, 1) and not inv_cfg.is_live(4, 3) and not inv_cfg.is_live(4, 0), "backward liveness")
 
--- Machine using `inv_cfg`: r3 is written with varying constants before jumping to pc 4,
--- which only reads r2; `scrub_ctx` clears dead r3 so exit pc 4 compiles ONCE!
 let m_scrub = lbbv.with_cfg inv_cfg:
   machine 4:
     if pc == 0 then
-      set(3, 77)          -- dead at pc 3 & pc 4!
+      set(3, 77)
       jump 3
     else if pc == 3 then
-      -- loop: sum r0 down to 0
-      branch(reg 0 <= 0, 4)
+      branch(op_le0 (reg 0), 4)
       jump 1
     else if pc == 1 then
-      set(2, reg 2 + reg 0 * reg 1)
-      set(3, 999)         -- dead after exit!
+      set(2, op_madd(reg 2, reg 0, reg 1))
+      set(3, 999)
       jump 2
     else if pc == 2 then
-      set(0, reg 0 - 1)
-      jump 3              -- CFG detects inverted back-edge 2 -> 3 automatically!
+      set(0, op_sub(reg 0, 1))
+      jump 3
     else
       halt (reg 2)
     end end end end
@@ -89,10 +108,10 @@ end
 
 ensure((m_scrub.entry 0)(5, 10, 0, 99) == 150, "inverted-pc loop execution")
 ensure((m_scrub.entry 0)(5, 10, 0, 12345) == 150, "dead scratch r3 scrubbed cleanly")
-ensure(m_scrub.stats.scrubbed >= 1 and m_scrub.stats.native_loops >= 1, "scrubbed & native_loops")
+ensure(m_scrub.stats.scrubbed >= 1 and m_scrub.stats.self_loops >= 1, "scrubbed & self_loops")
 print "1. CFG dominators, inverted loops, liveness & scrub ok"
 
--- ── 2. Primes with `with_cfg` & ZERO `sym` Hacks (`hdrmap` + `for true do`) ─
+-- ── 2. Primes with `with_cfg` & `hdrmap` Back-Edge Generalization ───────────
 union PIns = [
   LI   = [int, int],
   ADDI = [int, int],
@@ -106,20 +125,20 @@ union PIns = [
 ]
 
 fun make_primes limit = [
-  PIns.LI(0, 2),            --  0: n = 2
-  PIns.LI(1, 0),            --  1: cnt = 0
-  PIns.JGEI(0, limit, 13),  --  2: loop_n header
-  PIns.LI(2, 2),            --  3: d = 2
-  PIns.MUL(3, 2, 2),        --  4: loop_d header: t = d * d
-  PIns.JGT(3, 0, 10),       --  5: if t > n goto 10
-  PIns.MOD(3, 0, 2),        --  6: t = n % d
-  PIns.JZ(3, 11),           --  7: if t == 0 goto 11
-  PIns.ADDI(2, 1),          --  8: d += 1  (NO `sym` hack! plain `set(r, reg r + k)`)
-  PIns.JMP 4,               --  9: jump loop_d
-  PIns.ADDI(1, 1),          -- 10: cnt += 1
-  PIns.ADDI(0, 1),          -- 11: n += 1
-  PIns.JMP 2,               -- 12: jump loop_n
-  PIns.HALT 1               -- 13: return cnt
+  PIns.LI(0, 2),
+  PIns.LI(1, 0),
+  PIns.JGEI(0, limit, 13),
+  PIns.LI(2, 2),
+  PIns.MUL(3, 2, 2),
+  PIns.JGT(3, 0, 10),
+  PIns.MOD(3, 0, 2),
+  PIns.JZ(3, 11),
+  PIns.ADDI(2, 1),
+  PIns.JMP 4,
+  PIns.ADDI(1, 1),
+  PIns.ADDI(0, 1),
+  PIns.JMP 2,
+  PIns.HALT 1
 ]
 
 fun primes_cfg prog = lbbv.cfg.analyze [
@@ -141,75 +160,54 @@ fun primes_cfg prog = lbbv.cfg.analyze [
   end
 ]
 
-fun run_primes_jit(limit: int, cap_n: int, fuse_n: int, use_loops: bool) =
+fun run_primes_jit(limit: int, cap_n: int) =
   let p  = make_primes limit
   let cg = primes_cfg p
-  fun build_it () =
-    lbbv.cap cap_n:
-      fuse fuse_n:
-        with_cfg cg:
-          machine 4:
-            p[pc] def
-              fun LI(r, k) =
-                set_const(r, k); advance ()
-              end
-              fun ADDI(r, k) =
-                set(r, reg r + k); advance ()
-              end
-              fun MUL(d, x, y) =
-                set(d, reg x * reg y); advance ()
-              end
-              fun MOD(d, x, y) =
-                set(d, reg x % reg y); advance ()
-              end
-              fun JGEI(x, k, t) =
-                branch(reg x >= k, t); advance ()
-              end
-              fun JGT(x, y, t) =
-                branch(reg x > reg y, t); advance ()
-              end
-              fun JZ(x, t) =
-                branch(reg x == 0, t); advance ()
-              end
-              fun JMP t    = jump t
-              fun HALT r   = halt (reg r)
-            end
+  let m = lbbv.cap cap_n:
+    with_cfg cg:
+      machine 4:
+        p[pc] def
+          fun LI(r, k) =
+            set_const(r, k); advance ()
           end
+          fun ADDI(r, k) =
+            set(r, op_add(reg r, k)); advance ()
+          end
+          fun MUL(d, x, y) =
+            set(d, op_mul(reg x, reg y)); advance ()
+          end
+          fun MOD(d, x, y) =
+            set(d, op_mod(reg x, reg y)); advance ()
+          end
+          fun JGEI(x, k, t) =
+            branch(op_ge(reg x, k), t); advance ()
+          end
+          fun JGT(x, y, t) =
+            branch(op_gt(reg x, reg y), t); advance ()
+          end
+          fun JZ(x, t) =
+            branch(op_eq0 (reg x), t); advance ()
+          end
+          fun JMP t    = jump t
+          fun HALT r   = halt (reg r)
         end
       end
     end
   end
-  let m = if use_loops then build_it ()
-          else lbbv.noloops do build_it () end end
   let r = (m.entry 0)(0, 0, 0, 0)
   [ res = r, m = m ]
 end
 
-let rp_def    = run_primes_jit(500, 6, 16, true)
-let rp_cap1   = run_primes_jit(500, 1, 16, true)
-let rp_nofuse = run_primes_jit(500, 6, 0,  true)
-let rp_nolp   = run_primes_jit(500, 6, 16, false)
-ensure(rp_def.res == 95 and rp_cap1.res == 95 and rp_nofuse.res == 95 and rp_nolp.res == 95, "primes 500 across all policies")
-ensure(rp_def.m.stats.native_loops >= 1, "primes formed native `for true do` loops")
+let rp_def  = run_primes_jit(500, 6)
+let rp_cap1 = run_primes_jit(500, 1)
+ensure(rp_def.res == 95 and rp_cap1.res == 95, "primes 500 across policies")
+ensure(rp_def.m.stats.self_loops >= 1, "primes formed direct arena self-loops")
+print "2. hdrmap back-edge generalization & direct arena loops ok"
 
-var found_for = false
-for k in rp_def.m.order do
-  if str_contains(rp_def.m.sources[k], "for true do") then found_for = true end
-end
-ensure(found_for, "primes generated native `for true do` source")
-print "2. hdrmap back-edge generalization & native `for true do` loops ok"
-
--- ── 3. Intra-Loop Diamond (`if/else -> back-edge`) + Vectorizable Array Sum ─
--- PCs:
---   0: if r0 >= r1 goto 5        (loop header)
---   1: t = arr[r0]; if t < 0 goto 3
---   2: r2 = r2 + t * 2.0; goto 4
---   3: r2 = r2 - t
---   4: r0 = r0 + 1; goto 0       (merge inside loop!)
---   5: halt r2
+-- ── 3. Intra-Loop Diamond (`if/else -> back-edge`) ──────────────────────────
 let f_arr = grow.f64 0
 f_arr:push 1.5; f_arr:push (-2.0); f_arr:push 3.0; f_arr:push (-0.5)
--- expected: 1.5*2 + 2.0 + 3.0*2 + 0.5 = 3.0 + 2.0 + 6.0 + 0.5 = 11.5
+let ef_get_f = effect fun i do f_arr[i] end
 
 let d_cfg = lbbv.cfg.analyze [
   n_pcs = 6,
@@ -228,21 +226,20 @@ let d_cfg = lbbv.cfg.analyze [
 let m_diam = lbbv.with_cfg d_cfg:
   machine 4:
     if pc == 0 then
-      branch(reg 0 >= reg 1, 5)
+      branch(op_ge(reg 0, reg 1), 5)
       advance ()
     else if pc == 1 then
-      let ha = host f_arr
-      set(3, ha[reg 0])
-      branch(reg 3 < 0.0, 3)
+      set(3, ef_get_f (reg 0))
+      branch(op_lt0_f (reg 3), 3)
       advance ()
     else if pc == 2 then
-      set(2, reg 2 + reg 3 * 2.0)
+      set(2, op_add_mul2(reg 2, reg 3))
       jump 4
     else if pc == 3 then
-      set(2, reg 2 - reg 3)
+      set(2, op_sub(reg 2, reg 3))
       advance ()
     else if pc == 4 then
-      set(0, reg 0 + 1)
+      set(0, op_add(reg 0, 1))
       jump 0
     else
       halt (reg 2)
@@ -251,11 +248,10 @@ let m_diam = lbbv.with_cfg d_cfg:
 end
 
 let d_res = (m_diam.entry 0)(0, 4, 0.0, 0.0)
-ensure(d_res == 11.5 and m_diam.stats.native_loops >= 1, "intra-loop diamond loop mismatch")
+ensure(d_res == 11.5 and m_diam.stats.self_loops >= 1, "intra-loop diamond loop mismatch")
 print "3. intra-loop diamond & native loop codegen ok"
 
 -- ── 4. Runtime Value Peeking (`SK_PEEK`: `peek`, `want_tag`, `want_guard`) ──
--- 4a. String-only polymorphic machine: compiles ONLY `is str` (zero `is int` / `!0` ladder!)
 fun make_poly_peek cap_n =
   let p_cfg = lbbv.cfg.analyze [
     n_pcs = 3, entry = 0, nreg = 4,
@@ -265,26 +261,24 @@ fun make_poly_peek cap_n =
     with_cfg p_cfg:
       machine 4:
         if pc == 0 then
-          branch(reg 2 >= reg 3, 2)
+          branch(op_ge(reg 2, reg 3), 2)
           advance ()
         else if pc == 1 then
           let t0 = want_tag 0
           let t1 = want_tag 1
           if t0 == nil or t1 == nil then
-            -- deferred to SK_PEEK stub (truncated cleanly)
             advance ()
           else
             if t0 == "str" or t1 == "str" then
-              set_as(0, "str", reg 0 .. reg 1)
+              set_as(0, "str", op_cat(reg 0, reg 1))
             else if t0 == "dbl" or t1 == "dbl" then
-              set_as(0, "dbl", dbl (reg 0) + dbl (reg 1))
+              set_as(0, "dbl", op_dadd(reg 0, reg 1))
             else if t0 == "int" and t1 == "int" then
-              set_as(0, "int", reg 0 + reg 1)
+              set_as(0, "int", op_add(reg 0, reg 1))
             else
-              let a = reg 0; let b = reg 1
-              set(0, if is_ty_rt(a, str) or is_ty_rt(b, str) then a .. b else a + b end)
+              set(0, op_dyn_add(reg 0, reg 1))
             end end end
-            set(2, reg 2 + 1)
+            set(2, op_add(reg 2, 1))
             jump 0
           end
         else
@@ -298,49 +292,36 @@ end
 let m_str_only = make_poly_peek 6
 ensure((m_str_only.entry 0)("", "xy", 0, 5) == "xyxyxyxyxy", "SK_PEEK str-only")
 ensure(m_str_only.stats.peeks >= 1, "SK_PEEK recorded peek")
-var saw_str_guard = false
-var saw_int_guard = false
+var saw_str_ver = false
+var saw_int_ver = false
 for k in m_str_only.order do
-  let s = m_str_only.sources[k]
-  if str_contains(s, "is str") then saw_str_guard = true end
-  if str_contains(s, "is int") then saw_int_guard = true end
+  if str_contains(k, ":str") then saw_str_ver = true end
+  if str_contains(k, ":int") then saw_int_ver = true end
 end
-ensure(saw_str_guard and not saw_int_guard, "SK_PEEK emits ONLY direct `is str` guard (zero ladder misses!)")
+ensure(saw_str_ver and not saw_int_ver, "SK_PEEK specializes ONLY for str (zero int ladder misses!)")
 
--- 4b. Mixed types (int -> dbl -> str) + `cap 2` generic degradation
 let m_mix = make_poly_peek 2
 ensure((m_mix.entry 0)(0, 3, 0, 10) == 30, "SK_PEEK mix int")
 ensure((m_mix.entry 0)(0.5, 0.25, 0, 4) == 1.5, "SK_PEEK mix dbl")
 ensure((m_mix.entry 0)("a", "b", 0, 3) == "abbb", "SK_PEEK mix str generic cap 2")
 
--- 4c. Custom predicate peek (`want_guard`)
 let m_wg = lbbv.machine 2:
   let tg = want_guard(0, fun (v, r) do
-    if v >= 0 then [ tag = "pos", fail_cond = r < 0 ]
-    else [ tag = "neg", fail_cond = r >= 0 ] end
+    if v >= 0 then [ tag = "pos", fail_cond = op_lt0 r ]
+    else [ tag = "neg", fail_cond = op_ge0 r ] end
   end)
-  if tg == "pos" then halt (reg 0 * 10 + 1)
-  else if tg == "neg" then halt (reg 0 * 10 - 1)
+  if tg == "pos" then halt (op_pos_res (reg 0))
+  else if tg == "neg" then halt (op_neg_res (reg 0))
   else halt 0 end end
 end
 ensure((m_wg.entry 0)(5, 0) == 51 and (m_wg.entry 0)(-4, 0) == -41, "want_guard custom sign specialization")
 print "4. SK_PEEK direct type/predicate guards & sound degradation ok"
 
 -- ── 5. Guest Subroutine Inlining (`call_sub` / `ret_sub` / `idepth`) ────────
--- Guest program:
---   0: LI r1, 10
---   1: CALL sub_outer@3 (ret=2)
---   2: HALT r0
---   3: CALL sub_inner@6 (ret=4)   [outer]
---   4: ADDI r0, 100
---   5: RET
---   6: ADD r0, r0, r1             [inner: when inlined, r1 == 10 propagates here!]
---   7: RET
 fun run_sub_vm ind_lim =
-  let d = lbbv.kit.dispatch(8, 3)
   let m = lbbv.inline_depth ind_lim:
     machine 3:
-      fun push_ret rp = set(2, (reg 2 << 4) | rp)
+      fun push_ret rp = set(2, op_push_ret(reg 2, rp))
       fun do_call(tgt, ret_pc) =
         if not (call_sub(tgt, ret_pc)) then
           for rp in drain_istack () do push_ret rp end
@@ -358,22 +339,19 @@ fun run_sub_vm ind_lim =
       else if pc == 3 then
         do_call(6, 4)
       else if pc == 4 then
-        set(0, reg 0 + 100)
+        set(0, op_add(reg 0, 100))
         advance ()
       else if pc == 5 or pc == 7 then
         if not (ret_sub ()) then
-          (fun ret_pc do
-            set(2, reg 2 >> 4)
-            d:emit_tail(vm, ret_pc, [reg 0, reg 1, reg 2])
-          end)(reg 2 & 15)
+          set(2, ef_pop_ret (reg 2))
+          dispatch (ef_get_ret ())
         end
       else
-        set(0, reg 0 + reg 1)
+        set(0, op_add(reg 0, reg 1))
         advance ()
       end end end end end end
     end
   end
-  d:bind m
   [ res = (m.entry 0)(5, 0, 0), inl = m.stats.inlined ]
 end
 
@@ -384,17 +362,15 @@ ensure(d2.res == 115 and d2.inl == 2, "2-level nested guest inlining")
 ensure(d1.res == 115 and d1.inl == 1, "inline_depth=1 caps nested call and falls back via dispatch")
 ensure(d0.res == 115 and d0.inl == 0, "inline_depth=0 uses full runtime dispatch")
 
--- Verify coherent ~1/2-of-host-JIT defaults on `lbbv.DEFAULTS`
-ensure(lbbv.DEFAULTS.cap == 128 and lbbv.DEFAULTS.fuse == 16 and
+ensure(lbbv.DEFAULTS.cap == 128 and
        lbbv.DEFAULTS.inline_depth == 4 and lbbv.DEFAULTS.self_inline == 2 and
        lbbv.DEFAULTS.tail_hops == 2 and lbbv.DEFAULTS.inline_budget == 256,
-       "lbbv.DEFAULTS aligned cleanly to ~1/2 of main JIT caps")
+       "lbbv.DEFAULTS aligned cleanly")
 
 -- Direct self-recursion bounded by `self_inline = 2` (even when `inline_depth = 6`)
-let d_self = lbbv.kit.dispatch(5, 3)
 let m_self = lbbv.inline_depth 6:
   machine 3:
-    fun push_ret rp = set(2, (reg 2 << 4) | rp)
+    fun push_ret rp = set(2, op_push_ret(reg 2, rp))
     fun do_call(tgt, ret_pc) =
       if not (call_sub(tgt, ret_pc)) then
         for rp in drain_istack () do push_ret rp end
@@ -407,21 +383,18 @@ let m_self = lbbv.inline_depth 6:
     else if pc == 1 then
       halt (reg 1)
     else if pc == 2 then
-      branch(reg 0 <= 0, 4)
-      set(1, reg 1 + reg 0)
-      set(0, reg 0 - 1)
+      branch(op_le0 (reg 0), 4)
+      set(1, op_add(reg 1, reg 0))
+      set(0, op_sub(reg 0, 1))
       do_call(2, 3)
     else if pc == 3 or pc == 4 then
       if not (ret_sub ()) then
-        (fun ret_pc do
-          set(2, reg 2 >> 4)
-          d_self:emit_tail(vm, ret_pc, [reg 0, reg 1, reg 2])
-        end)(reg 2 & 15)
+        set(2, ef_pop_ret (reg 2))
+        dispatch (ef_get_ret ())
       end
     end end end end
   end
 end
-d_self:bind m_self
 ensure((m_self.entry 0)(5, 0, 0) == 15 and m_self.stats.inlined == 4 and m_self.stats.self_loops >= 1,
        "self_inline=2 caps direct recursion cleanly before inline_depth=6")
 
@@ -432,16 +405,16 @@ let m_tail = lbbv.machine 2:
   else if pc == 1 then
     halt (reg 0)
   else if pc == 2 then
-    set(0, reg 0 + 1)
+    set(0, op_add(reg 0, 1))
     if not (tail_sub 3) then jump 3 end
   else if pc == 3 then
-    set(0, reg 0 * 10)
+    set(0, op_mul(reg 0, 10))
     if not (tail_sub 4) then jump 4 end
   else if pc == 4 then
-    set(0, reg 0 + 7)
-    if not (tail_sub 5) then exit 5 end   -- hop #3 exceeds tail_hops=2 -> exit to 5
+    set(0, op_add(reg 0, 7))
+    if not (tail_sub 5) then exit 5 end
   else
-    set(0, reg 0 * 2)
+    set(0, op_mul(reg 0, 2))
     ret_sub ()
   end end end end end
 end
@@ -456,14 +429,14 @@ let m_bud = lbbv.inline_budget 1:
     else if pc == 1 then
       halt (reg 0)
     else if pc == 2 then
-      set(0, reg 0 + 10)   -- instruction #1 while idepth() > 0 (hits budget=1!)
+      set(0, op_add(reg 0, 10))
       advance ()
     else if pc == 3 then
-      if not (call_sub(5, 4)) then jump 5 end   -- rejected by inline_budget=1!
+      if not (call_sub(5, 4)) then jump 5 end
     else if pc == 4 then
       ret_sub ()
     else
-      set(0, reg 0 + 1)
+      set(0, op_add(reg 0, 1))
       if not (ret_sub ()) then jump 4 end
     end end end end end
   end

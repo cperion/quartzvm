@@ -2647,6 +2647,7 @@ fun emit_sym_rt () = c.within do
           if g_sym.check_mode != 0 then emit_poison_out regs d 1 1
           else emit_same regs d op a 1 1 end
         end
+        case(CLS_PATCH) do emit_same regs d op a 0 0 end
         case(CLS_SCOPE_ENTER) do res = op_rt_scope fr regs cls a nxt end
         case(CLS_SCOPE_EXIT)  do res = op_rt_scope fr regs cls a nxt end
         default do handled = 0 end

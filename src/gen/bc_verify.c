@@ -54,6 +54,7 @@ static inline CStackMark cstk_mark(int id);
 static inline void cstk_rewind(int id, CStackMark m);
 __attribute__((format(printf, 3, 4))) __attribute__((noreturn)) static void vfail_fn(Proto *p, uint32_t pc, const char *fmt, ...);
 void bc_verify_proto(Proto *p, uint32_t nglobals);
+void bc_verify_slice(Proto *p, uint32_t start_pc, uint32_t nglobals, int is_loop_hdr);
 static inline VecU8 VecU8_new(int stk, int32_t cap);
 static inline void VecU8_resize_zero(VecU8 *g, int32_t n);
 static inline VecU64 VecU64_new(int stk, int32_t cap);
@@ -228,6 +229,7 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
   }
   VScratch sc = { .defmask = defmask.data, .fresh = fresh.data, .freshl = freshl.data, .sdep = sdep.data, .seen = seen.data, .isstart = isstart.data, .work = work.data };
   Proto *pv_1 = p;
+  uint32_t spv = (uint32_t)0;
   uint32_t ngv = nglobals;
   VScratch *scv = &sc;
   uint8_t *defmask_1 = scv->defmask;
@@ -238,12 +240,12 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
   uint8_t *isstart_1 = scv->isstart;
   uint32_t *work_1 = scv->work;
   int nw = 1;
-  pv_1->depth[0] = (uint8_t)0;
-  defmask_1[0] = (uint8_t)(((uint32_t)1 << pv_1->nargs) - (uint32_t)1);
-  fresh_1[0] = (uint8_t)0;
-  freshl_1[0] = (uint64_t)0;
-  seen_1[0] = (uint8_t)1;
-  work_1[0] = (uint32_t)0;
+  pv_1->depth[spv] = (uint8_t)0;
+  defmask_1[spv] = (uint8_t)(((uint32_t)1 << p->nargs) - (uint32_t)1);
+  fresh_1[spv] = (uint8_t)0;
+  freshl_1[spv] = (uint64_t)0;
+  seen_1[spv] = (uint8_t)1;
+  work_1[0] = spv;
   while (nw != 0) {
     nw = nw - 1;
     uint32_t pc = work_1[nw];
@@ -456,6 +458,15 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
         continue;
       }
     }
+    if (cls == CLS_PATCH) {
+      if (d != 0) {
+        vfail_fn(pv_1, pc, "scratch stack must be empty at PATCH");
+      }
+      if (sd != (uint8_t)0) {
+        vfail_fn(pv_1, pc, "PATCH with %d open scope(s)", (int)sd);
+      }
+      continue;
+    }
     if (((cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS)) && (sd != (uint8_t)0)) {
       vfail_fn(pv_1, pc, "return with %d open scope(s)", (int)sd);
     }
@@ -488,10 +499,19 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
     int ns = 0;
     if ((cls == CLS_JMP) || (cls == CLS_JF) || (cls == CLS_JT)) {
       int64_t t = (int64_t)next + (int64_t)ins.a;
-      if ((t < (int64_t)0) || (t >= (int64_t)n) || (isstart_1[t] == (uint8_t)0)) {
+      if ((t < (int64_t)0) || (t >= (int64_t)n)) {
         vfail_fn(pv_1, pc, "bad branch target");
       }
-      if ((uint32_t)t <= pc) {
+      if ((uint32_t)t < spv) {
+        if ((pv_1->leader[t] == (uint8_t)0) || (pv_1->depth[t] != (uint8_t)0)) {
+          vfail_fn(pv_1, pc, "bad cross-slice branch target");
+        }
+        if (nd != 0) {
+          vfail_fn(pv_1, pc, "cross-slice jump with non-empty stack");
+        }
+        if (sd != (uint8_t)0) {
+          vfail_fn(pv_1, pc, "cross-slice jump with open scope");
+        }
         int has_idx = 0;
         uint32_t q = (uint32_t)t;
         while (q <= pc) {
@@ -505,21 +525,45 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
         }
         if (has_idx != 0) {
           pv_1->leader[t] = (uint8_t)2;
+        }
+        if ((cls == CLS_JF) || (cls == CLS_JT)) {
+          succ[ns] = next;
+          ns = ns + 1;
+        }
+      } else {
+        if (isstart_1[t] == (uint8_t)0) {
+          vfail_fn(pv_1, pc, "bad branch target");
+        }
+        if ((uint32_t)t <= pc) {
+          int has_idx = 0;
+          uint32_t q = (uint32_t)t;
+          while (q <= pc) {
+            Ins qins = bc_decode(pv_1->code, q);
+            int qcls = (int)bc_info[qins.op].cls;
+            if ((qcls == CLS_GETI) || (qcls == CLS_SETI) || (qcls == CLS_PUSH_NRETS)) {
+              has_idx = 1;
+              break;
+            }
+            q = q + (uint32_t)qins.len;
+          }
+          if (has_idx != 0) {
+            pv_1->leader[t] = (uint8_t)2;
+          } else {
+            if (pv_1->leader[t] == (uint8_t)0) {
+              pv_1->leader[t] = (uint8_t)1;
+            }
+          }
         } else {
           if (pv_1->leader[t] == (uint8_t)0) {
             pv_1->leader[t] = (uint8_t)1;
           }
         }
-      } else {
-        if (pv_1->leader[t] == (uint8_t)0) {
-          pv_1->leader[t] = (uint8_t)1;
-        }
-      }
-      succ[ns] = (uint32_t)t;
-      ns = ns + 1;
-      if ((cls == CLS_JF) || (cls == CLS_JT)) {
-        succ[ns] = next;
+        succ[ns] = (uint32_t)t;
         ns = ns + 1;
+        if ((cls == CLS_JF) || (cls == CLS_JT)) {
+          succ[ns] = next;
+          ns = ns + 1;
+        }
       }
     } else {
       succ[ns] = next;
@@ -557,13 +601,14 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
     }
   }
   Proto *pv_2 = p;
+  uint32_t spv_1 = (uint32_t)0;
   VScratch *scv_1 = &sc;
   uint8_t *seen_2 = scv_1->seen;
   uint8_t *isstart_2 = scv_1->isstart;
   int changed = 1;
   while (changed != 0) {
     changed = 0;
-    for (uint32_t i = n; i-- > (uint32_t)0; ) {
+    for (uint32_t i = n; i-- > spv_1; ) {
       if ((isstart_2[i] == (uint8_t)0) || (seen_2[i] == (uint8_t)0)) {
         continue;
       }
@@ -588,7 +633,7 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
           cout = cout | pv_2->clo_live[next];
         }
       } else {
-        if (!((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS))) {
+        if (!((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS) || (cls == CLS_PATCH))) {
           out = pv_2->live[next];
           rout = pv_2->ret_live[next];
           lout = pv_2->loc_live[next];
@@ -623,6 +668,9 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
       }
       if ((cls == CLS_GET_RET) && (ins.a == (int32_t)0)) {
         use_m = use_m | (uint8_t)1;
+      }
+      if (cls == CLS_PATCH) {
+        use_m = use_m | (scv_1->defmask[i] & (uint8_t)(((uint32_t)1 << pv_2->nargs) - (uint32_t)1));
       }
       uint8_t in_m = (out & (uint8_t)~def_m) | use_m;
       if ((bi->rread != (uint8_t)0) && (bi->rwrite != (uint8_t)0)) {
@@ -677,6 +725,10 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
               if ((sl >= (int32_t)0) && (sl < (int32_t)64)) {
                 ldef = (uint64_t)1 << (uint64_t)sl;
               }
+            } else {
+              if (cls == CLS_PATCH) {
+                luse = (pv_2->nlocals == (uint8_t)0) ? (uint64_t)0 : (pv_2->nlocals >= (uint8_t)64) ? ~(uint64_t)0 : (((uint64_t)1 << pv_2->nlocals) - (uint64_t)1);
+              }
             }
           }
         }
@@ -684,6 +736,559 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
       uint64_t lin = (lout & ~ldef) | luse;
       if (lin != pv_2->loc_live[i]) {
         pv_2->loc_live[i] = lin;
+        changed = 1;
+      }
+    }
+  }
+  cstk_rewind(0, mark);
+}
+
+void bc_verify_slice(Proto *p, uint32_t start_pc, uint32_t nglobals, int is_loop_hdr) {
+  uint32_t n = p->ncode;
+  if (start_pc >= n) {
+    return;
+  }
+  for (uint32_t i = start_pc; i < n; i++) {
+    p->depth[i] = (uint8_t)255;
+    p->leader[i] = (uint8_t)0;
+    p->nver[i] = (uint8_t)0;
+    p->live[i] = (uint8_t)0;
+    p->ret_live[i] = (uint8_t)0;
+    p->loc_live[i] = (uint64_t)0;
+    p->clo_live[i] = (uint8_t)0;
+  }
+  p->leader[start_pc] = (is_loop_hdr != 0) ? (uint8_t)2 : (uint8_t)1;
+  uint8_t def0 = (uint8_t)(((uint32_t)1 << p->nargs) - (uint32_t)1) | p->wmask;
+  CStackMark mark = cstk_mark(0);
+  int32_t cnt = (int32_t)(n + (uint32_t)1);
+  VecU8 defmask = VecU8_new(0, cnt);
+  VecU8_resize_zero(&defmask, (int32_t)cnt);
+  VecU8 fresh = VecU8_new(0, cnt);
+  VecU8_resize_zero(&fresh, (int32_t)cnt);
+  VecU64 freshl = VecU64_new(0, cnt);
+  VecU64_resize_zero(&freshl, (int32_t)cnt);
+  VecU8 sdep = VecU8_new(0, cnt);
+  VecU8_resize_zero(&sdep, (int32_t)cnt);
+  VecU8 seen = VecU8_new(0, cnt);
+  VecU8_resize_zero(&seen, (int32_t)cnt);
+  VecU8 isstart = VecU8_new(0, cnt);
+  VecU8_resize_zero(&isstart, (int32_t)cnt);
+  VecU32 work = VecU32_new(0, cnt);
+  VecU32_resize_zero(&work, (int32_t)cnt);
+  uint32_t spc = start_pc;
+  while (spc < n) {
+    isstart.data[spc] = (uint8_t)1;
+    spc = spc + (uint32_t)bc_decode(p->code, spc).len;
+  }
+  VScratch sc = { .defmask = defmask.data, .fresh = fresh.data, .freshl = freshl.data, .sdep = sdep.data, .seen = seen.data, .isstart = isstart.data, .work = work.data };
+  Proto *pv = p;
+  uint32_t spv = start_pc;
+  uint32_t ngv = nglobals;
+  VScratch *scv = &sc;
+  uint8_t *defmask_1 = scv->defmask;
+  uint8_t *fresh_1 = scv->fresh;
+  uint64_t *freshl_1 = scv->freshl;
+  uint8_t *sdep_1 = scv->sdep;
+  uint8_t *seen_1 = scv->seen;
+  uint8_t *isstart_1 = scv->isstart;
+  uint32_t *work_1 = scv->work;
+  int nw = 1;
+  pv->depth[spv] = (uint8_t)0;
+  defmask_1[spv] = def0;
+  fresh_1[spv] = (uint8_t)0;
+  freshl_1[spv] = (uint64_t)0;
+  seen_1[spv] = (uint8_t)1;
+  work_1[0] = spv;
+  while (nw != 0) {
+    nw = nw - 1;
+    uint32_t pc = work_1[nw];
+    Ins ins = bc_decode(pv->code, pc);
+    const BcInfo *bi = &bc_info[ins.op];
+    int d = (int)pv->depth[pc];
+    uint8_t m = defmask_1[pc];
+    uint8_t fr = fresh_1[pc];
+    uint64_t fl = freshl_1[pc];
+    uint8_t sd = sdep_1[pc];
+    int cls = (int)bi->cls;
+    if (d < (int)bi->pop) {
+      vfail_fn(pv, pc, "stack underflow");
+    }
+    uint8_t bit = ((bi->rread != (uint8_t)0) || (bi->rwrite != (uint8_t)0)) ? (uint8_t)((uint32_t)1 << ((uint32_t)ins.k & (uint32_t)7)) : (uint8_t)0;
+    if ((bi->rread != (uint8_t)0) && ((m & bit) == (uint8_t)0)) {
+      vfail_fn(pv, pc, "read of undefined r%d", ins.k);
+    }
+    if (bi->rwrite != (uint8_t)0) {
+      m = m | bit;
+      pv->wmask = pv->wmask | bit;
+    }
+    switch (cls) {
+      case CLS_MOVK: case CLS_PUSH_K: {
+        if ((uint32_t)ins.a >= pv->nconsts) {
+          vfail_fn(pv, pc, "constant out of range");
+        }
+        if (IS_PTR(pv->consts[ins.a]) && (((ObjHeader *)AS_PTR(pv->consts[ins.a]))->type == OBJ_CLOSURE)) {
+          ObjClosure *cl = (ObjClosure *)AS_PTR(pv->consts[ins.a]);
+          if ((cl->proto->nupv > (uint8_t)0) && (cl == cl->proto->closure)) {
+            vfail_fn(pv, pc, "closure with upvalues must be created with NEWCLO");
+          }
+        }
+        break;
+      }
+      case CLS_LDL: case CLS_STL: case CLS_PUSH_L: case CLS_POP_L: {
+        if (ins.a >= (int32_t)pv->nlocals) {
+          vfail_fn(pv, pc, "local %d out of range", (int)ins.a);
+        }
+        break;
+      }
+      case CLS_CALL_STATIC: case CLS_TAILCALL_STATIC: {
+        if ((uint32_t)ins.a >= pv->nconsts) {
+          vfail_fn(pv, pc, "constant out of range");
+        }
+        break;
+      }
+      case CLS_GETG: {
+        if ((uint32_t)ins.a >= ngv) {
+          vfail_fn(pv, pc, "global out of range");
+        }
+        break;
+      }
+      case CLS_SETG: {
+        if ((uint32_t)ins.a >= ngv) {
+          vfail_fn(pv, pc, "global out of range");
+        }
+        if ((g_prog != NULL) && (g_prog->gconst != NULL) && ((uint32_t)ins.a < g_prog->nglobals)) {
+          if (g_prog->gconst[ins.a] != (uint8_t)0) {
+            vfail_fn(pv, pc, "SETG on const global '%s'", g_prog->gnames[ins.a]);
+          }
+          if ((g_prog->gonce[ins.a] != (uint8_t)0) && (strcmp(pv->name, "main") != 0)) {
+            vfail_fn(pv, pc, "SETG on write-once global '%s' outside main", g_prog->gnames[ins.a]);
+          }
+        }
+        break;
+      }
+      case CLS_GETF: case CLS_SETF: {
+        if ((uint32_t)ins.a >= sym_count()) {
+          vfail_fn(pv, pc, "symbol out of range");
+        }
+        break;
+      }
+      case CLS_NEWCLO: case CLS_NEWCLO_S0: case CLS_NEWCLO_S1: {
+        if ((uint32_t)ins.a >= pv->nconsts) {
+          vfail_fn(pv, pc, "constant out of range");
+        }
+        if (!(IS_PTR(pv->consts[ins.a]) && (((ObjHeader *)AS_PTR(pv->consts[ins.a]))->type == OBJ_CLOSURE))) {
+          vfail_fn(pv, pc, "NEWCLO target is not a function");
+        }
+        break;
+      }
+      case CLS_GETU: {
+        if ((uint32_t)ins.a >= (uint32_t)pv->nupv) {
+          vfail_fn(pv, pc, "upvalue %d out of range", (int)ins.a);
+        }
+        break;
+      }
+      case CLS_SCOPE_ENTER: {
+        if ((ins.a >> 1) >= (int32_t)pv->nlocals) {
+          vfail_fn(pv, pc, "scope slot %d out of range", (int)(ins.a >> 1));
+        }
+        if (sd >= (uint8_t)200) {
+          vfail_fn(pv, pc, "scopes nested too deep");
+        }
+        sd = sd + (uint8_t)1;
+        break;
+      }
+      case CLS_SCOPE_EXIT: {
+        if ((ins.a >> 1) >= (int32_t)pv->nlocals) {
+          vfail_fn(pv, pc, "scope slot %d out of range", (int)(ins.a >> 1));
+        }
+        if (sd == (uint8_t)0) {
+          vfail_fn(pv, pc, "SCOPE_EXIT without an open scope");
+        }
+        sd = sd - (uint8_t)1;
+        break;
+      }
+    }
+    int nd = d - (int)bi->pop + (int)bi->push;
+    if (nd > 3) {
+      vfail_fn(pv, pc, "scratch stack depth %d > 3 (tos_depth is 0..3; spill to locals)", nd);
+    }
+    if ((cls == CLS_NEWCLO) || (cls == CLS_NEWCLO_S0) || (cls == CLS_NEWCLO_S1)) {
+      fr = fr | (uint8_t)((uint32_t)1 << d);
+    } else {
+      if (cls == CLS_DUP) {
+        if ((fr & (uint8_t)((uint32_t)1 << (d - 1))) != (uint8_t)0) {
+          fr = fr | (uint8_t)((uint32_t)1 << d);
+        } else {
+          fr = fr & (uint8_t)~((uint32_t)1 << d);
+        }
+      } else {
+        if (cls == CLS_SWAP) {
+          uint8_t b1 = (uint8_t)(((uint32_t)fr >> (d - 2)) & (uint32_t)1);
+          uint8_t b2 = (uint8_t)(((uint32_t)fr >> (d - 1)) & (uint32_t)1);
+          fr = (uint8_t)(((uint32_t)fr & ~(((uint32_t)1 << (d - 2)) | ((uint32_t)1 << (d - 1)))) | ((uint32_t)b2 << (d - 2)) | ((uint32_t)b1 << (d - 1)));
+        } else {
+          if (cls == CLS_DROP) {
+            fr = fr & (uint8_t)~((uint32_t)1 << (d - 1));
+          } else {
+            if (cls == CLS_SETU) {
+              if ((fr & (uint8_t)((uint32_t)1 << (d - 2))) == (uint8_t)0) {
+                pv->mutates_upv = (uint8_t)1;
+              }
+              if ((fr & (uint8_t)((uint32_t)1 << (d - 1))) != (uint8_t)0) {
+                fl = (uint64_t)0;
+              }
+              fr = fr & (uint8_t)(((uint32_t)1 << (d - 2)) - (uint32_t)1);
+            } else {
+              if (cls == CLS_POP_L) {
+                uint64_t lb = ((ins.a >= (int32_t)0) && (ins.a < (int32_t)64)) ? ((uint64_t)1 << (uint64_t)ins.a) : (uint64_t)0;
+                if ((fr & (uint8_t)((uint32_t)1 << (d - 1))) != (uint8_t)0) {
+                  fl = fl | lb;
+                } else {
+                  fl = fl & ~lb;
+                }
+                fr = fr & (uint8_t)(((uint32_t)1 << (d - 1)) - (uint32_t)1);
+              } else {
+                if (cls == CLS_PUSH_L) {
+                  uint64_t lb = ((ins.a >= (int32_t)0) && (ins.a < (int32_t)64)) ? ((uint64_t)1 << (uint64_t)ins.a) : (uint64_t)0;
+                  if ((fl & lb) != (uint64_t)0) {
+                    fr = fr | (uint8_t)((uint32_t)1 << d);
+                  } else {
+                    fr = fr & (uint8_t)~((uint32_t)1 << d);
+                  }
+                } else {
+                  if ((cls == CLS_LDL) || (cls == CLS_STL)) {
+                    uint64_t lb = ((ins.a >= (int32_t)0) && (ins.a < (int32_t)64)) ? ((uint64_t)1 << (uint64_t)ins.a) : (uint64_t)0;
+                    fl = fl & ~lb;
+                  } else {
+                    uint8_t popped = (uint8_t)((bi->pop != (uint8_t)0) ? ((((uint32_t)1 << bi->pop) - (uint32_t)1) << (d - (int)bi->pop)) : (uint32_t)0);
+                    if ((fr & popped) != (uint8_t)0) {
+                      fr = (uint8_t)0;
+                      fl = (uint64_t)0;
+                    } else {
+                      fr = fr & (uint8_t)(((uint32_t)1 << (d - (int)bi->pop)) - (uint32_t)1);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if ((cls == CLS_CALL_STATIC) || (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S)) {
+      bool is_dyn = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S);
+      bool is_tail = (cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S);
+      if (is_tail && (sd != (uint8_t)0)) {
+        vfail_fn(pv, pc, "TAILCALL with %d open scope(s)", (int)sd);
+      }
+      int nargs = 0;
+      if (is_dyn) {
+        nargs = (int)ins.a;
+      } else {
+        Val cv = pv->consts[ins.a];
+        if (!(IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE))) {
+          vfail_fn(pv, pc, "CALL_STATIC callee is not a function");
+        }
+        Proto *cp = ((ObjClosure *)AS_PTR(cv))->proto;
+        if (cp->nupv > (uint8_t)0) {
+          vfail_fn(pv, pc, "CALL_STATIC callee requires upvalues");
+        }
+        nargs = (int)cp->nargs;
+      }
+      if (nargs > 8) {
+        vfail_fn(pv, pc, "too many args");
+      }
+      if (nd != 0) {
+        vfail_fn(pv, pc, "scratch stack must be empty at CALL");
+      }
+      uint32_t amask = (uint32_t)(((uint32_t)1 << nargs) - (uint32_t)1);
+      if (((uint32_t)m & amask) != amask) {
+        vfail_fn(pv, pc, "argument register undefined");
+      }
+      m = m | (uint8_t)1;
+      pv->wmask = pv->wmask | (uint8_t)1;
+      if (is_tail) {
+        continue;
+      }
+    }
+    if (cls == CLS_PATCH) {
+      if (d != 0) {
+        vfail_fn(pv, pc, "scratch stack must be empty at PATCH");
+      }
+      if (sd != (uint8_t)0) {
+        vfail_fn(pv, pc, "PATCH with %d open scope(s)", (int)sd);
+      }
+      continue;
+    }
+    if (((cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS)) && (sd != (uint8_t)0)) {
+      vfail_fn(pv, pc, "return with %d open scope(s)", (int)sd);
+    }
+    if ((cls == CLS_RET) || (cls == CLS_RET_PASS)) {
+      if (d != 0) {
+        vfail_fn(pv, pc, "scratch stack must be empty at RET");
+      }
+      if ((m & (uint8_t)1) == (uint8_t)0) {
+        vfail_fn(pv, pc, "RET with r0 undefined");
+      }
+      continue;
+    }
+    if (cls == CLS_RET_N) {
+      if (d != 0) {
+        vfail_fn(pv, pc, "scratch stack must be empty at RET_N");
+      }
+      if ((ins.a < (int32_t)0) || (ins.a > (int32_t)8)) {
+        vfail_fn(pv, pc, "RET_N count %d out of range", (int)ins.a);
+      }
+      if ((ins.a > (int32_t)0) && (((uint32_t)m & (((uint32_t)1 << ins.a) - (uint32_t)1)) != (((uint32_t)1 << ins.a) - (uint32_t)1))) {
+        vfail_fn(pv, pc, "RET_N with undefined return register");
+      }
+      continue;
+    }
+    if ((cls == CLS_GET_RET) && ((ins.a < (int32_t)0) || (ins.a >= (int32_t)8))) {
+      vfail_fn(pv, pc, "GET_RET index %d out of range", (int)ins.a);
+    }
+    uint32_t next = pc + (uint32_t)ins.len;
+    uint32_t succ[2];
+    int ns = 0;
+    if ((cls == CLS_JMP) || (cls == CLS_JF) || (cls == CLS_JT)) {
+      int64_t t = (int64_t)next + (int64_t)ins.a;
+      if ((t < (int64_t)0) || (t >= (int64_t)n)) {
+        vfail_fn(pv, pc, "bad branch target");
+      }
+      if ((uint32_t)t < spv) {
+        if ((pv->leader[t] == (uint8_t)0) || (pv->depth[t] != (uint8_t)0)) {
+          vfail_fn(pv, pc, "bad cross-slice branch target");
+        }
+        if (nd != 0) {
+          vfail_fn(pv, pc, "cross-slice jump with non-empty stack");
+        }
+        if (sd != (uint8_t)0) {
+          vfail_fn(pv, pc, "cross-slice jump with open scope");
+        }
+        int has_idx = 0;
+        uint32_t q = (uint32_t)t;
+        while (q <= pc) {
+          Ins qins = bc_decode(pv->code, q);
+          int qcls = (int)bc_info[qins.op].cls;
+          if ((qcls == CLS_GETI) || (qcls == CLS_SETI) || (qcls == CLS_PUSH_NRETS)) {
+            has_idx = 1;
+            break;
+          }
+          q = q + (uint32_t)qins.len;
+        }
+        if (has_idx != 0) {
+          pv->leader[t] = (uint8_t)2;
+        }
+        if ((cls == CLS_JF) || (cls == CLS_JT)) {
+          succ[ns] = next;
+          ns = ns + 1;
+        }
+      } else {
+        if (isstart_1[t] == (uint8_t)0) {
+          vfail_fn(pv, pc, "bad branch target");
+        }
+        if ((uint32_t)t <= pc) {
+          int has_idx = 0;
+          uint32_t q = (uint32_t)t;
+          while (q <= pc) {
+            Ins qins = bc_decode(pv->code, q);
+            int qcls = (int)bc_info[qins.op].cls;
+            if ((qcls == CLS_GETI) || (qcls == CLS_SETI) || (qcls == CLS_PUSH_NRETS)) {
+              has_idx = 1;
+              break;
+            }
+            q = q + (uint32_t)qins.len;
+          }
+          if (has_idx != 0) {
+            pv->leader[t] = (uint8_t)2;
+          } else {
+            if (pv->leader[t] == (uint8_t)0) {
+              pv->leader[t] = (uint8_t)1;
+            }
+          }
+        } else {
+          if (pv->leader[t] == (uint8_t)0) {
+            pv->leader[t] = (uint8_t)1;
+          }
+        }
+        succ[ns] = (uint32_t)t;
+        ns = ns + 1;
+        if ((cls == CLS_JF) || (cls == CLS_JT)) {
+          succ[ns] = next;
+          ns = ns + 1;
+        }
+      }
+    } else {
+      succ[ns] = next;
+      ns = ns + 1;
+    }
+    for (int i = 0; i < ns; i++) {
+      uint32_t s = succ[i];
+      if (s >= n) {
+        vfail_fn(pv, pc, "falls off end of function");
+      }
+      if (seen_1[s] == (uint8_t)0) {
+        seen_1[s] = (uint8_t)1;
+        pv->depth[s] = (uint8_t)nd;
+        defmask_1[s] = m;
+        fresh_1[s] = fr;
+        freshl_1[s] = fl;
+        sdep_1[s] = sd;
+        work_1[nw] = s;
+        nw = nw + 1;
+      } else {
+        if ((int)pv->depth[s] != nd) {
+          vfail_fn(pv, pc, "inconsistent stack depth at join (pc %u: %d vs %d)", s, (int)pv->depth[s], nd);
+        }
+        if (sdep_1[s] != sd) {
+          vfail_fn(pv, pc, "inconsistent scopes at join (pc %u: %d vs %d)", s, (int)sdep_1[s], (int)sd);
+        }
+        if (((defmask_1[s] & m) != defmask_1[s]) || ((fresh_1[s] & fr) != fresh_1[s]) || ((freshl_1[s] & fl) != freshl_1[s])) {
+          defmask_1[s] = defmask_1[s] & m;
+          fresh_1[s] = fresh_1[s] & fr;
+          freshl_1[s] = freshl_1[s] & fl;
+          work_1[nw] = s;
+          nw = nw + 1;
+        }
+      }
+    }
+  }
+  Proto *pv_1 = p;
+  uint32_t spv_1 = start_pc;
+  VScratch *scv_1 = &sc;
+  uint8_t *seen_2 = scv_1->seen;
+  uint8_t *isstart_2 = scv_1->isstart;
+  int changed = 1;
+  while (changed != 0) {
+    changed = 0;
+    for (uint32_t i = n; i-- > spv_1; ) {
+      if ((isstart_2[i] == (uint8_t)0) || (seen_2[i] == (uint8_t)0)) {
+        continue;
+      }
+      Ins ins = bc_decode(pv_1->code, i);
+      const BcInfo *bi = &bc_info[ins.op];
+      int cls = (int)bi->cls;
+      uint32_t next = i + (uint32_t)ins.len;
+      uint8_t out = 0;
+      uint8_t rout = 0;
+      uint64_t lout = 0;
+      uint8_t cout = 0;
+      if ((cls == CLS_JMP) || (cls == CLS_JF) || (cls == CLS_JT)) {
+        uint32_t t = (uint32_t)((int64_t)next + (int64_t)ins.a);
+        out = out | pv_1->live[t];
+        rout = rout | pv_1->ret_live[t];
+        lout = lout | pv_1->loc_live[t];
+        cout = cout | pv_1->clo_live[t];
+        if ((cls == CLS_JF) || (cls == CLS_JT)) {
+          out = out | pv_1->live[next];
+          rout = rout | pv_1->ret_live[next];
+          lout = lout | pv_1->loc_live[next];
+          cout = cout | pv_1->clo_live[next];
+        }
+      } else {
+        if (!((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS) || (cls == CLS_PATCH))) {
+          out = pv_1->live[next];
+          rout = pv_1->ret_live[next];
+          lout = pv_1->loc_live[next];
+          cout = pv_1->clo_live[next];
+        }
+      }
+      uint8_t cin = cout | (uint8_t)((cls == CLS_GETU) ? 1 : 0);
+      if (cin != pv_1->clo_live[i]) {
+        pv_1->clo_live[i] = cin;
+        changed = 1;
+      }
+      uint8_t use_m = 0;
+      uint8_t def_m = 0;
+      uint8_t bit = ((bi->rread != (uint8_t)0) || (bi->rwrite != (uint8_t)0)) ? (uint8_t)((uint32_t)1 << ((uint32_t)ins.k & (uint32_t)7)) : (uint8_t)0;
+      if (bi->rread != (uint8_t)0) {
+        use_m = use_m | bit;
+      }
+      if (bi->rwrite != (uint8_t)0) {
+        def_m = def_m | bit;
+      }
+      if ((cls == CLS_CALL_STATIC) || (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S)) {
+        bool is_dyn = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S);
+        int na = is_dyn ? (int)ins.a : (int)((ObjClosure *)AS_PTR(pv_1->consts[ins.a]))->proto->nargs;
+        use_m = use_m | (uint8_t)(((uint32_t)1 << na) - (uint32_t)1);
+        def_m = def_m | (uint8_t)1;
+      }
+      if ((cls == CLS_RET) || (cls == CLS_RET_PASS)) {
+        use_m = use_m | (uint8_t)1;
+      }
+      if ((cls == CLS_RET_N) && (ins.a > (int32_t)0)) {
+        use_m = use_m | (uint8_t)(((uint32_t)1 << ins.a) - (uint32_t)1);
+      }
+      if ((cls == CLS_GET_RET) && (ins.a == (int32_t)0)) {
+        use_m = use_m | (uint8_t)1;
+      }
+      if (cls == CLS_PATCH) {
+        use_m = use_m | (scv_1->defmask[i] & (uint8_t)(((uint32_t)1 << pv_1->nargs) - (uint32_t)1));
+      }
+      uint8_t in_m = (out & (uint8_t)~def_m) | use_m;
+      if ((bi->rread != (uint8_t)0) && (bi->rwrite != (uint8_t)0)) {
+        in_m = in_m | bit;
+      }
+      if (in_m != pv_1->live[i]) {
+        pv_1->live[i] = in_m;
+        changed = 1;
+      }
+      uint8_t ruse = 0;
+      uint8_t rdef = 0;
+      if (cls == CLS_PUSH_NRETS) {
+        ruse = ruse | (uint8_t)1;
+      }
+      if (cls == CLS_GET_RET) {
+        ruse = ruse | (uint8_t)1;
+        if ((ins.a >= (int32_t)1) && (ins.a < (int32_t)8)) {
+          ruse = ruse | (uint8_t)((uint32_t)1 << ins.a);
+        }
+      }
+      if (cls == CLS_RET_PASS) {
+        ruse = (uint8_t)255;
+      }
+      if ((cls == CLS_CALL_STATIC) || (cls == CLS_CALL_S) || (cls == CLS_ITER)) {
+        rdef = (uint8_t)255;
+      }
+      uint8_t rin = (rout & (uint8_t)~rdef) | ruse;
+      if (rin != pv_1->ret_live[i]) {
+        pv_1->ret_live[i] = rin;
+        changed = 1;
+      }
+      uint64_t luse = 0;
+      uint64_t ldef = 0;
+      if ((cls == CLS_LDL) || (cls == CLS_PUSH_L)) {
+        if ((ins.a >= (int32_t)0) && (ins.a < (int32_t)64)) {
+          luse = (uint64_t)1 << (uint64_t)ins.a;
+        }
+      } else {
+        if ((cls == CLS_STL) || (cls == CLS_POP_L)) {
+          if ((ins.a >= (int32_t)0) && (ins.a < (int32_t)64)) {
+            ldef = (uint64_t)1 << (uint64_t)ins.a;
+          }
+        } else {
+          if (cls == CLS_SCOPE_EXIT) {
+            int32_t sl = ins.a >> 1;
+            if ((sl >= (int32_t)0) && (sl < (int32_t)64)) {
+              luse = (uint64_t)1 << (uint64_t)sl;
+            }
+          } else {
+            if (cls == CLS_SCOPE_ENTER) {
+              int32_t sl = ins.a >> 1;
+              if ((sl >= (int32_t)0) && (sl < (int32_t)64)) {
+                ldef = (uint64_t)1 << (uint64_t)sl;
+              }
+            } else {
+              if (cls == CLS_PATCH) {
+                luse = (pv_1->nlocals == (uint8_t)0) ? (uint64_t)0 : (pv_1->nlocals >= (uint8_t)64) ? ~(uint64_t)0 : (((uint64_t)1 << pv_1->nlocals) - (uint64_t)1);
+              }
+            }
+          }
+        }
+      }
+      uint64_t lin = (lout & ~ldef) | luse;
+      if (lin != pv_1->loc_live[i]) {
+        pv_1->loc_live[i] = lin;
         changed = 1;
       }
     }

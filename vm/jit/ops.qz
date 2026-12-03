@@ -2356,6 +2356,16 @@ fun emit_ops () = c.within do
         case(CLS_HOLE)      do
           stub_site(new_stub(SK_ERR_HOLE, js), emit_jmp null); c.ended = 1
         end
+        case(CLS_PATCH)     do
+          for r in range(0, int NREGS) do materialize_view_reg(c, r) end
+          for r in range(0, int NREGS) do
+            if js.v[r].loc == u8 LOC_VOBJ then materialize_vobj_slot(c, r, u32 0) end
+          end
+          ubuf_flush ()
+          let psi = new_stub(SK_PATCH, js)
+          psi.pc = pc; psi.aux_val = u64 (ins.a)
+          stub_site(psi, emit_jmp null); c.ended = 1
+        end
         default do fatal "unknown opcode class" end
       end
       if c.ended == 0 then

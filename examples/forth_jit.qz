@@ -161,26 +161,8 @@ print ("  byte sieve (8192 x 1000) = " .. str r_sieve .. " primes  (" .. fmt_ms 
 print ("  fib(35)                  = " .. str r_fib .. "     (" .. fmt_ms (ts2 - ts1) .. ")")
 print ("  ack(3, 9)                = " .. str r_ack .. "        (" .. fmt_ms (ts3 - ts2) .. ")")
 
-fun show_self_loop f =
-  var i = 0
-  for i < f.order.len:
-    let k = f.order[i]
-    let s = f.sources[k]
-    if s:find "  blk(" >= 0 then
-      print s
-      return nil
-    end
-    i = i + 1
-  end
-end
-
-print "\n=== 3. Generated Residual Quartz: gcd inner loop ==="
-show_self_loop f_gcd_sum
-print "=== 4. Generated Residual Quartz: collatz_steps inner loop ==="
-show_self_loop f_collatz
-print "=== 5. Generated Residual Quartz: recursive fib ==="
-let fib_wm = f_fib.word_machines[0]
-print (fib_wm.sources[fib_wm.order[0]])
-print "=== 6. Generated Residual Quartz: recursive ack ==="
-let ack_wm = f_ack.word_machines[0]
-print (ack_wm.sources[ack_wm.order[0]])
+print "\n=== 3. LBBV Arena Stats (gcd_sum, collatz, fib, ack) ==="
+f_gcd_sum.show ()
+f_collatz.show ()
+(f_fib.word_machines[0]).show ()
+(f_ack.word_machines[0]).show ()

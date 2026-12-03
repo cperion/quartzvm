@@ -38,7 +38,8 @@ let CLASSES = [
   cl "newclo" [ a = "const", clo = true ], cl "setu" [], cl "getu" [ a = "upv" ], cl "print" [ shape = "hook" ],
   cl "scope_enter" [ a = "scope", scope = 1 ], cl "scope_exit" [ a = "scope", scope = -1 ],
   cl "newobj_s" [], cl "newgrow_s" [],
-  cl "newclo_s0" [ a = "const", clo = true ], cl "newclo_s1" [ a = "const", clo = true ], cl "hole" []
+  cl "newclo_s0" [ a = "const", clo = true ], cl "newclo_s1" [ a = "const", clo = true ], cl "hole" [],
+  cl "patch" []
 ]
 
 -- Canonical 76-entry bytecode instruction table (zero duplication with `semantics.qz`)
@@ -112,6 +113,7 @@ add_bc "NEWGROW_S"       [ arg = "U", cls = "newgrow_s", push = 1, eff = "a" ]
 add_bc "HOLE"            [ arg = "U", cls = "hole", pop = 1, push = 1, eff = "re" ]
 add_bc "NEWCLO_S0"       [ arg = "U", cls = "newclo_s0", push = 1, eff = "a" ]
 add_bc "NEWCLO_S1"       [ arg = "U", cls = "newclo_s1", push = 1, eff = "a" ]
+add_bc "PATCH"           [ arg = "U", cls = "patch", eff = "c" ]
 
 fun class_named name =
   var r = nil

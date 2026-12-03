@@ -129,10 +129,38 @@ fun emit_rt_resolve () = c.within do
     rv
   end
 
+  export fun jit_lock(): void =
+    pthread_mutex_lock (ref g_jit_mu)
+  end
+
+  export fun jit_unlock(): void =
+    pthread_mutex_unlock (ref g_jit_mu)
+  end
+
   export fun jit_resolve(stub: ptr void, regs: ptr Val, fp: ptr Val, fregs: ptr f64): ptr void =
     let si = (ptr StubInfo) stub
     var (ptr void) res = atomic.load_acq (si.result)
     if res != null then return res end
+    var i32 patch_npc = -1
+    var u32 patch_from_pc = u32 0
+    if si.kind == u8 SK_PATCH then
+      var JitState pjs = undef
+      js_unpack(ref pjs, si.snap)
+      let pp = pjs.proto
+      patch_from_pc = si.pc
+      let sid = u32 (si.aux_val)
+      patch_npc = micro_arena_get_patch(pp.arena_id, sid)
+      if patch_npc < i32 0 then
+        let na = int (pp.nargs)
+        var (arr Val 8) pk = zero
+        for i in range(0, na) do pk[i] = reconstruct_slot(ref pjs, i, regs, fp, fregs) end
+        var GcRoots rr = [
+          regs = regs, mask = livemask (ref pjs), fp = fp, extent = extent (ref pjs),
+          rawmask = rawmask (ref pjs), prev = null
+        ]
+        patch_npc = i32 (micro_arena_resolve_patch(pp, patch_from_pc, sid, pk, na, ref rr))
+      end
+    end
     with_lock (ref g_jit_mu):
       res = atomic.load_acq (si.result)
       if res == null then
@@ -140,6 +168,64 @@ fun emit_rt_resolve () = c.within do
         let t0_ = nsnow ()
         var JitState sjs = undef
         if si.has_js != u8 0 then js_unpack(ref sjs, si.snap) end
+        if si.kind == u8 SK_PATCH then
+          let target_pc = u32 patch_npc
+          let pp = sjs.proto
+          let back = int (target_pc <= patch_from_pc)
+          if back != 0 and pp.leader[target_pc] < u8 2 then pp.leader[target_pc] = u8 2 end
+          si.pc = target_pc
+          si.kind = u8 SK_EDGE
+          var (ptr u8) target = null; var int inplace = 0
+          let saved_cur = g_jit.code_cur
+          g_jit.vec_entry = null
+          if inplace_ok si != 0 then
+            g_jit.code_cur = si.site0.insn; code_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
+            g_jit.st.inplace = g_jit.st.inplace + u64 1
+          else
+            ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
+          end
+          let entry_addr = g_jit.code_cur
+          var Ctx pcx = zero; pcx.js = ref sjs
+          scrub_vrets(ref sjs, pp.ret_live[target_pc])
+          let lv = live_mask(ref sjs, target_pc)
+          scrub(ref sjs, lv)
+          scrub_locs(ref sjs, pp.loc_live[target_pc])
+          if back != 0 then
+            generalize_backedge_consts(ref pcx, target_pc)
+            scrub(ref sjs, lv)
+          end
+          canonicalize_loop_header(ref pcx, target_pc)
+          sjs.pc = target_pc; normalize (ref sjs)
+          ubuf_flush ()
+          let emitted_pre = int (g_jit.code_cur != entry_addr)
+          let ve = vlookup_entry (ref sjs)
+          if ve != null then
+            var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
+            if emitted_pre == 0 and needs_state_transition(ref sjs, ref vjs) == 0 then
+              if inplace != 0 then
+                g_jit.code_cur = saved_cur
+                g_jit.st.inplace = g_jit.st.inplace - u64 1
+                inplace = 0
+              end
+              target = ve.code
+            else
+              emit_state_transition(ref sjs, ref vjs)
+              void (emit_jmp (ve.code))
+              target = entry_addr
+            end
+          else
+            let body_addr = resolve_shared(ref sjs, 1, si)
+            target = select(emitted_pre != 0, entry_addr, body_addr)
+          end
+          raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
+          if inplace == 0 or target != si.site0.insn then
+            for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), target) end
+          end
+          atomic.store_rel(si.result, target)
+          g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+          res = select(g_jit.vec_entry != null and emitted_pre == 0, (ptr void) (g_jit.vec_entry), (ptr void) target)
+          g_jit.vec_entry = null
+        else
         switch (int (si.kind)):
           case(SK_ERR_CALL) do
             copy_frames_to (ref sjs) (g_jit.err_frames_n) (g_jit.err_frames)
@@ -229,6 +315,7 @@ fun emit_rt_resolve () = c.within do
             res = select(g_jit.vec_entry != null and si.kind == u8 SK_EDGE, (ptr void) (g_jit.vec_entry), (ptr void) target)
             g_jit.vec_entry = null
           end
+        end
         end
       end
     end

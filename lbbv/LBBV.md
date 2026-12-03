@@ -10,13 +10,13 @@
 |---|---|
 | [`lbbv/cfg.qz`](cfg.qz) | Static CFG, Cooper–Harvey–Kennedy dominators, exact natural loops (`leader == 2`), backward liveness (`is_live` / `is_live_out`, `scrub` dead regs) |
 | [`lbbv/ir.qz`](ir.qz) | Direct Basic-Block IR builder, jump-threading, iterated DSE, loop-depth-weighted interference coloring & copy coalescing (`lbbv.ir`) |
-| [`lbbv/core.qz`](core.qz) | Core LBBV engine (`machine`, `with_cfg`, `noloops`, `hdrmap`, native `for true do` loops, `SK_PEEK` peeking, `call_sub`/`tail_sub`/`ret_sub` inlining, `cap`/`fuse`/`nofuse`, deduped `host`) |
-| [`lbbv/kit.qz`](kit.qz) | Shared VM primitives (`spec` via `SK_PEEK` `want_tag`, `dispatch` tail-call tables, `uid`, `call`, `scalar_key`) |
-| [`lbbv/peg.qz`](peg.qz) | `qpeg` — LPeg-style PEG Parsing VM compiled via LBBV + automatic `lbbv.cfg` (`lbbv.peg`) |
+| [`lbbv/core.qz`](core.qz) | Plain-Quartz bytecode stencil LBBV engine on `@micro.arena` + `@micro.stamp` + `BC_PATCH` (`stencil`, `effect`, `as_tag`, `machine`, `with_cfg`, `hdrmap`, `want_tag`/`want_guard`, `dispatch`, `call_sub`/`tail_sub`/`ret_sub`, `cap`) |
+| [`lbbv/kit.qz`](kit.qz) | Shared VM primitives (`spec` via `want_tag`, `uid`, `call`, `scalar_key`) |
+| [`lbbv/peg.qz`](peg.qz) | `qpeg` — LPeg-style PEG Parsing VM compiled via stencil LBBV + automatic `lbbv.cfg` (`lbbv.peg`) |
 | [`lbbv/tree.qz`](tree.qz) | Generic structured-AST runner, walker & recorder + automatic `lbbv.cfg` (`Flow`, `Cond`, `cond`, `expr`, `record`, `walk`, callable `compile`) |
 | [`lbbv/activity.qz`](activity.qz) | LBBV-backed Quartz activities (`lbbv.activity Name nreg = def ... end`, `:extend`, `:cap`, `@call`) |
 | [`lbbv/object.qz`](object.qz) | Staged OOP `meta` objects, reactive graphs & typed SoA arenas (`lazy fun`, `staged fun`, `query fun`, `memo fun`, `proc fun`, `super`, `is`, `is_ty`/`tag_of`, `Class:arena ()`, `batch`, `plan_cap`) |
-| [`lbbv/lbbv.qz`](lbbv.qz) | Unified facade & root policy spine (`cap`/`fuse`/`nofuse`/`with_cfg`/`noloops`/`inline_depth`/`self_inline`/`tail_hops`/`inline_budget`; re-exported by [`lib/lbbv.qz`](../lib/lbbv.qz)) |
+| [`lbbv/lbbv.qz`](lbbv.qz) | Unified facade & root policy spine (`cap`/`with_cfg`/`inline_depth`/`self_inline`/`tail_hops`/`inline_budget`, `stencil`/`effect`/`as_tag`/`is_sym`/`tag_of`; re-exported by [`lib/lbbv.qz`](../lib/lbbv.qz)) |
 
 ---
 
@@ -31,19 +31,19 @@ Conventional software forces a painful split: either write clean, layered, dynam
 2. **Domain Invariants Are First-Class Facts.**
    Types (`int`, `dbl`, `str`), constants, proven bounds (`"ch"` proves `pos < len` and caches `s[pos]`), and return targets are propagated through the compiler as a small, **soundly-degrading fact lattice** (`const` / `tag`). Any fact can drop back to `unknown` without changing semantics—turning domain knowledge into eliminated checks, dead-branch pruning, and zero-cost specialization.
 3. **Composition Compiles to Flatness.**
-   Small reusable pieces—chained `lazy` mutations, multi-level `super` inheritance, composed grammar combinators, or stacked activities—fuse across boundaries into **one flat straight-line block or tight `for` loop**. Abstraction depth at authoring time costs nothing at execution time.
+   Small reusable pieces—plain Quartz `stencil`/`effect` handlers, chained `lazy` mutations, multi-level `super` inheritance, composed grammar combinators, or stacked activities—stamp and fuse across boundaries into **one flat bytecode arena or tight native loop**. Abstraction depth at authoring time costs nothing at execution time.
 4. **Bounded Laziness Everywhere.**
-   Unbounded laziness leaks memory and blows compile budgets. Every layer in `lbbv/` enforces explicit, composable bounds: `cap` caps versions per PC (degrading soundly to a generic fallback), `fuse` caps inline block length, `batch` auto-flushes deferred mutation queues into repeated unrolled native batches, and `plan_cap` hard-bounds distinct fused plans to `O(methods)`.
+   Unbounded laziness leaks memory and blows compile budgets. Every layer in `lbbv/` enforces explicit, composable bounds: `cap` caps versions per PC (degrading soundly to a generic fallback), `inline_depth`/`self_inline`/`tail_hops`/`inline_budget` bound subroutine inlining, `batch` auto-flushes deferred mutation queues into repeated unrolled native batches, and `plan_cap` hard-bounds distinct fused plans to `O(methods)`.
 5. **Automatic Hot/Read/Write Working Sets Over Sparse State.**
-   Keep the 1–8 values touched on the hot path of a custom machine (`lbbv.machine` / `lbbv.tree`) in `g0..g7` and cold tables in `host`. In `lbbv.object`, staged `SelfProxy` automatically infers the exact read/write fields touched by each plan, method, or SoA pass (no manual `:uses`/`cold` or 8-field limit). When scale flips from one object to thousands of identical objects, the exact same class definition transposes 90° into typed `grow.i32`/`grow.f64`/`grow.val` SoA columns (`Class:arena ()`) with zero rewrite of domain logic.
+   Keep the 1–8 values touched on the hot path of a custom machine (`lbbv.machine` / `lbbv.tree`) in `g0..g7` (with up to 230 flat registers total) and cold tables/buffers captured directly in plain Quartz `stencil`/`effect` closures. In `lbbv.object`, staged `SelfProxy` automatically infers the exact read/write fields touched by each plan, method, or SoA pass (no manual `:uses`/`cold` or 8-field limit). When scale flips from one object to thousands of identical objects, the exact same class definition transposes 90° into typed `grow.i32`/`grow.f64`/`grow.val` SoA columns (`Class:arena ()`) with zero rewrite of domain logic.
 6. **Glass-Box Specialization (`show ()` and `stats`).**
-   No black-box JIT magic. Every builder exposes the exact generated Quartz source (`show ()`) and counters (`stats`) so you can inspect fused plans, verify loop self-tail-calls, audit cache hits, and catch specialization leaks immediately.
+   No black-box JIT magic. Every machine exposes its compiled arena versions (`show ()`, `versions`, `order`) and counters (`stats`: `versions`, `stamps`, `patches`, `linked`, `self_loops`, `peeks`, `scrubbed`, `inlined`), while `lbbv.object` prints generated staged plans (`Class:show ()`) so you can inspect specialization, verify loop back-edges, audit cache hits, and catch version leaks immediately.
 
-Because Quartz's host LBBV + copy-and-patch x86-64 JIT compiles the generated closures directly to machine code with `g0..g7` pinned in `r0..r7`, building a ~50–2,500x engine reduces to three design choices:
+Because `lbbv/core.qz` stamps pre-compiled Quartz bytecode stencils (`@micro.stamp`) directly into an appendable `@micro.arena` with `BC_PATCH`—which QuartzVM's host LBBV + copy-and-patch x86-64 JIT compiles straight to machine code with `g0..g7` pinned in `r0..r7` (zero `@loadstring`, zero re-parsing)—building a ~50–2,500x engine reduces to three design choices:
 
-1. **Hot state in parameters (`g0..g7`), cold state in `host`.**
+1. **Hot state in registers (`g0..g7` in hw regs, `g8..g229` in native frame locals), cold state captured in plain Quartz `stencil`/`effect` closures.**
 2. **A well-chosen `pc` space and a small, soundly-degrading fact lattice (`const` / `tag`).**
-3. **Clean per-instruction handlers** that distinguish guards, control splits, loop back-edges, and indirect jumps.
+3. **Clean per-instruction handlers** that compose plain Quartz stencils (`lbbv.stencil`, `lbbv.effect`, `lbbv.as_tag`) with guards, branches, loop back-edges, and inline PIC `dispatch`.
 
 ---
 
@@ -55,70 +55,68 @@ Every LBBV VM in this repository follows the same three-stage pipeline ([DESIGN.
 flowchart LR
     D["1. Describe<br/>Pure AST / Grammar / Program"] --> L["2. Lower & Link<br/>Static peepholes, CFG / continuations"]
     L --> I["3a. Reference Interpreter<br/>Oracle & baseline"]
-    L --> J["3b. lbbv.machine (1..255 regs)<br/>Handlers + Facts + Private host state"]
-    J --> Q["@loadstring -> Quartz Host JIT<br/>g0..g7 in r0..r7, virtual overflow chunks, TAILCALL loops"]
+    L --> J["3b. lbbv.machine (1..230 regs)<br/>Plain-Quartz Stencils + Facts + CFG"]
+    J --> Q["@micro.arena + @micro.stamp + BC_PATCH<br/>Zero @loadstring -> Quartz Host JIT (g0..g7 in r0..r7)"]
 ```
 
 1. **Describe** the guest program as plain, inspectable data (`union` AST, grammar, or decoded binary).
 2. **Lower / Link** purely static structure once up front before LBBV ever runs (§6).
-3. **Run** with **two engines over the exact same lowered representation**: a small reference interpreter (your oracle and baseline) and an `lbbv.machine` compiler wrapped in stacked policies (`cap`, `fuse`, `nofuse`).
+3. **Run** with **two engines over the exact same lowered representation**: a small reference interpreter (your oracle and baseline) and an `lbbv.machine` compiler configured with policies (`cap`, `with_cfg`, `inline_depth`, `self_inline`, `tail_hops`, `inline_budget`).
 
 ### Reference VMs in This Repository
 
-| VM | `pc` Space | Hot Registers (`g0..g7`) | Key LBBV Facts | Cold `host` State |
+| VM | `pc` Space | Hot Registers (`g0..g7`) | Key LBBV Facts | Cold State (Captured in Stencils) |
 |---|---|---|---|---|
-| [examples/lbbv.qz](../examples/lbbv.qz) | Bytecode / AST / Grammar / Object | 2–12 flat regs (`machine 12` + SoA cols) | `const`, `tag`, `guard`, `spec.refine`, `sym`, reactive `memo` | `host` buffers, `dispatch` table |
-| [tests/t114_lbbv_lib.qz](../tests/t114_lbbv_lib.qz) | Bytecode offset (primes benchmark) | 4 guest regs (`n, cnt, d, t`) | `const` folding, `cap 1` / `nofuse` parity | — |
-| [examples/mini_lang.qz](../examples/mini_lang.qz) | Basic-Block IR (`lbbv.ir`) PC (`0..N-1`) from one-pass `lbbv.peg` lex + direct RD/Pratt | Live-range colored `nreg` (`g0..g6` for hot loop vars, `g7+` virtualized overflow chunks) | `SK_PEEK` (`spec.refine` `int -> dbl -> str -> dyn`), `hdrmap`, DSE, copy coalescing | Flat token `grow` arrays, IR oracle |
+| [examples/lbbv.qz](../examples/lbbv.qz) | Bytecode / AST / Grammar / Object | 2–12 flat regs (`machine 12` + SoA cols) | `const`, `tag`, `guard`, `spec.refine`, `dispatch`, reactive `memo` | Private buffers, `lbbv.object` SoA arenas |
+| [tests/t114_lbbv_lib.qz](../tests/t114_lbbv_lib.qz) | Bytecode offset (primes benchmark) | 4 guest regs (`n, cnt, d, t`) | `const` folding, `cap 1` parity | — |
+| [examples/mini_lang.qz](../examples/mini_lang.qz) | Basic-Block IR (`lbbv.ir`) PC (`0..N-1`) from one-pass `lbbv.peg` lex + direct RD/Pratt | Live-range colored `nreg` (`g0..g7` in hw regs, `g8+` in native frame locals) | `want_tag` (`spec.refine` `int -> dbl -> str -> dyn`), `hdrmap`, DSE, copy coalescing | Flat token `grow` arrays, IR oracle |
+| [examples/mini_tree.qz](../examples/mini_tree.qz) | Structured AST / Statement stream | Dynamic `nreg` via region planner | `spec.refine`, `want_tag`, region remapping | Region `frame`, `qpeg` tokenizers |
 | [lib/forth_jit.qz](../lib/forth_jit.qz) | Product `(ip << 8) \| (dc << 4) \| rc` | `g0..g5` DS cache, `g6..g7` RS cache | `const` + dead-slot zeroing; zero-code `move`/`swap` | Spill stacks `ds`/`rs`, linear `mem` |
 | [lib/wasm.qz](../lib/wasm.qz) | Decoded op index | Up to 8 Wasm locals | Static Wasm types + `const` | Globals, callee table |
 | [lib/nes.qz](../lib/nes.qz) | 6502 PC | CPU regs (`A, X, Y, SP, P, cyc`) | `const` flags / immediate operands | Bus, RAM, cartridge PRG |
-| [lbbv/peg.qz](peg.qz) | PEG op index + synthetic `FAIL_PC = -1` | `s, len, pos, sp, cp, ch, fail_pc, ret_pc` | Lookahead cache `ch` (`nil -> "ch" -> const`), phantom `fail_pc`/`ret_pc` | Backtrack/call & capture `grow`s, `lbbv.kit.dispatch` |
+| [lbbv/peg.qz](peg.qz) | PEG op index + synthetic `FAIL_PC = -1` | `s, len, pos, sp, cp, ch, fail_pc, ret_pc` | Lookahead cache `ch` (`nil -> "ch" -> const`), phantom `fail_pc`/`ret_pc` | Backtrack/call & capture `grow`s, native `dispatch` PIC |
 
 ### Nesting Machines
 
-A machine is an ordinary value, so one machine's step can run another. [`examples/mini_lang.qz`](../examples/mini_lang.qz) has four machines in two layers: the outer statement machine (`pc` = source byte offset, one statement per step) pulls its tokens from three inner [`lbbv.peg`](peg.qz) machines (`ws_pat`, `tok_pat`, `blk_pat`), each a compiled grammar with its own PEG-op `pc`, facts and versions, called as plain values (`tok_pat:parse_at(src, pos)`).
+A machine is an ordinary value, so one machine's step can run another. [`examples/mini_tree.qz`](../examples/mini_tree.qz) has multiple machines in two layers: the outer statement machine (`pc` = source byte offset) pulls its tokens from inner [`lbbv.peg`](peg.qz) machines, each a compiled grammar with its own PEG-op `pc`, facts, and `@micro.arena`, called as plain values.
 
-- **Each level has its own register budget.** An inner machine's `g0..g7` live in its own version functions; nesting never widens the outer frame. Pick the smallest comfortable `n` per level (§2).
+- **Each level has its own register budget and `@micro.arena`.** An inner machine's `g0..g7` live in its own arena closure; nesting never widens the outer frame. Pick the smallest comfortable `n` per level (§2).
 - **Each level has its own `pc` space, facts, `cap` and versions.** The outer key (`pc` + guest variable facts) and the inner key (`pc` + `"ch"`/`R_FAIL`) never mix, so neither multiplies the other's versions.
-- **Nest at translate time or at run time.** Inner machines called from a step run while the outer machine *translates*: mini_lang's tokenizing is paid once per version and costs nothing once warm. A version's generated code can also call another machine's `entry` (bound with `host`) at run time: an object method calling a parser, an emulator CPU calling a sound-chip machine.
-- **It is the same tower all the way down:** the QuartzVM host JIT is LBBV, `lbbv.machine` versions are compiled by it, and a machine's step may itself drive LBBV machines.
+- **Nest at translate time or at run time.** Inner machines called from a step run while the outer machine *translates*: tokenizing is paid once per version and costs nothing once warm. A version's `stencil`/`effect` handler can also call another machine's `entry` at run time (captured directly in the Quartz closure): an object method calling a parser, an emulator CPU calling a sound-chip machine.
+- **It is the same tower all the way down:** QuartzVM's host JIT compiles `@micro.arena` bytecode with copy-and-patch LBBV, and a machine's step may itself drive other LBBV machines.
 
 ---
 
-## 2. Partitioning State: Hot Registers (`g0..g7`) vs. Wide Flat Overflow vs. `host`
+## 2. Partitioning State: Hot Registers (`g0..g7`) vs. Wide Locals (`g8..g229`) vs. Plain Stencils
 
-`lbbv.machine n` accepts any `1 <= n <= 255` registers. Every version compiles to one flat Quartz function:
+`lbbv.machine n` accepts any `1 <= n <= 230` registers in one appendable `@micro.arena`:
 
-```quartz
-fun blk(g0, g1, ..., gN) = ... end                 -- machine n (1..255 flat registers!)
-```
-
-When `n <= 8`, `g0..g{n-1}` stay in hardware registers `r0..r7` across `blk(...)` self-loops and inter-block tail calls with zero heap or array traffic. Past 8 (`9..255`), Quartz keeps `g0..g6` in `r0..r6` and passes `g7..` in one hidden record chunked 8 fields wide (`[_n, _0.._6, _r]`) read in place and kept virtual (`VK_OBJ`) by LBBV — zero allocation across self-tail loops, zero currying boilerplate, and direct spread calls (`entry(args...)`).
+- **`g0..g7`** (up to 8 args): passed directly as the arena closure's parameters and kept in hardware registers `r0..r7` across direct `BC_JMP` back-edges and version transitions with zero heap or array traffic.
+- **`g8..g229`** (`n > 8`): loaded once at arena entry from a per-machine staging array into native QuartzVM frame locals (`fp[8..]`) and accessed at zero allocation cost inside the arena. Call `m.entry pc` (1..8 args) or `m.entry_args pc` (takes a single `grow` of `1..nreg` values) to enter wide machines cleanly.
 
 ### Use the Smallest Comfortable `n`
 
-The 8-register budget is shared by a version's **parameters and the temporaries its code introduces** (`let v1 = …`, `let res_v = …`). Spend all 8 on parameters and nothing is left for the work: once a version needs more than 8 values, the front end moves *all* of them into write-through frame locals, and the loop runs through memory instead of registers.
+Every live guest register occupies a local slot in the arena frame, and `r0..r7` hold the hottest 8 registers in hardware:
 
-- Size the machine to the state the program actually uses, not to the maximum. A machine that only needs 4 values declares `machine 4`, never `machine 8` "just in case". Unused registers aren't free: they are passed on every transfer and they crowd out the temporaries.
-- Compute `n` before building the machine when it depends on the guest program, and size it to the widest *working set*, not to the program: [`examples/mini_lang.qz`](../examples/mini_lang.qz) makes each `while` loop a region holding only the variables its own statements mention, takes `n` = the largest region, maps each region's variables onto registers `0..k-1`, keeps the rest in a frame, and remaps on edges between regions (`plan_regions`). Mandelbrot's 11 variables run in `machine 8` (its middle loop's 8; the inner loop uses 6). Going from `machine 8` to `machine 4` on its 4-variable accumulator took the dbl loop from 3.6 to 0.9 ns/iter and the int loop from 1.6 to 1.2 ns/iter.
-- Past 8 values, pass `machine n` directly (`machine 12`, `machine 21`, up to `255`): keep the hottest 7 loop-carried registers in `g0..g6` (so they stay pinned in `r0..r6`), while `g7..` ride cleanly in virtualized 8-field overflow chunks (`SYNTAX.md`).
+- Size the machine to the state the program actually uses, not to the maximum. A machine that only needs 4 values declares `machine 4`, never `machine 8` "just in case".
+- Compute `n` before building the machine when it depends on the guest program, and size it to the widest *working set* (`lbbv.ir` colors non-overlapping live ranges and places innermost-loop variables into `g0..g7`).
+- Past 8 values, pass `machine n` directly (`machine 12`, `machine 21`, up to `230`): keep the hottest 8 loop-carried registers in `g0..g7`, while `g8..` stay in native frame locals.
 
 ### The Four Hot-Register Archetypes
 
 1. **Live machine state:** Cursors, counters, and guest registers mutated on every step (`s, len, pos, sp, cp` in `qpeg`; `A, X, Y, SP, P, cyc` in `nes`; locals in `mini_lang`/`wasm`). Cache invariant lengths like `s.len` in a register at entry rather than reloading `.len` on every check.
 2. **Virtual stack cache:** Keep the top `k` stack slots in `g0..g{k-1}` and encode the live cache depth in `pc` (`forth_jit`). Stack shuffles (`DUP`, `SWAP`, `OVER`, `ROT`, `>R`, `R>`) become compile-time `move`/`swap` calls that emit **zero code**, and spill/refill only occurs when depth crosses `0` or `k`.
 3. **Lookahead / proven cache:** Hold a recently loaded value in a register whose `tag` also proves a precondition. In `qpeg`, `tag(R_CH) == "ch"` proves **both** `pos < len` and `R_CH == s[pos]`, so a 6-way `TestChar` dispatch chain checks bounds and loads `s[pos]` **once** instead of six times.
-4. **Phantom fact slots:** Registers that carry compile-time-only `const` metadata (`R_FAIL`, `R_RET` in `qpeg`) and simply pass `0` when unknown. When `known`, they turn indirect jumps (`Fail`, `Ret`) into static `jump`s; when cleared or past `cap`, the handler never reads the register and falls back to memory.
+4. **Phantom fact slots:** Registers that carry compile-time-only `const` metadata (`R_FAIL`, `R_RET` in `qpeg`) and simply pass `0` when unknown. When `known`, they turn indirect jumps (`Fail`, `Ret`) into direct `jump`s; when cleared or past `cap`, the handler never reads the register and falls back to memory.
 
-### Cold State via `host`
+### Plain-Quartz Bytecode Stencils (`lbbv.stencil`, `lbbv.effect`, `lbbv.as_tag`)
 
-Everything that is large, mutable-in-place, or accessed only on slow paths belongs in private per-machine closures/buffers referenced with `host v`:
+Handlers are written as **ordinary Quartz functions** compiled AOT once to bytecode `Proto`s — zero string templates, zero `@loadstring`, zero `host` wrapping:
 
-- **Typed `grow` buffers** (`grow.i32`, `grow.u8`, `grow.f64`, `grow.val`) for spill stacks, backtracking logs, capture logs, lookup bitmaps, and guest RAM. Auto-grow via a cold `if sp >= h_st.len then h_grow (); nil end` guard (`set`/`branch` speak staged `TM` values directly).
-- **Per-machine private state, never module globals** ([DESIGN.md §5.6](../DESIGN.md#56-builders-activities-that-return-data)): allocate scratch buffers inside `compile_with(...)` so multiple compiled machines never interfere.
-- **Side-channel result boxes:** When `halt expr` returns a scalar (e.g. `end_pos`), stash secondary outputs (like final capture count `res.cp`) in a 1-field `host` table right before `halt`.
-- **Staging Golden Rules inside translators:** Pass `TM` values directly or store them in table boxes / arrays; use `is_sym`/`same_sym` instead of `==`/`!=`, and `staged.ne_nil`/`staged.eq_nil` (not `v != nil`). Notice `w` exports staged Quartz types/loops (`int`, `dbl`, `bool`, `str`, `range`, `forever`, `is_ty`, `tag_of`, `call_fn`), letting translators write `var int p = reg R_POS` and `for p < reg R_LEN do ... end` directly.
+- **`let op_add = lbbv.stencil fun (a, b) do a + b end`** — Pure stencil. When all arguments are compile-time constants (`not is_sym`), calling `op_add(2, 3)` **executes directly at Stage 0** and folds to `5` (zero emitted bytecode!). When any argument is a symbolic `Reg` or `Stamp`, it returns a lazy `Stamp` that `@micro.stamp` copies and remaps directly into `@micro.arena`.
+- **`let ef_push = lbbv.effect fun (buf, v) do buf:push v end`** — Side-effecting stencil (never constant-folded at Stage 0). Pass it to `exec (ef_push(buf, reg 0))` for statement-only effects or `set(r, ef_pop buf)` when returning a value.
+- **`lbbv.as_tag("int", op_add(reg 0, reg 1))`** — Attaches a proven result tag to a `Stamp` (so `kit.spec.store` preserves known types across stencil calls without extra guards).
+- **Cold state lives in normal Quartz closures/values:** Allocate typed `grow` buffers (`grow.i32`, `grow.u8`, `grow.f64`, `grow.val`), lookup bitmaps, or side-channel output boxes inside `compile_with(...)` and pass them directly as stencil arguments (or capture them in a per-machine `effect`/`stencil` closure). Simple stencils inline directly into `@micro.arena` via `@micro.stamp` with zero call overhead; larger multi-loop stencils (e.g. cold grow/unwind helpers) automatically emit a compact direct call.
 
 ---
 
@@ -144,22 +142,22 @@ Every register `r` in a version context carries either:
 
 ### The Sound Degradation Rule
 
-When `per_pc[str pc]` reaches `cap`, `lib/lbbv.qz` routes new arrivals to the **generic context `ctx ()`** (all `known = false`, all `tag = nil`). Therefore:
+When `per_pc[str pc]` reaches `cap`, `lbbv/core.qz` routes new arrivals to the **generic context `generic_ctx ()`** (all `known = false`, all `tag = "dyn"` so it never collides with peeked versions). Therefore:
 
-> **Every fact you define must be a sound refinement of `unknown`.** Dropping any `const` or `tag` back to `nil` must always produce slower, more general code with **identical semantics**.
+> **Every fact you define must be a sound refinement of `unknown`/`"dyn"`.** Dropping any `const` or `tag` back to `nil`/`"dyn"` must always produce slower, more general code with **identical semantics**.
 
 Never store a mandatory invariant (like stack depth or whether a register is live) in `const`/`tag` if dropping it to `nil` would miscompile—encode mandatory structural invariants in `pc` instead (§3).
 
 ### Choosing Between `const` and `tag`
 
 - **Use `set_const(r, v)`** for low-cardinality exact values:
-  - Constant folding of immediates and pure expressions (`known a and known b`).
+  - Constant folding of immediates and pure expressions (`known a and known b` or automatic Stage-0 `stencil` folding).
   - Matched single bytes (`TestChar c` sets `set_const(R_CH, c)` on fall-through so the following `Char c` folds to `pos + 1`).
   - Static jump targets in phantom registers (`R_RET`, `R_FAIL`).
   - **Anti-pattern:** Putting high-cardinality values (raw arbitrary bytes `0..255`, loop induction variables `i = 0, 1, 2, ...`) into `const` at a shared merge point blows `cap` on the first few iterations and leaves dead specialized versions behind.
 - **Two ways to specialize types:**
-  - **Runtime Peeking (`SK_PEEK`: `want_tag`, `want_guard`, `lbbv.kit.spec.refine`):** Defers the first version once to a `P0` stub, inspects actual runtime arguments `(g0..gN)`, and emits **one direct guard** (`if not g0 is str then return P0.f(...) end`) — zero wasted `!0`/`!1` ladder versions; past `cap`, falls back to a cached `generic_versions` specialization.
-  - **Proven-property & ladder tags (`set_tag`, `set_as`):** `"ch"` in `qpeg` proves `pos < len` and `r == s[pos]`; lexers tag character classes (`"alpha"`, `"digit"`, `"ws"`).
+  - **Runtime Peeking (`want_tag`, `want_guard`, `lbbv.kit.spec.refine`):** On first encounter, emits a `BC_PATCH` stub that captures live runtime register values (`peek`), then emits **one direct type/predicate guard** for the observed value (with exclusion bail-out tags `"!" .. tag` re-peeking on misses until `cap` degrades cleanly to `"dyn"`).
+  - **Proven-property & domain tags (`set_tag`, `set_as`, `as_tag`):** `"ch"` in `qpeg` proves `pos < len` and `r == s[pos]`; lexers tag character classes (`"alpha"`, `"digit"`, `"ws"`).
 
 ### Dead-Slot Scrubbing & Canonicalization
 
@@ -167,67 +165,47 @@ With `with_cfg`, backward liveness (`CFG.is_live`) automatically runs `scrub_ctx
 
 ---
 
-## 5. Writing Handlers: Control Flow, Native Loops, Inlining & Indirect Jumps
+## 5. Writing Handlers: Control Flow, Loops, Inlining & Indirect Jumps
 
-### `guard` vs. `branch` / `branch_as`
+### `branch`/`branch_not` vs. `guard`/`guard_not` vs. `ret_if`/`ret_if_not`
 
-Look closely at how `lib/lbbv.qz` treats the two:
+All conditional verbs take a boolean (constant-folded at Stage 0!) or a `Stamp` predicate (e.g. `op_lt(reg a, reg b)`), and emit a direct arena conditional jump (`JFALSE`/`JTRUE`) to a lazy `BC_PATCH` edge or existing version:
 
-- **`guard(test, cold_pc) refine`** does **not** set `flow.branched`. Calling `advance ()` afterward stays in the **same** basic block without spending `fuse` budget. Use `guard` for type checks, bounds checks, and cold failure edges (`FAIL_PC`).
-- **`branch(test, target)` / `branch_as(test, target) refine`** marks a block boundary (`flow.branched = true`). Use `branch_as` for real control-flow splits where the taken arm refines context facts:
+- **`branch(test, target)` / `branch_not(test, target)`:** Conditional jump to `target` carrying the current context unchanged.
+- **`guard(test, target) refine` / `guard_not(test, target) refine`:** Conditional jump to `target` where `refine tx` updates the taken arm's context copy (`tx.clear`, `tx.set_tag`, `tx.set_const`), while the fall-through continues in the current slice:
 
 ```quartz
 -- Example from lbbv/peg.qz: TestChar propagates proven-loaded `ch` across alternatives
-branch_as(reg R_POS >= reg R_LEN, t) (fun tx do tx.clear R_CH end)
-set_as(R_CH, "ch", (reg R_S)[reg R_POS])
-branch_as(reg R_CH != c, t) (fun tx do tx.set_tag(R_CH, "ch") end)
+guard(op_ge(reg R_POS, reg R_LEN), t) (fun tx do tx.clear R_CH end)
+set_as(R_CH, "ch", op_byte_at(reg R_S, reg R_POS))
+guard(op_ne(reg R_CH, c), t) (fun tx do tx.set_tag(R_CH, "ch") end)
 set_const(R_CH, c)
 advance ()
 ```
 
-### Loops: `with_cfg` Native `for true do` Regions vs. `exit` Tail-Loops & Inline `for` Kernels
+- **`ret_if(test, expr)` / `ret_if_not(test, expr)`:** Direct early return from the arena without creating another version.
 
-- **Best: attach `lbbv.cfg.analyze` via `with_cfg cfg:`** (used automatically by `lbbv.peg` and `lbbv.tree`):
-  Cooper–Harvey–Kennedy dominators find exact natural loop headers (`leader == 2`) — even when a loop body precedes its header (`target > src`). Each header compiles into a structured `for true do ... end` loop (`var rK = gK` for mutated loop vars, `let rK = gK` for invariants), intra-loop diamonds emit structured `if/else`, exits emit `return ...`, and `hdrmap` generalizes changed induction constants on back-edges without any manual `sym` workaround (unlocking QuartzVM's host AVX2+FMA loop vectorizer!).
-- **Manual back-edges / zero-AST dynamic headers without a CFG (`cfg == nil`):** On-the-fly compilers like [`examples/mini_lang.qz`](../examples/mini_lang.qz) can use `loop t` on backward jumps (`if t <= cur_pc then loop t else jump t end`), which marks `t` as a dynamic loop header so `hdrmap` widens changed induction constants across back-edges while closing into `blk(...)`; or use `exit t` with explicit `sym (value r)`.
+### Loops: `with_cfg` Natural Loops vs. `loop`/`exit` & Stencil Kernels
+
+- **Best: attach `lbbv.cfg.analyze` via `with_cfg cfg:`** (used automatically by `lbbv.ir`, `lbbv.peg`, and `lbbv.tree`):
+  Cooper–Harvey–Kennedy dominators find exact natural loop headers (`leader == 2`) — even when a loop body precedes its header (`target > src`). Each header is committed as a loop header in `@micro.arena` (so QuartzVM's host JIT compiles the arena backward `BC_JMP` directly into an x86-64 + AVX2/FMA native loop!), and `hdrmap` generalizes changed induction constants on back-edges while preserving loop-invariant constants.
+- **Manual back-edges without a CFG (`cfg == nil`):** On-the-fly compilers can use `loop t` on backward jumps (`if t <= cur_pc then loop t else jump t end`), which marks `t` as a dynamic loop header so `hdrmap` widens changed induction constants across back-edges while closing directly into a backward `BC_JMP`; or use `exit t` to force a version boundary.
 - **Guest subroutine inlining (`call_sub` / `tail_sub` / `ret_sub` / `drain_istack`):** Compile-time `istack` defaults match ~1/2 of the main JIT (`inline_depth 4` vs `8`, `self_inline 2` vs `4`, `tail_hops 2` vs `4`, `inline_budget 256` vs `512`, `cap 128` vs `255`), carrying caller constants and tags across nested guest calls and folding returns statically.
-- **Fuse the hot side of a branch.** The block falls through inline and branches out to the other side. For `if c { break; }` (or `continue`/`return`), branch out to the diverging block and fuse the fall-through, so the loop body stays one version and its back-edge closes as a self-loop (`mini_lang` does this).
-- **Inline tight non-branching kernels:** When a guest instruction is itself a tight inner scan (like `Span` in `qpeg` scanning whitespace, digits, or unescaped string bytes), write a staged Quartz `for` loop directly inside the handler rather than bouncing through LBBV exits per byte:
+- **Tight inner scans as plain Quartz stencils:** When a guest instruction is itself a tight inner scan (like `Span` in `qpeg` scanning whitespace, digits, or unescaped string bytes), write a plain Quartz `for` loop in a `lbbv.stencil` function and stamp it with `set(R_POS, st_span_range(reg R_S, reg R_POS, reg R_LEN, lo, hi))`:
   ```quartz
-  -- Staged loop loads s[p] cleanly per iteration (zero string templates)
-  var int p = reg R_POS
-  for p < reg R_LEN and cs_match_tm((reg R_S)[p], cs, host) do
-    p = p + 1
+  let st_span_range = lbbv.stencil fun (s, p0, n, lo, hi) do
+    var p = p0
+    for p < n and s[p] >= lo and s[p] <= hi do p = p + 1 end
+    p
   end
-  set(R_POS, p)
   ```
 
-### Indirect Jumps, Calls & Returns (`Ret`, `Fail`, `br_table`)
+### Indirect Jumps, Calls & Returns (`dispatch`)
 
-`lib/lbbv.qz`'s `jump` / `exit` require a compile-time `pc`. For dynamic targets (deep `Ret`, dynamic `Fail` unwind, `call_indirect`, `br_table`), combine a **phantom-register fast path** with a **lazy tail-call dispatch table**:
+`jump` / `exit` require a compile-time `pc`. For dynamic targets (deep `Ret`, dynamic `Fail` unwind, `call_indirect`, `br_table`), combine a **phantom-register fast path** with **`lbbv.core`'s built-in inline PIC `dispatch expr`**:
 
-```quartz
-let disp = grow.val (code.len)
-let mach_ref = [ m = nil, empty = nil ]
-
-fun indirect(tpc: int, g0, g1, g2, g3, g4, g5, g6, g7) =
-  var fn = disp[tpc]
-  if fn == nil then
-    fn = (mach_ref.m.version)(tpc, mach_ref.empty)
-    disp[tpc] = fn
-  end
-  fn(g0, g1, g2, g3, g4, g5, g6, g7)
-end
-```
-
-In the handler:
-1. **Fast path:** If the phantom slot (`R_RET` / `R_FAIL`) is `known`, clear it and emit a static `jump (value r)` (zero memory read, zero indirect call, even fusable).
-2. **Slow path:** Emit the lookup in tail position via `halt`:
-   ```quartz
-   let fn = H_disp[tpc]
-   if fn != nil then fn(g0, g1, ...) else H_ind(tpc, g0, g1, ...) end
-   ```
-   Because `lib/lbbv.qz` chains all `if ... else` arms down to `halt`, both arms compile to strict `TAILCALL`s—giving unlimited recursion depth with zero VM stack growth.
+1. **Fast path:** If the phantom slot (`R_RET` / `R_FAIL`) is `known`, clear it and emit a static `jump (value r)` (zero memory read, zero guard).
+2. **Slow path:** Call `dispatch target_pc_expr`. `lbbv/core.qz` stores the dynamic target PC into a per-machine dispatch box and emits a self-extending Polymorphic Inline Cache (`BC_PATCH` → `if target == k then BC_JMP version_k else next_pic`), jumping directly between versions inside the **same** `@micro.arena` with zero call overhead and zero stack growth!
 
 ---
 
@@ -249,23 +227,25 @@ When you want a domain-specific Quartz activity (`MyDSL: ... end`, [DESIGN.md §
 ```quartz
 import lbbv.lbbv
 
-let cond = lbbv.cond
-let Cond = lbbv.tree.Cond
+let cond   = lbbv.cond
+let Cond   = lbbv.tree.Cond
+let op_add = lbbv.stencil fun (a, b) do a + b end
+let op_lt  = lbbv.stencil fun (a, b) do a < b end
 
 -- Define handlers once: each returns a `do ... end` block over LBBV's translator vocab.
 -- Compose or extend handler tables freely with `..` spread or `Machine:extend extra`.
 lbbv.activity Machine 3 = def
   fun set_k(r, k) = do set_const(r, k) end
   fun add(d, a, b) = do
-    set(d, reg a + reg b)
+    set(d, op_add(reg a, reg b))
   end
   fun lt(a, b) = cond do
     if known a and known b then Cond.Const (value a < value b)
-    else Cond.Expr (reg a < reg b) end
+    else Cond.Expr (op_lt(reg a, reg b)) end
   end
 end
 
--- Now `Machine:` IS a Quartz activity whose body compiles straight to a self-tail-call JIT!
+-- Now `Machine:` IS a Quartz activity whose body compiles straight into `@micro.arena`!
 let sum_to = Machine:
   set_k(0, 0)
   while_ (lt(0, 1)):
@@ -277,7 +257,7 @@ end
 sum_to(0, 100000, 1)      -- callable directly via `@call`; also `.stats`, `.show ()`, `.run`
 ```
 
-Built-in control-flow verbs in the opened block: `when_`, `if_`, `while_`, `loop_`, `for_range(idx, limit)`, `break_`, `continue_`, `ret`, `ret_expr`, plus policies right on the activity (`Machine:cap 8`, `Machine:fuse 4`, `Machine:nofuse`, `Machine:extend extra`). `lbbv.peg` compiled patterns also expose zero-alloc `@iter` match streams (`for tok in pat:scan text:` / `pat:scan_from(text, pos)`).
+Built-in control-flow verbs in the opened block: `when_`, `if_`, `while_`, `loop_`, `for_range(idx, limit)`, `break_`, `continue_`, `ret`, `ret_expr`, plus policies right on the activity (`Machine:cap 8`, `Machine:extend extra`). `lbbv.peg` compiled patterns also expose zero-alloc `@iter` match streams (`for tok in pat:scan text:` / `pat:scan_from(text, pos)`).
 
 ---
 
@@ -375,43 +355,41 @@ A self-contained starting point for a custom bytecode/register VM on `lbbv.core`
 import lbbv.lbbv
 
 fun my_vm_module () =
-  -- 1. Closed IR (`union Op = def ... end`) and lowering (`lower`)
-  -- 2. Reference interpreter (`interpret`) over the exact same IR
+  -- 1. Plain-Quartz AOT stencils (`lbbv.stencil` / `lbbv.effect`)
+  let op_add = lbbv.stencil fun (a, b) do a + b end
+  let op_lt  = lbbv.stencil fun (a, b) do a < b end
 
-  -- 3. LBBV compiler with private per-machine state
+  -- 2. Closed IR (`union Op = def ... end`) and lowering (`lower`)
+  -- 3. Reference interpreter (`interpret`) over the exact same IR
+
+  -- 4. LBBV compiler with private per-machine state
   fun compile_with(cfg, prog) =
     let code = prog.code
-    let disp = lbbv.kit.dispatch(code.len, 4)
 
-    -- Inside a `fun`, call the opened `fuse` (not `lbbv.fuse`) and close with `end` (not `endall`)
+    -- Inside a `fun`, close each policy + machine block with `end` (not `endall`)
     let mach = lbbv.cap (cfg.cap):
-      fuse (cfg.fuse):
-        machine 4:
-          let cur_pc = pc
-          fun jump_edge t = if t <= cur_pc then exit t else jump t end
-          code[cur_pc] def
-            -- ... one concise handler per Op variant ...
-          end
+      machine 4:
+        let cur_pc = pc
+        fun jump_edge t = if t <= cur_pc then loop t else jump t end
+        code[cur_pc] def
+          -- ... one concise handler per Op variant (`set`, `branch`, `dispatch`, `halt`) ...
         end
       end
     end
-    disp:bind mach
 
     let entry = (mach.entry) 0
     [ run = entry, stats = mach.stats, show = mach.show ]
   end
 
-  -- 4. Stacked policy vocabulary (`my_vm.cap 4: fuse 8: compile prog endall`)
+  -- 5. Stacked policy vocabulary (`my_vm.cap 4: compile prog endall`)
   fun policy_vocab cfg =
     def
       cap     = fun (n: int) body do body (policy_vocab [ ..cfg, cap = n ]) end
-      fuse    = fun (n: int) body do body (policy_vocab [ ..cfg, fuse = n ]) end
-      nofuse  = fun body do body (policy_vocab [ ..cfg, fuse = 0 ]) end
       compile = fun prog do compile_with(cfg, prog) end
     end
   end
 
-  policy_vocab [ cap = 128, fuse = 16 ]
+  policy_vocab [ cap = 128 ]
 end
 
 let my_vm = my_vm_module ()
@@ -422,16 +400,15 @@ let my_vm = my_vm_module ()
 ## 10. Verification & Residue Checklist
 
 1. **Differential oracle:** Assert `interpret` matches `compile` on every test input (happy paths, failures, edge cases, deep nesting).
-2. **Exercise boundary policies:** Run the same test suite under **three** policy configurations:
-   - default (`cap = 128, fuse = 16`),
-   - **`cap 1`** — forces every generic `ctx ()` fallback path to execute and verifies the Sound Degradation Rule (§4),
-   - **`nofuse`** — forces every block exit through patching cells and verifies argument passing across every boundary.
+2. **Exercise boundary policies:** Run the same test suite under:
+   - default (`cap = 128`),
+   - **`cap 1`** — forces every generic `generic_ctx ()` fallback path to execute and verifies the Sound Degradation Rule (§4).
 3. **Run all VM tiers and GC stress:**
    ```bash
    ./tests/run.sh tests/tNNN_my_vm.qz
    ./quartz --gc-stress tests/tNNN_my_vm.qz
    ```
-4. **Read the generated Quartz (`m.show ()` and `m.stats`):**
-   - Are inner loops showing up in `stats.self_loops` (or inline `for` loops)? If not, check for a missing `exit` on a back-edge or an uncanonicalized fact changing across iterations.
+4. **Inspect the compiled arena (`m.show ()` and `m.stats`):**
+   - Are inner loops showing up in `stats.self_loops`? If not, check for a missing `with_cfg` / `loop t` on a back-edge or an uncanonicalized fact changing across iterations.
    - Are versions exploding on one `pc`? Look at `m.order` for repeated `pc|...` keys — a high-cardinality value leaked into `const`, or a dead register fact wasn't cleared on a shared edge.
-   - Are bounds checks or loads repeating across fused branches? Promote the loaded value into a lookahead register with a proven `tag` and propagate it via `branch_as`.
+   - Are bounds checks or loads repeating across branches? Promote the loaded value into a lookahead register with a proven `tag` and propagate it via `guard`.
